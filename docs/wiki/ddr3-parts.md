@@ -1,6 +1,6 @@
 # DDR3 颗粒
 
-RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及 4 Gb x16 DDR3L 候选颗粒的组织、速度档、电压、封装和货源（日期见各条）。不讲走线、拓扑和模板（见 [ddr3-routing.md](ddr3-routing.md)），不讲去耦、VTT、VREF 和 VCC_DDR 铜皮（见 [ddr3-power.md](ddr3-power.md)），不讲焊盘和扇出（见 [bga-fanout.md](bga-fanout.md)）。整理于 2026-11-30。
+RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及笔记看过的 4 Gb x16 DDR3L 颗粒的组织、速度档、电压、封装和货源（日期见各条）。不讲走线、拓扑和模板（见 [DDR3 走线](ddr3-routing.md)），不讲去耦、VTT、VREF 和 VCC_DDR 铜皮（见 [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md)），不讲焊盘和扇出（见 [BGA 扇出](bga-fanout.md)）。整理于 2026-11-30。
 
 ## 资料
 
@@ -25,11 +25,11 @@ RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及 4 G
 
 - DDR 控制器支持 DDR3 / DDR3L / DDR4 / LPDDR2 / LPDDR3 / LPDDR4 / LPDDR4X，兼容 JEDEC；“Compatible with DDR3-2133/DDR3L-2133/LPDDR3-2133/DDR4-3200/LPDDR4-3200/LPDDR4X-3200”。`DS p.8`（1.2.5 节）· 原文
 - 32 位数据宽度，2 个片选（2 rank）；DDR3/DDR3L/DDR4 总寻址最大 8 GB；DDR3/3L/4 支持 8 位 ECC。`DS p.8` `HDG p.12` · 原文
-- 电源一节：“a single LPDDR3 or … or two 16bit DDR3/3L or two 16bit DDR4, 1A DC/DC can be selected”；三颗以上建议 2 A 以上。这是资料里唯一直接写“两颗 16 位 DDR3”的地方。`HDG p.44` · 原文
-- DDR3 时 DDRPHY_VDDQ 和 DDRPHY_VDDQL 都是 1.5 V；DDR3L 时都是 1.35 V。`HDG p.22` · 原文
+- 资料里直接写两颗 16 位 DDR3 的只有 HDG 电源一节的 DC/DC 选型那一句。`HDG p.44` · 原文
+- 那一句的原话和 DDR3、DDR3L 的电压：见 [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md) 的电压和电源一节。
 - 用 RK809-5 时，改 DDR 电压要同步改 BUCK3 的 FB3（引脚 27）分压；用分立 DC/DC 时同样要改。`HDG p.22` · 原文
 - ECC：ECC 颗粒的 row/bank/col 必须与主颗粒一致，速率不低于主颗粒；不用 ECC 时 11 根 ECC 信号悬空。`HDG p.14` `HDG p.15` `CHK 8` `CHK 14` · 原文
-- 16 位和 16/32 位兼容的设计必须用瑞芯微的模板，不允许有差别；DDR3 模板的下落见 [ddr3-routing.md](ddr3-routing.md)。`HDG p.14` · 原文
+- 模板的要求（HDG p.14）见 [DDR3 走线](ddr3-routing.md) 的数据线换位一节；DDR3 模板的下落见同页的未核对一节。
 - 瑞芯微 rkbin 里 RK35 的 DDR 初始化二进制按频率分 920 / 1056 / 1332 / 1560 MHz（v1.26），没有发布说明。`rkbin 颗粒§1` · 原文
 - 开源 U-Boot 的 RK3568 内存初始化目前只确认了 LPDDR4。`U-Boot 邮件 颗粒§1` · 他厂
 
@@ -38,9 +38,9 @@ RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及 4 G
 - 原文：“For the DDR support list, please refer to the document `Rockchip_Support_List_DDR`, which can be downloaded from Rockchip redmine platform”，网址 `https://redmine.rockchip.com.cn/projects/fae/documents`。`HDG p.25`（2.1.7.6）· 原文
 - 有人把 ROCK 3A 的颗粒换成“列表上的型号”后，启动仍报 DDR 未知设备错误。`Radxa 论坛 颗粒§2` · 他厂
 
-## 候选颗粒
+## 笔记看过的颗粒
 
-下面的型号是笔记按“JEDEC x16、4 Gb、96 球、国内能买到”挑的，不是按瑞芯微的支持列表挑的。`颗粒§2`
+下面是笔记-颗粒看过的型号，范围是 JEDEC x16、4 Gb、96 球、国内分销能买到；没有对照瑞芯微的支持列表。`颗粒§2`
 
 ### Micron MT41K256M16TW-107:P / -107 IT:P
 
@@ -70,11 +70,7 @@ RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及 4 G
 
 ### Alliance AS4C256M16D3LC-12BCN
 
-- DDR3L；1.283–1.45 V；96 球，7.5 × 13.5 mm。`LCSC 页 C1012881` · 他厂
-
-### 不一致
-
-- Alliance AS4C256M16D3LC-12BCN 的频率：933 MHz `LCSC 页 C1012881` · 800 MHz（笔记写“别处”，没记出处）`颗粒§3`
+- DDR3L；1.283–1.45 V；96 球，7.5 × 13.5 mm；933 MHz。`LCSC 页 C1012881` · 他厂
 
 ### 其他看到的型号
 
@@ -86,7 +82,8 @@ RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及 4 G
 
 - x16 96 球：9 列（1–3、7–9 有球，4–6 空）× 16 行（A–T，没有 I、O、Q、S）。`MT41K p.17` · 原文
 - Micron 和 Nanya 的 A–T 行球名逐位一致，例如 A 行都是 VDDQ、DQU5/DQ13、DQU7/DQ15、DQU4/DQ12、VDDQ、VSS。`MT41K p.17` `NT5C p.5` · 原文
-- 这几种 96 球封装球距都是 0.8 mm、球阵范围相同，只有本体尺寸不同：Micron TW 8 × 14，Nanya 8 × 13，Alliance 和 Micron LY 7.5 × 13.5，Micron HA 9 × 14 mm。`MT41K p.1` `NT5C p.1` `LCSC 页 C1012881`（算：对照各家尺寸）· 原文
+- Micron 和 Nanya 的 96 球封装球距都是 0.8 mm、球阵范围相同，只有本体尺寸不同：Micron TW 8 × 14，Micron LY 7.5 × 13.5，Micron HA 9 × 14，Nanya 8 × 13 mm。`MT41K p.1` `MT41K p.25–27` `NT5C p.1`（算：对照各家尺寸）· 原文
+- Alliance AS4C256M16D3LC 的本体是 7.5 × 13.5 mm，与 Micron LY 相同。`LCSC 页 C1012881` · 他厂
 
 ### 库存和单价（2026-11-26）
 
@@ -107,13 +104,14 @@ jlcsearch 没写币种，只能比相对大小；单价是 1 件起 → 大量�
 
 - 官方支持列表 `Rockchip_Support_List_DDR` 的内容：`redmine.rock-chips.com/documents/50` 只返回登录页；网上搜不到公开副本；留档分支里也没有。`颗粒§2`
 - 官方的 DDR3 颗粒组合列表（型号、容量、速率组合）：HDG、HS、CHK、DS 里都没有。`布板§7`
-- RK3568 上 DDR3/DDR3L 实际量产的最高速率：DS 只写“兼容 DDR3-2133”，rkbin 没有发布说明。`颗粒§1`
+- RK3568 上 DDR3/DDR3L 实际量产的最高速率：DS 只写兼容 DDR3-2133，rkbin 没有发布说明。`颗粒§1`
 - 长鑫、紫光、Winbond、ISSI、Zentel 等的 16 位 4 Gb DDR3L 型号和货源：本轮没查到可靠的，不等于不存在。`颗粒§3`
 - Samsung 的一手规格书（官网链接取不到）、SK hynix 的官方规格书（没找到）、Alliance 的规格书（官网链接下载到的是网页）。`颗粒§3`
 
 ### 还没核对
 
-- 候选型号是否在瑞芯微支持列表上：全部没核对。`颗粒§2`
+- 上面这些型号是否在瑞芯微支持列表上：全部没核对。`颗粒§2`
+- Alliance AS4C256M16D3LC-12BCN 的频率：笔记-颗粒另记 800 MHz，写“别处”，没记出处。`颗粒§3`
 - Samsung、Hynix、Alliance 的球图是否和 Micron、Nanya 一致（笔记按 JEDEC 惯例推它们一致）。`颗粒§3`
 - LCSC 实时价格、库存和币种：官网页面抓不到。`颗粒§6`
 - MT41K 的页码对的是 Rev. P 5/17 的托管副本；官网最新版的页码可能不同。Nanya 规格书没对官网版本。`颗粒§4` `颗粒§3`

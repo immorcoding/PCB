@@ -1,6 +1,6 @@
 # ST 的 H7 官方板
 
-ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版本、哪个电路在哪块板的哪一页、各板的 MCU、SDRAM 和 QSPI Flash、几处外设电路的接法、ST 对这些设计文件的使用条款。MCU 本身的要求（AN4938）和球图在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)；引脚可选项在 [STM32H743 的引脚功能](stm32h743-pins.md)；SDRAM 颗粒在 [32 位 SDRAM](sdram-32bit-bga.md)；QSPI Flash 颗粒在 [QSPI NOR Flash](qspi-nor-flash.md)；外设器件的规格在[稳压器和外设器件](power-and-peripheral-parts.md)。整理于 2026-11-30。
+ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版本、哪个电路在哪块板的哪一页、各板的 MCU、SDRAM 和 QSPI Flash、几处外设电路的接法、ST 对这些设计文件的使用条款。MCU 本身的要求（AN4938）和球图在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)；引脚可选项在 [STM32H743 的引脚功能（UFBGA176+25）](stm32h743-pins.md)；SDRAM 颗粒在 [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md)；QSPI Flash 颗粒在 [QSPI NOR Flash（WSON-8 / 8 × 6 mm）](qspi-nor-flash.md)；外设器件的规格在[稳压器和外设器件](power-and-peripheral-parts.md)。整理于 2026-11-30。
 
 ## 资料
 
@@ -11,6 +11,7 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 | MB1246 | STM32H743I-EVAL2 原理图 `mb1246-h743-e03_schematic.pdf`（18 页） | 第 1 页：Revision E-03，2022-05-23 | PDF 页序 | 文字层加页面图 |
 | MB1246-H753 | STM32H753I-EVAL 原理图 `mb1246-h753-e03_schematic.pdf`（18 页） | 同上 | PDF 页序 | 文字层；第 3、4、5 页与 MB1246 逐行比对 |
 | MB1520 | STM32H735G-DK 原理图 `mb1520-h735i-c03-schematic.pdf`（19 页） | 第 1 页：Revision C-03，2024-12-19 | PDF 页序 | 文字层加页面图 |
+| MB1520 制造文件 | STM32H735G-DK 主板 MB1520 的制造文件 `mb1520_manufacturing.zip`（Gerber、钻孔、贴片坐标） | v2.1，C 版；贴片坐标文件是 C02 | 文件名 | 笔记-扇出 §3.2 转录 |
 | MB1381 | STM32H750B-DK 原理图 `mb1381-h750xb-b04.pdf`（19 页） | 第 1 页：Revision B-04，2024-09-27 | PDF 页序 | 文字层加页面图 |
 | MB1332 | STM32H7B3I-DK 原理图 `mb1332-h7b3i-c03-schematic.pdf`（17 页） | 第 1 页：Revision C-03，2023-12-11 | PDF 页序 | 文字层加页面图 |
 | MB1737 | NUCLEO-H7S3L8 原理图 `mb1737-h7s3l8-b02-schematic.pdf`（11 页） | 第 1 页：Revision B-02，2023-09-07 | PDF 页序 | 文字层加页面图 |
@@ -32,7 +33,9 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 | 笔记-32位SDRAM | `research/sdram-32bit-bga@f9ba446:docs/research/sdram-32bit-bga.md` | 2026-11-15 | 小节号 | 逐字 |
 | 笔记-QSPI | `research/qspi-flash@a9c69ff:docs/research/qspi-flash.md` | 2026-11-16 | 小节号 | 逐字 |
 | 笔记-引脚复用 | `research/h7-peripheral-pinmux@bf46454:docs/research/h7-peripheral-pinmux.md` | 2026-11-16 | 小节号 | 逐字 |
-| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号 | 逐字 |
+| 笔记-扇出 | `research/bga-fanout-practice@ec5014b:docs/research/bga-fanout-practice.md` | 2026-11-15 | 小节号 | 逐字 |
+| 笔记-时序 | `research/bus-timing-budget@11da477:docs/research/bus-timing-budget.md` | 2026-11-16 | 小节号 | 逐字 |
+| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号；V 条目里的页码是 PDF 页码 | 逐字；§3 的 V01–V14 是对原文核过的条目 |
 
 ## 板子和 MCU
 
@@ -68,7 +71,7 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 - H745I-DISCO、H750B-DK：默认两颗 512 Mbit（U1、U2），也可贴一颗 1 Gbit（U1）；BSP 注释 `/* MT25TL01G Micron memory */`。`UM2488 p.15`（表 6） `BSP` · 原文
 - 这几块 H7 板的 QSPI 都是两个 bank 并行（BK1 + BK2 共用 CLK、NCS），没有一块是单颗 QSPI、WSON-8。`笔记-QSPI §5` · 原文
 - 料号里的 “ESF” 按 MT25Q 的命名规则是 SO16 300 mil。`笔记-QSPI §5` · 推断
-- ST 社区文章说表里是“ST 官方板上用过的存储器的例子”，不是测试或认证清单；F746G-DISCO 一行列了 Micron MT25QL128ABA1EW9-0SIT（8 × 6 W-PDFN），同一行还有 Winbond W25Q128JVEIQ；表里没有 Macronix MX25L128 和 ISSI 的行。`ST社区文章` · 原文
+- ST 社区文章说表里是 ST 官方板上用过的存储器的例子，不是测试或认证清单；F746G-DISCO 一行列了 Micron MT25QL128ABA1EW9-0SIT（8 × 6 W-PDFN），同一行还有 Winbond W25Q128JVEIQ；表里没有 Macronix MX25L128 和 ISSI 的行。`ST社区文章` · 原文
 - BSP 里的 QUADSPI 引脚：H743I-EVAL 的 Bank1 CLK = PB2、NCS = PG6、IO0 = PF8、IO1 = PF9、IO2 = PF7、IO3 = PF6；H750B-DK 和 H745I-DISCO 的 Bank1 CLK = PF10、NCS = PG6、IO0 = PD11、IO1 = PF9、IO2 = PF7、IO3 = PF6，Bank2 IO0 = PH2、IO1 = PH3、IO2 = PG9、IO3 = PG14。`BSP` `笔记-QSPI §5` · 原文
 
 ## 哪个电路在哪一页
@@ -103,7 +106,8 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 - MB1246 第 3 页：多数 FMC 脚与总线之间有 33 Ω 串阻（例：PG8 一路 R268，PF0 一路 R224，PH2、PH3 一路 R228、R235）；NBL0–NBL3（PE0、PE1、PI4、PI5）直连，没有串阻。没有逐根枚举。`MB1246 第 3 页` · 官方板
 - MB1246 的总线 D[0..31]、A[0..23] 上同时挂着 SRAM（U16）和 NOR（U12）。`MB1246 第 5 页` · 官方板
 - MB1248 第 5 页与 MB1246 第 5 页的 SDRAM 部分网络名一致：SDNWE、SDNCAS、SDNRAS、SDNE1、SDCKE1、SDCLK、FMC_NBL0–3、D[0..31]。`MB1248 第 5 页` `笔记-32位SDRAM §4` · 官方板
-- MB1381：DQ16–DQ31 每根经 10 kΩ 接地，DQM2、DQM3 经 10 kΩ 接地；第 3 页上数据、地址、BA、NBL、SDNWE、SDNRAS、SDNCAS、SDNE1、SDCKE1 和 SDCLK（R80）都有 33 Ω 串阻；14 个 100 nF；原理图写着 “Matched Net Lengths [Tolerance = 100mil]”。`MB1381 第 3 页` `MB1381 第 9 页` `笔记-32位SDRAM §4` · 官方板
+- MB1381：DQ16–DQ31 每根经 10 kΩ 接地，DQM2、DQM3 经 10 kΩ 接地；第 3 页上数据、地址、BA、NBL、SDNWE、SDNRAS、SDNCAS、SDNE1、SDCKE1 和 SDCLK（R80）都有 33 Ω 串阻；14 个 100 nF。`MB1381 第 3 页` `MB1381 第 9 页` `笔记-32位SDRAM §4` · 官方板
+- MB1246、MB1381 原理图上的等长标注，以及 ST BSP 里 SDRAM 的驱动设置，见 [并行总线的时序余量和等长容差](bus-timing.md) 的 ST 官方板的等长标注和驱动设置一节。
 - MB1332：D0–D15、A0–A11，BA 接 A14、A15，SDCKE1 = PH7（串 R67，0 Ω），SDNE1 = PH6，SDCLK = PG8；7 个 100 nF 加 1 个 4.7 µF（C14）。`MB1332 第 5 页` · 官方板
 - F746G-DISCO 的 DQ16–DQ31 经 10 kΩ 下拉。`UM1907 §6.13` `笔记-32位SDRAM §4` · 原文
 
@@ -120,7 +124,7 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 - ST 板上 USB3320C 的接法：VDD3.3 接 3.3 V；VDDIO 经 P-MOSFET 接 3.3 V；两个 VDD1.8 脚（28、30）并在一起接 +1V8 网络（LD1117S18TR 产生，同时给音频等用）；24 MHz 晶振，REFSEL[2:0] 全拉到 VDDIO；PHY 的 CLKOUT（60 MHz）经 33 Ω 送 PA5。`笔记-引脚复用 §6.2` · 官方板
 - MB1246 上 IP4856CX25 的方向控制脚 DIR_CMD、DIR_0、DIR_1_3 和 CLK_FB 接 H743 的 CDIR、D0DIR、D123DIR、CKIN；VCCA、VSUPPLY 接 3.3 V。`笔记-引脚复用 §6.3` · 官方板
 - EVAL 上卡侧 VDD 是单独的 2.9 V。`笔记-引脚复用 §6.3` · 推断
-- UM2198 表 68（RevE）里 H743I-EVAL 的引脚：RMII 用 PA1、PA2、PA7、PC1、PC4、PC5、PG11、PG12、PG13；SDIO1 十根，含 PB8 = SDIO_1_CKIN、PB9 = SDIO_1_CDIR、PC6 = D0DIR、PC7 = D123DIR；ULPI 十二根与 [STM32H743 的引脚功能](stm32h743-pins.md) 的 ULPI 一节相同；FDCAN1 PA11/PA12；USART1 PB14/PB15；QSPI_CLK PB2；MCO1 PA8；CAN 的 STB 用 PD3；SD 卡检测经 IO 扩展器。`UM2198 p.71–75`（表 68） `笔记-引脚复用 §10.1` `笔记-引脚复用 §5.1` · 原文
+- UM2198 表 68（RevE）里 H743I-EVAL 的引脚：RMII 用 PA1、PA2、PA7、PC1、PC4、PC5、PG11、PG12、PG13；SDIO1 十根，含 PB8 = SDIO_1_CKIN、PB9 = SDIO_1_CDIR、PC6 = D0DIR、PC7 = D123DIR；ULPI 十二根与 [STM32H743 的引脚功能（UFBGA176+25）](stm32h743-pins.md) 的 ULPI 一节相同；FDCAN1 PA11/PA12；USART1 PB14/PB15；QSPI_CLK PB2；MCO1 PA8；CAN 的 STB 用 PD3；SD 卡检测经 IO 扩展器。`UM2198 p.71–75`（表 68） `笔记-引脚复用 §10.1` `笔记-引脚复用 §5.1` · 原文
 - F746G-DISCO、H735G-DK 用的 4.3 寸面板是 Rocktech RK043FN48H-CT672B。UM1907 Rev 8 表 15：换成 Kunjian HT043C，再换 GJX043A6-40DY，再换 GJX043A8-40DY；UM2488 Rev 10 表 19：换成 Rocktech RK043FN88H-CT661C；每次都写对固件有影响。`UM1907 表 15` `UM2488 表 19` `笔记-引脚复用 §6.5` · 原文
 
 ## 使用条款
@@ -136,7 +140,8 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 ### 不一致
 
 - H735G-DK 的封装：ST 产品页和 UM2679 §1（Features）写 UFBGA176+25 `ST板页` `UM2679 §1` · 同一份 UM2679 的 §6.1 写 TFBGA176+25 `UM2679 §6.1` · MCU 规格书和订货码（K = UFBGA 0.65 mm）都是 UFBGA176+25，封装代码 A0E7，没有 TFBGA176 `DS13312 p.276`（见 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)）
-- TFBGA240+25 的 VCAP 电容：AN4938 表 8（参考设计的必需元件）是 2 个 2.2 µF `AN4938 p.35` · MB1246 布了 C18、C22、C30 三个 2.2 µF `MB1246 第 4 页`
+- TFBGA240+25 的 VCAP 电容：AN4938 表 8（参考设计的必需元件）是 2 个 2.2 µF `AN4938 p.35`，图 18 里三个 VCAP 球接同一个节点、节点上两颗 2.2 µF（C4、C5）`AN4938 图 18 p.36` `笔记-未核对 V09` · MB1246 布了 C18、C22、C30 三个 2.2 µF `MB1246 第 4 页`
+- MB1520 的 MCU：原理图写 STM32H735IGK6 `MB1520 第 1 页` `笔记-ST原理图 §2` · 制造文件（C02 的贴片坐标）里 U6 写作 STM32H725IGK6U `MB1520 制造文件` `笔记-扇出 §3.2`
 
 ## 未核对
 
@@ -156,6 +161,7 @@ ST 的 STM32H7 评估板和 Discovery 板：有哪些板、原理图 PDF 的版�
 - UM1907 表 15 里 SDRAM 换件那一条在合并单元格里，属于哪一行修订不确定（在 F746NGH6-E01 附近）。`笔记-32位SDRAM §4`
 - H743I-EVAL 现行贴的是两颗 512 Mbit 还是一颗 1 Gbit；BSP 和 ST 社区文章读的是 WebFetch 摘要。`笔记-QSPI §5`
 - MB1246 第 3 页的 33 Ω 串阻没有逐根枚举，不能说所有 FMC 脚都有。`笔记-ST原理图 §5.1`
+- MB1246 第 3 页直连、没有串阻的 NBL：笔记-ST原理图 §5.1 写 NBL0–NBL3（PE0、PE1、PI4、PI5），笔记-时序 §2.5 写 NBL0、NBL1。两份都是读低分辨率页面图。待对板文件。
 - SDRAM、LAN8742A、USB3320C、IP4856 的料号只取自原理图，没对各自的规格书（见[稳压器和外设器件](power-and-peripheral-parts.md)）。`笔记-ST原理图 §10` 第 4 条
 - UM2198 p.73 的 QSPI 引脚没看。`笔记-引脚复用 §10.2` 第 5 条
 - MB1246 的 USB OTG HS/FS、RS232、ST-LINK 等页没读。`笔记-ST原理图 §10` 第 11 条

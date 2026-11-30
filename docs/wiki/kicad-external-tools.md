@@ -1,8 +1,8 @@
 # 现成的 KiCad 工具（差分对、等长、布线）
 
-KiCad 之外的开源工具和插件在差分对、等长、布线上做什么、不做什么，许可证和最近动静，按两篇调研笔记各自的日期读到的样子记。KiCad 自带的调整器和 DRC 见 [kicad-rules-drc.md](kicad-rules-drc.md)。两篇笔记都没有运行这些工具，下面全是读文档和代码得到的。整理于 2026-11-30。
+KiCad 之外的开源工具和插件在差分对、等长、布线上做什么、不做什么，许可证和最近动静，按两篇调研笔记各自的日期读到的样子记。KiCad 自带的调整器和 DRC 见 [KiCad 的规则和 DRC](kicad-rules-drc.md)。两篇笔记都没有运行这些工具，下面全是读文档和代码得到的。整理于 2026-11-30。
 
-可信度在本页的意思：**原文** = 工具作者自己的 README、文档、代码和仓库的许可证字段（工具是本页所讲的东西，作者就是它的“厂家”）；**他厂** = 论坛帖、搜索摘要里别人对工具的描述；**推断** = 笔记作者从代码或文档推出、文档没有直接写的。读得多深写在每条的位置里（如“只读 README”“搜索摘要”）。
+本页的原文指工具作者自己的 README、文档和仓库的许可证字段。读得多深写在每条的位置里（如“只读 README”“搜索摘要”）。
 
 ## 资料
 
@@ -22,12 +22,12 @@ KiCad 之外的开源工具和插件在差分对、等长、布线上做什么�
 - 长度匹配是布线步骤的一部分，不是给已布好的线加蛇形的独立工具：文档说已布好的成员要加 `--force-reroute` 重走。 `笔记-长度规则 §5` · 原文
 - 电源网络在细间距焊盘处自动缩线宽（不是按规则区）。 `笔记-长度规则 §6.1` · 原文
 - 差分对识别的写法比 KiCad 多：`_P/_N`、`_t/_c`、`DP/DM/DN`、`+/-` 等（`docs/differential-pairs.md` “Identifying Differential Pairs”）；这只对它自己有效。 `笔记-差分工具 §2.1、§6.1` · 原文
-- 差分对布线（`py_router/diff_pair_routing.py` 约 6600 行）：先在 (x, y, θ) 位姿空间用带 Dubins 启发的 A* 走一条中线，再按角平分线偏移出 P/N（`create_parallel_path_from_float`，拐角处按 `2/长度` 缩放保持垂直间距）；出焊盘用“后退位置”（setback）阶梯和 9 个角度试出清空位置。 `笔记-差分工具 §6.1` · 原文
-- 还支持：裸焊盘端点、多点对（3 个以上端点，链式腿，`diff_pair_multipoint.py`）、耦合中段加单端腿的混合、短对退化为单端、极性交换（默认关）。 `笔记-差分工具 §6.1` · 原文
-- 成对换层：过孔放在中线两侧，偏移 = max(间隙, 过孔中心距/2, 线到对侧过孔所需间距 − 间隙)（`_pair_via_offset`）；过孔前后各要一段 ±45° 内的共线进出（“共线过孔约束”）；换层代价加倍。 `笔记-差分工具 §6.1` · 原文
-- 回流地过孔：默认在每对信号过孔旁放 GND 过孔，沿线方向偏 过孔直径 + 间距，垂直方向偏 对内间距 + 线宽/2 + 间距 + 过孔直径/2，前后两侧各试一个（`_gnd_via_offsets`、`_create_gnd_vias`）；放不下就不放并报告；`--no-gnd-vias` 关闭。 `笔记-差分工具 §6.1` · 原文
-- 差分对的长度匹配（`length_matching.py` 约 5200 行）：对和对之间在中线上做凸起、再由中线重新生成 P/N；组内凸起 `generate_centerline_meander`，倒角取 P/N 半间距的 1.5 倍（`--diff-chamfer-extra`，大于 1 防止 P/N 在拐角交叉）。 `笔记-差分工具 §6.1` · 原文
-- 对内偏差：`--diff-pair-intra-match` 往较短一根上加小凸起（最小幅 0.1 mm，凸起要避让对侧线）；偏差按 KiCad 的口径（pad-to-die、过孔层间高度、焊盘内截断）在铺好的铜上算，出来后用 `net_queries.diff_pair_skew` 复核，超容差再补一次（`regrade_intra_pair_reports`、`rematch_intra_pairs_on_shipped_copper`）；一对的长度取较长腿（`member_pad_to_die`、`pair_leg_metric`）。 `笔记-差分工具 §6.1、§8.3` · 原文
+- 差分对布线（`py_router/diff_pair_routing.py` 约 6600 行）：先在 (x, y, θ) 位姿空间用带 Dubins 启发的 A* 走一条中线，再按角平分线偏移出 P/N（`create_parallel_path_from_float`，拐角处按 `2/长度` 缩放保持垂直间距）；出焊盘用“后退位置”（setback）阶梯和 9 个角度试出清空位置。依据：`py_router/diff_pair_routing.py` 的 `create_parallel_path_from_float`（笔记没写行号） `笔记-差分工具 §6.1`。· 推断
+- 还支持：裸焊盘端点、多点对（3 个以上端点，链式腿，`diff_pair_multipoint.py`）、耦合中段加单端腿的混合、短对退化为单端、极性交换（默认关）。依据：`diff_pair_multipoint.py` 等源码文件和 `docs/differential-pairs.md`，笔记没分开哪条出自文档（笔记没写行号） `笔记-差分工具 §6.1`。· 推断
+- 成对换层：过孔放在中线两侧，偏移 = max(间隙, 过孔中心距/2, 线到对侧过孔所需间距 − 间隙)（`_pair_via_offset`）；过孔前后各要一段 ±45° 内的共线进出（“共线过孔约束”）；换层代价加倍。依据：`_pair_via_offset`（笔记没写行号） `笔记-差分工具 §6.1`。· 推断
+- 回流地过孔：默认在每对信号过孔旁放 GND 过孔，沿线方向偏 过孔直径 + 间距，垂直方向偏 对内间距 + 线宽/2 + 间距 + 过孔直径/2，前后两侧各试一个（`_gnd_via_offsets`、`_create_gnd_vias`）；放不下就不放并报告；`--no-gnd-vias` 关闭。依据：`_gnd_via_offsets`、`_create_gnd_vias`（笔记没写行号） `笔记-差分工具 §6.1`。· 推断
+- 差分对的长度匹配（`length_matching.py` 约 5200 行）：对和对之间在中线上做凸起、再由中线重新生成 P/N；组内凸起 `generate_centerline_meander`，倒角取 P/N 半间距的 1.5 倍（`--diff-chamfer-extra`，大于 1 防止 P/N 在拐角交叉）。依据：`length_matching.py` 的 `generate_centerline_meander`（笔记没写行号） `笔记-差分工具 §6.1`。· 推断
+- 对内偏差：`--diff-pair-intra-match` 往较短一根上加小凸起（最小幅 0.1 mm，凸起要避让对侧线）；偏差按 KiCad 的口径（pad-to-die、过孔层间高度、焊盘内截断）在铺好的铜上算，出来后用 `net_queries.diff_pair_skew` 复核，超容差再补一次（`regrade_intra_pair_reports`、`rematch_intra_pairs_on_shipped_copper`）；一对的长度取较长腿（`member_pad_to_die`、`pair_leg_metric`）。依据：上面这些函数（笔记没写行号） `笔记-差分工具 §6.1、§8.3`。· 推断
 - 执行顺序是先组间、后对内，因为组间重新生成两根线会抹掉对内凸起（`docs/differential-pairs.md` “Execution order”）。 `笔记-差分工具 §8.2` · 原文
 - 另有时间匹配、AC 耦合（串联隔直电容两侧的两对按总长配）、DDR 字节组自动分组（`auto_group_ddr4_nets`）。 `笔记-差分工具 §6.1` · 原文
 - 它的 issue #1622 是清理步骤改动了已匹配的长度。 `笔记-差分工具 §8.3` · 原文

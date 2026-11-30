@@ -1,8 +1,8 @@
 # 32 位 BGA 封装的 SDR SDRAM
 
-3.3 V、32 位数据宽度、90 球 BGA 封装的 SDR SDRAM：各家共用的球图、封装尺寸、各家型号（组织、速度档、电压、温度、状态、IBIS）、KiCad 库里有什么。AC 时序参数和由它算出的余量在[并行总线的时序余量和等长容差](bus-timing.md)；ST 官方板用的是哪一颗在 [ST 官方参考板](st-reference-boards.md)；MCU 一侧 FMC 的引脚在 [STM32H7 UFBGA176+25](stm32h7-ufbga176.md)。整理于 2026-11-30。
+3.3 V、32 位数据宽度、90 球 BGA 封装的 SDR SDRAM：各家共用的球图、封装尺寸、各家型号（组织、速度档、电压、温度、状态、IBIS）、KiCad 库里有什么。AC 时序参数和由它算出的余量在[并行总线的时序余量和等长容差](bus-timing.md)；ST 官方板用的是哪一颗在 [ST 的 H7 官方板](st-reference-boards.md)；MCU 一侧 FMC 的引脚在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)。整理于 2026-11-30。
 
-可信度在本页的意思：**原文** = 颗粒厂（Micron、ISSI、Alliance、Winbond）自己的文档和网页；**他厂** = 经销商页面和 KiCad 库（库的内容是库作者写的，用脚本读本机库文件，读法见资料表）。
+本页的原文指颗粒厂（Micron、ISSI、Alliance、Winbond）自己的文档和网页。
 
 ## 资料
 
@@ -30,7 +30,7 @@
 - 以 Micron 128 Mb 的球图为基准，ISSI IS42S32800J、IS42S32400F 和 Alliance AS4C8M32SA、AS4C4M32S、AS4C16M32SB 的球图用脚本逐球比对：除 AS4C16M32SB 的 H3 外全部一致。`笔记-32位SDRAM §2` `笔记-32位SDRAM §3.2` `笔记-32位SDRAM §3.3` · 原文
 - Micron 256 Mb（MT48LC8M32B2）和 Winbond W9812G2KB 的球图与上述目视一致，没有脚本比对（Winbond 文字层乱序）。`MT48-256 p.5` `W9812G2KB`（出处未写页码） · 原文
 - H3：128 Mb、256 Mb 上是 NC，512 Mb（AS4C16M32SB）上是 A12；其余球不变。`AS4C16M32SB 图 1` `笔记-32位SDRAM §2` · 原文
-- ISSI 512 Mb（IS42S32160F）的 H3 也是 A12：没读到它的数据手册。依据：同容量的 AS4C16M32SB 球图 `AS4C16M32SB 图 1`，以及 ST 一块官方板的符号把 H3 画成 A12（见 [ST 官方参考板](st-reference-boards.md)）。· 推断
+- ISSI 512 Mb（IS42S32160F）的 H3 也是 A12：没读到它的数据手册。依据：同容量的 AS4C16M32SB 球图 `AS4C16M32SB 图 1`，以及 ST 一块官方板的符号把 H3 画成 A12（见 [ST 的 H7 官方板](st-reference-boards.md)）。· 推断
 - K2 在 Micron 128 Mb 球图上标 NU，说明是 “No connect: These pins should be left unconnected”；ISSI、Alliance、Winbond 标 NC。`MT48-128 图 3` `笔记-32位SDRAM §2` · 原文
 - 中间带 F–K 行是地址、命令和时钟（以及四个 DQM）：`MT48-128 图 3` `笔记-32位SDRAM §2` · 原文
   - F 行：F2 DQM3、F3 A3、F7 A2、F8 DQM2（F1 VSS、F9 VDD）
@@ -65,10 +65,10 @@
 | ISSI IS42S32800J（-6BL、-6BLI、-7BL、-7BLI、-75EBLI；车规 IS45S32800J-…BLA1/A2） | 256 Mb，8M × 32 | -6 166 MHz（CL3），-7 143 MHz（CL3），-75E 133 MHz（CL2）；CL2 时 -6/-7 为 100 MHz `IS42S32800J p.58` | 3.3 V（3.0–3.6 V），LVTTL | 90 球 TF-BGA 8 × 13 | 见下 | 产品页 Prod，带 Long-Term Support（搜索摘要）`ISSI 网页` |
 | ISSI IS42S32400F（-6BL、-6BLI、-7BL、-7BLI）、IS42S32400J | 128 Mb，4M × 32 | -6 166、-7 143、-75E 133 MHz `IS42S32400F`（出处未写页码） | 3.3 V | 同上 | 同上 | F 的数据手册 2024-06；J 的数据手册没找到 |
 | ISSI IS42S32160F（-6BL、-6BLI、-7BLI） | 512 Mb，16M × 32 | 166 / 143 / 133 MHz | — | 90 球 TF-BGA | — | 产品页 Prod（搜索摘要）`ISSI 网页` |
-| Alliance AS4C8M32SA（-6BIN、-7BIN、-7BCN） | 256 Mb，8M × 32 | 166 / 143 MHz `AS4C8M32SA` | 3.3 V ± 0.3 V，LVTTL | 90 球 TFBGA 8 × 13 × 1.2 | 目录页列商业级和工业级 `笔记-未核对 U10` | 在 Synchronous DRAMs 目录，不在 EOL 页 `Alliance 网页` |
-| Alliance AS4C4M32S（-6BIN、-7BCN） | 128 Mb，4M × 32 | 166 / 143 MHz `AS4C4M32S` | 3.3 V | 90 球 TFBGA 8 × 13 × 1.2 | — | 同上；它的 86 脚 TSOP 变体已 EOL（PCN-31072015）`Alliance 网页` |
-| Alliance AS4C16M32SB（-6BCN、-6BIN） | 512 Mb，16M × 32 | 只有 166 MHz，只支持 CL3 `AS4C16M32SB` | 3.3 V | 90 球 FBGA 8 × 13 × 1.2 | — | 同上 `Alliance 网页` |
-| Winbond W9812G2KB（-6、-6I） | 128 Mb，4M × 32（双芯片） | 166 MHz（CL3）`W9812G2KB` | 3.3 V ± 0.3 V | TFBGA 90，8 × 13 | -6 为 0 到 70 °C，-6I 为 −40 到 85 °C `W9812G2KB` | 2026 产品手册 Mass Production 一栏打勾 `Winbond 手册 p.36–37` |
+| Alliance AS4C8M32SA（-6BIN、-7BIN、-7BCN） | 256 Mb，8M × 32 | 166 / 143 MHz `AS4C8M32SA`（出处未写页码） | 3.3 V ± 0.3 V，LVTTL | 90 球 TFBGA 8 × 13 × 1.2 | 目录页列商业级和工业级 `笔记-未核对 U10` | 在 Synchronous DRAMs 目录，不在 EOL 页 `Alliance 网页` |
+| Alliance AS4C4M32S（-6BIN、-7BCN） | 128 Mb，4M × 32 | 166 / 143 MHz `AS4C4M32S`（出处未写页码） | 3.3 V | 90 球 TFBGA 8 × 13 × 1.2 | — | 同上；它的 86 脚 TSOP 变体已 EOL（PCN-31072015）`Alliance 网页` |
+| Alliance AS4C16M32SB（-6BCN、-6BIN） | 512 Mb，16M × 32 | 只有 166 MHz，只支持 CL3 `AS4C16M32SB`（出处未写页码） | 3.3 V | 90 球 FBGA 8 × 13 × 1.2 | — | 同上 `Alliance 网页` |
+| Winbond W9812G2KB（-6、-6I） | 128 Mb，4M × 32（双芯片） | 166 MHz（CL3）`W9812G2KB`（出处未写页码） | 3.3 V ± 0.3 V | TFBGA 90，8 × 13 | -6 为 0 到 70 °C，-6I 为 −40 到 85 °C `W9812G2KB`（出处未写页码） | 2026 产品手册 Mass Production 一栏打勾 `Winbond 手册 p.36–37` |
 | Winbond W9864G2JB（-6、-7、-6I、-7I） | 64 Mb | 166 / 143 MHz | — | TFBGA 90，8 × 13 | — | 同一张表里 Mass Production 一栏是 `*`，手册没有解释 `*` `Winbond 手册 p.36–37` |
 
 ### Micron
@@ -98,7 +98,7 @@
 
 ## KiCad 库
 
-- 符号库没有 32 位 SDR SDRAM：按 IS42S32、MT48LC4M32、MT48LC8M32、AS4C4M32、AS4C8M32、AS4C16M32、W9812G2、W9825G2 搜整个符号目录，没有结果。`KiCad 库` · 他厂
+- 符号库没有 32 位 SDR SDRAM：按 IS42S32、MT48LC4M32、MT48LC8M32、AS4C4M32、AS4C8M32、AS4C16M32、W9812G2、W9825G2 搜整个符号目录，没有结果。`KiCad 库` `笔记-未核对 V14` · 他厂
 - 库里的 SDR SDRAM 符号都是 16 位或 8 位：MT48LC16M16A2、MT48LC32M8A2、MT48LC64M4A2、AS4C4M16SA、IS42S16400J、W9812G6KH；32 位宽的只有 LPDDR4/4X（BGA-200）。`KiCad 库` · 他厂
 - 封装 `Package_BGA:BGA-90_8.0x13.0mm_Layout2x3x15_P0.8mm` 存在，描述写 “BGA-90, http://www.issi.com/WW/pdf/42-45S32800J.pdf”。`KiCad 库` · 他厂
 - 该封装 90 个圆形焊盘，名称为 A–R（跳过 I、O、Q）× {1, 2, 3, 7, 8, 9}；x 坐标 ±1.6、±2.4、±3.2，15 个不同的 y，A1 在 (−3.2, −5.6)；焊盘直径 0.4 mm，相邻焊盘间空隙 0.40 mm（算：0.8 − 0.4）。`KiCad 库` · 他厂

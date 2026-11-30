@@ -1,8 +1,8 @@
 # KiCad 的规则和 DRC
 
-KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件写错时、规则的匹配和优先、`length` / `skew` / `via_count` 在命令行 DRC 里怎么量、规则区条件和线宽切换、差分对的识别、约束和耦合的算法、交互式布线器的差分对和长度调整几何、pcbnew Python 能拿到什么。现成的第三方工具见 [kicad-external-tools.md](kicad-external-tools.md)；对内补偿放哪、凸起尺寸这类与厂商无关的说法见 [diff-pair.md](diff-pair.md)。整理于 2026-11-30。
+KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件写错时、规则的匹配和优先、`length` / `skew` / `via_count` 在命令行 DRC 里怎么量、规则区条件和线宽切换、差分对的识别、约束和耦合的算法、交互式布线器的差分对和长度调整几何、pcbnew Python 能拿到什么。现成的第三方工具见 [现成的 KiCad 工具（差分对、等长、布线）](kicad-external-tools.md)；对内补偿放哪、凸起尺寸这类与厂商无关的说法见 [差分对](diff-pair.md)。整理于 2026-11-30。
 
-可信度在本页的意思：**原文** = KiCad 自己的手册；**实测** = 在夹具板或实际板上跑出来的；**推断** = 只读了 KiCad 源码、没跑（源码读法只当线索，本页已有两处被实测推翻，见“耦合和非耦合”一节）。
+本页的原文指 KiCad 自己的手册。
 
 ## 资料
 

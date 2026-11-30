@@ -1,8 +1,8 @@
 # QSPI NOR Flash（WSON-8 / 8 × 6 mm）
 
-3 V、128 Mbit、单颗四线（Quad SPI）NOR Flash 的 WSON-8 封装型号：Micron、Winbond、Macronix 三家的器件事实、订货号规则、状态、8 × 6 和 6 × 5 两种 WSON-8 的尺寸和焊盘兼容、规格书里的设计要求、KiCad 库里有什么；ISSI 只有摘要。Flash 的 AC 时序和由它算出的余量在[并行总线的时序余量和等长容差](bus-timing.md)；ST 官方板用哪一颗 Flash、MCU 的 QUADSPI 引脚在 [ST 官方参考板](st-reference-boards.md) 和 [STM32H7 UFBGA176+25](stm32h7-ufbga176.md)。整理于 2026-11-30。
+3 V、128 Mbit、单颗四线（Quad SPI）NOR Flash 的 WSON-8 封装型号：Micron、Winbond、Macronix 三家的器件事实、订货号规则、状态、8 × 6 和 6 × 5 两种 WSON-8 的尺寸和焊盘兼容、规格书里的设计要求、KiCad 库里有什么；ISSI 只有摘要。Flash 的 AC 时序和由它算出的余量在[并行总线的时序余量和等长容差](bus-timing.md)；ST 官方板用哪一颗 Flash、MCU 的 QUADSPI 引脚在 [ST 的 H7 官方板](st-reference-boards.md) 和 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)。整理于 2026-11-30。
 
-可信度在本页的意思：**原文** = Flash 厂家（Micron、Winbond、Macronix、ISSI）自己的文档和网页；**他厂** = 经销商页面、非厂家的文件和 KiCad 库（库的内容是库作者写的，用脚本读本机库文件，读法见资料表）。页码一律是 PDF 页码。
+本页的原文指 Flash 厂家（Micron、Winbond、Macronix、ISSI）自己的文档和网页。页码一律是 PDF 页码。
 
 ## 资料
 
@@ -18,7 +18,7 @@
 | 经销商 | DigiKey、Microchip USA、Avaq 等经销商页面；一份非 ISSI 官方的 IS25LP128F 规格书 PDF（标 Rev.A7 2022-02-20） | 2026-11-16 | 页面名 | 搜索摘要 |
 | KiCad 库 | KiCad 10.0.8 本机库：`symbols/Memory_Flash.kicad_sym`、`footprints/Package_SON.pretty`、`footprints/Package_DFN_QFN.pretty` | 10.0.8 | 符号名、封装名 | 内联 Python 解析库文件 |
 | 笔记-QSPI | `research/qspi-flash@a9c69ff:docs/research/qspi-flash.md` | 2026-11-16 | 小节号 | 逐字 |
-| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号（U01 等） | 逐字 |
+| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号（U01、V13 等） | 逐字；§3 的 V01–V14 是对原文核过的条目 |
 
 ## 三家器件对比
 
@@ -48,6 +48,7 @@
 - QE = 1 时第 3、7 脚是 IO2、IO3，/HOLD 功能关闭。`W25Q-I p.17` · 原文
 - 引脚：1 /CS、2 DO(IO1)、3 /WP(IO2)、4 GND、5 DI(IO0)、6 CLK、7 /HOLD 或 /RESET(IO3)、8 VCC。`W25Q-D p.7` · 原文
 - `IQ` 只出现在 2021 年的 Rev I 订货表里；2025 年 Rev D 的订货表只列 `IM` / `JM`，§11.1 的订货表列有 `W25Q128JVEIM`，表上写具体供货请联系 Winbond。`W25Q-I p.75–76` `W25Q-D §11.1` `笔记-未核对 U11` · 原文
+- Rev D §11.1 的有效料号表里，WSON-8 8 × 6（E）只列 `W25Q128JVEJM`、`W25Q128JVEIM`，没有 `…IQ`。`W25Q-D p.102`（页脚 101） `笔记-未核对 V13` · 原文
 
 ### Macronix MX25L12833F
 
@@ -97,7 +98,7 @@
 
 ## KiCad 库
 
-- 符号：`Memory_Flash:W25Q128JVE`（Footprint 字段 8 × 6）、`W25Q128JVP`（6 × 5）、`W25Q128JVS`（SOIC-8），都继承 `W25Q32JVZP`；引脚 1 ~CS、2 DO/IO1、3 ~WP/IO2、4 GND、5 DI/IO0、6 CLK、7 ~HOLD/~RESET/IO3、8 VCC、9 EP（passive）；符号里的规格书链接是 2018 年的 Rev C。`KiCad 库` · 他厂
+- 符号：`Memory_Flash:W25Q128JVE`（Footprint 字段 8 × 6）、`W25Q128JVP`（6 × 5）、`W25Q128JVS`（SOIC-8），都继承 `W25Q32JVZP`；引脚 1 ~CS、2 DO/IO1、3 ~WP/IO2、4 GND、5 DI/IO0、6 CLK、7 ~HOLD/~RESET/IO3、8 VCC、9 EP（passive）；符号里的规格书链接是 2018 年的 Rev C。`KiCad 库` `笔记-未核对 V14` · 他厂
 - 没有 3 V 的 MT25QL 符号。`Memory_Flash:MT25QUxxxxxx1xW7` 的描述写 1.8V，引脚编号和名字与 3 V 款相同（1 ~S、2 DQ1、3 ~W/DQ2、4 VSS、5 DQ0、6 C、7 ~RESET/DQ3、8 VCC、9 PAD），Footprint 字段 `Package_DFN_QFN:W-PDFN-8-1EP_6x5mm_P1.27mm_EP3x3mm`，引脚 3、7 的类型是 `input`。`KiCad 库` · 他厂
 - 没有 128 Mbit 的 Macronix 符号；`Memory_Flash:MX25L3233FZN`（32 Mbit、3 V、WSON 6 × 5、EP 3.4 × 4）引脚相同，但第 7 脚叫 `~HOLD/SIO3`；另有 `MX25R3235FZN…`（低压款）。`KiCad 库` · 他厂
 - ISSI：没有可用的 3 V 符号，`IS25WP256D-xM` 是 1.8 V、SOIC-16。`KiCad 库` · 他厂
@@ -126,7 +127,7 @@
 ### 还没核对
 
 - MT25QL128ABA1EW9-0SIT、W25Q128JVEIQ / EIM、MX25L12833FZ2I-10G 在各自官网上的状态（零件页 JS 渲染）；PCN 36228 原文。`笔记-未核对 U11` `笔记-未核对 U12`
-- `W25Q128JVEIQ` 现在还能不能订（Rev D 只列 IM）。
+- `W25Q128JVEIQ` 的实际供货状态：Rev D 的有效料号表不列它（见上面 Winbond 一节），厂家和分销的状态没查。
 - Macronix 零件页 “End of Life (EOL)” 标签的含义。`笔记-未核对 U12`
 - Micron 规格书只读到 2019 年 Rev K 的镜像。`笔记-未核对 U12`
 - Macronix 的 JEDEC ID：笔记没读。

@@ -1,10 +1,10 @@
 # 并行总线的时序余量和等长容差
 
-STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC、LTDC、以太网 RMII）：两端数据手册的时序参数，由它们算出的走线延迟余量，以及厂商指南、从业者和实际板子对等长的说法（SDRAM 地址、命令线最多）。器件选型和封装在 [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md) 和 [QSPI NOR Flash](qspi-nor-flash.md)；MCU 引脚、时钟和硅版本怎么分辨在 [STM32H7 UFBGA176+25](stm32h7-ufbga176.md)；ST 官方板用哪些器件在 [ST 官方参考板](st-reference-boards.md)；DDR3 的等长在 [DDR3 走线](ddr3-routing.md)。整理于 2026-11-30。
+STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC、LTDC、以太网 RMII）：两端数据手册的时序参数，由它们算出的走线延迟余量，以及厂商指南、从业者和实际板子对等长的说法（SDRAM 地址、命令线最多）。器件选型和封装在 [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md) 和 [QSPI NOR Flash（WSON-8 / 8 × 6 mm）](qspi-nor-flash.md)；MCU 引脚、时钟和硅版本怎么分辨在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)；ST 官方板用哪些器件在 [ST 的 H7 官方板](st-reference-boards.md)；DDR3 的等长在 [DDR3 走线](ddr3-routing.md)。整理于 2026-11-30。
 
 本页的余量只算“数据手册 AC 表加 PCB 走线延迟”：没计入串联电阻、反射、串扰、过冲、同步开关噪声、时钟抖动、MCU 和器件封装内部的延迟差，两端 AC 表的测量电平和负载也不同；所以算出的上限是预算算到零的位置。min、max 一律取最坏组合。
 
-可信度在本页的意思：**原文** = MCU（ST）、存储器、PHY、面板的厂家文档，和 SD 规范；**官方板** = ST 官方板的原理图和 BSP 源码；**他厂** = 其他厂商的指南、文章、论坛，和非芯片厂的板子。
+本页的原文指 MCU（ST，含 ST 的 BSP 源码）、存储器、PHY、面板厂家的文档，以及 SD 规范。
 
 ## 资料
 
@@ -39,6 +39,7 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 | Scribd | Scribd 上无署名文档 “Sdram-Routing” | — | — | 搜索摘要；无署名、无出处 |
 | ULX3S | `emard/ulx3s` 的 `ulx3s.kicad_pcb`（16 位 SDR SDRAM，TSOP-II 54，四层） | v3.1.7，commit `6a92cec` | 网络名 | 笔记作者用脚本 `netlen2.py` 只累加 `segment` 和 `arc` 的长度，不含过孔、焊盘短桩、封装内；脚本放在工作目录外，没有提交 |
 | Antmicro | `antmicro/stm32h7-hdmi-board` 的 `.kicad_pcb`（STM32H7，32 位 SDRAM 经 SO-DIMM 插座） | rev 1.0.0，2026-04-01，KiCad 9.0，commit `bc07c51` | 网络名 | 同上；长度是 MCU 到插座，串阻两侧相加 |
+| 面板摘要 | DWIN LN80480T070IA9098、AMPIRE AM-800480HTMQW-T00H、LM700 三种 800 × 480 面板规格的搜索结果摘要 | 2026-11-16 前 | — | 只见搜索摘要，没打开原文；笔记-时序 §5.1 转录 |
 | 笔记-时序 | `research/bus-timing-budget@11da477:docs/research/bus-timing-budget.md` | 2026-11-16 | 小节号 | 逐字 |
 | 笔记-SDRAM等长 | `research/sdram-addr-cmd-matching@c3cabc9:docs/research/sdram-addr-cmd-matching.md` | 2026-11-23 | 小节号 | 逐字 |
 | 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号（U01 等） | 逐字 |
@@ -64,14 +65,14 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 - MB1246 第 2 页（方块图）：FMC 一组红线（A[0..23]、D[0..31]、SDCLK、SDNE1、SDNRAS、SDNCAS、SDNWE）外画椭圆，标 “Same length”，旁注 “90MHz clock”；NBL0–3 和 SDCKE1 是蓝线，不在椭圆里；没有数值容差。`MB1246 p.2` · 官方板
 - 同一页 QSPI 一组标 “Same length”（“133MHz clock”），SD 卡一组 “Same length”（“208MHz clock”），ULPI 一组 “Same length”（“60MHz clock”）；以太网一组没有标。`MB1246 p.2` · 官方板
 - MB1246 全 18 页只有第 16 页（ST-LINK 的 USB）写成数值：“Matched Net Lengths [Tolerance = 0.2mm]” 和 “Impedance Constraint [Min = 85 Max = 95]”。`MB1246 p.16` · 官方板
-- MB1246 的 SDRAM 一侧没有串联电阻、排阻或端接；MCU 一侧多数 FMC 引脚串 33 Ω，NBL0、NBL1 没有（低分辨率图，没有逐根枚举）；这条总线上同时挂着 SRAM（U16）和 NOR（U12）。`MB1246 p.3` `MB1246 p.5` · 官方板
+- MB1246、MB1381 的 SDRAM 总线上的串联电阻、端接和同总线的其他器件，见 [ST 的 H7 官方板](st-reference-boards.md) 的 SDRAM 电路一节。
 - MB1381 第 9 页（SDRAM）右上角红字 “Matched Net Lengths [Tolerance = 100mil]”，红圈 “i” 里写 SDRAM；红圈标在 SDRAM_A[0..11]、SDRAM_D[0..15] 两条总线和 SDNE1、SDCKE1、SDNCAS、SDNRAS、SDNWE、SDCLK 六根线上；BA0、BA1、NBL0、NBL1 旁没有；没写比较对象，没写推导。`MB1381 p.9` · 官方板
 - 同样的 100 mil 注记还在第 5 页（以太网，MII + LAN8740Ai）、第 6 页（PoE，4 处）、第 10 页（eMMC）、第 11 页（QSPI，CS1、CS2、CLK、IO0–IO7 共 11 根）、第 12 页（LCD：R/G/B[0..7]、HSYNC、VSYNC、CLK，DE 和 DISP 没标）、第 17 页（ST-LINK）。`MB1381 p.5` `MB1381 p.6` `MB1381 p.10` `MB1381 p.11` `MB1381 p.12` `MB1381 p.17` · 官方板
 - MB1381 第 11 页 QSPI 的 R65、R69、R30、R31 等是 33 Ω 串阻；第 12 页 LCD 的 RGB 线上没画串阻（MCU 一侧的第 3 页没看）。`MB1381 p.11` `MB1381 p.12` · 官方板
 - MB1381 对 SDRAM、QSPI、LCD 用同一个 100 mil，没有按总线频率区分，是通用的经验值，不是每条总线各自推出来的。依据：`MB1381 p.9` `MB1381 p.11` `MB1381 p.12`。· 推断
-- H743I-EVAL 的 SDRAM 驱动：CASLatency = 3，SDClockPeriod = FMC_SDRAM_CLOCK_PERIOD_2（SDCLK = fmc_ker_ck ÷ 2），ReadBurst = ENABLE，ReadPipeDelay = RPIPE_DELAY_0。`BSP-H743I stm32h743i_eval_sdram.c 第 210–214 行` · 官方板
-- H743I-EVAL 的 QSPI 驱动：STR 模式 ClockPrescaler = 1，注释 “max 108 MHz”（板上是 Micron Flash）；SampleShifting = HALFCYCLE。`BSP-H743I stm32h743i_eval_qspi.c 第 115–116、151 行` · 官方板
-- H743I-EVAL 的 LCD 驱动把 PCPolarity 设为 LTDC_PCPOLARITY_IPC（反相像素时钟）。`BSP-H743I stm32h743i_eval_lcd.c 第 504–507 行` · 官方板
+- H743I-EVAL 的 SDRAM 驱动：CASLatency = 3，SDClockPeriod = FMC_SDRAM_CLOCK_PERIOD_2（SDCLK = fmc_ker_ck ÷ 2），ReadBurst = ENABLE，ReadPipeDelay = RPIPE_DELAY_0。`BSP-H743I stm32h743i_eval_sdram.c 第 210–214 行` · 原文
+- H743I-EVAL 的 QSPI 驱动：STR 模式 ClockPrescaler = 1，注释 “max 108 MHz”（板上是 Micron Flash）；SampleShifting = HALFCYCLE。`BSP-H743I stm32h743i_eval_qspi.c 第 115–116、151 行` · 原文
+- H743I-EVAL 的 LCD 驱动把 PCPolarity 设为 LTDC_PCPOLARITY_IPC（反相像素时钟）。`BSP-H743I stm32h743i_eval_lcd.c 第 504–507 行` · 原文
 
 ## SDR SDRAM
 
@@ -81,7 +82,7 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 
 | 参数 | rev Y | rev V |
 |---|---|---|
-| SDCLK 最高 | 100 MHz（1.8–3.6 V，20 pF）`DS12110 p.160` | 110 MHz（2.7–3.6 V，20 pF）`DS12110 p.266` |
+| SDCLK 最高 | 见 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md) 的 FMC、SDRAM 和 QUADSPI 的时钟一节 | 同 |
 | SDCLK 周期 tw(SDCLK) | 2·Tfmc_ker_ck − 1 … 2·Tfmc_ker_ck + 0.5 ns | 同 |
 | 读：数据建立 tsu / 保持 th | min 3 / min 0 ns | 同 |
 | 读：地址有效 td | max 1.5 ns | 同 |
@@ -141,7 +142,7 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 |---|---|---|
 | 数据，rev Y | +500 ps（5 − 3 − 1.5），72 mm（86） | −4000 ps（−(5 + 0 − 1.0)），−580 mm |
 | 数据，rev V | +2500 ps（5 − 1 − 1.5），362 mm（431） | −4000 ps |
-| 地址、SDNWE、SDNE | +2000 ps（5 − 1.5 − 1.5），290 mm（345） | 地址 −4000 ps（th 表里没有，按 0）；SDNWE、SDNE −4500 ps（−(5 + 0.5 − 1.0)） |
+| 地址、SDNWE、SDNE | +2000 ps（5 − 1.5 − 1.5），290 mm（345） | 地址 −4000 ps：th 表里没有，按 0 算，这一格是推断；SDNWE、SDNE −4500 ps（−(5 + 0.5 − 1.0)） |
 | SDNRAS、SDNCAS | +2500 ps（5 − 1 − 1.5），362 mm | −4500 ps |
 
 - 80 MHz（T/2 = 6.25 ns）：数据上限 rev Y +1750 ps（254 mm）、rev V +3750 ps（543 mm），地址 +3250 ps（471 mm），数据下限 −5250 ps。66.7 MHz（T/2 = 7.5 ns）：数据上限 rev Y +3000 ps（435 mm）、rev V +5000 ps（725 mm），地址 +4500 ps，数据下限 −6500 ps。（算：同上） `DS12110 p.163 表 72` `ISSI-B1 p.16` · 原文
@@ -149,7 +150,8 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 
 ### 地址和命令线
 
-- SDCLK 周期取下限 9 ns（fmc_ker_ck = 200 MHz 时 2 × 5 − 1）时，地址窗口两侧各少 500 ps：+1500 ps（217 mm）/ −3500 ps（算：4.5 − 1.5 − 1.5；−(4.5 + 0 − 1.0)）。`DS12110 p.163 表 72` `ISSI-C p.16` · 原文
+- SDCLK 周期取下限 9 ns（fmc_ker_ck = 200 MHz 时 2 × 5 − 1）时，地址窗口的建立一侧少 500 ps，为 +1500 ps（217 mm）（算：4.5 − 1.5 − 1.5）。`DS12110 p.163 表 72` `ISSI-C p.16` · 原文
+- 同样条件下保持一侧为 −3500 ps（−(4.5 + 0 − 1.0)），其中地址保持按 0 算（DS12110 表里没有这个值）。依据：`DS12110 p.163 表 72` `ISSI-C p.16` `笔记-SDRAM等长 §1.3`。· 推断
 - 再假设 SDRAM 输入边沿 2 ns（按 ISSI 注 2 加 0.5 ns），两项叠加后地址窗口 +1000 ps（145 mm）/ −3000 ps（−435 mm）；2 ns 边沿是假设，没有 IBIS。依据：`ISSI-C p.16 注 2` `DS12110 p.163 表 72` `笔记-SDRAM等长 §1.3`。· 推断
 - MCU 端时钟串 33 Ω 时，SDRAM 处时钟约晚 0.2 ns：33 Ω × (CLK 引脚 2–4 pF + 12.9 mm × 0.138 pF/mm)，建立方向上限加这么多、保持方向下限收紧这么多；阻值是假设，粗估。依据：`ISSI-B1 p.14` `笔记-SDRAM等长 §1.3`。· 推断
 - CKE 在 DS12110 里没有 td，按地址算是 +2000 ps；保持方向未知。`DS12110 p.163 表 72` `笔记-SDRAM等长 §1.3` · 推断
@@ -165,14 +167,14 @@ STM32H743 外接的几条并行总线（FMC 上的 SDR SDRAM、QUADSPI、SDMMC�
 
 ### SDCLK 的负载
 
-- 3.3 V 时单线走线电容 ≤ 20 pF，总负载 ≤ 30 pF。`AN4938 §9.4.2 p.41` · 原文
+- 3.3 V 时单线走线电容 ≤ 20 pF，总负载 ≤ 30 pF；1.8 V 时 15 / 20 pF。`AN4938 §9.4.2 p.41` · 原文
 - 按 C′ = 0.138 pF/mm，减去 SDRAM CLK 引脚 4 pF，时钟线最长约 116 mm（算：(20 − 4) / 0.138），粗估。依据：`AN4938 §9.4.2` `ISSI-B1 p.14`。· 推断
 
 ### ST 的走线要求
 
 - 参考面 GND 或 PWR（PWR 要加 10 nF 缝合电容）；阻抗 50 Ω ± 10%；走线 < 120 mm，超过要端接。`AN4938 §9.4.2 p.41` · 原文
 - 等长：数据组内 ±10 mm；“Match the clock traces to the data/address group traces within ±10 mm”；“Match the clock traces to each signal trace in the address and command groups to within ±10 mm (with maximum of <= 20 mm)”。`AN4938 §9.4.2 p.41` · 原文
-- 数据线与地址 / 控制线放不同层，同层要隔 5 mm；SDCLK 放内层，离其他信号 ≥ 3 倍线宽，过孔尽量少，“Avoid using serpentine routing”。`AN4938 §9.4.2 p.41` · 原文
+- 数据线与地址 / 控制线尽量放不同层，原话带 “if possible”，同层要隔 5 mm（`笔记-未核对 §7`）；SDCLK 放内层，离其他信号 ≥ 3 倍线宽，过孔尽量少，“Avoid using serpentine routing”。`AN4938 §9.4.2 p.41` · 原文
 - F7 的 AN4661 有逐字相同的四条（数据 ±10 mm，时钟对数据 / 地址 ±10 mm，时钟对每根地址 / 命令 ±10 mm、最大 ≤ 20 mm）。`AN4661 §8.4.3 p.46` · 原文
 - ±10 mm（约 69 ps）是 100 MHz rev Y 写数据线单边上限 +500 ps 的 14%、窗口总宽 4.5 ns 的 3%（算：69 / 500，69 / 4500）；AN4938 没写推导，它是把没算的串扰、抖动、封装差等打包的经验值。依据：`AN4938 §9.4.2` 和上面的写方向表。· 推断
 
@@ -227,7 +229,7 @@ MCU 一侧，SDR 模式，2.7–3.6 V，CL = 20 pF（都是原文）：
 | 数据输出保持 th(OUT) | min 0 ns | min 0.5 ns |
 
 - DDR 模式最高 100 MHz，ts 2.5、th 1 ns，tv(OUT) max 6 ns（DHHC = 0）。`DS12110 p.271 表 172` · 原文
-- W25Q128JV：tCLQV（CLK 低到输出有效）max 6 ns，tCLQX（输出保持）min 1.5 ns，tDVCH（数据输入建立）min 1 ns，tCHDX（数据输入保持）min 2 ns；时钟上限见 [QSPI NOR Flash](qspi-nor-flash.md)。`W25Q-D §9.6 p.91` · 原文
+- W25Q128JV：tCLQV（CLK 低到输出有效）max 6 ns，tCLQX（输出保持）min 1.5 ns，tDVCH（数据输入建立）min 1 ns，tCHDX（数据输入保持）min 2 ns；时钟上限见 [QSPI NOR Flash（WSON-8 / 8 × 6 mm）](qspi-nor-flash.md)。`W25Q-D §9.6 p.91` · 原文
 - W25Q128JV 的 AC 测量负载 30 pF。`W25Q-D §9.5 p.90` · 原文
 
 ### 余量
@@ -280,7 +282,7 @@ MCU 一侧，HS 模式（f_PP ≥ 50 MHz），CL = 30 pF（都是原文）：
 
 ### ST 的走线要求
 
-- 参考面 GND 或 PWR；50 Ω ± 10%；“保持数据与时钟的长度相等”；“数据与时钟的最大偏差应小于 250 ps @ 10 mm”；走线 < 120 mm，超过要端接；走线电容 ≤ 20 pF（3.3 V）、≤ 15 pF（1.8 V）；走线电感 < 16 nH；CMD 和数据线加推荐的上拉；数据线之间、数据与 CK、CK 与 CMD 的不一致 < 10 mm；数据线之间过孔数量相同。`AN4938 §9.4.1 p.40` · 原文
+- 参考面 GND 或 PWR；50 Ω ± 10%；保持数据与时钟的长度相等；数据与时钟的最大偏差应小于 250 ps @ 10 mm；走线 < 120 mm，超过要端接；走线电容 ≤ 20 pF（3.3 V）、≤ 15 pF（1.8 V）；走线电感 < 16 nH；CMD 和数据线加推荐的上拉；数据线之间、数据与 CK、CK 与 CMD 的不一致 < 10 mm；数据线之间过孔数量相同。`AN4938 §9.4.1 p.40` · 原文
 
 ### 不一致
 
@@ -307,7 +309,7 @@ MCU 一侧，HS 模式（f_PP ≥ 50 MHz），CL = 30 pF（都是原文）：
 
 ### 余量
 
-MCU 在一个沿变化、面板在对侧沿采样（半周期）时，s = t_dat − t_clk 的窗口：上限 T/2 − tv(DATA) − Tdsu，下限 −(T/2 + th(DATA) − Tdhd)。前四行原文（算，输入 `DS12110 p.295 表 190` 和面板表），最后一行的 8 ns 面板值只有搜索摘要，推断：
+MCU 在一个沿变化、面板在对侧沿采样（半周期）时，s = t_dat − t_clk 的窗口：上限 T/2 − tv(DATA) − Tdsu，下限 −(T/2 + th(DATA) − Tdhd)。前四行原文（算，输入 `DS12110 p.295 表 190` 和面板表）；最后一行用的 8 ns 是 `面板摘要` 里的他厂值，这一行推断：
 
 | 面板和像素时钟 | 上限 | 下限 |
 |---|---|---|
@@ -319,7 +321,7 @@ MCU 在一个沿变化、面板在对侧沿采样（半周期）时，s = t_dat 
 
 - 若 MCU 和面板在同一个沿动作（不是半周期路径），保持方向 th(DATA) = 0 对面板 Tdhd 10–12 ns，要数据线多出 10–12 ns 的延迟（约 1.5–1.7 m 线），做不到；所以像素时钟极性要让 MCU 的变化沿和面板的采样沿相反。依据：`DS12110 p.295 表 190` `RK043 §7.3.1` `NHD p.9`。· 推断
 - 30 pF 的测试负载约合 217 mm 线（算：30 / 0.138），还要减去面板和 FPC 的输入电容（没有数据）。依据：`DS12110 p.295`。· 推断
-- 其他 800 × 480 面板只见到搜索摘要：DWIN LN80480T070IA9098 33.3 MHz typ、8 ns；AMPIRE AM-800480HTMQW-T00H 28–40 MHz、8 ns；LM700 33.26 MHz、6 ns。`笔记-时序 §5.1` · 原文
+- 其他 800 × 480 面板只见到搜索摘要：DWIN LN80480T070IA9098 33.3 MHz typ、8 ns；AMPIRE AM-800480HTMQW-T00H 28–40 MHz、8 ns；LM700 33.26 MHz、6 ns。`面板摘要` `笔记-时序 §5.1` · 他厂
 
 ## RMII
 
@@ -384,7 +386,8 @@ MCU 在一个沿变化、面板在对侧沿采样（半周期）时，s = t_dat 
 - LAN8742A 只读了 2013 年 Rev 1.1 的镜像，官网现行版没读到。`笔记-未核对 U01`
 - RMII 联盟规格书的时序数没读。
 - ps/mm 换算用的 εr 是嘉立创反推值，mm 数有约 ±4% 的不确定。`笔记-未核对 U18`
-- MB1246 第 2 页的 “90MHz clock” 和 BSP 里 SDCLK 配置的关系；MB1246 的 33 Ω 串阻只在低分辨率图上看了分布。`笔记-未核对 U07`
+- MB1246 第 2 页的 “90MHz clock” 和 BSP 里 SDCLK 配置的关系。`笔记-未核对 U07`
+- 写方向的地址保持：DS12110 的表里没有。笔记-时序 §2.1 用命令信号的保持 0.5 ns 代替，地址下限算成 −4500 ps（它的写方向表）；笔记-SDRAM等长 §1.3 按 0 算，得 −4000 ps。本页按 0 写。待对原文。
 - MB1381 红圈 “i” 背后的 Altium 规则本体（没有 AD 工程），100 mil 是组内两两还是对时钟。
 - NXP 的 ±50 mil 相对什么。
 - Cadence 论坛、TI E2E、Scribd 只有搜索摘要或无署名；Intel 的 DDR2 例子（“+250 mils (+5 mm) or ±50 ps”）只见搜索摘要，没收。

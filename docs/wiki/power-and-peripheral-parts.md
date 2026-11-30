@@ -1,6 +1,6 @@
 # 稳压器和外设器件
 
-稳压器、输入保护和外设器件（以太网 PHY、SD 电平转换、CAN、LCD 面板和背光、摄像头、音频 codec、异步 SRAM）的规格书事实：输入范围、电流、频率、封装、外置件、供电轨、上电顺序、在产状态、KiCad 自带库里有没有。STM32H7 自己的电源脚和上电要求在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)；ST 官方板上这些器件怎么接在 [ST 的 H7 官方板](st-reference-boards.md)；SDRAM 在 [32 位 SDRAM](sdram-32bit-bga.md)，QSPI Flash 在 [QSPI NOR Flash](qspi-nor-flash.md)。整理于 2026-11-30。
+稳压器、输入保护和外设器件（以太网 PHY、SD 电平转换、CAN、LCD 面板和背光、摄像头、音频 codec、异步 SRAM）的规格书事实：输入范围、电流、频率、封装、外置件、供电轨、上电顺序、在产状态、KiCad 自带库里有没有。STM32H7 自己的电源脚和上电要求在 [STM32H7 的 UFBGA176+25](stm32h7-ufbga176.md)；ST 官方板上这些器件怎么接在 [ST 的 H7 官方板](st-reference-boards.md)；SDRAM 在 [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md)，QSPI Flash 在 [QSPI NOR Flash（WSON-8 / 8 × 6 mm）](qspi-nor-flash.md)。整理于 2026-11-30。
 
 ## 资料
 
@@ -10,7 +10,8 @@
 |---|---|---|---|---|
 | 笔记-电源 | `research/power-budget@4aa9477:docs/research/power-budget.md` | 2026-11-16 | 小节号 | 逐字；笔记里 [读] 为规格书原文，[估] 为估算 |
 | 笔记-引脚复用 | `research/h7-peripheral-pinmux@bf46454:docs/research/h7-peripheral-pinmux.md` | 2026-11-16 | 小节号；规格书页码是 PDF 页序 | 逐字 |
-| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号 | 逐字 |
+| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号；V 条目里的页码是 PDF 页码 | 逐字；§3 的 V01–V14 是对规格书核过的条目，订货表渲染成图读 |
+| Vishay SMBJ | Vishay SMBJ5.0A–SMBJ188A 规格书（vishay.com/docs/88392/smbj.pdf） | Rev 09-Jan-2024 | PDF 页码 | 笔记-未核对 V06 转录 |
 | TI规格书 | TI 官网数据手册 `ti.com/lit/ds/symlink/<料号>.pdf`：LMR51420、TPS54202、LMR33620、TPS62933、TPS62A02、TPS563201、TPS62130A、TPS7A20、LP5907、TLV755P、TPS61169（SNVSA40B）、TPS61165（SLVS790E）、LM74700-Q1（SNOSD17G）、TPS2663（SLVSE94G）、TPS25947、TLV320AIC3104（SLAS510G，2021-02）、TCAN1042H（SLLSES7D）、TCAN33x（SLLSEQ7F）、ISO1042（SLLSF09F）、SN6505A/B（SLLSEP9I）、DP83825I（SNLS638C）、DP83826（SNLS647I）、TXS0206A（SCES833B）、TXS02612（SCES682C） | 2026-11-16 下载 | 见上 | pdftotext；表格的列在文字层里有错位，笔记里注明了的写在条目里 |
 | TI产品页 | `ti.com/product/<料号>` | 2026-11-16 读 | — | WebFetch；只取在产状态 |
 | LT3465页 | ADI LT3465 产品页 | 2026-11-16 读 | — | 网页 |
@@ -39,7 +40,7 @@
 | 布局示例 | §9.4.2 | §7.4.2 | §10.2 |
 
 - 规格书写明 LMR51420 与 TPS54202、TPS54302 引脚兼容。`笔记-电源 §2a` · 原文
-- LMR51420 的后缀 X 是 500 kHz、Y 是 1.1 MHz：订货表在文字层里列错位，按表的先后推断。`笔记-电源 §2a` · 推断
+- LMR51420 的订货后缀：X = 500 kHz，Y = 1.1 MHz；带 F 的是强制 PWM（XFDDCR、YFDDCR），不带的是 PFM（XDDCR、YDDCR）。四个都是 Active Production，SOT-23-THIN（DDC）6 脚。`笔记-未核对 V04`（SLUSEF6C p.3 器件对照表，渲染成图读；p.26 订货附录） · 原文
 - TPS54202 规格书的设计示例算出的最小电感是 13.7 µH。`笔记-电源 §2a` · 原文
 - TPS62933：3.8–30 V，3 A，绝对最大 32 V，SOT583-8（0.5 mm 脚距），Active。`笔记-电源 §2a` · 原文
 
@@ -58,6 +59,8 @@
 | 软启动 | 内部约 1 ms（EN 拉高到 VFB = 0.56 V） | 1.0 ms | 软启动脚可编程 |
 | 布局示例 | §8.4.2 | §7.4.2 | §11.2 |
 
+- TPS62A02PDDCR：订货附录写 SOT-23-THIN（DDC）6 脚，Active Production；引脚 1 EN、2 GND、3 SW、4 VIN、5 PG、6 FB；VIN、EN、PG 绝对最大 6.5 V。`笔记-未核对 V05`（TPS62A02 p.21、p.3、p.4） · 原文
+
 ## 低噪声 LDO
 
 下表都是原文，出处 `笔记-电源 §2d`；状态来自 `TI产品页`。
@@ -74,7 +77,8 @@
 | 外置件 | 输入、输出各 1 µF 陶瓷，不需要旁路电容 | 输入、输出各 1 µF | — |
 | 布局示例 | §7.4.2 | §7.4.2 | 有（含 DBV） |
 
-- 定电压订货号：TPS7A2033PDBVR（3.3 V）、TPS7A2018PDBVR（1.8 V），“P” 为带输出放电的版本，DBV = SOT-23-5；订货表的封装列在文字层里错位，靠型号后缀判断。LP5907MFX-3.3/NOPB、LP5907MFX-1.8/NOPB；TLV75518PDBVR（1.8 V）。`笔记-电源 §2d` · 原文
+- 定电压订货号：TPS7A2033PDBVR（3.3 V）、TPS7A2018PDBVR（1.8 V），“P” 为带输出放电的版本；LP5907MFX-3.3/NOPB、LP5907MFX-1.8/NOPB；TLV75518PDBVR（1.8 V）。`笔记-电源 §2d` · 原文
+- TPS7A2033PDBVR、TPS7A2018PDBVR 在订货附录里是 SOT-23（DBV）5 脚，Active Production；附录渲染成图读（文字层会把这几行错配成别的封装）。`笔记-未核对 V05`（TPS7A20 p.45、p.42） · 原文
 - SOT-23-5（DBV）的结到环境热阻：TPS7A20 187.1 ℃/W，LP5907 193.4 ℃/W；热信息表在文字层里有错位，按各自第一行的 DBV 列读。`笔记-电源 §2d` · 原文
 - LP5907、TPS7A20 的启动时间在数百 µs 量级，短于 TPS62A02 约 1 ms 的软启动。`笔记-电源 §3` · 推断
 
@@ -95,11 +99,14 @@
 | 外置件 | 电感（推荐 4.7–10 µH）、肖特基二极管（耐压须超过 OVP）、输出电容 1–10 µF；内部补偿 | 电感、肖特基、COMP 电容（外部补偿） | 电感、肖特基 |
 | 布局示例 | §7.5.2 | §11.2 | 没读 |
 
+- TPS61169DCKR：订货附录写 SC70（DCK）5 脚，Active Production；封装图 DCK0005A 的脚距 0.65 mm。`笔记-未核对 V05`（TPS61169 p.18、p.21） · 原文
+
 ## 输入保护
 
 - LM74700-Q1 理想二极管控制器（外置 N-MOSFET）：输入 3.2–65 V，反向耐压 −65 V，压降 20 mV，SOT-23-6（DBV）或 SOT-23-8；没有过压保护；规格书订货表写 Active。`笔记-电源 §2f` · 原文
 - TPS2663x eFuse：4.5–60 V，绝对最大 67 V，6 A，31 mΩ；可配外置 N-FET 做反接保护；固定过压钳位 35 V / 39 V 的变体是 TPS26633 / TPS26635，可调过压切断是 TPS26630 / TPS26631；VQFN-24 4 × 4 mm 0.5 mm（RGE）或 HTSSOP-20（PWP）。`笔记-电源 §2f` · 原文
 - TPS25947：输入 2.7–23 V，绝对最大 28 V。`笔记-电源 §2f` · 原文
+- Vishay SMBJ 系列 TVS：SMBJ18A 的 VWM 18 V、VBR 20.0–22.1 V、IPP 20.5 A、最大钳位 VC 29.2 V；SMBJ24A 的 VWM 24 V、IPP 15.4 A、VC 38.9 V。`Vishay SMBJ p.2` `笔记-未核对 V06` · 原文
 
 ## KiCad 自带库
 
@@ -107,6 +114,8 @@
 
 - 有符号：`Regulator_Switching:TPS54202DDC`、`LMR33620ADDA/BDDA/CDDA`、`TPS62933`、`TPS62A02PDDC`、`TPS62A02DRL`、`TPS563201`、`TPS563208`、`TPS62130A`；`Regulator_Linear:TPS7A20xxxDBV`（1 IN、2 GND、3 EN、4 NC、5 OUT）、`LP5907MFX-3.3`、`LP5907MFX-1.8`、`TLV75518PDBV`；`Driver_LED:TPS61165DBV`（1 VIN、2 CTRL、3 SW、4 GND、5 COMP、6 FB）、`TPS61165DRV`、`LT3465`、`LT3465A`；`Power_Management:LM74700`（1 VCAP、2 GND、3 EN、4 CATHODE、5 GATE、6 ANODE）；`TPS26630RGE`、`TPS26631PWP`。`笔记-电源 §2` · 他厂
 - 没有 `LMR51420` 的符号；`Regulator_Switching:LMR51430`（3 A，同封装）的引脚是 1 GND、2 SW、3 VIN、4 FB、5 EN、6 CB。没有 TPS61169 的符号，封装 `SOT-353_SC-70-5` 在。`笔记-电源 §2a` `笔记-电源 §2e` · 他厂
+- 外设器件：没有 TLV320AIC3104（`Audio.kicad_sym` 里只有 TLV320AIC3100）、TCAN1042、IS42S32800J 的符号；有 LAN8742A、MCP2562、TPS62A02、TPS7A20、TPS61165 的符号。封装都在，含 `Texas_RHB0032E_VQFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm`、`SOIC-8_3.9x4.9mm_P1.27mm`、`RJ45_Wuerth_7499010211A_Horizontal`、`Hirose_FH12-40S-0.5SH_1x40-1MP_P0.50mm_Horizontal`、`microSD_HC_Hirose_DM3AT-SF-PEJM5`、`Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal`。`笔记-未核对 V14` · 他厂
+- LMR51420 规格书的引脚表（表 6-1）也是 1 GND、2 SW、3 VIN、4 FB、5 EN、6 CB。`笔记-未核对 V04`（SLUSEF6C p.3） · 原文
 - `TPS62A02PDDC` 的引脚 1 EN、2 GND、3 SW、4 VIN、5 PG、6 FB，与规格书 DDC 引脚表一致；`TPS61165DBV` 与规格书 DBV 引脚表一致。`笔记-电源 §2b` `笔记-电源 §2e` · 他厂
 - 封装：`Package_TO_SOT_SMD:SOT-23-6`、`SOT-23-5`、`SOT-563`、`SOT-583-8`；`Package_SO:Texas_HSOP-8-1EP_3.9x4.9mm_P1.27mm_ThermalVias`；`Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.68x1.68mm_ThermalVias`；`Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm`。都在。`笔记-电源 §2` · 他厂
 
@@ -134,6 +143,7 @@
 
 - Microchip MCP2562FD：SOIC-8（1.27 mm）、3 × 3 DFN-8（0.65 mm）、PDIP-8；VDD（pin 3）4.5–5.5 V，VIO（pin 5）1.8–5.5 V；STBY（pin 8）悬空即待机，须由 GPIO 拉低。`MCP2562FD p.1、9、19、25` `笔记-引脚复用 §6.4` · 原文
 - TI TCAN1042：SOIC-8（D）1.27 mm，VSON-8（DRB）3 × 3 mm；VCC 4.5–5.5 V；V 款的 VIO 3–5.5 V；全系列没有 3.3 V 单电源款；H、G、V 后缀的区别见规格书 p.1。`笔记-引脚复用 §6.4`（p.1、8） · 原文
+- TCAN1042HGVDR（SLLSES7D）：订货附录写 SOIC（D）8 脚，Active Production；D 封装 V 款引脚 1 TXD、2 GND、3 VCC、4 RXD、5 VIO、6 CANL、7 CANH、8 STB（高电平待机）；TXD、STB 的内部上拉接到 VIO；VIO 3–5.5 V，VCC 4.5–5.5 V；SOIC 本体 4.90 × 3.91 mm。引脚与 MCP2562 逐位相同（MCP2562：1 TXD、2 VSS、3 VDD、4 RXD、5 VIO、6 CANL、7 CANH、8 STBY）。`笔记-未核对 V02`（p.33、p.5、p.21、p.29、p.1） · 原文
 - TCAN1042 非 V 款的 RXD 高电平驱动到 VCC（约 5 V）。`笔记-引脚复用 §6.4`（p.21） · 原文
 - TCAN1042 的电流：VIO 正常模式典型 90 µA、最大 300 µA；显性（60 Ω）典型 40 mA、最大 70 mA，隐性 1.5 / 2.5 mA；平均功耗 52 mW（500 kbps、25 % 显性），最坏平均 124 mW（5.5 V、1 Mbps、50 % 显性、50 Ω）。`笔记-电源 §1.1`（表 7.7） `笔记-电源 §1.4`（表 7.6、7.7） · 原文
 - TI TCAN332/TCAN337：SOIC-8（1.27 mm）、SOT-23-8（DCN，0.65 mm，读封装图）；VCC 3.0–3.6 V，单 3.3 V；非 G 款 1 Mbps，G 款 5 Mbps；总线故障保护 ±14 V；Active。`笔记-引脚复用 §6.4`（p.5、33–35） · 原文
@@ -161,9 +171,11 @@
 
 ## 音频 codec
 
-- TI TLV320AIC3104：VQFN-32（RHB）5 × 5 mm；AVDD（脚 25，DAC）2.7–3.6 V，标称 3.3 V；DRVDD（脚 18，ADC 和输出驱动）、DRVDD（脚 24，输出驱动）2.7–3.6 V；DVDD（脚 32，数字内核）1.525–1.95 V，标称 1.8 V；IOVDD（脚 7）1.1–3.6 V；Active。`笔记-电源 §4.2`（表 7-1、8.3） `笔记-引脚复用 §6.6`（p.95） · 原文
+- TI TLV320AIC3104：VQFN-32（RHB）5 × 5 mm；AVDD（脚 25，DAC）2.7–3.6 V，标称 3.3 V；DRVDD（脚 18，ADC 和输出驱动）、DRVDD（脚 24，输出驱动）2.7–3.6 V；DVDD（脚 32，数字内核）1.525–1.95 V，标称 1.8 V；IOVDD（脚 7）1.1–3.6 V；Active（产品页和规格书订货附录一致）。`笔记-电源 §4.2`（表 7-1、8.3） `笔记-引脚复用 §6.6`（p.95） `笔记-未核对 V01` `笔记-未核对 V03` · 原文
+- AIC3104 的 I2C 地址 0011000（0x18）；散热焊盘接 DRVSS。`笔记-未核对 V03`（SLAS510G p.45、p.5、p.92） · 原文
 - AIC3104 典型电路（图 11-1）：AVDD、DRVDD、DVDD、IOVDD 各 0.1 µF 加 1 µF，AVDD 上另有 10 µF；图上写成 0.1 mF、1 mF，按量级读作 µF。`笔记-电源 §4.2` · 原文
-- AIC3104 上电：规格书说器件对上电顺序极为宽容，最稳妥的顺序是先 IOVDD，再 AVDD 和 DRVDD（t1 最小 0），最后 DVDD（t2：AVDD 到 DVDD 0–5 ms；t3：IOVDD 到 DVDD 最小 0）；RESET 保持低直到所有电源稳定；模拟电源任何时候都不得低于 DVDD。`笔记-电源 §4.2`（§12，图 12-1，表 12-1，p.91） · 原文
+- AIC3104 上电：规格书说器件对上电顺序极为宽容，最稳妥的顺序是先 IOVDD，再 AVDD 和 DRVDD（t1 最小 0），最后 DVDD（t2：AVDD 到 DVDD 0–5 ms；t3：IOVDD 到 DVDD 最小 0）；RESET 保持低直到所有电源稳定；模拟电源任何时候都不得低于 DVDD。`笔记-电源 §4.2`（§12，图 12-1，表 12-1，p.91） `笔记-未核对 V03` · 原文
+- AIC3104 上电后必须硬件复位：RESET 脚拉低至少 10 ns；建议在 RESET 脚和 DVSS 之间加至少 1 nF 的电容。`笔记-未核对 V03`（SLAS510G p.22，§10.3.1） · 原文
 - AIC3104 的电流（表 8.5，只有典型值）：立体声 DAC 到单端耳机、无信号时 IDRVDD + IAVDD 6.7 mA，DVDD 2.3 mA；立体声 ADC 录音 48 ksps 时 4.31 mA，DVDD 2.45 mA；PLL 开另加 1.4 mA，DVDD 另加 0.9 mA；没有单独的 IOVDD 电流。`笔记-电源 §1.2` `笔记-电源 §1.3` · 原文
 - AIC3104 输出：每路最大输出功率 16 Ω 时 30 mW、32 Ω 时 15 mW；耳机最小负载 16 Ω，线路输出最小负载 10 kΩ。`笔记-电源 §1.2`（§8.5、§10.3.7、表 8.3） · 原文
 - Cirrus WM8994（ST H743I-EVAL、H747I-DISCO 用 WM8994ECS）：72 球 W-CSP 4.5 × 4.0 mm，0.5 mm；AVDD2、CPVDD、LDO2VDD 必须外供 1.71–2.0 V（合计约 2–3 mA）；AVDD1、DBVDD、SPKVDD 可用 3.3 V；内部 LDO 可产生 AVDD1 和 DCVDD；cirrus.com 标 Active。`笔记-引脚复用 §6.6`（p.1、12、31、361） · 原文
@@ -180,6 +192,7 @@
 
 - LP5907 的噪声：首页写 < 6.5 µVrms（条件笔记没记） `笔记-电源 §2d` · 电气表里 IOUT = 1 mA 时典型 10 µVrms `笔记-电源 §2d`
 - MCP2562FD 的数据速率：p.1 写到 8 Mbps `MCP2562FD p.1` · p.3 只保证到 5 Mbps `MCP2562FD p.3`
+- TLV320AIC3104 的 RθJA，同一份规格书里：绝对最大额定值表写 44 °C/W `笔记-未核对 V03`（SLAS510G p.7）· 表 8.4 写 31.9 °C/W `笔记-未核对 V03`（SLAS510G p.8）
 
 ## 未核对
 
@@ -191,9 +204,7 @@
 
 ### 还没核对
 
-- LMR51420 的后缀含义（X/Y 对应的频率）：笔记-未核对 U05 记为已核掉，核对内容不在本页用到的条目里。`笔记-电源 §6` 第 11 条 `笔记-未核对 U05`
 - TPS61165 的 OVP：笔记-电源 §2e 写 37–38 V，笔记-引脚复用 §6.5 写 37 / 38 / 39 V。待对原文。
-- SMBJ24A 的最大钳位约 38.9 V（15.4 A）是笔记-电源的作者凭记忆写的；笔记-未核对 U05 记为已核掉，核对内容不在本页用到的条目里。`笔记-电源 §2f` `笔记-未核对 U05`
 - TPS563201 的 UVLO，TLV755P 的 PSRR 和压差，LT3465 的设电流、调光、补偿：没读。`笔记-电源 §6` 第 11 条
 - 各规格书的“推荐布局图”只确认有这一节，没审内容；各 DC-DC 的纹波、效率、热没算。`笔记-电源 §6` 第 13、14 条 `笔记-未核对 U09`
 - KiCad 库的符号和封装只核了存在和引脚号，没核焊盘尺寸，也没逐个看引脚电气类型。`笔记-电源 §6` 第 17 条 `笔记-未核对 U06`

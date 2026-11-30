@@ -1,6 +1,6 @@
 # 叠层：官方建议和公开设计
 
-瑞芯微对 RK3568 的叠层建议（4 层、6 层）和两块官方参考板的层用法，ST 对 STM32H7 的叠层建议和 ST 官方板，以及公开的 BGA 加存储器板子的层数、层序和过孔。不讲 DDR 各组信号走哪层、参考面和换层过孔（见 [ddr3-routing.md](ddr3-routing.md)），不讲球区扇出和每圈球的出线统计（见 [bga-fanout.md](bga-fanout.md)），不讲嘉立创的叠层和阻抗数据（见 [fab-capability.md](fab-capability.md)）。整理于 2026-11-30。
+瑞芯微对 RK3568 的叠层建议（4 层、6 层）和两块官方参考板的层用法，ST 对 STM32H7 的叠层建议和 ST 官方板，以及公开的 BGA 加存储器板子的层数、层序和过孔。不讲 DDR 各组信号走哪层、参考面和换层过孔（见 [DDR3 走线](ddr3-routing.md)），不讲球区扇出和每圈球的出线统计（见 [BGA 扇出](bga-fanout.md)），不讲嘉立创的叠层和阻抗数据（见 [板厂工艺能力](fab-capability.md)）。整理于 2026-11-30。
 
 ## 资料
 
@@ -14,8 +14,8 @@
 | 笔记-布板要求 | `research/rk3568-ddr3-layout-requirements@0f8982f:docs/research/rk3568-ddr3-layout-requirements.md` | 2026-11-26 | 小节 | 逐字 |
 | HDG | Rockchip《RK3568 Hardware Design Guide》EN | V1.2，2022-01-26 | 页脚页码（PDF 页序 = 页脚 + 19） | 笔记读 PDF；图 3-1、3-2 的表看页面图（PDF 第 171 页） |
 | CHK | Rockchip《RK3568 Schematic and PCB Review Checklist》CN，工作表 `DRAM` | V1.0 | 条目号 | 笔记-布板要求读 |
-| LP4X 说明 | Rockchip LPDDR4X 模板附带的“核心板设计重点说明”（.doc） | 笔记未记 | 无页码 | 抽出的文字 |
-| LP4X 板 | Rockchip 模板板文件 `RK3568_Template_LP4XD200P132SD6_43x28_1600MHz` 的 `.brd`（一颗 LPDDR4/4X） | 笔记未记 | 见上 | KiCad 10.0.8 只读导入 Allegro `.brd` 后统计；叠层厚度用 `strings` 从材料串间接读出，层序按对称推的 |
+| LP4X 说明 | Rockchip LPDDR4X 模板附带的“核心板设计重点说明”（.doc） | 随模板发布，版本未写 | 无页码 | 抽出的文字 |
+| LP4X 板 | Rockchip 模板板文件 `RK3568_Template_LP4XD200P132SD6_43x28_1600MHz` 的 `.brd`（一颗 LPDDR4/4X） | V10，2021-02-01（文件名） | 见上 | KiCad 10.0.8 只读导入 Allegro `.brd` 后统计；叠层厚度用 `strings` 从材料串间接读出，层序按对称推的 |
 | EVB1 板 | Rockchip `RK_EVB1_RK3568_DDR4P216SD6_V10_20200908GXL.brd`（2 × 16 位 DDR4） | V10，2020-09-08（文件名） | 见上 | 同上 |
 | AN4938 | ST AN4938（STM32H74xI/G、H75xI/G 硬件开发入门） | Rev 7 | 小节；`p.页/总页` | pdftotext 取文字 |
 | UM2198 | ST UM2198（STM32H743I-EVAL 用户手册） | 笔记未记 | — | 全文检索 |
@@ -65,18 +65,18 @@
 - 层序 TOP / GND / POWER / BOTTOM；L1 参考 L2，L4 参考 L3；铜厚推荐 1 oz。`HDG p.152` `CHK 24` · 原文
 - 图 3-2（1.6 mm）：四层铜厚都是 30 µm；L1–L2 PP 1080 80 µm，L2–L3 Core 1265 µm，L3–L4 PP 1080 82 µm，总 1583 µm。`HDG p.152` · 原文
 - 4 层板时底层信号以电源层（VCC_DDR 平面）为参考。`HDG p.175` · 原文
-- 4 层板上 DDR 的走法（G-S-S-G、借电源层）见 [ddr3-routing.md](ddr3-routing.md)。
+- 4 层板上 DDR 的走法（G-S-S-G、借电源层）见 [DDR3 走线](ddr3-routing.md)。
 
 ## 瑞芯微官方参考板
 
 - 两块板都是 6 铜层。层名：LP4X 板 TOP / GND1 / POWER / S1 / GND2 / BOTTOM；EVB1 板 TOP / L2-GND1 / L3-POWER / L4-S1 / L5-GND2 / BOTTOM。`LP4X 板 官方§2.1` `EVB1 板 官方§2.1` · 官方板
 - 叠层厚度（间接读出）：外层铜 35 µm，L1–L2 介质 82 µm，内层铜 17 µm，L2–L3 介质 112 µm，L3–L4 芯板 1090 µm，L4–L5 112 µm，L5–L6 82 µm；EVB1 的材料串是同一组数值。`LP4X 板 官方§2.1` `EVB1 板 官方§2.1` · 官方板
 - 材料串原值：FR-4 厚 8.2042e-5、1.12014e-4、1.089914e-3 m；铜 1.7018e-5 m（0.5 oz 成品）和 3.5052e-5 m（1 oz 成品）。`LP4X 板 官方§2.1` · 官方板
-- 两块板都没有盲孔、埋孔、微孔：所有过孔都是 TOP 到 BOTTOM 的通孔，LP4X 1443 个、EVB1 7364 个。`LP4X 板 官方§2.1` `EVB1 板 官方§2.1` · 官方板
+- 两块板的过孔（全是 TOP 到 BOTTOM 的通孔，尺寸和个数）：见 [BGA 扇出](bga-fanout.md) 的官方板：过孔和焊盘一节。
 - LP4X 模板：6 层，DDR 器件单面贴，其他器件双面贴，面积 43 × 28 mm，仿真稳定 1600 MHz。`LP4X 说明` · 原文
 - EVB1 板外框包围盒 200 × 180 mm 量级（含边框图形，仅作量级）；SoC 封装叫 `RK3568-Socket`，带 6 个插座固定用的大焊盘。`EVB1 板 官方§2.1` `EVB1 板 官方§2.5` · 官方板
 - 两块板的结构和图 3-1 同型：外层到参考面约 80 µm，L3 与 L4 之间隔约 1 mm 的芯板。`LP4X 板 官方§2.1` `HDG p.152` · 推断
-- DDR 各组在两块板上走哪几层，见 [ddr3-routing.md](ddr3-routing.md)；SoC 球按圈的出线层统计，见 [bga-fanout.md](bga-fanout.md)。
+- DDR 各组在两块板上走哪几层，见 [DDR3 走线](ddr3-routing.md)；SoC 球按圈的出线层统计，见 [BGA 扇出](bga-fanout.md)。
 
 ### 不一致
 
@@ -84,9 +84,9 @@
 
 ## ST：STM32H7 的叠层建议和官方板
 
+- 最好用多层板，GND、VDD 各一层。`AN4938 §7.1` · 原文
 - 原文：“The minimum configuration that can be used is a four- or six-layer stack-up. An eight-layer boards may be required for very dense PCBs that have multiple SDRAM/SRAM/NOR/LCD components.” `AN4938 §9.1` · 原文
 - 6 层示例：Top 高速信号 + GND / Inner1 GND / Inner2 电源 / Inner3 低速信号 / Inner4 GND / Bottom 高速信号 + GND。`AN4938 §9.1`（图 20，p.38/46）· 原文
-- UM2198 全文没有 layer、PCB、stack 字样。`UM2198 开源§2.9` · 原文
 - MB1520（STM32H735G-DK 主板）：6 层（GTL、G1–G4、GBL）；通孔 0.2 mm 1099 个（盘 0.45）；激光盲孔 0.1 mm，顶层→L2 217 个、L5→底层 53 个（盲孔盘 0.25）。`MB1520 扇出§4.1` · 官方板
 - MB1520 的 BGA 球阵下：L1、L2、L4、L6 有走线，L3、L5 在阵列内没有任何走线。`MB1520 扇出§4.1` · 官方板
 - 论坛上有人从 H735G-DK 的 Altium 文件读出 Cu1 42 µm / 100 µm 芯板 / Cu2 / 100 µm 半固化片 / Cu3 / 946 µm 芯板 / Cu4 / 100 µm 半固化片 / … / Cu6，缺 Cu5。被采纳的回答（社区用户，不是 ST）：“forget about their specific board stack”，“I really like 6-layer boards, with 2 GND-planes, 1 underneath top and bottom each”。`ST 论坛 H735 开源§2.9` · 他厂
@@ -135,10 +135,10 @@
 ### 资料里没有（已搜过）
 
 - 瑞芯微的 8 层叠层建议：HDG、HS、CHK 里都没有。`官方§1.4` `布板§4`
-- 瑞芯微按组（数据、地址、时钟）分层的规定：只有“TOP、Signal、Bottom 层都可以”一句。`官方§1.4`
+- 瑞芯微按组（数据、地址、时钟）分层的规定：只有 TOP、Signal、Bottom 层都可以这一句。`官方§1.4`
 - 4 层的 DDR 层分配、线宽线距，HDG 里没有更多内容。`官方§1.3`
 - Antmicro、ULX3S、Logicbone、ButterStick、OrangeCrab 的制造厂；OrangeCrab 作者说叠层待厂家确认。`开源§1` `开源§4`
-- ST 评估板的层数：UM2198 没有；设计包要登录或同意许可，没取。`开源§2.9` `开源§4`
+- ST 评估板的层数：UM2198 全文没有 layer、PCB、stack 字样；设计包要登录或同意许可，没取。`UM2198 开源§2.9` `开源§4`
 - Arduino Portenta H7 只公开原理图；OpenMV Cam H7 Plus 的 PCB 文件要发邮件索取；Daisy Seed 没找到 PCB 文件。`开源§4`
 
 ### 还没核对

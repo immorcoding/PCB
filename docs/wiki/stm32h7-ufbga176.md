@@ -1,6 +1,6 @@
 # STM32H7 的 UFBGA176+25
 
-UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC 位宽和 SDRAM、QUADSPI 的时钟上限、供电方式和电源球、上电要求、片内 Flash、ST 硬件笔记 AN4938 的要求、勘误里和 FMC 有关的条目。每个功能在哪个球（FMC、QUADSPI、外设）在 [STM32H743 的引脚功能](stm32h743-pins.md)；ST 官方板上的实际电路在 [ST 的 H7 官方板](st-reference-boards.md)；SDRAM 颗粒在 [32 位 SDRAM](sdram-32bit-bga.md)；BGA 扇出和背面去耦的通用做法在 [BGA 扇出](bga-fanout.md)；叠层在 [叠层](stackup.md)。整理于 2026-11-30。
+UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC 位宽和 SDRAM、QUADSPI 的时钟上限、供电方式和电源球、上电要求、片内 Flash、ST 硬件笔记 AN4938 的要求、勘误里和 FMC 有关的条目。每个功能在哪个球（FMC、QUADSPI、外设）在 [STM32H743 的引脚功能（UFBGA176+25）](stm32h743-pins.md)；ST 官方板上的实际电路在 [ST 的 H7 官方板](st-reference-boards.md)；SDRAM 颗粒在 [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md)；BGA 扇出和背面去耦的通用做法在 [BGA 扇出](bga-fanout.md)；叠层在 [叠层：官方建议和公开设计](stackup.md)。整理于 2026-11-30。
 
 ## 资料
 
@@ -28,7 +28,8 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 | 笔记-电源 | `research/power-budget@4aa9477:docs/research/power-budget.md` | 2026-11-16 | 小节号 | 逐字 |
 | 笔记-引脚复用 | `research/h7-peripheral-pinmux@bf46454:docs/research/h7-peripheral-pinmux.md` | 2026-11-16 | 小节号 | 逐字 |
 | 笔记-QSPI | `research/qspi-flash@a9c69ff:docs/research/qspi-flash.md` | 2026-11-16 | 小节号 | 逐字 |
-| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号（U01 等） | 逐字 |
+| 笔记-时序 | `research/bus-timing-budget@11da477:docs/research/bus-timing-budget.md` | 2026-11-16 | 小节号 | 逐字 |
+| 笔记-未核对 | `research/unverified-items@7decb71:docs/research/unverified-items.md` | 2026-11-16 | 条目号（U01、V07 等）；V 条目里的页码是 PDF 页码 | 逐字；§3 的 V01–V14 是对原文核过的条目 |
 
 ## 型号对比
 
@@ -44,7 +45,8 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 | H735IGK6 | S | 128 | 24 位 | SMPS 加 LDO，VCAP × 3，VDDLDO × 3 | 1 MB | 564 KB / 550 MHz | `DS13312 p.1` `DS13312 p.62` |
 | H7A3IIK6Q、H7B3IIK6Q | S | 128，另有 4 个 `_C` | 24 位 | SMPS 加 LDO | 2 MB | 1.4 MB / 280 MHz | `DS13195 p.45` `DS13139 p.47` |
 
-- LDO 型的球图有端口 A–H 各 16 个加 PI0–PI11，共 140 个 IO（算：16 × 8 + 12）；PC2、PC3 在这个封装上只以 PC2_C、PC3_C 出现。SMPS 型只有端口 A–H，128 个。`笔记-H7选型 §2.1` `DS12110 表 9 注 3、4` · 原文
+- LDO 型的球图有端口 A–H 各 16 个加 PI0–PI11，共 140 个 IO（算：16 × 8 + 12）；SMPS 型只有端口 A–H，128 个。`笔记-H7选型 §2.1` · 原文
+- PC2、PC3 在这个封装上怎样出现，见 [STM32H743 的引脚功能（UFBGA176+25）](stm32h743-pins.md) 的 IO 的限制一节。
 - 表 2 的 GPIO 行：H743、H753 的 II 一列写 140，H735 的 IGK 一列写 128。`DS12110 p.20` `DS12117 p.20` `DS13312 p.19–20` · 原文
 - H735：封面写 “up to 24-bit data bus”；表 2 里 24 位 SDRAM 控制器一行只有 STM32H735IGK 打勾，脚注说它是 32 位控制器，只有 24 根数据线、没有 NBL2-3，可用于图形，访问对齐的 32 位字时忽略高 8 位。`DS13312 p.1` `DS13312 p.21` `DS13312 p.35` · 原文
 - H745 封面写 “up to 32-bit data bus”，那是全系列最大封装的指标；它和 H7A3…Q、H7B3…Q 在这个封装的球图里没有任何 PI 端口的球。`DS12923 p.1` `DS12923 p.55`（图 8） `DS13195 p.45`（图 16） `DS13139 p.47`（图 17） · 原文
@@ -67,12 +69,12 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 - AN5293：H74x/75x 与 H7A3/7Bx 引脚对引脚兼容，UFBGA176+25 等封装上 BYPASS_REG 的位置（球 L4，H7 上是 VSS）有限制；SMPS 封装与旧封装不兼容。外设和复用功能不同。`AN5293 §4.2 p.12–13` `AN5293 §4.1` · 原文
 - S 组内 H745 与 H735 的球图完全相同（脚本比，0 个球不同）；H7A3、H7B3 的 Q 型与它们只差 D5（VDD 或 VDDMMC）。`笔记-H7选型 §3` · 原文
 - 中心 5 × 5 的 25 个球（F6–K10）在两种球图里都是 VSS。`笔记-H7选型 §3` · 原文
-- H743xI 和 H735xG（MB1520 用的芯片）在这个封装上的差别（下表都是原文，出处 `DS12110 p.60`（图 10）、`DS13312 p.62`（图 11）、`笔记-ST原理图 §3`）：
+- H743xI 和 H735xG（MB1520 原理图上的芯片；它的贴片坐标文件写法不同，见 [ST 的 H7 官方板](st-reference-boards.md) 的不一致一节）在这个封装上的差别（下表都是原文，出处 `DS12110 p.60`（图 10）、`DS13312 p.62`（图 11）、`笔记-ST原理图 §3`；H743 的 VCAP 球另见 `笔记-未核对 V07`）：
 
 | 项 | H743xI | H735xG |
 |---|---|---|
 | A1 球 | PE3 | VSS |
-| VCAP 球 | 2 个：M10 和 F13 或 F14（笔记不一致，见“还没核对”） | 3 个：A4、A14、R13 |
+| VCAP 球 | 2 个：F13、M10 | 3 个：A4、A14、R13 |
 | VDDLDO 球 | 没有 | 3 个：A3、A13、R14 |
 | SMPS 球 | 没有 | VLXSMPS F1、VSSSMPS F2、VDDSMPS G1、VFBSMPS G2 |
 | USB 供电球 | VDD33USB H13 | VDD50USB E15、VDD33USB F13 |
@@ -84,8 +86,9 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 ## 封装
 
 - UFBGA176+25：10 × 10 mm，球距 0.65 mm，封装代码 A0E7；15 × 15 阵列的外四圈共 176 个球，加中心 5 × 5 共 25 个。`DS12110 p.339` `DS13312 p.276`（§7.10） `笔记-H7选型 §3` · 原文
-- ST 的 PCB 设计示例（表 217）：焊盘 Dpad 0.300 mm；阻焊开口 Dsm 典型 0.400 mm，取决于阻焊对位公差；钢网开口 0.300 mm；钢网厚 0.100–0.125 mm；焊盘引出线宽 0.100 mm。其余六份规格书的同名表数值相同。`DS12110 p.339` `笔记-ST原理图 §9` · 原文
-- KiCad 自带封装 `Package_BGA:UFBGA-201_10x10mm_Layout15x15_P0.65mm` 的焊盘是 0.30 mm 圆形，201 个焊盘与 `STM32H743IIKx` 符号的球号一一对应；符号 `STM32H743IIKx`、`STM32H750IBKx`、`STM32H753IIKx` 的球图与规格书一致。`笔记-H7选型 §10` · 他厂
+- 球径 0.24 / 0.29 / 0.34 mm（最小 / 典型 / 最大），D1 = E1 = 9.10 mm，高 A ≤ 0.60 mm。`DS12110 p.338`（表 216） · 原文
+- ST 的焊盘、阻焊、钢网建议（表 217）和 KiCad 自带封装 `UFBGA-201_10x10mm_Layout15x15_P0.65mm` 的焊盘，见 [BGA 扇出](bga-fanout.md) 的焊盘和阻焊一节。
+- KiCad 符号 `STM32H743IIKx` 的 201 个球号与自带封装的 201 个焊盘一一对应；符号 `STM32H743IIKx`、`STM32H750IBKx`、`STM32H753IIKx` 的球图与规格书一致。`笔记-H7选型 §10` · 他厂
 
 ## FMC、SDRAM 和 QUADSPI 的时钟
 
@@ -94,11 +97,12 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 | 型号 | 2.7–3.6 V | 1.8–1.9 V | 1.62–1.8 V | 出处 |
 |---|---|---|---|---|
 | H743、H750、H753 rev V；H745；H7A3；H7B3 | 110 MHz | 100 MHz | — | `DS12110 p.266` `DS12556 p.256` `DS12923 p.170` `DS13195 p.136` `DS13139 p.137` |
-| H743、H750、H753 rev Y | 100 MHz | — | — | `DS12110 p.160` |
+| H743、H750、H753 rev Y | 100 MHz | 100 MHz | — | `DS12110 p.160` `笔记-时序 §2.1` |
 | H735 | 95 MHz | 90 MHz | 85 MHz | `DS13312 p.188` |
 
-- QUADSPI 在 2.7–3.6 V、20 pF 下 SDR 最高 133 MHz，数据输入建立、保持时间 2 ns、1 ns（rev V 部分）。`DS12110 p.270`（表 171） · 原文
-- 32 位 SDRAM 用到的 FMC 信号是 57 个；各在哪个球见 [STM32H743 的引脚功能](stm32h743-pins.md)。`笔记-引脚复用 §1.1` · 原文
+- rev Y 的 100 MHz 原文只写一个条件：1.8 V < VDD < 3.6 V、20 pF，所以表里 2.7–3.6 V 和 1.8–1.9 V 两格同值。`DS12110 p.160` `笔记-时序 §2.1` · 原文
+- QUADSPI 在 2.7–3.6 V 下 SDR 最高 133 MHz；建立、保持时间等参数见 [并行总线的时序余量和等长容差](bus-timing.md) 的 QSPI 一节。`DS12110 p.270`（表 171） · 原文
+- 32 位 SDRAM 用到的 FMC 信号是 57 个；各在哪个球见 [STM32H743 的引脚功能（UFBGA176+25）](stm32h743-pins.md)。`笔记-引脚复用 §1.1` · 原文
 - ES0392 的 FMC 一节共 7 项，和 SDRAM 有关的：同步存储器突发读的尾部多两次空读（无功能影响、无解决办法）；不支持非对齐地址读（要用编译选项保证对齐）；TRCD/TXSR 和 TWR 两条是文档错误。没有影响 SDRAM 功能的硅缺陷。`ES0392 §2.6 p.22–23` · 原文
 - ES0445 的 FMC 一节在 §2.7（p.21–23）；另有一条只对 H745：Cortex-M4 对 FMC 做字节或半字访问可能读错。`ES0445 §2.3.14 p.17` · 原文
 - AN5419（H735 一族）的 SDRAM 布局只写到 x8 和 x16（两组数据通道），没有 x32。`笔记-H7选型 §8` · 原文
@@ -107,9 +111,11 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 
 ### L 组（H743、H750、H753）
 
-- 只有一个 I/O 电源 VDD，13 个球：C5 C7 C8 C9 F3 G3 G13 J12 J13 K4 N8 N9 N10；范围 1.62–3.6 V。`DS12110 表 14` `笔记-电源 §3` `笔记-ST原理图 §3` · 原文
+- 只有一个 I/O 电源 VDD，13 个球：C5 C7 C8 C9 F3 G3 G13 J12 J13 K4 N8 N9 N10；范围 1.62–3.6 V。`DS12110 表 14` `笔记-电源 §3` `笔记-ST原理图 §3` `笔记-未核对 V07` · 原文
 - AN4938 写 VDD 范围 1.71–3.6 V；降到 1.62 V 要外部电源监控器且 PDR_ON 接 VSS。`AN4938 §2.1 p.7` `AN4938 §2.3.6 p.17` · 原文
-- 核心电压由片内 LDO 产生，LDO 一直开，输出按 VOS 档在 1.0–1.35 V；外部只有两个 VCAP 球（M10 和 F13 或 F14）。`DS12110 p.106`（§6.3.2） `AN4938 §2.1.4` `笔记-电源 §3` · 原文
+- 核心电压由片内 LDO 产生，LDO 一直开，输出按 VOS 档在 1.0–1.35 V；外部只有两个 VCAP 球。`DS12110 p.106`（§6.3.2） `AN4938 §2.1.4` `笔记-电源 §3` · 原文
+- 两个 VCAP 球是 F13 和 M10：DS12110 表 9 的 UFBGA176+25 列（F13 在 PDF p.81，M10 在 p.73），用脚本逐球对过 KiCad 符号 `STM32H743IIKx`，两边相同；表 9 全部 201 个球都这样对过。笔记-ST原理图 §3 写的 F14 是那份笔记的笔误。`笔记-未核对 V07` · 原文
+- AN4938 的接法：两个 VCAP 脚各接 2.2 µF、ESR < 100 mΩ 的陶瓷电容，原话 “Connect VCAP1 pin to VCAP2 pin”；图 18 里三个 VCAP 球接到同一个节点，节点上并两颗 2.2 µF（C4、C5）到地（图 18 的芯片是 TFBGA240+25）。`AN4938 §2.2 p.12` `AN4938 图 18 p.36` `笔记-未核对 V09` · 原文
 - VDDLDO 在这个封装上不引出，内部接 VDD；VDD50USB 不引出，内部接 VDD33USB。`DS12110 p.88`（表 9 注 6、8） · 原文
 - 其余非 GPIO 球：VDDA R1、VSSA M1、VREF+ P1、VREF− N1、VBAT C1、VDD33USB H13、PDR_ON C6、BOOT0 D6、NRST J1。`笔记-H7选型 §5` `笔记-电源 §3` · 原文
 - 201 个球 = 140 个 GPIO + NRST、BOOT0、PDR_ON + 58 个电源、地、VCAP 球；ST 引脚库里 Type = Power 的球正好 58 个。`笔记-引脚复用 §1.2` · 原文
@@ -125,7 +131,8 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 
 ### S 组（H745、H735、H7A3…Q、H7B3…Q）
 
-- 多出 VDDSMPS（G1，必须与 VDD 同电压，接 4.7 µF）、VLXSMPS（F1，接 2.2 µH 电感加 220 pF）、VFBSMPS（G2，接 10 µF）、VSSSMPS（F2）；VDDLDO × 3（A3、A13、R14，互连并接 4.7 µF）；VCAP × 3，第三个不需要额外电容；VDD50USB（E15）引出。球位来自 KiCad 符号。`AN4938 §2.2 p.12–13` `DS12923 p.24`（§3.5.1） `DS13312 p.26`（§3.8.1） · 原文
+- 多出 VDDSMPS（必须与 VDD 同电压，接 4.7 µF）、VLXSMPS（接 2.2 µH 电感加 220 pF）、VFBSMPS（接 10 µF）、VSSSMPS；VDDLDO × 3（互连并接 4.7 µF）；VCAP × 3，第三个不需要额外电容；VDD50USB 引出。`AN4938 §2.2 p.12–13` `DS12923 p.24`（§3.5.1） `DS13312 p.26`（§3.8.1） · 原文
+- 这些脚在 KiCad 符号上的球位：VDDSMPS G1、VLXSMPS F1、VFBSMPS G2、VSSSMPS F2，VDDLDO A3、A13、R14，VDD50USB E15。`KiCad库` `笔记-H7选型 §5` · 他厂
 - 供电配置（LDO、SMPS、直连）没有专用引脚，由软件在启动时选；上电时 LDO 和 SMPS 默认都开。这一条讲的是 H74x/75x 和 H7A3/7Bx 的 SMPS 封装。`AN5293 §4.2 p.12` · 原文
 
 ### 上电和掉电
@@ -133,6 +140,7 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 - VDD < 1 V 时，其他电源（VDDA、VDD33USB、VDD50USB）必须保持 < VDD + 300 mV；VDD > 1 V 后各电源相互独立。`DS12110 §3.5.1`（图 3） `AN4938 §2.1.2`（图 2） · 原文
 - 掉电时 VDD 可以暂时低于其他电源，前提是提供给芯片的能量低于 1 mJ。`DS12110 §3.5.1` · 原文
 - VDD、VDDA、VDDUSB 的上升时间下限 0 µs/V、上限不限；下降时间下限 10 µs/V、上限不限。`DS12110 p.106`（表 16） · 原文
+- tRSTTEMPO 典型 377 µs（rev Y、rev V 两表相同）；AN4938 图 4 注 1 写约 2.6 ms，同一句说实际值以数据手册为准，原话 “Refer to the device datasheets for the actual values”。`DS12110 p.107`（表 17，rev Y） `DS12110 p.212`（rev V） `AN4938 图 4 p.15` `笔记-未核对 V10` · 原文
 - BOR0/POR/PDR 上升沿 1.62–1.71 V（典型 1.67 V），下降沿 1.58–1.68 V（典型 1.62 V）。`DS12110 p.107`（表 17） · 原文
 - VDD33USB 由独立电源供电时，要最后上电、最先断电，上下电过程中 VDD33USB < VDD + 300 mV。`AN4938 §2.1.2 p.8` · 原文
 - 接电池且 VDD 上电快于 tRSTTEMPO 时，可能经内部二极管向 VBAT 倒灌电流；电池扛不住就串低压降二极管。`AN4938 §2.1.3 p.10` · 原文
@@ -164,19 +172,15 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 | LSE | 32.768 kHz，靠近引脚，负载电容按晶体；OSC32_IN/OUT 兼作 GPIO 时不建议同时用作 RTC 和 GPIO | 推荐 | `AN4938 §4.2 p.22–23` |
 | SWD、JTAG | PA13、PA14、PA15、PB3、PB4；内部 NJTRST、JTDI、JTMS 上拉，TCK 下拉；外部接到别的电压会漏电；JTAG 口释放前 TCK 不能翻转。20 针 JTAG 图里用 10 k 上下拉，nSRST 接 NRST | 必须 | `AN4938 §6.3 p.29–31` `AN4938 图 16 p.31` |
 | 未用引脚 | 不悬空，上拉或下拉；未用外设关掉 | 推荐 | `AN4938 §7.6 p.33` |
-| 叠层 | 最好多层板，GND、VDD 各一层；最少四层或六层；SDRAM、SRAM、NOR、LCD 多的密集板可能要八层 | 推荐 | `AN4938 §7.1 p.32` `AN4938 §9.1 p.37` |
-| 六层示例 | L1 高速信号加 GND、L2 GND、L3 电源、L4 低速信号、L5 GND、L6 高速信号加 GND | 示例 | `AN4938 图 20 p.38` |
-| BGA 去耦 | 去耦电容放在 PCB 另一面，尽量靠近电源和地球；尽量多的 VDD/GND 对都加；焊盘用宽而短的线或过孔接平面。原文 “The following recommendations shall be followed” | 必须 | `AN4938 §9.3 p.38–39`（图 21、22） |
-| FMC / SDRAM | 阻抗 50 Ω ± 10 %；单根 < 120 mm，超过必须端接；数据线与地址/控制线走不同层，同层则相隔至少 5 mm；数据组（8 根数据加 DQM）组内长度差 ±10 mm；SDCLK 走内层，离其他信号至少 3 倍线宽，少过孔，不蛇形；SDCLK 与数据、地址组长度差 ±10 mm；SDCLK 与地址、命令组每根 ±10 mm（最大 ≤ 20 mm）；3.3 V 下单根 ≤ 20 pF、整个 FMC 总负载 ≤ 30 pF（1.8 V 为 15 / 20 pF）；参考面用 GND 或 PWR，PWR 要在电源和地之间加 10 nF 缝合电容 | 必须 | `AN4938 §9.4.2 p.41` |
 
+- AN4938 的板级要求在别页：叠层（§7.1、§9.1、图 20）见 [叠层：官方建议和公开设计](stackup.md) 的 ST：STM32H7 的叠层建议和官方板一节；BGA 背面去耦（§9.3）见 [BGA 扇出](bga-fanout.md) 的背面去耦电容和过孔一节；FMC / SDRAM 走线（§9.4.2）见 [并行总线的时序余量和等长容差](bus-timing.md) 的 SDCLK 的负载一节和 ST 的走线要求一节。
 - 按上表，UFBGA176+25 的 VDD 去耦是 13 个 100 nF 加 1 个 4.7 µF（算：每个 VDD 球一颗 × 13 个 VDD 球）。`AN4938 §2.2 p.12` `DS12110 图 15` · 原文
 - AN4938 图 18 的 VDDA、VREF+ 用磁珠 FCM1608KF-601T03 和 0 Ω 做星形连接。`AN4938 图 18 p.36` `笔记-电源 §3` · 原文
 - AN5419 与 AN4938 的数值不同：VBAT 要 1 µF 加 100 nF；VDDLDO 要 4.7 µF 加 100 nF；有 SMPS 的要 VDDSMPS、电感、VFBSMPS 等的元件；第三个 VCAP 不加电容。SDRAM 走线要求与 AN4938 基本相同。`笔记-ST原理图 §8.1` · 原文
 
 ### 不一致
 
-- tRSTTEMPO：AN4938 图 4 注写约 2.6 ms，并说实际值以数据手册为准 `AN4938 图 4` `笔记-电源 §0` · DS12110 表 17（rev Y）写典型 377 µs `DS12110 p.107`
-- SDRAM 时钟：H750 封面写“同步模式 133 MHz”`DS12556 p.1`，H743 封面写 100 MHz `DS12110 p.1` · 各自电气特性一章的上限是 110 / 100 MHz（见上面的时钟表）`DS12110 p.266` `DS12556 p.256`
+- SDRAM 时钟：H750 封面写同步模式 133 MHz `DS12556 p.1`，H743 封面写 100 MHz `DS12110 p.1` · 各自电气特性一章的上限是 110 / 100 MHz（见上面的时钟表）`DS12110 p.266` `DS12556 p.256`
 
 ## 未核对
 
@@ -186,9 +190,6 @@ UFBGA176+25 封装的 STM32H7 各型号：球图分组和互换、封装、FMC �
 
 ### 还没核对
 
-- H743 的 VCAP 球：笔记-H7选型 §5 和笔记-电源 §3 写 F13、M10，笔记-ST原理图 §3 写 F14、M10。待对原文（DS12110 表 9、图 10）。
-- 球图 E–L 行的电源球（VSS、VDD、VCAP）只核对了全图的个数，没有逐球核对位置。`笔记-H7选型 §9` 第 3 条
-- VCAP 电容的个数：DS12110 写 “Two external capacitors can be connected to VCAP pins”，AN4938 写两脚各接 2.2 µF 并互连；AN4938 图 18 的接法笔记没看。`笔记-H7选型 §9` 第 4 条
 - H7A3、H7B3 无 SMPS 型的 GPIO 数：表 2 看起来是 138（列头对不齐，按先后推断），数图是 140，差 2，疑似 PC2_C、PC3_C 计不计。`笔记-H7选型 §2.1`
 - STM32H743IIK6 是 rev Y 还是 rev V；DS12110 p.22 脚注 3 说 480 MHz 只在 rev V 上，p.349 订货码 “A = Advanced mission profile (VOS1, 480 MHz)”，都没说 IIK6 对应哪一版。`笔记-未核对 U13`
 - 480 MHz 需要 rev V 和 VOS0，订货号 “A” 选项与交货硅版本的关系。`笔记-H7选型 §9` 第 7 条
