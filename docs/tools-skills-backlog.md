@@ -234,7 +234,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | # | 名字（暂定） | 什么时候加载 | 带哪些规则和文档 | 调哪些脚本 |
 |---|---|---|---|---|
 | S1 | 方案 | 开一块新板、定器件 / 板型 / 叠层，写 `SPEC.md` | PROC-1、2、7、8；RUL-11、12；PWR-1；RTE-14；LAY-10；`SPEC.md` 的节结构（H743 的第 1–16 节可当骨架）、`unverified.md` 的表头和"谁核"口径 | `impedance.py`（估线宽）；问别人的问题用用户的 `/to-questionnaire` |
-| S2 | 规则（停点 1） | 新建工程、改 `.kicad_dru` 或 `.kicad_pro` | RUL-1–5、11、12；`docs/design-rules.md` 的已知陷阱；`docs/rule-profiles/*`；tools.md 里 `SaveBoard` 写默认 `.kicad_pro`、`intersectsArea` 对铺铜区按整块判两条 | T3、`dru_canary`、`dru_match`、T4、`impedance`、`len_rules` |
+| S2 | 规则（停点 1） | 新建工程、改 `.kicad_dru` 或 `.kicad_pro` | RUL-1–5、11、12；`docs/design-rules.md` 的规则文件的写法、wiki 的 `kicad-rules-drc.md`；`docs/rule-profiles/*`；tools.md 里 `SaveBoard` 写默认 `.kicad_pro`、`intersectsArea` 对铺铜区按整块判两条 | T3、`dru_canary`、`dru_match`、T4、`impedance`、`len_rules` |
 | S3 | 原理图（停点 2） | 写或改原理图页、核网表 | RUL-6–10；PROC-13、14；tools.md 的 `kisch` 分页说明、两脚件方向、`+3V3A`；分页并行时公共模块只由主会话改、子任务发现公共代码的错当场上报（PROC-13 信号） | `kisch`、`sch_build.sh`、T5、kicad-happy 的 `analyze_schematic.py` |
 | S4 | 草图（停点 3） | 摆两端器件、出线序草图和铜皮区域草图 | LAY-1、7；PWR-1、3、7、8、9；RTE-1、13、14、15；PROC-3；本文第 0 节的并行口径；inbox"待整理"里的交叉口径和粗筛（清 inbox 之后在 routing.md 里的编号） | T1、T9、`busroute --sketch --fast`、`cu_sketch check/apply` |
 | S5 | 布局（停点 4） | 摆其余器件、布局验收 | LAY-2–10；FIN-1（位号留不留在这里问） | `place.py`（每板）、`pcb_view`、`via_spots`、kicad-happy 的 `emc`（LAY-9） |
@@ -242,8 +242,8 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | S7 | 走线（停点 6、7） | 扇出、总线、零散线、等长 | RTE-2–12、15；PROC-3（轮数上限）、PROC-6（构建时间） | `busroute`、`len_rules`、`track_shape`、蛇形（待写）；KiCadRoutingTools 只按 RTE-4 的例外用 |
 | S8 | 停点交接 | 到停点、交付、提交板子之前 | PROC-4、9、10、11、12；`SPEC.md` 第 14 节"每个停点交什么"的七项（通用的部分）；用 AD 的说法解释；提醒"文件 → 还原" | T7、T11 |
 | S9 | 收尾（停点 8） | 丝印、泪滴、最后检查 | FIN-1–4 | `teardrops`、`silk_refs` 或每板 `silk.py`、`--schematic-parity` 的 DRC、`dru_canary` |
-| S10 | KiCad 脚本 | 写或改调用 pcbnew / `kicad-cli` 的脚本、手写 `.kicad_dru` | 只指向 `docs/tools.md` 的"已知的坑"和 `docs/design-rules.md` 的"已知陷阱"，不复制 | 无 |
-| S11 | 读规格书 | 从 PDF 取引脚表、尺寸、时序（多由 Sonnet 子任务做） | PROC-14、RUL-10；tools.md 的厂商下载限制表；"拿不到的列地址请用户下载，不绕过" | `pdftotext`、`pdftoppm` |
+| S10 | KiCad 脚本 | 写或改调用 pcbnew / `kicad-cli` 的脚本、手写 `.kicad_dru` | 只指向 `docs/tools.md` 的"已知的坑"和 `docs/design-rules.md` 的"规则文件的写法"和 wiki 的 `kicad-rules-drc.md`，不复制 | 无 |
+| S11 | 读规格书 | 从 PDF 取引脚表、尺寸、时序（多由 Haiku 子任务做） | PROC-14、RUL-10；tools.md 的厂商下载限制表；"拿不到的列地址请用户下载，不绕过" | `pdftotext`、`pdftoppm` |
 
 **留在 `docs/shape/` 不进 skill 的**：每条规则的正文、级别、_Why_、_Source_、Signals、Open questions、References、`Next id`。规则的改动只走 `shape-your-project`。
 

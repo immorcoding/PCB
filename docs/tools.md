@@ -88,7 +88,7 @@ D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress                       
 
 编号供 `Tools/KiCadDesignTools/README.md` 引用；新条目加在末尾，编号不复用。模块名省略前缀 `Tools.KiCadDesignTools.`。
 
-- **K1 `.kicad_dru` 语法错误会让整个文件静默失效**，细节见 [design-rules.md](design-rules.md) 的"已知陷阱"。
+- **K1 `.kicad_dru` 语法错误会让整个文件静默失效**，细节见 [KiCad 的规则和 DRC](wiki/kicad-rules-drc.md)，我们的写法见 [design-rules.md](design-rules.md) 的"规则文件的写法"。
 - **K2 用户开着 KiCad 时改 `.kicad_pro` 会丢**：KiCad 关闭工程时用内存里的旧设置覆盖文件。工程目录下有 `~*.lck` 说明 KiCad 正开着（驱动每一步先查锁文件，`core.heavy.kicad_lock`）。
 - **K3 pcbnew**：`board.Remove()` 之后，同一进程里 `board.Zones()`、`GetFootprints()` 等集合会返回无类型对象，访问即报错或崩溃。先读完需要的数据再删；删完还要继续读就另起一个进程（同一进程里重新 `LoadBoard` 也不行，参考 `steval_fcu001v2/silk.py` 的 `--strip`）。
 - **K4 pcbnew：板文件里的铺铜填充是带切缝的**。孔洞用零宽的切缝连到外轮廓，`HoleCount()` 是 0。对填充做收缩（`Deflate`）之前先 `Simplify()`，否则会沿切缝断开，量出来的宽度偏小（铜皮原型上 1.57 mm 量成了 0.65 mm）。

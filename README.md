@@ -24,6 +24,7 @@ templates/                新板模板（common 通用、C-bga-065 用于 0.65 m
 docs/design-rules.md      设计规则的数值，以及和 Altium 规则的对照
 docs/rule-profiles/       三套规格档：A 通用、B 0.8 mm BGA、C 0.65 mm 及以下 BGA
 docs/shape/               流程和约定：推进流程、规则与原理图、布局、电源与铜皮、走线、收尾
+docs/wiki/                资料：厂商指南、官方参考板、板厂能力、KiCad 实测行为，按主题一页
 docs/tools.md             KiCad / pcbnew 踩过的坑
 ```
 
