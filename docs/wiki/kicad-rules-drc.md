@@ -1,6 +1,6 @@
 # KiCad 的规则和 DRC
 
-KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件写错时、规则的匹配和优先、`length` / `skew` / `via_count` 在命令行 DRC 里怎么量、规则区条件和线宽切换、差分对的识别、约束和耦合的算法、交互式布线器的差分对和长度调整几何、pcbnew Python 能拿到什么。现成的第三方工具见 [现成的 KiCad 工具（差分对、等长、布线）](kicad-external-tools.md)；对内补偿放哪、凸起尺寸这类与厂商无关的说法见 [差分对](diff-pair.md)。整理于 2026-11-30。
+KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件写错时、规则和网络类模式的匹配和优先、`length` / `skew` / `via_count` 在命令行 DRC 里怎么量、规则区条件和线宽切换、差分对的识别、约束和耦合的算法、交互式布线器的差分对和长度调整几何、pcbnew Python 能拿到什么。现成的第三方工具见 [现成的 KiCad 工具（差分对、等长、布线）](kicad-external-tools.md)；对内补偿放哪、凸起尺寸这类与厂商无关的说法见 [差分对](diff-pair.md)。整理于 2026-11-30。
 
 本页的原文指 KiCad 自己的手册。
 
@@ -13,6 +13,8 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 | 笔记-差分DRC | `research/diff-pair-drc@269bf94:docs/research/diff-pair-drc/README.md`，报告在同一提交的 `results/` | 2026-11-26；KiCad 10.0.8，Windows 11 | 用例号（E1A、E2C 等）、规则套（rs1–rs5）、`results/summary.txt` | 两层夹具板，坐标为整数 nm，五套规则各跑一次 `kicad-cli pcb drc`，JSON 原文入库；同一套跑两遍，94 个报告值逐个相同 |
 | #44 | GitHub issue immorcoding/PCB#44“实测 KiCad 的差分对 DRC：五个小板实验”的结果评论 | 2026-11-26，已关闭；KiCad 10.0.8 | 实验号 E1–E5 | 笔记-差分DRC 的摘要，同一批运行 |
 | 规则说明 | `main@c089bc0:docs/design-rules.md` 的“已知陷阱”“验证记录（2026-11-12，KiCad 10.0.8）”两节 | 2026-11-12 起陆续记；KiCad 10.0.8 | 小节名 | 项目在测试板和实际板（四层板、H743 铜皮原型）上踩到的现象，没有附报告原文 |
+| 规格档A | `main@f99f491:docs/rule-profiles/A-general.md` 的“已知陷阱（四层板上新踩的）” | 2026-11-12 记（最早见 `be4fab2` 的 `docs/design-rules.md`）；KiCad 10.0.8 | 列表名 | 逐字；记的是四层板 `steval_fcu001v2` 上踩到的现象 |
+| 笔记-6层 | `research/jlc-6layer-capability@33905cb:docs/research/jlc-6layer-capability.md` | 2026-11-15 | 小节 | 逐字 |
 
 ## 规则文件写错时
 
@@ -36,6 +38,8 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 - 条件写 `A.NetClass == 'X'`、`A.hasNetclass('X')`、`A.NetName == '/SDRAM_D*'`（带通配）三种，在命令行里结果相同。 `笔记-长度规则 §3.1 E02` · 实测
 - 网络类的分配取自 `.kicad_pro` 的 `net_settings.netclass_patterns`，命令行里照常生效。 `笔记-长度规则 §3.1` · 实测
 - 按名字模式分配网络类时，`+3V3` 自动进了模式所指的电源类。 `规则说明 验证记录` · 实测
+- 网络类的名字模式只认 `*`：`*MOTOR?_N`、`*USB_D[+-]` 这类带 `?`、`[]` 的写法不报错，也不匹配，网络留在 Default 类；表现是电机线被 `signal_width` 报过宽、USB 的等长规则不触发。 `规格档A 已知陷阱` · 实测
+- 模式 `VBAT*` 也把 `VBAT_SENSE` 归进了电源类，这根采样线按电源类的线宽下限检查。 `规格档A 已知陷阱` · 实测
 - 条件里的属性名不区分大小写（`A.netclass` 也行）。 `笔记-长度规则 §3.1 b10` · 实测
 - 网络名带层次前缀：顶层网络是 `/SDRAM_D0`，写 `'SDRAM_D*'` 匹配不到。 `笔记-长度规则 §3.1 b02` · 实测
 - 一条 `length (max …)` 或 `via_count (max …)` 规则按网络类命中整类网络，逐网络判。 `笔记-长度规则 §0 1d、§2.3 E02` · 实测
@@ -93,6 +97,9 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 - `track_angle` 只比较相邻两段：两个 45° 拐点之间夹一段 0.05 mm 的线时，每个拐点都是 135°，不报，看上去是直角（四层板 `MOTOR3`）。 `规则说明 已知陷阱` · 实测
 - 在测试板上，自定义规则对 90° 拐角、电源类线过细、信号线过粗、过孔孔径过小都报出，45° 拐弯不误报。 `规则说明 验证记录` · 实测
 - 写了焊盘连接方式规则时，铺铜后插件焊盘是辐条、贴片焊盘四周全铜；去掉规则文件，贴片焊盘变回 KiCad 默认的辐条连接。 `规则说明 验证记录` · 实测
+- 0.5 mm 间距的 LGA，阻焊扩展 0.05 mm 时焊盘之间的阻焊只剩 0.05 mm，低于 0.08 mm 的下限，每个焊盘对报一条 `solder_mask_bridge`。 `规格档A 已知陷阱` · 实测
+- 封装打开“允许阻焊桥”（`fp.SetAllowSolderMaskBridges(True)`）后，每个这样的封装多报一条 `lib_footprint_mismatch`。 `规格档A 已知陷阱` · 实测
+- 封装自带的禁布区比外框大时，两个封装外框不重叠也报 `items_not_allowed`：`RF_Module:ST_SPBTLE` 带一个 12 × 12 mm、四层的禁布区。 `规格档A 已知陷阱` · 实测
 
 ## KiCad 怎样认差分对
 
@@ -239,3 +246,4 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 - 时间域（`ps`）的 `length` / `skew` 和调整配置文件，没有在命令行里跑过（`笔记-差分工具 §2.2`）。
 - 交互布线器的差分对行为（网关、过孔对、调整器缺省值）全部来自源码和手册，没有在界面里跑过（`笔记-差分工具 §4`）。
 - 命令行里 `within_diff_pairs` 用在别的约束上，是整文件静默跳过还是别的表现，没测（`笔记-差分工具 §2.2`）。
+- KiCad 能不能给过孔去掉没有连接的内层焊盘、选项叫什么：笔记只提出了这个问题，没有核对（`笔记-6层 §9`）。板厂允许内层过孔不带盘的那条，见 [板厂工艺能力](fab-capability.md) 的 BGA 焊盘和阻焊一节。
