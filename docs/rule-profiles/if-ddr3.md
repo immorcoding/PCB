@@ -2,7 +2,7 @@
 
 跟着接口走的起点值，和球距无关；规格档（A / B / C）管球距和工艺。做法在 `docs/shape/`（主要是 [走线 · high-speed](../shape/routing.high-speed.md)、RTE-5、RTE-11、RTE-19、LAY-11、PWR-5），每块板的取值写进它的 `SPEC.md` 第 7.2 节。
 
-状态：**还没有在板上验证**。数值 2026-11-26 在[高速规则票](https://github.com/immorcoding/PCB/issues/43)上定，等长窗口在[时序预算票](https://github.com/immorcoding/PCB/issues/35)上定，对象是 RK3568 + 两颗 16 位 DDR3L（T 型，DDR3L-1600）。2026-11-27 补了包地的画法（[包地原型票](https://github.com/immorcoding/PCB/issues/47)）、差分对的起点值（[差分对原型票](https://github.com/immorcoding/PCB/issues/37)、[差分对工具票](https://github.com/immorcoding/PCB/issues/36)）和位交换的口径（[换位规则调研](https://github.com/immorcoding/PCB/issues/51)）。
+状态：**还没有在板上验证**。数值 2026-11-26 在[高速规则票](https://github.com/immorcoding/PCB/issues/43)上定，等长窗口在[时序预算票](https://github.com/immorcoding/PCB/issues/35)上定，对象是 RK3568 + 两颗 16 位 DDR3L（T 型，DDR3L-1600）。2026-11-27 补了包地的画法（[包地原型票](https://github.com/immorcoding/PCB/issues/47)）、差分对的起点值（[差分对原型票](https://github.com/immorcoding/PCB/issues/37)、[差分对工具票](https://github.com/immorcoding/PCB/issues/36)）和位交换的口径（[换位规则调研](https://github.com/immorcoding/PCB/issues/51)）。2026-11-28 补了字节组换层的过孔阵（[过孔阵原型票](https://github.com/immorcoding/PCB/issues/53)）、T 型分叉点用过孔（[分叉过孔位分配票](https://github.com/immorcoding/PCB/issues/55)）和 T 型主干、分支的层与分叉过孔带（[分叉过孔阵原型票](https://github.com/immorcoding/PCB/issues/59)）。
 
 取值的顺序（PROC-16）：瑞芯微的设计指南和官方参考板 → 板厂能力 → 本板实测 → 其他厂商的应用笔记。换芯片厂时整张表按那一家的指南重定。
 
@@ -15,6 +15,8 @@
 | 数据、DM、DQS | 点对点 | HS 第 32 页 |
 | 地址、控制、CLK | T 型，分叉点在过孔中心（RTE-11 的例外，在 SPEC 拓扑表里声明） | HS 第 33、34 页 |
 | VTT 端接 | 不用 | T 型图里没有 |
+| T 型分叉点的器件 | 用过孔，不串电阻（CKE、CS、ODT 不用 0 Ω，CK 每支不串 0 Ω）；串电阻是 DDR4 的要求 | HDG 第 19 页；CHK 项 15；[分叉过孔位分配票](https://github.com/immorcoding/PCB/issues/55) |
+| T 型的层和分叉过孔 | 主干走外层（L1 / L6），到分叉过孔为止；两条分支同走一个内层。分叉过孔沿一条轴线排成带子（不排方阵），带子范围按规则区豁免线距 | [分叉过孔阵原型票](https://github.com/immorcoding/PCB/issues/59)；EVB1 主干在 TOP / BOTTOM、分支全在 L4 |
 | CLK 的 RC | CLKP、CLKN 各串 49.9 Ω 1% 到一颗 100 pF 再接地，放在分叉点上 | HDG 第 18、179 页；CHK 项 13、43 |
 | VREF | 每个 VREF 球旁一颗 1 nF；线宽 ≥ 15 mil（0.381 mm），离别的线 ≥ 3 倍线宽，尽量包地 | HDG 第 17、178 页；CHK 项 20、70、72 |
 | ZQ | 颗粒的 240 Ω 1% 贴着球；SoC 的 DDR_RZQ（H7）120 Ω 1% 贴着球 | HDG 第 16、17 页；CHK 项 4、19 |
@@ -56,9 +58,10 @@
 |---|---|---|
 | 参考面 | 整层地；不跨分割 | HDG 第 177、178 页；CHK 项 63、65、66 |
 | 离参考面边缘 | ≥ 40 mil（1.0 mm） | HDG 第 177 页；CHK 项 64（HS 第 28 页写 12 mil，取严的） |
-| 换层地过孔 | 离信号过孔中心 ≤ 25 mil（0.635 mm） | HS 第 23 页；CHK 项 67（HDG 写 30 mil，取严的） |
+| 换层地过孔 | 离信号过孔中心 ≤ 25 mil（0.635 mm）；T 型的分叉过孔同样适用 | HS 第 23 页；CHK 项 67（HDG 写 30 mil，取严的）；分叉过孔见[分叉过孔阵原型票](https://github.com/immorcoding/PCB/issues/59) |
 | 球区外换层过孔的间距 | 避让圈之间留铜；数值按本板的过孔和避让圈算，写进 SPEC（瑞芯微模板用 0.2 / 0.4 的过孔时是 ≥ 0.7 mm） | HDG 第 177 页；LP4X 模板说明（旁证） |
-| 过孔数 | 数据、DM、DQS ≤ 2；地址、控制、CLK ≤ 3，做得到 2 就按 2；同组个数和层序相同 | 瑞芯微的 ≤ 2 只写在 3200 Mbps 一段（HDG 第 178 页）；TI SPRABI1D §6.3.1.6 |
+| 字节组换层的过孔阵 | 过孔打在线自己的位置上（线不横移），每排最多 2 个信号过孔，DQS 对自己占一排（两个过孔并排 0.60 mm，照差分对一节），排距 0.70 mm；第一排紧贴 SoC 规则区外，过孔盘边离规则区边 0.15 mm；每个信号过孔在相邻的包地铜条上配一个回流地过孔，来线一侧，离信号过孔中心 0.60 mm（上限 0.635），同时算包地铜条上的过孔；过孔旁的包地铜条接受从 0.40 收窄到 0.275 mm，线带范围内铺铜最小宽度 0.25 mm；过孔盘到同格另一根线 ≥ 0.15 mm。退路是两排交错，退之前问用户 | “DQ 并排的换层过孔不超过 2 个”：HDG 第 178 页、CHK 项 67；回流地过孔：HS 第 23 页、CHK 项 67；用户 2026-11-28 定（[过孔阵原型票](https://github.com/immorcoding/PCB/issues/53)） |
+| 过孔数 | 数据、DM、DQS ≤ 2；地址、控制、CLK ≤ 3，做得到 2 就按 2；同组个数和层序相同，走 L1 的字节组里内圈球的线除外（2 个过孔，TOP-BOTTOM-TOP），逐根写进 SPEC | 瑞芯微的 ≤ 2 只写在 3200 Mbps 一段（HDG 第 178 页）；TI SPRABI1D §6.3.1.6 |
 | 过孔残桩 | 通孔板不处理、不仿真 | 官方 6 层参考板同样是全通孔、内层走 DDR；TI SPRABI1D：标准速率不要求背钻。HS 第 10 页的“超过 12 mil 要仿真”记为未核对项 |
 | 电源和地的球 | 每球一个过孔；正交相邻的同网络球在顶层连成“井”字，两侧过孔同网络时线宽 10 mil（0.254 mm），否则用规则区内的线宽 | HDG 第 172、175 页；宽度的取法是按 0.65 mm 球距、0.30 / 0.15 过孔算的，焊盘直径核对后重算 |
 
@@ -82,6 +85,7 @@
 
 - 资料方面没核对或没找到的（过孔残桩没有仿真、“井”字连线有没有影响、线距倍数是中心距还是边到边、蛇形处包地的官方例子），记在 wiki 的 [DDR3 走线](../wiki/ddr3-routing.md) 和 [DDR3 的电源、VTT、VREF 和去耦](../wiki/ddr3-power.md) 的“未核对”。
 - 线距按边到边算，是原文没写口径时取的严的读法。
+- 换层过孔“并排不超过 2 个”按最严的读法，原文写在 3200 Mbps 一段。
 - 蛇形和补线区里的包地间隙没有定，普通线蛇形的腿间距要不要也改成 3 倍线宽没有定：都在 [RK3568 验证方案的地图](https://github.com/immorcoding/PCB/issues/26)的未定项里。
 - 差分对的取值来自原型图，没有过 KiCad DRC，也没有在板上走过；`PAIRS` 的写法只有示意。
 - 这一档的检查有六样还没有工具，见 [routing.md](../shape/routing.md) 的 Open questions。
