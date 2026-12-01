@@ -3,6 +3,11 @@ r"""Enable teardrops on every pad and via of a board, then let KiCad build them.
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.finishing.teardrops <board.kicad_pcb>
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.finishing.teardrops <board dir> <board.kicad_pcb>
 
+The teardrop's shape is the board's: [finish.teardrops] params (KiCad's teardrop keys: best_length_ratio, max_length,
+best_width_ratio, max_width, curved_edges, filter_ratio, allow_two_segments, prefer_zone_connections; true / false are
+written yes / no), of the board folder named first or, with the board file alone, of the folder it is in
+(core.config.find). Nothing is built in.
+
 pcbnew's Python API does not expose teardrop settings, so the `(teardrops ...)`
 block is written into the file directly; `kicad-cli pcb drc --refill-zones
 --save-board` then generates the teardrop areas (they are stored as zones).
@@ -22,10 +27,17 @@ import os, sys
 from Tools.KiCadDesignTools.core import heavy
 from Tools.KiCadDesignTools.schematic.kisch import parse, dump, find, Q
 
-TD = ["teardrops", ["best_length_ratio", "0.5"], ["max_length", "1"], ["best_width_ratio", "1"],
-      ["max_width", "2"], ["curved_edges", "no"], ["filter_ratio", "0.9"], ["enabled", "yes"],
-      ["allow_two_segments", "yes"], ["prefer_zone_connections", "yes"]]
-OFF = [x if x[0] != "enabled" else ["enabled", "no"] for x in TD]
+TD, OFF = None, None                 # the (teardrops ...) node switched on / off, from the board's params (setup)
+
+
+def setup(cfg):
+    """The teardrop node of [finish.teardrops] params: each key as KiCad writes it, `enabled` after filter_ratio."""
+    global TD, OFF
+    tok = lambda v: ("yes" if v else "no") if isinstance(v, bool) else "%g" % v if isinstance(v, (int, float)) else str(v)
+    items = [[k, tok(v)] for k, v in cfg.need("finish.teardrops.params").items() if k != "enabled"]
+    at = next((i + 1 for i, x in enumerate(items) if x[0] == "filter_ratio"), len(items))
+    TD = ["teardrops"] + items[:at] + [["enabled", "yes"]] + items[at:]
+    OFF = [x if x[0] != "enabled" else ["enabled", "no"] for x in TD]
 
 
 def enable(node):
@@ -46,6 +58,11 @@ def enable(node):
 
 
 def main(path):
+    from Tools.KiCadDesignTools.core import config
+    cfg = config.find(path)
+    if cfg is None:
+        raise config.ConfigError("%s is in no board folder (board.toml): no teardrop params" % path)
+    setup(cfg)
     tree = parse(open(path, encoding="utf-8").read())
     n = enable(tree)
     open(path, "w", encoding="utf-8", newline="\n").write(dump(tree) + "\n")
@@ -67,6 +84,7 @@ def put(node, on):
 def board_teardrops(cfg, path):
     """Teardrops on every pad and via outside the boxes of [finish.teardrops] skip_boxes (board-file mm = local +
     origin) and outside footprints with their own keep-outs; off on the rest."""
+    setup(cfg)
     OX, OY = cfg.origin
     areas = [(x0 + OX, y0 + OY, x1 + OX, y1 + OY) for x0, y0, x1, y1 in cfg.need("finish.teardrops.skip_boxes")]
 
