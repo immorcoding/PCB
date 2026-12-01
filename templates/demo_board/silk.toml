@@ -1,7 +1,7 @@
 # Silkscreen of the demo board, written by the finish step (Tools.KiCadDesignTools.finishing.silk).
 # Coordinates are local mm, x right, y down. Sizes as on the H743 board (JLCPCB: character height >= 1.0 mm, stroke
 # >= 0.15 mm, pad to silkscreen >= 0.15 mm). Reference designators go to the Fab layer (all or none, FIN-1: the 0402
-# parts under the BGAs take no legible designator); printed: the header pins' functions (SPEC 10), the reset pad's
+# parts under the BGAs take no legible designator); printed: the header pins' functions (DESIGN 2.4), the reset pad's
 # name, the A1 corners of the two BGAs, the title on the bottom edge.
 
 [sizes]                          # text height, width, stroke (mm)

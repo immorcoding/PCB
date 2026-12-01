@@ -17,13 +17,13 @@ board copies its file structure and formats, not its content; the worked example
 No tool edits `sys.path`; board files (routes files, schematic pages) import
 `from Tools.KiCadDesignTools.routing.busroute import ...`. busroute loads a routes file of a board folder as a module
 of that folder's package (`<board>.<stem>`; `<board>.probes.<stem>` for the trial files in `probes/`). The rules the
-tools serve are in `docs/shape/`, their numbers in `docs/rule-profiles/` and each board's `SPEC.md`; the KiCad /
+tools serve are in `docs/shape/`, their numbers in `docs/rule-profiles/` and each board's `DESIGN.md`; the KiCad /
 pcbnew pitfalls are numbered K1, K2 ... in [docs/tools.md](../../docs/tools.md) ("已知的坑"), and the column "Pitfalls"
 below points there. Arguments in detail: each module's docstring.
 
 A board folder holds data only: `board.toml` (layer roles, template, net classes, every step's parameters), `place.toml`,
 `silk.toml`, `rules_cases.py`, `bga_block.toml`, `copper.sketch`, `length_groups.json`, `routes_*.py`, `sch/<page>.py`,
-`SPEC.md`, `unverified.md`, `pins.csv`, `swap.csv`, `probes/` (trials, not built by the driver). A number that another
+`DESIGN.md`, `OPEN.md` (`unverified.md` on the H743 board), `TOOLS.md`, `pins.csv`, `swap.csv`, `probes/` (trials, not built by the driver). A number that another
 board would choose differently lives there, not in a module (stage-3 rule); numbers of the rule profile that a tool
 needs are given by the board too, see "Board values" at the end.
 
@@ -45,18 +45,18 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules | | | K27 |
 | core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy` | K2, K30 |
-| core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights | | `tests/planning` | K15 |
+| core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights, the fab calculator's parameters (`[impedance]`) | | `tests/planning`, `tests/impedance` | K15 |
 | core | `netlength` | (library) | the length convention (spec #64 J): a net's or a path's length as KiCad's DRC measures it (track, via heights by the layers joined, pad-to-die, a bend inside a pad or a track end inside a via folded); one function for `busroute.routes.lengths`, `planning.measure` / `plan`, `rules.len_rules` (`Board.net_length`); `layer_distance` for `stackup` and `Board.via_height` | RTE-19, RTE-2 | `tests/len_rules` | K15, K53 |
 | core | `uuids` | (library) | deterministic uuids (uuid5 of a stable key) for what the board writers add: the same build gives the same board file | PROC-13 | `tests/uuids` | |
 | core | `boardtext` | `-m ...core.boardtext <board dir> unfill/strip/orphans <board> [GROUP ...]` | text edits of a `.kicad_pcb`: copper rows of the layer table; drop the saved fills; remove what busroute groups wrote (`<board>.busroute.json`); remove copper no group owns | RTE-12 | `tests/boardtext` (not `strip`) | K20, K25, K44, K50, K51 |
 | project | `make_project` | `-m ...project.make_project <board dir> [--new-pcb]` | `.kicad_pro` from the profile's template (`templates/<[board] template>/`) plus `board.toml` (`[project]`, `[netclasses]`, `[netclass_patterns]`), empty board with the stackup, derived footprints (`[[footprints.derived]]`), layer table; lists template rule names missing from the board's rule file | RUL-1, RUL-11, PROC-13 | demo | K2, K12, K33 |
-| project | `spec_check` | `-m ...project.spec_check <board dir> [--profile <md>]` (any Python >= 3.11) | SPEC.md's table 本板取值 against the profile's table 布局和走线的取值 and the data files it names; the layout step runs it first | PROC-8, RUL-1 | `tests/spec_check` | |
+| project | `spec_check` | `-m ...project.spec_check <board dir> [--profile <md>]` (any Python >= 3.11) | DESIGN.md's table 本板取值 against the profile's table 布局和走线的取值 and the data files it names; the layout step runs it first | PROC-8, RUL-1 | `tests/spec_check` | |
 | rules | `fixture` | `-m ...rules.fixture <board dir> <out>` | every rule breaks and passes on a fixture board (cases: the profile's `templates/<template>/rules_cases.py`, then the board's own `<board dir>/rules_cases.py` through its hooks `widths` / `cases`); the rules step | RUL-2 | (it is one); demo | K1, K12, K57 |
 | rules | `dru_canary` | `-m ...rules.dru_canary <board>` | the rule file is loaded (prints `OK`) | RUL-2, FIN-4 | `tests/drc_tools` | K1 |
 | rules | `dru_match` | `-m ...rules.dru_match <board> [--json F]` | every rule matches something (one DRC per rule, slow; the driver's `checks`) | RUL-2 | `tests/drc_tools` | K13, K14 |
 | rules | `drc_probe` | (library) | DRC on a copy with another rule file, report parsing, net lengths by probe rules | RUL-2 | `tests/drc_tools` | K13, K14, K24, K31 |
 | rules | `len_rules` | `-m ...rules.len_rules <board> [--check]` | length-window rules from `length_groups.json` (`ref` or `ref_pair`, `lo` / `hi`, `cap`, `limit`, `source`, `same_layer`, `by_path`, `branch`), intra-pair `skew` and `diff_pair_gap` (no max) rules from `board.toml [[pairs.group]]`, into the generated block of the `.kicad_dru`; exit 2 on data it cannot turn into rules (a pair found with one net) | RTE-2, RTE-14, RTE-16, RTE-19 | `tests/len_rules`, `tests/drc_tools` | K15, K57, K61 |
-| rules | `impedance` | `-m ...rules.impedance [--layer L]` | trace impedance on the JLC06161H-3313E stackup (2D field solver; computed, the fab's calculator rules) | RUL-3 | `tests/impedance` | |
+| rules | `impedance` | `-m ...rules.impedance layers\|z0\|diff --board <board dir>\|--stackup <name> [--layer L] --width W\|--target Z` | trace impedance and propagation delay (ps/mm) per signal layer: dielectrics from the stackup file, planes found from `[layers] roles` (nearest above and below); `--stackup` alone takes the neighbouring copper layers as references, like the fab calculator (2D field solver; computed, the fab's calculator rules) | RUL-3 | `tests/impedance` | |
 | schematic | `kisch` | (library) | schematic writer: one sheet or pages (`Design.page`), global labels; see docs/tools.md "原理图分页" | RUL-6, RUL-8 | `tests/kisch` | K18, K19 |
 | schematic | `sheet` | (library) | page-drawing helpers for the board's `sch/<page>.py` (stubs to power symbols or global labels, page-numbered references, grid units, two-pin parts; `[schematic]` power_symbols, footprints, power_copies) | RUL-6, RUL-8 | demo | K18, K19 |
 | schematic | `swap` | (library) | the swapped memory part's ball map (the page's grid `BALLS`, `[schematic.swap]` columns, balls, nc_as) and swap table (`[schematic.swap] table`), for its page's `ball_map()` (one line) and `schematic.check` | RUL-6 | demo | |
@@ -108,7 +108,7 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 Benchmarks (`tests/`): `board_diff`, `boardtext`, `compare_runs`, `uuids` (small texts in a temp folder, R3), `busroute` (`check.py` with `bench_routes`, `bench_tune`, `bench_ties`, `bench_obstacles`;
 fixture in `bga065_bga080_6layer/`), `cu_sketch`, `drc_tools` (canary, matching, probes, length windows), `len_rules` (the length convention against DRC,
 the new `length_groups.json` fields, pair rules, must-fail data; fixture `6layer_pairs_die/`), `impedance` (closed
-forms and published numbers), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
+forms, published numbers, layer purposes and delay; fixtures named by layer order, e.g. `6layer_sgpsgs/`), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
 plan; fixture `6layer_split_clock/`), `spec_check` (fixture `profile_c_6layer/` with its `routes_bus.py`), `track_shape`
 (fixture `6layer_empty/`); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
 case it stands for (ball pitch, layer count, topology), never after a board (PROC-17).
@@ -130,8 +130,8 @@ as a plain file (`python stm32f411_minsys\gen_sch.py`) no longer works: the pack
 ## Board values
 
 Numbers the rules put into the rule profile (`docs/rule-profiles/<profile>.md`, table 布局和走线的取值) or the board's
-SPEC reach the tools through the board's data, never through a module constant. `project.spec_check` compares the
-SPEC's table 本板取值 with these sources (which side rules: `templates/C-bga-065/README.md`).
+DESIGN.md reach the tools through the board's data, never through a module constant. `project.spec_check` compares the
+DESIGN.md's table 本板取值 with these sources (which side rules: `templates/C-bga-065/README.md`).
 
 | Value (rule) | Where the tools read it | Tools |
 |---|---|---|
@@ -156,15 +156,15 @@ SPEC's table 本板取值 with these sources (which side rules: `templates/C-bga
 
 ## 规则对照
 
-`docs/shape/` 的每条规则（2026-11-24 的各区域文件）对哪个工具、覆盖到什么程度。状态：**覆盖**（工具做了规则要的可算部分）、**部分**、**未覆盖**（没有工具；做法类、交流类的规则大多如此，不一定要有工具）、**不一致**（工具做的和规则说的相反）。规则正文点着已经不存在的路径时（RUL-2、PWR-6、RTE-8、PROC-15）在说明里注明，状态按工具算。规则里的数值在 `docs/rule-profiles/C-bga-065.md` 的“布局和走线的取值”和板子的 SPEC，工具从哪里读见上一节。
+`docs/shape/` 的每条规则（2026-11-24 的各区域文件）对哪个工具、覆盖到什么程度。状态：**覆盖**（工具做了规则要的可算部分）、**部分**、**未覆盖**（没有工具；做法类、交流类的规则大多如此，不一定要有工具）、**不一致**（工具做的和规则说的相反）。规则正文点着已经不存在的路径时（RUL-2、PWR-6、RTE-8、PROC-15）在说明里注明，状态按工具算。规则里的数值在 `docs/rule-profiles/C-bga-065.md` 的“布局和走线的取值”和板子的 DESIGN.md，工具从哪里读见上一节。
 
 | 规则 | 工具 | 状态 | 说明 |
 |---|---|---|---|
-| RUL-1 从模板起；规则值只写在规则文档和规则文件 | `project.make_project`、`templates/C-bga-065/`、`project.spec_check` | 不一致 | 从模板起已覆盖；“别处不重复”和 SPEC 的“本板取值”表、走线文件的 `TUNING` / `VIA_LIMIT`、`length_groups.json` 冲突（同一个数几处都有，由 `spec_check` 对着查），收件箱已记。工具代码里的规则数值副本 R2（2026-11-24）已去掉：`escape_check`、`bga_power`、`power_ties`、`bga_grid` / `bga_fan`、`tune_sites` 从板子的 `.kicad_pro` / `.kicad_dru` 读（`cfg.rules()`；规则区外取最窄的网络类），平面的铺铜间距和最小宽度从 `copper.sketch` 读；没有另建规格档数据文件（规格档的这些数已经在模板生成的工程文件和规则文件里，再写一份就是副本） |
-| RUL-11 方案阶段选规格档 | `board.toml [board] profile`、`spec_check` | 部分 | 选档是人定的；`spec_check` 按所选档的表查 SPEC |
+| RUL-1 从模板起；规则值只写在规则文档和规则文件 | `project.make_project`、`templates/C-bga-065/`、`project.spec_check` | 不一致 | 从模板起已覆盖；“别处不重复”和 DESIGN.md 的“本板取值”表、走线文件的 `TUNING` / `VIA_LIMIT`、`length_groups.json` 冲突（同一个数几处都有，由 `spec_check` 对着查），收件箱已记。工具代码里的规则数值副本 R2（2026-11-24）已去掉：`escape_check`、`bga_power`、`power_ties`、`bga_grid` / `bga_fan`、`tune_sites` 从板子的 `.kicad_pro` / `.kicad_dru` 读（`cfg.rules()`；规则区外取最窄的网络类），平面的铺铜间距和最小宽度从 `copper.sketch` 读；没有另建规格档数据文件（规格档的这些数已经在模板生成的工程文件和规则文件里，再写一份就是副本） |
+| RUL-11 方案阶段选规格档 | `board.toml [board] profile`、`spec_check` | 部分 | 选档是人定的；`spec_check` 按所选档的表查 DESIGN.md |
 | RUL-12 BGA 按球距列计算表 | — | 未覆盖 | 计算表在规格档里手写；没有按焊盘和规则算余量的工具 |
 | RUL-2 金丝雀、每条规则匹配到对象、基准板、改规则后跑回归 | `rules.dru_canary`、`rules.dru_match`、`rules.fixture`、`regress`；驱动的 `rules`、`checks` | 覆盖 | 正文点的 `scripts/dru_canary.py` 已不存在（收件箱已有改路径的提议） |
-| RUL-3 按叠层算阻抗，用户在板厂计算器上核 | `rules.impedance` | 部分 | 只有 JLC06161H-3313E 一种叠层，写死在模块里（`data/stackups/` 有同一叠层的数据，没接上）；板厂计算器那一半是人做 |
+| RUL-3 按叠层算阻抗，用户在板厂计算器上核 | `rules.impedance` | 部分 | 叠层从 `data/stackups/<名>.toml` 读（含板厂计算器的铜厚、阻焊和蚀刻参数），层用途从 `board.toml` 的 `[layers] roles` 读，自己找每个信号层上下最近的平面，输出每层延时（ps/mm）；板厂计算器那一半是人做 |
 | RUL-4 改 `.kicad_pro` 后在用户关 KiCad 后读回核对 | `core.heavy.kicad_lock`、驱动 | 部分 | 有锁文件就不写；“关掉之后读回核对”没有工具 |
 | RUL-5 例外先问用户 | — | 未覆盖 | 交流类 |
 | RUL-6 ERC 干净、网表逐网络核对、大芯片引脚对官方表 | `schematic.build`、`schematic.check` | 覆盖 | 意图对网表、`[schematic.pin_table]`、`[schematic.swap]` |
@@ -191,14 +191,14 @@ SPEC's table 本板取值 with these sources (which side rules: `templates/C-bga
 | PWR-5 地：整层加外层和内层信号层铺地，禁铺区，清碎铜，每片有地过孔；地不走线 | `finishing.finish`（`pours`、`clean`、`stitch`、`pieces`）、`copper.bga_power` / `power_ties`（焊盘旁打孔） | 覆盖 | |
 | PWR-6 连没连上以 KiCad 填充为准；`pour_islands` 补孔 | 驱动（`kicad-cli ... --refill-zones`）、`copper.pour_islands`、`copper.copper_table`（pcbnew 连通） | 覆盖 | 正文点的 `scripts/pour_islands.py` 已不存在（收件箱已有提议） |
 | PWR-9 铺铜焊盘连接沿用规则文件；插件焊盘整个包住 | `copper.cu_sketch check`（th-pad，`th_margin`） | 覆盖 | `th_margin` 0.3 是工具作者定的草图参数默认值（信号已记） |
-| RTE-5 约定量化进 SPEC；过孔数上限只给有时序要求的线；换参考面配地过孔；平面槽不设上限 | `busroute`（`VIA_LIMIT`、换层地过孔、换层过孔阵的槽）、`analysis.route_table`、`copper.plane_slots`、`planning.bga_fan` | 覆盖 | 过孔上限和地过孔覆盖；槽长各处只报不判（`slot_mark` / `slot_list` / `report`；`busroute` 的 `metrics.json` 里 `slots`）。2026-11-24 起两处原来的上限改成可选、缺省不限：`busroute` 换层过孔阵的 `SLOT` 检查（`Profile.slot_max` 缺省 `None`，原来是代码里的 1.5；走线文件 `PROFILE` 设了才查），`planning.bga_fan` 的 `bga_block.toml [block] slot_max`（不写就不加槽的约束）；H743 的 3.0 留着只为复现 2026-11-23 的 `bga_fan.json`（文件里注明），`planning.bga_plan`（try/fanout-first 的模型）仍要一个值 |
+| RTE-5 约定量化进 DESIGN.md；过孔数上限只给有时序要求的线；换参考面配地过孔；平面槽不设上限 | `busroute`（`VIA_LIMIT`、换层地过孔、换层过孔阵的槽）、`analysis.route_table`、`copper.plane_slots`、`planning.bga_fan` | 覆盖 | 过孔上限和地过孔覆盖；槽长各处只报不判（`slot_mark` / `slot_list` / `report`；`busroute` 的 `metrics.json` 里 `slots`）。2026-11-24 起两处原来的上限改成可选、缺省不限：`busroute` 换层过孔阵的 `SLOT` 检查（`Profile.slot_max` 缺省 `None`，原来是代码里的 1.5；走线文件 `PROFILE` 设了才查），`planning.bga_fan` 的 `bga_block.toml [block] slot_max`（不写就不加槽的约束）；H743 的 3.0 留着只为复现 2026-11-23 的 `bga_fan.json`（文件里注明），`planning.bga_plan`（try/fanout-first 的模型）仍要一个值 |
 | RTE-6 走完第一个区域就给局部图 | `busroute` 的图、`views.*` | 部分 | 出图有；什么时候给是做法 |
 | RTE-1 线序当迭代问题，位置、转向、出线层、可交换位当变量 | `placement.place --rot`、`busroute --sketch`、`planning.bga_plan` | 部分 | 线序分配脚本 `line_order.py` 已删（T1 搁置），换位要手写进 `swap.csv` 和走线文件 |
 | RTE-2 按量预留补线空间、公式、块两头直线、长度窗口规则、长度表每次构建 | `busroute.tune`（`--tuning-budget`）、`routing.tune_sites`、`planning.*`、`rules.len_rules`、`route_table` | 覆盖 | `tune_sites` 的块两头直线、间距、摆幅、腿距、余量、各字节组的 spread 和地址窗口 R2 起读总线走线文件的 `TUNING`（和 busroute 补线的目标一致），最短直线读 `[route.table] straight` |
-| RTE-7 圆弧蛇形、半径为腿距一半、按类别的腿距和摆幅、单侧、块内等高、不留矮尾弯 | `busroute.tune`、`planning.serp`、`spec_check`（`TUNING` 对 SPEC） | 覆盖 | 数值在走线文件 `TUNING`；`tune.DEFAULTS` 只是缺项时的退路 |
+| RTE-7 圆弧蛇形、半径为腿距一半、按类别的腿距和摆幅、单侧、块内等高、不留矮尾弯 | `busroute.tune`、`planning.serp`、`spec_check`（`TUNING` 对 DESIGN.md） | 覆盖 | 数值在走线文件 `TUNING`；`tune.DEFAULTS` 只是缺项时的退路 |
 | RTE-15 按时序窗口等长，时钟也补，超窗列出 | `busroute.tune`（`ref` 组先补基准）、`busroute.metrics`、`route_table` | 覆盖 | |
 | RTE-13 线序草图一步定四样（BGA 出线、线序、等长区域、其余总线），合格条件算出来 | `busroute --sketch`、`routing.fan_plan`、`planning.bga_fan`、`copper.bga_power`、`planning.plan` / `check` / `measure`、`placement.escape_check` | 部分 | 四样各有工具，没有一条命令出“一起合格”的结论；(2) 线序由确定性脚本分配没有通用工具（`line_order.py` 已删） |
-| RTE-14 先算时序预算；按接口分组；数值写 SPEC | `length_groups.json` + `rules.len_rules`、`spec_check` | 部分 | 时序预算本身没有工具 |
+| RTE-14 先算时序预算；按接口分组；数值写 DESIGN.md | `length_groups.json` + `rules.len_rules`、`spec_check` | 部分 | 时序预算本身没有工具 |
 | RTE-8 DRC 未连接为 0；`track_shape` 达标 | 驱动的 DRC、`analysis.track_shape`、`route_table` | 覆盖 | 正文点的 `scripts/track_shape.py` 已不存在（收件箱已有提议） |
 | RTE-9 线形清单每处看图再下结论 | `analysis.track_shape`（逐处坐标）、`views.layer_view` | 部分 | 看图是人做 |
 | RTE-10 1–2 mm 短线摆件对齐走一段直线 | `copper.power_ties`（直线或一个 45° 弯）、`track_shape`（crowded） | 部分 | 器件对齐由摆位数据决定，没有专门检查 |
@@ -214,7 +214,7 @@ SPEC's table 本板取值 with these sources (which side rules: `templates/C-bga
 | PROC-2 每阶段可算的完成标准，不达标不进下一步 | 各步的表和退出码、`spec_check`（layout 前） | 部分 | 驱动不拿上一步的结论挡下一步（`spec_check` 除外） |
 | PROC-3 两轮无改善就停；轮数上限 | `route_table`（`ROUND`）、`compare_runs` | 部分 | 上限的式子没有工具算 |
 | PROC-7 先做小一档 | — | 未覆盖 | 做法类（演示板是工具的小一档） |
-| PROC-8 SPEC 定稿，数据另存，可算判据 | `project.spec_check`、`templates/demo_board/SPEC.md` | 部分 | 判据逐条报是人做 |
+| PROC-8 DESIGN.md 定稿，数据另存，可算判据 | `project.spec_check`、`templates/demo_board/DESIGN.md` | 部分 | 判据逐条报是人做 |
 | PROC-9 阶段之间交用户审查 | — | 未覆盖 | 交流类 |
 | PROC-10 守不住当场说 | — | 未覆盖 | 交流类 |
 | PROC-11 交付附审查清单 | `views.publish`（图） | 部分 | 清单手写 |

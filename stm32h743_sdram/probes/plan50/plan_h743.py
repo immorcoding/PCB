@@ -1,5 +1,5 @@
 """The 50-mil byte-lane plan of the H743 SDRAM bus (2026-11-24, user: inside each byte lane longest - shortest <= 1.27 mm,
-SPEC 9): hand waypoints of the nets that change, drawn on the board as it was before the redraw (commit 6eac9ae).
+DESIGN 9): hand waypoints of the nets that change, drawn on the board as it was before the redraw (commit 6eac9ae).
 Plan data for Tools.KiCadDesignTools.planning.plan (its module text has the API); routes_sdram.py draws this plan.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.planning.plan stm32h743_sdram stm32h743_sdram\\probes\\plan50\\plan_h743.py <board at 6eac9ae> --out <dir>

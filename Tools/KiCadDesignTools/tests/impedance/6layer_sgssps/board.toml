@@ -1,0 +1,8 @@
+# Impedance benchmark: six layers signal / ground / signal / signal / power / signal on JLC06161H-3313E. The two inner
+# signal layers face each other: each one's far plane lies beyond the other signal layer.
+[board]
+name = "bench"
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]

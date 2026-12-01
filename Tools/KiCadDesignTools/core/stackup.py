@@ -2,11 +2,12 @@
 ([board] stackup = "<name>").
 
     from Tools.KiCadDesignTools.core import stackup
-    st = stackup.for_board(cfg)                   # or stackup.load("JLC06161H-3313E")
+    st = stackup.for_board(cfg)                   # or stackup.load("JLC06161H-3313E"), stackup.load_file(path)
     st.rows                                       # top to bottom: ("mask", name, t, material, er), ("cu", name, t),
                                                   # ("di", "prepreg" | "core", [(t, material, er), ...])
     st.thickness()                                # board thickness: copper and dielectric, mm (4 decimals)
     st.via_height("F.Cu", "In3.Cu")               # what KiCad adds to a net length for such a via, mm
+    st.impedance                                  # the file's [impedance] table (the fab calculator's parameters), or {}
 """
 import os, tomllib
 
@@ -18,8 +19,9 @@ class StackupError(ValueError):
 
 
 class Stackup:
-    def __init__(self, name, rows):
+    def __init__(self, name, rows, impedance=None):
         self.name, self.rows = name, rows
+        self.impedance = impedance or {}
 
     def thickness(self):
         t = 0.0
@@ -51,13 +53,18 @@ def _row(path, d):
 
 
 def load(name):
-    path = os.path.join(paths.DATA, "stackups", name + ".toml")
+    return load_file(os.path.join(paths.DATA, "stackups", name + ".toml"), name)
+
+
+def load_file(path, name=None):
+    """A stackup file anywhere (a benchmark's own); name defaults to the file's stem."""
+    name = name or os.path.splitext(os.path.basename(path))[0]
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except FileNotFoundError:
         raise StackupError("no stackup %s (%s)" % (name, path))
-    return Stackup(name, [_row(path, d) for d in data["rows"]])
+    return Stackup(name, [_row(path, d) for d in data["rows"]], data.get("impedance"))
 
 
 def for_board(cfg):

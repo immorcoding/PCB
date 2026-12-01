@@ -30,7 +30,7 @@ GROUP = "mcu_w"
 OPEN_ENDS = True               # opt1: DISP and NCS branch at a via (one chain each starts or ends at the via)
 YIELD_NETS = ["GND"]
 VIA_LIMIT = 8
-LEN_MAX = {"QSPI_BK1_NCS": 1000}   # SPEC 9 (user 2026-11-23): the chip select has no length cap (rule qspi_ncs_no_cap)
+LEN_MAX = {"QSPI_BK1_NCS": 1000}   # DESIGN 9 (user 2026-11-23): the chip select has no length cap (rule qspi_ncs_no_cap)
 DRC_IGNORE = {"solder_mask_bridge": "mask webs between fine-pitch pads of the footprints (QFN, FPC), there before this group"}
 VIEWS = [("north", 32.0, 23.5, 42.5, 31.5, 60), ("corridor", 24.0, 24.0, 34.0, 48.0, 35), ("phy", 20.0, 40.0, 30.0, 49.5, 60),
          ("south", 24.0, 52.0, 40.0, 70.5, 35)]

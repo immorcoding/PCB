@@ -16,7 +16,7 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   pcb-update  the sch step's netlist into the board (schematic.net2pcb, KiCad's "Update PCB from Schematic"): missing
               footprints added, changed ones replaced in place, values and pad nets refreshed, placed positions kept;
               the project file first (the empty board when there is none) and again after the save
-  layout      SPEC.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
+  layout      DESIGN.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
               place.toml), the line-order sketch on a copy, placement / escape / copper-sketch checks, measured trials
               (placement.layout_probe, [probe])
   copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
@@ -32,9 +32,10 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   compare     compare_runs on two out trees, and board_diff on the board copies they hold (<name>.kicad_pcb)
   init NAME   a new board folder <parent>/NAME (parent: the repository root, or --parent, a folder inside the
               repository: board folders are imported as packages) from a template folder (--from, default
-              templates/demo_board): its data files copied (no out/, no generated KiCad files: those come from the
-              steps), file names and the text of the data files with the template's board name (and folder path)
-              replaced by NAME; then `all` builds it (project, rules, sch, pcb-update, layout, copper, route, finish)
+              templates/demo_board): its data files and the boilerplates DESIGN.md, OPEN.md, TOOLS.md copied (no
+              out/, no generated KiCad files: those come from the steps), file names and the text of the data files
+              with the template's board name (and folder path) replaced by NAME; then `all` builds it (project,
+              rules, sch, pcb-update, layout, copper, route, finish)
 
 Every step first looks for KiCad's lock files in the board folder (hidden ones too) and stops when one is there,
 runs below normal priority on four cores and holds the machine-wide heavy lock; every child goes through
@@ -62,7 +63,7 @@ STEPS = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "
 # `all` on a board without [build] all: a new board from its data files, init to the finished board
 ALL = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "finish")
 PROJECT = "Tools.KiCadDesignTools.project.make_project"      # the project file, after every SaveBoard too
-SPEC_CHECK = "Tools.KiCadDesignTools.project.spec_check"     # SPEC.md's table 本板取值 against the profile and the data
+SPEC_CHECK = "Tools.KiCadDesignTools.project.spec_check"     # DESIGN.md's table 本板取值 against the profile and the data
 PLACE = "Tools.KiCadDesignTools.placement.place"             # every part from <board dir>/place.toml
 BOARDTEXT = "Tools.KiCadDesignTools.core.boardtext"          # unfill / strip / orphans (text edits of the board file)
 SLOTS = "Tools.KiCadDesignTools.copper.plane_slots"          # plane slots, cut-off vias, feed necks ([copper.slots])
@@ -297,7 +298,7 @@ class Build:
             args += ["--not-supply", ",".join(lay["not_supply"])]
         if lay.get("silk_refs"):
             args += ["--silk-refs", lay["silk_refs"]]
-        args += ["--limit", "%g" % self.cfg.need("layout.decap_limit")]      # LAY-2: the profile's value, SPEC 本板取值
+        args += ["--limit", "%g" % self.cfg.need("layout.decap_limit")]      # LAY-2: the profile's value, DESIGN.md 本板取值
         args += ["--ground", self.cfg.need("power.ground")]                  # a decoupling capacitor has a pad on it
         args += ["--rules", self.D]                                          # LAY-4: rule files, [layout] big_cap_min
         args += ["--json", O + "/place_check.json"]
@@ -396,11 +397,11 @@ class Build:
 
     def step_layout(self):
         O, T0 = self.out("layout"), time.time()
-        # PROC-8: the SPEC's 本板取值 complete and in line with the data files before anything is placed
+        # PROC-8: DESIGN.md's 本板取值 complete and in line with the data files before anything is placed
         SC, data = self.r.py(SPEC_CHECK, self.D, filt=quiet, out=O + "/spec_check.txt", ok=(0, 1))
         self.pr(data)
         if SC == 1:
-            print("layout step: stopped, SPEC.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
+            print("layout step: stopped, DESIGN.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
             return 1
         lay = self.cfg.need("layout")
         sk = lay["sketch"]

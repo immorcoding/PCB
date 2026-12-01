@@ -315,7 +315,7 @@ def west():
                                         (48.7, 65.2), (44.25, 65.2), (43.75, 65.7), (43.75, YN)]), *to_fpc(43.75, YN, 26)]
     # CRS_DV (re-sited: south exit at x 36.1): L6 down, west at y 43.8 north of the VDDA_MCU pour, via (32.55, 44.3); L1
     # down x 32.4, SW between the ground / +3V3_MCU vias, west along y 49.75 into pin 11 (between R503.2 and the RXER
-    # via). The way round keeps CRS_DV longer than REF_CLK (SPEC 9).
+    # via). The way round keeps CRS_DV longer than REF_CLK (DESIGN 9).
     R["RMII_CRS_DV"] = go("RMII_CRS_DV", [(36.1, 43.4), (35.7, 43.8), (33.05, 43.8), (32.55, 44.3)], V(32.55, 44.3),
                           Lp("L1", [(32.55, 44.3), (32.4, 44.45), (32.4, 46.8), (29.45, 49.75), "U501.11"]))
     # REF_CLK / MDIO: L4 west, SW in parallel, vias in the field; L1 west / SW into the PHY

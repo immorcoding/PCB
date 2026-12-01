@@ -1,0 +1,13 @@
+# Impedance benchmark: a four-layer stackup with one dielectric constant everywhere (4.4) and no [impedance] table
+# (copper from the rows, no solder mask parameters). A stripline in it has an effective permittivity of exactly 4.4.
+rows = [
+    { kind = "mask", name = "F.Mask", thickness = 0.015, material = "Solder mask", epsilon_r = 3.8 },
+    { kind = "cu", name = "F.Cu", thickness = 0.035 },
+    { kind = "di", type = "prepreg", sublayers = [[0.2, "PP", 4.4]] },
+    { kind = "cu", name = "In1.Cu", thickness = 0.0175 },
+    { kind = "di", type = "core", sublayers = [[0.4, "Core", 4.4]] },
+    { kind = "cu", name = "In2.Cu", thickness = 0.0175 },
+    { kind = "di", type = "prepreg", sublayers = [[0.2, "PP", 4.4]] },
+    { kind = "cu", name = "B.Cu", thickness = 0.035 },
+    { kind = "mask", name = "B.Mask", thickness = 0.015, material = "Solder mask", epsilon_r = 3.8 },
+]

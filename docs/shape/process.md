@@ -4,7 +4,7 @@
 
 依据里说的"六层废弃板"是 2026-11 中止的 RK3568 + LPDDR4X 板，留档在分支 `integration-rk3568`（不合并）；"双层板""四层板"是 `stm32f411_minsys/` 和 `steval_fcu001v2/`。
 
-Next id: PROC-21
+Next id: PROC-22
 
 ## Pillars
 

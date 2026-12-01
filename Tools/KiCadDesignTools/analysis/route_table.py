@@ -48,7 +48,7 @@ from Tools.KiCadDesignTools.routing.busroute.metrics import LEN_TOL
 HARD_DRC = ("clearance", "hole_clearance", "annular_width", "copper_edge_clearance", "hole_to_hole", "shorting_items", "tracks_crossing",
             "track_width", "via_diameter", "track_angle", "isolated_copper", "starved_thermal")
 PAIR_TYPES = ("diff_pair_gap_out_of_range", "diff_pair_uncoupled_length_too_long", "skew_out_of_range")
-LENGTH_DRC = ("length_out_of_range", "skew_out_of_range")       # the length rules (SPEC 14 stop 6: none may report)
+LENGTH_DRC = ("length_out_of_range", "skew_out_of_range")       # the length rules (DESIGN 14 stop 6: none may report)
 # The route step runs on the board as the last finish left it: the finish step's zones (names FINISH_PREFIX...: the
 # inner ground pours and their keep-outs) stay, its stitching vias belong to no routes file and are removed with the
 # orphans. The pours' pieces that only those vias held are then isolated; the finish step strips its zones, pours them
@@ -284,7 +284,7 @@ def bus_table(cfg, board_path, odir):
     v = sd["vias"]
     per = {n: x["vias"] for n, x in Ln["nets"].items()}
     clock = set(cfg.need("tune_sites.clock"))
-    # the via limit holds for the data lanes, their NBL and the clock only (SPEC 9, rule sdram_via_max); address and
+    # the via limit holds for the data lanes, their NBL and the clock only (DESIGN 9, rule sdram_via_max); address and
     # command lines over it are reported
     tight = [n for n in v["over_limit"] if n in data or n in clock]
     lim = v["limit"]                                     # the routes file's VIA_LIMIT, else the rule file's via_count
@@ -624,7 +624,7 @@ def table(cfg, board_path, odir):
                     unexplained.append(n)
             if unexplained:
                 bad.append("%s length check (%s)" % (name, " ".join(unexplained)))
-    # ---- tracks on the layers over the gaps between the power plane's blocks (SPEC 6: L4 and L6 reference the split
+    # ---- tracks on the layers over the gaps between the power plane's blocks (DESIGN 6: L4 and L6 reference the split
     # power plane L5; every line that crosses a gap is listed, nothing is re-routed for it here)
     A("")
     for l in gap_crossings(cfg, b, side):

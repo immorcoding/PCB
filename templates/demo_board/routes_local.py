@@ -4,7 +4,7 @@ the reset test pad, the debug UART, and the ground vias beside the ground pads o
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.build templates/demo_board route   (after the bus and the BGA power)
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.routing.busroute.build templates\\demo_board\\routes_local.py --fast
 
-Crystal (SPEC 9): both lines 0.254 mm (net class XTAL, also inside the MCU rule area), L1 only, no via; L2 under
+Crystal (DESIGN 6): both lines 0.254 mm (net class XTAL, also inside the MCU rule area), L1 only, no via; L2 under
 them is whole. HSE_IN from ball G1 west into the IN pad (north-east pad, Y1 turned 180 degrees), C1 north of it;
 HSE_OUT from ball H1 round the crystal's south-east ground pad into the OUT pad (south-west), C2 west of it.
 Ground is not routed (this group owns no ground copper): each ground pad of these parts gets a 0.45 / 0.2 via beside
@@ -17,7 +17,7 @@ ORIGIN = (100, 100)
 GROUP = "local"
 VIA_LIMIT = 4
 YIELD_NETS = ["GND"]          # the L1 / L6 ground pours give way to the tracks
-PROFILE = {"area_free_classes": ["XTAL"]}    # the crystal lines keep 0.254 inside the MCU rule area (SPEC 7)
+PROFILE = {"area_free_classes": ["XTAL"]}    # the crystal lines keep 0.254 inside the MCU rule area (DESIGN 6)
 NETS = ["HSE_IN", "HSE_OUT", "NRST", "USART1_TX", "USART1_RX"]
 VIEWS = [("west", 0.0, 8.0, 12.0, 24.0, 60), ("uart", 12.0, 17.0, 24.0, 30.0, 40)]
 X = 0.254                     # crystal line width (XTAL class)

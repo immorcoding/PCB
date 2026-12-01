@@ -1,4 +1,4 @@
-"""Page 7: LCD FPC connector, touch links, backlight boost (SPEC 2.2, 2.3, 3, 4, 10).
+"""Page 7: LCD FPC connector, touch links, backlight boost (DESIGN 2.2, 2.3, 3, 4, 10).
 
 Sources (PDFs in datasheet/, read from rendered page images, text layer as cross-check, PROC-14):
   [OM]  Omron XF3M/XF2M catalogue G146-E1-05 (0325): p.6 "Dual sided Contact", 0.5 mm pitch, 0.5 A, FPC 0.3 mm
@@ -25,7 +25,7 @@ terminal 1 is at the left end. Stock footprint Omron_XF2M-4015-1A_1x40-1MP_P0.5m
 PCB drawing: pads 0.25 x 1.1 at 0.5 pitch, A = 19.5; hold-down pads 1.7 x 1.5, F = 21.1, G = 24.5, 2.6 between
 the rows; pad 1 at the left with the opening down. All equal. Its description says "top-side contacts"; the
 catalogue says dual-sided (p.6). The footprint has pads 1..40 and two pads "MP"; the project symbol has the same.
-Connector pad k carries panel pin 41 - k (SPEC 10). Pin names in the symbol are "P<panel pin> <signal>".
+Connector pad k carries panel pin 41 - k (DESIGN 10). Pin names in the symbol are "P<panel pin> <signal>".
 
 Panel pins, [RK] p.11 / [IN] p.2-3 (identical unless two names are given):
   1 LED cathode, 2 LED anode, 3 GND, 4 VDD, 5-12 R0-R7, 13-20 G0-G7, 21-28 B0-B7, 29 GND, 30 DCLK, 31 DISP
@@ -44,7 +44,7 @@ Choices:
     Rocktech panel only (two strings); the Innolux string is rated 22 mA, 25 mA absolute.
   - R707 (DNP). [TPS] p.8: with the LED string open the output rises to the OVP threshold, then the chip
     latches off until CTRL is toggled; the output falls back to VIN. A dummy load is not needed for
-    protection. The position is kept (SPEC 4) across the LED string, LED_A to LED_K, where it can stand in
+    protection. The position is kept (DESIGN 4) across the LED string, LED_A to LED_K, where it can stand in
     for the panel on the bench: 330 ohm regulates at 20.4 mA x 340 = 6.9 V, 0.14 W. A value that lets the
     output reach OVP while FB stays above 30 mV (about 1.8 k to 13 k) would defeat the protection.
   - C705 2.2 uF 50 V: output reaches 39 V with no panel; 2.2 uF so that about 1 uF is left at 28 V bias

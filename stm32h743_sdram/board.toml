@@ -16,13 +16,13 @@ title = "STM32H743 + SDRAM six-layer test board"
 rev = "A"
 profile = "C"                    # docs/rule-profiles/C-bga-065.md
 template = "C-bga-065"           # templates/C-bga-065: the profile's project file, rule file and six-layer board (RUL-1)
-spec_table = false               # SPEC.md predates the "本板取值" table: spec_check warns instead of failing
+spec_table = false               # DESIGN.md predates the "本板取值" table: spec_check warns instead of failing
 lib = "h743"                     # project symbol and footprint library
 origin = [100.0, 100.0]
 stackup = "JLC06161H-3313E"
 
 [layers]
-# top to bottom: L1 = F.Cu ... L6 = B.Cu (user 2026-11-23, SPEC 6: signal / ground / signal / signal / power / signal)
+# top to bottom: L1 = F.Cu ... L6 = B.Cu (user 2026-11-23, DESIGN 6: signal / ground / signal / signal / power / signal)
 roles = ["signal", "ground", "signal", "signal", "power", "signal"]
 names = ["", "L2_GND", "L3_SIG", "L4_SIG", "L5_PWR", ""]
 
@@ -61,7 +61,7 @@ nets = [
     # nets that are not MCU pins. FMC_SDCLK_R is the SDRAM side of the SDCLK series resistor.
     ["SDRAM", "FMC_SDCLK_R"], ["XTAL", "PHY_XI"], ["XTAL", "PHY_XO"], ["XTAL", "PHY_XO_R"],
     ["ETH100", "ETH_TX_P"], ["ETH100", "ETH_TX_N"], ["ETH100", "ETH_RX_P"], ["ETH100", "ETH_RX_N"],
-    # copper-type and short-and-wide nets of SPEC section 5 that the template patterns do not catch
+    # copper-type and short-and-wide nets of DESIGN.md section 5 that the template patterns do not catch
     ["PWR", "SW_*"], ["PWR", "LED_A"], ["PWR", "VCAP*"], ["PWR", "VDDCR"],
 ]
 
@@ -76,7 +76,7 @@ HSE = "XTAL"
 LSE = "XTAL"
 
 # Footprints derived from KiCad's stock ones into the board's library ([board] lib, <lib>.pretty and fp-lib-table).
-[[footprints.derived]]             # the stock 90-ball BGA with 0.33 mm pads instead of 0.40 (SPEC 2.1; 0.33 is Micron's
+[[footprints.derived]]             # the stock 90-ball BGA with 0.33 mm pads instead of 0.40 (DESIGN 2.1; 0.33 is Micron's
 lib = "Package_BGA"                # land for the same package, ISSI gives no land pattern)
 footprint = "BGA-90_8.0x13.0mm_Layout2x3x15_P0.8mm"
 name = "BGA-90_8.0x13.0mm_Layout2x3x15_P0.8mm_Pad0.33mm"
@@ -135,7 +135,7 @@ file = "pins.csv"
 ref = "U201"
 page = "mcu"
 
-[schematic.swap]                 # netlist check 3: SDRAM byte lanes (SPEC 9); the page's ball map and the swap table: schematic.swap
+[schematic.swap]                 # netlist check 3: SDRAM byte lanes (DESIGN 9); the page's ball map and the swap table: schematic.swap
 ref = "U301"
 page = "sdram"
 lanes = 4
@@ -144,7 +144,7 @@ mask_net = "FMC_NBL"
 table = "swap.csv"               # sdram (DQn, DQMn) -> MCU-side net (Tools.KiCadDesignTools.schematic.swap)
 columns = [1, 2, 3, 7, 8, 9]     # the ball columns of the page's grid BALLS (ISSI Rev C p.4, top view)
 balls = 90
-nc_as = { H3 = "A12" }           # NC on the 256 Mb part, A12 on the 512 Mb parts: FMC_A12 is wired to it (SPEC 2.1)
+nc_as = { H3 = "A12" }           # NC on the 256 Mb part, A12 on the 512 Mb parts: FMC_A12 is wired to it (DESIGN 2.1)
 
 # Nets that cross pages. The name is the contract between page modules; the page in the text owns the circuit
 # that creates or terminates the net. MCU signals are the pins.csv signal names (FMC_*, QSPI_*, LCD_*, RMII_*,
@@ -167,7 +167,7 @@ I2C4_SDA = "as I2C4_SCL"
 
 [layout]
 decap_limit = 2.5                # mm, a 100 nF to the supply pin or ball it serves (LAY-2; rule profile C)
-allow_under = ["U201", "U301"]   # bottom parts under these (the decoupling under the BGAs, SPEC 6)
+allow_under = ["U201", "U301"]   # bottom parts under these (the decoupling under the BGAs, DESIGN 6)
 not_supply = ["U101.5", "U103.5", "U104.5"]
 silk_refs = "^(TP|JP|J80[234])"
 sketch = { routes = "routes_sdram.py", out = "out/sketch/rot0" }   # the SDRAM line-order sketch, on a copy
@@ -200,7 +200,7 @@ ground = "GND"                   # not a rail; left out of the LCD fan
 plane_net = "+3V3"               # rails: counts as covered where no other power block is (the rest of L5 is +3V3)
 xtal_window = [29.0, 33.5, 34.0, 38.5]   # x0 y0 x1 y1, the L1 window the SDRAM sketch keeps free (open to the west)
 loop_pad_by_net = ["D701"]       # loops: these parts' first pad is found by the net, not the pad number
-net_limit = { RMII_REF_CLK = 40.0 }      # Manhattan limits of single nets (SPEC 9)
+net_limit = { RMII_REF_CLK = 40.0 }      # Manhattan limits of single nets (DESIGN 9)
 
 [probe.crystals]                 # crystal, load capacitors, MCU balls
 HSE = { ref = "Y201", caps = ["C225", "C226"], balls = ["G1", "H1"] }
@@ -215,7 +215,7 @@ LSE = { ref = "Y202", caps = ["C227", "C228"], balls = ["E1", "F1"] }
                           ["SW-L", "U701", "1", "L701", "SW_BL"], ["diode-Cout", "D701", "1", "C705", "LED_A"],
                           ["Cout-GND", "U701", "2", "C705", "GND"]]
 
-[probe.buses]                    # nets, far part, Manhattan limit and spread limit (SPEC 9; none when absent)
+[probe.buses]                    # nets, far part, Manhattan limit and spread limit (DESIGN 9; none when absent)
 LTDC = { to = "J701", limit = 120.0, spread = 30.0, nets = [
     "LCD_R3", "LCD_R4", "LCD_R5", "LCD_R6", "LCD_R7", "LCD_G2", "LCD_G3", "LCD_G4", "LCD_G5", "LCD_G6", "LCD_G7",
     "LCD_B3", "LCD_B4", "LCD_B5", "LCD_B6", "LCD_B7", "LCD_CLK", "LCD_DE", "LCD_HSYNC", "LCD_VSYNC"] }
@@ -320,7 +320,7 @@ part_b = "sketch_power_bga/power_bga_sites.json"   # part-B vias when no --part-
 [copper.table]
 nets = ["GND", "+3V3", "+5V", "+3V3A", "+3V3_MCU", "+3V3_SDRAM", "+3V3_QSPI", "+3V3_PHY", "+3V3_AUD", "+3V3_LCD", "+3V3_SD",
         "+3V3_CAN", "+5V_BL", "+5V_CAN", "+5V_LDO", "+3V3_LDO", "+5V_REG", "+3V3_REG", "+12V_IN", "+12V", "+12V_JACK", "SW_5V",
-        "SW_3V3", "SW_BL", "LED_A", "+1V8", "VDDA_MCU", "VDDA_PHY"]   # copper-class nets (SPEC 5): connectivity
+        "SW_3V3", "SW_BL", "LED_A", "+1V8", "VDDA_MCU", "VDDA_PHY"]   # copper-class nets (DESIGN 5): connectivity
 # per rail: label, feed pads, vias required (1 per 0.5 A of the rail, at least 2 per output / side)
 rails = [
     ["+5V (1.2 A) R110 -> L5", ["R110.2"], 3], ["+3V3 (1.1 A) R111 -> L5", ["R111.2"], 3],
@@ -596,7 +596,7 @@ top = { FID1 = [8.8, 14.4], FID2 = [75.55, 65.6], FID3 = [6.7, 62.5] }     # top
 # assembly side has its own set (kicad-happy FD-001 on the first run: no fiducials on B.Cu)
 bottom = { FID4 = [6.4, 15.45], FID5 = [73.5, 66.5], FID6 = [10.0, 62.6] }
 
-# Ground pours on the inner signal layers and their clean-up (Tools.KiCadDesignTools.finishing.pour; SPEC 8, user
+# Ground pours on the inner signal layers and their clean-up (Tools.KiCadDesignTools.finishing.pour; DESIGN 8, user
 # 2026-11-24). Keep-outs over the BGA rule areas of place.toml [rule_areas] and over every serpentine block.
 [finish.pour]
 layers = ["L3", "L4"]            # the inner signal layers poured with ground here

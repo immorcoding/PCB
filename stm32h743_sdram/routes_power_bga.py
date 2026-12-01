@@ -1,4 +1,4 @@
-"""Power group of the two BGAs (the BGA block, SPEC 14 stop 3.2 / 3.3; layer order signal / GND / signal / signal /
+"""Power group of the two BGAs (the BGA block, DESIGN 14 stop 3.2 / 3.3; layer order signal / GND / signal / signal /
 power / signal): every supply and ground ball of U201 (MCU) and U301 (SDRAM) on a 0.30 / 0.15 via of its own by an
 L1 dog-bone (GND: the L2 plane, +3V3_MCU / +3V3_SDRAM: their L5 blocks), and the bottom decoupling over those vias.
 

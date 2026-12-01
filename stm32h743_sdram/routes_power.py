@@ -1,5 +1,5 @@
 """Power group of the STM32H743 + SDRAM board (stop 5, power and copper, part A): every via and short tie of the
-copper-class nets (SPEC 5) outside the two BGA rule areas. The pours themselves come from copper.sketch.
+copper-class nets (DESIGN 5) outside the two BGA rule areas. The pours themselves come from copper.sketch.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.build stm32h743_sdram copper   (the whole step: sketch, this group, refill, measures)
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.routing.busroute.build stm32h743_sdram\\routes_power.py --fast

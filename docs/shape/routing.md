@@ -2,7 +2,7 @@
 
 信号怎么走：约定、线序、等长、线形、哪些手工画、自动布线器怎么用。线形的数值标准在 [design-rules.md](../design-rules.md) 的"走线形状"一节；自动布线器的具体用法在 [tools.md](../tools.md)。
 
-Next id: RTE-20
+Next id: RTE-21
 
 ## Pillars
 
