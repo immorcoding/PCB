@@ -3,7 +3,7 @@
     python -m Tools.KiCadDesignTools.tests.spec_check.check        (any Python >= 3.11; no KiCad)
 
 Exit 0 = pass. Prints one OK / FAIL line first (Tools.KiCadDesignTools.regress shows it), then one line per case.
-Each case copies fixture/ (a board folder: board.toml, SPEC.md with a complete table "本板取值", the data files it names,
+Each case copies profile_c_6layer/ (a board folder: board.toml, SPEC.md with a complete table "本板取值", the data files it names,
 its own copy of the profile table) into a temp folder outside the repository, changes one thing and runs spec_check:
   A  complete table, every data source agrees -> exit 0, 14 sources compared
   B  one row's value empty -> exit 1;  C  one row missing -> exit 1;  J  the via-count item not split -> exit 1
@@ -20,7 +20,7 @@ from Tools.KiCadDesignTools.core import paths
 from Tools.KiCadDesignTools.project import spec_check
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIX = os.path.join(HERE, "fixture")
+FIX = os.path.join(HERE, "profile_c_6layer")
 results = []
 
 

@@ -2,7 +2,7 @@
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.planning.check [--keep]
 
-Builds a 30 x 20 mm six-layer board in a temp folder (fixture/: the empty board with the JLC06161H-3313E stackup, a
+Builds a 30 x 20 mm six-layer board in a temp folder (6layer_split_clock/: the empty board with the JLC06161H-3313E stackup, a
 board.toml, a length_groups.json and a minimal .kicad_pro: Default class 0.1016 / 0.127, via 0.45 / 0.2, in-area
 floors 0.09): parts U1 / U2 (SMD pads, circles 0.3), R1 (two 0.5 mm squares), J1 (plated pad 1.0 / drill 0.6), H1
 (non-plated hole 1.0), a rule area BGA_A (x 1.5-5.5, y 3-12), a pour of net P on L3 (x 5-10, y 13-18, clearance 0.2)
@@ -37,7 +37,7 @@ Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. --keep leaves the t
 import math, os, shutil, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "fixture")
+FIXTURE = os.path.join(HERE, "6layer_split_clock")
 import pcbnew                                                        # noqa: E402
 from Tools.KiCadDesignTools.core import config                        # noqa: E402
 from Tools.KiCadDesignTools.routing.busroute.board import Board, write  # noqa: E402

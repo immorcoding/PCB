@@ -105,9 +105,11 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 | third_party | `auto_tracks`, `auto_clean`, `auto_tidy` | `-m ...third_party.<tool> ...` | KiCadRoutingTools output: to JSON for replay, clean-up, straighten (by exception only) | RTE-4 | | docs/tools.md "用 KiCadRoutingTools 时" |
 
 Benchmarks (`tests/`): `board_diff`, `boardtext`, `compare_runs`, `uuids` (small texts in a temp folder, R3), `busroute` (`check.py` with `bench_routes`, `bench_tune`, `bench_ties`, `bench_obstacles`;
-fixture board in `fixture/`), `cu_sketch`, `drc_tools` (canary, matching, probes, length windows), `impedance` (closed
+fixture in `bga065_bga080_6layer/`), `cu_sketch`, `drc_tools` (canary, matching, probes, length windows), `impedance` (closed
 forms and published numbers), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
-plan), `spec_check` (with `fixture/routes_bus.py`), `track_shape`; `demo_board/expected.json` for `regress --board demo`.
+plan; fixture `6layer_split_clock/`), `spec_check` (fixture `profile_c_6layer/` with its `routes_bus.py`), `track_shape`
+(fixture `6layer_empty/`); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
+case it stands for (ball pitch, layer count, topology), never after a board (PROC-17).
 
 Whole-board bench: `regress --board demo` copies `templates/demo_board` with `build init` into `out/regress/` (git-ignored,
 inside the repository: board folders are imported as packages), runs the steps of the driver's `all` one at a time
