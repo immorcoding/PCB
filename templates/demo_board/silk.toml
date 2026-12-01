@@ -17,6 +17,12 @@ edge = 0.35
 item_gap = 0.2
 reach = 1.6
 
+[refs]                           # finishing.silk_refs (references on the silkscreen of a sparse board; not used here: FIN-1)
+size = [0.8, 0.8, 0.15]          # text height, width, stroke
+pad_gap = 0.15                   # text to pads
+silk_gap = 0.05                  # text to other silkscreen and references
+edge = 0.4                       # text inside the outline by this
+
 [mask]
 fine = {}                        # no fine-pitch footprint needs its own solder-mask expansion
 

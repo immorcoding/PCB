@@ -2,7 +2,8 @@
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.views.layer_view <board> <out.png> <F.Cu|B.Cu> x0 y0 x1 y1 [scale]
 
-Coordinates are local (board mm - 100). Tracks and pads of the chosen layer are drawn in
+Coordinates are local: board mm - the [board] origin of the board folder the board file is in (core.config.find);
+board-file mm outside a board folder. Tracks and pads of the chosen layer are drawn in
 colour with the net name on longer tracks; vias in black; pads of the other outer layer as
 grey outlines. For qualitative planning only: read exact numbers from the file.
 """
@@ -10,7 +11,11 @@ import sys
 import pcbnew
 from PIL import Image, ImageDraw, ImageFont
 
+from Tools.KiCadDesignTools.core import config
+
 path, out, lname = sys.argv[1:4]
+_cfg = config.find(path)
+OX, OY = _cfg.origin if _cfg else (0.0, 0.0)
 x0, y0, x1, y1 = map(float, sys.argv[4:8])
 sc = float(sys.argv[8]) if len(sys.argv) > 8 else 60
 b = pcbnew.LoadBoard(path); mm = pcbnew.ToMM
@@ -22,7 +27,7 @@ try:
 except OSError:
     font = small = ImageFont.load_default()
 X = lambda x, y: ((x - x0) * sc, (y - y0) * sc)
-L = lambda v: (mm(v.x) - 100, mm(v.y) - 100)
+L = lambda v: (mm(v.x) - OX, mm(v.y) - OY)
 for gx in range(int(x0) - 1, int(x1) + 2):
     d.line([X(gx, y0), X(gx, y1)], fill=(0, 0, 0, 60 if gx % 5 == 0 else 22), width=1)
     d.text(X(gx + 0.03, y0 + 0.02), str(gx), fill=(90, 90, 90), font=small)
@@ -39,7 +44,7 @@ def colour(name):
 for fp in b.GetFootprints():
     for p in fp.Pads():
         bb = p.GetBoundingBox()
-        box = [X(mm(bb.GetLeft()) - 100, mm(bb.GetTop()) - 100), X(mm(bb.GetRight()) - 100, mm(bb.GetBottom()) - 100)]
+        box = [X(mm(bb.GetLeft()) - OX, mm(bb.GetTop()) - OY), X(mm(bb.GetRight()) - OX, mm(bb.GetBottom()) - OY)]
         if p.IsOnLayer(layer):
             d.rectangle(box, fill=colour(p.GetNetname()) + (150,) if p.GetNetname() else (150, 150, 150, 120))
             d.text(box[0], f"{fp.GetReference()}.{p.GetNumber()}", fill=(0, 0, 0), font=small)
