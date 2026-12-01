@@ -2,9 +2,10 @@
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.busroute.check [--keep]
 
-Builds a 40 x 30 mm six-layer board in a temp folder from the files in fixture/ (frozen 2026-11-24 from the H743
-project: the empty board with its stackup as stm32h743_sdram/make_project.py wrote it, its .kicad_pro, its
-.kicad_dru without the block len_rules.py generates from the real board's lengths, and its 90-ball footprint):
+Builds a 40 x 30 mm six-layer board in a temp folder from the files in bga065_bga080_6layer/ (the case: a 0.65 mm
+BGA to a 0.8 mm 90-ball BGA, six layers; frozen 2026-11-24 from a real board of that kind: the empty board with its
+stackup (JLC06161H-3313E) as project.make_project writes it, its .kicad_pro, its .kicad_dru (profile C) without the
+block len_rules.py generates from the real board's lengths, and its 90-ball footprint):
 U1 = the stock UFBGA-201 0.65 mm footprint, U2 = the 90-ball 0.8 mm footprint (0.33 mm pads), one rule area round
 each (BGA_MCU, BGA_SDRAM: package + 1 mm), ground pours on L2 and L5. Then routes the twelve nets of
 bench_routes.py and expects:
@@ -47,7 +48,7 @@ Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. --keep leaves the t
 import os, shutil, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "fixture")
+FIXTURE = os.path.join(HERE, "bga065_bga080_6layer")
 SDRAM_FP = "BGA-90_8.0x13.0mm_Layout2x3x15_P0.8mm"
 import pcbnew                                               # noqa: E402
 from Tools.KiCadDesignTools.core import paths                     # noqa: E402
@@ -127,7 +128,7 @@ def make_board(tmp, pads=None):
     for a, c in (((0, 0), (40, 0)), ((40, 0), (40, 30)), ((40, 30), (0, 30)), ((0, 30), (0, 0))):
         s = pcbnew.PCB_SHAPE(b); s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(V(*a)); s.SetEnd(V(*c))
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(0.1)); b.Add(s)
-    for name, (x0, y0, x1, y1) in AREAS.items():           # rule areas as stm32h743_sdram/place.py draws them
+    for name, (x0, y0, x1, y1) in AREAS.items():           # rule areas as placement.place draws them
         z = pcbnew.ZONE(b); z.SetIsRuleArea(True); z.SetZoneName(name); z.SetLayerSet(pcbnew.LSET.AllCuMask())
         for f in ("SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowZoneFills", "SetDoNotAllowFootprints"):
             getattr(z, f)(False)
@@ -159,9 +160,9 @@ def make_board(tmp, pads=None):
     return pcb
 
 
-# fixture/bench.kicad_dru: the project's rule file, hand-written rules only: the block rules/len_rules.py generates at
-# its end holds windows measured on the real board (sdram_addr_window: FMC_A* within 20 mm of the real SDCLK, ...),
-# which the bench nets of the same names would fall outside of; it is emptied, as stm32h743_sdram/rules_fixture.py does.
+# bga065_bga080_6layer/bench.kicad_dru: the project's rule file, hand-written rules only: the block rules/len_rules.py
+# generates at its end holds windows measured on the real board (sdram_addr_window: FMC_A* within 20 mm of the real
+# SDCLK, ...), which the bench nets of the same names would fall outside of; it is emptied, as rules.fixture does (K57).
 
 
 def obst_board(src, dst):

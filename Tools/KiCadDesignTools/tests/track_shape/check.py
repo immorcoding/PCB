@@ -2,7 +2,7 @@
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.track_shape.check [--keep]
 
-An empty six-layer board (fixture/empty.kicad_pcb, as stm32h743_sdram/make_project.py wrote it) gets four short routes on F.Cu, written as text by
+An empty six-layer board (6layer_empty/empty.kicad_pcb, the JLC06161H-3313E stackup as project.make_project writes it) gets four short routes on F.Cu, written as text by
 busroute's writer (net names only, as KiCad 10 keeps them):
 
   A  a 45-degree corner, 0.1004 mm of straight, then an arc of radius 0.25 turning on the same way by 90
@@ -88,7 +88,7 @@ def main(argv):
     fails = []
     try:
         src = os.path.join(tmp, "empty.kicad_pcb")
-        shutil.copyfile(os.path.join(HERE, "fixture", "empty.kicad_pcb"), src)
+        shutil.copyfile(os.path.join(HERE, "6layer_empty", "empty.kicad_pcb"), src)
         segs, arcs = routes()
         dst = os.path.join(tmp, "shapes.kicad_pcb")
         write(src, dst, "shapes", segs, [], [], (100.0, 100.0), CU, arcs=arcs)

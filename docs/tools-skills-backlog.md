@@ -11,7 +11,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | 项 | 现状 | 在哪 / 哪个提交 |
 |---|---|---|
 | T1 线序分配 | **搁置**：没有通用化；`line_order.py` 已删（最后在 `a889ac4`），它的结果留档在 `stm32h743_sdram/probes/line_order/`（`balls_identity.json` 仍由 `planning.bga_plan` 读） | 删除：`ff313ff` |
-| T2 busroute 去依赖、差分对、蛇形 | **部分**：去依赖做完（基准自带夹具 `tests/busroute/fixture/`）；蛇形和按量预留在整合前做完（`routing/busroute/tune.py`）；差分对没做（以太网两对按两根网络写、`route_table` 报对内差） | `1c356fb`（阶段 1） |
+| T2 busroute 去依赖、差分对、蛇形 | **部分**：去依赖做完（基准自带夹具 `tests/busroute/bga065_bga080_6layer/`）；蛇形和按量预留在整合前做完（`routing/busroute/tune.py`）；差分对没做（以太网两对按两根网络写、`route_table` 报对内差） | `1c356fb`（阶段 1） |
 | T3 新工程生成 | **做完**：两条路都走了，规格档 C 的模板 `templates/C-bga-065/`，加通用生成器 `project.make_project`（模板 + `board.toml`）；H743 的工程文件逐字节不变 | `b89692b`（3A）、`45bf65e`（H4a） |
 | T4 规则基准板 | **做完**：框架 `rules.fixture`，用例表是板目录的 `rules_cases.py`；和 `tests/drc_tools` 没有合并框架 | `b89692b`（3A） |
 | T5 原理图画法层和网表核对 | **做完**：画法 `schematic/sheet.py`，生成 `schematic.generate`（`[schematic] pages`），核对 `schematic.check`（意图、引脚表 `[schematic.pin_table]`、换位 `[schematic.swap]`，后两项可选），单页试画 `schematic.build --page`（代替 `try_page.sh`）；`kisch.py` 文档里的错路径已改 | `5da90d6`（3B） |
@@ -111,7 +111,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 
 **规模**：去依赖小；差分对中到大；蛇形在本项目里做。**依赖**：T3（叠层来源）。
 
-**现状（2026-11-24）**：去依赖做完（阶段 1，`1c356fb`：基准的叠层、工程文件、规则文件和 BGA-90 封装冻结进 `tests/busroute/fixture/`）；`Profile` 的类默认值仍是 C 档的数，只在文件里读不到时用；蛇形和按量预留做完（`tune.py`、`--tuning-budget`、`humps=`）；差分对没做。
+**现状（2026-11-24）**：去依赖做完（阶段 1，`1c356fb`：基准的叠层、工程文件、规则文件和 BGA-90 封装冻结进 `tests/busroute/bga065_bga080_6layer/`）；`Profile` 的类默认值仍是 C 档的数，只在文件里读不到时用；蛇形和按量预留做完（`tune.py`、`--tuning-budget`、`humps=`）；差分对没做。
 
 ### T3 新工程生成（`stm32h743_sdram/make_project.py`，224 行）
 

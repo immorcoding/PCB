@@ -176,7 +176,7 @@ def main():
             '[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", '
             '"power", "signal"]\n\n[power]\nground = "GND"\n\n[layout]\nbig_cap_min = "0805"\n')
         for ext in (".kicad_pro", ".kicad_dru"):
-            shutil.copyfile(os.path.join(HERE, "..", "busroute", "fixture", "bench" + ext), os.path.join(tmp, "bench" + ext))
+            shutil.copyfile(os.path.join(HERE, "..", "busroute", "bga065_bga080_6layer", "bench" + ext), os.path.join(tmp, "bench" + ext))
         js = os.path.join(tmp, "place.json")
         rc, out = run(["Tools.KiCadDesignTools.placement.place_check", path, "--edge", "J1=L", "--limit", "2.5", "--ground", "GND",
                        "--rules", tmp, "--json", js])

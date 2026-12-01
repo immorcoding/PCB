@@ -1,5 +1,6 @@
 (version 1)
-# Custom DRC rules of the STM32H743 + SDRAM six-layer board. Profile C (docs/rule-profiles/C-bga-065.md).
+# Custom DRC rules of a 0.65 mm BGA + SDRAM six-layer board (the busroute benchmark's frozen copy). Profile C
+# (docs/rule-profiles/C-bga-065.md).
 # Started from templates/common/common.kicad_dru; SPEC.md sections 7 and 9 give the values.
 # Later rules override earlier ones.
 #
@@ -7,8 +8,8 @@
 # angles are unitless ("135", not "135deg"); min_resolved_spokes takes a bare number ("2", not "(min 2)");
 # every other number needs a unit; no '#' comment after a rule line; '==' not '='.
 # A misspelt net class, net, rule area or function name does NOT disable the file: that one rule just
-# matches nothing. After every edit run   sh stm32h743_sdram/build.sh rules   (canary, behaviour of every
-# rule on the fixture board, and the count of rules that match no object on the real board).
+# matches nothing. After every edit of a board's rule file run the build driver's rules step (canary, behaviour of
+# every rule on the fixture board, and the count of rules that match no object on the real board).
 #
 # Outside the BGA rule areas: track >= 0.1016, clearance 0.127 (net classes), via >= 0.45 / 0.2.
 # Inside the rule areas BGA_MCU and BGA_SDRAM (package outline + 1 mm, all layers):
