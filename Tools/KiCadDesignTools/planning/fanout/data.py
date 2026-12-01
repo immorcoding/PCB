@@ -1,0 +1,547 @@
+"""The fan-out problem as data: a board folder's `fan.toml`, `board.toml` and the geometry (bga_dump's geo.json) read
+into one `Problem`, checked. Pure Python (no pcbnew, no numpy): the solver worker, the product check and the report
+all start from here.
+
+fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else optional):
+
+    geo = "out/plan/geo.json"        # planning.bga_dump's output, relative to the board folder (the default); the
+                                     # tool reads `pads` (ref, num, net, pos, r, layers) and `rules` (w_area,
+                                     # clr_area, via_area, hole_clr): a hand-made file with those keys does as well
+    [solve]
+    seed = 1                         # the solver's random seed
+    threads = 4                      # at most core.heavy's four cores
+    time = 300                       # seconds per solve (one BGA, one pass); at the limit the best found is written
+    prove = "count"                  # "count": stop once no more balls can get out (the same data then give the same
+                                     # product on any machine); "all": go on until the costs are minimal too
+    [share]                          # two balls of one plane net on one via
+    mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
+    balls = 2                        # balls per via
+    max = 4                          # at most this many shared vias per BGA (absent: no cap)
+    [cost]                           # what the objective weighs after the number of balls out (defaults in COST)
+    share = 50.0                     # per shared via
+    via = 5.0                        # per signal ball that takes a via
+    target = 0.5                     # per mm between a stub and its group's target
+    length = 0.1                     # per mm of path inside the ball field
+    [pairs]
+    suffix = ["_P", "_N"]            # nets <base>_P / <base>_N of one BGA are a pair (same layer, out together);
+                                     # [] switches the rule off (pairs then only from [[bga.<ref>.pair]])
+    [bga.U1]
+    layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
+    sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
+    via = "through"                  # the only kind implemented (blind / buried: the interface is open)
+    width = 0.09                     # optional overrides of the rule files' in-area values for this BGA's rule area
+    clearance = 0.09                 # (the rule reader gives one set of in-area values per board)
+    via_size = [0.30, 0.15]
+    [[bga.U1.channel]]               # a power channel: an empty row or column; no via on either side of it (hard):
+    from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
+    to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
+                                     # ones too; a supply ball on the channel itself is refused)
+    [[bga.U1.block]]                 # the copper block of a plane net: its balls' vias stay inside (BGA-centre mm)
+    net = "VDD_CPU"
+    poly = [[x, y], ...]             # or rect = [x0, y0, x1, y1]
+    margin = 0.1                     # via centre to the block's edge; a ball with no site inside is listed
+                                     # ("boundary") and may use any open site
+    [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
+    nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
+    layers = ["L4"]
+    [[bga.U1.pair]]                  # a pair the suffix rule does not find
+    balls = ["AG24", "AH24"]
+    [[group]]                        # a line group; a ball belongs to the first group that names its net
+    name = "byte0"
+    bga = "U1"
+    nets = ["DDR_DQ[0-7]", "DDR_DM0"]   # fnmatch patterns
+    layers = ["L1"]
+    sides = ["W"]                    # a group with sides or a target is a flow of its own: its tracks end on those
+    target = [-12.0, -3.0]           # sides; BGA-centre mm: its stubs are pulled towards the target (no hard order)
+    order = ["DDR_DQ0", ...]         # the far end's order, clockwise round this BGA (or peer = "U2": that BGA's stubs
+                                     # of the same nets, read counter-clockwise): the report counts the inversions
+    swap = ["DDR_DQ[0-7]"]           # nets that may swap among themselves (the report's swap table)
+    [[pin]]                          # a pinned item: the only human intervention
+    bga = "U1"
+    balls = ["C3"]                   # or nets = [patterns], with rings = [1, 2] as a filter (1 = outermost)
+    layer = "L6"                     # leaves on this layer (the pad layer: straight from the pad, no via)
+    site = "NE"                      # the via at this corner of the ball (NE, NW, SE, SW)
+                                     # a pin narrows the ball's choices; a pinned ball that cannot get out that way is
+                                     # listed as left, never moved to another layer or site
+
+board.toml: `[layers] roles` (signal layers), `[power] ground` and `[power] nets` (names or patterns of the supply
+nets; a ball on one of them, or on ground, is a plane ball unless a `track` entry of fan.toml names its net).
+"""
+import fnmatch, json, math, os, re, tomllib
+
+from Tools.KiCadDesignTools.core import config
+
+SIDES = ("N", "E", "S", "W")
+CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
+JEDEC = "ABCDEFGHJKLMNPRTUVWY"
+COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1}
+SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count"}
+SHARE = {"mode": "auto", "balls": 2, "max": None}
+_NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
+
+
+class FanError(ValueError):
+    """Data the tool cannot work with (fan.toml, board.toml, the geometry)."""
+
+
+def jedec(k):
+    """Row letters of index k: A .. Y without I O Q S X Z, then AA, AB ..."""
+    n = len(JEDEC)
+    return JEDEC[k] if k < n else JEDEC[k // n - 1] + JEDEC[k % n]
+
+
+def strip_caps(pitch, w, s, half):
+    """Tracks of width w, spacing s through a strip one pitch wide with 0, 1, 2 obstacles at its sides; `half` is an
+    obstacle's half-width with its clearance to a track's edge. An open side shares the spacing with the next strip."""
+    caps = []
+    for n in (0, 1, 2):
+        free = pitch - n * half
+        k = 0
+        while (k + 1) * w + k * s + (2 - n) * s / 2 <= free + 1e-9:
+            k += 1
+        caps.append(k)
+    return caps
+
+
+class Ball:
+    def __init__(self, name, c, r, net):
+        self.name, self.c, self.r, self.net = name, c, r, net
+        self.kind = "nc"            # plane | signal | track | nc
+        self.group = None           # line group name
+        self.cls = 0                # flow class index
+        self.layers = []            # layers it may leave on (signal, track)
+        self.sites = []             # via sites it may use, [(i, j)]
+        self.pin = None             # {"layer": .., "site": ..} as written
+        self.boundary = False       # a plane ball with no site inside its own block (listed; any open site)
+
+    def corners(self):
+        return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
+
+    def corner_name(self, site):
+        return next(k for k, (di, dj) in CORNERS.items() if (self.c + di, self.r + dj) == tuple(site))
+
+
+class Bga:
+    """One ball array on its lattice. Columns c = 0 .. ncol-1 along +x, rows r = 0 .. nrow-1 along +y (board axes, the
+    part as placed). A via site (i, j) is the cell centre between columns i-1, i and rows j-1, j (i = 0 .. ncol,
+    j = 0 .. nrow); on the pad layer tracks run from site to site, on the other layers from lattice point to lattice
+    point, (c, r) = -1 .. ncol, -1 .. nrow, the outermost ones being the rim (out of the ball field)."""
+
+    def xy(self, c, r):
+        """A lattice point (ball position) relative to the BGA centre, mm."""
+        return (round((c - (self.ncol - 1) / 2) * self.px, 4), round((r - (self.nrow - 1) / 2) * self.py, 4))
+
+    def site_xy(self, i, j):
+        return (round((i - 0.5 - (self.ncol - 1) / 2) * self.px, 4), round((j - 0.5 - (self.nrow - 1) / 2) * self.py, 4))
+
+    def node_xy(self, layer, n):
+        return self.site_xy(*n) if layer == self.pad_layer else self.xy(*n)
+
+    def ring(self, c, r):
+        return min(c, r, self.ncol - 1 - c, self.nrow - 1 - r) + 1
+
+    # ---- the two graphs
+    def nodes(self, layer):
+        if layer == self.pad_layer:
+            return [(i, j) for i in range(self.ncol + 1) for j in range(self.nrow + 1)]
+        return [(c, r) for c in range(-1, self.ncol + 1) for r in range(-1, self.nrow + 1)]
+
+    def rim_sides(self, layer, n):
+        """The sides a node lies outside of ("" for a node inside the field); a corner node has two."""
+        lo, hx, hy = (0, self.ncol, self.nrow) if layer == self.pad_layer else (-1, self.ncol, self.nrow)
+        return "".join(s for s, hit in (("N", n[1] == lo), ("E", n[0] == hx), ("S", n[1] == hy), ("W", n[0] == lo)) if hit)
+
+    def edges(self, layer):
+        """[(a, b)] with b = a + (1, 0) or (0, 1); no edge between two rim nodes (a rim node is the end of a path)."""
+        out = []
+        ns = set(self.nodes(layer))
+        for a in sorted(ns):
+            for d in ((1, 0), (0, 1)):
+                b = (a[0] + d[0], a[1] + d[1])
+                if b in ns and not (self.rim_sides(layer, a) and self.rim_sides(layer, b)):
+                    out.append((a, b))
+        return out
+
+    def flank(self, layer, a, b):
+        """The two obstacle positions at the sides of the strip the edge a-b crosses: ball positions on the pad layer,
+        via sites on the others; and the strip's width."""
+        if layer == self.pad_layer:
+            if b[0] != a[0]:
+                return [(a[0], a[1] - 1), (a[0], a[1])], self.py
+            return [(a[0] - 1, a[1]), (a[0], a[1])], self.px
+        if b[0] != a[0]:
+            return [(a[0] + 1, a[1]), (a[0] + 1, a[1] + 1)], self.py
+        return [(a[0], a[1] + 1), (a[0] + 1, a[1] + 1)], self.px
+
+    def caps(self, layer, width):
+        table = self.top_caps if layer == self.pad_layer else self.in_caps
+        return table["x" if abs(width - self.px) < 1e-9 else "y"]
+
+    def feed(self, layer, site):
+        """The nodes a via at `site` can start from on a layer that is not the pad layer."""
+        i, j = site
+        return [(i - 1, j - 1), (i, j - 1), (i - 1, j), (i, j)]
+
+    def pos(self, name):
+        """A position name ("K7", with or without a ball) -> (c, r)."""
+        k = _NAME.match(name)
+        if not k or k.group(1).upper() not in self.letters or int(k.group(2)) not in self.numbers:
+            raise FanError("%s: no position %s on this array" % (self.ref, name))
+        a, b = self.letters[k.group(1).upper()], self.numbers[int(k.group(2))]
+        return (b, a) if self.letters_are_rows else (a, b)
+
+
+class Problem:
+    pass
+
+
+# ---------------------------------------------------------------------------------------------------- geometry
+def _lattice(ref, pads):
+    xs = sorted({round(p["pos"][0], 4) for p in pads})
+    ys = sorted({round(p["pos"][1], 4) for p in pads})
+
+    def pitch(v):
+        d = [b - a for a, b in zip(v, v[1:])]
+        if not d:
+            raise FanError("%s: the balls lie on one line" % ref)
+        return round(min(d), 4)
+    px, py = pitch(xs), pitch(ys)
+    at = {}
+    for p in pads:
+        c, r = (p["pos"][0] - xs[0]) / px, (p["pos"][1] - ys[0]) / py
+        if abs(c - round(c)) > 1e-3 or abs(r - round(r)) > 1e-3:
+            raise FanError("%s: ball %s is not on an orthogonal lattice of %.4f x %.4f mm (a turned or staggered array: not "
+                           "implemented)" % (ref, p["num"], px, py))
+        if (round(c), round(r)) in at:
+            raise FanError("%s: balls %s and %s on one position" % (ref, at[round(c), round(r)], p["num"]))
+        at[round(c), round(r)] = p["num"]
+    if len(at) > 4 and len({(c + r) % 2 for c, r in at}) == 1:
+        raise FanError("%s: a staggered ball array (every other position of a %.4f mm lattice): not implemented" % (ref, px))
+    return px, py, xs[0], ys[0], at
+
+
+def _labels(bga, at):
+    """Position names for the whole lattice, also where no ball is: letters along one axis, numbers along the other,
+    read from the balls and continued in JEDEC's order."""
+    name = {v: k for k, v in at.items()}
+    split = {}
+    for n in name:
+        k = _NAME.match(n)
+        if not k:
+            raise FanError("%s: ball name %s is not letters + digits" % (bga.ref, n))
+        split[n] = (k.group(1).upper(), int(k.group(2)))
+    for rows in (True, False):
+        la, nu = {}, {}
+        ok = True
+        for n, (c, r) in name.items():
+            a, b = (r, c) if rows else (c, r)
+            if la.setdefault(split[n][0], a) != a or nu.setdefault(split[n][1], b) != b:
+                ok = False
+                break
+        if ok:
+            break
+    else:
+        raise FanError("%s: the ball names do not follow rows and columns" % bga.ref)
+    na, nb = (bga.nrow, bga.ncol) if rows else (bga.ncol, bga.nrow)
+    seq = [jedec(k) for k in range(na)]
+    for cand in (seq, seq[::-1]):
+        if all(cand[a] == l for l, a in la.items()):
+            la = {l: a for a, l in enumerate(cand)}
+            break
+    for sign, off in ((1, 1), (-1, nb)):
+        if all(n == sign * b + off for n, b in nu.items()):
+            nu = {sign * b + off: b for b in range(nb)}
+            break
+    bga.letters, bga.numbers, bga.letters_are_rows = la, nu, rows
+    inv_l, inv_n = {a: l for l, a in la.items()}, {b: n for n, b in nu.items()}
+
+    def label(c, r):
+        a, b = (r, c) if rows else (c, r)
+        return "%s%s" % (inv_l.get(a, "?"), inv_n.get(b, "?"))
+    bga.label = label
+
+
+def _inside(poly, p, margin):
+    """p inside the polygon and at least `margin` from its edge."""
+    x, y = p
+    hit = False
+    dmin = 1e9
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy))) if dx or dy else 0.0
+        dmin = min(dmin, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
+    return hit and dmin >= margin - 1e-9
+
+
+def _match(pats, net):
+    return any(fnmatch.fnmatchcase(net or "", p) for p in pats)
+
+
+def _need(d, key, where):
+    if key not in d:
+        raise FanError("%s: %s is missing" % (where, key))
+    return d[key]
+
+
+# ---------------------------------------------------------------------------------------------------- loading
+def load(board_dir, fan_path=None):
+    try:
+        cfg = config.load(board_dir)
+    except config.ConfigError as e:
+        raise FanError(str(e))
+    fan_path = fan_path or os.path.join(cfg.dir, "fan.toml")
+    try:
+        with open(fan_path, "rb") as f:
+            fan = tomllib.load(f)
+    except FileNotFoundError:
+        raise FanError("no %s" % fan_path)
+    except tomllib.TOMLDecodeError as e:
+        raise FanError("%s: %s" % (fan_path, e))
+    P = Problem()
+    P.dir, P.fan_path, P.fan = cfg.dir, fan_path, fan
+    P.ground = cfg.get("power.ground")
+    if not P.ground:
+        raise FanError("%s: power.ground is missing" % cfg.toml)
+    P.power = list(cfg.get("power.nets", []))
+    P.signal_layers = cfg.signal_layers()
+    P.all_layers = [l.L for l in cfg.layers]
+    P.solve = dict(SOLVE, **fan.get("solve", {}))
+    P.share = dict(SHARE, **fan.get("share", {}))
+    P.cost = dict(COST, **fan.get("cost", {}))
+    for name, d, known in (("solve", P.solve, SOLVE), ("share", P.share, SHARE), ("cost", P.cost, COST)):
+        bad = sorted(set(d) - set(known))
+        if bad:
+            raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
+    if P.solve["prove"] not in ("count", "all"):
+        raise FanError("%s: solve.prove is %r (count or all)" % (fan_path, P.solve["prove"]))
+    if P.share["mode"] not in ("never", "auto", "always"):
+        raise FanError("%s: share.mode is %r (never, auto or always)" % (fan_path, P.share["mode"]))
+    if int(P.share["balls"]) < 2:
+        raise FanError("%s: share.balls is %r (2 or more; share.mode = \"never\" switches sharing off)" % (fan_path, P.share["balls"]))
+    P.solve["threads"] = max(1, min(4, int(P.solve["threads"])))
+    P.suffix = tuple(fan.get("pairs", {}).get("suffix", ["_P", "_N"]))
+    geo_path = cfg.path(fan.get("geo", os.path.join("out", "plan", "geo.json")))
+    try:
+        geo = json.load(open(geo_path, encoding="utf-8"))
+    except FileNotFoundError:
+        raise FanError("no geometry %s (planning.bga_dump writes it; fan.toml `geo` names another file)" % geo_path)
+    P.geo_path = geo_path
+    if not fan.get("bga"):
+        raise FanError("%s: no [bga.<ref>] table" % fan_path)
+    P.bgas = {}
+    for ref, spec in fan["bga"].items():
+        P.bgas[ref] = _bga(P, ref, spec, geo, fan)
+    for g in fan.get("group", []):
+        if _need(g, "bga", "%s: a [[group]]" % fan_path) not in P.bgas:
+            raise FanError("%s: group %s names BGA %s, which has no [bga.%s] table" % (fan_path, g.get("name"), g["bga"], g["bga"]))
+    for p in fan.get("pin", []):
+        if _need(p, "bga", "%s: a [[pin]]" % fan_path) not in P.bgas:
+            raise FanError("%s: a [[pin]] names BGA %s, which has no [bga.%s] table" % (fan_path, p["bga"], p["bga"]))
+    return P
+
+
+def _bga(P, ref, spec, geo, fan):
+    where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
+    known = {"layers", "sides", "via", "width", "clearance", "via_size", "channel", "block", "pair", "track"}
+    if set(spec) - known:
+        raise FanError("%s: unknown key(s) %s" % (where, sorted(set(spec) - known)))
+    pads = [p for p in geo.get("pads", []) if p.get("ref") == ref]
+    if not pads:
+        raise FanError("%s: the geometry has no pad of %s" % (where, ref))
+    if spec.get("via", "through") != "through":
+        raise FanError("%s: via = %r: only through vias are implemented" % (where, spec["via"]))
+    B = Bga()
+    B.ref = ref
+    B.px, B.py, x0, y0, at = _lattice(ref, pads)
+    B.ncol, B.nrow = max(c for c, _ in at) + 1, max(r for _, r in at) + 1
+    B.centre = (round(x0 + (B.ncol - 1) / 2 * B.px, 4), round(y0 + (B.nrow - 1) / 2 * B.py, 4))      # in the geometry's frame
+    _labels(B, at)
+    pl = {tuple(p.get("layers") or ["L1"]) for p in pads}
+    if len(pl) != 1 or len(next(iter(pl))) != 1:
+        raise FanError("%s: the balls are not on one copper layer (%s)" % (where, sorted(pl)))
+    B.pad_layer = next(iter(pl))[0]
+    B.layers = [L for L in P.signal_layers if L in spec.get("layers", P.signal_layers)]
+    bad = [L for L in spec.get("layers", []) if L not in P.signal_layers]
+    if bad:
+        raise FanError("%s: layers %s are not signal layers of board.toml (%s)" % (where, bad, " ".join(P.signal_layers)))
+    B.sides = [s for s in SIDES if s in spec.get("sides", SIDES)]
+    if not B.sides or set(spec.get("sides", [])) - set(SIDES):
+        raise FanError("%s: sides %s (some of N, E, S, W)" % (where, spec.get("sides")))
+    # rule values and the strip capacities they give
+    rv = geo.get("rules", {})
+    try:
+        w = float(spec.get("width", rv["w_area"]))
+        s = float(spec.get("clearance", rv["clr_area"]))
+        via, hole = (float(v) for v in spec.get("via_size", rv["via_area"]))
+        h2c = float(rv["hole_clr"])
+    except KeyError as e:
+        raise FanError("%s: the geometry's rule values have no %s" % (where, e))
+    pad = min(2 * p["r"] if p.get("r") else min(p["box"][2] - p["box"][0], p["box"][3] - p["box"][1]) for p in pads)
+    B.rules = {"track": w, "clearance": s, "via": via, "hole": hole, "hole_clearance": h2c, "pad": round(pad, 4),
+               "override": sorted(k for k in ("width", "clearance", "via_size") if k in spec)}
+    keep = max(via / 2 + s, hole / 2 + h2c)
+    B.top_caps = {"x": strip_caps(B.px, w, s, pad / 2 + s), "y": strip_caps(B.py, w, s, pad / 2 + s)}
+    B.in_caps = {"x": strip_caps(B.px, w, s, keep), "y": strip_caps(B.py, w, s, keep)}
+    # balls and their kinds
+    tracks = spec.get("track", [])
+    B.balls, B.at = {}, {}
+    net_of = {p["num"]: p.get("net") or None for p in pads}
+    for (c, r), name in sorted(at.items()):
+        b = Ball(name, c, r, net_of[name])
+        B.balls[name], B.at[c, r] = b, name
+        if b.net is None:
+            continue
+        tr = next((t for t in tracks if _match(t.get("nets", []), b.net)), None)
+        if tr is not None:
+            b.kind = "track"
+            b.layers = [L for L in B.layers if L in tr.get("layers", []) and L != B.pad_layer]
+            if not b.layers:
+                raise FanError("%s: track %s: no allowed layer other than the pad layer in %s" % (where, tr.get("nets"), tr.get("layers")))
+        elif b.net == P.ground or _match(P.power, b.net):
+            b.kind = "plane"
+        else:
+            b.kind, b.layers = "signal", list(B.layers)
+    # power channels
+    B.closed, B.channels = set(), []
+    for ch in spec.get("channel", []):
+        a, e = B.pos(_need(ch, "from", where + " channel")), B.pos(_need(ch, "to", where + " channel"))
+        if a[0] != e[0] and a[1] != e[1]:
+            raise FanError("%s: channel %s-%s is neither a row nor a column" % (where, ch["from"], ch["to"]))
+        cells = [(c, r) for c in range(min(a[0], e[0]), max(a[0], e[0]) + 1) for r in range(min(a[1], e[1]), max(a[1], e[1]) + 1)]
+        sites = sorted({(c + di, r + dj) for c, r in cells for di, dj in CORNERS.values()})
+        B.closed |= set(sites)
+        B.channels.append({"from": ch["from"], "to": ch["to"], "cells": cells, "sites": sites,
+                           "balls": sorted(B.at[q] for q in cells if q in B.at)})
+    # blocks of the plane nets
+    B.blocks = []
+    for bl in spec.get("block", []):
+        net = _need(bl, "net", where + " block")
+        if "rect" in bl:
+            x0_, y0_, x1_, y1_ = bl["rect"]
+            poly = [(x0_, y0_), (x1_, y0_), (x1_, y1_), (x0_, y1_)]
+        else:
+            poly = [tuple(p) for p in _need(bl, "poly", where + " block")]
+        B.blocks.append({"net": net, "poly": poly, "margin": float(bl.get("margin", 0.0))})
+    # line groups -> flow classes (a group with sides or a target of its own is a flow of its own)
+    B.groups, B.classes = [], [{"name": "", "sides": list(B.sides), "target": None}]
+    for g in fan.get("group", []):
+        if g.get("bga") != ref:
+            continue
+        gw = "%s group %s" % (os.path.basename(P.fan_path), g.get("name"))
+        bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap"}
+        if bad:
+            raise FanError("%s: unknown key(s) %s" % (gw, sorted(bad)))
+        _need(g, "name", gw), _need(g, "nets", gw)
+        if set(g.get("sides", [])) - set(SIDES) or [L for L in g.get("layers", []) if L not in P.signal_layers]:
+            raise FanError("%s: sides %s / layers %s" % (gw, g.get("sides"), g.get("layers")))
+        gd = {"name": g["name"], "nets": list(g["nets"]), "layers": g.get("layers"), "order": g.get("order"),
+              "peer": g.get("peer"), "swap": list(g.get("swap", [])), "cls": 0}
+        if "sides" in g or "target" in g:
+            gd["cls"] = len(B.classes)
+            B.classes.append({"name": g["name"], "sides": [s for s in SIDES if s in g.get("sides", B.sides)],
+                              "target": tuple(g["target"]) if "target" in g else None})
+        B.groups.append(gd)
+    for b in B.balls.values():
+        if b.kind not in ("signal", "track"):
+            continue
+        g = next((g for g in B.groups if _match(g["nets"], b.net)), None)
+        if g is not None:
+            b.group, b.cls = g["name"], g["cls"]
+            if g["layers"] is not None and b.kind == "signal":
+                b.layers = [L for L in b.layers if L in g["layers"]]
+    # via sites: the four corners, without the channels; a plane ball inside its block
+    for b in B.balls.values():
+        if b.kind == "nc":
+            continue
+        b.sites = [s for s in b.corners() if s not in B.closed]
+        if b.kind == "plane":
+            bl = [k for k in B.blocks if k["net"] == b.net]
+            if bl:
+                ins = [s for s in b.sites if any(_inside(k["poly"], B.site_xy(*s), k["margin"]) for k in bl)]
+                if ins:
+                    b.sites = ins
+                else:
+                    b.boundary = True
+    # pinned items
+    B.pins = []
+    for pin in fan.get("pin", []):
+        if pin.get("bga") != ref:
+            continue
+        pw = "%s pin %s" % (os.path.basename(P.fan_path), pin.get("balls") or pin.get("nets"))
+        bad = set(pin) - {"bga", "balls", "nets", "rings", "layer", "site"}
+        if bad:
+            raise FanError("%s: unknown key(s) %s" % (pw, sorted(bad)))
+        if "layer" not in pin and "site" not in pin:
+            raise FanError("%s: neither layer nor site" % pw)
+        if "site" in pin and pin["site"] not in CORNERS:
+            raise FanError("%s: site %r (NE, NW, SE or SW)" % (pw, pin["site"]))
+        if "layer" in pin and pin["layer"] not in P.signal_layers:
+            raise FanError("%s: layer %s is not a signal layer" % (pw, pin["layer"]))
+        if "balls" in pin:
+            miss = [n for n in pin["balls"] if n not in B.balls]
+            if miss:
+                raise FanError("%s: no ball %s on %s" % (pw, miss, ref))
+            hit = [B.balls[n] for n in pin["balls"]]
+        else:
+            hit = [b for b in B.balls.values() if b.net and _match(_need(pin, "nets", pw), b.net)]
+        if "rings" in pin:
+            hit = [b for b in hit if B.ring(b.c, b.r) in pin["rings"]]
+        if not hit:
+            raise FanError("%s: names no ball of %s" % (pw, ref))
+        for b in hit:
+            if b.pin is not None:
+                raise FanError("%s: ball %s is pinned twice" % (pw, b.name))
+            b.pin = {k: pin[k] for k in ("layer", "site") if k in pin}
+            if "layer" in pin:
+                if b.kind == "plane":
+                    raise FanError("%s: ball %s (%s) is a plane ball: only its site can be pinned" % (pw, b.name, b.net))
+                if pin["layer"] not in b.layers:
+                    raise FanError("%s: ball %s may not leave on %s (its layers: %s)" % (pw, b.name, pin["layer"], " ".join(b.layers)))
+                b.layers = [pin["layer"]]
+            if "site" in pin:
+                di, dj = CORNERS[pin["site"]]
+                s = (b.c + di, b.r + dj)
+                if s in B.closed:
+                    raise FanError("%s: ball %s: site %s lies in a power channel" % (pw, b.name, pin["site"]))
+                b.sites = [s]
+                if b.kind == "signal":
+                    b.layers = [L for L in b.layers if L != B.pad_layer]       # a pinned via: it does not leave from the pad
+                    if not b.layers:
+                        raise FanError("%s: ball %s: a via site but only the pad layer to leave on" % (pw, b.name))
+            B.pins.append(b.name)
+    # what cannot work at all
+    for b in B.balls.values():
+        if b.kind in ("plane", "track") and not b.sites:
+            raise FanError("%s: ball %s (%s) has no via site left (it lies on a power channel)" % (where, b.name, b.net))
+        if b.kind == "signal" and not b.sites:
+            b.layers = [L for L in b.layers if L == B.pad_layer]
+    # pairs: by the suffix rule, then the listed ones
+    B.pairs = []
+    by_net = {}
+    for b in B.balls.values():
+        if b.kind == "signal":
+            by_net.setdefault(b.net, []).append(b.name)
+    for net, names in sorted(by_net.items()):
+        if len(P.suffix) == 2 and net.endswith(P.suffix[0]) and len(names) == 1:
+            other = by_net.get(net[:-len(P.suffix[0])] + P.suffix[1])
+            if other and len(other) == 1:
+                B.pairs.append((names[0], other[0]))
+    for pr in spec.get("pair", []):
+        a, b2 = _need(pr, "balls", where + " pair")
+        for n in (a, b2):
+            if n not in B.balls or B.balls[n].kind != "signal":
+                raise FanError("%s: pair %s: %s is not a signal ball" % (where, pr["balls"], n))
+        if (a, b2) not in B.pairs and (b2, a) not in B.pairs:
+            B.pairs.append((a, b2))
+    seen = {}
+    for a, b2 in B.pairs:
+        for n in (a, b2):
+            if n in seen:
+                raise FanError("%s: ball %s is in two pairs" % (where, n))
+            seen[n] = 1
+        ba, bb = B.balls[a], B.balls[b2]
+        common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
+        ba.layers, bb.layers = list(common), list(common)
+    return B

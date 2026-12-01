@@ -1,0 +1,21 @@
+# Survey case 3 of 4 (issue 32, ring_capacity.md): as case 2, the DDR3 data group on the outer layers only
+geo = "geo.json"
+
+[solve]
+time = 120
+
+[share]
+mode = "always"
+balls = 2
+
+[pairs]
+suffix = []                          # the survey paired by pin name, case 4 only: the pairs are listed there
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+
+[[group]]                            # the DDR3 data group (44 balls): outer layers only
+name = "ddr3_data"
+bga = "U1"
+nets = ["*DDR3_DQ[0-9]*", "*DDR3_DM[0-9]*", "*DDR3_DQS[0-9]*"]
+layers = ["L1", "L6"]
