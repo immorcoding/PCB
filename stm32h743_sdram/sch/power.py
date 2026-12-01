@@ -1,4 +1,4 @@
-"""Page 1: power input and the five rails (SPEC 4, 2.3, 5; test points of SPEC 10).
+"""Page 1: power input and the five rails (DESIGN 4, 2.3, 5; test points of DESIGN 10).
 
     J101 -> F101 -> Q101 (reverse polarity) -> D102 (TVS) -> +12V -> U101 -> +5V -> U102 -> +3V3
                                                                      +5V -> U103 -> +3V3A (EN from +3V3)

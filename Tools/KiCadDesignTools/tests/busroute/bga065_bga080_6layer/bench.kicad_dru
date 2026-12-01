@@ -1,7 +1,7 @@
 (version 1)
 # Custom DRC rules of a 0.65 mm BGA + SDRAM six-layer board (the busroute benchmark's frozen copy). Profile C
 # (docs/rule-profiles/C-bga-065.md).
-# Started from templates/common/common.kicad_dru; SPEC.md sections 7 and 9 give the values.
+# Started from templates/common/common.kicad_dru; DESIGN.md sections 7 and 9 give the values.
 # Later rules override earlier ones.
 #
 # ANY syntax error silently disables this WHOLE file (kicad-cli reports nothing). Known traps:
@@ -25,7 +25,7 @@
   (constraint track_width (min 0.1016mm) (opt 0.2032mm) (max 0.8128mm)))
 
 # Buses that are length- or via-limited. Width outside the rule areas is the general minimum (routing
-# prototype, issue 21); the 50 ohm widths (L1 / L6 0.150, L3 / L4 0.135, SPEC 6) are not enforced.
+# prototype, issue 21); the 50 ohm widths (L1 / L6 0.150, L3 / L4 0.135, DESIGN 6) are not enforced.
 # No rule names a layer: every width, clearance, hole and length rule applies on L3 (In2.Cu, a signal layer since
 # 2026-11-23) exactly as on L4 (In3.Cu); rules_fixture.py proves it (cases w17-w19, c05, h08, l0h).
 (rule "bus_width"
@@ -129,7 +129,7 @@
   (condition "A.NetClass == 'ETH100'")
   (constraint skew (max 1.27mm) (within_diff_pairs)))
 
-# --- Length, via count (SPEC section 9). Lengths are per net: pad centre to pad centre plus the height of
+# --- Length, via count (DESIGN.md section 9). Lengths are per net: pad centre to pad centre plus the height of
 # the layers each via really crosses. A series resistor splits a net; sums across it are checked by
 # scripts/len_rules.py, not here. ---
 (rule "sdram_len_max"
@@ -143,7 +143,7 @@
   (constraint via_count (max 3)))
 
 # SDRAM length matching (user, 2026-11-21): only the data lines, inside each byte lane (8 data bits and
-# their NBL): longest minus shortest <= 1.27 mm (user 2026-11-24, 50 mil, SPEC 9: mandatory, the standard the user
+# their NBL): longest minus shortest <= 1.27 mm (user 2026-11-24, 50 mil, DESIGN 9: mandatory, the standard the user
 # routes six-layer boards to; was 20 mm from 2026-11-23, the electrical value, and 5 mm before that).
 # Address, command and clock are held to the clock by sdram_addr_window (generated block) and to 60 mm.
 # The lanes are named by MCU net, so they stay right when SDRAM bytes or bits are swapped.

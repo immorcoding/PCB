@@ -1,5 +1,5 @@
 """Ground pours on the inner signal layers, pour keep-outs, and the clean-up of fragments and narrow copper (finishing
-stop 8, run through finishing.finish pours / clean / report; the H743 board: SPEC section 8, user 2026-11-24: "pour
+stop 8, run through finishing.finish pours / clean / report; the H743 board: DESIGN.md section 8, user 2026-11-24: "pour
 ground on the inner signal layers too, it shortens the return paths; keep-outs first; remove fragments and narrow
 copper on every layer; part of the finishing, before the stitching vias and the silkscreen").
 

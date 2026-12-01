@@ -24,7 +24,7 @@ through the band (x 39.0-40.0, 41.57-41.62, 42.43-43.87); vias are allowed east 
             L6  D1 / D0 / D2 jog west into the window between the R203 / C217 vias (x 42.9 / 43.2 / 43.5); D2 then
                 steps east to x 45.9 (west of the FDCAN lanes); CK leaves L3 by a via (43.75, 24.4) between D0
                 and D2; north to rows y 18.0 (D1), 18.25 (D0), 18.5 (CK), 18.75 (D2), east, down
-          Lengths (SPEC 9: D0-D3 and CMD between CK and CK + 5 mm): arc serpentines (TUNING) on CK's L6 lane
+          Lengths (DESIGN 9: D0-D3 and CMD between CK and CK + 5 mm): arc serpentines (TUNING) on CK's L6 lane
           (east), D2's / D3's rows (south) and CMD's row (north); 1 + 1 vias per line (CK 1 + 2)
   SD_CD   L6 north at x 41.6, east along y 13.5 under the socket (north of CAN_STB's row), one via to L3 at
           (59.45, 13.5) to pass CAN_STB's row, L3 down and east into its Va (60.025, 19.615) beside R806 (0.25 below the row: C803 / U801 / J801 leave no room in it) (3 vias)
@@ -40,7 +40,7 @@ OPEN_ENDS = True
 YIELD_NETS = ["GND"]
 VIA_LIMIT = 6
 DRC_IGNORE = {"solder_mask_bridge": "mask webs between fine-pitch pads of the footprints (QFN, FPC), there before this group"}
-PROFILE = {"area_free_classes": ["XTAL"]}    # the crystal lines keep 0.254 inside the rule area (SPEC 7)
+PROFILE = {"area_free_classes": ["XTAL"]}    # the crystal lines keep 0.254 inside the rule area (DESIGN 7)
 VIEWS = [("nw", 28.0, 25.0, 47.0, 44.0, 60), ("north", 36.0, 0.0, 63.0, 29.0, 30), ("sd", 49.0, 12.0, 63.0, 24.0, 60),
          ("gates", 38.0, 23.0, 47.5, 28.5, 90), ("codec", 18.0, 22.0, 35.0, 31.0, 60), ("can", 58.0, 12.0, 71.0, 18.0, 60),
          ("west", 22.0, 24.0, 35.0, 40.0, 50), ("swd", 37.0, 1.0, 47.0, 16.0, 60)]
@@ -48,7 +48,7 @@ NETS_NW = ["SAI1_SD_B", "SAI1_MCLK_A", "SAI1_FS_A", "SAI1_SCK_A", "SAI1_SD_A", "
            "SDMMC1_D3", "SDMMC1_D1", "SD_CD", "CODEC_NRST", "NRST", "BOOT0", "CAN_STB", "SDMMC1_CK", "SDMMC1_D0",
            "SDMMC1_D2"]
 SD_DATA = ["SDMMC1_CMD", "SDMMC1_D0", "SDMMC1_D2", "SDMMC1_D3"]
-# SPEC 9: D0-D3 and CMD between CK and CK + 5 mm. D1 is the longest line (deepest ball, easternmost contact but CD's):
+# DESIGN 9: D0-D3 and CMD between CK and CK + 5 mm. D1 is the longest line (deepest ball, easternmost contact but CD's):
 # CK is tuned up to D1 - SPREAD_CK + margin (D1 never lengthened), the other data lines and CMD up to D0 - SPREAD_D +
 # margin, which lands them 0.3 mm above CK (D0 - D1 = -1.25 in the fast build)
 SPREAD_CK = float(os.environ.get("SD_SPREAD_CK", "4.7"))

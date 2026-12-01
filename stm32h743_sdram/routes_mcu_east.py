@@ -1,4 +1,4 @@
-"""MCU east side (the BGA block, SPEC 14 stop 3.4 - 3.6): the balls of columns 14-15 that the BGA block plan
+"""MCU east side (the BGA block, DESIGN 14 stop 3.4 - 3.6): the balls of columns 14-15 that the BGA block plan
 (bga_fan.json) fans out east on L6 (dog-bone, L6 run along a ball row to the rule-area edge at x 46). L6 carries no
 SDRAM track outside the ball fields, so every lane is clear of the bus as soon as it leaves the MCU's rule area.
 

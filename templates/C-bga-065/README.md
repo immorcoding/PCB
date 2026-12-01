@@ -10,30 +10,30 @@
 | `rules_cases.py` | 规则基准板（`rules.fixture`，RUL-2）上这 15 条规则和 Default 类间距的用例：每条一个违反、一个遵守，另有铺铜间距和焊盘连接的实测 | 板子的 `[board] template` 是本档时，`rules.fixture` 先放这里的用例，板子自己的 `rules_cases.py` 只写本板规则的用例（总线线宽、差分对、长度、过孔数），由这里在固定位置调用它的 `widths`、`cases`；H743 板和演示板都这样 |
 | `meta/info.html` | KiCad 模板选择器里的说明 | 不用；在 KiCad 里“从模板新建”时能看到 |
 
-不在模板里的（按板定，写进板子的 `SPEC.md` 和 `board.toml`）：总线网络类、差分对的线宽和间距、长度和等长规则、过孔数规则、规则区的名字和范围、例外（RUL-5）。
+不在模板里的（按板定，写进板子的 `DESIGN.md` 和 `board.toml`）：总线网络类、差分对的线宽和间距、长度和等长规则、过孔数规则、规则区的名字和范围、例外（RUL-5）。
 
 ## 本板取值和数据源
 
-规格档“布局和走线的取值”表里的每一项，每块板在 `SPEC.md` 的“本板取值”表里给出值或“不适用”（样板：[templates/demo_board/SPEC.md](../demo_board/SPEC.md) 第 7.2 节）。`python -m Tools.KiCadDesignTools.project.spec_check <板目录>` 检查这张表齐不齐；“数据源”一栏写了文件的，再把 SPEC 的值和文件里的值对一遍，不一致就失败。构建的 layout 一步先跑它，退出 1 就停。`SPEC.md` 早于这张表的板（H743）在 `board.toml` 写 `[board] spec_table = false`，只警告。
+规格档“布局和走线的取值”表里的每一项，每块板在 `DESIGN.md` 的“本板取值”表里给出值或“不适用”（样板：[templates/demo_board/DESIGN.md](../demo_board/DESIGN.md) 第 8 节）。`python -m Tools.KiCadDesignTools.project.spec_check <板目录>` 检查这张表齐不齐；“数据源”一栏写了文件的，再把 DESIGN.md 的值和文件里的值对一遍，不一致就失败。构建的 layout 一步先跑它，退出 1 就停。`DESIGN.md` 早于这张表的板（H743）在 `board.toml` 写 `[board] spec_table = false`，只警告。
 
-同一个数在 SPEC 和数据文件里各有一份，只能有一个为准，另一份由 `spec_check` 对着查。原则：SPEC 为准（PROC-8：文件为准，用户批的是它），数据文件是工具读的副本；规则文件管的数例外，以规则文件为准（RUL-1：规则值写在规则文件里），SPEC 那一行是抄给人看的。逐项：
+同一个数在 DESIGN.md 和数据文件里各有一份，只能有一个为准，另一份由 `spec_check` 对着查。原则：DESIGN.md 为准（PROC-8：文件为准，用户批的是它），数据文件是工具读的副本；规则文件管的数例外，以规则文件为准（RUL-1：规则值写在规则文件里），DESIGN.md 那一行是抄给人看的。逐项：
 
 | 项目 | 为准的一份 | `spec_check` 对着查的副本 | 说明 |
 |---|---|---|---|
-| 信号层数（各层用途） | SPEC | `board.toml:layers.roles` | `make_project` 和所有工具按 `roles` 认层 |
-| 小去耦到电源球的距离上限 | SPEC | `board.toml:layout.decap_limit` | 驱动把它传给 `place_check --limit`（2026-11-24 起必填，代码里不再有默认值），`copper_table` 也读它 |
-| BGA 背面去耦的封装 | SPEC | — | 原理图页按它选封装，没有单独的数据 |
-| 蛇形腿中心距（每类一行） | SPEC | 走线文件 `TUNING.pitch`（`default` 是数据线，按网络名的是时钟） | busroute 的蛇形按 `TUNING` 画 |
-| 蛇形起始摆幅 | SPEC | 走线文件 `TUNING.amp` | |
-| 蛇形块两头的直线 | SPEC | 走线文件 `TUNING.keep` | |
-| 数据线组内等长（每组一行） | 规则文件 `<组>.skew.max` | SPEC | 规则 `sdram_lane0` 一类；走线文件 `TUNING` 里的 `spread` 是排线目标，不是容差，不比 |
-| 地址命令对时钟 | `length_groups.json` 的窗口 `lo` / `hi` | SPEC；走线文件 `TUNING.groups.addr.hi` | `len_rules` 按 `length_groups.json` 生成规则文件里的窗口规则 |
+| 信号层数（各层用途） | DESIGN.md | `board.toml:layers.roles` | `make_project` 和所有工具按 `roles` 认层 |
+| 小去耦到电源球的距离上限 | DESIGN.md | `board.toml:layout.decap_limit` | 驱动把它传给 `place_check --limit`（2026-11-24 起必填，代码里不再有默认值），`copper_table` 也读它 |
+| BGA 背面去耦的封装 | DESIGN.md | — | 原理图页按它选封装，没有单独的数据 |
+| 蛇形腿中心距（每类一行） | DESIGN.md | 走线文件 `TUNING.pitch`（`default` 是数据线，按网络名的是时钟） | busroute 的蛇形按 `TUNING` 画 |
+| 蛇形起始摆幅 | DESIGN.md | 走线文件 `TUNING.amp` | |
+| 蛇形块两头的直线 | DESIGN.md | 走线文件 `TUNING.keep` | |
+| 数据线组内等长（每组一行） | 规则文件 `<组>.skew.max` | DESIGN.md | 规则 `sdram_lane0` 一类；走线文件 `TUNING` 里的 `spread` 是排线目标，不是容差，不比 |
+| 地址命令对时钟 | `length_groups.json` 的窗口 `lo` / `hi` | DESIGN.md；走线文件 `TUNING.groups.addr.hi` | `len_rules` 按 `length_groups.json` 生成规则文件里的窗口规则 |
 | 过孔数上限：哪些线 | 规则文件（`sdram_via_max` 的条件） | — | 文字，不比 |
-| 过孔数上限：个数 | 规则文件 `sdram_via_max.via_count.max` | SPEC；走线文件 `VIA_LIMIT` | |
-| 电源层块间的缝 | SPEC | `copper.sketch:gap` | `cu_sketch` 按草图的参数生成铺铜区 |
-| 外层铺铜最小铜宽 | SPEC | `copper.sketch` 铺地区的 `minwidth`（和局部铜皮的默认 `minwidth`） | |
-| 平面上过孔避让连成的槽 | SPEC | — | “不设上限”；`[copper.slots] report`、`[route.table] slot_mark` / `slot_list` 只是列出的门槛，不是上限；`busroute` 换层过孔阵的 `SLOT` 检查和离线规划器 `planning.bga_fan` 2026-11-24 起缺省不限、只报槽长，板子要上限时才写（走线文件的 `PROFILE = {"slot_max": ...}`、`bga_block.toml [block] slot_max`） |
-| 铺地里不带焊盘的小片，面积阈值 | SPEC | `board.toml:finish.pour.island_min` | 收尾一步的 `finishing.pour` 按它删小片（KiCad 的孤岛面积） |
-| 算作大电容的封装门槛（旁边要留一个过孔的位置） | SPEC | `board.toml:layout.big_cap_min` | `placement.place_check` 的间隔检查（LAY-4）按它判哪一对要留过孔的位置 |
+| 过孔数上限：个数 | 规则文件 `sdram_via_max.via_count.max` | DESIGN.md；走线文件 `VIA_LIMIT` | |
+| 电源层块间的缝 | DESIGN.md | `copper.sketch:gap` | `cu_sketch` 按草图的参数生成铺铜区 |
+| 外层铺铜最小铜宽 | DESIGN.md | `copper.sketch` 铺地区的 `minwidth`（和局部铜皮的默认 `minwidth`） | |
+| 平面上过孔避让连成的槽 | DESIGN.md | — | “不设上限”；`[copper.slots] report`、`[route.table] slot_mark` / `slot_list` 只是列出的门槛，不是上限；`busroute` 换层过孔阵的 `SLOT` 检查和离线规划器 `planning.bga_fan` 2026-11-24 起缺省不限、只报槽长，板子要上限时才写（走线文件的 `PROFILE = {"slot_max": ...}`、`bga_block.toml [block] slot_max`） |
+| 铺地里不带焊盘的小片，面积阈值 | DESIGN.md | `board.toml:finish.pour.island_min` | 收尾一步的 `finishing.pour` 按它删小片（KiCad 的孤岛面积） |
+| 算作大电容的封装门槛（旁边要留一个过孔的位置） | DESIGN.md | `board.toml:layout.big_cap_min` | `placement.place_check` 的间隔检查（LAY-4）按它判哪一对要留过孔的位置 |
 
-改值的顺序：先改为准的一份（SPEC 的“已定”项先问用户），再改副本，`spec_check` 通过才算改完。
+改值的顺序：先改为准的一份（DESIGN.md 里的值先问用户），再改副本，`spec_check` 通过才算改完。

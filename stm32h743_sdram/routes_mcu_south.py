@@ -1,4 +1,4 @@
-"""MCU south side (the BGA block, SPEC 14 stop 3.4 - 3.6): USART1_TX, the one south ball of this file since stop 7's
+"""MCU south side (the BGA block, DESIGN 14 stop 3.4 - 3.6): USART1_TX, the one south ball of this file since stop 7's
 remaining buses (issue 22). The LCD, QSPI, RMII, LED, key and I2C4 balls that the BGA block plan fans out south or
 west belong to routes_mcu_sw.py, which draws them from the ball to their destinations (and holds the QSPI clock and
 IO0 / IO1 routes that used to be here).

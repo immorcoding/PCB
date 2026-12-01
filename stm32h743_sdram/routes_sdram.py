@@ -1,5 +1,5 @@
 r"""SDRAM bus of the STM32H743 board, re-planned for the 50-mil byte lanes (2026-11-24, user: inside each byte lane
-longest - shortest <= 1.27 mm, SPEC 9; the rules sdram_lane0-3). The bus was re-planned on paper with the tuning
+longest - shortest <= 1.27 mm, DESIGN 9; the rules sdram_lane0-3). The bus was re-planned on paper with the tuning
 zones first and checked by an exact geometry check (out/plan50/: plan.txt every changed net vertex by vertex,
 plan_summary.txt the blocks per zone, plan.py the check); this file draws that plan. Topology, layers, ways round the
 packages and the SDRAM ball of every net as in out/plan50/swap_new.csv (now swap.csv: seven bits swapped inside
@@ -48,7 +48,7 @@ DRC_IGNORE = {}
 # Longest natural nets: lane 0 FMC_D5 25.08, lane 1 FMC_NBL1 37.84, lane 2 FMC_D16 44.888, lane 3 FMC_D24 28.349.
 LANE_SPREAD = {"lane0": float(os.environ.get("SPREAD0", "0.7")), "lane1": float(os.environ.get("SPREAD1", "0.6")),
                "lane2": float(os.environ.get("SPREAD2", "0.37")), "lane3": float(os.environ.get("SPREAD3", "0.55"))}
-# 2026-11-23 (user, SPEC 9): every address / command line within 20 mm of the clock, the clock summed across R201;
+# 2026-11-23 (user, DESIGN 9): every address / command line within 20 mm of the clock, the clock summed across R201;
 # the clock is lengthened first (pitch 0.5, radius 0.25), then the short address lines (data pitch)
 ADDR_WINDOW = float(os.environ.get("ADDR_WINDOW", "20"))
 TUNING = {"groups": dict({g: {"nets": GROUPS[g], "spread": LANE_SPREAD[g]} for g in ("lane0", "lane1", "lane2", "lane3")},
@@ -402,7 +402,7 @@ SITES = [
 def routes(job):
     for zone, net, lay, p0, p1, side, *n in SITES + KEPT_SITES:        # n: humps=n (exactly that many, tune.py)
         job.slot(net, lay, p0, p1, side=side, humps=n[0] if n else None)
-    # ground return vias (RTE-5, SPEC 9) beside the layer changes outside the ball fields, each at least 0.2 mm of
+    # ground return vias (RTE-5, DESIGN 9) beside the layer changes outside the ball fields, each at least 0.2 mm of
     # plane web from every antipad of another net (no plane slot grows)
     job.profile.classes["PWR"]["via"] = (0.45, 0.2)              # GND is PWR class; this board's vias outside the areas are 0.45 / 0.2
     job.stitch += [("GND", p) for p in GND_RETURN]

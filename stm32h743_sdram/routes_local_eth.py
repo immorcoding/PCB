@@ -6,7 +6,7 @@ and strap nets, the RJ45's LED cathodes and shield. Every net by hand with coord
 
 BOARD as routes_local.py (LOCAL_BOARD=<board> builds it on another board; the driver's route step builds it on the real one).
 
-The pairs (SPEC 6 / 9: L1 only, 0.1194 mm wide, 0.2032 mm gap, no via, intra-pair difference <= 1.27 mm). The
+The pairs (DESIGN 6 / 9: L1 only, 0.1194 mm wide, 0.2032 mm gap, no via, intra-pair difference <= 1.27 mm). The
 LAN8742A drives each pair with N on the north side of its west face (pins 20 / 22 above 21 / 23), and the RJ45
 has P on the far side (pin 1 west of and above pin 2, pin 3 above pin 6), so on one layer a pair can only arrive
 heading north. TX: west from the PHY, through its terminations, up the diagonal and between RJ45 pins 2 and 4;
@@ -25,7 +25,7 @@ gets an arc serpentine on its outer side (RTE-7; TUNING below).
                  LED1 north along x 17.1 outside the pin rows, west at y 40.1 north of the upper shield tab;
                  LED2 west at y 55.5 under the pin rows, north of the lower mounting hole at y 53.1, 45 degrees
                  down and straight into the pin. On L1 the pairs
-                 and on L6 the VDDA region close both ways (SPEC 6 puts no other net on L4 here). R504 (the LED2 /
+                 and on L6 the VDDA region close both ways (DESIGN 6 puts no other net on L4 here). R504 (the LED2 /
                  nINTSEL pull-down) sits at the LED pin, off J501.12 on L1
   ETH_LED1_K     J501.10 straight north on L1 into R511 (moved above the RJ45)
   ETH_LED2_K     R512.1 straight up along the board edge, a step outside the pad, straight into J501.11
