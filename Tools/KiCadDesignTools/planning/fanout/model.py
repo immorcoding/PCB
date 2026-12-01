@@ -28,7 +28,7 @@ Supply vias come first: a small model places them alone (which balls can have a 
 as "has a via" in the main model, the others are listed. After the main model the vias and layers are fixed and each
 layer's tracks are re-solved as an integral least-cost flow, which is what product.py cuts into one path per ball.
 """
-import collections, json, math, os, sys, time, warnings
+import collections, json, math, sys, time, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp

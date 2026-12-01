@@ -10,8 +10,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     [solve]
     seed = 1                         # the solver's random seed
     threads = 4                      # at most core.heavy's four cores
-    time = 120                       # seconds per solve (one BGA, one pass); at the limit the best found is written
-    prove = "count"                  # "count": stop once no more balls can get out; "all": until the costs are minimal too
+    time = 300                       # seconds per solve (one BGA, one pass); at the limit the best found is written
+    prove = "count"                  # "count": stop once no more balls can get out (the same data then give the same
+                                     # product on any machine); "all": go on until the costs are minimal too
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -31,15 +32,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     width = 0.09                     # optional overrides of the rule files' in-area values for this BGA's rule area
     clearance = 0.09                 # (the rule reader gives one set of in-area values per board)
     via_size = [0.30, 0.15]
-    [[bga.U1.channel]]               # a power channel: an empty row or column; no via on either side of it (hard)
-    from = "K3"
-    to = "K7"
+    [[bga.U1.channel]]               # a power channel: an empty row or column; no via on either side of it (hard):
+    from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
+    to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
+                                     # ones too; a supply ball on the channel itself is refused)
     [[bga.U1.block]]                 # the copper block of a plane net: its balls' vias stay inside (BGA-centre mm)
     net = "VDD_CPU"
     poly = [[x, y], ...]             # or rect = [x0, y0, x1, y1]
-    margin = 0.1                     # via centre to the block's edge
-    [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball and a track on that layer
-    nets = ["VCCIO*"]
+    margin = 0.1                     # via centre to the block's edge; a ball with no site inside is listed
+                                     # ("boundary") and may use any open site
+    [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
+    nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]
     [[bga.U1.pair]]                  # a pair the suffix rule does not find
     balls = ["AG24", "AH24"]
@@ -48,15 +51,18 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     bga = "U1"
     nets = ["DDR_DQ[0-7]", "DDR_DM0"]   # fnmatch patterns
     layers = ["L1"]
-    sides = ["W"]
-    target = [-12.0, -3.0]           # BGA-centre mm: stubs are pulled towards it
-    order = ["DDR_DQ0", ...]         # the far end's order, clockwise round this BGA (or peer = "U2": that BGA's stubs)
+    sides = ["W"]                    # a group with sides or a target is a flow of its own: its tracks end on those
+    target = [-12.0, -3.0]           # sides; BGA-centre mm: its stubs are pulled towards the target (no hard order)
+    order = ["DDR_DQ0", ...]         # the far end's order, clockwise round this BGA (or peer = "U2": that BGA's stubs
+                                     # of the same nets, read counter-clockwise): the report counts the inversions
     swap = ["DDR_DQ[0-7]"]           # nets that may swap among themselves (the report's swap table)
     [[pin]]                          # a pinned item: the only human intervention
     bga = "U1"
     balls = ["C3"]                   # or nets = [patterns], with rings = [1, 2] as a filter (1 = outermost)
     layer = "L6"                     # leaves on this layer (the pad layer: straight from the pad, no via)
     site = "NE"                      # the via at this corner of the ball (NE, NW, SE, SW)
+                                     # a pin narrows the ball's choices; a pinned ball that cannot get out that way is
+                                     # listed as left, never moved to another layer or site
 
 board.toml: `[layers] roles` (signal layers), `[power] ground` and `[power] nets` (names or patterns of the supply
 nets; a ball on one of them, or on ground, is a plane ball unless a `track` entry of fan.toml names its net).
@@ -69,7 +75,7 @@ SIDES = ("N", "E", "S", "W")
 CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1}
-SOLVE = {"seed": 1, "threads": 4, "time": 120.0, "prove": "count"}
+SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
 

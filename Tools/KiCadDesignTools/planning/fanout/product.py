@@ -22,7 +22,11 @@ The product (coordinates in mm relative to the BGA centre, x to the east, y to t
                                              its flow in that strip (0 = the northern or western one),
                                     "exit": {"side", "pos"}}},
                    "vias": [{"site", "pos", "net", "balls", "role"}], "shared": [...], "left": [...], "no_via": [...],
-                   "boundary": [...], "channels": [...], "pins": {...}, "groups": {...}, "totals": {...}}}}
+                   "boundary": [...], "channels": [...], "pins": {...}, "totals": {...},
+                   "crossings": [{"layer", "node", "pos", "balls"}]   tracks of two different flows crossing (listed),
+                   "groups": {name: {"stubs": [{"ball", "net", "layer", "side", "pos"}] clockwise round the BGA,
+                                     "order", "wanted", "inversions", "swaps": [{"ball", "net", "takes"}],
+                                     "inversions_after"}}}}}
 """
 import collections, math
 
@@ -92,6 +96,46 @@ def _paths(B, L, cls, flow, sinks, starts):
             key = nxt
             if len(path) > 4 * (B.ncol + B.nrow + 4) ** 2:
                 raise ValueError("%s %s: a path of ball %s does not end" % (B.ref, L, name))
+    return out
+
+
+def crossing(a_in, a_out, b_in, b_out):
+    """Two tracks through one node, each by the directions it comes from and leaves to (0 .. 7 = N NE E SE S SW W
+    NW): do they cross? Tracks that share a direction (the same strip) are not judged here."""
+    if len({a_in, a_out, b_in, b_out}) < 4:
+        return False
+    inside = lambda x: 0 < (x - a_in) % 8 < (a_out - a_in) % 8
+    return inside(b_in) != inside(b_out)
+
+
+def _crossings(B, balls):
+    """Tracks of different flows (line groups with a side or a target of their own) that cross at a node: the model
+    keeps the tracks of one flow from crossing, not those of two. Listed, for a pin or another target to cure."""
+    step = {(0, -1): 0, (1, 0): 2, (0, 1): 4, (-1, 0): 6}
+    at = collections.defaultdict(list)
+    for name, d in balls.items():
+        if not d["nodes"]:
+            continue
+        b, L = B.balls[name], d["layer"]
+        nodes = [tuple(n) for n in d["nodes"]]
+        n = nodes[0]
+        if L == B.pad_layer:
+            came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+        else:
+            came = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(d["via"]["site"])]
+        for i, n in enumerate(nodes):
+            if i + 1 < len(nodes):
+                to = step[nodes[i + 1][0] - n[0], nodes[i + 1][1] - n[1]]
+            else:
+                to = SIDE_ANG[_side_key(B, L, n)]
+            at[L, n].append((name, b.cls, came, to))
+            came = (to + 4) % 8
+    out = []
+    for (L, n), through in sorted(at.items()):
+        for i, (na, ca, ai, ao) in enumerate(through):
+            for nb, cb, bi, bo in through[i + 1:]:
+                if ca != cb and crossing(ai, ao, bi, bo):
+                    out.append({"layer": L, "node": list(n), "pos": list(B.node_xy(L, n)), "balls": sorted([na, nb])})
     return out
 
 
@@ -171,7 +215,7 @@ def _build_bga(P, B, R):
                              for p in R["passes"]]},
         "balls": balls, "vias": vias,
         "shared": [v for v in vias if len(v["balls"]) > 1],
-        "left": left, "no_via": no_via, "lost": R["lost"],
+        "left": left, "no_via": no_via, "lost": R["lost"], "crossings": _crossings(B, balls),
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": [{"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]} for c in B.channels],
         "pins": pins, "groups": {},
@@ -406,6 +450,9 @@ def report(P, prod, problems=()):
             w("没有过孔的电源或地球（%d）：%s" % (len(D["no_via"]), "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in D["no_via"])))
         if D["lost"]:
             w("分到了层但画不出路径的球（%d）：%s" % (len(D["lost"]), "，".join(D["lost"])))
+        if D["crossings"]:
+            w("不同线组的线在同一层交叉（%d 处，模型不排除，要用钉住项或目标位置解开）：%s" % (len(D["crossings"]), "，".join(
+                "%s %s 处 %s × %s" % (c["layer"], c["node"], c["balls"][0], c["balls"][1]) for c in D["crossings"])))
         w("共用过孔（%d 处，逐处）：%s" % (len(D["shared"]), "" if D["shared"] else "无"))
         for v in D["shared"]:
             w("  %s：%s 共用位 %s（%.4f, %.4f）" % (v["net"], " + ".join(v["balls"]), v["site"], v["pos"][0], v["pos"][1]))
@@ -433,6 +480,6 @@ def report(P, prod, problems=()):
             w("  " + p)
     else:
         w("产物自查：通过（过孔位、通道、容量、路径、钉住项、差分对、清单和合计）")
-    w("模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行、背面电容，也不保证不同线组（各自有出口边或目标）的线互不交叉；")
-    w("板子上的结论由扇出检查读板子给。")
+    w("模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行、背面电容；同一线组的线互不交叉，不同线组（各自有出口边或目标）")
+    w("之间的交叉只列出、不排除。板子上的结论由扇出检查读板子给。")
     return "\n".join(o) + "\n"

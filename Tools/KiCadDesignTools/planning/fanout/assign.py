@@ -67,8 +67,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      timeout=len(P.bgas) * passes * (limit + 60.0) + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0,
-                      cores=P.solve["threads"])
+                      timeout=len(P.bgas) * passes * (limit + 60.0) + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0)
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:
             if r.returncode == 2:

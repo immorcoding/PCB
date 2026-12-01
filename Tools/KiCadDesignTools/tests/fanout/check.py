@@ -50,14 +50,23 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    (exit 1, listed); a ground block round H1's SE site puts its via there and lists H8 (no site in the block); VB
    declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
    channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
-   on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check.
+   on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check;
+   the far end given as a second BGA (peer) instead of a written order; other rule values through the BGA's
+   overrides (0.8 mm pitch with the values outside a rule area: 3 / 2 / 0 tracks between vias; a 0.6 / 0.3 via:
+   3 / 1 / 0), their expected numbers worked out beside each case below.
 
 2. The real RK3568 package (fixture bga065_636ball_6layer/: bga_dump's geometry of the survey board and its nets,
    cut down to the keys the tool reads): the survey's four cases, count only (--capacity), must give
    341 / 342 / 342 / 342 balls out of 342. The default run is the quick tier: the four stored products
    (expect_*.json, written by a full run, not by hand) pass the product check against the problem and hold those
-   numbers, and a run cut off after a few seconds still writes a product that passes its check and lists the balls
-   left (exit 1). --full (or FANOUT_FULL=1) solves the four cases again (about 5 minutes) and compares the numbers.
+   numbers, and a run cut off after 3 seconds still writes a product that passes its check and lists the balls
+   left (exit 1). --full (or FANOUT_FULL=1) solves the four cases again (about 3 minutes: 63 / 48 / 35 / 27 s on
+   2026-12-01) and compares the numbers; --full --store also rewrites the stored products.
+   Case 1 is not the survey's number: the survey's run of that case ended at its 120 s time limit with 341 found
+   (U19 left) and a bound of 342, "not proven". This tool finds 342 with one via per ball and proves it; the survey
+   probe's own model, with the choices of that product fixed, also says 342 (docs/tools.md K63). The benchmark
+   therefore takes 341 as the floor and 342 as the ceiling for case 1 and the survey's exact numbers for the others;
+   which number the acceptance line of issue 74 should carry is the user's to decide.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -99,13 +108,13 @@ sides = ["N"]
 name = "byte"
 bga = "U1"
 nets = ["D[0-7]", "DM"]
-order = ["D0", "D1", "D2", "D3", "DM", "D4", "D5", "D6", "D7"]
+%(order)s
 swap = ["D[0-7]"]
 [[group]]
 name = "clk"
 bga = "U1"
 nets = ["CK_?"]
-target = [1.625, -2.925]
+target = [%(tx).4f, %(ty).4f]
 [[pin]]
 bga = "U1"
 nets = ["A?", "D[0-7]"]
@@ -132,7 +141,10 @@ site = "SE"
 """
 
 
-def folder(root, name, channels=CHANNELS, pins=""):
+ORDER = ["D0", "D1", "D2", "D3", "DM", "D4", "D5", "D6", "D7"]
+
+
+def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="", far=False):
     d = os.path.join(root, name)
     os.makedirs(d)
     pads = []
@@ -140,12 +152,22 @@ def folder(root, name, channels=CHANNELS, pins=""):
         cells = line.split()
         for c, net in enumerate(cells[1:]):
             if net != ".":
-                pads.append({"ref": "U1", "num": "%s%d" % (cells[0], c + 1), "net": net, "layers": ["L1"], "r": 0.15,
-                             "pos": [round(20 + (c - 3.5) * 0.65, 4), round(30 + (r - 3.5) * 0.65, 4)]})
+                pads.append({"ref": "U1", "num": "%s%d" % (cells[0], c + 1), "net": net, "layers": ["L1"], "r": pad / 2,
+                             "pos": [round(20 + (c - 3.5) * pitch, 4), round(30 + (r - 3.5) * pitch, 4)]})
+    order = "order = %s" % json.dumps(ORDER)
+    if far:                              # the far end: U2 north of U1, the nine nets in a row facing it, west to east
+        for c, net in enumerate(["GND"] + ["."] * 7 + ["GND"]):
+            if net != ".":
+                pads.append({"ref": "U2", "num": "A%d" % (c + 1), "net": net, "layers": ["L1"], "r": pad / 2, "pos": [20 + c * pitch, 10.0]})
+        for c, net in enumerate(ORDER):
+            pads.append({"ref": "U2", "num": "B%d" % (c + 1), "net": net, "layers": ["L1"], "r": pad / 2, "pos": [20 + c * pitch, 10.0 + pitch]})
+        order = 'peer = "U2"'
+        channels = channels + '[bga.U2]\nsides = ["S"]\n'
     json.dump({"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2}},
               open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
     open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
-    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % {"channels": channels, "pins": pins})
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % {
+        "channels": rules + channels, "pins": pins, "tx": 2.5 * pitch, "ty": -4.5 * pitch, "order": order})
     return d
 
 
@@ -250,6 +272,36 @@ def synthetic(root, bad):
     for n in ("F3", "F4", "F5"):
         d = D["balls"][n]
         expect("track %s" % n, [d["kind"], d["layer"], d["via"] is not None, d["exit"] and d["exit"]["side"]], ["track", "L4", True, "N"])
+    # the far end as a second BGA instead of a written order: U2 stands north of U1 with the nine nets in one row
+    # facing it, D0 D1 D2 D3 DM D4 D5 D6 D7 from west to east, leaving by its south side. Read counter-clockwise round
+    # U2 that is the same order, so the group has the same 3 inversions and the same swaps; both BGAs in one run
+    code, prod, problems = assign.run(folder(root, "peer", far=True), quiet=True)
+    g = prod["bga"]["U1"]["groups"]["byte"]
+    expect("far end as a BGA", [code, problems, g["wanted"], g["inversions"], g["inversions_after"], len(g["swaps"]),
+                                prod["bga"]["U2"]["totals"]["out"], prod["bga"]["U1"]["totals"]["out"]],
+           [0, [], ORDER, 3, 1, 4, 9, 18])
+    # other rule values, by the board's overrides. 0.8 mm pitch, pad 0.33 with the values outside a rule area (track
+    # 0.1016, clearance 0.127, via 0.45 / 0.2): between two pads 0.47 - 2 x 0.127 = 0.216, one track; between two vias
+    # 0.8 - 2 x (0.225 + 0.127) = 0.096, no track (rule profile C: "short by 0.006"); one via: 0.448, two tracks. The
+    # answer by hand stays the same (no L4 track passes between two vias), the stubs 0.2286 apart above column 7.
+    wide = 'width = 0.1016\nclearance = 0.127\nvia_size = [0.45, 0.2]\n'
+    code, prod, problems = assign.run(folder(root, "pitch080", pitch=0.8, pad=0.33, rules=wide), quiet=True)
+    D = prod["bga"]["U1"]
+    T = D["totals"]
+    expect("0.8 mm pitch", [code, problems, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"], T["out"], T["by_layer"], T["shared"],
+                            D["balls"]["C4"]["via"]["site"], D["balls"]["C5"]["via"]["site"], D["balls"]["C3"]["nodes"],
+                            D["balls"]["C4"]["exit"]["pos"], D["balls"]["C5"]["exit"]["pos"], D["rules"]["override"]],
+           [0, [], [3, 2, 1], [3, 2, 0], 18, {"L1": 16, "L4": 2}, 2, [4, 2], [5, 2], [[3, 2], [3, 1], [3, 0]],
+            [1.8857, -3.6], [2.1143, -3.6], ["clearance", "via_size", "width"]])
+    # a big via (0.6 / 0.3) at 0.65 mm: beside one via 0.65 - 0.39 = 0.26, one track; between two none: 3, 1, 0
+    code, prod, problems = assign.run(folder(root, "bigvia", rules='via_size = [0.6, 0.3]\n'), quiet=True)
+    D = prod["bga"]["U1"]
+    expect("big via", [code, problems, D["caps"]["other"]["x"], D["totals"]["out"], D["totals"]["by_layer"]],
+           [0, [], [3, 1, 0], 18, {"L1": 16, "L4": 2}])
+    # which tracks through one node cross (directions 0 .. 7 = N NE E SE S SW W NW): straight across each other
+    # yes; two bends back to back (a knock-knee) no; a track from a via at the SW going north against west to east yes
+    expect("crossing rule", [product.crossing(6, 2, 4, 0), product.crossing(6, 0, 4, 2), product.crossing(5, 0, 6, 2),
+                             product.crossing(6, 2, 6, 0)], [True, False, True, False])
     # a channel through supply balls is refused
     try:
         assign.run(folder(root, "badchannel", channels='[[bga.U1.channel]]\nfrom = "E1"\nto = "E8"\n'), quiet=True)
