@@ -35,6 +35,7 @@ Next id: LAY-12
 - 2026-11-27 · friction · LAY-2 · 碍事：`escape_check` 逐焊盘单独判，636 球上恒为通过（2026-11-26 摸底的同一条摩擦）。用户同意不往它里面加容量：BGA 的出线口径改由读板子的扇出检查给（线头到区外、电源地球接过孔、差分对同层同出、通道占用不超容量），`escape_check` 只管普通封装并在 BGA 上注明“容量不在此判”。检查写出来后 LAY-2 的指标一栏要跟着改。
 - 2026-11-28 · friction · LAY-2 · [#52](https://github.com/immorcoding/PCB/issues/52)：第三项指标“每路电源的焊盘和过孔能不能连成一块”要跨 L3、背面、顶层三层一起判：EVB1 靠背面球区下的小铜皮和顶层“井”字连线把被地球隔开的同一路球连起来。
 
+- 2026-11-30 · friction · LAY-2 · [issue 70](https://github.com/immorcoding/PCB/issues/70)：摆位工具通用化后（任意一侧、多个主芯片），颗粒间距在决定票上按球区到球区定（7.5 mm），`place.toml` 的 `gap` 按封装本体算，两个口径对不上；`place_check` 现在两种都列。数据文件加 `gap_from` 的事并进 [issue 71](https://github.com/immorcoding/PCB/issues/71)。
 ## placement
 
 摆放的顺序、间隔和算法。

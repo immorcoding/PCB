@@ -10,9 +10,14 @@ The workspace's own schematic and board tools. Everything runs from the reposito
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
 
 The demo board (`templates/demo_board/`) is a test piece for the tool chain, not a reference design and not for fabrication:
-it is kept as small and quick to build as possible, and its placement and routing were not polished or reviewed. A new
-board copies its file structure and formats, not its content; the worked example of layout and routing is
-`stm32h743_sdram/`.
+it is kept as small and quick to build as possible, and its placement and routing were not polished or reviewed.
+`build init` copies the whole folder, content included (an H743-sized MCU with an SDRAM: pins, nets, placement, routes
+files, rule cases), so the copy builds at once; a new board keeps the file structure and formats and replaces the
+content file by file. The profile-C project template (`templates/C-bga-065/`) likewise still names that board's rule
+areas and nets (`BGA_MCU`, `BGA_SDRAM`, `HSE_*`). The worked example of layout and routing is `stm32h743_sdram/`; it is
+frozen at the tag `h743-toolchain` and no longer builds with the tools on `main` (its `sch`, `layout` and `finish`
+steps stop on keys that became required on 2026-11-30): check out the tag to rebuild it, read it on `main` as an
+example only.
 
 No tool edits `sys.path`; board files (routes files, schematic pages) import
 `from Tools.KiCadDesignTools.routing.busroute import ...`. busroute loads a routes file of a board folder as a module
@@ -32,6 +37,16 @@ and their constants into the board's data files; the driver calls Tools modules 
 H3 added the length-planning tools (`planning/`), H4 the profile-C template (`templates/C-bga-065/`), `spec_check`, the
 demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress --board demo`; H2 (stage 4) brought
 `docs/` up to date and moved the last profile numbers out of code.
+
+Status (2026-11-30, the high-speed tool chain of issue 64, ticket by ticket on `main`): the H743 board is pinned to the
+tag `h743-toolchain`; fixtures are named by the case they stand for; `impedance` reads the stackup file and the layer
+roles and gives the delay per layer; `core/netlength.py` is the one length function (pad-to-die, vias by the layers
+joined, bends inside pads as KiCad folds them) behind `busroute`, `planning` and `len_rules`; `len_rules` reads the
+pair declarations in `board.toml [[pairs.group]]` and six new fields of `length_groups.json`; the small tools' built-in
+values moved to the board's data files ("Board values"); board design files are `DESIGN.md`, `OPEN.md`, `TOOLS.md`.
+Still to come from that spec: placement and `busroute` generalised, `core/` and the block origin, the new BGA fan-out,
+copper tools for several plane layers, differential pairs, via arrays, ground guard, `tee_plan`, lengths by path, the
+high-speed checks. Known limit: `views.publish` handles at most 6 copper layers.
 
 ## Tools
 
@@ -67,9 +82,9 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 | schematic | `build` | `-m ...schematic.build <board dir> <out> [--page NAME ...]` | generate, upgrade, ERC, netlist, PDF; `--page`: some pages alone in `<out>`; a folder without board.toml runs its own `gen_sch.py` | RUL-6 | demo | K17 |
 | schematic | `check` | `-m ...schematic.check <board dir> <netlist>` | netlist against the drawing's intent, the pin table (`[schematic.pin_table]`), the SDRAM byte lanes (`[schematic.swap]`) | RUL-6 | demo | |
 | schematic | `net2pcb` | `-m ...schematic.net2pcb <netlist> <board>` | netlist into the board (KiCad's "Update PCB from Schematic"; the driver's `pcb-update`) | | demo | K3, K12, K50 |
-| placement | `place` | `-m ...placement.place <board dir> [--pcb <copy>] [--rot <angle>]` | every part, outline, holes, rule areas and F.Cu no-pour areas from `place.toml`; parks unlisted parts below the board; `--pcb`/`--rot`: trials on a copy | LAY-1, LAY-7, RTE-1, PROC-13 | demo | K3, K32, K33, K36 |
+| placement | `place` | `-m ...placement.place <board dir> [--pcb <copy>] [--rot REF=ANGLE ... \| --rot ANGLE]` | every part, outline, holes, rule areas and F.Cu no-pour areas from `place.toml`; parks unlisted parts below the board; a part may stand beside another on any side (`east_of` / `west_of` / `north_of` / `south_of`, `gap` between the bodies, `along` the side), any number of them (since issue 70: was one part east of another, centres level); `--pcb`/`--rot`: trials on a copy (`REF=ANGLE` per part, a bare angle turns the first part placed beside another) | LAY-1, LAY-7, RTE-1, PROC-13 | `tests/place`, demo | K3, K32, K33, K36 |
 | placement | `layout_probe` | `-m ...placement.layout_probe <board dir> [--pcb <board>] [--json <out>]` | **旧板专用** (frozen with the H743 board at tag `h743-toolchain`, not changed for new boards, #64 A): measured trials: rails against the copper sketch, crystals, switcher loops, bus lengths, LCD fan (`[probe]`; every trial but the rails optional) | LAY-3, RUL-7 | demo | |
-| placement | `place_check` | `-m ...placement.place_check <board> [--edge REF=SIDE ...] [--allow-under ...] [--not-supply ...] [--rules <board dir>] [--big-cap-min SIZE] [--json F]` (values from `[layout]`, `[power] ground`, `[board] origin` of `--rules` or the board file's folder; options override) | placement metrics: placed / parked, overlaps, hole and footprint keep-outs, edges, bottom under top pads, decoupling distance against `--limit` (the driver passes `[layout] decap_limit` and `[power] ground`), room for silk; LAY-4 spacing (`--rules`, passed by the driver): neighbouring pads on one side with less room than a track (w + 2 x clr of `cfg.rules()`: rule-area values inside, the narrowest class outside) or, beside a capacitor of at least `[layout] big_cap_min`, a via; one-net pairs and the BGA back-side field listed apart. Spacing and silk are a report with a count, not a verdict: they do not change the exit code or stop the layout step | LAY-2, 4, 5, 6, 8 | `tests/place_check` | K35, K55 |
+| placement | `place_check` | `-m ...placement.place_check <board> [--edge REF=SIDE ...] [--allow-under ...] [--not-supply ...] [--rules <board dir>] [--big-cap-min SIZE] [--place <board dir>] [--json F]` (values from `[layout]`, `[power] ground`, `[board] origin` of `--rules` or the board file's folder; options override) | placement metrics: placed / parked, overlaps, hole and footprint keep-outs, edges, bottom under top pads, decoupling distance against `--limit` (the driver passes `[layout] decap_limit` and `[power] ground`), room for silk; beside (`--place`, passed by the driver): each part `place.toml` puts beside another, measured on the board: on the declared side, rotation, offset along the side (fail), body and ball-field gaps (listed); LAY-4 spacing (`--rules`, passed by the driver): neighbouring pads on one side with less room than a track (w + 2 x clr of `cfg.rules()`: rule-area values inside, the narrowest class outside) or, beside a capacitor of at least `[layout] big_cap_min`, a via; one-net pairs and the BGA back-side field listed apart. Spacing and silk are a report with a count, not a verdict: they do not change the exit code or stop the layout step | LAY-2, 4, 5, 6, 8 | `tests/place_check` | K35, K55 |
 | placement | `escape_check` | `-m ...placement.escape_check <board dir> <board> --ref U1 [...] [--window x0 y0 x1 y1] [--layers ...] [--debug U1.A1 <png>]` | a way out for each pad of fine-pitch parts (up to `[escape_check] max_vias` vias), on the line-order sketch copy (`[[layout.escape]]`, `[[route.escape]]`); layers, ground net, origin, the rule values and `[escape_check]` (margin, max_vias, grid, plane_nets) from the board folder | LAY-2, RTE-13 | `tests/place_check` | K37, K43 |
 | placement | `via_spots` | `-m ...placement.via_spots <board> near X,Y[,R] ... --net NET` or `... grid PITCH --net NET` | **旧板专用** (frozen with the H743 board at tag `h743-toolchain`, not changed for new boards, #64 A): legal via spots of the net NET (ignores footprint keep-outs, profile A note) | PWR-5 | | |
 | copper | `cu_sketch` | `-m ...copper.cu_sketch check/apply/read/measure ...` | copper region sketch: check, write zones (`cu:` / `cu-whole:` only), read back after hand edits, measures | PWR-3, 4, 7, 8, 9, LAY-1 | `tests/cu_sketch` | K4, K6, K20, K21, K23 |
@@ -111,7 +126,7 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 Benchmarks (`tests/`): `board_diff`, `boardtext`, `compare_runs`, `uuids` (small texts in a temp folder, R3), `busroute` (`check.py` with `bench_routes`, `bench_tune`, `bench_ties`, `bench_obstacles`, `bench_multipad` (nets with three pads: daisy chain, fork at a via, must-fail forks and gaps, origin from `board.toml`);
 fixture in `bga065_bga080_6layer/`), `cu_sketch`, `drc_tools` (canary, matching, probes, length windows), `len_rules` (the length convention against DRC,
 the new `length_groups.json` fields, pair rules, must-fail data; fixture `6layer_pairs_die/`), `impedance` (closed
-forms, published numbers, layer purposes and delay; fixtures named by layer order, e.g. `6layer_sgpsgs/`), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
+forms, published numbers, layer purposes and delay; fixtures named by layer order, e.g. `6layer_sgpsgs/`), `kisch`, `place` (place, place_check's beside item and the driver's layout step; fixture `main_mem_west_north/`: one main chip, memories west and north), `place_check` (place_check and escape_check), `planning` (measure, check, serp,
 plan; fixture `6layer_split_clock/`), `spec_check` (fixture `profile_c_6layer/` with its `routes_bus.py`), `track_shape`
 (fixture `6layer_empty/`), `pour_islands`, `finishing` (fiducials, teardrops, silk_refs), `views`, `sheet`,
 `make_project` (stackup table; small boards in a temp board folder, values unlike the old built-in ones); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
