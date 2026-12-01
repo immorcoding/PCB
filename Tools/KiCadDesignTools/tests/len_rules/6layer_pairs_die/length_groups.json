@@ -1,0 +1,10 @@
+{
+  "_": "len_rules benchmark: a group against the average of a pair, an old-style group, a group measured by path",
+  "groups": [
+    {"rule": "dq_window", "members": "A.NetName == 'D0' || A.NetName == 'D1'", "ref_pair": "DQS0", "lo": -1.0, "hi": 1.0,
+     "limit": 15.24, "same_layer": false, "source": "bench: DQ against the average of its DQS pair (#35)"},
+    {"rule": "d2_window", "members": "A.NetName == 'D2'", "ref": ["CK_P"], "lo": -1, "hi": 1, "why": "an old-style group"},
+    {"rule": "addr_path", "members": "A.NetName == 'D2'", "ref_pair": "CK", "lo": -0.5, "hi": 0.5, "limit": 0.762,
+     "by_path": true, "same_layer": true, "branch": {"max": 15.24, "diff": 0.254}, "source": "bench: by path, no KiCad rule"}
+  ]
+}

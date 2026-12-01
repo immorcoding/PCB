@@ -1,25 +1,51 @@
-"""Generate the length-window rules of a board from its routed reference nets (RTE-2).
+"""Generate the length rules of a board: windows from its routed reference nets (RTE-2), intra-pair rules (RTE-16).
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.rules.len_rules <board>.kicad_pcb            rewrite the generated block
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.rules.len_rules <board>.kicad_pcb --check    report only, exit 1 if stale or a sum fails
 
+Exit codes: 0 written / current; 1 stale (--check), a sum over its limit, or the rule file has no (last) generated
+block; 2 the data cannot be turned into rules (a key the file does not know, a pattern that finds one net of a pair,
+ref and ref_pair together ...): nothing is written, the driver's step stops.
+
 "Every data line within +-2.5 mm of the clock" cannot be written as a KiCad `skew` rule (its reference
 is the longest net of the group, not a net you name), so each group gets a `length (min) (opt) (max)`
-window whose numbers are computed here from the reference net as KiCad's DRC measures it (pad centre to
-pad centre, plus the height of the layers each via crosses). The reference moves when it is rerouted,
-so this runs on every build; --check tells whether the block in the rule file is still current.
+window whose numbers are computed here from the reference net by the length convention (core.netlength through
+Board.net_length: what KiCad's DRC measures - track, the height of the layers each via joins, the pad-to-die of the
+pads, a bend inside a pad folded; tests/len_rules holds it against DRC). The reference moves when it is rerouted, so
+this runs on every build; --check tells whether the block in the rule file is still current.
 
-Input: length_groups.json next to the board:
-  groups: [{rule, members (a rule condition), ref: [nets, summed: a series resistor splits a net],
-            lo, hi (mm relative to the reference; either may be omitted), cap (absolute max, optional)}]
+Input: length_groups.json next to the board (lengths mm; missing file = no groups):
+  groups: [{rule, members (a rule condition),
+            ref: [nets, summed: a series resistor splits a net]  or  ref_pair: "<base>" (the average of <base>_P and
+                 <base>_N; one of the two missing on the board is an error, both missing = not routed yet),
+            lo, hi (mm relative to the reference, the working target; either may be omitted),
+            cap (absolute max, optional),
+            limit (the electrical limit: +-mm or [lo, hi] relative to the reference; must hold the target window;
+                   written into the comment and the report: between target and limit is listed for the user, beyond the
+                   limit fails - judged by the length table, not by this file's KiCad rule, which is the target),
+            source (where the numbers come from, with a page), why (a note),
+            same_layer (true: the members must take the same layers with the same length on each; reported here,
+                        checked by the path-length tool),
+            by_path (true: a branched net measured per path by the path-length tool; no KiCad rule is written),
+            branch {max, diff} (by_path groups only: longest branch, difference of the two branches)}]
   sums:   [{name, nets: [summed], plus_longest_of: [nets] (optional), max}]   checked here, not by DRC
   fixed:  [{rule, members, constraint (KiCad text, e.g. "skew (max 45mm)"), why (optional)}]   written as given;
           for limits that need no reference but must win over a static rule of the hand-written part (the
           block is last in the file, and the last matching rule of a constraint type wins)
+and board.toml next to the board, the differential pairs (nets <base>_P / <base>_N, spec #64 E):
+  [[pairs.group]] name (the rules are <name>_skew, <name>_gap), bases [glob of base names], skew (mm, the
+          intra-pair working target), limit (mm, electrical; reported), gap {L: mm} (the nominal gap of a pair's
+          parallel runs per layer, optional), source
+  -> `skew (max <skew>) (within_diff_pairs)` over every net of the pairs (KiCad judges each pair apart; it skips a
+     pair it finds one net of without a word (#44 E4), so a pattern that finds a _P without its _N, or the other way,
+     is an error here), and `diff_pair_gap (min <the least of the layers' gaps>)` with no upper limit (#44: with one,
+     every outward bump with a straight top is reported). One rule, not one per layer: KiCad 10.0.8 applies no
+     diff_pair_gap rule that is restricted to a layer (a (layer ...) clause, A.Layer or `inner` in the condition: none
+     reports; docs/tools.md K61); the gap of each layer is held by the pair tool's own check.
 The block is written between the two marker lines of the .kicad_dru; it must be last in the file so
 that it wins over the static max-length rules for the nets it covers.
 """
-import json, os, re, sys
+import fnmatch, json, os, re, sys
 from Tools.KiCadDesignTools.rules import drc_probe
 
 BEGIN = "# >>> generated by Tools.KiCadDesignTools.rules.len_rules from length_groups.json -- do not edit between the markers"
@@ -27,6 +53,14 @@ END = "# <<< generated"
 # earlier markers: read (the block they start is replaced), never written
 OLD_BEGINS = ("# >>> generated by scripts/len_rules.py from length_groups.json -- do not edit between the markers",)
 BEGINS = (BEGIN,) + OLD_BEGINS
+GROUP_KEYS = {"rule", "members", "ref", "ref_pair", "lo", "hi", "cap", "limit", "source", "why", "same_layer", "by_path", "branch"}
+SUM_KEYS = {"name", "nets", "plus_longest_of", "max", "source", "why"}
+FIXED_KEYS = {"rule", "members", "constraint", "source", "why"}
+PAIR_KEYS = {"name", "bases", "skew", "limit", "gap", "source", "why"}
+
+
+class DataError(ValueError):
+    """length_groups.json or the pair declarations cannot be turned into rules."""
 
 
 def begin_index(text):
@@ -49,35 +83,205 @@ def unrouted_nets(board_path):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ the data
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _keys(where, d, allowed):
+    bad = sorted(set(d) - allowed)
+    if bad:
+        raise DataError("%s: unknown key %s (known: %s)" % (where, ", ".join(bad), ", ".join(sorted(allowed))))
+
+
+def limit_window(g):
+    """The group's electrical limit as (lo, hi) mm relative to the reference, None when it is not one."""
+    v = g.get("limit")
+    if _num(v) and v > 0:
+        return (-float(v), float(v))
+    if isinstance(v, list) and len(v) == 2 and all(_num(x) for x in v) and v[0] <= v[1]:
+        return (float(v[0]), float(v[1]))
+    return None
+
+
+def check_groups(spec):
+    """Every group, sum and fixed rule of length_groups.json as the module text describes it; DataError otherwise."""
+    for g in spec.get("groups", []):
+        w = "length_groups.json group %s" % g.get("rule", "?")
+        _keys(w, g, GROUP_KEYS)
+        for k in ("rule", "members"):
+            if not isinstance(g.get(k), str):
+                raise DataError("%s: %s missing" % (w, k))
+        if ("ref" in g) == ("ref_pair" in g):
+            raise DataError("%s: give either ref (nets summed) or ref_pair (a pair's average), not %s" % (w, "both" if "ref" in g else "neither"))
+        if "ref" in g and (not isinstance(g["ref"], list) or not g["ref"]):
+            raise DataError("%s: ref must list the reference nets" % w)
+        if "ref_pair" in g and not isinstance(g["ref_pair"], str):
+            raise DataError("%s: ref_pair is a pair's base name (<base>_P / <base>_N)" % w)
+        for k in ("lo", "hi", "cap"):
+            if k in g and not _num(g[k]):
+                raise DataError("%s: %s must be a number (mm)" % (w, k))
+        if "lo" in g and "hi" in g and g["lo"] > g["hi"]:
+            raise DataError("%s: lo %g > hi %g" % (w, g["lo"], g["hi"]))
+        if "limit" in g:
+            lim = limit_window(g)
+            if lim is None:
+                raise DataError("%s: limit is +-mm or [lo, hi] mm relative to the reference" % w)
+            if ("lo" in g and g["lo"] < lim[0] - 1e-9) or ("hi" in g and g["hi"] > lim[1] + 1e-9):
+                raise DataError("%s: the working target %s .. %s is wider than the limit %g .. %g" % (w, g.get("lo", "-"), g.get("hi", "-"), lim[0], lim[1]))
+        for k in ("same_layer", "by_path"):
+            if k in g and not isinstance(g[k], bool):
+                raise DataError("%s: %s is true or false" % (w, k))
+        if "branch" in g:
+            b = g["branch"]
+            if not g.get("by_path"):
+                raise DataError("%s: branch (longest branch, branch difference) needs by_path: true" % w)
+            if not isinstance(b, dict) or not b or set(b) - {"max", "diff"} or not all(_num(v) for v in b.values()):
+                raise DataError("%s: branch is {max: mm, diff: mm}" % w)
+        for k in ("source", "why"):
+            if k in g and not isinstance(g[k], str):
+                raise DataError("%s: %s is a text" % (w, k))
+    for s in spec.get("sums", []):
+        _keys("length_groups.json sum %s" % s.get("name", "?"), s, SUM_KEYS)
+    for x in spec.get("fixed", []):
+        _keys("length_groups.json fixed rule %s" % x.get("rule", "?"), x, FIXED_KEYS)
+
+
+def pair_nets(base):
+    return [base + "_P", base + "_N"]
+
+
+def find_pairs(decl, nets):
+    """The bases of declaration `decl` on the board, sorted (none on a board before its netlist); DataError when a
+    pattern finds one net of a pair without the other."""
+    w = "board.toml [[pairs.group]] %s" % decl.get("name", "?")
+    found = set()
+    for pat in decl["bases"]:
+        P = {n[:-2] for n in nets if n.endswith("_P") and fnmatch.fnmatchcase(n[:-2], pat)}
+        N = {n[:-2] for n in nets if n.endswith("_N") and fnmatch.fnmatchcase(n[:-2], pat)}
+        lone = sorted([b + "_P" for b in P - N] + [b + "_N" for b in N - P])
+        if lone:
+            raise DataError("%s: %s finds %s without the other net of the pair (KiCad would skip the pair silently)"
+                            % (w, pat, ", ".join(lone)))
+        found |= P
+    return sorted(found)
+
+
+def check_pairs(decls, layers):
+    for d in decls:
+        w = "board.toml [[pairs.group]] %s" % d.get("name", "?")
+        _keys(w, d, PAIR_KEYS)
+        if not isinstance(d.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9_]+", d["name"]):
+            raise DataError("%s: name (letters, digits, _) missing" % w)
+        if not isinstance(d.get("bases"), list) or not d["bases"] or not all(isinstance(b, str) for b in d["bases"]):
+            raise DataError("%s: bases must list the pairs' base names (globs)" % w)
+        if not _num(d.get("skew")) or d["skew"] <= 0:
+            raise DataError("%s: skew (the intra-pair working target, mm) missing" % w)
+        if "limit" in d and (not _num(d["limit"]) or d["limit"] < d["skew"]):
+            raise DataError("%s: limit must be a number >= skew" % w)
+        for L, g in (d.get("gap") or {}).items():
+            if L not in layers:
+                raise DataError("%s: gap for %s, a layer the board does not have (%s)" % (w, L, " ".join(layers)))
+            if not _num(g) or g <= 0:
+                raise DataError("%s: gap %s must be a number (mm)" % (w, L))
+
+
+# ------------------------------------------------------------------------------------------------ the block
+def _cond(nets):
+    return " || ".join("A.NetName == '%s'" % n for n in nets)
+
+
 def build(board_path):
-    """(block text, [report lines], ok)"""
-    spec = json.load(open(os.path.join(os.path.dirname(os.path.abspath(board_path)), "length_groups.json"), encoding="utf-8"))
+    """(block text, [report lines], ok); DataError when the data cannot be turned into rules."""
+    from Tools.KiCadDesignTools.routing.busroute.board import Board
+    here = os.path.dirname(os.path.abspath(board_path))
+    lg = os.path.join(here, "length_groups.json")
+    spec = json.load(open(lg, encoding="utf-8")) if os.path.isfile(lg) else {}
+    check_groups(spec)
+    decls = []
+    if os.path.isfile(os.path.join(here, "board.toml")):
+        from Tools.KiCadDesignTools.core import config
+        decls = config.load(here).get("pairs.group", [])
+    board = Board(board_path)
+    check_pairs(decls, board.layers)
+    pairs = [(d, find_pairs(d, board.nets)) for d in decls]
+    for g in spec.get("groups", []):
+        if "ref_pair" in g:
+            gone = [n for n in pair_nets(g["ref_pair"]) if n not in board.nets]
+            if len(gone) == 1:                          # both: not routed yet (no rule yet, below)
+                raise DataError("length_groups.json group %s: ref_pair %s: %s not on the board" % (g["rule"], g["ref_pair"], gone[0]))
     nets = set()
     for g in spec.get("groups", []):
-        nets.update(g["ref"])
+        if not g.get("by_path"):
+            nets.update(g["ref"] if "ref" in g else pair_nets(g["ref_pair"]))
     for s in spec.get("sums", []):
         nets.update(s["nets"]); nets.update(s.get("plus_longest_of", []))
-    got = drc_probe.measure_lengths(board_path, {n: "A.NetName == '%s'" % n for n in sorted(nets)})
-    length = {n: got[n].get(n) for n in nets}
-    open_nets = unrouted_nets(board_path)
+    length = {}
+    for n in nets:
+        has_copper = n in board.nets and (any(t[0] == n for t in board.tracks) or any(a[0] == n for a in board.arc_items))
+        length[n] = round(board.net_length(n)["length"], 4) if has_copper else None
+    open_nets = unrouted_nets(board_path) if nets else set()
     usable = lambda n: length[n] is not None and n not in open_nets
     why = lambda ns: ", ".join("%s %s" % (n, "not routed" if length[n] is None else "has unconnected ends") for n in ns if not usable(n))
     lines, report, ok = [BEGIN], [], True
     for g in spec.get("groups", []):
-        if not all(usable(n) for n in g["ref"]):
-            lines.append("# %s: no rule yet (%s)" % (g["rule"], why(g["ref"])))
-            report.append("%s: 没有生成（基准 %s）" % (g["rule"], why(g["ref"])))
+        notes = []
+        lim = limit_window(g)
+        if lim:
+            notes.append("limit %s mm" % (("+-%g" % lim[1]) if lim[0] == -lim[1] else "%+g .. %+g" % lim))
+        if g.get("same_layer"):
+            notes.append("members on the same layers, same length on each (path-length tool)")
+        if g.get("source"):
+            notes.append("source: " + g["source"])
+        tail = "; " + "; ".join(notes) if notes else ""
+        refname = "+".join(g["ref"]) if "ref" in g else "average of %s" % " / ".join(pair_nets(g["ref_pair"]))
+        if g.get("by_path"):
+            br = g.get("branch", {})
+            brs = "".join("; branch %s %g mm" % (k, br[k]) for k in ("max", "diff") if k in br)
+            lines.append("# %s: by path (%s against %s, %s .. %s mm%s): no KiCad rule, judged by the path-length tool%s"
+                         % (g["rule"], g["members"], refname, g.get("lo", "-"), g.get("hi", "-"), brs, tail))
+            report.append("%s: 按路径量，不写 KiCad 规则（基准 %s，窗口 %s … %s mm%s）%s" % (
+                g["rule"], refname, g.get("lo", "不限"), g.get("hi", "不限"), brs, tail))
             continue
-        ref = sum(length[n] for n in g["ref"])
+        refs = g["ref"] if "ref" in g else pair_nets(g["ref_pair"])
+        if not all(usable(n) for n in refs):
+            lines.append("# %s: no rule yet (%s)" % (g["rule"], why(refs)))
+            report.append("%s: 没有生成（基准 %s）" % (g["rule"], why(refs)))
+            continue
+        if "ref" in g:
+            ref = sum(length[n] for n in refs)
+            refs_text = " + ".join(refs)
+        else:
+            ref = sum(length[n] for n in refs) / 2
+            refs_text = "(%s)" % " + ".join("%s %.4f" % (n, length[n]) for n in refs) + " / 2"
         lo = ref + g["lo"] if "lo" in g else None
         hi = ref + g["hi"] if "hi" in g else None
         if "cap" in g:
             hi = g["cap"] if hi is None else min(hi, g["cap"])
         c = "".join(" (%s %.4fmm)" % kv for kv in (("min", lo), ("opt", ref if lo is not None and hi is not None else None), ("max", hi)) if kv[1] is not None)
-        lines += ["# %s: reference %s = %.4f mm" % (g["rule"], " + ".join(g["ref"]), ref),
+        lines += ["# %s: reference %s = %.4f mm%s" % (g["rule"], refs_text, ref, tail),
                   '(rule "%s"\n  (condition "%s")\n  (constraint length%s))' % (g["rule"], g["members"], c)]
-        report.append("%s: 基准 %s = %.4f mm，窗口 %s … %s mm" % (
-            g["rule"], " + ".join(g["ref"]), ref, "%.4f" % lo if lo is not None else "不限", "%.4f" % hi if hi is not None else "不限"))
+        report.append("%s: 基准 %s = %.4f mm，窗口 %s … %s mm%s" % (
+            g["rule"], refs_text, ref, "%.4f" % lo if lo is not None else "不限", "%.4f" % hi if hi is not None else "不限", tail))
+    for d, bases in pairs:
+        if not bases:                                   # a board before its netlist: nothing to match yet
+            lines.append("# %s_skew: no rule yet (no pair on the board matches %s)" % (d["name"], ", ".join(d["bases"])))
+            report.append("%s_skew: 没有生成（板上没有 %s 的差分对）" % (d["name"], ", ".join(d["bases"])))
+            continue
+        pn = [n for b in bases for n in pair_nets(b)]
+        lim = "; limit %g mm" % d["limit"] if "limit" in d else ""
+        src = "; source: %s" % d["source"] if d.get("source") else ""
+        lines += ["# %s_skew: intra-pair skew of %s: target %g mm%s%s" % (d["name"], ", ".join(bases), d["skew"], lim, src),
+                  '(rule "%s_skew"\n  (condition "%s")\n  (constraint skew (max %.4fmm) (within_diff_pairs)))' % (d["name"], _cond(pn), d["skew"])]
+        report.append("%s_skew: 对内偏差 %s，目标 %g mm%s%s" % (d["name"], ", ".join(bases), d["skew"], lim, src))
+        gaps = d.get("gap") or {}
+        if gaps:
+            g = min(gaps.values())
+            per = ", ".join("%s %g" % (L, gaps[L]) for L in sorted(gaps, key=lambda L: int(L[1:])))
+            lines += ["# %s_gap: smallest gap of the parallel runs, the least of the layers' (%s; KiCad applies no"
+                      " diff_pair_gap rule restricted to a layer, docs/tools.md K61); no upper limit" % (d["name"], per),
+                      '(rule "%s_gap"\n  (condition "%s")\n  (constraint diff_pair_gap (min %.4fmm)))' % (d["name"], _cond(pn), g)]
+            report.append("%s_gap: 间隙下限 %g mm（各层 %s 中最小的），不写上限" % (d["name"], g, per))
     for x in spec.get("fixed", []):
         lines += ["# %s: fixed%s" % (x["rule"], " (%s)" % x["why"] if x.get("why") else ""),
                   '(rule "%s"\n  (condition "%s")\n  (constraint %s))' % (x["rule"], x["members"], x["constraint"])]
@@ -96,16 +300,22 @@ def build(board_path):
 
 
 def main(argv):
+    sys.stdout.reconfigure(encoding="utf-8")
     board = argv[0]
     dru = os.path.splitext(board)[0] + ".kicad_dru"
     text = open(dru, encoding="utf-8").read()
     m = re.search("(?:%s)" % "|".join(re.escape(b) for b in BEGINS) + r".*?" + re.escape(END) + r"\n?", text, re.S)
     if not m:
-        sys.exit("FAIL: marker lines not found in " + dru)
+        print("FAIL: marker lines not found in " + dru)
+        return 1
     if text[m.end():].strip():
-        sys.exit("FAIL: the generated block must be the last thing in " + dru)
-    block, report, ok = build(board)
-    sys.stdout.reconfigure(encoding="utf-8")
+        print("FAIL: the generated block must be the last thing in " + dru)
+        return 1
+    try:
+        block, report, ok = build(board)
+    except DataError as e:
+        print("FAIL: %s (nothing written)" % e)
+        return 2
     print("\n".join(report))
     if "--check" in argv:
         stale = m.group(0).strip() != block.strip()

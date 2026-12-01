@@ -10,11 +10,15 @@ Coordinates in the snapshot are LOCAL mm (file mm - origin). Layers are called L
 """
 import json, math, os, re, uuid
 
+from Tools.KiCadDesignTools.core import netlength
+
 NS = uuid.UUID("6f0c2b0e-5d0a-4a57-9d1c-627573726f75")       # namespace of the generated UUIDs
 
 
 class Pad:
-    __slots__ = ("ref", "num", "net", "pos", "shape", "r", "poly", "layers", "smd", "hole", "box", "npth")
+    __slots__ = ("ref", "num", "net", "pos", "shape", "r", "poly", "layers", "smd", "hole", "box", "npth", "die", "inside")
+    # die: pad-to-die length mm (0 when none); inside: KiCad's ERROR_INSIDE polygon of the pad on its first copper
+    # layer, local mm (what DRC's length folds a bend in the pad against: core/netlength)
 
     @property
     def name(self):
@@ -57,6 +61,12 @@ class Board:
                 bb = p.GetBoundingBox()
                 q.box = (mm(bb.GetLeft()) - ox, mm(bb.GetTop()) - oy, mm(bb.GetRight()) - ox, mm(bb.GetBottom()) - oy)
                 q.r, q.poly = max(sx, sy) / 2, None
+                q.die = mm(p.GetPadToDieLength())
+                try:
+                    o = p.GetEffectivePolygon(lay0, pcbnew.ERROR_INSIDE).Outline(0)
+                    q.inside = [L(o.CPoint(i)) for i in range(o.PointCount())]
+                except Exception:
+                    q.inside = None
                 if p.GetShape(lay0) == pcbnew.PAD_SHAPE_CIRCLE and abs(sx - sy) < 1e-9 and p.GetOffset(lay0).x == 0 and p.GetOffset(lay0).y == 0:
                     q.shape = "circle"
                 else:
@@ -199,17 +209,11 @@ class Board:
         return out
 
     def via_height(self, la, lb):
-        """Length KiCad's DRC adds for a via between layers la and lb (L names): everything strictly between,
-        plus the full thickness of an outer end layer and half of an inner end layer. 0 without a stackup."""
+        """Length KiCad's DRC adds for a via between layers la and lb (L names): core.netlength.layer_distance of
+        the board file's stackup. 0 without a stackup."""
         if la == lb or not self.stack:
             return 0.0
-        names = [n for n, _ in self.stack]
-        i, j = sorted((names.index(self.cu[la]), names.index(self.cu[lb])))
-        h = 0.0
-        for k in range(i, j + 1):
-            n, th = self.stack[k]
-            h += th / 2 if (k in (i, j) and n not in ("F.Cu", "B.Cu")) else th
-        return round(h, 6)
+        return round(netlength.layer_distance(self.stack, self.cu[la], self.cu[lb]), 6)
 
     # ---- lookups
     def pad(self, name, net=None):
@@ -227,6 +231,15 @@ class Board:
         """Every pad, including those that share their number with another pad of the footprint (self.pads, keyed
         by "REF.NUM", keeps only the last of them): obstacles and connectivity must see them all."""
         return list(self.pads.values()) + self.dup_pads
+
+    def net_length(self, net):
+        """The whole net's length as KiCad's DRC measures it (core.netlength: every track, arc, via and pad of the
+        net; pad-to-die, folds in pads and vias, via heights from the board's stackup): what rules.len_rules writes
+        a window from. -> netlength.measure's dict (mm)."""
+        tracks = [(lay, a, b) for (n, lay, a, b, w, is_arc) in self.tracks if n == net and not is_arc]
+        tracks += [(lay, s, m, e) for (n, lay, s, m, e, w) in self.arc_items if n == net]
+        vias = [(v[1], v[2]) for v in self.vias if v[0] == net]
+        return netlength.measure(tracks, vias, self.net_pads(net), self.via_height)
 
     def net_pads(self, net):
         """Every pad of the net, including pads that share their number with another pad of the footprint (which
