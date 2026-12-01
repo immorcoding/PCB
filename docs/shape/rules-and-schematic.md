@@ -16,7 +16,7 @@ Next id: RUL-13
 
 ### Rules
 
-- **RUL-1** · provisional · 新工程从所选规格档的模板起（A 档是 `templates/common/` 加板厂覆盖，C 档是 `templates/C-bga-065/`）；规则值只写在 `docs/design-rules.md`、`docs/rule-profiles/` 和工程的规则文件里，工具从工程的规则文件读，不在代码里留副本；SPEC 里列出同一个数时由 `spec_check` 对着数据文件查。 _Why:_ 模板保留 AD `common.RUL` 的原值，板厂和层数的差异放在工程里才看得出改了什么。
+- **RUL-1** · provisional · 新工程从所选规格档的模板起（A 档是 `templates/common/` 加板厂覆盖，C 档是 `templates/C-bga-065/`）；规则值只写在 `docs/design-rules.md`、`docs/rule-profiles/` 和工程的规则文件里，工具从工程的规则文件读，不在代码里留副本；`DESIGN.md` 里列出同一个数时由 `spec_check` 对着数据文件查。 _Why:_ 模板保留 AD `common.RUL` 的原值，板厂和层数的差异放在工程里才看得出改了什么。
 - **RUL-11** · provisional · 方案阶段选定规格档（`docs/rule-profiles/`）；没有合适的就先新建一档交用户批准，不从低一档的数值改起。 _Why:_ 给四层板加的过孔下限 0.45 mm 被带到下一块板上，把用户原本够用的 0.8 mm BGA 规则挤过了临界点；六层废弃板的规则是边做边叠出来的。
 - **RUL-12** · provisional · 用到 BGA 或更密封装的板子，规则阶段先按球距列计算表（焊盘间过线、球间过孔、孔到焊盘、过孔间过线、孔到线），和板厂下限对照得出需要的例外；例外在布局开始前定完。 _Why:_ 六层废弃板上规则区、小过孔、区内线宽都是走线中途加的。
 - **RUL-2** · provisional · 新建工程或改动 `.kicad_dru` 之后跑金丝雀（`Tools/KiCadDesignTools/rules/dru_canary.py`），输出 `OK` 才算完成；另外检查每条规则至少匹配到一个对象，空匹配的规则数进指标表；板上还没有对象时在基准板上证明（每条规则一个违规用例和一个合规用例）。改了规则文件之后跑一次工具回归。 _Why:_ 规则文件写错一处整份静默失效，名字拼错则那条规则匹配不到任何东西、金丝雀也抓不到；H743 板上新加的等长规则弄坏了工具的基准，隔了一轮才发现。 _Source:_ [KiCad 的规则和 DRC](../wiki/kicad-rules-drc.md) 的规则文件写错时一节、[调研票](https://github.com/immorcoding/PCB/issues/14)
@@ -38,6 +38,9 @@ Next id: RUL-13
 - 2026-11-26 · cite · RUL-3 · 起作用：用户在计算器上核了 RK3568 验证板的线宽（[#46](https://github.com/immorcoding/PCB/issues/46)）。单端 50 Ω 和工具差 1% 以内，外层差分 100 Ω 工具偏宽 5%（0.109 对 0.104）。摩擦：计算器不接受小于 0.1 mm 的线宽输入，0.09 mm 收窄段只能外推；L4 差分改取间距 0.20 使线宽 ≥ 0.1 mm。板厂工艺参数页的网址和数值记进了 `docs/design-rules.md`。
 - 2026-11-26 · cite · RUL-12 · 起作用：RK3568 验证板按真实焊盘 0.30 列了球距计算表，瑞芯微的值和规格档 C 的值并排（[重定规则值票](https://github.com/immorcoding/PCB/issues/48)）。规格档 C 里“芯片厂的 0.4 / 0.2 过孔不能用”是按没核过的焊盘 0.35 算的，重算后不成立；做不出的只有“线穿过两个 0.2 孔之间”。教训：计算表的焊盘直径要先有出处再算。表仍是手算的（2026-11-24 那条“没有工具”的摩擦再出现一次）。
 - 2026-11-26 · cite · RUL-5 · 起作用：区内两种过孔、区内线宽 0.09–0.1016、颗粒规则区、规则区外扩 1 mm 等例外在布局前一次问完，用户当天同意（[重定规则值票](https://github.com/immorcoding/PCB/issues/48)）。
+- 2026-11-26 · cite · RUL-12 · 起作用：RK3568 BGA-636 的球距计算表由脚本出（`rk3568_ddr3_core/probes/survey/ring_capacity.py`，规格档 C 和嘉立创下限各一张），接上 11-24 那条“没有工具”的摩擦；脚本是探针，转不转正待定。（注：2026-11-27 已定不转正，重写成新扇出工具的分配步，见 `process.tooling.md` 的 PROC-15 信号。）
+- 2026-11-26 · friction · RUL-1 · 模板 C 的网络类匹配 `*/-*` 把 12 个带 `/-/` 的 RK 引脚全名分进了 PWR 类；正式起板用短网络名。
+- 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic
 

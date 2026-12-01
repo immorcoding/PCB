@@ -33,6 +33,7 @@ Next id: LAY-12
 - 2026-11-24 · cite · LAY-2 · 去耦距离上限从代码搬进数据：`board.toml [layout] decap_limit`（H743、演示板都是规格档 C 的 2.5 mm），驱动把它传给 `place_check --limit`（不再有代码默认值），铜皮表也读它；两块板的报告前后逐字节相同。演示板 SPEC 第 7.2 节这一行的“数据源”改成 `board.toml:layout.decap_limit`，`spec_check` 对得上。
 - 2026-11-24 · friction · LAY-9 · 规则对照里没有工具覆盖：驱动的 `layout` 一步不跑 kicad-happy 的 `emc`（`sch` 一步会跑 `analyze_schematic.py`）。建议 layout 一步照 sch 的做法在系统 Python 下跑它的 PCB 分析，结果计数写进 `out/layout/`，甄别仍由人做；改不改请主会话定。
 - 2026-11-27 · friction · LAY-2 · 碍事：`escape_check` 逐焊盘单独判，636 球上恒为通过（2026-11-26 摸底的同一条摩擦）。用户同意不往它里面加容量：BGA 的出线口径改由读板子的扇出检查给（线头到区外、电源地球接过孔、差分对同层同出、通道占用不超容量），`escape_check` 只管普通封装并在 BGA 上注明“容量不在此判”。检查写出来后 LAY-2 的指标一栏要跟着改。
+- 2026-11-28 · friction · LAY-2 · [#52](https://github.com/immorcoding/PCB/issues/52)：第三项指标“每路电源的焊盘和过孔能不能连成一块”要跨 L3、背面、顶层三层一起判：EVB1 靠背面球区下的小铜皮和顶层“井”字连线把被地球隔开的同一路球连起来。
 
 ## placement
 
@@ -45,7 +46,7 @@ Next id: LAY-12
 - **LAY-5** · exploring · 背面器件不放在顶面器件焊盘的投影下，约定的 BGA 背面去耦除外；BGA 背面的去耦用规格档定的小封装，贴着所服务球的过孔摆。 _Why:_ 背面电容的过孔会顶到上面的焊盘；六层废弃板的 PMIC 输入电容正好压在散热焊盘下；用户 2026-11-23：BGA 下方都该用小封装（H743 板是 0402）。
 - **LAY-7** · provisional · 焊盘坐标从板文件里打出来再算，不按封装方向心算。 _Why:_ 四层板上 MCU 引脚行号心算错了一格。
 - **LAY-8** · provisional · 排针、测试点旁边在布局阶段就给丝印留位置（排针之间、排针到板边至少一列字的宽度）；位号留不留也在这一阶段问用户。 _Why:_ 丝印放不下时只能回头挪器件。
-- **LAY-11** · exploring · 接口的附属器件（端接、VREF 的分压和去耦、ZQ 电阻、复位电容）在线序草图阶段就占位，位置要求照芯片厂的指南写进 SPEC；厂商要求在分叉点上的器件和分叉点一起定位置。 _Why:_ 瑞芯微要求 CLK 的 RC 必须在 T 型的分叉点上，VREF 的电容贴着球；线序排完再找地方放，分叉点就得挪。 _Source:_ [DDR3 走线](../wiki/ddr3-routing.md) 的端接和附属器件一节、[高速规则票](https://github.com/immorcoding/PCB/issues/43)
+- **LAY-11** · exploring · 接口的附属器件（端接、VREF 的分压和去耦、ZQ 电阻、复位电容）在线序草图阶段就占位，位置要求照芯片厂的指南写进 `DESIGN.md`；厂商要求在分叉点上的器件和分叉点一起定位置。 _Why:_ 瑞芯微要求 CLK 的 RC 必须在 T 型的分叉点上，VREF 的电容贴着球；线序排完再找地方放，分叉点就得挪。 _Source:_ [DDR3 走线](../wiki/ddr3-routing.md) 的端接和附属器件一节、[高速规则票](https://github.com/immorcoding/PCB/issues/43)
 
 ### Signals
 
@@ -78,3 +79,4 @@ Next id: LAY-12
 - 2026-11-21 · LAY-10 · 起作用也有摩擦：用户提出以太网口西移，我按“改板框”开了 `try/eth-west`；用户随后说明板框不变、只是接口本体探出板边，改动缩成一个块平移加几个邻居下移，按字面是小改。“连接器本体探出板边”算不算改板框，规则没写。
 - 2026-11-21 · LAY-10 · 用户选了 `try/eth-west`（“暂定就这样，后续有问题再调”），已合回 `integration-h743`。
 - 2026-11-28 · friction · LAY-10 · RK3568 验证板不送打样，板框只是设计边界。用户同意板框按余量定（西、北为 DDR 规则区外 2 mm，东、南为 SoC 规则区外 6.5 mm），摆位或分叉过孔带变了就按余量重算、不再单独问，不开 `try/` 分支。规则没有区分“要送厂的板框”和“只当设计边界的板框”；用户 2026-11-28 定暂不改规则，复查时再看。[决定票](https://github.com/immorcoding/PCB/issues/60)
+- 2026-11-28 · cite · LAY-10 · [#59](https://github.com/immorcoding/PCB/issues/59)：试过把两颗颗粒各挪开 2 mm 打开口子，有 2 到 5 根分支超过 15.24 mm，不挪。
