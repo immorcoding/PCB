@@ -19,7 +19,7 @@
           other copper is an obstacle as well (TUNE_OBSTACLES): A2's block slides east past that track.
   humps   (variant "humps", fast check only) as "tune", D10's site with humps=1: one hump of height amp (0.5, adds 0.7425)
           instead of the bump, 0.5003 more than D10 needs (a NOTE), still inside the lane's window.
-BUSROUTE_BENCH selects the variant: tune (default), short, plain (no TUNING: the natural lengths), ref, humps.
+BUSROUTE_BENCH selects the variant: tune (default), short, plain (no TUNING: the natural lengths), ref, humps, nokeep (TUNING without "keep": refused).
 """
 import os
 from Tools.KiCadDesignTools.routing.busroute import Bundle
@@ -41,8 +41,10 @@ if VARIANT != "plain":
                    "hand": {"nets": HAND if VARIANT == "short" else HAND[:3], "spread": 2.0}},
         "margin": 0.3, "radius": 0.25, "amp": 0.5, "amp_max": 2.0,
         "pitch": {"default": 0.3, "FMC_A1": 0.5},
-        "end": 0.35, "clr": 0.19, "area_gap": 0.127,
+        "end": 0.35, "clr": 0.19, "area_gap": 0.127, "keep": 0.7,
     }
+if VARIANT == "nokeep":                                     # must fail: every TUNING key is required (no fallback)
+    del TUNING["keep"]
 if VARIANT == "ref":
     TUNING["groups"]["hand"] = {"nets": ["FMC_A0", "FMC_A1"], "ref": ["FMC_A3", "FMC_A2"], "lo": -16.0, "hi": -12.5}
 

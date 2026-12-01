@@ -19,7 +19,6 @@ have serpentine sites. The address lines meet the window round the clock (length
 import os
 
 BOARD = os.environ.get("BOARD", "demo_board.kicad_pcb")
-ORIGIN = (100, 100)
 GROUP = "sdram"
 REF = ["FMC_SDCLK", "FMC_SDCLK_R"]
 VIA_LIMIT = 3                 # the byte lane and the clock (rule sdram_via_max)

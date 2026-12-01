@@ -1,10 +1,10 @@
 """Length tuning: arc serpentines on the straights a routes file names as sites (project rules RTE-2, RTE-7, RTE-15).
 
-The routes file (job.py) gives
+The routes file (job.py) gives every one of these (no fallback; the values are the board's, DESIGN.md 7.2, e.g. profile C:)
 
     TUNING = {"groups": {"lane0": {"nets": [...], "spread": 5.0}, ...},
               "margin": 0.3, "radius": 0.25, "amp": 0.5, "amp_max": 2.0,
-              "pitch": {"default": 0.3, "FMC_SDCLK_R": 0.5},
+              "pitch": {"default": 0.3, "CLK_R": 0.5},
               "end": 0.35, "clr": 0.19, "area_gap": 0.127, "keep": 0.7}
 
 and the sites: Bundle.slot(net, leg, s0, length, side, free, pitch, humps) on a bundle lane, job.slot(net, layer, p0, p1,
@@ -46,11 +46,11 @@ is short of its target but inside the window [longest - spread, longest] all the
   the place; via holes keep the hole clearance; `area_gap` from every rule-area edge; the board-edge clearance;
   outside keep-outs and other nets' pours (YIELD_NETS excepted). Tested on the centre line sampled every 0.01 mm.
   A sample that is no closer to another net's copper than the straight it replaces (at the same station u, v = 0)
-  is not held to `clr`: the neighbours of a bundle lane at the lane pitch (0.25 here: 0.148 mm edge to edge, legal
-  for DRC, below clr) stay where they are on the side away from the humps (2026-11-22, stop 6 of the H743 board).
+  is not held to `clr`: the neighbours of a bundle lane at the lane pitch (e.g. 0.25 with 0.102 tracks: 0.148 mm edge to edge, legal
+  for DRC, below clr) stay where they are on the side away from the humps (since 2026-11-22).
   Only the obstacles and pours near each trial element are tested (bounding box + the largest clearance).
   TUNE_OBSTACLES in the routes file (a board path): the tracks, arcs and vias of other nets on that board are
-  obstacles too, for a group built before the groups whose copper it must leave room for (build.sh route2 passes
+  obstacles too, for a group built before the groups whose copper it must leave room for (the build driver passes
   the board as the last build left it).
 Reference groups ("ref": the nets summed, e.g. a clock split by a series resistor; "lo" / "hi" mm relative to the
 sum; no "spread"): every member inside [R + lo, R + hi]. R is lengthened first, to max(R0, longest member - hi +
@@ -69,6 +69,8 @@ Q = math.pi / 2
 STEP = 0.01               # sampling of the serpentine copper for the clearance tests
 SLIDE = 0.05              # offset step when a block is moved along its site
 NM = 6                    # rounding of written points (1 nm)
+# The keys TUNING must give, with rule profile C's values. Not a fallback: a TUNING without one of them is refused
+# (issue 79; planning.check names the keys by it, routing.tune_sites still falls back to it until issue 80).
 DEFAULTS = {"margin": 0.3, "radius": 0.25, "amp": 0.5, "amp_max": 2.0, "pitch": {"default": 0.3},
             "end": 0.35, "clr": 0.19, "area_gap": 0.127, "keep": 0.7}
 
@@ -261,7 +263,11 @@ class Settings:
         bad = set(d) - set(DEFAULTS) - {"groups"}
         if bad:
             raise RouteError("TUNING: unknown key(s) %s" % ", ".join(sorted(bad)))
-        v = dict(DEFAULTS); v.update(d)
+        miss = sorted(set(DEFAULTS) - set(d))                # every limit from the routes file: no fallback (issue 79)
+        if miss:
+            raise RouteError("TUNING: %s missing (the board's values, DESIGN.md 7.2 / the rule profile; e.g. profile C: %s)" % (
+                ", ".join(miss), ", ".join("%s %s" % (k, DEFAULTS[k]) for k in miss)))
+        v = dict(d)
         self.groups = {}
         for g, spec in d["groups"].items():
             if "nets" in spec and "ref" in spec:
