@@ -46,7 +46,9 @@ pair declarations in `board.toml [[pairs.group]]` and six new fields of `length_
 values moved to the board's data files ("Board values"); board design files are `DESIGN.md`, `OPEN.md`, `TOOLS.md`.
 Still to come from that spec: placement and `busroute` generalised, `core/` and the block origin, the new BGA fan-out,
 copper tools for several plane layers, differential pairs, via arrays, ground guard, `tee_plan`, lengths by path, the
-high-speed checks. Known limit: `views.publish` handles at most 6 copper layers.
+high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose
+(user, 2026-11-30): boards above 6 layers are not planned, and when they are, the fix is an interface for any layer
+count across the tools, not a longer table.
 
 ## Tools
 
