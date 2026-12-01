@@ -43,6 +43,8 @@ KiCad 10.0.8 在 `D:\KiCad\bin\`（`kicad-cli.exe`，带 pcbnew 的 `python.exe`
 
 后台同时运行的子任务最多 3 个（用户 2026-11-26 定）。要派的更多时分批：先派 3 个，有一个交回再派下一个。
 
+用 Fable 的子任务优先派（用户 2026-12-01 定）；有 Fable 的子任务在跑时，后台尽量只留 Fable 的，别的模型的子任务等它交回再派，把额度留给它。
+
 ## Project shape
 
 Current standards, one file per area, rules grouped under titles. Before planning, specifying or changing anything that touches an area, read its file (once split, its index and the title files involved), hand those files to any subagent you start, and raise any Proposed items with the user.
