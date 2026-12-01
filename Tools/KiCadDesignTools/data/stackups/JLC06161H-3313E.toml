@@ -25,3 +25,23 @@ rows = [
     { kind = "cu", name = "B.Cu", thickness = 0.035 },
     { kind = "mask", name = "B.Mask", thickness = 0.01524, material = "Solder mask", epsilon_r = 3.8 },
 ]
+
+# The fab's impedance-calculator parameters (jlcpcb.com / jlc.com parameter page, same research note, section 6), read by
+# Tools.KiCadDesignTools.rules.impedance. The calculator takes 1 oz = 1.6 mil outer and 0.5 oz = 0.6 mil inner copper
+# (the rows above print 0.035 / 0.0152). Per site: solder mask thickness on laminate (mask_base) and on copper
+# (mask_coat), the mask's epsilon_r, and the etch taper (bottom width minus top width; the page quotes one figure
+# without naming layers, so it applies to inner layers too). The first site is the default.
+[impedance]
+copper_mil = { outer = 1.6, inner = 0.6 }
+
+[impedance.sites.intl]           # jlcpcb.com
+mask_base_mil = 1.2
+mask_coat_mil = 0.6
+mask_er = 3.8
+etch_mil = 0.7
+
+[impedance.sites.domestic]       # jlc.com
+mask_base_mil = 1.0
+mask_coat_mil = 1.0
+mask_er = 3.8
+etch_mil = 0.5

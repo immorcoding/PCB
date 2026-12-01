@@ -1,0 +1,7 @@
+# Impedance benchmark, must fail: four layer roles for a six-layer stackup.
+[board]
+name = "bench"
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "power", "signal"]

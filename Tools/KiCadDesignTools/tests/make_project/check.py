@@ -5,7 +5,8 @@
   - The JLC06161H-3313E stackup (data/stackups/) gives the board's stackup table byte for byte as before: the block
     of tests/track_shape/6layer_empty/empty.kicad_pcb, which make_project wrote (loss tangent 0.02, mask 0, ENIG).
   - The same rows with another loss tangent, mask loss tangent and copper finish: those values in the table.
-  - A stackup file without loss_tangent: core.stackup stops and names the key.
+  - A stackup file without loss_tangent: the table stops and names the key (the stackup still loads: the impedance
+    tool's own stackup files need no board table).
 Pure text, no KiCad run. Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass.
 """
 import os, re, sys, tomllib
@@ -31,7 +32,7 @@ def main():
         fails.append("other values: %d dielectric sublayers at 0.035 (7 expected), mask and finish:\n%s" % (n_di, got))
     del data["loss_tangent"]
     try:
-        stackup.from_data("bad", data, "bad.toml")
+        make_project.stackup_text(stackup.from_data("bad", data, "bad.toml"))
         fails.append("no loss_tangent: no error")
     except stackup.StackupError as e:
         if "loss_tangent" not in str(e):
