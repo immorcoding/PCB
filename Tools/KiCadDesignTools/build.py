@@ -343,8 +343,9 @@ class Build:
             DM, data = self.r.py("Tools.KiCadDesignTools.rules.dru_match", self.BRD, "--json", O + "/dru_match.json", out=O + "/dru_match.txt",
                                  ok=KEEP)
             echo(text(data).splitlines()[-1:])
-        # exit 1: a length sum over its limit (reported in len_rules.txt); the generated block is written either way
-        rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", self.BRD, filt=quiet, out=O + "/len_rules.txt", ok=KEEP)
+        # exit 1: a length sum over its limit (reported in len_rules.txt); the generated block is written either way;
+        # exit 2: the length data or the pair declarations cannot be turned into rules (the step stops)
+        rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", self.BRD, filt=quiet, out=O + "/len_rules.txt", ok=(0, 1))
         self.pr(data)
         print("rules step: %d s; fixture exit %s, dru_match exit %s (2 = the board has no objects yet)" % (time.time() - T0, FX, DM))
         return FX
@@ -542,9 +543,10 @@ class Build:
         else:
             # the windows of the rule file's generated block from the lengths just routed (RTE-2), before the DRC that
             # judges them: a board routed for the first time needs no second rules step. Exit 1: a sum over its
-            # limit (a verdict, in len_rules.txt); the block is written either way, only when it changed.
+            # limit (a verdict, in len_rules.txt); the block is written either way, only when it changed. Exit 2:
+            # the length data or the pair declarations cannot be turned into rules (the step stops).
             print("== length-window rules (Tools.KiCadDesignTools.rules.len_rules)")
-            rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", BRD, filt=quiet, out=O + "/len_rules.txt", ok=KEEP)
+            rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", BRD, filt=quiet, out=O + "/len_rules.txt", ok=(0, 1))
             self.pr(data)
         print("== refill and save (kicad-cli), DRC, measure")
         self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
