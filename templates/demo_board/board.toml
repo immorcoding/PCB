@@ -50,11 +50,12 @@ pads = 90
 review = false                   # kicad-happy's analyzer: left out on the demo (it is not part of the regression)
 date = "2026-11-24"
 power_symbols = ["GND", "+3V3"]
+cap_sizes = [[0.1, "C0402"], [4.7, "C0603"], [10, "C0805"], [inf, "C1206"]]   # a capacitor's footprint by value (uF), when a page gives none
 pages = [
     { name = "main", number = 0, title = "MCU, SDRAM byte lane, crystal, headers" },   # references without a page digit
 ]
 
-[schematic.footprints]           # footprints by short name (sheet.FP)
+[schematic.footprints]           # footprints by short name (sheet.FP); cap_sizes ([schematic] above) picks among them
 C0402 = "Capacitor_SMD:C_0402_1005Metric"
 C0603 = "Capacitor_SMD:C_0603_1608Metric"
 C0805 = "Capacitor_SMD:C_0805_2012Metric"
@@ -64,6 +65,17 @@ R0603 = "Resistor_SMD:R_0603_1608Metric"
 R0805 = "Resistor_SMD:R_0805_2012Metric"
 "TP_1.0" = "TestPoint:TestPoint_Pad_D1.0mm"
 "TP_1.5" = "TestPoint:TestPoint_Pad_D1.5mm"
+
+# The page helpers' choices when a page leaves the footprint out (schematic.sheet; the demo page names every one)
+[schematic.defaults]
+resistor = "R0402"
+test_point = "TP_1.5"
+link = "R0805"                   # the 0 ohm link at a block's supply entry
+
+[schematic.link_ratings]         # the Rating field of a link by its footprint
+R0603 = "jumper, 1 A or more"
+R0805 = "jumper, 2 A or more"
+R1206 = "jumper, 2 A or more"
 
 [schematic.pin_table]            # netlist check 2: the MCU's balls against the pin table
 file = "pins.csv"
@@ -235,6 +247,14 @@ layers = ["L2", "L5"]
 scale = 30
 name = "planes"
 
+# Placement pictures (views.place_view, views.pcb_view): net-name prefix left out of the labels; pad colours by net
+[place_view]
+label_strip = "FMC_"
+
+[pcb_view]
+colours = [['^(\+|VBUS|VBAT)', [220, 60, 50]], ["^USB_", [40, 110, 230]], ["OSC", [200, 120, 0]],
+           ["^(NRST|BOOT0|SWDIO|SWCLK)$", [150, 60, 190]]]
+
 [copper_view]
 layers = ["L1", "L2", "L5", "L6"]
 label_strip = "FMC_"
@@ -256,6 +276,8 @@ footprint = "Fiducial:Fiducial_1mm_Mask2mm"
 keepout_r = 1.5
 edge_min = 3.35
 top = { FID1 = [4.9, 4.9], FID2 = [35.1, 4.9], FID3 = [5.4, 25.1] }   # top left, top right, bottom left (clear of J1)
+ref_text = [0.5, 0.08]           # the reference on the Fab layer: height, stroke (mm)
+ref_offset = 1.6                 # ... this far below the fiducial's centre
 
 [finish.pour]
 layers = ["L3", "L4"]            # the inner signal layers poured with ground
@@ -295,7 +317,8 @@ feed_keep = {}
 xtal_refs = ["Y1", "C1", "C2"]
 xtal_grow = 0.6
 
-[finish.teardrops]
+[finish.teardrops]                 # params: KiCad's teardrop settings, written into every pad and via that gets one
+params = { best_length_ratio = 0.5, max_length = 1, best_width_ratio = 1, max_width = 2, curved_edges = false, filter_ratio = 0.9, allow_two_segments = true, prefer_zone_connections = true }
 skip_boxes = [[8.0, 8.0, 20.0, 20.0], [24.0, 8.5, 34.0, 23.5]]   # x0 y0 x1 y1: the BGA rule areas
 
 [finish.view]                    # close-ups of the top silkscreen, x0 y0 x1 y1
