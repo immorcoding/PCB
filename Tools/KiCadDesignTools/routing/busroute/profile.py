@@ -10,14 +10,33 @@ Where each number comes from:
                                                            does not know the net: the narrowest of the classes
                                                            (w_out(), clr_out(), via_out_min())
   everywhere           hole to copper, hole to hole, copper to board edge (.kicad_pro), shortest segment,
-                       plated part holes (hole to copper, hole to hole), via-count and length limits per net class
-                       (.kicad_dru)
+                       plated part holes (hole to copper, hole to hole), via-count, length and skew limits per net
+                       (.kicad_dru: rules whose condition only names nets, `A.NetClass == 'X'`, `A.hasNetclass('X')` or
+                       `A.NetName == 'pattern'` with * and ?, joined by ||; class and net names compared without regard
+                       to case (an assumption, not measured against KiCad);
+                       the last such rule that sets a limit wins, as in KiCad)
   not in any file      `extend` (how far past a rule-area edge a track stays thin), `chamfer` (the `sharp`
                        rule of docs/design-rules.md), `lane_min_seg`, the plane numbers of a via field (`slot_max`:
                        no limit unless a routes file sets one, RTE-5)
 A routes file may override any attribute with PROFILE = {"extend": 0.3, ...}.
 """
 import fnmatch, json, os, re
+
+_TERM = re.compile(r"\(*\s*(?:A\.NetClass\s*==\s*'([^']*)'|A\.hasNetclass\(\s*'([^']*)'\s*\)|A\.NetName\s*==\s*'([^']*)')\s*\)*", re.I)     # property names: any case (docs/wiki/kicad-rules-drc.md)
+
+
+def _net_terms(cond):
+    """[("class" | "name", value)] when a rule condition only names nets, by class or by name (wildcards * and ?),
+    joined by ||; else None (a rule that also tests type, layer, area ... does not set a net's limit here)."""
+    if not cond.strip():
+        return None
+    out = []
+    for part in cond.split("||"):
+        k = _TERM.fullmatch(part.strip())
+        if not k:
+            return None
+        out.append(("class", k.group(1)) if k.group(1) is not None else ("class", k.group(2)) if k.group(2) is not None else ("name", k.group(3)))
+    return out
 
 
 class Profile:
@@ -45,7 +64,8 @@ class Profile:
         self.classes = {"Default": {"width": 0.2, "clearance": 0.2, "via": (0.6, 0.3), "priority": 1 << 31}}
         self.patterns = []                                  # (pattern, class)
         self.area_names = None                              # None = every named rule area without a keep-out flag
-        self.limits = {}                                    # class -> {"length_max": mm, "via_max": n}
+        self.limits = {}                                    # class -> {"length_max": mm, "via_max": n} (rules on one class)
+        self.net_rules = []                                 # (rule name, [("class" | "name", value)], {key: limit}) in file order
         self.sources = {}
         self._cls = {}
 
@@ -66,7 +86,18 @@ class Profile:
         return self.classes[self.net_class(net)]["via"]
 
     def limit(self, net, key):
-        return self.limits.get(self.net_class(net), {}).get(key)
+        """A length / via-count / skew limit of a net (key length_max, via_max, skew_max): the value of the LAST rule
+        of the .kicad_dru that sets it and whose condition names the net by its class or its name (KiCad: later
+        rules override earlier ones); None when no such rule."""
+        for _, terms, lim in reversed(self.net_rules):
+            if key in lim and any(self._hit(net, kind, v) for kind, v in terms):
+                return lim[key]
+        return None
+
+    def _hit(self, net, kind, v):
+        if kind == "class":
+            return self.net_class(net).lower() == v.lower()
+        return fnmatch.fnmatchcase((net or "").lower(), v.lower())
 
     # ---- outside the rule areas, any net: the narrowest net class (escape and site checks that do not know the net)
     def w_out(self):
@@ -133,15 +164,18 @@ class Profile:
                 self.pth_hole_clr = cons["hole_clearance"]["min"]
             if "Through-hole" in cond and "min" in cons.get("hole_to_hole", {}):
                 self.pth_hole_hole = cons["hole_to_hole"]["min"]
-            k = re.fullmatch(r"\s*A\.NetClass == '([^']+)'\s*", cond)
-            if k:
-                lim = self.limits.setdefault(k.group(1), {})
-                if "max" in cons.get("length", {}):
-                    lim["length_max"] = cons["length"]["max"]
-                if "max" in cons.get("via_count", {}):
-                    lim["via_max"] = int(cons["via_count"]["max"])
-                if "max" in cons.get("skew", {}):              # within-pair or group skew: a length rule too
-                    lim["skew_max"] = cons["skew"]["max"]
+            terms = _net_terms(cond)
+            lim = {}
+            if "max" in cons.get("length", {}):
+                lim["length_max"] = cons["length"]["max"]
+            if "max" in cons.get("via_count", {}):
+                lim["via_max"] = int(cons["via_count"]["max"])
+            if "max" in cons.get("skew", {}):                  # within-pair or group skew: a length rule too
+                lim["skew_max"] = cons["skew"]["max"]
+            if terms and lim:
+                self.net_rules.append((m.group(1), terms, lim))
+                if len(terms) == 1 and terms[0][0] == "class":
+                    self.limits.setdefault(terms[0][1], {}).update(lim)
         if names and self.area_names is None:
             self.area_names = sorted(set(names))
 
@@ -151,4 +185,6 @@ class Profile:
                 "min_seg": self.min_seg, "lane_min_seg": self.lane_min_seg, "chamfer": self.chamfer, "plane_clr": self.plane_clr,
                 "plane_web": self.plane_web, "slot_max": self.slot_max, "tracks_per_channel": self.tracks_per_channel,
                 "area_free_classes": list(self.area_free_classes),
-                "area_names": self.area_names, "limits": self.limits, "sources": self.sources}
+                "area_names": self.area_names, "limits": self.limits,
+                "net_rules": [{"rule": r, "nets": ["%s %s" % t for t in terms], "limits": lim} for r, terms, lim in self.net_rules],
+                "sources": self.sources}

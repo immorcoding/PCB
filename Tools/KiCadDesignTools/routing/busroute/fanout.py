@@ -112,7 +112,7 @@ class Fanout:
         f = (xs[0] / G, ys[0] / G, xs[-1] / G, ys[-1] / G)
         self.area = next((R for R in self.areas.values() if R[0] <= f[0] and R[1] <= f[1] and R[2] >= f[2] and R[3] >= f[3]), None)
         layers = {next(iter(p.layers)) for p in pads if p.layers}
-        self.top = sorted(layers)[0] if layers else "L1"
+        self.top = min(layers, key=lambda l: board.layers.index(l)) if layers else board.layers[0]     # the pads' copper layer nearest the top
 
     def ring(self, ball):
         i, j = self.ij[ball]

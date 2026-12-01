@@ -16,7 +16,6 @@ from Tools.KiCadDesignTools.copper.bga_power import BgaPlanner
 from Tools.KiCadDesignTools.routing.busroute.board import old_items
 
 BOARD = os.environ.get("BOARD", "demo_board.kicad_pcb")
-ORIGIN = (100, 100)
 GROUP = "power_bga"
 SHARED = True                 # GND and +3V3 get copper from other groups too: replace only our own
 OPEN_ENDS = True              # the dog-bones end at vias

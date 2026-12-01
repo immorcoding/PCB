@@ -13,7 +13,6 @@ it (the crystal's two between its pads, under the body), joined by the L1 ground
 import os
 
 BOARD = os.environ.get("BOARD", "demo_board.kicad_pcb")
-ORIGIN = (100, 100)
 GROUP = "local"
 VIA_LIMIT = 4
 YIELD_NETS = ["GND"]          # the L1 / L6 ground pours give way to the tracks

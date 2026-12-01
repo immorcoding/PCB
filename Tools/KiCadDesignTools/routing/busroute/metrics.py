@@ -121,14 +121,15 @@ def collect(info, lens, findings, hard, ext, extra):
     kinds = collections.Counter(f["kind"] for f in findings)
     nv = {n: v["vias"] for n, v in lens.items()}
     lim, tgt = info.get("via_limit"), info.get("via_target")
+    lims = info.get("via_limits") or ({n: lim for n in nv} if lim is not None else {})    # per net; "limit" = the lowest
     gt = groups_table(lens, info["groups"], info.get("ref"))
     m = {"group": info["group"], "board": info["board"], "routes_file": info["routes_file"], "mode": info["mode"], "built": info["built"],
          "connectivity": {"paths_not_pad_to_pad": kinds.get("PATH", 0), "open_ends_listed": kinds.get("OPEN", 0),
                           "not_routed": info.get("not_routed", [])},
          "shape": {"geometry": {k: kinds.get(k, 0) for k in ("SHAPE", "CORNER", "SHARP", "VIATURN")}},
          "length": dict(gt, nets=lens, limit=info.get("len_max"), over_limit=[f["net"] for f in findings if f["kind"] == "LEN"]),
-         "vias": {"max": max(nv.values()) if nv else 0, "total": sum(nv.values()), "limit": lim, "target": tgt,
-                  "over_limit": sorted(n for n, v in nv.items() if lim is not None and v > lim),
+         "vias": {"max": max(nv.values()) if nv else 0, "total": sum(nv.values()), "limit": lim, "limits": lims, "target": tgt,
+                  "over_limit": sorted(n for n, v in nv.items() if lims.get(n) is not None and v > lims[n]),
                   "above_target": sorted(n for n, v in nv.items() if tgt is not None and v > tgt), "stitching": info["built"]["stitching_vias"]},
          "order": {"crossings": kinds.get("CROSS", 0), "order_problems": kinds.get("ORDER", 0),
                    "direct_spread": {g: v["direct_spread"] for g, v in gt["groups"].items()}},
@@ -218,7 +219,7 @@ def table(m):
                 "—" if lc["max_ruled"] is None else "%.4f" % lc["max_ruled"], LEN_TOL, LEN_TOL,
                 "，".join("%s %+.4f" % kv for kv in lc["notes"].items()) or "无"))
     A("[过孔] 每根最多 %d，合计 %d；超过上限 %s 的 %d 根%s；超过目标 %s 的 %d 根%s" % (
-        v["max"], v["total"], v["limit"], len(v["over_limit"]), "（" + " ".join(v["over_limit"]) + "）" if v["over_limit"] else "",
+        v["max"], v["total"], v["limit"] if len(set((v.get("limits") or {}).values())) < 2 else "（按网络，最低 %s）" % v["limit"], len(v["over_limit"]), "（" + " ".join(v["over_limit"]) + "）" if v["over_limit"] else "",
         v["target"], len(v["above_target"]), "（" + " ".join(v["above_target"]) + "）" if v["above_target"] else ""))
     A("[线序] 同层交叉 %d 处，线束顺序问题 %d 处；各线最短路径相差：%s" % (
         od["crossings"], od["order_problems"], "，".join("%s %.3f" % kv for kv in od["direct_spread"].items()) or "—"))
