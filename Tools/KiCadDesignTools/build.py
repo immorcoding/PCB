@@ -17,8 +17,9 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               footprints added, changed ones replaced in place, values and pad nets refreshed, placed positions kept;
               the project file first (the empty board when there is none) and again after the save
   layout      DESIGN.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
-              place.toml), the line-order sketch on a copy, placement / escape / copper-sketch checks, measured trials
-              (placement.layout_probe, [probe])
+              place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
+              measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
+              sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
   copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
   route       every [[route.group]] stripped, placement, pours, the groups rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
@@ -301,6 +302,7 @@ class Build:
         args += ["--limit", "%g" % self.cfg.need("layout.decap_limit")]      # LAY-2: the profile's value, DESIGN.md 本板取值
         args += ["--ground", self.cfg.need("power.ground")]                  # a decoupling capacitor has a pad on it
         args += ["--rules", self.D]                                          # LAY-4: rule files, [layout] big_cap_min
+        args += ["--place", self.D]                                          # place.toml: parts declared beside others
         args += ["--json", O + "/place_check.json"]
         rc, data = self.r.py("Tools.KiCadDesignTools.placement.place_check", *args, out=O + "/place_check.txt", ok=KEEP)
         echo(show(data))
@@ -403,15 +405,20 @@ class Build:
             print("layout step: stopped, DESIGN.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
             return 1
         lay = self.cfg.need("layout")
-        sk = lay["sketch"]
-        SKO = self.D + "/" + sk["out"]
-        SK = SKO + "/" + self.N + ".kicad_pcb"
         rc, data = self.r.py(PLACE, self.D, filt=quiet)
         self.pr(data)
-        SB, data = self.busroute(sk["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", ok=KEEP)
-        print("== line-order sketch on the placed board")
-        echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
-        echo(grep(data, r"^  ! "))
+        # optional parts of the step: the line-order sketch ([layout] sketch; the escape runs use its copy, else the
+        # placed board), the copper sketch check ([copper] sketch), the measured trials ([probe])
+        sk, SK, SB = lay.get("sketch"), self.BRD, "-"
+        if sk:
+            SKO = self.D + "/" + sk["out"]
+            SK = SKO + "/" + self.N + ".kicad_pcb"
+            SB, data = self.busroute(sk["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", ok=KEEP)
+            print("== line-order sketch on the placed board")
+            echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
+            echo(grep(data, r"^  ! "))
+        else:
+            print("== no line-order sketch ([layout] sketch): escape runs on the placed board")
         print("== placement (Tools.KiCadDesignTools.placement.place_check)")
         PC = self.place_check(O, lambda d: grep(quiet(d), r"keep-out \[", invert=True))
         print("== ways out of the fine-pitch parts (Tools.KiCadDesignTools.placement.escape_check)")
@@ -419,14 +426,18 @@ class Build:
             rc, data = self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(SK, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
                                  ok=KEEP)
             self.pr(data)
-        print("== copper region sketch (Tools.KiCadDesignTools.copper.cu_sketch check)")
-        # a report here (the copper and route steps stop on a rejected sketch)
-        rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", self.D + "/" + self.cfg.need("copper.sketch"), "--board", self.BRD, filt=quiet,
-                             ok=KEEP)
-        echo(text(data).splitlines()[-40:])
-        print("== measured trial checks")
-        rc, data = self.r.py("Tools.KiCadDesignTools.placement.layout_probe", self.D, "--json", O + "/layout_probe.json", filt=quiet)
-        self.pr(data)
+        if self.cfg.get("copper.sketch"):
+            print("== copper region sketch (Tools.KiCadDesignTools.copper.cu_sketch check)")
+            # a report here (the copper and route steps stop on a rejected sketch)
+            rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", self.D + "/" + self.cfg.need("copper.sketch"), "--board", self.BRD, filt=quiet,
+                                 ok=KEEP)
+            echo(text(data).splitlines()[-40:])
+        else:
+            print("== no copper region sketch ([copper] sketch): not checked")
+        if self.cfg.get("probe"):
+            print("== measured trial checks")
+            rc, data = self.r.py("Tools.KiCadDesignTools.placement.layout_probe", self.D, "--json", O + "/layout_probe.json", filt=quiet)
+            self.pr(data)
         print("layout step: %d s; sketch build exit %s, place_check exit %s" % (time.time() - T0, SB, PC))
         return 0
 

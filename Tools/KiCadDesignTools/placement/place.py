@@ -1,16 +1,25 @@
 """Placement of a board from its table <board dir>/place.toml: outline, mounting holes, rule areas and every part.
 
-    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.placement.place <board dir> [--pcb <other board file>] [--rot <angle>]
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.placement.place <board dir> [--pcb <other board file>]
+        [--rot REF=ANGLE ...] [--rot ANGLE]
 
---pcb and --rot are for trials on a copy of the board (line-order sketches of other rotations of the part placed
-beside another, the SDRAM of stm32h743_sdram).
+--pcb and --rot are for trials on a copy of the board (line-order sketches of other rotations of a part placed beside
+another): --rot REF=ANGLE replaces the rotation of part REF (repeatable), a bare --rot ANGLE that of the first part
+placed beside another.
 
 Local frame (mm): origin at [board] origin of board.toml, x right, y down. Rotations are KiCad footprint orientations
 in degrees (counter-clockwise seen from the top). Re-running moves every part listed in [parts] back to its table
 position, redraws Edge.Cuts (a rectangle with rounded corners, [outline]), the rule areas ([rule_areas]: package
 body + margin) and their F.Cu no-pour keep-outs, and parks every part that is not listed in rows below the board.
-A fourth element "B" puts a part on the bottom. [shifts] adds a block's (dx, dy) to the parts it lists; [fan] names
-the BGA block plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project
+A fourth element "B" puts a part on the bottom. A part can instead be placed beside another one, on any side and for
+any number of parts (several main chips, memories on several sides):
+    REF = { west_of = "U1", gap = 7.5, rot = 0, along = -4.0, name = "MEM_W" }
+one of east_of / west_of / north_of / south_of names the part it stands beside (listed before it in [parts]); `gap`
+is the room between the two package bodies ([bodies], at their rotations) on that side; `along` (default 0: centres
+level) moves its centre along that side (y for east / west, x for north / south; board frame, y down); `name` labels
+it in the message. Rotations of parts with a body ([bodies]) are multiples of 90 degrees; a declaration the tool
+cannot place (anchor listed later, no body, two sides, another angle) stops it with exit 2. [shifts] adds a block's
+(dx, dy) to the parts it lists; [fan] names the BGA block plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project
 file next to the board keeps its bytes (SaveBoard rewrites it).
 """
 import json, math, os, sys
@@ -18,6 +27,7 @@ import json, math, os, sys
 from Tools.KiCadDesignTools.core import config, uuids
 
 DATA = "place.toml"                   # the board's placement table, in the board folder
+SIDES = {"east_of": "E", "west_of": "W", "north_of": "N", "south_of": "S"}   # a part placed beside another
 EDGE_WIDTH = 0.1                      # Edge.Cuts line width, mm
 PARK_BELOW, PARK_ROW, PARK_GAP = 12.0, 160.0, 1.0   # parked rows: start below the board, row length, gap between parts
 
@@ -27,6 +37,7 @@ class Plan:
     the views can read it too."""
 
     def __init__(self, cfg, rot=None, fan=True):
+        """rot: trial rotations {ref: angle}; a bare number turns the first part placed beside another."""
         d = cfg.datafile(DATA)
         if not d:
             raise config.ConfigError("%s: no %s" % (cfg.dir, DATA))
@@ -38,23 +49,32 @@ class Plan:
         self.margin = d.get("rule_areas", {}).get("margin", 0.0)
         self.mask_zero = tuple(d.get("pads", {}).get("mask_margin_zero", []))
         self.park_skip = tuple(d.get("park", {}).get("skip", []))
-        self.turned = None            # (name, table centre, rotation) of the part --rot turns (the first one beside another)
+        self.beside_parts = []        # (name, table centre, rotation) of every part placed beside another, table order
         shift = {}
         for blk in d.get("shifts", {}).values():
             for ref in blk.get("refs", []):
                 shift[ref] = tuple(blk["d"])
         place = {}
+        unknown = sorted(set(rot) - set(d["parts"])) if isinstance(rot, dict) else []
+        if unknown:
+            raise config.ConfigError("--rot: %s not in [parts] of %s" % (" ".join(unknown), DATA))
         for ref, v in d["parts"].items():
-            if isinstance(v, dict):   # beside another part: east of it, `gap` between the package bodies, centres level
+            if isinstance(v, dict):   # beside another part, on one side of it, `gap` between the package bodies
+                of, side = beside_of(ref, v)
                 r = v["rot"]
-                first = self.turned is None
-                if first and rot is not None:
+                if isinstance(rot, dict):
+                    r = rot.get(ref, r)
+                elif rot is not None and not self.beside_parts:
                     r = rot
-                place[ref] = (*self.beside(place, v["east_of"], ref, v["gap"], r), r)
-                if first:
-                    self.turned = (v.get("name", ref), place[ref][:2], r)
+                if of not in place:
+                    raise config.ConfigError("%s: %s stands beside %s, which is not listed before %s in [parts]"
+                                             % (DATA, ref, of, ref))
+                place[ref] = (*self.beside(place, of, side, ref, v["gap"], r, v.get("along", 0.0)), r)
+                self.beside_parts.append((v.get("name", ref), place[ref][:2], r))
                 continue
             x, y, *rest = v
+            if isinstance(rot, dict) and ref in rot:
+                rest[0] = rot[ref]
             if ref in shift:
                 dx, dy = shift[ref]
                 x, y = round(x + dx, 4), round(y + dy, 4)
@@ -76,12 +96,35 @@ class Plan:
         self.place = place
 
     def size(self, ref, rot):
+        """The package body (w, h) of ref at rotation rot (a multiple of 90 degrees)."""
+        if ref not in self.bodies:
+            raise config.ConfigError("%s: no package body of %s in [bodies]" % (DATA, ref))
+        if rot % 90:
+            raise config.ConfigError("%s: %s at rotation %s: a part with a package body turns by a multiple of 90 degrees"
+                                     % (DATA, ref, rot))
         b = self.bodies[ref]
         return b if rot % 180 == 0 else (b[1], b[0])
 
-    def beside(self, place, of, ref, gap, rot):
-        w = self.size(ref, rot)[0]
-        return (place[of][0] + self.bodies[of][0] / 2 + gap + w / 2, place[of][1])
+    def beside(self, place, of, side, ref, gap, rot, along=0.0):
+        """Centre of ref on side E / W / N / S of part `of` (at its table position and rotation): `gap` between the
+        two bodies, the centre moved `along` that side (0: centres level)."""
+        x, y = place[of][:2]
+        ow, oh = self.size(of, place[of][2])
+        w, h = self.size(ref, rot)
+        if side in "EW":
+            s = 1 if side == "E" else -1
+            return (x + s * (ow / 2 + gap + w / 2), y + along)
+        s = 1 if side == "S" else -1
+        return (x + along, y + s * (oh / 2 + gap + h / 2))
+
+
+def beside_of(ref, v):
+    """(the part ref stands beside, its side E / W / N / S) of a [parts] entry written as a table."""
+    keys = [k for k in SIDES if k in v]
+    if len(keys) != 1:
+        raise config.ConfigError("%s: %s needs exactly one side of the part it stands beside (one of %s), got %s"
+                                 % (DATA, ref, " / ".join(SIDES), " and ".join(keys) or "none"))
+    return v[keys[0]], SIDES[keys[0]]
 
 
 def outline(board, plan, V):
@@ -144,16 +187,32 @@ def park(board, fps, plan):
         x += w; row_h = max(row_h, h)
 
 
+def trial_rotations(argv):
+    """--rot REF=ANGLE (repeatable) -> {ref: angle}; one bare --rot ANGLE -> the number (the first part placed beside
+    another, as before parts could stand on any side)."""
+    vals = [argv[i + 1] for i, a in enumerate(argv) if a == "--rot" and i + 1 < len(argv)]
+    if not vals:
+        return None
+    pairs = [v.split("=", 1) for v in vals if "=" in v]
+    bare = [v for v in vals if "=" not in v]
+    if bare and (pairs or len(bare) > 1):
+        raise config.ConfigError("--rot: either one bare ANGLE (the first part placed beside another) or REF=ANGLE ...")
+    return int(bare[0]) if bare else {ref: int(a) for ref, a in pairs}
+
+
 def main(argv):
     if not argv or argv[0].startswith("--"):
         print(__doc__)
         return 2
-    cfg = config.load(argv[0])
+    try:
+        cfg = config.load(argv[0])
+        plan = Plan(cfg, trial_rotations(argv))
+    except config.ConfigError as e:
+        print("place: %s" % e)
+        return 2
     PCB = cfg.pcb
     if "--pcb" in argv:
         PCB = os.path.abspath(argv[argv.index("--pcb") + 1])
-    rot = int(argv[argv.index("--rot") + 1]) if "--rot" in argv else None
-    plan = Plan(cfg, rot)
     PLACE = plan.place
     import pcbnew
     from pcbnew import VECTOR2I, FromMM as mm
@@ -193,8 +252,7 @@ def main(argv):
         with open(pro, "wb") as f:
             f.write(keep)
     msg = "placed %d parts, parked %d; board %g x %g mm" % (len(PLACE), len(fps) - len(PLACE), plan.width, plan.height)
-    if plan.turned:
-        name, (x, y), r = plan.turned
+    for name, (x, y), r in plan.beside_parts:
         msg += "; %s at (%.2f, %.2f) rot %d" % (name, x, y, r)
     print(msg)
     return 0

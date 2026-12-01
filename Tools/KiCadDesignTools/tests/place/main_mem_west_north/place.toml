@@ -1,0 +1,31 @@
+# Placement of the fixture: one main chip (U1, a 15 x 15 mm BGA) and two memories (9 x 13 mm BGA-96), one west of
+# it and one north of it, each 7.5 mm from it (package body to package body) and moved 4 mm towards the main chip's
+# north-west corner; a resistor east of the main chip in the old form (centres level). R2 is not listed: parked.
+# Local frame (mm): origin at [board] origin, x right, y down.
+
+[outline]
+width = 45.0
+height = 45.0
+corner_r = 1.0
+
+[bodies]                         # package bodies (w, h) at rotation 0 (the F.Fab outlines of the library footprints)
+U1 = [15.0, 15.0]
+U2 = [9.0, 13.0]
+U3 = [9.0, 13.0]
+R1 = [1.05, 0.54]
+
+[rule_areas]
+margin = 1.0
+areas = [
+    { name = "BGA_MCU", ref = "U1", label = "MAIN" },
+    { name = "BGA_SDRAM", ref = "U2", label = "MEM_W" },
+    { name = "BGA_MEM_N", ref = "U3", label = "MEM_N" },
+]
+
+[parts]
+U1 = [25.0, 25.0, 0]             # the main chip
+# west memory: long side along the main chip's west edge (rotation 0), centre 4 mm north of the main chip's
+U2 = { west_of = "U1", gap = 7.5, rot = 0, along = -4.0, name = "MEM_W" }
+# north memory: long side along the north edge (rotation 90), centre 4 mm west of the main chip's
+U3 = { north_of = "U1", gap = 7.5, rot = 90, along = -4.0, name = "MEM_N" }
+R1 = { east_of = "U1", gap = 2.0, rot = 0 }

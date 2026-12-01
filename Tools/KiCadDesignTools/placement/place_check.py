@@ -30,6 +30,9 @@ Options:
                           build driver passes it. Without it the spacing check is skipped
   --big-cap-min SIZE      overrides [layout] big_cap_min: an imperial size code ("0805": capacitors of that length
                           code or longer) or a body length in mm (the F.Fab / B.Fab outline's long side)
+  --place DIR             the board folder whose place.toml declares parts placed beside others (east_of / west_of /
+                          north_of / south_of, gap, along, rot); the build driver passes it. Without it the beside
+                          item is skipped
 
 What it measures (all from the board file; nothing is written to it):
   parts      placed = courtyard centre inside the board outline; parked = the rest (listed)
@@ -58,8 +61,15 @@ What it measures (all from the board file; nothing is written to it):
              high, beside its courtyard on at least one side, inside the outline and clear of other courtyards;
              a header or connector (J*, JP*) needs --silk of free space to every other courtyard on its side,
              and to the board edge unless it is an --edge part
-Exit code 1 when any of outside, overlap, hole, keepout (pads / footprints), under is not zero (spacing and silk are
-reported only).
+  beside     per part that place.toml (--place) declares beside another, measured on the board: the sides of the
+             other part its body lies wholly beyond (bodies: F.Fab / B.Fab outlines, courtyard when there is none),
+             the body gap and the ball-field gap (pad copper on the part's own outer layer) on the declared side, the
+             offset of the footprint positions along that side, the rotation. Failed: "missing" (either part not on
+             the board or not placed), "side" (the declared side is not among the sides), "rot" (rotation not the
+             declared one), "along" (more than 0.001 mm from the declared offset). The gaps are listed with the
+             declared gap, not judged: place.toml's bodies may be larger than the Fab outline (a keep-out body)
+Exit code 1 when any of outside, overlap, hole, keepout (pads / footprints), under, beside is not zero (spacing and
+silk are reported only).
 """
 import argparse, json, math, re, sys
 import pcbnew
@@ -86,6 +96,7 @@ def opts(argv):
     p.add_argument("--origin", nargs=2, type=float, default=[100.0, 100.0])
     p.add_argument("--rules")
     p.add_argument("--big-cap-min")
+    p.add_argument("--place")
     p.add_argument("--json")
     return p.parse_args(argv)
 
@@ -380,6 +391,7 @@ def measure(a):
                        "caps": [{k: (L(v) if k == "xy" else v) for k, v in c.items()} for c in caps]}
 
     R["spacing"] = spacing(a, board, placed, L)
+    R["beside"] = beside(a, parts, placed)
 
     # silk room (reported only)
     sr = re.compile(a.silk_refs)
@@ -518,6 +530,60 @@ def spacing(a, board, placed, L):
             "count": len(counted), "pairs": counted, "same_net": same_net, "bga_field": field}
 
 
+TOL_ALONG = 0.001         # mm: a part's offset along its side against the declared one
+
+
+def beside(a, parts, placed):
+    """The parts place.toml (--place) declares beside another, measured on the board (module text)."""
+    if not a.place:
+        return None
+    from Tools.KiCadDesignTools.core import config
+    from Tools.KiCadDesignTools.placement.place import DATA, beside_of
+    decl = config.load(a.place).datafile(DATA).get("parts", {})
+    by, on = {p.ref: p for p in parts}, {p.ref for p in placed}
+
+    def pad_box(p):
+        layer = pcbnew.B_Cu if p.bottom else pcbnew.F_Cu
+        bs = [pd.GetBoundingBox() for pd in p.fp.Pads() if pd.IsOnLayer(layer)]
+        if not bs:
+            return None
+        return (min(ToMM(b.GetLeft()) for b in bs), min(ToMM(b.GetTop()) for b in bs),
+                max(ToMM(b.GetRight()) for b in bs), max(ToMM(b.GetBottom()) for b in bs))
+    # room between box u (the part) and box w (the one it stands beside) on each side of w
+    gaps = lambda u, w: {"E": u[0] - w[2], "W": w[0] - u[2], "N": w[1] - u[3], "S": u[1] - w[3]}
+    rows = []
+    for ref, v in decl.items():
+        if not isinstance(v, dict):
+            continue
+        of, side = beside_of(ref, v)
+        row = {"ref": ref, "of": of, "side": side,
+               "declared": {"gap": v["gap"], "along": v.get("along", 0.0), "rot": v["rot"] % 360},
+               "sides": [], "body_gap": None, "field_gap": None, "along": None, "rot": None, "fail": []}
+        rows.append(row)
+        p, q = by.get(ref), by.get(of)
+        if p is None or q is None or ref not in on or of not in on:
+            row["fail"].append("missing")
+            continue
+        gb = gaps(fab_bbox(p.fp, p.bottom) or p.bbox, fab_bbox(q.fp, q.bottom) or q.bbox)
+        row["sides"] = [s for s in "ENSW" if gb[s] >= -1e-6]
+        row["body_gap"] = round(gb[side], 4)
+        fp_, fq = pad_box(p), pad_box(q)
+        if fp_ and fq:
+            row["field_gap"] = round(gaps(fp_, fq)[side], 4)
+        pp, pq = p.fp.GetPosition(), q.fp.GetPosition()
+        along = (pp.y - pq.y) if side in "EW" else (pp.x - pq.x)
+        row["along"] = round(ToMM(along), 4)
+        r = round(p.fp.GetOrientationDegrees(), 3) % 360
+        row["rot"] = int(r) if r == int(r) else r
+        if side not in row["sides"]:
+            row["fail"].append("side")
+        if abs((row["rot"] - row["declared"]["rot"] + 180) % 360 - 180) > 1e-3:
+            row["fail"].append("rot")
+        if abs(row["along"] - row["declared"]["along"]) > TOL_ALONG:
+            row["fail"].append("along")
+    return rows
+
+
 def report(R):
     P = R["parts"]
     print("[parts]     placed %d / %d; parked %d%s" % (P["placed"], P["total"], len(P["parked"]),
@@ -559,6 +625,19 @@ def report(R):
             if rows:
                 print("            %s%s" % (title, " ".join("%s|%s %.3f<%.3g%s" % (r["a"], r["b"], r["gap"], r["need"],
                                                                                     "v" if r["for"] == "via" else "") for r in rows)))
+    B = R.get("beside")
+    if B is not None:
+        bad = [b for b in B if b["fail"]]
+        print("[beside]    %d of %d parts declared beside another off their declaration (side, rotation, along) %s" % (
+            len(bad), len(B), " ".join("%s(%s)" % (b["ref"], ",".join(b["fail"])) for b in bad)))
+        for b in B:
+            if "missing" in b["fail"]:
+                continue
+            dcl = b["declared"]
+            print("            %s %s of %s: body gap %.3f (declared %g), ball field %s, along %+.3f (declared %+g), rot %s%s" % (
+                b["ref"], b["side"], b["of"], b["body_gap"], dcl["gap"],
+                "%.3f" % b["field_gap"] if b["field_gap"] is not None else "-", b["along"], dcl["along"], b["rot"],
+                "" if b["side"] in b["sides"] else " (lies %s)" % ("/".join(b["sides"]) or "across it")))
     flag = [s for s in R["silk"] if s[2]]
     print("[silk]      %d headers / test points; %d without room (test point: no side for its name; header: under %.1f mm "
           "to the next part or edge) %s" % (len(R["silk"]), len(flag), R["silk_mm"],
@@ -573,6 +652,7 @@ def main(argv):
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(R, f, indent=1, ensure_ascii=False)
     hard = len(R["outside"]) + len(R["overlap"]) + len(R["hole"]) + len(R["keepout"]) + len(R["under"])
+    hard += sum(1 for b in R["beside"] or [] if b["fail"])
     return 1 if hard else 0
 
 
