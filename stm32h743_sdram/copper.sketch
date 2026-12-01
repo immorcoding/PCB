@@ -23,7 +23,7 @@
 #   codec        under the jacks at (19, 26), LDOs north-east (3.3 V analog) and south (1.8 V) of it
 
 origin 100 100
-# Layer order signal / ground / signal / signal / power / signal (user 2026-11-23, SPEC 6): L2 the only ground
+# Layer order signal / ground / signal / signal / power / signal (user 2026-11-23, DESIGN 6): L2 the only ground
 # plane, L5 the power plane with the five blocks (they were on L3 until 2026-11-23, same shapes), L3 and L4 signal
 # layers. Their ground pours are not drawn here: the finishing step makes them (finishing.pour, user 2026-11-24), after
 # the routing, with keep-outs over the two BGA via fields and over every serpentine the route2 groups wrote.
@@ -43,7 +43,7 @@ region L5_3V3 +3V3 L5 whole
 
 # +5V: band down x 61.5-72 from the top strip to the 5 V buck output (R110) and its test pad, with an arm west
 # under the backlight boost to its link R710 (x 51.3-64, y 48-55.5); the strip along the top (y 5.5-8.5, under the jacks, SWD and the
-# microSD) runs to a leg at x 33.5-36.5 that comes down to the analog LDO link R112 (SPEC 5). Loads: U102 VIN
+# microSD) runs to a leg at x 33.5-36.5 that comes down to the analog LDO link R112 (DESIGN 5). Loads: U102 VIN
 # and C108, R104 (EN pull-up), R814 (CAN 5 V link). A notch at y 20.8-24.4 leaves R813's +3V3 pad on +3V3 with
 # room for its two vias. The strip and the leg are 3 mm wide: routes_power.py lets no via of another net cut them.
 region L5_5V +5V L5
@@ -73,7 +73,7 @@ region L5_3V3_MCU +3V3_MCU L5 islands=remove
 region L5_3V3_SDRAM +3V3_SDRAM L5 islands=remove
   52,30.2  55.6,30.2  55.6,25  61,25  61,29.5  62.6,29.5  62.6,44.5  52,44.5
 
-# ---- outer-layer local pours. One or more per copper-class net of SPEC 5, around the placed pads.
+# ---- outer-layer local pours. One or more per copper-class net of DESIGN 5, around the placed pads.
 # 12 V input chain, right edge, lower part: jack pin 1 and fuse; fuse to P-MOS drain
 region L1_12V_JACK +12V_JACK L1
   67,58.9  69.45,58.9  69.45,57.15  73.15,57.15  73.15,60.85  67,60.85

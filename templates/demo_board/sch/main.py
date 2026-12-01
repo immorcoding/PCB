@@ -1,10 +1,10 @@
-"""The demo board's one schematic page: STM32H743 + SDRAM with one byte lane (SPEC 2, 3, 4).
+"""The demo board's one schematic page: STM32H743 + SDRAM with one byte lane (DESIGN 2, 4).
 
 Drawn by Tools.KiCadDesignTools.schematic.generate (board.toml [schematic] pages). The MCU's used balls come from
 ../pins.csv (ball -> signal); every other IO ball is marked no-connect, so ERC has nothing to say about them. The
 SDRAM's data bits follow ../swap.csv (DQn -> FMC net); its unused balls are no-connect too.
 
-Choices (SPEC 2.2, 4; unverified.md):
+Choices (DESIGN 2.2, 4; OPEN.md):
   - one rail +3V3 from J1; every VDD, VDD33USB, VBAT, PDR_ON, VDDA and VREF+ ball on +3V3, VSS, VSSA, VREF- on GND
   - VCAP1 (F13) / VCAP2 (M10): the internal LDO's output (the default supply configuration), 2.2 uF each to GND,
     ESR < 100 mOhm (DS12110 Table 15), 0402 under the BGA; two nets, as on the H743 board (user 2026-11-21: the two

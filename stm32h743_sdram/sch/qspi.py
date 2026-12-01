@@ -1,4 +1,4 @@
-"""Page 4: QSPI NOR flash (SPEC 2.1, 3). Also the worked example of the page style.
+"""Page 4: QSPI NOR flash (DESIGN 2.1, 3). Also the worked example of the page style.
 
 W25Q128JVEIM pins (Winbond W25Q128JV datasheet Rev D p.7; KiCad symbol Memory_Flash:W25Q128JVE):
   1 /CS, 2 DO (IO1), 3 /WP (IO2), 4 GND, 5 DI (IO0), 6 CLK, 7 /HOLD or /RESET (IO3), 8 VCC, 9 EP.

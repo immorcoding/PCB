@@ -1,16 +1,16 @@
-"""A board's SPEC.md table "本板取值" against its rule profile and its data files (PROC-8).
+"""A board's DESIGN.md table "本板取值" against its rule profile and its data files (PROC-8).
 
     python -m Tools.KiCadDesignTools.project.spec_check <board dir> [--profile <profile .md>]
 
 Runs with any Python >= 3.11 (no pcbnew). The driver's layout step runs it first and stops on exit 1.
 
 1. Every item of the profile's table "布局和走线的取值" (docs/rule-profiles/<[board] profile>-*.md, or --profile) has a
-   row in SPEC.md's table "本板取值" (columns 项目, 本板取值, 数据源; first table after the heading that names it) whose
+   row in DESIGN.md's table "本板取值" (columns 项目, 本板取值, 数据源; first table after the heading that names it) whose
    value is filled: a value, or 不适用. An item may be split into rows "<item>：<part>" (one per class, per length
    group); each of them must be filled. Items in PARTS must have exactly those parts. Empty means: nothing, "-", "—",
    "待定", "?", "TBD".
 2. One source: where a value also lives in a data file the tools read, the row's 数据源 cell names it (several are
-   separated by "；"), and the SPEC value must agree with each of them. Which side is the source of an item is written
+   separated by "；"), and the DESIGN.md value must agree with each of them. Which side is the source of an item is written
    in templates/C-bga-065/README.md; spec_check only reports that the two disagree. References:
      board.toml:<key.key>             any board TOML / JSON file of the board folder (place.toml, length_groups.json ...);
      length_groups.json:groups[rule=sdram_addr_window].hi     a list element by a key's value, or [n]
@@ -20,11 +20,12 @@ Runs with any Python >= 3.11 (no pcbnew). The driver's layout step runs it first
    Agreement: a number must appear among the numbers of the value cell (sign ignored: lo -20 / hi 20 against "±20");
    a list of layer roles must equal the cell's slash list (信号 / 地 / 电源 / 混合) and its signal-layer count appear in
    the cell; a text must be part of the cell. A data file that does not exist yet is noted, not a failure (a board's
-   SPEC is written before its routes); a missing key in an existing file is a failure.
+   DESIGN.md is written before its routes); a missing key in an existing file is a failure.
 
 Exit 1 when an item is missing or empty, a reference cannot be read or a value disagrees; 0 otherwise; 2 on a usage
-or board.toml error. [board] spec_table = false (a SPEC written before the table existed): the failures are printed
-as warnings and the exit is 0. A folder without board.toml (the SPEC template) needs --profile; only step 1 runs.
+or board.toml error. [board] spec_table = false (a design file written before the table existed): the failures are printed
+as warnings and the exit is 0. A folder without board.toml (a bare design-file template) needs --profile; only step 1 runs. The design file was
+called SPEC.md until issue 95; a folder that still has only that name stops with exit 2 and says so.
 """
 import glob, importlib, importlib.util, json, os, re, sys, tomllib
 
@@ -32,6 +33,8 @@ from Tools.KiCadDesignTools.core import config, paths
 
 PROFILES = os.path.join(paths.REPO, "docs", "rule-profiles")
 PROFILE_HEADING = "布局和走线的取值"
+DESIGN = "DESIGN.md"                       # the board's design file (SPEC.md until issue 95)
+OLD_NAME = "SPEC.md"
 SPEC_HEADING = "本板取值"
 NA = "不适用"
 EMPTY = {"", "-", "—", "–", "待定", "?", "？", "TBD", "tbd"}
@@ -97,7 +100,7 @@ def profile_file(cfg):
 
 
 def spec_rows(path):
-    """{row name: (value, [references])} of SPEC.md's table, in order; None when the table is missing."""
+    """{row name: (value, [references])} of DESIGN.md's table, in order; None when the table is missing."""
     rows = table_after(open(path, encoding="utf-8").read(), SPEC_HEADING)
     if not rows:
         return None
@@ -249,11 +252,11 @@ def agrees(value, cell):
 
 # ---------------------------------------------------------------------------------------------------- the check
 def check(spec_path, items, cfg=None):
-    """-> (lines, failures) for a SPEC.md against the profile's items; cfg None: completeness only."""
+    """-> (lines, failures) for a DESIGN.md against the profile's items; cfg None: completeness only."""
     lines, fails = [], []
     rows = spec_rows(spec_path)
     if rows is None:
-        fails.append("SPEC.md 没有“%s”表" % SPEC_HEADING)
+        fails.append("DESIGN.md 没有“%s”表" % SPEC_HEADING)
         for it in items:
             fails.append("缺：%s" % it)
         return lines, fails
@@ -334,9 +337,10 @@ def main(argv):
     elif not prof:
         print("%s has no board.toml: give the profile with --profile <docs/rule-profiles/X-....md>" % d)
         return 2
-    spec = os.path.join(d, "SPEC.md")
+    spec = os.path.join(d, DESIGN)
     if not os.path.isfile(spec):
-        print("no SPEC.md in %s" % d)
+        old = os.path.isfile(os.path.join(d, OLD_NAME))
+        print("no %s in %s%s" % (DESIGN, d, "; it has %s: rename it to %s (issue 95)" % (OLD_NAME, DESIGN) if old else ""))
         return 2
     try:
         items = profile_items(prof)
@@ -346,8 +350,8 @@ def main(argv):
         return 2
     strict = cfg is None or cfg.get("board.spec_table", True)
     name = cfg.name if cfg else os.path.basename(os.path.normpath(d))
-    print("spec_check %s：规格档 %s 的“%s”%d 项，对 SPEC.md 的“%s”表%s" % (
-        name, shown(prof), PROFILE_HEADING, len(items), SPEC_HEADING,
+    print("spec_check %s：规格档 %s 的“%s”%d 项，对 %s 的“%s”表%s" % (
+        name, shown(prof), PROFILE_HEADING, len(items), DESIGN, SPEC_HEADING,
         "和数据文件" if cfg else "（没有 board.toml：只查齐不齐）"))
     for l in lines:
         print(l)
@@ -360,7 +364,7 @@ def main(argv):
     if strict:
         print("结论：%d 处不合格（exit 1）" % len(fails))
         return 1
-    print("结论：%d 处不合格，只警告（board.toml [board] spec_table = false：这块板的 SPEC 早于这张表）" % len(fails))
+    print("结论：%d 处不合格，只警告（board.toml [board] spec_table = false：这块板的设计文件早于这张表）" % len(fails))
     return 0
 
 

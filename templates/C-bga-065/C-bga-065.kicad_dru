@@ -4,7 +4,7 @@
 # no .kicad_dru; from then on the board's file is edited by hand and make_project only lists the rule names of this
 # file the board's file lacks. Started from templates/common/common.kicad_dru; the values are the H743 board's
 # (stm32h743_sdram, the profile's first instance), without its net groups (buses, length and via-count rules,
-# Ethernet pair): those come from the board's SPEC.md and length_groups.json.
+# Ethernet pair): those come from the board's DESIGN.md and length_groups.json.
 # Later rules override earlier ones.
 #
 # ANY syntax error silently disables this WHOLE file (kicad-cli reports nothing). Known traps:
