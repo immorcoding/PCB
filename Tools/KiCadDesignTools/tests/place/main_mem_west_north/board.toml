@@ -1,0 +1,38 @@
+# Fixture of tests/place: one main chip and two memories, one west of it and one north of it (issue 70). The board
+# file is built by the bench from KiCad library footprints; the rule files are the busroute bench's (profile C).
+# Only what the driver's layout step needs: no line-order sketch, no copper sketch, no [probe] (all optional there).
+
+[board]
+name = "bench"
+profile = "C"                    # docs/rule-profiles/C-bga-065.md (spec_check reads its table)
+spec_table = false               # the fixture's DESIGN.md has no table 本板取值: spec_check warns only
+origin = [100.0, 100.0]
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[power]
+ground = "GND"
+
+[layout]                         # place_check's values (the demo board's; no decoupling capacitors on this board)
+decap_limit = 2.5
+hole_keepout = 6.0
+hole_refs = "^H"
+hole_drill_min = 2.5
+rail = '^\+|VDD|VCAP'
+ic = "^U"
+cap_refs = "^C"
+decap_max_nf = 100
+silk_height = 1.0
+silk_refs = "^(J|TP|JP)"
+tp_refs = "^TP"
+
+[[layout.escape]]                # escape_check on the placed board itself (there is no line-order sketch copy)
+refs = ["R1"]
+json = "escape_r1.json"
+
+[escape_check]                   # the demo board's values
+margin = 3.0
+max_vias = 2
+grid = 0.025
+plane_nets = '^\+'
