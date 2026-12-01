@@ -135,7 +135,7 @@ def compute(mod, board, profile, sketch, job=None, budget=False):
     open_ok = bool(getattr(mod, "OPEN_ENDS", False))
     resolved, f1 = resolve(board, profile, R, open_ok)
     segs, vias = expand(board, profile, resolved, extras)
-    lens = natural = lengths(board, resolved)
+    lens = natural = lengths(board, resolved, vias)
     opts = {"via_limit": getattr(mod, "VIA_LIMIT", None), "len_max": getattr(mod, "LEN_MAX", None), "yield_nets": getattr(mod, "YIELD_NETS", ()),
             "allow_via_on": getattr(mod, "ALLOW_VIA_ON", ()), "shared": shared,
             "skip_items": old_items(board.path, mod.GROUP) if shared else None}

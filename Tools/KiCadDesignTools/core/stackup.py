@@ -32,18 +32,11 @@ class Stackup:
 
     def via_height(self, a, b):
         """Height KiCad adds to a net's length for a via between copper layers a and b (BOARD_STACKUP::GetLayerDistance):
-        everything strictly between, plus the full thickness of an outer end layer and half of an inner end layer."""
-        names = [r[1] if r[0] == "cu" else None for r in self.rows]
-        i, j = sorted((names.index(a), names.index(b)))
-        h = 0.0
-        for k in range(i, j + 1):
-            r = self.rows[k]
-            if r[0] == "di":
-                h += sum(s[0] for s in r[2])
-            elif r[0] == "cu":
-                end = k in (i, j)
-                h += r[2] / 2 if end and r[1] not in ("F.Cu", "B.Cu") else r[2]
-        return round(h, 4)
+        everything strictly between, plus the full thickness of an outer end layer and half of an inner end layer
+        (core.netlength.layer_distance, the one formula of the length convention)."""
+        from Tools.KiCadDesignTools.core import netlength
+        stack = [(r[1], r[2]) if r[0] == "cu" else (None, sum(s[0] for s in r[2])) for r in self.rows if r[0] in ("cu", "di")]
+        return round(netlength.layer_distance(stack, a, b), 4)
 
 
 def _row(path, d):
