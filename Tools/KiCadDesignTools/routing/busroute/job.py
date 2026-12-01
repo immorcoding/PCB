@@ -34,7 +34,7 @@ The routes file is a Python file in the board's folder:
         "pitch": {"default": 0.3, "CLK_R": 0.5},                    # leg centre distance, per net; bends are pitch / 2
         "end": 0.35, "clr": 0.19, "area_gap": 0.127,                # straight between a corner and the first arc; copper to
                                                                     # other copper; copper to a rule-area edge
-        "keep": 0.7}        # (optional) straight left at both ends of a block inside its site (RTE-2)
+        "keep": 0.7}        # straight left at both ends of a block inside its site (RTE-2)
                             A group may instead be {"nets": [...], "ref": [nets summed], "lo": -20, "hi": 20}: every
                             member within lo..hi of the summed reference; the reference is lengthened first (tune.py).
     TUNE_OBSTACLES = path   a board whose other nets' copper the serpentines also keep clear of (groups built later)
@@ -128,22 +128,40 @@ def load(path):
 
 
 def origin(mod, routes_file, pcb):
-    """The local frame's origin (board-file mm): [board] origin of the board.toml in the routes file's folder (else in
-    the board file's folder); without a board.toml the routes file's ORIGIN, else (0, 0) (the file's own frame). A
-    routes file's ORIGIN that differs from board.toml's stops the build."""
+    """The local frame's origin (board-file mm): [board] origin of the routes file's board folder (core.config.find:
+    the nearest board.toml at or above the routes file, else above the board file); without a board.toml the routes
+    file's ORIGIN, else (0, 0) (the file's own frame). A routes file's ORIGIN that differs from board.toml's stops the
+    build."""
     from Tools.KiCadDesignTools.core import config
     given = getattr(mod, "ORIGIN", None)
-    for d in dict.fromkeys((os.path.dirname(os.path.abspath(routes_file)), os.path.dirname(os.path.abspath(pcb)))):
-        if os.path.isfile(os.path.join(d, "board.toml")):
-            try:
-                o = tuple(float(v) for v in config.load(d).origin)
-            except config.ConfigError as e:
-                raise RouteError("origin: %s" % e)
-            if given is not None and any(abs(float(a) - b) > 1e-9 for a, b in zip(given, o)):
-                raise RouteError("ORIGIN %r in %s is not [board] origin %r of %s: leave ORIGIN out (board.toml holds it)" % (
-                    tuple(given), os.path.basename(routes_file), list(o), os.path.join(d, "board.toml")))
-            return o
-    return tuple(float(v) for v in given) if given is not None else (0.0, 0.0)
+    try:
+        cfg = config.find(routes_file) or config.find(pcb)
+    except config.ConfigError as e:
+        raise RouteError("origin: %s" % e)
+    if cfg is None:
+        return tuple(float(v) for v in given) if given is not None else (0.0, 0.0)
+    o = tuple(float(v) for v in cfg.origin)
+    if given is not None and any(abs(float(a) - b) > 1e-9 for a, b in zip(given, o)):
+        raise RouteError("ORIGIN %r in %s is not [board] origin %r of %s: leave ORIGIN out (board.toml holds it)" % (
+            tuple(given), os.path.basename(routes_file), list(o), cfg.toml))
+    return o
+
+
+def profile_of(mod, routes_file, pcb):
+    """The Profile of the board (its .kicad_pro / .kicad_dru), the routes file's PROFILE applied. The plane clearance
+    round a foreign via (a via field's antipads, Profile.plane_clr) is the board's copper sketch's plane_clearance when
+    the board folder has one ([copper] sketch) and PROFILE does not set it."""
+    from Tools.KiCadDesignTools.core import config
+    pr = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
+    if "plane_clr" not in (getattr(mod, "PROFILE", None) or {}):
+        try:
+            cfg = config.find(routes_file) or config.find(pcb)
+            if cfg is not None and cfg.get("copper.sketch") and os.path.isfile(cfg.path(cfg.get("copper.sketch"))):
+                pr.plane_clr = cfg.copper_plane()[0]
+                pr.sources["plane_clr"] = cfg.get("copper.sketch")
+        except Exception as e:                              # a sketch that cannot be read: said, not swallowed
+            raise RouteError("plane clearance from the copper sketch: %s" % e)
+    return pr
 
 
 def compute(mod, board, profile, sketch, job=None, budget=False):
@@ -204,7 +222,7 @@ def budget(routes_file, log=print):
     pcb = os.path.normpath(os.path.join(os.path.dirname(routes_file), mod.BOARD))
     try:
         board = Board(pcb, origin(mod, routes_file, pcb))
-        profile = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
+        profile = profile_of(mod, routes_file, pcb)
         c = compute(mod, board, profile, bool(getattr(mod, "SKETCH", False)), budget=True)
     except RouteError as e:
         log("ERROR %s: %s" % (type(e).__name__, e))
@@ -224,11 +242,11 @@ def run(routes_file, fast=False, sketch=False, out=None, write_board=False, refi
     sketch = sketch or bool(getattr(mod, "SKETCH", False))
     try:
         origin_ = origin(mod, routes_file, pcb)
+        profile = profile_of(mod, routes_file, pcb)
     except RouteError as e:
         log("ERROR %s: %s" % (type(e).__name__, e))
         return {"error": str(e), "error_type": type(e).__name__, "findings": []}, 2
     board = Board(pcb, origin_)
-    profile = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
     jb = Job(board, profile, sketch)
     try:
         c = compute(mod, board, profile, sketch, jb)

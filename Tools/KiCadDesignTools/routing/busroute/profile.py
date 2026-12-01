@@ -52,7 +52,8 @@ class Profile:
     min_seg = 0.1             # DRC: shortest track segment
     lane_min_seg = 0.15       # shortest piece a generator may draw
     chamfer = 0.35            # `sharp`: two corners the same way closer than this read as a right angle
-    plane_clr = 0.2           # a plane's clearance round a via of another net (antipad = via + 2 x this)
+    plane_clr = 0.2           # a plane's clearance round a via of another net (antipad = via + 2 x this); job.profile_of
+                              # takes the board's copper sketch plane_clearance when there is one
     plane_web = 0.1           # copper that must remain between two antipads
     slot_max = None           # longest chain of merged antipads accepted in a via field, mm; None = no limit (RTE-5:
                               # the chains are only reported); a routes file may set one with PROFILE = {"slot_max": ..}

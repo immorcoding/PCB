@@ -22,9 +22,11 @@ its track piece on the same layer, or one of its vias), never between two of its
 three tracks meet, RTE-11 wants a pad centre or a declared via (DRC's corner_angle compares every two tracks that meet:
 a fork on the line is a CORNER finding, one at a via a NOTE):
 
-    ROUTES = {"TEE": [[("L1", ["U1.F15", (19.5, 10.7), (20.4, 9.8), (23.3, 9.8)]), ("via", (23.3, 9.8)),
-                       ("L1", [(23.3, 9.8), "U2.A1"])],
-                      [("L1", [(23.3, 9.8), (24.9, 9.8), "U2.A3"])]]}
+    ROUTES = {"TEE": [[("L1", ["U1.F15", (19.5, 10.7), (22.2, 8.0), (24.0, 8.0), (24.6, 8.6), (24.6, 9.0)]), ("via", (24.6, 9.0))],
+                      [("L3", [(24.6, 9.0), (24.0, 9.0), (23.8, 9.2)]), ("via", (23.8, 9.2)), ("L1", [(23.8, 9.2), "U2.A1"])],
+                      [("L3", [(24.6, 9.0), (25.2, 9.0), (25.4, 9.2)]), ("via", (25.4, 9.2)), ("L1", [(25.4, 9.2), "U2.A3"])]]}
+
+(a via must join two layers: a via with tracks on one layer only is DRC's via_dangling.)
 
 Without OPEN_ENDS the chains together must join every pad of the net into one piece (PATH findings say which pad is
 not reached, or which pads are left in separate pieces). The length (lengths below) is the whole net's, as KiCad's
@@ -73,10 +75,13 @@ def resolve(board, profile, routes, open_ok=False):
     return out, finds
 
 
-def _junction(chains, p, layer):
+def _junction(chains, p, layer, vias=()):
     """Where point p (an end of a chain on `layer`) lies on the other chains of its net: "point" (a point of a track
-    piece on that layer, or a via), "between" (on a track piece of that layer between two of its points), or None."""
+    piece on that layer, or a via; at a via of the net (`vias`, nm keys) a point on any layer), "between" (on a track
+    piece of that layer between two of its points), or None."""
     k = netlength._k(p)
+    if k in vias:                                           # at a via of the net any layer joins
+        layer = None
     between = False
     for res in chains:
         for pc in res:
@@ -84,20 +89,21 @@ def _junction(chains, p, layer):
                 if netlength._k(pc[1]) == k:
                     return "point"
                 continue
+            if any(netlength._k(q) == k for q in pc[1]) and layer in (None, pc[0]):
+                return "point"
             if pc[0] != layer:
                 continue
-            if any(netlength._k(q) == k for q in pc[1]):
-                return "point"
             between = between or any(pt_seg(p, a, c)[0] < 1e-7 for a, c in zip(pc[1], pc[1][1:]))
     return "between" if between else None
 
 
 def _forks(board, net, chains, finds):
-    """Points where three or more tracks of the net meet on one layer (RTE-11: a fork only at a pad centre, or at a via
-    that DESIGN.md's topology table declares). KiCad's track_angle rule (`corner_angle`, min 134 degrees) compares every
-    two tracks that meet, on a line and at a via (docs/tools.md K42), and three tracks always have two less than 134
-    degrees apart (the angles round the point sum to 360): DRC reports such a fork (tests/busroute, cases tee_track and
-    tee). On a line: CORNER; at a via: a NOTE (whether it is declared is not checked here); at a pad centre: nothing."""
+    """Forks: points where three or more tracks of the net meet (RTE-11: a fork only at a pad centre, or at a via that
+    DESIGN.md's topology table declares). KiCad's track_angle rule (`corner_angle`, min 134 degrees) compares every two
+    tracks of one layer that meet, on a line and at a via (docs/tools.md K42, K62), and three tracks always have two less
+    than 134 degrees apart: three on one layer at a point is a DRC error (tests/busroute, case tee_track). On a line:
+    CORNER. At a via (the tracks of all layers counted): a NOTE, whether it is declared is not checked here (the trunk
+    on one layer and two branches opposite each other on another pass DRC: case tee). At a pad centre: nothing."""
     pads = {netlength._k(_on_grid(q.pos)) for q in board.net_pads(net)}
     dirs, vias = {}, set()
     for res in chains:
@@ -109,17 +115,20 @@ def _forks(board, net, chains, finds):
                 if math.dist(a, c) > 1e-9:
                     dirs.setdefault((pc[0], netlength._k(a)), []).append(math.atan2(c[1] - a[1], c[0] - a[0]))
                     dirs.setdefault((pc[0], netlength._k(c)), []).append(math.atan2(a[1] - c[1], a[0] - c[0]))
+    for k in sorted(vias - pads):                           # at a via the tracks of every layer meet
+        ds = {lay: d for (lay, q), d in dirs.items() if q == k}
+        n = sum(len(d) for d in ds.values())
+        if n >= 3:
+            p = netlength._mm(k)
+            finds.append(F("NOTE", "%d tracks fork at the via at (%.4f, %.4f) (%s): a fork at a via only where DESIGN.md declares it "
+                           "(RTE-11)" % (n, p[0], p[1], ", ".join("%d on %s" % (len(d), lay) for lay, d in sorted(ds.items()))), net, p))
     for (lay, k), ds in sorted(dirs.items()):
-        if len(ds) < 3 or k in pads:
+        if len(ds) < 3 or k in pads or k in vias:
             continue
         worst = min(abs(math.degrees(math.remainder(x - y, 2 * math.pi))) for i, x in enumerate(ds) for y in ds[i + 1:])
         p = netlength._mm(k)
-        if k in vias:
-            finds.append(F("NOTE", "%d tracks fork on %s at the via at (%.4f, %.4f), two of them %.0f degrees apart: a fork at a via only "
-                           "where DESIGN.md declares it (RTE-11); DRC's track_angle reports it (K42)" % (len(ds), lay, p[0], p[1], worst), net, p, layer=lay))
-        else:
-            finds.append(F("CORNER", "%d tracks fork on %s at (%.4f, %.4f) on the line, two of them %.0f degrees apart: a fork only at a pad "
-                           "centre or a declared via (RTE-11); DRC's track_angle compares every two" % (len(ds), lay, p[0], p[1], worst), net, p, layer=lay))
+        finds.append(F("CORNER", "%d tracks fork on %s at (%.4f, %.4f) on the line, two of them %.0f degrees apart: a fork only at a pad "
+                       "centre or a declared via (RTE-11); DRC's track_angle compares every two" % (len(ds), lay, p[0], p[1], worst), net, p, layer=lay))
 
 
 def _ends(board, net, chains, finds, open_ok):
@@ -131,6 +140,7 @@ def _ends(board, net, chains, finds, open_ok):
     at_pad = lambda p: [q.name for q in pads if math.dist(_on_grid(q.pos), p) < 1e-7]
     kind = "OPEN" if open_ok else "PATH"
     n0 = len(finds)
+    vias = {netlength._k(pc[1]) for res in chains for pc in res if pc[0] == "via"}
     for ci, res in enumerate(chains):
         tr = [p for p in res if p[0] != "via"]
         others = chains[:ci] + chains[ci + 1:]
@@ -139,7 +149,7 @@ def _ends(board, net, chains, finds, open_ok):
         for which, p, lay, hit in (("start", first, tr[0][0], a), ("end", last, tr[-1][0], b)):
             if hit:
                 continue
-            j = _junction(others, p, lay)
+            j = _junction(others, p, lay, vias)
             if j == "point":
                 continue
             if j == "between":

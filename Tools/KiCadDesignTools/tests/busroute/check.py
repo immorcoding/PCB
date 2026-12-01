@@ -26,9 +26,9 @@ bench_routes.py and expects:
   length verdict    metrics.length_check: a geometry-vs-DRC difference fails only nets with a length rule
 
 Nets with three pads (bench_multipad.py; each on its own copy of the board with only that net):
-  tee               TEE (U1.F15, U2.A1, U2.A3): a trunk and a branch from a via on it, two chains through Bus.keep:
-                    full build, connected, DRC clean but for track_angle at the fork (K42; busroute lists it), length
-                    9.1370 by hand = geometry, geometry = DRC within 0.002
+  tee               TEE (U1.F15, U2.A1, U2.A3): an L1 trunk into a fork via, two L3 branches out of it to dog-bone vias
+                    and down to the balls (three chains through Bus.keep): full build, connected, DRC clean, the fork
+                    listed (NOTE), length 13.5542 by hand = geometry, geometry = DRC within 0.002
   daisy             DAISY (U1.F15, U2.A1, U2.B1): one chain through A1's centre: the same checks, length 8.0299 by hand
   must fail         a fork on the line without the via (CORNER, RTE-11), the branch missing (PATH: U2.A3 not reached), a
                     branch starting between two points of the trunk (PATH)
@@ -251,6 +251,9 @@ def tuning(tmp, want):
     want(code == 1 and [x["net"] for x in b["short"]] == ["FMC_A3"], "budget: exit %d, short %r" % (code, b.get("short")))
     want(got == TUNE_BUDGET, "budget changed:\nTUNE_BUDGET = %r" % (got,))
     want(budget_s < 10, "budget took %.1f s" % budget_s)
+    os.environ["BUSROUTE_BENCH"] = "nokeep"                 # a TUNING without "keep": refused, no fallback (issue 79)
+    b, code = job.budget(rt, log=quiet)
+    want(code == 2 and "keep missing" in b.get("error", ""), "nokeep: exit %d, %r" % (code, b.get("error")))
 
     for variant in ("tune", "short"):
         m, code = build(variant, "out_" + variant)
@@ -345,8 +348,10 @@ def tuning(tmp, want):
 
 
 # Nets with three pads (bench_multipad.py): net -> (pads (U1 ball, U2 ball), the third pad, length by hand (mm)).
-MULTI = {"TEE": (("F15", "A1"), ("U2", "A3"), 9.1370), "DAISY": (("F15", "A1"), ("U2", "B1"), 8.0299)}
-BOARD_TOML = '[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", "power", "signal"]\n'
+MULTI = {"TEE": (("F15", "A1"), ("U2", "A3"), 13.5542), "DAISY": (("F15", "A1"), ("U2", "B1"), 8.0299)}
+BOARD_TOML = ('[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", "power", "signal"]\n\n'
+              '[copper]\nsketch = "copper.sketch"\n')
+SKETCH = "planes L2 L5\nplane_clearance 0.15\n"      # the plane clearance a via field's antipads are reckoned with
 # A per-net via limit by net name (the bench's own rule, after the project's: it wins): FMC_D11 has 2 vias.
 VIA_RULE = '\n(rule "bench_via_d11"\n  (condition "A.NetName == \'FMC_D11\'")\n  (constraint via_count (max 1)))\n'
 
@@ -369,12 +374,12 @@ def multi_pad(tmp, want):
             continue
         hard = [f for f in m["findings"] if f["hard"]]
         c, L = m["connectivity"], m["length"]
-        other = {k: v for k, v in c["drc_by_type_board"].items() if k not in IGNORE and not (net == "TEE" and k == "track_angle")}
+        other = {k: v for k, v in c["drc_by_type_board"].items() if k not in IGNORE}
         want(code == 0 and m["ok"] and not hard, "%s: exit %d, hard findings %r" % (variant, code, [f["text"] for f in hard]))
-        if net == "TEE":                                    # the fork at the via: listed by busroute, reported by DRC (K42)
+        if net == "TEE":                                    # the fork at the via: listed (RTE-11 declared exception)
             notes = [f["text"] for f in m["findings"] if f["kind"] == "NOTE" and "fork" in f["text"]]
-            want(len(notes) == 1 and "(23.3000, 9.8000)" in notes[0] and c["drc_by_type_board"].get("track_angle"),
-                 "tee: fork notes %r, DRC track_angle %r" % (notes, c["drc_by_type_board"].get("track_angle")))
+            want(len(notes) == 1 and "3 tracks fork at the via at (24.6000, 9.0000) (1 on L1, 2 on L3)" in notes[0],
+                 "tee: fork notes %r" % (notes,))
         want(not other and c["drc_unconnected_board"] == 0 and c["pcbnew"]["fully_connected"] == 1 and m["written"]["matches_model"],
              "%s: DRC %r, unconnected %d, connected %r" % (variant, other, c["drc_unconnected_board"], c["pcbnew"]))
         got, drc = L["nets"].get(net, {}).get("length"), L["drc"].get(net)
@@ -389,11 +394,14 @@ def multi_pad(tmp, want):
             mv, cv = job.run(rf, fast=True, log=quiet)
             pf = [f["text"] for f in mv.get("findings", []) if f["kind"] == kind and f["hard"]]
             want(cv == 1 and any(needle in t for t in pf), "%s: exit %d, %s findings %r" % (v, cv, kind, pf))
+        want(m["profile"]["plane_clr"] == 0.2, "tee: plane_clr without a copper sketch %r" % m["profile"].get("plane_clr"))
         open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD_TOML)
+        open(os.path.join(d, "copper.sketch"), "w", encoding="utf-8").write(SKETCH)
         os.environ["BUSROUTE_BENCH"] = "tee_toml"
         mv, cv = job.run(rf, fast=True, log=quiet)
         want(cv == 0 and mv.get("length", {}).get("nets", {}).get("TEE", {}).get("length") == tee_len,
              "tee_toml (origin from board.toml): exit %d, %r" % (cv, mv.get("error") or mv.get("length", {}).get("nets")))
+        want(mv.get("profile", {}).get("plane_clr") == 0.15, "tee_toml: plane_clr from the copper sketch %r" % mv.get("profile", {}).get("plane_clr"))
         os.environ["BUSROUTE_BENCH"] = "tee_clash"
         mv, cv = job.run(rf, fast=True, log=quiet)
         want(cv == 2 and "board.toml" in (mv.get("error") or ""), "tee_clash (ORIGIN against board.toml): exit %d, %r" % (cv, mv.get("error")))
