@@ -19,3 +19,4 @@
 - 2026-11-22 · RTE-9、RTE-11 · 起作用：SDRAM 组转正式走线后小倒角直角 6 → 0，拥挤 13 → 4，过孔处转弯 33 → 29，剩下的逐处列了原因（多数是 0.65 mm 球阵里狗骨接球行线）。
 - 2026-11-23 · RTE-11 · 相关：线在过孔处直着换层继续走，DRC 的 `corner_angle` 会按 90° 报；七处慢速线的分叉放在了过孔上，各省一个过孔。
 - 2026-11-28 · cite · RTE-20 · [#53](https://github.com/immorcoding/PCB/issues/53)：自查清单第 (5) 条的“选定的阵型”就是排法 D。
+- 2026-11-30 · cite · RTE-11 · [issue 79](https://github.com/immorcoding/PCB/issues/79)：`busroute` 能走多于两个焊盘的网络了，分叉按 RTE-11 判：落在线上报 CORNER，落在过孔上只记 NOTE，落在焊盘中心通过。“声明过的分叉点”还没有核对（NOTE 处留了接口，归高速检查和 `tee_plan` 的票）。KiCad 实测（`docs/tools.md` K62）：过孔处的拐角检查只比同一层的线，L1 主干加两条反向的 L3 分支过 DRC。
