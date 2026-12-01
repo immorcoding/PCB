@@ -1,4 +1,4 @@
-"""Page 6: audio codec and the two 3.5 mm jacks (SPEC 2.2, 3, 4, 5).
+"""Page 6: audio codec and the two 3.5 mm jacks (DESIGN 2.2, 3, 4, 5).
 
 TLV320AIC3104IRHBR, TI SLAS510G (Feb 2021), read from the rendered pages:
   Pins, RHB package (p.5-6, Table 7-1; thermal pad to DRVSS, note under Figure 7-1; pad 33 on drawing p.100):
@@ -40,7 +40,7 @@ TLV320AIC3104IRHBR, TI SLAS510G (Feb 2021), read from the rendered pages:
     "leave open" statement for unused pins.
   Supply sequence (p.91, section 12): IOVDD first, AVDD / DRVDD second, DVDD last (AVDD to DVDD 0-5 ms), RESET
     low until all are stable, analog supplies >= DVDD at all times. Power-up follows the enable chain of
-    SPEC 4; power-down is not controlled (U29).
+    DESIGN 4; power-down is not controlled (U29).
 
 SJ-3523-SMT, Same Sky drawing sj-352x-smt.pdf rev 1.07 p.2: terminal 1 = sleeve, 2 = tip, 3 = ring, 4 not
   populated on the -3523 (no switch). The stock footprint Jack_3.5mm_CUI_SJ-3523-SMT_Horizontal has pads named

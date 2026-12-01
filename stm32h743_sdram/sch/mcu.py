@@ -1,4 +1,4 @@
-"""Page 2: MCU STM32H743IIK6, UFBGA176+25 (SPEC 2.1, 3, 4).
+"""Page 2: MCU STM32H743IIK6, UFBGA176+25 (DESIGN 2.1, 3, 4).
 
 IO assignment comes from ../pins.csv (ball -> signal); the 13 free IOs are left unconnected.
 The supply, reset, boot and oscillator circuits are filled in by build(); the facts they rest on:
@@ -9,7 +9,7 @@ FACTS (DS12110 Rev 11, Jan 2026; AN4938 Rev 7; AN2867 Rev 25; read from rendered
             100 nF (AN4938 p.12). VDD33USB: 1 uF + 100 nF, must be supplied even when USB is unused (DS Table 11
             note 1 p.103). PDR_ON high = internal supervisor on (AN4938 p.17).
   VCAP      2.2 uF, ESR < 100 mOhm, on each ball (DS Table 15 p.106). AN4938 p.12 also says "connect VCAP1 pin
-            to VCAP2 pin"; the two balls (F13, M10) are kept as two nets here as the SPEC has them, each with
+            to VCAP2 pin"; the two balls (F13, M10) are kept as two nets here as DESIGN.md has them, each with
             its own capacitor -- open question for the user (they are one node inside the package).
   VDDA      100 nF + 1 uF, from VDD through a ferrite bead (AN4938 p.13); VREF+ may be tied to VDDA (AN4938
             p.12) and gets its own 100 nF + 1 uF. VREF- and VSSA to ground (DS Figure 15).
@@ -28,7 +28,7 @@ FACTS (DS12110 Rev 11, Jan 2026; AN4938 Rev 7; AN2867 Rev 25; read from rendered
   PC13..15  Backup-domain IOs: 3 mA and 2 MHz at most (DS Table 52 p.140, Table 53 note 2 p.142); toggling PC13
             (PHY_NRST here, static) can disturb the LSE (AN2867 7.4).
   Free IOs  PA15 (JTDI) and PB4 (NJTRST) are JTAG pins with internal pull-ups after reset; left unconnected.
-  SDCLK     One 0402 series resistor at the MCU ball, 22-33 Ohm, value settled at bring-up (SPEC 9).
+  SDCLK     One 0402 series resistor at the MCU ball, 22-33 Ohm, value settled at bring-up (DESIGN 9).
 """
 import csv, os
 from Tools.KiCadDesignTools.schematic.sheet import NC, FP
@@ -41,9 +41,9 @@ FP_MCU = "Package_BGA:UFBGA-201_10x10mm_Layout15x15_P0.65mm"
 SUPPLY = {
     "VDD": "+3V3",          # 13 balls
     "VSS": "GND",           # 37 balls
-    "VBAT": "+3V3",         # no backup battery (SPEC 5)
-    "VDD33_USB": "+3V3",    # USB not used; the ball still needs its supply (SPEC 4)
-    "PDR_ON": "+3V3",       # internal power-on reset enabled (SPEC 2.1)
+    "VBAT": "+3V3",         # no backup battery (DESIGN 5)
+    "VDD33_USB": "+3V3",    # USB not used; the ball still needs its supply (DESIGN 4)
+    "PDR_ON": "+3V3",       # internal power-on reset enabled (DESIGN 2.1)
     "VDDA": "VDDA_MCU", "VREF+": "VDDA_MCU",
     "VSSA": "GND", "VREF-": "GND",
     "F13": "VCAP1", "M10": "VCAP2",

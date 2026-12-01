@@ -13,7 +13,7 @@
 #     lines in a box of about 2.4 mm.
 #   - What is printed: the function of every header / terminal pin (both sides for the through-hole ones), test point
 #     names, button and LED names, connector names with a small glyph, the LCD panel's pin 1 and 40 at the FPC ends
-#     (SPEC 10), the DC jack's polarity (centre positive, schematic page "Input 12 V ... centre positive") and a warning
+#     (DESIGN 10), the DC jack's polarity (centre positive, schematic page "Input 12 V ... centre positive") and a warning
 #     triangle, DNP beside R707, the A1 corners of the two BGAs (dot), the title block and the designer's mark on the
 #     top and a short version on the bottom. Pin-1 marks of the ICs and the polarity marks of the diodes and the
 #     tantalum / electrolytic capacitors are the footprints' own silkscreen (kept).

@@ -1,14 +1,14 @@
-"""Page 3: SDRAM ISSI IS42S32800J-6BLI, 8M x 32, 90-ball TF-BGA 8 x 13 mm, 0.8 mm pitch (SPEC 2.1, 9).
+"""Page 3: SDRAM ISSI IS42S32800J-6BLI, 8M x 32, 90-ball TF-BGA 8 x 13 mm, 0.8 mm pitch (DESIGN 2.1, 9).
 
 Ball map: ISSI datasheet IS42S32800J / IS45S32800J Rev C (2025-02-25) page 4, read from the rendered
 page and cross-checked with the text layer; pin descriptions on the same page. Package drawing page 59.
   - 15 rows A..R (no I, O, Q), columns 1-3 and 7-9.
   - H3 is NC on this 256 Mb part and is A12 on the 512 Mb parts of the same ball-out: FMC_A12 is wired
-    to it so that a 512 Mb part fits without a board change (SPEC 2.1). The other NC balls (E3, E7, H7,
+    to it so that a 512 Mb part fits without a board change (DESIGN 2.1). The other NC balls (E3, E7, H7,
     K2, K3) stay unconnected.
   - DQM0..3 gate bytes DQ0-7, DQ8-15, DQ16-23, DQ24-31.
 
-Data bits may be swapped on the SDRAM side only (SPEC 9): any order inside a byte, whole bytes
+Data bits may be swapped on the SDRAM side only (DESIGN 9): any order inside a byte, whole bytes
 exchanged, the DQM follows its byte. Net names follow the MCU side. ../swap.csv is the single source:
 this page reads it, prints it, and schematic.check verifies the netlist against it.
 

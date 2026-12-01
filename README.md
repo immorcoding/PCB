@@ -14,7 +14,7 @@
 | [`steval_fcu001v2/`](steval_fcu001v2/) | 按 ST 评估板 STEVAL-FCU001V2（小四轴飞控）的原理图重新录入，自己画的 40 × 40 mm 板 | 4 | 整层地、电源层分块 |
 | [`stm32h743_sdram/`](stm32h743_sdram/) | STM32H743 BGA（0.65 mm 间距）加 SDRAM | 6 | BGA 扇出、并行总线线序和分组等长、电源层按草图分块；布局和走线做法的范例 |
 
-每块板的目录只放数据：原理图页、`board.toml`、`place.toml`、`silk.toml`、走线描述等；H743 板的设计依据在 [`stm32h743_sdram/SPEC.md`](stm32h743_sdram/SPEC.md)。
+每块板的目录只放数据：原理图页、`board.toml`、`place.toml`、`silk.toml`、走线描述等；设计事实在板目录的 `DESIGN.md`（H743 板：[`stm32h743_sdram/DESIGN.md`](stm32h743_sdram/DESIGN.md)），未核对项和风险在 `OPEN.md`，工具在这块板上的验证记录在 `TOOLS.md`。
 
 ## 仓库结构
 

@@ -27,7 +27,7 @@ BOARD = "../out/sketch/rot0/stm32h743_sdram.kicad_pcb"
 ORIGIN = (100, 100)
 GROUP = "probe_xtal"
 SKETCH = True
-PROFILE = {"w_area": 0.254}     # crystal lines stay 0.254 inside the MCU rule area too (SPEC 7: no area exception)
+PROFILE = {"w_area": 0.254}     # crystal lines stay 0.254 inside the MCU rule area too (DESIGN 7: no area exception)
 VIEWS = [("xtal", 25.0, 32.0, 37.0, 43.0, 100)]
 
 
