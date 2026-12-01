@@ -2,7 +2,7 @@
 
 KiCad 10 硬件设计。分工：Claude 完成原理图、布局、布线；用户（Altium 背景，KiCad 新手）负责审查。交付时附上审查清单，概念用 AD 的对应说法解释。
 
-已做完的板子：`stm32f411_minsys/`（双层）、`steval_fcu001v2/`（四层，40 × 40 mm）、`stm32h743_sdram/`（六层，0.65 mm BGA 加 SDRAM；布局和走线做法的范例）。
+已做完的板子：`stm32f411_minsys/`（双层）、`steval_fcu001v2/`（四层，40 × 40 mm）、`stm32h743_sdram/`（六层，0.65 mm BGA 加 SDRAM；布局和走线做法的范例；定在标签 `h743-toolchain`，main 上的工具已不能直接构建它，要重建先检出标签）。
 
 ## 去哪里找什么
 
@@ -11,7 +11,7 @@ KiCad 10 硬件设计。分工：Claude 完成原理图、布局、布线；用�
 - **规则的数值**（和 AD 的对照、规则文件的写法；规则文件的坑在 wiki）：[docs/design-rules.md](docs/design-rules.md)；按板型分的三套规格档（A 通用、B 0.8 mm BGA、C 0.65 mm 及以下 BGA）在 `docs/rule-profiles/`，跟接口走的起点值在同目录的接口档（`if-ddr3.md`）。随板子变的取值（层数、去耦距离、蛇形参数、等长容差等）不写在规则里：起点值在规格档的“布局和走线的取值”一节，每块板的值在它的 `DESIGN.md`“本板取值”表。
 - **工具**：全部在 `Tools/KiCadDesignTools/`，索引、每个数值放在哪、规则对照表在 [Tools/KiCadDesignTools/README.md](Tools/KiCadDesignTools/README.md)；踩过的坑在 [docs/tools.md](docs/tools.md)。板子目录只放数据（`board.toml`、`place.toml`、`silk.toml`、线束和原理图页），不放工具逻辑。
 - **构建**：`python -m Tools.KiCadDesignTools.build <板子目录> <步骤>`（`--dry-run` 只打印命令）；改了工具或规则文件后跑 `python -m Tools.KiCadDesignTools.regress`。
-- **起新板**：`build init <名字>` 从 `templates/demo_board/` 复制数据文件和 `DESIGN.md`、`OPEN.md`、`TOOLS.md` 的样板（那块演示板只是工具链的试验件，只取它的文件结构），工程模板在 `templates/<规格档>/`。
+- **起新板**：`build init <名字>` 从 `templates/demo_board/` 复制数据文件和 `DESIGN.md`、`OPEN.md`、`TOOLS.md` 的样板（整份复制，内容是演示板的；那块演示板只是工具链的试验件，只留它的文件结构，内容逐个文件换掉），工程模板在 `templates/<规格档>/`。
 
 KiCad 10.0.8 在 `D:\KiCad\bin\`（`kicad-cli.exe`，带 pcbnew 的 `python.exe`），不在 PATH 上。
 

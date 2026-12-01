@@ -10,9 +10,14 @@ The workspace's own schematic and board tools. Everything runs from the reposito
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
 
 The demo board (`templates/demo_board/`) is a test piece for the tool chain, not a reference design and not for fabrication:
-it is kept as small and quick to build as possible, and its placement and routing were not polished or reviewed. A new
-board copies its file structure and formats, not its content; the worked example of layout and routing is
-`stm32h743_sdram/`.
+it is kept as small and quick to build as possible, and its placement and routing were not polished or reviewed.
+`build init` copies the whole folder, content included (an H743-sized MCU with an SDRAM: pins, nets, placement, routes
+files, rule cases), so the copy builds at once; a new board keeps the file structure and formats and replaces the
+content file by file. The profile-C project template (`templates/C-bga-065/`) likewise still names that board's rule
+areas and nets (`BGA_MCU`, `BGA_SDRAM`, `HSE_*`). The worked example of layout and routing is `stm32h743_sdram/`; it is
+frozen at the tag `h743-toolchain` and no longer builds with the tools on `main` (its `sch`, `layout` and `finish`
+steps stop on keys that became required on 2026-11-30): check out the tag to rebuild it, read it on `main` as an
+example only.
 
 No tool edits `sys.path`; board files (routes files, schematic pages) import
 `from Tools.KiCadDesignTools.routing.busroute import ...`. busroute loads a routes file of a board folder as a module
@@ -32,6 +37,16 @@ and their constants into the board's data files; the driver calls Tools modules 
 H3 added the length-planning tools (`planning/`), H4 the profile-C template (`templates/C-bga-065/`), `spec_check`, the
 demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress --board demo`; H2 (stage 4) brought
 `docs/` up to date and moved the last profile numbers out of code.
+
+Status (2026-11-30, the high-speed tool chain of issue 64, ticket by ticket on `main`): the H743 board is pinned to the
+tag `h743-toolchain`; fixtures are named by the case they stand for; `impedance` reads the stackup file and the layer
+roles and gives the delay per layer; `core/netlength.py` is the one length function (pad-to-die, vias by the layers
+joined, bends inside pads as KiCad folds them) behind `busroute`, `planning` and `len_rules`; `len_rules` reads the
+pair declarations in `board.toml [[pairs.group]]` and six new fields of `length_groups.json`; the small tools' built-in
+values moved to the board's data files ("Board values"); board design files are `DESIGN.md`, `OPEN.md`, `TOOLS.md`.
+Still to come from that spec: placement and `busroute` generalised, `core/` and the block origin, the new BGA fan-out,
+copper tools for several plane layers, differential pairs, via arrays, ground guard, `tee_plan`, lengths by path, the
+high-speed checks. Known limit: `views.publish` handles at most 6 copper layers.
 
 ## Tools
 
