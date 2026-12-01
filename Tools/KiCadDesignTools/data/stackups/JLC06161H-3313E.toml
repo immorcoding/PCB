@@ -3,6 +3,12 @@
 # Rows top to bottom. kind: mask (name, thickness mm, material, epsilon_r), cu (name, thickness mm), di (KiCad type
 # prepreg / core, sublayers = [thickness mm, material, epsilon_r] each). L3-L4 is one dielectric of three sublayers.
 # True thicknesses matter: KiCad's length rules add the height of every via (Tools.KiCadDesignTools.core.stackup).
+# loss_tangent (every dielectric sublayer) and mask_loss_tangent: what project.make_project writes into the board's
+# stackup table (KiCad's usual figures, not the fab's); copper_finish as KiCad names it.
+
+loss_tangent = 0.02
+mask_loss_tangent = 0
+copper_finish = "ENIG"
 
 rows = [
     { kind = "mask", name = "F.Mask", thickness = 0.01524, material = "Solder mask", epsilon_r = 3.8 },

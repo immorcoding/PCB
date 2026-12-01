@@ -5,6 +5,7 @@
     st = stackup.for_board(cfg)                   # or stackup.load("JLC06161H-3313E")
     st.rows                                       # top to bottom: ("mask", name, t, material, er), ("cu", name, t),
                                                   # ("di", "prepreg" | "core", [(t, material, er), ...])
+    st.loss_tangent, st.mask_loss_tangent, st.copper_finish    # what make_project writes into the board's stackup
     st.thickness()                                # board thickness: copper and dielectric, mm (4 decimals)
     st.via_height("F.Cu", "In3.Cu")               # what KiCad adds to a net length for such a via, mm
 """
@@ -18,8 +19,11 @@ class StackupError(ValueError):
 
 
 class Stackup:
-    def __init__(self, name, rows):
+    def __init__(self, name, rows, loss_tangent, mask_loss_tangent, copper_finish):
         self.name, self.rows = name, rows
+        self.loss_tangent = loss_tangent              # of every dielectric sublayer (KiCad's stackup table)
+        self.mask_loss_tangent = mask_loss_tangent    # of the solder mask
+        self.copper_finish = copper_finish            # surface finish, as KiCad names it ("ENIG", "HAL lead-free" ...)
 
     def thickness(self):
         t = 0.0
@@ -57,6 +61,15 @@ def _row(path, d):
     raise StackupError("%s: unknown row kind %r" % (path, kind))
 
 
+def from_data(name, data, path="<data>"):
+    """A stackup from a parsed stackup file: rows, loss_tangent, mask_loss_tangent, copper_finish (all required)."""
+    miss = [k for k in ("rows", "loss_tangent", "mask_loss_tangent", "copper_finish") if k not in data]
+    if miss:
+        raise StackupError("%s: %s missing" % (path, ", ".join(miss)))
+    return Stackup(name, [_row(path, d) for d in data["rows"]], data["loss_tangent"], data["mask_loss_tangent"],
+                   data["copper_finish"])
+
+
 def load(name):
     path = os.path.join(paths.DATA, "stackups", name + ".toml")
     try:
@@ -64,7 +77,7 @@ def load(name):
             data = tomllib.load(f)
     except FileNotFoundError:
         raise StackupError("no stackup %s (%s)" % (name, path))
-    return Stackup(name, [_row(path, d) for d in data["rows"]])
+    return from_data(name, data, path)
 
 
 def for_board(cfg):
