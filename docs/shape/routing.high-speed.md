@@ -19,3 +19,5 @@
 - 2026-11-28 · cite · RTE-18 · [#53](https://github.com/immorcoding/PCB/issues/53)：“球区外换层过孔排开到避让圈之间留铜”这次定成了具体的阵型（排法 D：每排最多 2 个、排距 0.70 mm、回流地过孔 0.60 mm；数值在接口档）。
 - 2026-11-28 · cite · RTE-18 · [#55](https://github.com/immorcoding/PCB/issues/55)：换层地过孔的 0.635 mm 写成了分叉过孔位分配的硬约束：每个信号过孔 0.635 mm 内至少一个地过孔，做不到算失败。
 - 2026-11-28 · cite · RTE-18 · [#59](https://github.com/immorcoding/PCB/issues/59)：换层地过孔 0.635 mm 用到了分叉过孔上，并决定了默认摆法的格距（排内中心距 1.00 mm，不是 0.80）。
+- 2026-11-30 · cite · RTE-19 · 长度口径做成了一个共用函数 `core/netlength.py`（封装内引线一比一、过孔按跨过的层、焊盘内折线按 KiCad 的折法），走线、规划、`len_rules` 都用它；夹具上 7 根网络和 KiCad DRC 一致到 0.0001 mm（[issue 69](https://github.com/immorcoding/PCB/issues/69)）。
+- 2026-11-30 · contradiction · RTE-16 · [差分对工具票](https://github.com/immorcoding/PCB/issues/36)定的“间隙规则按层各写一条”做不到：KiCad 10.0.8 命令行 DRC 里，限定到单层的 `diff_pair_gap` 规则不报任何违规（`docs/tools.md` K61）。`len_rules` 改成写一条取各层最小间隙、不设上限的规则，每层自己的间隙由差分对工具查（[issue 81](https://github.com/immorcoding/PCB/issues/81)、[issue 82](https://github.com/immorcoding/PCB/issues/82)）。
