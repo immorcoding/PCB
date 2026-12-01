@@ -15,7 +15,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | T3 新工程生成 | **做完**：两条路都走了，规格档 C 的模板 `templates/C-bga-065/`，加通用生成器 `project.make_project`（模板 + `board.toml`）；H743 的工程文件逐字节不变 | `b89692b`（3A）、`45bf65e`（H4a） |
 | T4 规则基准板 | **做完**：框架 `rules.fixture`，用例表是板目录的 `rules_cases.py`；和 `tests/drc_tools` 没有合并框架 | `b89692b`（3A） |
 | T5 原理图画法层和网表核对 | **做完**：画法 `schematic/sheet.py`，生成 `schematic.generate`（`[schematic] pages`），核对 `schematic.check`（意图、引脚表 `[schematic.pin_table]`、换位 `[schematic.swap]`，后两项可选），单页试画 `schematic.build --page`（代替 `try_page.sh`）；`kisch.py` 文档里的错路径已改 | `5da90d6`（3B） |
-| T6 阻抗 | **部分**：叠层有了数据文件（`Tools/KiCadDesignTools/data/stackups/JLC06161H-3313E.toml`，`core/stackup.py`，长度测量用它的过孔高度），`rules.impedance` 仍用自己写死的表 | `0922b81`（H3） |
+| T6 阻抗 | **做完**（#68）：`rules.impedance` 从叠层文件读介质、从 `board.toml` 读层用途，输出每层延时 | `0922b81`（H3） |
 | T7 指标表汇总 | **部分**：每步一张表（`copper.copper_table`、`analysis.route_table`，布局的 `place_check` / `layout_probe`），两次构建按数字比用 `analysis.compare_runs`（驱动的 `compare`）；没有一条命令出八组的整表 | `6f59732`（3D）、`0366db2`（3G） |
 | T8 铜皮草图读回、视图 | **部分**：`read --sketch` 能读回 `whole`（整合前）；视图是 `views.sketch_view`，外形和规则区仍从 `place.toml` 取，不从板文件读，没并进 `cu_sketch` | `091faea`（3C） |
 | T9 摆位辅助和粗筛 | **部分**：`placement.place` 通用（坐标在 `place.toml`，`--pcb` / `--rot` 试转向）；飞线交叉数粗筛没做 | `091faea`（3C） |
@@ -160,6 +160,8 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 **规模**：小。**依赖**：T3（叠层的单一来源）。
 
 **现状（2026-11-24）**：部分。叠层的单一来源有了（`data/stackups/<名>.toml`，`core/stackup.py`，`board.toml` 的 `[board] stackup`），`rules.impedance` 还没改成读它。
+
+**现状（2026-11-30）**：做完（#68）。`rules.impedance` 从叠层文件读介质和板厂计算器参数（`[impedance]`），从 `[layers] roles` 找每个信号层上下最近的平面，新增每层延时（ps/mm）；基准加了验证板层序的夹具 `tests/impedance/6layer_sgpsgs/`。
 
 ### T7 指标表汇总（PROC-4）
 

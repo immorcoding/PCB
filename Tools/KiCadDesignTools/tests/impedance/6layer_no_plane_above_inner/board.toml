@@ -1,0 +1,7 @@
+# Impedance benchmark, must fail: the inner signal layer L2 has no plane above it (only the outer signal layer L1).
+[board]
+name = "bench"
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "signal", "ground", "signal", "ground", "signal"]

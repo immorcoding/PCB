@@ -45,7 +45,7 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules | | | K27 |
 | core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy` | K2, K30 |
-| core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights | | `tests/planning` | K15 |
+| core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights, the fab calculator's parameters (`[impedance]`) | | `tests/planning`, `tests/impedance` | K15 |
 | core | `uuids` | (library) | deterministic uuids (uuid5 of a stable key) for what the board writers add: the same build gives the same board file | PROC-13 | `tests/uuids` | |
 | core | `boardtext` | `-m ...core.boardtext <board dir> unfill/strip/orphans <board> [GROUP ...]` | text edits of a `.kicad_pcb`: copper rows of the layer table; drop the saved fills; remove what busroute groups wrote (`<board>.busroute.json`); remove copper no group owns | RTE-12 | `tests/boardtext` (not `strip`) | K20, K25, K44, K50, K51 |
 | project | `make_project` | `-m ...project.make_project <board dir> [--new-pcb]` | `.kicad_pro` from the profile's template (`templates/<[board] template>/`) plus `board.toml` (`[project]`, `[netclasses]`, `[netclass_patterns]`), empty board with the stackup, derived footprints (`[[footprints.derived]]`), layer table; lists template rule names missing from the board's rule file | RUL-1, RUL-11, PROC-13 | demo | K2, K12, K33 |
@@ -55,7 +55,7 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 | rules | `dru_match` | `-m ...rules.dru_match <board> [--json F]` | every rule matches something (one DRC per rule, slow; the driver's `checks`) | RUL-2 | `tests/drc_tools` | K13, K14 |
 | rules | `drc_probe` | (library) | DRC on a copy with another rule file, report parsing, net lengths by probe rules | RUL-2 | `tests/drc_tools` | K13, K14, K24, K31 |
 | rules | `len_rules` | `-m ...rules.len_rules <board> [--check]` | length-window rules from `length_groups.json` into the generated block of the `.kicad_dru` | RTE-2, RTE-14 | `tests/drc_tools` | K15, K57 |
-| rules | `impedance` | `-m ...rules.impedance [--layer L]` | trace impedance on the JLC06161H-3313E stackup (2D field solver; computed, the fab's calculator rules) | RUL-3 | `tests/impedance` | |
+| rules | `impedance` | `-m ...rules.impedance layers\|z0\|diff --board <board dir>\|--stackup <name> [--layer L] --width W\|--target Z` | trace impedance and propagation delay (ps/mm) per signal layer: dielectrics from the stackup file, planes found from `[layers] roles` (nearest above and below); `--stackup` alone takes the neighbouring copper layers as references, like the fab calculator (2D field solver; computed, the fab's calculator rules) | RUL-3 | `tests/impedance` | |
 | schematic | `kisch` | (library) | schematic writer: one sheet or pages (`Design.page`), global labels; see docs/tools.md "原理图分页" | RUL-6, RUL-8 | `tests/kisch` | K18, K19 |
 | schematic | `sheet` | (library) | page-drawing helpers for the board's `sch/<page>.py` (stubs to power symbols or global labels, page-numbered references, grid units, two-pin parts; `[schematic]` power_symbols, footprints, power_copies) | RUL-6, RUL-8 | demo | K18, K19 |
 | schematic | `swap` | (library) | the swapped memory part's ball map (the page's grid `BALLS`, `[schematic.swap]` columns, balls, nc_as) and swap table (`[schematic.swap] table`), for its page's `ball_map()` (one line) and `schematic.check` | RUL-6 | demo | |
@@ -106,7 +106,7 @@ demo board (`templates/demo_board/`), `build init` / `pcb-update` and `regress -
 
 Benchmarks (`tests/`): `board_diff`, `boardtext`, `compare_runs`, `uuids` (small texts in a temp folder, R3), `busroute` (`check.py` with `bench_routes`, `bench_tune`, `bench_ties`, `bench_obstacles`;
 fixture in `bga065_bga080_6layer/`), `cu_sketch`, `drc_tools` (canary, matching, probes, length windows), `impedance` (closed
-forms and published numbers), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
+forms, published numbers, layer purposes and delay; fixtures named by layer order, e.g. `6layer_sgpsgs/`), `kisch`, `place_check` (place_check and escape_check), `planning` (measure, check, serp,
 plan; fixture `6layer_split_clock/`), `spec_check` (fixture `profile_c_6layer/` with its `routes_bus.py`), `track_shape`
 (fixture `6layer_empty/`); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
 case it stands for (ball pitch, layer count, topology), never after a board (PROC-17).
@@ -159,7 +159,7 @@ SPEC's table 本板取值 with these sources (which side rules: `templates/C-bga
 | RUL-11 方案阶段选规格档 | `board.toml [board] profile`、`spec_check` | 部分 | 选档是人定的；`spec_check` 按所选档的表查 SPEC |
 | RUL-12 BGA 按球距列计算表 | — | 未覆盖 | 计算表在规格档里手写；没有按焊盘和规则算余量的工具 |
 | RUL-2 金丝雀、每条规则匹配到对象、基准板、改规则后跑回归 | `rules.dru_canary`、`rules.dru_match`、`rules.fixture`、`regress`；驱动的 `rules`、`checks` | 覆盖 | 正文点的 `scripts/dru_canary.py` 已不存在（收件箱已有改路径的提议） |
-| RUL-3 按叠层算阻抗，用户在板厂计算器上核 | `rules.impedance` | 部分 | 只有 JLC06161H-3313E 一种叠层，写死在模块里（`data/stackups/` 有同一叠层的数据，没接上）；板厂计算器那一半是人做 |
+| RUL-3 按叠层算阻抗，用户在板厂计算器上核 | `rules.impedance` | 部分 | 叠层从 `data/stackups/<名>.toml` 读（含板厂计算器的铜厚、阻焊和蚀刻参数），层用途从 `board.toml` 的 `[layers] roles` 读，自己找每个信号层上下最近的平面，输出每层延时（ps/mm）；板厂计算器那一半是人做 |
 | RUL-4 改 `.kicad_pro` 后在用户关 KiCad 后读回核对 | `core.heavy.kicad_lock`、驱动 | 部分 | 有锁文件就不写；“关掉之后读回核对”没有工具 |
 | RUL-5 例外先问用户 | — | 未覆盖 | 交流类 |
 | RUL-6 ERC 干净、网表逐网络核对、大芯片引脚对官方表 | `schematic.build`、`schematic.check` | 覆盖 | 意图对网表、`[schematic.pin_table]`、`[schematic.swap]` |
