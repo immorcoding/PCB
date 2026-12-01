@@ -9,8 +9,10 @@ laneN, data, addr, clock, bus), default the whole bus. Prints one line per net a
 length_groups.json); --json writes every net's record (the plan reads the same records), --txt the printed text.
 
 What is measured (per net, a two-pad net):
-  length    track segments + exact arc lengths + via heights, each via counted for the layers the route really
-            changes between (KiCad's BOARD_STACKUP::GetLayerDistance, from core/stackup and [board] stackup)
+  length    the length convention (core.netlength, what KiCad's DRC measures) of the traced path: track segments +
+            exact arc lengths + via heights, each via counted for the layers the route really changes between
+            (KiCad's BOARD_STACKUP::GetLayerDistance, from core/stackup and [board] stackup), the pad-to-die of the
+            two end pads, a bend inside an end pad (or a track end inside a via) folded as KiCad does
   natural   the length with every serpentine block replaced by its chord
   blocks    serpentine blocks: runs of 3 or more arcs in which consecutive arcs are at most one segment apart and no
             via lies between them; per block the layer, ends, chord, added length and arc radius
@@ -26,6 +28,8 @@ group named by [length] window_rule (lo / hi mm relative to the clock sum).
 """
 import json, math, os, sys
 from collections import defaultdict
+
+from Tools.KiCadDesignTools.core import netlength
 
 ARC_STEP = 0.03            # points of an arc in `pieces`
 MIN_ARCS = 3               # a serpentine block has at least this many arcs (single arcs are corners)
@@ -161,16 +165,19 @@ def trace(board, net, start_refs, layers, via_h):
     while True:
         cand = [(i, e) for (i, e) in adj[(pos, layer)] if i not in used]
         if not cand:
-            if pos in vias:                       # a layer change through a via
-                nxt = [(l, [(i, e) for (i, e) in adj[(pos, l)] if i not in used]) for l in layers if l != layer]
+            # a layer change through a via: the track ends on its centre, or anywhere inside its circle (KiCad connects
+            # it so; the length convention folds that end to the centre)
+            at = pos if pos in vias else next((k for k, v in vias.items() if math.dist(v[1], pos) <= v[2] / 2), None)
+            if at is not None:
+                nxt = [(l, [(i, e) for (i, e) in adj[(at, l)] if i not in used]) for l in layers if l != layer]
                 nxt = [(l, c) for l, c in nxt if c]
                 if nxt:
                     l2 = nxt[0][0]
                     h = via_h(layer, l2)
-                    path.append(("via", vias[pos][1], layer, l2, h))
+                    path.append(("via", vias[at][1], layer, l2, h))
                     total += h
                     nv += 1
-                    layer = l2
+                    layer, pos = l2, at
                     continue
             break
         i, e = cand[0]
@@ -181,8 +188,14 @@ def trace(board, net, start_refs, layers, via_h):
         total += L
         pos = key(it["a"] if e == 1 else it["b"])
     ok = (pos == key(end.pos)) and len(used) == len(items) and len(pads) == 2
-    return {"net": net, "path": path, "len": total, "vias": nv, "ok": ok, "start": start, "end": end, "unused": len(items) - len(used),
-            "all_vias": len(vias), "pads": len(pads)}
+    # the length by the convention (core.netlength, what DRC measures): the path's tracks, arcs and vias and its two
+    # end pads (pad-to-die; a bend inside an end pad or a via folded)
+    tracks = [(it[1]["layer"], it[1]["a"], it[1]["b"]) if it[0] == "seg" else (it[1]["layer"], it[1]["a"], it[1]["m"], it[1]["b"])
+              for it in path if it[0] != "via"]
+    vs = [(it[1], vias[key(it[1])][2]) for it in path if it[0] == "via"]
+    conv = netlength.measure(tracks, vs, [start] if end is start else [start, end], via_h)
+    return {"net": net, "path": path, "len": conv["length"], "drawn": total, "conv": conv, "vias": nv, "ok": ok, "start": start,
+            "end": end, "unused": len(items) - len(used), "all_vias": len(vias), "pads": len(pads)}
 
 
 def serp_blocks(tr):
@@ -222,10 +235,7 @@ def measure_net(board, net, start_refs, layers, via_h):
     tr = trace(board, net, start_refs, layers, via_h)
     sb = [b for b in serp_blocks(tr) if b["arcs"] >= MIN_ARCS]
     extra = sum(b["run"] - b["chord"] for b in sb)
-    lay = {}
-    for it in tr["path"]:
-        if it[0] != "via":
-            lay[it[1]["layer"]] = lay.get(it[1]["layer"], 0) + it[3]
+    lay = tr["conv"]["layers"]
     pts = []
     for it in tr["path"]:
         if it[0] == "via":

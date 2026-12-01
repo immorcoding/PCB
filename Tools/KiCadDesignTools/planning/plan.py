@@ -41,6 +41,7 @@ of net names in the summary.
 import json, math, os, sys
 from collections import defaultdict
 
+from Tools.KiCadDesignTools.core import netlength
 from Tools.KiCadDesignTools.planning import check as C, measure, serp
 from Tools.KiCadDesignTools.planning.check import dist
 
@@ -166,15 +167,8 @@ class Net:
 
     # --- results
     def polyline_length(self):
-        """Length with the polyline arcs (slightly below the true arcs)."""
-        L, prev = 0.0, None
-        for it in self.items:
-            if it[0] == "t":
-                if prev is not None and prev != it[1]:
-                    L += self.plan.via_h(prev, it[1])
-                prev = it[1]
-                L += sum(dist(it[2][i], it[2][i + 1]) for i in range(len(it[2]) - 1))
-        return L
+        """Length with the polyline arcs (slightly below the true arcs), by the length convention (Plan.convention)."""
+        return self.plan.convention(self)["length"]
 
     def n_vias(self):
         return sum(1 for it in self.items if it[0] == "v")
@@ -234,18 +228,29 @@ class Plan:
     def Net(self, name):
         return Net(name, self)
 
+    def convention(self, net, skip_serp=False):
+        """core.netlength.measure of a planned net: its track pieces (without the serpentine pieces when skip_serp),
+        a via height wherever the layer changes and the board pads of the net that it starts or ends on (pad-to-die,
+        a bend inside such a pad folded): the length convention the routing and the rules use."""
+        tracks, vias, ends = [], [], []
+        for it in net.items:
+            if it[0] == "v":
+                vias.append((it[1], 0.0))
+            elif it[0] == "t":
+                if not ends:
+                    ends.append(it[2][0])
+                if not (skip_serp and it[3]):
+                    tracks += netlength.polyline(it[1], it[2])
+        last = net.end()
+        if last is not None:
+            ends.append(last)
+        keys = {netlength._k(p) for p in ends}
+        pads = [p for p in self.board.net_pads(net.name) if netlength._k(p.pos) in keys]
+        return netlength.measure(tracks, vias, pads, self.via_h)
+
     def length(self, net):
         """Length with the serpentine blocks counted by the formula (the polyline arcs are a chord approximation)."""
-        L, prev = 0.0, None
-        for it in net.items:
-            if it[0] == "t":
-                if prev is not None and prev != it[1]:
-                    L += self.via_h(prev, it[1])
-                prev = it[1]
-                if it[3]:
-                    continue                      # serpentine piece: counted below
-                pts = it[2]
-                L += sum(dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+        L = self.convention(net, skip_serp=True)["length"]
         for b in net.blocks:
             L += 2 * b["pitch"] * b["n"] + b["adds"]
         return L

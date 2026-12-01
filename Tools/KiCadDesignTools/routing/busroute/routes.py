@@ -26,6 +26,7 @@ the straight, never at a bend, and a thin piece always touches the area itself (
 is a DRC width error). A via is small (0.30 / 0.15) only when all of it is inside a rule area.
 """
 import math
+from Tools.KiCadDesignTools.core import netlength
 from .geom import RouteError, ipt, dir_of, turn, shape_errors, sharp_errors, clip, in_rect, R2
 
 
@@ -196,26 +197,30 @@ def expand(board, profile, resolved, extras=()):
     return segs, vias
 
 
-def lengths(board, resolved):
-    """{net: {"length", "track", "via_mm", "vias", "layers": {L: mm}, "direct", "ends"}} by geometry: track centre
-    lines plus, for every via, the height between the layers of the pieces before and after it (KiCad's rule;
-    a via that does not change layer adds nothing but is counted)."""
+def lengths(board, resolved, vias=()):
+    """{net: {"length", "track", "via_mm", "die", "fold", "vias", "layers": {L: mm}, "direct", "ends"}}: the length
+    convention (core.netlength, what DRC measures) of the routed pieces: track centre lines with a bend inside an end
+    pad (or a via) folded as KiCad does, every via the height between the layers it joins (a via that does not
+    change layer adds nothing but is counted), and the pad-to-die of the net's pads the route ends on.
+    vias: expand()'s [(net, p, diameter, drill, owned)] (a via's circle for the fold; without them no via fold)."""
     out = {}
+    dia = {(n, netlength._k(p)): d for (n, p, d, *_rest) in vias}
     for net, pieces in resolved.items():
-        lay, vias, vmm, prev = {}, 0, 0.0, None
+        tracks, vs, ends = [], [], set()
         for pc in pieces:
             if pc[0] == "via":
-                vias += 1
+                d = pc[2][0] if len(pc) > 2 and pc[2] else dia.get((net, netlength._k(pc[1])), 0.0)
+                vs.append((pc[1], d))
                 continue
-            lay[pc[0]] = lay.get(pc[0], 0.0) + sum(math.dist(a, c) for a, c in zip(pc[1], pc[1][1:]))
-            if prev and prev != pc[0]:
-                vmm += board.via_height(prev, pc[0])
-            prev = pc[0]
+            tracks += netlength.polyline(pc[0], pc[1])
+            ends.update((netlength._k(pc[1][0]), netlength._k(pc[1][-1])))
+        pads = [p for p in board.net_pads(net) if netlength._k(_on_grid(p.pos)) in ends]
+        m = netlength.measure(tracks, vs, pads, board.via_height)
         tr = [p for p in pieces if p[0] != "via"]
         a, c = tr[0][1][0], tr[-1][1][-1]
         dx, dy = abs(a[0] - c[0]), abs(a[1] - c[1])
-        t = sum(lay.values())
-        out[net] = {"length": round(t + vmm, 4), "track": round(t, 4), "via_mm": round(vmm, 4), "vias": vias,
-                    "layers": {k: round(v, 4) for k, v in sorted(lay.items())},
+        out[net] = {"length": round(m["length"], 4), "track": round(m["track"], 4), "via_mm": round(m["via"], 4),
+                    "die": round(m["die"], 4), "fold": round(m["fold"], 4), "vias": len(vs),
+                    "layers": {k: round(v, 4) for k, v in sorted(m["layers"].items())},
                     "direct": round(max(dx, dy) - min(dx, dy) + min(dx, dy) * R2, 4), "ends": [list(a), list(c)]}
     return out
