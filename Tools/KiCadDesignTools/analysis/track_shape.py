@@ -1,6 +1,6 @@
 """Report the track shapes a layout reviewer objects to, which DRC does not see.
 
-    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.analysis.track_shape <board.kicad_pcb> [--bends N] [--within MM] [--chamfer MM]
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.analysis.track_shape <board.kicad_pcb> [--bends N] [--within MM] [--chamfer MM] [--origin X Y]
 
 Tracks are followed from one fixed point (pad, via, junction, track end) to the next, and
 each such run is checked for:
@@ -21,7 +21,8 @@ turn across a short segment is taken from the start of the piece before it to th
 after it, so a corner followed within CHAMFER by an arc that turns on the same way is reported; a
 short segment between two tangent arcs (a serpentine leg) is not, as long as neither end is a
 corner; two segments in line (a width change) do not make a corner either. When the board has arcs, one more line counts the arc joints that are not tangent (> 1 degree).
-Coordinates are local (board mm - 100). Exit code 0 always: this is a report, the judgement is the reviewer's.
+Coordinates are local: board mm - the [board] origin of the board folder the board file is in (core.config.find:
+the nearest board.toml at or above it), or --origin X Y; board-file mm when there is neither. Exit code 0 always: this is a report, the judgement is the reviewer's.
 
 run(board) runs this report under KiCad's python (core.heavy) and returns it parsed (parse(text)): the tools that
 read the report (the route table, the bus builds' metrics, the bench) call it instead of reading the text
@@ -58,6 +59,16 @@ def parse(text):
         if l.startswith("    ") and kind:
             d["lines"][kind].append(l.strip())
     return d
+
+
+def origin(args):
+    """--origin X Y, else the [board] origin of the board folder holding the board file (args[0]), else (0, 0)."""
+    if "--origin" in args:
+        k = args.index("--origin")
+        return float(args[k + 1]), float(args[k + 2])
+    from Tools.KiCadDesignTools.core import config
+    cfg = config.find(args[0])
+    return cfg.origin if cfg else (0.0, 0.0)
 
 
 def run(board, *args):
@@ -140,9 +151,10 @@ def main(argv):
     NB = int(args[args.index("--bends") + 1]) if "--bends" in args else 3
     WITHIN = float(args[args.index("--within") + 1]) if "--within" in args else 2.0
     CHAMFER = float(args[args.index("--chamfer") + 1]) if "--chamfer" in args else 0.35
+    OX, OY = origin(args)
     b = pcbnew.LoadBoard(args[0]); mm = pcbnew.ToMM
-    L = lambda v: (round(mm(v.x) - 100, 4), round(mm(v.y) - 100, 4))     # 0.1 um: the grid busroute draws on
-    L6 = lambda v: (mm(v.x) - 100, mm(v.y) - 100)
+    L = lambda v: (round(mm(v.x) - OX, 4), round(mm(v.y) - OY, 4))     # 0.1 um: the grid busroute draws on
+    L6 = lambda v: (mm(v.x) - OX, mm(v.y) - OY)
     segs = collections.defaultdict(list)
     arcs_by = collections.defaultdict(list)                              # (net, layer) -> [(start, end, (start, mid, end) exact)]
     vias = collections.defaultdict(set)
@@ -159,7 +171,7 @@ def main(argv):
     for fp in b.GetFootprints():
         for p in fp.Pads():
             bb = p.GetBoundingBox()
-            pads[p.GetNetname()].append((mm(bb.GetLeft()) - 100, mm(bb.GetTop()) - 100, mm(bb.GetRight()) - 100, mm(bb.GetBottom()) - 100))
+            pads[p.GetNetname()].append((mm(bb.GetLeft()) - OX, mm(bb.GetTop()) - OY, mm(bb.GetRight()) - OX, mm(bb.GetBottom()) - OY))
 
     rep = collections.defaultdict(list)
     tiny = collections.Counter()

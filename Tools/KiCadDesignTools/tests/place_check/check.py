@@ -29,6 +29,11 @@ Builds a 40 x 30 mm six-layer board in a temp directory (origin 100, 100) from K
     C8 / C9    0402, pads 0.32 apart, the facing pads both on net SN               -> one net, not counted
     C10 / C11  bottom 0805 + 0402 inside rule area BGA_MCU, pads 0.45 apart        -> BGA field, not counted
 
+The values of both tools come from the board folder's board.toml ([layout], [escape_check]; issue 72: the bench's are
+the numbers the tools had built in). A copy of the board in a second folder with other values: hole keep-out 3 mm (no
+hole item), rails ^\+3V3$ (U1 has one supply pin), escape plane nets that leave out the rails (pins 1 and 14 are no
+longer `plane`, the GND pad still is); without hole_keepout / max_vias the tools exit 2 naming the key.
+
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 10 s.
 """
 import json, os, shutil, sys, tempfile
@@ -145,6 +150,16 @@ def build(path):
     return pin
 
 
+def board_toml(hole_keepout=6.0, rail=r"^\\+|VDD|VCAP", plane_nets=r"^\\+"):
+    """The bench's board.toml: ground net, origin, layer roles, place_check's values ([layout]; LAY-4's big_cap_min) and
+    escape_check's ([escape_check]); the defaults are the values the two tools had built in before issue 72."""
+    return ('[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", '
+            '"power", "signal"]\n\n[power]\nground = "GND"\n\n[layout]\nbig_cap_min = "0805"\ndecap_limit = 2.5\n'
+            'hole_keepout = %g\nhole_refs = "^H"\nhole_drill_min = 2.5\nrail = "%s"\nic = "^U"\ncap_refs = "^C"\n'
+            'decap_max_nf = 100\nsilk_height = 1.0\nsilk_refs = "^(J|TP|JP)"\ntp_refs = "^TP"\n\n'
+            '[escape_check]\nmargin = 3.0\nmax_vias = 2\ngrid = 0.025\nplane_nets = "%s"\n' % (hole_keepout, rail, plane_nets))
+
+
 def run(args):
     r = heavy.kicad_py(*args)
     return r.returncode, r.stdout.decode("utf-8", "replace")
@@ -172,9 +187,7 @@ def main():
         # the board folder: board.toml (ground net, origin, [layout] big_cap_min for place_check's LAY-4) and the rule
         # files of profile C (the busroute bench's, next to the board: SaveBoard wrote a default project file, replaced
         # here); the layers of the four-layer plan escape_check's part was written for
-        open(os.path.join(tmp, "board.toml"), "w", encoding="utf-8").write(
-            '[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", '
-            '"power", "signal"]\n\n[power]\nground = "GND"\n\n[layout]\nbig_cap_min = "0805"\n')
+        open(os.path.join(tmp, "board.toml"), "w", encoding="utf-8").write(board_toml())
         for ext in (".kicad_pro", ".kicad_dru"):
             shutil.copyfile(os.path.join(HERE, "..", "busroute", "bga065_bga080_6layer", "bench" + ext), os.path.join(tmp, "bench" + ext))
         js = os.path.join(tmp, "place.json")
@@ -206,6 +219,32 @@ def main():
         want("spacing one net", rows("same_net"), [("C8.2", "C9.1", 0.32, 0.3556, "track")])
         want("spacing BGA field", [(r["a"], r["b"], r["gap"], r["need"], r["area"]) for r in S["bga_field"]], [("C10.2", "C11.1", 0.45, 0.48, "BGA_MCU")])
 
+        # the values come from the board folder: other values there change the result; a missing one stops (exit 2)
+        alt = os.path.join(tmp, "alt")
+        os.makedirs(alt)
+        for ext in (".kicad_pro", ".kicad_dru", ".kicad_pcb"):
+            shutil.copyfile(os.path.join(tmp, "bench" + ext), os.path.join(alt, "bench" + ext))
+        alt_pcb = os.path.join(alt, "bench.kicad_pcb")
+        open(os.path.join(alt, "board.toml"), "w", encoding="utf-8").write(board_toml(hole_keepout=3.0, rail=r"^\\+3V3$"))
+        ja = os.path.join(tmp, "alt.json")
+        rc, out = run(["Tools.KiCadDesignTools.placement.place_check", alt_pcb, "--edge", "J1=L", "--json", ja])
+        A = json.load(open(ja, encoding="utf-8")) if os.path.isfile(ja) else {}
+        want("other values (the board file's folder): hole keep-out, rails",
+             (A.get("hole_keepout_mm"), A.get("hole"), A.get("decoupling", {}).get("per_ic", {}).get("U1", {}).get("pins")), (3.0, [], 1))
+        open(os.path.join(alt, "board.toml"), "w", encoding="utf-8").write(board_toml().replace("hole_keepout = 6\n", ""))
+        rc, out = run(["Tools.KiCadDesignTools.placement.place_check", alt_pcb])
+        want("missing [layout] hole_keepout: exit 2 naming it", (rc, "hole_keepout" in out), (2, True))
+        open(os.path.join(alt, "board.toml"), "w", encoding="utf-8").write(board_toml(plane_nets="^NONE$"))
+        jb = os.path.join(tmp, "alt_escape.json")
+        rc, out = run(["Tools.KiCadDesignTools.placement.escape_check", alt, alt_pcb, "--ref", "U1", "--window", "12", "7", "28", "23",
+                       "--layers", "L1", "L4", "L6", "--json", jb])
+        B = json.load(open(jb, encoding="utf-8"))["U1"] if os.path.isfile(jb) else {}
+        want("escape: [escape_check] plane_nets without the rails", [B.get(k, {}).get("status") == "plane" for k in ("1", "14", "17")],
+             [False, False, True])
+        open(os.path.join(alt, "board.toml"), "w", encoding="utf-8").write(board_toml().replace("max_vias = 2\n", ""))
+        rc, out = run(["Tools.KiCadDesignTools.placement.escape_check", alt, alt_pcb, "--ref", "U1"])
+        want("escape: missing [escape_check] max_vias: exit 2 naming it", (rc, "max_vias" in out), (2, True))
+
         je = os.path.join(tmp, "escape.json")
         # escape_check reads the same board folder (written above)
         rc, out = run(["Tools.KiCadDesignTools.placement.escape_check", tmp, path, "--ref", "U1", "--window", "12", "7", "28", "23",
@@ -224,7 +263,7 @@ def main():
             return 1
         print("OK place_check: 29/30 placed, 1 parked, outside 1, overlap 1, hole 1, keepout 1, under 1, decoupling "
               "2.000 / 3.000 mm, silk 1, spacing 2 (track, via; one net 1, BGA field 1 apart, one pair passes); "
-              "escape_check: local 1, plane 3, blocked 1, out via 1 x12")
+              "escape_check: local 1, plane 3, blocked 1, out via 1 x12; values from the board folder (other values change the result, a missing one exits 2)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

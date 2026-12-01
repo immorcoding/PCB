@@ -9,6 +9,7 @@
     cfg.get("layout.edges", {})                   # any value by dotted path
     cfg.rules()                                   # the rule values of the board's .kicad_pro / .kicad_dru (busroute Profile)
     cfg.copper_sketch(), cfg.copper_plane()       # the copper sketch; its plane clearance and minimum width (mm)
+    config.find("stm32h743_sdram/out/route/x.kicad_pcb")   # the board folder holding a board file (or None)
     python -m Tools.KiCadDesignTools.core.config <board dir>       # print the checked configuration
 
 Layer roles: signal, ground, power, mixed (a ground or power layer is a plane layer: busroute refuses tracks on it,
@@ -220,6 +221,20 @@ class Board:
 
 def load(path):
     return Board(path)
+
+
+def find(path):
+    """The board folder a board file belongs to: the nearest folder at or above the file's folder that holds a
+    board.toml (a board folder, or its out/<step>/ copies), loaded; None when there is none. The tools that take
+    only a board file read their board values (origin, ground net ...) through it."""
+    d = os.path.dirname(os.path.abspath(path))
+    while True:
+        if os.path.isfile(os.path.join(d, "board.toml")):
+            return Board(d)
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
 
 
 def main(argv):

@@ -3,9 +3,10 @@
     python -m Tools.KiCadDesignTools.tests.compare_runs.check
 
 Two small out trees in a temp directory (a busroute group's metrics.json, a DRC report, a rule fixture report, a
-table with a time and a path in it): the same numbers with other times, paths and timing keys compare equal; a DRC
-type count, a net length beyond --tol, a fixture FAIL line and a file on one side only are reported; empty trees give
-exit 2. Directions (PROC-4): a tree "worse" that moves one item of each kind the wrong way (lower is better: DRC by
+table with a time and a path in it, a JSON and a text report under names the tool has no list of, the bookkeeping
+files <board>.busroute.json / <board>.finish.json): the same numbers with other times, paths and timing keys compare
+equal; a DRC type count, a net length beyond --tol, a fixture FAIL line, the two reports with unlisted names and a
+file on one side only are reported, the bookkeeping files are not; empty trees give exit 2. Directions (PROC-4): a tree "worse" that moves one item of each kind the wrong way (lower is better: DRC by
 type, unconnected, track_shape, geometry findings, vias of a net in a group with a via limit, a lane's spread, tuning
 shortfall, decoupling over the limit, a pour piece without a via in pieces_*.json and pour_islands.txt, a rule that
 matches nothing; higher is better: nets built, the verdict ok, balls with a way out) and one of each the right way
@@ -39,6 +40,12 @@ def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x
     w("route/table.txt", "route step: %d s\nboard %s/b.kicad_pcb\nlane spread 0.6 mm\n" % (seconds, path))
     if extra_file:
         w("route/orphans.txt", "orphans: 0 item(s) owned by no group removed\n")
+    # reports under names this tool has never heard of (a board's own stems, a new tool's report) are compared too;
+    # the steps' bookkeeping of what they wrote (<board>.busroute.json, <board>.finish.json) is not a report
+    w("copper/slots_inner.json", {"slots": [{"length": length}]})
+    w("layout/fanout_report.txt", "balls without a stub: %d\n" % drc_extra)
+    w("route/bench.busroute.json", {"items": [length]})
+    w("finish/bench.finish.json", {"vias": [[length, 1.0]]})
     # the direction cases: one item of each kind (base, worse with k = +1, better with k = -1), plain measurements
     j = max(k, 0)
     w("route/bus/metrics.json", {
@@ -88,7 +95,9 @@ def main():
         diff = {f: {k for k, _, _ in v.get("differences", [])} for f, v in j.items()}
         m = os.path.join("route", "sdram", "metrics.json")
         want = {m: {"len_drc.FMC_D0", "len_geom.FMC_D0"}, os.path.join("finish", "drc.json"): {"violations.silk_over_copper"},
-                os.path.join("rules", "rules_fixture.txt"): {"line0000", "line0001"}}
+                os.path.join("rules", "rules_fixture.txt"): {"line0000", "line0001"},
+                os.path.join("copper", "slots_inner.json"): {"slots[0].length"},
+                os.path.join("layout", "fanout_report.txt"): {"line0000"}}
         got = {f: k for f, k in diff.items() if k}
         if rc != 1 or got != want or j.get(os.path.join("route", "orphans.txt")) != {"only_in": "B"}:
             bad.append("differences: exit %d, got %s, one side %s; expected %s and orphans.txt only in B\n%s"

@@ -82,15 +82,23 @@ def routes():
     return segs, arcs
 
 
+def board_toml(d, origin):
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(
+        '[board]\nname = "shapes"\norigin = %s\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", "power", "signal"]\n' % origin)
+
+
 def main(argv):
     t0 = time.time()
     tmp = tempfile.mkdtemp(prefix="track_shape_")
     fails = []
     try:
-        src = os.path.join(tmp, "empty.kicad_pcb")
+        main_dir = os.path.join(tmp, "main")                         # a board folder: its board.toml gives the origin
+        os.makedirs(main_dir)
+        board_toml(main_dir, "[100.0, 100.0]")
+        src = os.path.join(main_dir, "empty.kicad_pcb")
         shutil.copyfile(os.path.join(HERE, "6layer_empty", "empty.kicad_pcb"), src)
         segs, arcs = routes()
-        dst = os.path.join(tmp, "shapes.kicad_pcb")
+        dst = os.path.join(main_dir, "shapes.kicad_pcb")
         write(src, dst, "shapes", segs, [], [], (100.0, 100.0), CU, arcs=arcs)
         shape = track_shape.run(dst)                                 # the parser the route table and busroute use
         out = shape["text"]
@@ -104,6 +112,17 @@ def main(argv):
             fails.append("sharp on %r, expected A and D\n%s" % (sharp, out))
         if not re.search(r"^    C F\.Cu at \(4\.0, 7\.0\): an arc joint turns 30\.0 deg", out, re.M):
             fails.append("the arc joint of C is not reported as 30 degrees\n%s" % out)
+        # the origin of the coordinates: the [board] origin of the board folder holding the board file (above: origin
+        # 100, 100), another folder's origin, none (board-file coordinates) outside a board folder
+        for sub, origin, at in (("other", "[90.0, 95.0]", "(14.0, 12.0)"), ("loose", None, "(104.0, 107.0)")):
+            d = os.path.join(tmp, sub)
+            os.makedirs(d)
+            if origin:
+                board_toml(d, origin)
+            shutil.copyfile(dst, os.path.join(d, "shapes.kicad_pcb"))
+            o = track_shape.run(os.path.join(d, "shapes.kicad_pcb"))["text"]
+            if "C F.Cu at %s: an arc joint" % at not in o:
+                fails.append("origin %s: the arc joint of C is not at %s\n%s" % (origin, at, o))
     finally:
         keep = "--keep" in argv or fails
         if fails:

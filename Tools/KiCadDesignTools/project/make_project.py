@@ -45,16 +45,17 @@ def stackup_text(st):
     for r in st.rows:
         if r[0] == "mask":
             side = "Top" if r[1].startswith("F") else "Bottom"
-            out.append('\t\t\t(layer "%s" (type "%s Solder Mask") (thickness %g) (material "%s") (epsilon_r %g) (loss_tangent 0))'
-                       % (r[1], side, r[2], r[3], r[4]))
+            out.append('\t\t\t(layer "%s" (type "%s Solder Mask") (thickness %g) (material "%s") (epsilon_r %g) (loss_tangent %g))'
+                       % (r[1], side, r[2], r[3], r[4], st.mask_loss_tangent))
         elif r[0] == "cu":
             out.append('\t\t\t(layer "%s" (type "copper") (thickness %g))' % (r[1], r[2]))
         else:
             n += 1
-            subs = " addsublayer ".join('(thickness %g) (material "%s") (epsilon_r %g) (loss_tangent 0.02)' % s for s in r[2])
+            subs = " addsublayer ".join('(thickness %g) (material "%s") (epsilon_r %g) (loss_tangent %g)' % (s + (st.loss_tangent,))
+                                        for s in r[2])
             out.append('\t\t\t(layer "dielectric %d" (type "%s") %s)' % (n, r[1], subs))
     out += ['\t\t\t(layer "B.Paste" (type "Bottom Solder Paste"))', '\t\t\t(layer "B.SilkS" (type "Bottom Silk Screen"))',
-            '\t\t\t(copper_finish "ENIG")', '\t\t\t(dielectric_constraints yes)', '\t\t)']
+            '\t\t\t(copper_finish "%s")' % st.copper_finish, '\t\t\t(dielectric_constraints yes)', '\t\t)']
     return "\n".join(out) + "\n"
 
 

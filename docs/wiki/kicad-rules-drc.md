@@ -14,6 +14,7 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 | #44 | GitHub issue immorcoding/PCB#44“实测 KiCad 的差分对 DRC：五个小板实验”的结果评论 | 2026-11-26，已关闭；KiCad 10.0.8 | 实验号 E1–E5 | 笔记-差分DRC 的摘要，同一批运行 |
 | 规则说明 | `main@c089bc0:docs/design-rules.md` 的“已知陷阱”“验证记录（2026-11-12，KiCad 10.0.8）”两节 | 2026-11-12 起陆续记；KiCad 10.0.8 | 小节名 | 项目在测试板和实际板（四层板、H743 铜皮原型）上踩到的现象，没有附报告原文 |
 | 规格档A | `main@f99f491:docs/rule-profiles/A-general.md` 的“已知陷阱（四层板上新踩的）” | 2026-11-12 记（最早见 `be4fab2` 的 `docs/design-rules.md`）；KiCad 10.0.8 | 列表名 | 逐字；记的是四层板 `steval_fcu001v2` 上踩到的现象 |
+| #69 | GitHub issue immorcoding/PCB#69 的 PR #116；夹具和检查在 `main@e1bf77c:Tools/KiCadDesignTools/tests/len_rules/`（`6layer_pairs_die/`、`check.py`），记录在 `docs/tools.md` K61 | 2026-11-30；KiCad 10.0.8，Windows 11 | 条目号 K61 | 夹具板上跑命令行 DRC；只有这一块夹具板、一对线 |
 | 笔记-6层 | `research/jlc-6layer-capability@33905cb:docs/research/jlc-6layer-capability.md` | 2026-11-15 | 小节 | 逐字 |
 
 ## 规则文件写错时
@@ -158,6 +159,8 @@ KiCad 自定义规则（`.kicad_dru`）和 DRC 实际怎样表现：规则文件
 
 - 源码读法：两个耦合段的最近点连线上用铜 R 树查有没有别的铜（排除自身、与耦合段端点相连的走线和过孔、从焊盘出线的那一根），没有才算耦合（依据：`extractDiffPairCoupledItems`）。 `笔记-差分工具 §3.4` · 推断
 - 实测只在**重叠段的起点**查一条横线：宽对（间隙 0.75）中间 x = 5、靠近两端不压线 x = 0.3 / 9.7、正好在终点 x = 10 的 GND 过孔都不挡；圆心在起点 x = 0 的 GND 过孔让整段 10 mm 不算耦合（rs2）。 `笔记-差分DRC E5C–E5H` · 实测
+
+- 限定了层的 `diff_pair_gap` 规则在命令行 DRC 里一条也不报：同一对线在 F.Cu 和 In2.Cu 上间隙都是 0.15，规则 `(constraint diff_pair_gap (min 0.2mm))` 不限层时两层都报；加上 `(layer "In2.Cu")`、`(layer "L3_SIG")`（层的用户名）、`(layer inner)`，或在条件里写 `A.Layer == 'In2.Cu'`，都是 0 条。同样的 `(layer "In2.Cu")` 写在 `track_width` 规则上照常生效。 `#69 K61` · 实测
 
 ### 补偿凸起（凸起都在 P 上，基线 10 mm）
 
