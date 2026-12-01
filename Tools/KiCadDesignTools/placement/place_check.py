@@ -3,31 +3,30 @@ distances, room between neighbouring parts.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.placement.place_check <board> [options] [--json <out.json>]
 
-Options:
+The board's values come from its board folder: --rules DIR, else the folder the board file is in (core.config.find);
+no value is built in (exit 2 when one is missing). Each option below overrides its board.toml key.
   --edge REF=SIDE         connector REF belongs on board side L, R, T or B (repeatable). Its courtyard may
                           cross that side, and the table reports how far its body (F.Fab / B.Fab outline,
                           courtyard when there is none) stands back from the edge (negative = sticks out).
-  --hole-keepout MM       radius of the keep-out around each mounting hole centre (default 6). Holes are
-                          footprints whose reference starts with --holes (default H) and that have a hole of
-                          at least 2.5 mm.
+  --hole-keepout MM       [layout] hole_keepout: radius of the keep-out around each mounting hole centre. Holes are
+                          footprints whose reference matches --holes ([layout] hole_refs, a regex) and that have a
+                          hole of at least [layout] hole_drill_min mm.
   --allow-under REF,...   bottom parts may sit under the pads of these top parts (agreed BGA decoupling, LAY-5)
-  --rail REGEX            nets that count as supply rails for decoupling (default: starts with + or contains
-                          VDD or VCAP)
-  --ic REGEX              references that are ICs (default ^U)
+  --rail REGEX            [layout] rail: nets that count as supply rails for decoupling
+  --ic REGEX              [layout] ic: references that are ICs; [layout] cap_refs (no option): capacitors
   --not-supply REF.PIN,.. IC pins on a rail that are not supply inputs (regulator outputs, enables tied to a rail)
-  --small NF              capacitors up to this value are the per-pin decoupling (default 100)
-  --limit MM              per-pin distance limit for those (required: the rule profile's value, which the board
-                          gives in board.toml [layout] decap_limit; the build driver passes it, LAY-2)
-  --ground NET            the ground net: a decoupling capacitor has one pad on it (required: board.toml [power]
-                          ground; the build driver passes it)
-  --silk MM              text height for LAY-8 (default 1.0, the board's silk minimum); a character is taken
+  --small NF              [layout] decap_max_nf: capacitors up to this value are the per-pin decoupling
+  --limit MM              [layout] decap_limit: per-pin distance limit for those (the rule profile's value, LAY-2)
+  --ground NET            [power] ground: a decoupling capacitor has one pad on it
+  --silk MM               [layout] silk_height: text height for LAY-8 (the board's silk minimum); a character is taken
                           as 0.9 x this wide. Reported, not enforced (the silk itself is the finishing stage)
-  --silk-refs REGEX       parts that need room (default ^(J|TP|JP))
-  --origin X Y            subtract this from board coordinates in the report (default 100 100)
-  --rules DIR             the board folder whose rule files give LAY-4's values (core.config cfg.rules(): track
-                          width, clearance and via inside the rule areas; outside them the narrowest net class and the
-                          smallest class via) and whose board.toml [layout] big_cap_min names the big capacitors; the
-                          build driver passes it. Without it the spacing check is skipped
+  --silk-refs REGEX       [layout] silk_refs: parts that need room; of them [layout] tp_refs (no option) are test
+                          points (room for their name), the rest headers
+  --origin X Y            [board] origin: subtracted from board coordinates in the report
+  --rules DIR             the board folder (values above) whose rule files give LAY-4's values (core.config
+                          cfg.rules(): track width, clearance and via inside the rule areas; outside them the
+                          narrowest net class and the smallest class via) and whose board.toml [layout] big_cap_min
+                          names the big capacitors; the build driver passes it. Without it the spacing check is skipped
   --big-cap-min SIZE      overrides [layout] big_cap_min: an imperial size code ("0805": capacitors of that length
                           code or longer) or a body length in mm (the F.Fab / B.Fab outline's long side)
 
@@ -68,26 +67,42 @@ from pcbnew import ToMM
 AREA_EPS = 0.001          # mm2
 
 
+# option -> board.toml key: the board folder's value unless the option is given (no value is built in, issue 72)
+FROM_BOARD = {"hole_keepout": "layout.hole_keepout", "holes": "layout.hole_refs", "hole_drill_min": "layout.hole_drill_min",
+              "rail": "layout.rail", "ic": "layout.ic", "caps": "layout.cap_refs", "small": "layout.decap_max_nf",
+              "limit": "layout.decap_limit", "ground": "power.ground", "silk": "layout.silk_height",
+              "silk_refs": "layout.silk_refs", "tps": "layout.tp_refs"}
+
+
 def opts(argv):
     p = argparse.ArgumentParser()
     p.add_argument("board")
     p.add_argument("--edge", action="append", default=[])
-    p.add_argument("--hole-keepout", type=float, default=6.0)
-    p.add_argument("--holes", default="H")
+    p.add_argument("--hole-keepout", type=float)
+    p.add_argument("--holes")
     p.add_argument("--allow-under", default="")
-    p.add_argument("--rail", default=r"^\+|VDD|VCAP")
-    p.add_argument("--ic", default=r"^U")
+    p.add_argument("--rail")
+    p.add_argument("--ic")
     p.add_argument("--not-supply", default="")
-    p.add_argument("--small", type=float, default=100.0)
-    p.add_argument("--limit", type=float, required=True)
-    p.add_argument("--ground", required=True)
-    p.add_argument("--silk", type=float, default=1.0)
-    p.add_argument("--silk-refs", default=r"^(J|TP|JP)")
-    p.add_argument("--origin", nargs=2, type=float, default=[100.0, 100.0])
+    p.add_argument("--small", type=float)
+    p.add_argument("--limit", type=float)
+    p.add_argument("--ground")
+    p.add_argument("--silk", type=float)
+    p.add_argument("--silk-refs")
+    p.add_argument("--origin", nargs=2, type=float)
     p.add_argument("--rules")
     p.add_argument("--big-cap-min")
     p.add_argument("--json")
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    from Tools.KiCadDesignTools.core import config
+    cfg = config.load(a.rules) if a.rules else config.find(a.board)
+    if cfg is None:
+        raise config.ConfigError("%s is in no board folder (board.toml) and --rules names none: no board values" % a.board)
+    for k, key in FROM_BOARD.items():
+        if getattr(a, k, None) is None:
+            setattr(a, k, cfg.need(key))
+    a.origin = a.origin or list(cfg.origin)
+    return a
 
 
 def cap_nf(value):
@@ -239,7 +254,7 @@ def measure(a):
     # mounting-hole keep-out
     holes = []
     for p in placed:
-        if p.ref.startswith(a.holes) and any(ToMM(pd.GetDrillSize().x) >= 2.5 for pd in p.fp.Pads()):
+        if re.search(a.holes, p.ref) and any(ToMM(pd.GetDrillSize().x) >= a.hole_drill_min for pd in p.fp.Pads()):
             holes.append((p.ref, (ToMM(p.fp.GetPosition().x), ToMM(p.fp.GetPosition().y))))
     hk = []
     for p in placed:
@@ -326,7 +341,7 @@ def measure(a):
     icre = re.compile(a.ic)
     caps = []
     for p in placed:
-        if not p.ref.startswith("C"):
+        if not re.search(a.caps, p.ref):
             continue
         nf = cap_nf(p.fp.GetValue())
         pads = list(p.fp.Pads())
@@ -389,7 +404,7 @@ def measure(a):
         if not sr.search(p.ref):
             continue
         others = [q for q in placed if q is not p and q.bottom == p.bottom and near(p, q, 6)]
-        if p.ref.startswith("TP"):
+        if re.search(a.tps, p.ref):
             text = p.fp.GetValue()
             w, h = len(text) * 0.9 * a.silk + 0.3, a.silk + 0.3
             x0, y0, x1, y1 = p.bbox
@@ -423,10 +438,10 @@ def measure(a):
 SIZE_CODE = re.compile(r"(?<!\d)(\d{4})_\d{4}Metric")
 
 
-def big_capacitor(p, big):
+def big_capacitor(p, big, caps):
     """True when part p is a capacitor of at least `big`: an imperial code ("0805": length code, the first two digits,
     compared) or a body length in mm (long side of the Fab outline, else of the courtyard)."""
-    if big is None or not p.ref.startswith("C"):
+    if big is None or not re.search(caps, p.ref):
         return False
     if isinstance(big, str) and re.fullmatch(r"\d{4}", big.strip()):
         m = SIZE_CODE.search(str(p.fp.GetFPID().GetLibItemName()))
@@ -478,7 +493,7 @@ def spacing(a, board, placed, L):
         if bs:
             box[p.ref] = (min(x[0] for x in bs), min(x[1] for x in bs), max(x[2] for x in bs), max(x[3] for x in bs))
     apart = lambda u, v, m: u[0] > v[2] + m or v[0] > u[2] + m or u[1] > v[3] + m or v[1] > u[3] + m
-    bigs = {p.ref for p in placed if big_capacitor(p, big)}
+    bigs = {p.ref for p in placed if big_capacitor(p, big, a.caps)}
     counted, same_net, field, n_pairs = [], [], [], 0
     nat = lambda r: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", r)]
     parts = sorted((p for p in placed if p.ref in box), key=lambda p: nat(p.ref))     # pairs and rows in reference order
@@ -566,7 +581,12 @@ def report(R):
 
 
 def main(argv):
-    a = opts(argv)
+    from Tools.KiCadDesignTools.core import config
+    try:
+        a = opts(argv)
+    except config.ConfigError as e:
+        print("place_check: %s" % e)
+        return 2
     R = measure(a)
     report(R)
     if a.json:

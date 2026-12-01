@@ -4,7 +4,8 @@
     python -m Tools.KiCadDesignTools.views.place_view <board dir> draw [x0 y0 x1 y1 name]          writes <board dir>/out/layout/placement.png (or <name>.png)
 
 Two steps because KiCad's Python has no matplotlib. Local mm (board-file mm minus [board] origin). Top pads red,
-bottom pads blue, through-hole grey; courtyards as outlines (bottom dashed); references at the centre.
+bottom pads blue, through-hole grey; courtyards as outlines (bottom dashed); references at the centre; in a window the
+pads' net names, without the prefix board.toml [place_view] label_strip (none when it is not given).
 """
 import json, os, sys
 
@@ -48,6 +49,7 @@ def draw(cfg, win=None, name="placement"):
     from matplotlib.patches import Rectangle
     OUT, JS = files(cfg)
     d = json.load(open(JS))
+    strip = cfg.get("place_view.label_strip", "")
     if win:
         x0, y0, x1, y1 = win
     else:                       # the board, grown to the courtyards of placed parts that overhang its edge
@@ -68,7 +70,7 @@ def draw(cfg, win=None, name="placement"):
         for a, b_, c, e, kind, net in p["pads"]:
             ax.add_patch(Rectangle((a, b_), c - a, e - b_, fc=col[kind], ec="none", alpha=0.75))
             if win and (c - a) * scale > 0.25 and net:
-                ax.text((a + c) / 2, (b_ + e) / 2, net.replace("FMC_", ""), fontsize=4, ha="center", va="center")
+                ax.text((a + c) / 2, (b_ + e) / 2, net.replace(strip, "") if strip else net, fontsize=4, ha="center", va="center")
         ax.text((bx[0] + bx[2]) / 2, bx[1] - 0.05 if win else (bx[1] + bx[3]) / 2, p["ref"], fontsize=6 if win else 4.5,
                 ha="center", va="bottom" if win else "center", color="#1a3f7a" if p["bot"] else "black")
     ax.set_xlim(x0, x1); ax.set_ylim(y1, y0); ax.set_aspect("equal"); ax.grid(True, lw=0.2)

@@ -14,7 +14,7 @@ with the length and both ends in local and board-file coordinates; --via-labels 
 (without the prefix [copper_view] label_strip).
 
 board.toml [copper_view]: layers (drawn when none are given), colours ({net: [r, g, b]}; other nets get a colour from
-their name), label_strip; the origin is [board] origin. Arcs are drawn by finishing.pour.arc_pts.
+their name), label_strip; the origin is [board] origin, the ground net (its vias dark green) [power] ground. Arcs are drawn by finishing.pour.arc_pts.
 """
 import colorsys, json, os, sys, zlib
 import pcbnew
@@ -43,6 +43,7 @@ def main(argv):
     FIXED.clear()
     FIXED.update({n: tuple(c) for n, c in cv.get("colours", {}).items()})
     OX, OY = cfg.origin
+    ground = cfg.need("power.ground")
     strip = cv.get("label_strip", "")
     args = [a for a in argv if not a.startswith("--")]
     sc = float(argv[argv.index("--scale") + 1]) if "--scale" in argv else 14.0
@@ -136,7 +137,7 @@ def main(argv):
         for t in b.GetTracks():
             if t.Type() == pcbnew.PCB_VIA_T:
                 c, r = P(t.GetPosition()), mm(t.GetWidth(pcbnew.F_Cu)) / 2 * sc
-                d.ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=(255, 255, 255), outline=colour(t.GetNetname()) if t.GetNetname() != "GND" else (40, 90, 40), width=2)
+                d.ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=(255, 255, 255), outline=colour(t.GetNetname()) if t.GetNetname() != ground else (40, 90, 40), width=2)
             elif t.GetLayer() == layer and t.Type() == pcbnew.PCB_ARC_T:     # serpentine arcs as arcs, not chords
                 from Tools.KiCadDesignTools.finishing import pour as finish_pour
                 s_, m_, e_ = t.GetStart(), t.GetMid(), t.GetEnd()

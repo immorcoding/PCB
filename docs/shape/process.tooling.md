@@ -38,3 +38,6 @@
 - 2026-11-30 · friction · PROC-17 · 依据里写整板重建约 27 分钟，2026-11-30 实测 `build stm32h743_sdram all` 41.7 分钟；`regress` 整套实测 5.7 分钟（14 个基准）。
 - 2026-11-30 · friction · PROC-17 · “逐字节”重建在 `core.autocrlf=true` 的检出上只对入库内容成立：板文件、原理图、`finish.json` 写回时是 CRLF。用户 2026-11-30 定：换行符差异不算，内容一致就行。
 - 2026-11-30 · cite · PROC-17 · 阻抗基准的新夹具按层序命名（`6layer_sgpsgs`、`6layer_sgssps`）。
+- 2026-11-30 · cite · PROC-18 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：“小改后验”一类的工具把写死的取值挪进了数据文件（`board.toml`、`silk.toml`、`place.toml`、叠层文件），逻辑没动、预期数字没变；清查时没读完的四个模块和工程模板补查了，属于模型改动的发现列在票上，留给各自的票。
+- 2026-11-30 · contradiction · PROC-18 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：工具索引写 `build init` 只取演示板的文件结构，实际把演示板的内容（H743 / SDRAM 的数据）整份复制；模板 C 的规则文件和规则用例也绑着 `BGA_MCU` / `BGA_SDRAM` 和 `HSE_*` 网络。起 RK3568 板时要留意，可能要另开一张骨架模板的票。
+- 2026-11-30 · friction · PROC-17 · [issue 72](https://github.com/immorcoding/PCB/issues/72) 合并后 H743 板在 main 上的 `sch`、`layout`、`finish` 三步会停在新的必填项上，只能从标签 `h743-toolchain` 重建（规则里写明的后果，第一次真的发生）。

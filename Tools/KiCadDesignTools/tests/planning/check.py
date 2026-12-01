@@ -181,8 +181,19 @@ def main(argv):
         for w in want_lines:
             if w not in txt:
                 F("measure report lacks %r:\n%s" % (w, "\n".join(txt)))
-        # ---- check: the present routes are clean
+        # ---- the serpentine limits: the fixture's [plan.limits] (no routes file here), all of them; none built in
         rules = C.Rules.of(cfg, board)
+        if rules.limits != cfg.need("plan.limits"):
+            F("limits %r, expected board.toml [plan.limits] %r" % (rules.limits, cfg.need("plan.limits")))
+        bare = config.load(tmp)
+        del bare.data["plan"]["limits"]["keep"]
+        try:
+            C.Rules.of(bare, board)
+            F("[plan.limits] without keep: no error")
+        except config.ConfigError as e:
+            if "keep" not in str(e):
+                F("[plan.limits] without keep: the message does not name it: %s" % e)
+        # ---- check: the present routes are clean
         Pl = Plan(cfg, board, rules)
         P = C.board_prims(board, rules, G["bus"])
         for n in G["bus"]:

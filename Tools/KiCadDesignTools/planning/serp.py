@@ -10,7 +10,7 @@
 
 The geometry is busroute tune.py's (RTE-2): arcs of radius pitch / 2, a block takes 2 pitch n of straight and adds
 n (2a - (4 - pi) p), with 4 - pi written 0.858 as RTE-2 writes it. The limits are the routes file's TUNING
-(busroute tune.DEFAULTS where it says nothing): keep (straight at each end of a block), amp .. amp_max (height
+(or board.toml [plan.limits] without a routes file; every key, none built in): keep (straight at each end of a block), amp .. amp_max (height
 window), clr (serpentine copper to other copper), area_gap (to a rule-area edge); and board.toml [plan]
 block_free_layers (layers whose blocks stay outside the rule areas).
 """

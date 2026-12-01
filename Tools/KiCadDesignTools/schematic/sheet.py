@@ -15,11 +15,15 @@ page:
 The board's values come from board.toml through configure(cfg), which generate calls before it imports the pages:
   LIB      [board] lib: the project symbol library (<lib>.kicad_sym) and footprint library (<lib>.pretty)
   POWER    [schematic] power_symbols: nets drawn with power symbols
-  FP       [schematic.footprints]: short name -> footprint; the helpers use the keys C0402 C0603 C0805 C1206
-           (cap_fp), R0402 (R), R0603 R0805 (link), TP_1.5 (tp)
+  FP       [schematic.footprints]: short name -> footprint
   COPIES   [schematic.power_copies]: a power net without a stock symbol -> the stock one copied under its name
   CFG      the board itself (Tools.KiCadDesignTools.schematic.swap reads [schematic.swap] through it)
 FP and POWER are filled in place, so `from ...sheet import FP` in a page sees the board's table.
+Read only when a helper needs them (a page that always names its footprints needs none of these):
+  [power] ground                 the net a capacitor's other pin goes to (C, caps) and that is drawn as a ground symbol
+  [schematic] cap_sizes          [[up to uF, short name], ...] in order, the last may be inf: C / caps without fp
+  [schematic.defaults]           resistor (R), test_point (tp), link (link): short names of FP
+  [schematic.link_ratings]       short name -> the Rating field of a 0 ohm link of that size
 
 Connectivity is judged from the exported netlist (RUL-6, Tools.KiCadDesignTools.schematic.check), never from the
 drawing.
@@ -39,7 +43,8 @@ CFG = None                           # the board (core.config), for schematic.sw
 
 
 def configure(cfg):
-    """The board's library name, power nets, footprint table and power-symbol copies from board.toml."""
+    """The board's library name, power nets, footprint table and power-symbol copies from board.toml (the values a
+    helper reads only when it needs one: through CFG, need())."""
     global LIB, CFG
     CFG = cfg
     LIB = cfg.need("board.lib")
@@ -51,7 +56,16 @@ def configure(cfg):
     COPIES.update(cfg.get("schematic.power_copies", {}))
 
 
-PWR_ROT = {  # (is GND, direction away from the pin) -> power symbol rotation
+def need(key):
+    """A board value a helper needs ([power] ground, [schematic] cap_sizes, ...): stops naming it when it is missing."""
+    return CFG.need(key)
+
+
+def is_ground(net):
+    return net == CFG.get("power.ground")
+
+
+PWR_ROT = {  # (is the ground net, direction away from the pin) -> power symbol rotation
     (True, (-1, 0)): 270, (True, (1, 0)): 90, (True, (0, -1)): 180, (True, (0, 1)): 0,
     (False, (-1, 0)): 90, (False, (1, 0)): 270, (False, (0, -1)): 0, (False, (0, 1)): 180,
 }
@@ -63,11 +77,14 @@ def P(i, j):
 
 
 def cap_fp(value):
-    """Default capacitor footprint by value: up to 100 nF 0402, up to 4.7 uF 0603, 10 uF 0805, above 1206."""
+    """Default capacitor footprint by value: the first of [schematic] cap_sizes ([up to uF, short name]) that holds."""
     v = value.lower().split()[0]         # "470nF X7R" -> "470nf"; "4.7 uF" must be written "4.7uF"
     num = float("".join(ch for ch in v if ch.isdigit() or ch == ".") or 0)
     uf = num * (1e-6 if "pf" in v or v.endswith("p") else 1e-3 if "nf" in v or v.endswith("n") else 1)
-    return FP["C0402"] if uf <= 0.1 else FP["C0603"] if uf <= 4.7 else FP["C0805"] if uf <= 10 else FP["C1206"]
+    for limit, name in need("schematic.cap_sizes"):
+        if uf <= limit:
+            return FP[name]
+    raise ValueError("%s: above the last of [schematic] cap_sizes" % value)
 
 
 class Sheet:
@@ -143,7 +160,7 @@ class Sheet:
                     self.page.wire(group[0], group[-1])
                 g0 = group[0]
                 kw = {"val_at": (g0[0] + d[0] * 2.4 * U, g0[1])} if d[0] else {}
-                self.power(net, g0, PWR_ROT[(net == "GND", d)], **kw)
+                self.power(net, g0, PWR_ROT[(is_ground(net), d)], **kw)
                 group = [pt]
 
     def power(self, net, pt, rot=0, **kw):
@@ -208,32 +225,35 @@ class Sheet:
         self.attach(part, nets, stub=1)
         return part
 
-    def C(self, ref, val, i, j, top, bot="GND", fp=None, **kw):
-        return self.two("Device:C", ref, val, i, j, fp or cap_fp(val), top, bot, **kw)
+    def C(self, ref, val, i, j, top, bot=None, fp=None, **kw):
+        return self.two("Device:C", ref, val, i, j, fp or cap_fp(val), top, bot or need("power.ground"), **kw)
 
     def R(self, ref, val, i, j, a, b, fp=None, **kw):
-        return self.two("Device:R", ref, val, i, j, fp or FP["R0402"], a, b, **kw)
+        return self.two("Device:R", ref, val, i, j, fp or FP[need("schematic.defaults.resistor")], a, b, **kw)
 
-    def caps(self, first, values, i, j, net, bot="GND", step=4, fp=None):
+    def caps(self, first, values, i, j, net, bot=None, step=4, fp=None):
         """A row of decoupling capacitors from grid (i, j) to the right: C<first>, C<first+1> ...
         values: list of value strings; fp: one footprint for the whole row (default: by value, cap_fp)."""
         for k, v in enumerate(values):
             self.C("C%d" % (first + k), v, i + k * step, j, net, bot, fp=fp)
 
-    def tp(self, ref, net, i, j, kind="TP_1.5"):
-        """A test point on `net` (pad pointing down from (i, j))."""
-        part = self.page.sym("Connector:TestPoint", ref, net, *P(i, j), 0, FP[kind])
+    def tp(self, ref, net, i, j, kind=None):
+        """A test point on `net` (pad pointing down from (i, j)); kind: a short name of FP (default
+        [schematic.defaults] test_point)."""
+        part = self.page.sym("Connector:TestPoint", ref, net, *P(i, j), 0, FP[kind or need("schematic.defaults.test_point")])
         self.attach(part, {"1": net}, stub=1)
         return part
 
-    def link(self, ref, src, dst, i, j, size="R0805", flag_at=None):
+    def link(self, ref, src, dst, i, j, size=None, flag_at=None):
         """A 0 ohm link from rail `src` to the block rail `dst` (user 2026-11-20: one at the supply entry of
         every block, so that blocks can be powered one at a time during bring-up), with the PWR_FLAG the
         block rail needs. Horizontal at grid (i, j); the flag sits 8 units below, or at flag_at=(i, j). After this call set
-        sh.rails = {src: dst} for the parts of the block."""
+        sh.rails = {src: dst} for the parts of the block. size: a short name of FP (default [schematic.defaults] link);
+        its Rating field is [schematic.link_ratings] of that size."""
         x, y = P(i, j)
+        size = size or need("schematic.defaults.link")
         part = self.page.sym("Device:R", ref, "0R", x, y, 90, FP[size], ref_at=(x, y - 1.0 * U, None), val_at=(x, y + 1.0 * U, None),
-                             fields={"Rating": "jumper, 2 A or more" if size != "R0603" else "jumper, 1 A or more"})
+                             fields={"Rating": need("schematic.link_ratings." + size)})
         nets = {}
         for num, _n, pt in part.pins():
             nets[num] = src if pt[0] < x else dst
@@ -253,7 +273,7 @@ class Sheet:
         self.page.wire((x, y), end)
         net = self.rails.get(net, net)
         if net in POWER:
-            self.power(net, end, PWR_ROT[(net == "GND", (0, 1))])
+            self.power(net, end, PWR_ROT[(is_ground(net), (0, 1))])
         else:
             self.page.glabel(net, end, 270)
 

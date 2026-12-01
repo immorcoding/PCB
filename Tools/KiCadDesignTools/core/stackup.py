@@ -5,6 +5,7 @@
     st = stackup.for_board(cfg)                   # or stackup.load("JLC06161H-3313E"), stackup.load_file(path)
     st.rows                                       # top to bottom: ("mask", name, t, material, er), ("cu", name, t),
                                                   # ("di", "prepreg" | "core", [(t, material, er), ...])
+    st.loss_tangent, st.mask_loss_tangent, st.copper_finish    # what make_project writes into the board's stackup
     st.thickness()                                # board thickness: copper and dielectric, mm (4 decimals)
     st.via_height("F.Cu", "In3.Cu")               # what KiCad adds to a net length for such a via, mm
     st.impedance                                  # the file's [impedance] table (the fab calculator's parameters), or {}
@@ -19,9 +20,31 @@ class StackupError(ValueError):
 
 
 class Stackup:
-    def __init__(self, name, rows, impedance=None):
+    def __init__(self, name, rows, impedance=None, board_table=None, path="<data>"):
         self.name, self.rows = name, rows
         self.impedance = impedance or {}
+        self.path = path
+        self._board = dict(board_table or {})       # loss_tangent, mask_loss_tangent, copper_finish (make_project)
+
+    def need(self, key):
+        """A value of the board's stackup table: loss_tangent (every dielectric sublayer), mask_loss_tangent,
+        copper_finish (as KiCad names it: "ENIG", "HAL lead-free" ...). Only make_project needs them; a stackup file
+        that lacks one stops it there, naming the key (none is built in)."""
+        if key not in self._board:
+            raise StackupError("%s: %s missing (the board's stackup table needs it)" % (self.path, key))
+        return self._board[key]
+
+    @property
+    def loss_tangent(self):
+        return self.need("loss_tangent")
+
+    @property
+    def mask_loss_tangent(self):
+        return self.need("mask_loss_tangent")
+
+    @property
+    def copper_finish(self):
+        return self.need("copper_finish")
 
     def thickness(self):
         t = 0.0
@@ -52,6 +75,17 @@ def _row(path, d):
     raise StackupError("%s: unknown row kind %r" % (path, kind))
 
 
+BOARD_TABLE = ("loss_tangent", "mask_loss_tangent", "copper_finish")
+
+
+def from_data(name, data, path="<data>"):
+    """A stackup from a parsed stackup file: rows, the [impedance] table, the values of the board's stackup table."""
+    if "rows" not in data:
+        raise StackupError("%s: rows missing" % path)
+    return Stackup(name, [_row(path, d) for d in data["rows"]], data.get("impedance"),
+                   {k: data[k] for k in BOARD_TABLE if k in data}, path)
+
+
 def load(name):
     return load_file(os.path.join(paths.DATA, "stackups", name + ".toml"), name)
 
@@ -64,7 +98,7 @@ def load_file(path, name=None):
             data = tomllib.load(f)
     except FileNotFoundError:
         raise StackupError("no stackup %s (%s)" % (name, path))
-    return Stackup(name, [_row(path, d) for d in data["rows"]], data.get("impedance"))
+    return from_data(name, data, path)
 
 
 def for_board(cfg):
