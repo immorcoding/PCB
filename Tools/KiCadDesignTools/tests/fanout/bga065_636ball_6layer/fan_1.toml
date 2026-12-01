@@ -1,0 +1,15 @@
+# Survey case 1 of 4 (issue 32, ring_capacity.md): every supply and ground ball its own via
+geo = "geo.json"
+
+[solve]
+time = 120
+
+[share]
+mode = "never"
+balls = 2
+
+[pairs]
+suffix = []                          # the survey paired by pin name, case 4 only: the pairs are listed there
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]

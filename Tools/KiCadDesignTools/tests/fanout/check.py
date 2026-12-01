@@ -1,0 +1,365 @@
+"""Regression benchmark for planning/fanout (the assignment step of the BGA fan-out, issue 74).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout.check [--full]
+
+Everything is judged from outside: data files in, the product fan_assign.json, the report and the exit code out. The
+solves run in the system Python (scipy) through core.heavy, one at a time. Nothing is written into the repository.
+
+1. A synthetic 8 x 8 array, small enough to solve by hand (written to a temp folder from the map below).
+   Pitch 0.65, pad 0.30, track / clearance 0.09, via 0.30 / 0.15, hole to copper 0.2: a strip between two pads or
+   two vias takes 1 track, with one of them missing 2, with both missing 3. Four layers, signal layers L1 (the pads)
+   and L4. Tracks may leave by the north side only.
+
+            1    2    3    4    5    6    7    8
+        A   A1   A2   A3   .    A5   A6   A7   A8       signals, pinned to L1
+        B   D0   D1   D3   D2   D4   D5   D7   D6       signals, pinned to L1; with DM the group "byte"
+        C   .    .    DM   CK_P CK_N .    .    .        DM a signal; CK_P / CK_N a pair, the group "clk"
+        D   .    .    .    .    .    .    .    .        an empty row: a power channel
+        E   .    .    VA   VA   VA   .    .    .        supply VA
+        F   .    .    VB   VB   VB   .    .    .        supply VB
+        G   .    .    .    .    .    .    .    .        an empty row: a power channel
+        H   GND  .    .    .    .    .    .    GND
+
+   By hand. Via sites are named (i, j): the cell centre between columns i, i+1 (1-based) and rows j, j+1 (A = 1), so
+   (3, 1) lies between A3, A4, B3, B4; (i, 0) is outside the north side.
+   - Row A leaves L1 straight to the north, no strip used. Every other L1 track has to cross the fence of row A:
+     the strips at i = 1 .. 7 take 1, 1, 2, 2, 1, 1, 1 tracks (A4 is missing), 9 in all.
+   - Row B is pinned to L1: 8 tracks. B1 can only use strip 1, so B2 takes 2 and B3 takes 3; B8 can only use strip 7,
+     so B7 takes 6, B6 takes 5, B5 takes 4. One place is left, in strip 3 or 4 (B4 takes the other).
+   - Three more signals want out: DM, CK_P, CK_N. A via costs more than any detour, so the one place on L1 is used,
+     and the pair cannot use it (both or none, on one layer): DM leaves on L1, the pair takes two vias to L4.
+   - The shortest L1 solution is unique: DM straight up through (3, 2), (3, 1), (3, 0), sharing strip 3 with B3, and
+     B4 in strip 4 with B5 (any other way costs a third step for somebody).
+   - Row D is a power channel: the pair's vias go to the row of sites above row C. CK_P could take (3, 2) or (4, 2),
+     CK_N (4, 2) or (5, 2); (3, 2) is where DM's track runs, so CK_P is at (4, 2) = its NE corner and CK_N at
+     (5, 2) = its NE corner.
+   - The group "clk" has its target outside the north side above column 7; on L4 nothing is in the way (no vias in
+     rows A and B), the strip there takes 3 tracks, so both stubs end at that lattice point, 0.18 mm apart, CK_P
+     west of CK_N (their vias stand that way round and the paths do not cross).
+   - Supplies: rows D and G are channels, so E3, E4, E5 (VA) and F3, F4, F5 (VB) can only use the four sites between
+     rows E and F, (2, 5) .. (5, 5): six balls, four sites. Without sharing two balls get no via. With two balls per
+     via each net needs two sites: one shared, one single, and all four sites are used (VA at (3, 5) + (5, 5) and VB
+     at (2, 5) + (4, 5), or the mirror image). H1 and H8 take a site outside the south side.
+   - Totals: 18 signal balls out (L1 16, L4 2), 8 vias (2 signal, 4 supply, 2 ground), 2 shared vias.
+   - Group "byte", clockwise along the north side: D0 D1 D3 DM D2 D4 D5 D7 D6 (D3 and DM share strip 3, D3 on the
+     west; D2 and D4 share strip 4). Against the far end's D0 D1 D2 D3 DM D4 D5 D6 D7 that is 3 inversions (D3-D2,
+     DM-D2, D7-D6). D0 .. D7 may swap: B3 takes D2, B4 takes D3, B7 takes D6, B8 takes D7; DM stays, 1 inversion
+     is left (DM before D3).
+   Variants: without the two channels no via is shared; with them never a via on the channels' sites; DM pinned to
+   L4 and H1's via pinned to its SE corner are obeyed; sharing switched off leaves two supply balls without a via
+   (exit 1, listed); a ground block round H1's SE site puts its via there and lists H8 (no site in the block); VB
+   declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
+   channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
+   on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check.
+
+2. The real RK3568 package (fixture bga065_636ball_6layer/: bga_dump's geometry of the survey board and its nets,
+   cut down to the keys the tool reads): the survey's four cases, count only (--capacity), must give
+   341 / 342 / 342 / 342 balls out of 342. The default run is the quick tier: the four stored products
+   (expect_*.json, written by a full run, not by hand) pass the product check against the problem and hold those
+   numbers, and a run cut off after a few seconds still writes a product that passes its check and lists the balls
+   left (exit 1). --full (or FANOUT_FULL=1) solves the four cases again (about 5 minutes) and compares the numbers.
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import json, os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, product
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RK = os.path.join(HERE, "bga065_636ball_6layer")
+
+MAP = """
+A   A1   A2   A3   .    A5   A6   A7   A8
+B   D0   D1   D3   D2   D4   D5   D7   D6
+C   .    .    DM   CK_P CK_N .    .    .
+D   .    .    .    .    .    .    .    .
+E   .    .    VA   VA   VA   .    .    .
+F   .    .    VB   VB   VB   .    .    .
+G   .    .    .    .    .    .    .    .
+H   GND  .    .    .    .    .    .    GND
+"""
+BOARD = """
+[board]
+name = "syn8"
+[layers]
+roles = ["signal", "ground", "power", "signal"]
+[power]
+ground = "GND"
+nets = ["VA", "VB"]
+"""
+FAN = """
+geo = "geo.json"
+[solve]
+time = 60
+prove = "all"
+[bga.U1]
+sides = ["N"]
+%(channels)s
+[[group]]
+name = "byte"
+bga = "U1"
+nets = ["D[0-7]", "DM"]
+order = ["D0", "D1", "D2", "D3", "DM", "D4", "D5", "D6", "D7"]
+swap = ["D[0-7]"]
+[[group]]
+name = "clk"
+bga = "U1"
+nets = ["CK_?"]
+target = [1.625, -2.925]
+[[pin]]
+bga = "U1"
+nets = ["A?", "D[0-7]"]
+layer = "L1"
+%(pins)s
+"""
+CHANNELS = """
+[[bga.U1.channel]]
+from = "D1"
+to = "D8"
+[[bga.U1.channel]]
+from = "G1"
+to = "G8"
+"""
+PINS = """
+[[pin]]
+bga = "U1"
+balls = ["C3"]
+layer = "L4"
+[[pin]]
+bga = "U1"
+balls = ["H1"]
+site = "SE"
+"""
+
+
+def folder(root, name, channels=CHANNELS, pins=""):
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    pads = []
+    for r, line in enumerate(MAP.strip().splitlines()):
+        cells = line.split()
+        for c, net in enumerate(cells[1:]):
+            if net != ".":
+                pads.append({"ref": "U1", "num": "%s%d" % (cells[0], c + 1), "net": net, "layers": ["L1"], "r": 0.15,
+                             "pos": [round(20 + (c - 3.5) * 0.65, 4), round(30 + (r - 3.5) * 0.65, 4)]})
+    json.dump({"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2}},
+              open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % {"channels": channels, "pins": pins})
+    return d
+
+
+def site(i, j):
+    """The docstring's 1-based (i, j) -> the product's site [i, j]."""
+    return [i, j]
+
+
+def synthetic(root, bad):
+    def expect(what, got, want):
+        if got != want:
+            bad.append("8x8 %s: %r, by hand %r" % (what, got, want))
+
+    d = folder(root, "base")
+    code, prod, problems = assign.run(d, quiet=True)
+    D = prod["bga"]["U1"]
+    B = D["balls"]
+    expect("exit code", code, 0)
+    expect("product check", problems, [])
+    T = D["totals"]
+    expect("totals", [T["signal"], T["plane"], T["out"], T["left"], T["by_layer"], T["vias"], T["shared"], T["pairs"]],
+           [18, 8, 18, 0, {"L1": 16, "L4": 2}, 8, 2, 1])
+    expect("capacities", [D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]], [[3, 2, 1], [3, 2, 1]])
+    for n in ("A1", "A2", "A3", "A5", "A6", "A7", "A8"):
+        expect("row A %s" % n, [B[n]["layer"], B[n]["via"], len(B[n]["nodes"])], ["L1", None, 1])
+    # the unique shortest L1 solution: ball -> the sites its track passes
+    for n, nodes in {"B1": [[1, 1], [1, 0]], "B2": [[2, 1], [2, 0]], "B3": [[3, 1], [3, 0]], "B4": [[4, 1], [4, 0]],
+                     "B5": [[4, 1], [4, 0]], "B6": [[5, 1], [5, 0]], "B7": [[6, 1], [6, 0]], "B8": [[7, 1], [7, 0]],
+                     "C3": [[3, 2], [3, 1], [3, 0]]}.items():
+        expect("L1 path of %s" % n, [B[n]["layer"], B[n]["via"], B[n]["nodes"], B[n]["exit"]["side"]], ["L1", None, nodes, "N"])
+    expect("CK_P", [B["C4"]["layer"], B["C4"]["via"]["site"], B["C4"]["via"]["corner"]], ["L4", site(4, 2), "NE"])
+    expect("CK_N", [B["C5"]["layer"], B["C5"]["via"]["site"], B["C5"]["via"]["corner"]], ["L4", site(5, 2), "NE"])
+    expect("clk stubs", [B["C4"]["exit"], B["C5"]["exit"]],
+           [{"side": "N", "pos": [1.535, -2.925]}, {"side": "N", "pos": [1.715, -2.925]}])
+    expect("clk paths end", [B["C4"]["nodes"][-1], B["C5"]["nodes"][-1]], [[6, -1], [6, -1]])
+    # supplies: the four sites between rows E and F, one shared via per net
+    sup = sorted((v["net"], v["site"], v["balls"]) for v in D["vias"] if v["net"] in ("VA", "VB"))
+    one = [("VA", [3, 5], ["E3", "E4"]), ("VA", [5, 5], ["E5"]), ("VB", [2, 5], ["F3"]), ("VB", [4, 5], ["F4", "F5"])]
+    two = [("VA", [2, 5], ["E3"]), ("VA", [4, 5], ["E4", "E5"]), ("VB", [3, 5], ["F3", "F4"]), ("VB", [5, 5], ["F5"])]
+    if sup not in (one, two):
+        bad.append("8x8 supply vias: %r, by hand %r or its mirror image" % (sup, one))
+    expect("shared vias listed", sorted((v["net"], len(v["balls"])) for v in D["shared"]), [("VA", 2), ("VB", 2)])
+    expect("ground vias", [B["H1"]["via"]["site"][1], B["H8"]["via"]["site"][1]], [8, 8])
+    closed = [v["site"] for v in D["vias"] if v["site"][1] in (3, 4, 6, 7)]
+    expect("vias on the power channels", closed, [])
+    expect("two passes (sharing only when needed)", [(p["share"], p["no_via"]) for p in D["solve"]["passes"]], [(1, 2), (2, 0)])
+    g = D["groups"]["byte"]
+    expect("byte order", " ".join(g["order"]), "D0 D1 D3 DM D2 D4 D5 D7 D6")
+    expect("byte inversions", [g["inversions"], g["inversions_after"]], [3, 1])
+    expect("byte swaps", sorted((s["ball"], s["net"], s["takes"]) for s in g["swaps"]),
+           [("B3", "D3", "D2"), ("B4", "D2", "D3"), ("B7", "D7", "D6"), ("B8", "D6", "D7")])
+    expect("clk order", D["groups"]["clk"]["order"], ["CK_P", "CK_N"])
+    txt = open(os.path.join(d, "fan_assign.txt"), encoding="utf-8").read()
+    for s in ("共用过孔（2 处", "E3 + E4", "颠倒 3 对", "B3 处的 D3 改接 D2", "换后颠倒 1 对", "没出去的球（0）"):
+        if s not in txt and not (s == "E3 + E4" and "E4 + E5" in txt):
+            bad.append("8x8 report: no %r" % s)
+    # the same run again: the same file
+    first = open(os.path.join(d, "fan_assign.json"), "rb").read()
+    assign.run(d, quiet=True)
+    expect("second run identical", open(os.path.join(d, "fan_assign.json"), "rb").read() == first, True)
+    # a product that is wrong must fail the product check (the check is not a rubber stamp)
+    P = data.load(d)
+    for what, edit in (("via on a channel", lambda q: q["bga"]["U1"]["balls"]["C4"]["via"].update(site=[4, 3])),
+                       ("pair split", lambda q: q["bga"]["U1"]["balls"]["C5"].update(layer="L1")),
+                       ("strip over capacity", lambda q: q["bga"]["U1"]["balls"]["B2"].update(nodes=[[1, 1], [1, 0]])),
+                       ("pin ignored", lambda q: q["bga"]["U1"]["balls"]["B1"].update(layer="L4")),
+                       ("shared via not listed", lambda q: q["bga"]["U1"]["shared"].pop())):
+        q = json.loads(first)
+        edit(q)
+        if not product.verify(P, q):
+            bad.append("8x8 product check passes a wrong product: %s" % what)
+
+    # without the channels nothing has to share
+    code, prod, problems = assign.run(folder(root, "nochannel", channels=""), quiet=True)
+    T = prod["bga"]["U1"]["totals"]
+    expect("no channels", [code, problems, T["out"], T["shared"], T["vias"]], [0, [], 18, 0, 10])
+    # pinned items
+    code, prod, problems = assign.run(folder(root, "pins", pins=PINS), quiet=True)
+    B = prod["bga"]["U1"]["balls"]
+    T = prod["bga"]["U1"]["totals"]
+    expect("pins", [code, problems, B["C3"]["layer"], B["C3"]["via"] is not None, B["H1"]["via"]["site"], T["by_layer"], T["vias"]],
+           [0, [], "L4", True, [1, 8], {"L1": 15, "L4": 3}, 9])
+    # sharing switched off: two supply balls stay without a via, listed, exit 1
+    code, prod, problems = assign.run(folder(root, "never"), share="never", quiet=True)
+    D = prod["bga"]["U1"]
+    expect("share never", [code, problems, len(D["no_via"]), D["totals"]["shared"], D["totals"]["out"]], [1, [], 2, 0, 18])
+    if not set(D["no_via"]) <= {"E3", "E4", "E5", "F3", "F4", "F5"}:
+        bad.append("8x8 share never: without a via %r" % D["no_via"])
+    # a block: H1's via inside the ground block (only its SE site is, 0.15 from the edge); H8 has none in it: listed
+    block = '[[bga.U1.block]]\nnet = "GND"\nrect = [-2.1, 2.4, -1.8, 2.8]\nmargin = 0.1\n'
+    code, prod, problems = assign.run(folder(root, "block", channels=CHANNELS + block), quiet=True)
+    D = prod["bga"]["U1"]
+    expect("block", [code, problems, D["balls"]["H1"]["via"]["site"], D["boundary"]], [0, [], [1, 8], ["H8"]])
+    # a supply that leaves as tracks (no channels here): VB's three balls each keep a via of their own and take a
+    # track on L4, which then carries 2 + 3 tracks; with the "clk" group that is two flows on one layer
+    track = '[[bga.U1.track]]\nnets = ["VB"]\nlayers = ["L4"]\n'
+    code, prod, problems = assign.run(folder(root, "track", channels=track), quiet=True)
+    D = prod["bga"]["U1"]
+    T = D["totals"]
+    expect("track", [code, problems, T["track"], T["plane"], T["out"], T["by_layer"], T["vias"], T["shared"]],
+           [0, [], 3, 5, 21, {"L1": 16, "L4": 5}, 10, 0])
+    for n in ("F3", "F4", "F5"):
+        d = D["balls"][n]
+        expect("track %s" % n, [d["kind"], d["layer"], d["via"] is not None, d["exit"] and d["exit"]["side"]], ["track", "L4", True, "N"])
+    # a channel through supply balls is refused
+    try:
+        assign.run(folder(root, "badchannel", channels='[[bga.U1.channel]]\nfrom = "E1"\nto = "E8"\n'), quiet=True)
+        bad.append("8x8: a channel through supply balls was accepted")
+    except data.FanError as e:
+        if "E3" not in str(e):
+            bad.append("8x8 bad channel: %s" % e)
+    return "8x8 by hand (18 out, L1 16 / L4 2, 2 shared, channels, pins, order 3 -> 1)"
+
+
+SURVEY = [341, 342, 342, 342]        # ring_capacity.md of the survey (issue 32); case 1 there: "time limit reached", bound 342
+BOUND = 342                          # the signal balls of the package
+KEEP = ("via", "layer", "nodes", "exit")
+
+
+def slim(prod):
+    """What the product check reads, for the stored expect_<case>.json (positions and paths as points left out)."""
+    D = prod["bga"]["U1"]
+    return {"tool": prod["tool"], "version": prod["version"], "capacity": prod["capacity"], "share_mode": prod["share_mode"],
+            "bga": {"U1": {"solve": {"share": D["solve"]["share"], "status": D["solve"]["status"]},
+                           "totals": D["totals"], "left": D["left"], "no_via": D["no_via"],
+                           "shared": [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["shared"]],
+                           "balls": {n: {k: (({"site": d["via"]["site"]} if d["via"] else None) if k == "via" else
+                                             ({"side": d["exit"]["side"]} if d["exit"] else None) if k == "exit" else d[k])
+                                         for k in KEEP} for n, d in D["balls"].items()}}}}
+
+
+def judge(case, out, bad):
+    """The survey's number for a case against the tool's. Case 1 is the one the survey did not finish (341 found, bound
+    342, at its time limit): there the tool may not fall below what the survey found nor exceed the bound."""
+    want = SURVEY[case - 1]
+    if (want <= out <= BOUND) if case == 1 else (out == want):
+        return
+    bad.append("RK3568 case %d: %d balls out, the survey %d" % (case, out, want))
+
+
+def rk3568(root, bad, full, store):
+    outs, secs = [], []
+    for k in (1, 2, 3, 4):
+        fan = os.path.join(RK, "fan_%d.toml" % k)
+        exp = os.path.join(RK, "expect_%d.json" % k)
+        P = data.load(RK, fan)
+        if full:
+            import time
+            t = time.time()
+            code, prod, problems = assign.run(RK, fan=fan, out=os.path.join(root, "rk%d" % k), capacity=True, quiet=True)
+            secs.append(time.time() - t)
+            if code != 0 or problems:
+                bad.append("RK3568 case %d: exit %d, product check %r" % (k, code, problems[:3]))
+            if store:
+                with open(exp, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(product.dumps(slim(prod)))
+        else:
+            prod = json.load(open(exp, encoding="utf-8"))
+            problems = product.verify(P, prod)
+            if problems:
+                bad.append("RK3568 case %d: the stored product fails the product check: %r" % (k, problems[:3]))
+            B = P.bgas["U1"]
+            T = prod["bga"]["U1"]["totals"]
+            real = sum(1 for n, b in B.balls.items() if b.kind == "signal" and prod["bga"]["U1"]["balls"][n]["layer"])
+            if T["out"] != real:
+                bad.append("RK3568 case %d: totals say %d out, the balls %d" % (k, T["out"], real))
+        D = prod["bga"]["U1"]
+        outs.append(D["totals"]["out"])
+        judge(k, outs[-1], bad)
+        if k == 1 and D["totals"]["shared"]:
+            bad.append("RK3568 case 1: %d shared vias with sharing off" % D["totals"]["shared"])
+        if k >= 3:
+            inner = [n for n, b in P.bgas["U1"].balls.items() if b.group == "ddr3_data" and D["balls"][n]["layer"] not in ("L1", "L6")]
+            if inner or sum(1 for b in P.bgas["U1"].balls.values() if b.group == "ddr3_data") != 44:
+                bad.append("RK3568 case %d: DDR3 data balls not on an outer layer: %r" % (k, inner))
+        if k == 4 and len(P.bgas["U1"].pairs) != 49:
+            bad.append("RK3568 case 4: %d pairs, the survey 49" % len(P.bgas["U1"].pairs))
+    # cut off by the time limit: the product is written all the same, passes its check, lists the balls left
+    d = os.path.join(root, "cut")
+    code, prod, problems = assign.run(RK, fan=os.path.join(RK, "fan_1.toml"), out=d, time=3, capacity=True, quiet=True)
+    D = prod["bga"]["U1"]
+    movers = [n for n, b in data.load(RK, os.path.join(RK, "fan_1.toml")).bgas["U1"].balls.items() if b.kind == "signal"]
+    left = sorted(n for n in movers if not D["balls"][n]["layer"])
+    if code != 1 or problems or D["solve"]["status"] != "time limit" or not left or sorted(D["left"]) != left \
+            or D["totals"]["out"] + len(left) != 342 or D["no_via"] or not os.path.isfile(os.path.join(d, "fan_assign.json")):
+        bad.append("RK3568 cut off at 3 s: exit %d, status %s, %d left listed, %d balls without a layer, check %r" % (
+            code, D["solve"]["status"], len(D["left"]), len(left), problems[:3]))
+    txt = open(os.path.join(d, "fan_assign.txt"), encoding="utf-8").read()
+    if "到时限" not in txt or "没出去的球（%d）" % len(left) not in txt:
+        bad.append("RK3568 cut off at 3 s: the report does not say so")
+    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342)%s; cut off at 3 s: %d left, listed" % (
+        " / ".join(str(o) for o in outs), " / ".join(str(s) for s in SURVEY),
+        ", solved in %s s" % " / ".join("%.0f" % s for s in secs) if full else ", stored products checked (--full solves them)",
+        len(left))
+
+
+def main(argv):
+    full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
+    root = tempfile.mkdtemp(prefix="fanout_bench_")
+    bad, said = [], []
+    try:
+        said.append(synthetic(root, bad))
+        said.append(rk3568(root, bad, full, "--store" in argv))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))
+    for b in bad:
+        print("    " + b)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
