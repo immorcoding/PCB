@@ -38,7 +38,7 @@ docs/tools.md             KiCad / pcbnew 踩过的坑
 # 构建一块板的某一步（--dry-run 只打印要执行的命令）
 D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build stm32h743_sdram <步骤> [--dry-run]
 
-# 从模板新建一块板
+# 新建一块板（骨架：只有文件结构和必填项；加 --from templates/demo_board 复制整块演示板）
 D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init <名字>
 
 # 改了工具或规则文件后，跑全部基准测试

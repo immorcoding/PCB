@@ -1,8 +1,9 @@
 (version 1)
 # Custom DRC rules of the demo board (STM32H743 + SDRAM, one byte lane). Rule profile C (docs/rule-profiles/C-bga-065.md):
-# the 15 rules of templates/C-bga-065/C-bga-065.kicad_dru as they are, the board's own (SDRAM bus width right after the
-# general width so that the area rules win inside the areas; length, via count and the byte lane's skew after the
-# profile's rules; DESIGN 6 and 8) and the block len_rules writes from length_groups.json (last).
+# the 15 rules of templates/C-bga-065/C-bga-065.kicad_dru as they are (the rule-area block between its markers is
+# written by Tools.KiCadDesignTools.project.make_project for the areas of place.toml [rule_areas]), the board's own (SDRAM
+# bus width right after the general width so that the area rules win inside the areas; length, via count and the byte
+# lane's skew after the profile's rules; DESIGN 6 and 8) and the block len_rules writes from length_groups.json (last).
 # Later rules override earlier ones.
 #
 # ANY syntax error silently disables this WHOLE file (kicad-cli reports nothing). Known traps:
@@ -29,23 +30,6 @@
   (condition "A.Type == 'Track' && A.NetClass == 'PWR'")
   (constraint track_width (min 0.1524mm) (opt 0.3048mm) (max 2.54mm)))
 
-# --- BGA rule areas: track width ---
-# A track that touches a rule area (also one that crosses its edge) may be 0.09.
-(rule "bga_width"
-  (condition "A.Type == 'Track' && (A.intersectsArea('BGA_MCU') || A.intersectsArea('BGA_SDRAM'))")
-  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 2.54mm)))
-
-# A signal track that lies wholly inside a rule area must be exactly 0.09. Scripts change width 0.3 mm
-# outside the area edge; DRC judges each segment, so the change has to be at least half a track width outside.
-(rule "bga_width_inside"
-  (condition "A.Type == 'Track' && A.NetClass != 'PWR' && (A.enclosedByArea('BGA_MCU') || A.enclosedByArea('BGA_SDRAM'))")
-  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 0.09mm)))
-
-# Crystal lines keep 0.254 everywhere (no exception inside the areas). After the area rules so that it wins.
-(rule "xtal_width"
-  (condition "A.Type == 'Track' && A.NetClass == 'XTAL'")
-  (constraint track_width (min 0.254mm) (opt 0.254mm) (max 0.254mm)))
-
 # --- Holes and vias ---
 # 0.15 is the small via drill inside the rule areas, 3.3 leaves room for 3.2 mm M3 holes.
 (rule "hole_range"
@@ -57,14 +41,6 @@
   (constraint via_diameter (min 0.45mm) (max 1.27mm))
   (constraint annular_width (min 0.125mm)))
 
-# Small vias only when the whole via is inside a rule area (enclosedByArea, not intersectsArea: a via
-# that straddles the edge keeps the outside limits). No small via outside: change the placement instead.
-(rule "bga_via"
-  (condition "A.Type == 'Via' && (A.enclosedByArea('BGA_MCU') || A.enclosedByArea('BGA_SDRAM'))")
-  (constraint hole_size (min 0.15mm) (max 0.762mm))
-  (constraint via_diameter (min 0.3mm) (max 1.27mm))
-  (constraint annular_width (min 0.075mm)))
-
 # JLC: plated component holes need 0.28 mm to tracks and 0.3 mm to inner copper (vias: 0.2, board setting),
 # and 0.45 mm hole edge to hole edge (vias: 0.2; the board setting is 0.254).
 (rule "pth_hole_clearance"
@@ -75,12 +51,41 @@
   (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
   (constraint hole_to_hole (min 0.45mm)))
 
-# --- BGA rule areas: clearance ---
+# >>> rule areas: written by Tools.KiCadDesignTools.project.make_project from place.toml [rule_areas] -- do not edit between the markers
+# Rule areas (place.toml [rule_areas]): BGA_MCU, BGA_SDRAM
+# The rules of the BGA rule areas, after the general width and via rules (they override them inside the areas) and
+# before xtal_width (which overrides them).
+#
+# A track that touches a rule area (also one that crosses its edge) may be 0.09.
+(rule "bga_width"
+  (condition "A.Type == 'Track' && (A.intersectsArea('BGA_MCU') || A.intersectsArea('BGA_SDRAM'))")
+  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 2.54mm)))
+
+# A signal track that lies wholly inside a rule area must be exactly 0.09. Scripts change width 0.3 mm
+# outside the area edge; DRC judges each segment, so the change has to be at least half a track width outside.
+(rule "bga_width_inside"
+  (condition "A.Type == 'Track' && A.NetClass != 'PWR' && (A.enclosedByArea('BGA_MCU') || A.enclosedByArea('BGA_SDRAM'))")
+  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 0.09mm)))
+
+# Small vias only when the whole via is inside a rule area (enclosedByArea, not intersectsArea: a via
+# that straddles the edge keeps the outside limits). No small via outside: change the placement instead.
+(rule "bga_via"
+  (condition "A.Type == 'Via' && (A.enclosedByArea('BGA_MCU') || A.enclosedByArea('BGA_SDRAM'))")
+  (constraint hole_size (min 0.15mm) (max 0.762mm))
+  (constraint via_diameter (min 0.3mm) (max 1.27mm))
+  (constraint annular_width (min 0.075mm)))
+
 # The two Type tests keep pours out of this rule: intersectsArea() is true for a whole pour as soon as it
 # overlaps a rule area, and the pour would then be filled at 0.09 mm everywhere on the board (issue 16).
 (rule "bga_clearance"
   (condition "A.Type != 'Zone' && B.Type != 'Zone' && (A.intersectsArea('BGA_MCU') || A.intersectsArea('BGA_SDRAM'))")
   (constraint clearance (min 0.09mm)))
+# <<< rule areas
+
+# Crystal lines keep 0.254 everywhere (no exception inside the areas). After the area rules so that it wins.
+(rule "xtal_width"
+  (condition "A.Type == 'Track' && A.NetClass == 'XTAL'")
+  (constraint track_width (min 0.254mm) (opt 0.254mm) (max 0.254mm)))
 
 # --- Corners: no 90-degree or acute bends (interior angle >= 135) ---
 # 134 rather than 135: KiCad measures some exact 45-degree turns as 134.9999 and flags them.

@@ -76,7 +76,13 @@ def match(board_path):
     count = lambda text: sum(v["type"] == "assertion_failure" for v in drc_probe.run_drc(board_path, text)["violations"])
     # One DRC at a time: every kicad-cli DRC is multi-threaded and takes over 1 GB on a routed board; eight of them
     # at once hard-reset the PC twice on 2026-11-23.
-    counts = [count(j) for j in jobs]
+    # job 0 first: on a board without objects (a new board before pcb-update) no probe can match, so none is run
+    counts = [count(jobs[0])]
+    if counts[0] == 0:
+        for row in rows:
+            row.pop("job")
+        return rows, False
+    counts += [count(j) for j in jobs[1:]]
     for row in rows:
         j = row.pop("job")
         if j is not None:

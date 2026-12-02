@@ -5,16 +5,20 @@ The workspace's own schematic and board tools. Everything runs from the reposito
 
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.<category>.<tool> <args>
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> <step> [--dry-run]
-    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR]   (a new board folder)
+    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR]   (a new board folder: the skeleton; --from a board folder copies it whole)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress            (every benchmark, PROC-15)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
 
 The demo board (`templates/demo_board/`) is a test piece for the tool chain, not a reference design and not for fabrication:
 it is kept as small and quick to build as possible, and its placement and routing were not polished or reviewed.
-`build init` copies the whole folder, content included (an H743-sized MCU with an SDRAM: pins, nets, placement, routes
-files, rule cases), so the copy builds at once; a new board keeps the file structure and formats and replaces the
-content file by file. The profile-C project template (`templates/C-bga-065/`) likewise still names that board's rule
-areas and nets (`BGA_MCU`, `BGA_SDRAM`, `HSE_*`). The worked example of layout and routing is `stm32h743_sdram/`; it is
+`build init NAME` starts a new board from the skeleton `templates/skeleton/` (since issue 119): every data file of a
+board folder and `DESIGN.md`, `OPEN.md`, `TOOLS.md` with their format and keys, each key a commented line saying what
+it is, and no part, net or coordinate; a step whose keys are still missing lists them and runs nothing (the driver's
+pre-flight). `build init NAME --from templates/demo_board` copies the demo board whole, content included (an
+H743-sized MCU with an SDRAM), so the copy builds at once (`regress --board demo` does this). The profile-C project
+template (`templates/C-bga-065/`) names no board: its rule-area rules are written into the board's rule file for the
+names of the board's `place.toml [rule_areas]`, and its rule cases take the areas from there and the nets of a class
+from the fixture. The worked example of layout and routing is `stm32h743_sdram/`; it is
 frozen at the tag `h743-toolchain` and no longer builds with the tools on `main` (its `sch`, `layout` and `finish`
 steps stop on keys that became required on 2026-11-30): check out the tag to rebuild it, read it on `main` as an
 example only.
@@ -44,7 +48,8 @@ roles and gives the delay per layer; `core/netlength.py` is the one length funct
 joined, bends inside pads as KiCad folds them) behind `busroute`, `planning` and `len_rules`; `len_rules` reads the
 pair declarations in `board.toml [[pairs.group]]` and six new fields of `length_groups.json`; the small tools' built-in
 values moved to the board's data files ("Board values"); board design files are `DESIGN.md`, `OPEN.md`, `TOOLS.md`.
-Since 2026-12-01 the new BGA fan-out has its assignment step (`planning.fanout.assign`, issue 74).
+Since 2026-12-01 the new BGA fan-out has its assignment step (`planning.fanout.assign`, issue 74), and `build init`
+starts a board from the skeleton with the driver's pre-flight; the profile-C template names no board (issue 119).
 Still to come from that spec: placement and `busroute` generalised, `core/` and the block origin, the fan-out's
 geometry, board check and back-side capacitors, copper tools for several plane layers, differential pairs, via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose
@@ -61,7 +66,7 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 
 | Category | Tool | Command | When | Rules | Benchmark | Pitfalls |
 |---|---|---|---|---|---|---|
-| (driver) | `build` | `-m ...build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--no-render] [--dry-run]`; `... <board dir> compare <out A> <out B>`; `... init NAME [--from DIR] [--parent DIR]` | every build step of a board: project, rules, sch, pcb-update, layout, copper, route (with the length-window rules), finish, checks, publish, all (`[build] all`, by default project to finish), compare; init: a new board folder from a template folder (default `templates/demo_board`), then `all` | PROC-1, 2, 4, 6, 13; FIN-4 | `--dry-run`; demo | K2, K28, K30 |
+| (driver) | `build` | `-m ...build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--no-render] [--dry-run]`; `... <board dir> compare <out A> <out B>`; `... init NAME [--from DIR] [--parent DIR]` | every build step of a board: project, rules, sch, pcb-update, layout, copper, route (with the length-window rules), finish, checks, publish, all (`[build] all`, by default project to finish), compare; init: a new board folder, by default the skeleton `templates/skeleton` (structure and keys, no content), `--from DIR` a board folder copied whole (`templates/demo_board`), then `all`. Before a step runs anything (`--dry-run` too) it checks the board's data for what it needs (`NEEDS` / `WHEN` in `build.py`: keys of `board.toml` and the other data files, files they name, page modules; `all`: every step first) and stops with exit 2 listing all that is missing; a missing value its code needs stops it with the key's name, never a traceback | PROC-1, 2, 4, 6, 13; FIN-4 | `--dry-run`; `tests/init`; demo | K2, K28, K30 |
 | (driver) | `regress` | `-m ...regress [name ...]`; `--board demo [--keep]` | after a change to any tool or to a rule file (RUL-2) | PROC-15, RUL-2 | (it runs them) | K30 |
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules | | | K27 |
@@ -70,9 +75,9 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 | core | `netlength` | (library) | the length convention (spec #64 J): a net's or a path's length as KiCad's DRC measures it (track, via heights by the layers joined, pad-to-die, a bend inside a pad or a track end inside a via folded); one function for `busroute.routes.lengths`, `planning.measure` / `plan`, `rules.len_rules` (`Board.net_length`); `layer_distance` for `stackup` and `Board.via_height` | RTE-19, RTE-2 | `tests/len_rules` | K15, K53 |
 | core | `uuids` | (library) | deterministic uuids (uuid5 of a stable key) for what the board writers add: the same build gives the same board file | PROC-13 | `tests/uuids` | |
 | core | `boardtext` | `-m ...core.boardtext <board dir> unfill/strip/orphans <board> [GROUP ...]` | text edits of a `.kicad_pcb`: copper rows of the layer table; drop the saved fills; remove what busroute groups wrote (`<board>.busroute.json`); remove copper no group owns | RTE-12 | `tests/boardtext` (not `strip`) | K20, K25, K44, K50, K51 |
-| project | `make_project` | `-m ...project.make_project <board dir> [--new-pcb]` | `.kicad_pro` from the profile's template (`templates/<[board] template>/`) plus `board.toml` (`[project]`, `[netclasses]`, `[netclass_patterns]`), empty board with the stackup (every number from the stackup file, loss tangents and copper finish too), derived footprints (`[[footprints.derived]]`), layer table; lists template rule names missing from the board's rule file | RUL-1, RUL-11, PROC-13 | `tests/make_project` (stackup table); demo | K2, K12, K33 |
+| project | `make_project` | `-m ...project.make_project <board dir> [--new-pcb]` | `.kicad_pro` from the profile's template (`templates/<[board] template>/`) plus `board.toml` (`[project]`, `[netclasses]`, `[netclass_patterns]`), empty board with the stackup (every number from the stackup file, loss tangents and copper finish too), derived footprints (`[[footprints.derived]]`), layer table; the rule file copied from the template once, then the board's, except its rule-area block (between the `# >>> rule areas` / `# <<< rule areas` markers): the template's area rules written on every run for the names of `place.toml [rule_areas]` (none: no area rule); lists template rule names missing from the board's rule file | RUL-1, RUL-11, PROC-13 | `tests/make_project` (stackup table), `tests/init` (rule-area block); demo | K2, K12, K33 |
 | project | `spec_check` | `-m ...project.spec_check <board dir> [--profile <md>]` (any Python >= 3.11) | DESIGN.md's table 本板取值 against the profile's table 布局和走线的取值 and the data files it names; the layout step runs it first | PROC-8, RUL-1 | `tests/spec_check` | |
-| rules | `fixture` | `-m ...rules.fixture <board dir> <out>` | every rule breaks and passes on a fixture board (cases: the profile's `templates/<template>/rules_cases.py`, then the board's own `<board dir>/rules_cases.py` through its hooks `widths` / `cases`); the rules step | RUL-2 | (it is one); demo | K1, K12, K57 |
+| rules | `fixture` | `-m ...rules.fixture <board dir> <out>` | every rule breaks and passes on a fixture board (cases: the profile's `templates/<template>/rules_cases.py`, then the board's own `<board dir>/rules_cases.py` through its hooks `widths` / `cases`); the rule areas are the board's (`place.toml [rule_areas]`; none: no area case), a case's net of a class comes from `f.class_net(<class>)` (the fixture's own pattern in its project file); the rules step | RUL-2 | (it is one); `tests/init`; demo | K1, K12, K57 |
 | rules | `dru_canary` | `-m ...rules.dru_canary <board>` | the rule file is loaded (prints `OK`) | RUL-2, FIN-4 | `tests/drc_tools` | K1 |
 | rules | `dru_match` | `-m ...rules.dru_match <board> [--json F]` | every rule matches something (one DRC per rule, slow; the driver's `checks`) | RUL-2 | `tests/drc_tools` | K13, K14 |
 | rules | `drc_probe` | (library) | DRC on a copy with another rule file, report parsing, net lengths by probe rules | RUL-2 | `tests/drc_tools` | K13, K14, K24, K31 |
@@ -138,7 +143,9 @@ fan-out's assignment step: a synthetic 8 x 8 array solved by hand in the docstri
 sharing, a block, a supply as tracks, other rule values; the real 636-ball package of fixture `bga065_636ball_6layer/`
 against the survey's four cases: by default the four stored products are checked and a run is cut off at 3 s, about
 15 s; `python -m ...tests.fanout.check --full` or `FANOUT_FULL=1` solves the four cases again, about 3 minutes, and
-`--full --store` rewrites the stored products); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
+`--full --store` rewrites the stored products), `init` (the skeleton and `init --from`, the driver's pre-flight on every
+step, rule areas from `place.toml` into the rule file's block and the rule fixture with three areas of its own names;
+about 2 minutes, `--full` or `INIT_FULL=1` adds the fixture without rule areas); `demo_board/expected.json` for `regress --board demo`. A fixture folder is named after the
 case it stands for (ball pitch, layer count, topology), never after a board (PROC-17).
 
 Whole-board bench: `regress --board demo` copies `templates/demo_board` with `build init` into `out/regress/` (git-ignored,
@@ -175,6 +182,8 @@ DESIGN.md's table 本板取值 with these sources (which side rules: `templates/
 | rule values: track width, clearance and via inside the rule areas; outside them the narrowest net class (width, clearance, smallest class via); hole to copper, hole to hole, plated part holes (RUL-1) | the board's `.kicad_pro` / `.kicad_dru` (written by `make_project` from `templates/<template>/`), read by `core.config` `cfg.rules()` (busroute's `Profile`; `w_out()`, `clr_out()`, `via_out_min()`, `pth_hole_hole`); the BGA planners from the geo's dump of the same files (since R2; were constants 0.09 / 0.127 / 0.1016 / 0.30 / 0.45 / 0.2 / 0.254 / 0.45 in the modules) | `escape_check`, `bga_power`, `power_ties`, `bga_grid` / `bga_fan`, `tune_sites` (class width) |
 | the planes' zone clearance and minimum width (PWR-8) | `copper.sketch` (`plane_clearance`, `minwidth`), `cfg.copper_plane()` (since R2; were 0.127 / 0.2 in `bga_power`, `bga_grid`) | `bga_power`, `plane_slots`, `bga_grid` / `bga_fan` / `bga_plan`, `busroute` (a via field's antipads, `Profile.plane_clr`, since issue 79; 0.2 without a sketch) |
 | BGA fan-out, assignment step: which balls are supply balls; allowed layers and exit sides, line groups, pinned items, sharing, power channels, blocks, supplies that leave as tracks, the solver's seed / threads / time | `board.toml [power] ground` and `[power] nets` (names or patterns of the supply nets; new with issue 74), `[layers] roles` (the signal layers); the board's `fan.toml`; track width, clearance, via and hole-to-copper inside the rule area from the geometry's dump of the rule files (`geo.json` `rules`), which holds one set of in-area values per board: a BGA whose rule area has other values states them in `fan.toml [bga.<ref>]` (`width`, `clearance`, `via_size`; the report names the override) | `planning.fanout.assign` |
+| the rule areas' names (the fine-pitch exceptions, RUL-5) | `place.toml [rule_areas] areas` (`name`), read by `core.config` `cfg.rule_areas()` (since issue 119; were `BGA_MCU` / `BGA_SDRAM` in the profile-C template's rule file and rule cases) | `placement.place` (draws them), `project.make_project` (the rule file's area block), `rules.fixture` with `templates/C-bga-065/rules_cases.py` |
+| the nets of a net class in the profile's rule cases | none: `f.class_net(<class>)` names a net after the class and the case and the fixture's project file puts it there (since issue 119; were the demo board's `+3V3` and `HSE_IN` / `HSE_OUT`) | `rules.fixture` |
 | the ground net, the bus nets | `board.toml [power] ground`, `bus_prefix` (since R2 also: `escape_check`, `place_check --ground` from the driver, `bga_fan`; `via_spots --net` for boards without a board.toml) | as listed |
 | the BGA power planner's own choices: via pitch, stub limit, own ground via distance (LAY-5), dog-bone / stub / VCAP widths, 90-degree sharing | `board.toml [power.bga]` (since R2; were module constants and the switch `BGA_SHARE90`; `BGA_PARITY` dropped: `[bga.<ref>] parity` is the source) | `bga_power`, `copper_table` (`gnd_via_max`), `bga_fan` (dog-bone width of a fixed stage) |
 | serpentine survey: keep, clearance, amplitudes, pitch per net, area gap, margin, each lane's spread, the address window; shortest straight | the bus routes file's `TUNING` (group of `[route.table] bus`), `[route.table] straight` (since R2; were constants in `tune_sites`, the `--spread` / `--window` defaults 5 / 20) | `tune_sites` |

@@ -32,11 +32,19 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               project, rules, sch, pcb-update, layout, copper, route, finish: a board from its data files alone
   compare     compare_runs on two out trees, and board_diff on the board copies they hold (<name>.kicad_pcb)
   init NAME   a new board folder <parent>/NAME (parent: the repository root, or --parent, a folder inside the
-              repository: board folders are imported as packages) from a template folder (--from, default
-              templates/demo_board): its data files and the boilerplates DESIGN.md, OPEN.md, TOOLS.md copied (no
-              out/, no generated KiCad files: those come from the steps), file names and the text of the data files
-              with the template's board name (and folder path) replaced by NAME; then `all` builds it (project,
-              rules, sch, pcb-update, layout, copper, route, finish)
+              repository: board folders are imported as packages) from a template folder: by default the skeleton
+              templates/skeleton (every data file, DESIGN.md, OPEN.md, TOOLS.md with their format and required keys,
+              each key a commented line saying what it is, no part, net or coordinate); --from DIR copies another
+              board folder whole, content included (--from templates/demo_board: the demo board, which `regress
+              --board demo` builds). No out/, no generated KiCad files (those come from the steps); file names and
+              the text of the data files with the template's board name (and folder path) replaced by NAME. Then the
+              data are filled in and `all` builds it (project, rules, sch, pcb-update, layout, copper, route, finish)
+
+Before a step runs anything (--dry-run too) the driver checks the board's data for what the step needs (NEEDS: keys of
+board.toml and the other data files, files they name, the schematic's page modules) and stops with exit 2 listing all
+that is missing ("step <name>: missing ..."); `all` checks every step first and runs none when one lacks something.
+A step that works on the board file stops the same way when there is none yet. A value a step's own code needs and
+the list does not name stops the step with its name ("step <name> stopped: ..."), not a traceback.
 
 Every step first looks for KiCad's lock files in the board folder (hidden ones too) and stops when one is there,
 runs below normal priority on four cores and holds the machine-wide heavy lock; every child goes through
@@ -73,7 +81,48 @@ COPPER_VIEW = "Tools.KiCadDesignTools.views.copper_view"     # pictures of the f
 ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's table ([route.table])
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
-INIT_FROM = "templates/demo_board"                           # init's default template folder
+INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
+# What a step cannot run without, checked before it runs anything (also with --dry-run): board.toml keys (dotted) and
+# "<file>:<key>" in another data file of the board folder ("<file>:" alone: the file). Missing = absent, "" or an empty
+# table; NONEMPTY keys also when an empty list. A key whose value is a file of the board folder (FILE_KEYS) needs the
+# file too. WHEN: keys needed only when the board has the first one (its optional parts). The products of earlier steps
+# (the board file, the netlist) are checked when the step runs, not here. Every key named here has a line in the
+# skeleton's data files (templates/skeleton; tests/init checks it).
+PROJECT_KEYS = ("board.template", "board.stackup", "board.lib")
+NEEDS = {
+    "project": PROJECT_KEYS,
+    "rules": PROJECT_KEYS + ("rules_cases.py:", "length_groups.json:"),
+    "sch": ("board.title", "board.rev", "board.lib", "schematic.pages", "schematic.date", "schematic.power_symbols",
+            "schematic.footprints"),
+    "pcb-update": PROJECT_KEYS,
+    "layout": ("board.profile", "DESIGN.md:", "place.toml:outline.width", "place.toml:outline.height",
+               "place.toml:outline.corner_r", "place.toml:parts", "layout.decap_limit", "layout.hole_keepout",
+               "layout.hole_refs", "layout.hole_drill_min", "layout.rail", "layout.ic", "layout.cap_refs",
+               "layout.decap_max_nf", "layout.silk_height", "layout.silk_refs", "layout.tp_refs", "power.ground"),
+    "copper": ("copper.sketch", "copper.skip_areas", "copper.pour_check", "copper.table.nets", "copper.slots.ref_layers",
+               "copper.slots.blocks", "copper.slots.report", "layout.sketch.routes", "layout.sketch.out",
+               "layout.decap_limit", "power.ground", "power.bga.gnd_via_max"),
+    "route": ("route.group", "route.table.bus", "copper.sketch", "copper.skip_areas", "copper.pour_check",
+              "copper.slots.ref_layers", "power.ground"),
+    "finish": ("finish.rest", "finish.clean_passes", "finish.pour_layers", "finish.fiducials.footprint",
+               "finish.fiducials.ref_text", "finish.fiducials.ref_offset", "finish.pour.layers", "finish.stitch.via",
+               "finish.teardrops.params", "finish.teardrops.skip_boxes", "finish.view.close", "copper.pour_check",
+               "copper.slots.ref_layers", "power.ground", "silk.toml:sizes", "silk.toml:place.icon_width",
+               "silk.toml:place.pad_silk", "silk.toml:place.silk_gap", "silk.toml:place.body_in", "silk.toml:place.edge",
+               "silk.toml:place.item_gap", "silk.toml:place.reach", "silk.toml:mask.fine", "silk.toml:a1.parts",
+               "silk.toml:labels.texts", "silk.toml:labels.icons", "silk.toml:title"),
+    "checks": (),
+    "publish": ("publish.work", "publish.out", "publish.view", "publish.px", "publish.close_px", "publish.titles"),
+}
+WHEN = {
+    "layout": (("layout.escape", "escape_check.margin", "escape_check.max_vias", "escape_check.grid",
+                "escape_check.plane_nets"),),
+    "copper": (("copper.views", "copper_view"),),
+    "route": (("route.views", "copper_view"),),
+}
+NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes"}
+FILE_KEYS = {"copper.sketch", "layout.sketch.routes"}
+BOARD_FILE = {"layout", "copper", "route", "finish", "checks", "publish"}    # steps that work on the board file
 # what init leaves out of the template: the steps' outputs and KiCad's own files (fnmatch patterns on names)
 GENERATED = ("out", "__pycache__", "publish", "*-backups", "*.kicad_pcb", "*.kicad_pro", "*.kicad_prl", "*.kicad_sch",
              "*.kicad_sym", "*.pretty", "fp-lib-table", "sym-lib-table", "*.busroute.json", "*.finish.json", "*.pdf",
@@ -332,7 +381,7 @@ class Build:
         FX, _ = self.r.py("Tools.KiCadDesignTools.rules.fixture", self.D, O, out=O + "/fixture.log", ok=KEEP)
         if not self.dry and os.path.isfile(O + "/rules_fixture.txt"):
             lines = open(O + "/rules_fixture.txt", encoding="utf-8").read().splitlines()
-            echo(lines[:1] + [l for l in lines if l.startswith("FAIL")])
+            echo(lines[:1] + [l for l in lines if l.startswith("FAIL") or l.startswith("规则区")])
         # 2. the real board: rule file loaded, rules that match nothing, length windows current
         rc, data = self.r.py("Tools.KiCadDesignTools.rules.dru_canary", self.BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         self.pr(data)
@@ -727,6 +776,64 @@ class Build:
         return code
 
 
+def need_keys(step):
+    """Every key the pre-flight of `step` may name (NEEDS and WHEN)."""
+    return list(NEEDS.get(step, ())) + [k for w in WHEN.get(step, ()) for k in w]
+
+
+def _value(cfg, key):
+    """(value or None, where it is written: "board.toml [layout] decap_limit") of a NEEDS key."""
+    f, k = key.partition(":")[::2] if ":" in key else ("board.toml", key)
+    if not k:
+        return (True if os.path.isfile(cfg.path(f)) else None), f
+    d = cfg.data if f == "board.toml" else cfg.datafile(f) if f.endswith(".toml") else {}
+    for part in k.split("."):
+        d = d.get(part) if isinstance(d, dict) else None
+    sec, _, leaf = k.rpartition(".")
+    return d, "%s [%s]%s" % (f, sec, " " + leaf) if sec else "%s [%s]" % (f, leaf)
+
+
+def missing(cfg, step):
+    """What `step` lacks in the board's data (NEEDS, WHEN, files named by keys, the schematic pages' modules, the
+    template and stackup named): [text], empty when it can run."""
+    out = []
+    keys = list(NEEDS.get(step, ()))
+    for w in WHEN.get(step, ()):
+        if cfg.get(w[0]) is not None:
+            keys += list(w[1:])
+    for k in keys:
+        v, where = _value(cfg, k)
+        if v is None or v == "" or (k in NONEMPTY and not v):
+            out.append(where if not k.endswith(":") else "the file %s" % where)
+        elif k in FILE_KEYS and not os.path.isfile(cfg.path(v)):
+            out.append("the file %s (%s)" % (v, where))
+    if step == "sch" and cfg.get("schematic.pages"):
+        for p in cfg.get("schematic.pages"):
+            if not isinstance(p, dict) or not all(p.get(k) is not None for k in ("name", "number", "title")):
+                out.append("board.toml [schematic] pages: name, number and title of every page (%r)" % (p,))
+            elif not os.path.isfile(cfg.path(os.path.join("sch", p["name"] + ".py"))):
+                out.append("the page module sch/%s.py" % p["name"])
+    if step in ("project", "rules", "pcb-update"):
+        t, s = cfg.get("board.template"), cfg.get("board.stackup")
+        if t and not os.path.isfile(os.path.join(paths.TEMPLATES, t, t + ".kicad_pro")):
+            out.append("board.toml board.template = %r: there is no templates/%s/%s.kicad_pro" % (t, t, t))
+        if s and not os.path.isfile(os.path.join(paths.DATA, "stackups", s + ".toml")):
+            out.append("board.toml board.stackup = %r: there is no Tools/KiCadDesignTools/data/stackups/%s.toml" % (s, s))
+    return out
+
+
+def preflight(cfg, steps):
+    """Print what each of `steps` lacks -> True when every one can run."""
+    bad = [(s, missing(cfg, s)) for s in steps]
+    bad = [(s, m) for s, m in bad if m]
+    for s, m in bad:
+        print("step %s: missing %s" % (s, "; ".join(m)))
+    if bad:
+        print("nothing run: fill these in (the skeleton templates/skeleton has a line on each key; the keys in "
+              "Tools/KiCadDesignTools/README.md), then run the step again")
+    return not bad
+
+
 def all_steps(cfg):
     """The steps of `all`: board.toml [build] all, or ALL (a board built from its data files alone)."""
     steps = list(cfg.get("build.all", ALL))
@@ -752,9 +859,26 @@ def _repo_path(p):
     return os.path.normpath(p if os.path.isabs(p) else os.path.join(paths.REPO, p))
 
 
+def template_name(src):
+    """The board name of a template folder ([board] name of its board.toml). Read without config's checks: the
+    skeleton has no layer roles yet."""
+    import tomllib
+    p = os.path.join(src, "board.toml")
+    try:
+        with open(p, "rb") as f:
+            name = tomllib.load(f).get("board", {}).get("name")
+    except FileNotFoundError:
+        raise config.ConfigError("no board.toml in %s" % src)
+    except tomllib.TOMLDecodeError as e:
+        raise config.ConfigError("%s: %s" % (p, e))
+    if not name:
+        raise config.ConfigError("%s: [board] name is missing" % p)
+    return name
+
+
 def init(name, src=None, parent=None, dry=False):
-    """A new board folder <parent>/<name> from a template folder: its data files, the template's board name replaced.
-    -> exit code (0 written, 2 refused)."""
+    """A new board folder <parent>/<name> from a template folder (default the skeleton): its data files, the
+    template's board name replaced. -> exit code (0 written, 2 refused)."""
     import fnmatch
     src = _repo_path(src or INIT_FROM)
     parent = _repo_path(parent or ".")
@@ -763,7 +887,7 @@ def init(name, src=None, parent=None, dry=False):
         print("init: %r is not a Python name (the board folder is imported as a package: letters, digits, _)" % name)
         return 2
     try:
-        old = config.load(src)
+        old_name = template_name(src)
     except config.ConfigError as e:
         print("init: the template %s: %s" % (src, e))
         return 2
@@ -787,11 +911,11 @@ def init(name, src=None, parent=None, dry=False):
                 files.append(os.path.relpath(os.path.join(root, n), src))
     # the folder path first (comments and commands naming the template's folder), then the bare board name
     subs = [(rel_src, rel_dst), (rel_src.replace("/", "\\"), rel_dst.replace("/", "\\")),
-            (rel_src.replace("/", "."), rel_dst.replace("/", ".")), (old.name, name)]
-    print("# init %s from %s (template board %s): %d files" % (rel_dst, rel_src, old.name, len(files)))
+            (rel_src.replace("/", "."), rel_dst.replace("/", ".")), (old_name, name)]
+    print("# init %s from %s (template board %s): %d files" % (rel_dst, rel_src, old_name, len(files)))
     renamed = edited = 0
     for f in files:
-        to = f.replace(old.name, name)
+        to = f.replace(old_name, name)
         a, b = os.path.join(src, f), os.path.join(dst, to)
         text = os.path.splitext(f)[1].lower() in TEXT
         if dry:
@@ -809,11 +933,22 @@ def init(name, src=None, parent=None, dry=False):
         renamed += to != f
     if dry:
         return 0
-    cfg = config.load(dst)
     print("wrote %s: %d files (%d renamed, %d with the name replaced); board %s, package %s" % (
-        rel_dst, len(files), renamed, edited, cfg.name, cfg.package))
-    print("next: python -m Tools.KiCadDesignTools.build %s all   (or one step at a time, in this order: %s)"
-          % (rel_dst, " | ".join(all_steps(cfg))))
+        rel_dst, len(files), renamed, edited, name, rel_dst.replace("/", ".")))
+    try:
+        cfg = config.load(dst)
+        steps = all_steps(cfg)
+    except config.ConfigError as e:
+        # the skeleton: no layer roles yet
+        print("board.toml: %s" % e)
+        print("next: fill in the data files (each key has a commented line saying what it is), first board.toml [board] "
+              "(%s) and [layers] roles; then python -m Tools.KiCadDesignTools.build %s project; every step lists what it "
+              "still lacks" % (", ".join(k.split(".")[1] for k in PROJECT_KEYS + ("board.profile",)), rel_dst))
+        return 0
+    lack = [s for s in steps if missing(cfg, s)]
+    print("next: python -m Tools.KiCadDesignTools.build %s all   (or one step at a time, in this order: %s)%s"
+          % (rel_dst, " | ".join(steps), "; the data lack what the steps %s need (a step lists it)" % ", ".join(lack)
+             if lack else ""))
     return 0
 
 
@@ -875,11 +1010,26 @@ def main(argv):
     if len(args) != 2:
         print(__doc__)
         return 2
+    try:
+        steps = all_steps(cfg) if step == "all" else [step]
+        if not preflight(cfg, steps):                # what the board's data lacks, before anything runs (also --dry-run)
+            return 2
+    except config.ConfigError as e:
+        print("board data: %s" % e)
+        return 2
+    if step in BOARD_FILE and not flags["--dry-run"] and not os.path.isfile(cfg.pcb):
+        print("step %s: there is no %s yet: run the project step (and sch, pcb-update for the parts) first"
+              % (step, os.path.basename(cfg.pcb)))
+        return 2
     b = Build(cfg, out or os.path.join(cfg.dir, "out"), dry=flags["--dry-run"], skip_match=flags["--skip-match"], upto=upto,
               render=not flags["--no-render"])
     if flags["--dry-run"]:
         print("# dry run: %s %s (out %s)" % (cfg.name, step, b.out_root))
-        return getattr(b, "step_" + step.replace("-", "_"))()
+        try:
+            return getattr(b, "step_" + step.replace("-", "_"))()
+        except config.ConfigError as e:
+            print("step %s stopped: %s" % (step, e))
+            return 2
     locks = heavy.kicad_lock(cfg.dir)
     if locks and not (step == "finish" and os.environ.get("FINISH_BOARD")):
         print("KiCad has the project open (%s): nothing written" % ", ".join(locks))
@@ -895,6 +1045,9 @@ def main(argv):
         except Stop as s:
             print("step %s stopped: %s" % (step, s))
             return s.code
+        except config.ConfigError as e:                 # a value the pre-flight does not list: named, no traceback
+            print("step %s stopped: %s" % (step, e))
+            return 2
 
 
 if __name__ == "__main__":

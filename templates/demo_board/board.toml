@@ -1,6 +1,7 @@
 # Board data of the demo board (STM32H743 + SDRAM, one byte lane, six layers), read by the build driver:
 #   D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build templates/demo_board <step>      (from the repository root)
-# A new board starts as a copy of this folder: python -m Tools.KiCadDesignTools.build init NAME [--parent DIR].
+# A new board starts from the skeleton (python -m Tools.KiCadDesignTools.build init NAME); `init NAME --from <this
+# folder>` copies this folder whole, as `regress --board demo` does.
 # Coordinates are local mm (board-file mm - origin), x right, y down. Paths are relative to this folder. The design
 # file is DESIGN.md (its table 本板取值 is checked against these files by project.spec_check, the layout step's first command).
 
