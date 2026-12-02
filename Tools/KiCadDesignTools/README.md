@@ -6,7 +6,7 @@ The workspace's own schematic and board tools. Everything runs from the reposito
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.<category>.<tool> <args>
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> <step> [--dry-run]
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR]   (a new board folder: the skeleton; --from a board folder copies it whole)
-    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress            (every benchmark, PROC-15)
+    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress            (every benchmark, PROC-15; queues for the heavy lock, --no-wait gives up at once)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
 
 The demo board (`templates/demo_board/`) is a test piece for the tool chain, not a reference design and not for fabrication:
@@ -71,12 +71,10 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 
 | Category | Tool | Command | When | Rules | Benchmark | Pitfalls |
 |---|---|---|---|---|---|---|
-Since 2026-12-01 the new BGA fan-out has its assignment step (`planning.fanout.assign`, issue 74), and `build init`
-starts a board from the skeleton with the driver's pre-flight; the profile-C template names no board (issue 119).
-| (driver) | `regress` | `-m ...regress [name ...]`; `--board demo [--keep]` | after a change to any tool or to a rule file (RUL-2) | PROC-15, RUL-2 | (it runs them) | K30 |
+| (driver) | `regress` | `-m ...regress [--no-wait] [name ...]`; `--board demo [--keep]` | after a change to any tool or to a rule file (RUL-2); queues while another run holds the heavy lock (exit 75 at the limit or with `--no-wait`; the driver `build` the same) | PROC-15, RUL-2 | (it runs them); `tests/lock_wait` | K30, K72 |
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules | | | K27 |
-| core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy` | K2, K30 |
+| core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant; another holder: queue up to `WAIT` s, `PCB_HEAVY_WAIT`, saying who holds it, then exit `BUSY` = 75), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy`, `tests/lock_wait` | K2, K30, K72 |
 | core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights, the fab calculator's parameters (`[impedance]`) | | `tests/planning`, `tests/impedance` | K15 |
 | core | `netlength` | (library) | the length convention (spec #64 J): a net's or a path's length as KiCad's DRC measures it (track, via heights by the layers joined, pad-to-die, a bend inside a pad or a track end inside a via folded); one function for `busroute.routes.lengths`, `planning.measure` / `plan`, `rules.len_rules` (`Board.net_length`); arcs about KiCad's own snapped centre when the board origin is given (`kicad_arc_centre`, K65); `layer_distance` for `stackup` and `Board.via_height` | RTE-19, RTE-2 | `tests/len_rules`, `tests/pair_check` | K15, K53, K65 |
 | core | `uuids` | (library) | deterministic uuids (uuid5 of a stable key) for what the board writers add: the same build gives the same board file | PROC-13 | `tests/uuids` | |

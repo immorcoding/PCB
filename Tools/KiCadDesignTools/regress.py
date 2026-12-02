@@ -1,11 +1,16 @@
 """Run every tool benchmark (PROC-15): Tools/KiCadDesignTools/tests/<tool>/check.py, each on its own small board.
 
-    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.regress [name ...]
-    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.regress --board demo [--keep]
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.regress [--no-wait] [name ...]
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.regress [--no-wait] --board demo [--keep]
 
 Each check prints one `OK ...` or `FAIL ...` line and exits 0 on pass; nothing is written into the repo. The checks run
 one after the other, each through core/heavy.py's run (below normal priority on four cores), this run holding the
 machine-wide heavy lock (the checks' own heavy commands take it again: re-entrant).
+
+Exit codes: 0 every benchmark passed; 1 one failed; 2 no such whole-board bench; 75 (heavy.BUSY) the heavy lock was
+not had, nothing ran. When another run holds the lock, regress queues: it waits up to heavy.WAIT seconds
+(PCB_HEAVY_WAIT), saying who holds it at once and every heavy.TELL seconds, and starts when the lock is free; at the
+limit its last line is "no heavy lock after ...". --no-wait gives up at once (exit 75).
 
 --board demo: a whole board built from its data (not part of the default run: about 12 minutes). The template folder
 (templates/demo_board) is copied by the driver's init into a scratch folder out/regress/<name> of the repository
@@ -170,14 +175,16 @@ if __name__ == "__main__":
     except Exception:
         pass
     argv = sys.argv[1:]
+    wait = 0 if "--no-wait" in argv else None          # None: queue up to heavy.WAIT (PCB_HEAVY_WAIT)
+    argv = [a for a in argv if a != "--no-wait"]
     if "--board" in argv:
         k = argv.index("--board")
         if k + 1 >= len(argv):
             sys.exit(__doc__)
         heavy.low_priority()
         # the whole bench under the heavy lock: every driver step takes it again (re-entrant, PCB_HEAVY_TOKEN)
-        with heavy.HeavyLock("Tools.KiCadDesignTools.regress --board %s" % argv[k + 1]):
+        with heavy.HeavyLock("Tools.KiCadDesignTools.regress --board %s" % argv[k + 1], wait=wait):
             sys.exit(board(argv[k + 1], keep="--keep" in argv))
     heavy.low_priority()
-    with heavy.HeavyLock("Tools.KiCadDesignTools.regress"):
+    with heavy.HeavyLock("Tools.KiCadDesignTools.regress", wait=wait):
         sys.exit(main(argv))
