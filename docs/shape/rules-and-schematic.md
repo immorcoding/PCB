@@ -50,7 +50,7 @@ Next id: RUL-13
 - 2026-12-01 · cite · RUL-1 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：规则区的名字只有一个出处 `place.toml [rule_areas]`（票上写的是 `board.toml`，那样会成第二份）；模板 C 的四条规则区规则放在规则文件的一对标记之间，由 `make_project` 按名字生成，标记外归板子自己，和 `len_rules` 的做法相同。
 - 2026-12-01 · friction · RUL-1 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：`board.toml` 的 `[copper] skip_areas`、`[tune_sites] area_prefix`、`[finish.teardrops] skip_boxes` 仍各自重复规则区的信息，这次没动。
 - 2026-12-01 · friction · RUL-1 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：`fan.toml [bga.<ref>]` 的 `wide`、`bone`、`tie` 是规则区内的线宽，放在规则文件之外，规则文件的线宽范围还得容得下它们；和 issue 74、79 的“每个规则区各自的取值”是同一件事。
-- 2026-12-01 · friction · RUL-1 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：没有每个规则区各自的取值，#48 的分区值进不了规则文件；第一次挡住阶段（阶段 4），已开 issue 。
+- 2026-12-01 · friction · RUL-1 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：没有每个规则区各自的取值，#48 的分区值进不了规则文件；第一次挡住阶段（阶段 4），已开 issue 130。
 - 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic
