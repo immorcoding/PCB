@@ -1,6 +1,6 @@
 """Build driver: one board folder, one step; the board's data is <board dir>/board.toml.
 
-    python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--no-render] [--dry-run]
+    python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--no-render] [--dry-run] [--no-wait]
     python -m Tools.KiCadDesignTools.build <board dir> compare <out A> <out B>
     python -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR] [--dry-run]
 
@@ -53,7 +53,10 @@ Every step first looks for KiCad's lock files in the board folder (hidden ones t
 runs below normal priority on four cores and holds the machine-wide heavy lock; every child goes through
 Tools.KiCadDesignTools.core.heavy.run (below normal, four cores, the lock, a pause of heavy.GAP seconds after the
 previous heavy command, PCB_HEAVY_GAP), so that only one KiCad process runs at a time. --dry-run prints the commands
-instead of running them.
+instead of running them. When another run holds the heavy lock the step queues: it waits up to heavy.WAIT seconds
+(PCB_HEAVY_WAIT), saying who holds it, and runs when the lock is free; at the limit, or at once with --no-wait, it
+exits 75 (heavy.BUSY: nothing ran), its last line "no heavy lock after ...". A kicad-cli running while the step holds
+the lock (one outside the lock) stops it with exit 2.
 
 Every step calls Tools modules only, with the board folder as their first argument where they read board data
 (stage 3 of the consolidation); the commands and their order are those of stm32h743_sdram/build.sh, except that the
@@ -988,7 +991,7 @@ def init(name, src=None, parent=None, dry=False):
 
 
 def main(argv):
-    flags = {"--dry-run": False, "--skip-match": False, "--no-render": False}
+    flags = {"--dry-run": False, "--skip-match": False, "--no-render": False, "--no-wait": False}
     out = upto = src = parent = None
     args = []
     i = 0
@@ -1069,12 +1072,13 @@ def main(argv):
     if locks and not (step == "finish" and os.environ.get("FINISH_BOARD")):
         print("KiCad has the project open (%s): nothing written" % ", ".join(locks))
         return 2
-    others = heavy.running(("kicad-cli.exe",))
-    if others:
-        print("a KiCad process is running already (%s): one at a time" % ", ".join(others))
-        return 2
     print("# %s" % heavy.low_priority())
-    with heavy.HeavyLock("Tools.KiCadDesignTools.build %s %s" % (cfg.name, step)):
+    # another run holding the lock: queue (heavy.WAIT, PCB_HEAVY_WAIT; --no-wait: give up), exit heavy.BUSY at the limit
+    with heavy.HeavyLock("Tools.KiCadDesignTools.build %s %s" % (cfg.name, step), wait=0 if flags["--no-wait"] else None):
+        others = heavy.running(("kicad-cli.exe",))     # with the lock had: a kicad-cli outside the lock (a stray one)
+        if others:
+            print("a KiCad process is running already (%s): one at a time" % ", ".join(others))
+            return 2
         try:
             return getattr(b, "step_" + step.replace("-", "_"))()
         except Stop as s:
