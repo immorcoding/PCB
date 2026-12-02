@@ -1,0 +1,524 @@
+"""BGA fan-out check (spec #64 C, issue 73): reads the board, independent of the solver. Does the fan-out of each BGA
+hold, how many tracks leave on each layer, how many vias, where are the shared vias.
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.planning.fanout.check <board dir> [board] [--fan FILE]
+                                                                         [--json OUT] [--txt OUT]
+
+<board>: the board file checked (default the board folder's own); the report goes to stdout (and --txt), the numbers
+to --json. The route step of the build runs it when the board folder has a fan.toml.
+
+Which parts: every [bga.<ref>] of the board folder's fan.toml (the file the assignment step reads, format in data.py).
+The balls' kinds as there: a ball on board.toml [power] ground or a [power] nets pattern is a plane ball, unless a
+fan.toml [[bga.<ref>.track]] names its net (a supply that leaves as tracks, judged like a signal); every other ball
+with a net is a signal ball. The allowed layers and sides, pins and line groups of fan.toml are the assignment's
+choices and are not judged here. The BGA's rule area: the named rule area of the board (one of those the rule file
+names) whose rectangle holds every ball centre, the smallest when several.
+Values: track width, clearance, via and hole to copper inside the rule area from the board folder's rule files
+(core.config rules(); fan.toml [bga.<ref>] width / clearance / via_size override them, as for the assignment step);
+pads and vias by their real size on the board. Differential pairs: board.toml [[pairs.group]] (nets <base>_P /
+<base>_N), the board's one pair declaration (rules.len_rules reads it too); a pair counts here when both of its nets
+are on balls of the BGA.
+
+Failures (each listed with its place; exit 1 when there is one):
+  no_exit     a signal ball (or a supply that leaves as tracks) whose copper has no track end outside the rule area
+  no_via      a plane ball (ground, supply) whose own copper reaches no via: from its pad along tracks to the first
+              via or pad (another pad ends the way: a top-layer tie to the next ball is not a via); a via in the pad
+              counts
+  pair        a declared pair whose balls leave the rule area on different layers or by different sides
+  capacity    a strip of the ball field with more tracks through it than it has room for: on the pad layer between two
+              neighbouring ball positions, on the other signal layers between two neighbouring via sites (the cell
+              centres); the room is data.strip_cap with the rule's track width and clearance beside the obstacles that
+              are there (the pads; the vias found on the sites, by their own size and hole), as the assignment step
+              counts it
+  hole_track  a via in the rule area whose hole edge is closer to a track of another net (any layer) than the rule's
+              hole to copper
+Listed, not judged: the shared vias (one via that the own copper of two or more balls reaches) with their positions,
+the vias in the ball field that stand off the via sites (not counted as obstacles), strips at their capacity.
+Counts: balls by kind, signal balls out, per layer (a ball counts on every layer it leaves the rule area on), vias in
+the rule area. Positions in local mm (board.toml [board] origin); ball names as on the footprint.
+
+Connectivity is read from the copper in the file: a track end on another track of the net (at its end or along it),
+inside a via (within its radius), inside a pad (on the pad's layer); a via whose centre lies inside a pad. Zones are
+not read: copper that connects only through a pour does not count.
+Exit code: 0 the fan-out holds, 1 failures, 2 data the check cannot work with (no fan.toml, no rule area round a BGA,
+a [[pairs.group]] pattern that finds one net of a pair).
+"""
+import argparse, collections, json, math, os, sys, tomllib
+
+from Tools.KiCadDesignTools.core import config
+from Tools.KiCadDesignTools.planning.fanout import data
+
+EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's edge
+TOUCH = 1e-3          # mm: a track end on another track
+CELL = 0.5            # mm: the buckets of the spatial index
+KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track")
+TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
+         "capacity": "通道占用超容量", "hole_track": "孔到线不足"}
+
+
+# ---------------------------------------------------------------------------------------------------- geometry
+def seg_dist(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def in_poly(p, poly):
+    x, y = p
+    hit = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+    return hit
+
+
+def in_pad(p, pad):
+    if pad.shape == "circle":
+        return math.hypot(p[0] - pad.pos[0], p[1] - pad.pos[1]) <= pad.r + EPS
+    if pad.poly:
+        return in_poly(p, pad.poly) or min(seg_dist(p, a, b) for a, b in zip(pad.poly, pad.poly[1:] + pad.poly[:1])) <= EPS
+    x0, y0, x1, y1 = pad.box
+    return x0 - EPS <= p[0] <= x1 + EPS and y0 - EPS <= p[1] <= y1 + EPS
+
+
+def outside(p, rect):
+    return p[0] < rect[0] - EPS or p[0] > rect[2] + EPS or p[1] < rect[1] - EPS or p[1] > rect[3] + EPS
+
+
+def exit_side(a, b, rect):
+    """The side of the rectangle (N = -y, E, S, W) a segment from a (inside) to b (outside) leaves by."""
+    x0, y0, x1, y1 = rect
+    best = None
+    for side, k, lim in (("W", 0, x0), ("E", 0, x1), ("N", 1, y0), ("S", 1, y1)):
+        d = b[k] - a[k]
+        if (side in ("W", "N") and d < 0) or (side in ("E", "S") and d > 0):
+            t = (lim - a[k]) / d
+            if 0.0 <= t and (best is None or t < best[0]):
+                best = (t, side)
+    return best[1] if best else None
+
+
+def crosses(p, q, a, b):
+    """Does segment p-q cross the gate a-b inside it (its two ends, the obstacles, left out)? Half-open on the
+    segment's side, so that a track bending on the gate line counts once."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    sp = dx * (p[1] - a[1]) - dy * (p[0] - a[0])
+    sq = dx * (q[1] - a[1]) - dy * (q[0] - a[0])
+    sp = 0.0 if abs(sp) < 1e-9 else sp
+    sq = 0.0 if abs(sq) < 1e-9 else sq
+    if not ((sp < 0 <= sq) or (sq < 0 <= sp)):
+        return False
+    t = sp / (sp - sq)
+    x, y = p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])
+    u = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)
+    return 1e-6 < u < 1 - 1e-6
+
+
+class Grid:
+    """Items by the CELL buckets their box touches."""
+
+    def __init__(self):
+        self.cells = collections.defaultdict(list)
+
+    def add(self, item, box):
+        for i in range(int(math.floor(box[0] / CELL)), int(math.floor(box[2] / CELL)) + 1):
+            for j in range(int(math.floor(box[1] / CELL)), int(math.floor(box[3] / CELL)) + 1):
+                self.cells[i, j].append(item)
+
+    def near(self, box):
+        seen = set()
+        for i in range(int(math.floor(box[0] / CELL)), int(math.floor(box[2] / CELL)) + 1):
+            for j in range(int(math.floor(box[1] / CELL)), int(math.floor(box[3] / CELL)) + 1):
+                for it in self.cells.get((i, j), ()):
+                    if it not in seen:
+                        seen.add(it)
+                        yield it
+
+
+def _box(a, b, g=0.0):
+    return (min(a[0], b[0]) - g, min(a[1], b[1]) - g, max(a[0], b[0]) + g, max(a[1], b[1]) + g)
+
+
+# ---------------------------------------------------------------------------------------------------- copper
+class Copper:
+    """The board's copper as a graph per net: tracks ("s", k), vias ("v", k), pads ("p", k)."""
+
+    def __init__(self, board):
+        self.board = board
+        self.segs = [(n, lay, a, c, w) for n, lay, a, c, w, _arc in board.tracks]
+        self.vias = list(board.vias)                                     # (net, pos, diameter, drill)
+        self.pads = board.all_pads()
+        self.pad_key = {id(p): k for k, p in enumerate(self.pads)}
+        self.by_net = collections.defaultdict(lambda: {"s": [], "v": [], "p": []})
+        for k, s in enumerate(self.segs):
+            self.by_net[s[0]]["s"].append(k)
+        for k, v in enumerate(self.vias):
+            self.by_net[v[0]]["v"].append(k)
+        for k, p in enumerate(self.pads):
+            if p.net:
+                self.by_net[p.net]["p"].append(k)
+        self._adj = {}
+
+    def adj(self, net):
+        if net in self._adj:
+            return self._adj[net]
+        it = self.by_net[net]
+        g = Grid()
+        for k in it["s"]:
+            _, _, a, c, _ = self.segs[k]
+            g.add(("s", k), _box(a, c, TOUCH))
+        for k in it["v"]:
+            _, p, d, _ = self.vias[k]
+            g.add(("v", k), _box(p, p, d / 2))
+        for k in it["p"]:
+            g.add(("p", k), self.pads[k].box)
+        A = collections.defaultdict(set)
+
+        def link(x, y):
+            A[x].add(y)
+            A[y].add(x)
+        for k in it["s"]:
+            _, lay, a, c, _ = self.segs[k]
+            for e in (a, c):
+                for o in g.near(_box(e, e, TOUCH)):
+                    if o == ("s", k):
+                        continue
+                    if o[0] == "s":
+                        s2 = self.segs[o[1]]
+                        if s2[1] == lay and seg_dist(e, s2[2], s2[3]) <= TOUCH:
+                            link(("s", k), o)
+                    elif o[0] == "v":
+                        _, p, d, _ = self.vias[o[1]]
+                        if math.hypot(e[0] - p[0], e[1] - p[1]) <= d / 2 + EPS:
+                            link(("s", k), o)
+                    else:
+                        pad = self.pads[o[1]]
+                        if (pad.layers is None or lay in pad.layers) and in_pad(e, pad):
+                            link(("s", k), o)
+        for k in it["v"]:
+            p = self.vias[k][1]
+            for o in g.near(_box(p, p, EPS)):
+                if o[0] == "p" and in_pad(p, self.pads[o[1]]):
+                    link(("v", k), o)
+        self._adj[net] = A
+        return A
+
+    def reach(self, net, start, through):
+        """The items reached from `start`; `through(item)` says whether the way goes on past an item (the start
+        always does)."""
+        A = self.adj(net)
+        seen, todo = {start}, [start]
+        while todo:
+            x = todo.pop()
+            if x != start and not through(x):
+                continue
+            for y in A.get(x, ()):
+                if y not in seen:
+                    seen.add(y)
+                    todo.append(y)
+        return seen
+
+
+# ---------------------------------------------------------------------------------------------------- loading
+def load(board_dir, board_path=None, fan=None):
+    """-> (cfg, the problem with the board's own geometry, the board snapshot, the rule values, the pair bases)."""
+    from Tools.KiCadDesignTools.routing.busroute.board import Board
+    from Tools.KiCadDesignTools.rules import len_rules
+    try:
+        cfg = config.load(board_dir)
+    except config.ConfigError as e:
+        raise data.FanError(str(e))
+    fan_path = fan or os.path.join(cfg.dir, "fan.toml")
+    if not os.path.isfile(fan_path):
+        raise data.FanError("no %s: the check reads the BGAs of fan.toml [bga.<ref>]" % fan_path)
+    board_path = board_path or cfg.pcb
+    if not os.path.isfile(board_path):
+        raise data.FanError("no board %s" % board_path)
+    b = Board(board_path, cfg.origin)
+    pr = cfg.rules()
+    try:
+        with open(fan_path, "rb") as f:
+            refs = list(tomllib.load(f).get("bga", {}))
+    except tomllib.TOMLDecodeError as e:
+        raise data.FanError("%s: %s" % (fan_path, e))
+    pads = []
+    for ref in refs:
+        for p in b.by_ref.get(ref, []):
+            pads.append({"ref": ref, "num": p.num, "net": p.net or None, "pos": list(p.pos), "r": p.r, "box": list(p.box),
+                         "layers": sorted(p.layers) if p.layers else None})
+    geo = {"board": b.path.replace("\\", "/"), "pads": pads,
+           "rules": {"w_area": pr.w_area, "clr_area": pr.clr_area, "via_area": list(pr.via_area), "hole_clr": pr.hole_clr}}
+    P = data.load(cfg.dir, fan_path, geo=geo)
+    decls = cfg.get("pairs.group", [])
+    try:
+        len_rules.check_pairs(decls, [l.L for l in cfg.layers])
+        bases = sorted({base for d in decls for base in len_rules.find_pairs(d, b.nets)})
+    except len_rules.DataError as e:
+        raise data.FanError(str(e))
+    return cfg, P, b, pr, bases
+
+
+def rule_area(b, pr, B):
+    pts = [(B.centre[0] + B.xy(x.c, x.r)[0], B.centre[1] + B.xy(x.c, x.r)[1]) for x in B.balls.values()]
+    hit = []
+    for name, a in b.areas.items():
+        if pr.area_names is not None and name not in pr.area_names:
+            continue
+        x0, y0, x1, y1 = a["rect"]
+        if all(not outside(p, a["rect"]) for p in pts):
+            hit.append(((x1 - x0) * (y1 - y0), name))
+    if not hit:
+        raise data.FanError("%s: no rule area of the board holds its balls (the rule file names %s; the board has %s)" % (
+            B.ref, ", ".join(pr.area_names or ["any"]), ", ".join(sorted(b.areas)) or "none"))
+    name = min(hit)[1]
+    if not b.areas[name]["is_rect"]:
+        raise data.FanError("%s: rule area %s is not an axis-parallel rectangle: not supported" % (B.ref, name))
+    return name, tuple(b.areas[name]["rect"])
+
+
+# ---------------------------------------------------------------------------------------------------- one BGA
+def r4(v):
+    return round(float(v) + 0.0, 4)
+
+
+def pt(p):
+    return [r4(p[0]), r4(p[1])]
+
+
+def check_bga(cfg, P, B, b, pr, bases, cu):
+    area, rect = rule_area(b, pr, B)
+    C = B.centre
+    at = lambda xy: (C[0] + xy[0], C[1] + xy[1])
+    pads = {p.num: p for p in b.by_ref[B.ref]}
+    pad_item = {n: ("p", cu.pad_key[id(pads[n])]) for n in B.balls}
+    fail = {k: [] for k in KINDS}
+    balls = {}
+    own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
+    # each ball: its exits (signals) or its own vias (every ball with a net)
+    for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
+        rec = {"net": x.net, "kind": x.kind, "pos": pt(at(B.xy(x.c, x.r)))}
+        balls[name] = rec
+        if x.kind == "nc":
+            continue
+        start = pad_item[name]
+        first = cu.reach(x.net, start, lambda it: it[0] == "s")    # along tracks to the first via or pad
+        vias = sorted(k for t, k in first if t == "v")
+        rec["vias"] = [pt(cu.vias[k][1]) for k in vias]
+        for k in vias:
+            own_vias[k].append(name)
+        if x.kind == "plane":
+            if not vias:
+                fail["no_via"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
+            continue
+        comp = cu.reach(x.net, start, lambda it: True)
+        exits = []
+        any_out = False
+        for t, k in sorted(comp):
+            if t != "s":
+                continue
+            _, lay, a, c, _ = cu.segs[k]
+            oa, oc = outside(a, rect), outside(c, rect)
+            any_out = any_out or oa or oc
+            if oa != oc:
+                p, q = (c, a) if oa else (a, c)
+                exits.append({"layer": lay, "side": exit_side(p, q, rect), "pos": pt(q)})
+        rec["exits"] = exits
+        rec["layers"] = sorted({e["layer"] for e in exits})
+        rec["sides"] = sorted({e["side"] for e in exits})
+        if not any_out:
+            fail["no_exit"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
+    # shared vias: one via that the own copper of two or more balls reaches
+    shared = [{"pos": pt(cu.vias[k][1]), "net": cu.vias[k][0], "balls": sorted(n)} for k, n in sorted(own_vias.items()) if len(n) > 1]
+    # pairs: both nets on signal balls of this BGA
+    net_balls = collections.defaultdict(list)
+    for name, x in B.balls.items():
+        if x.kind in ("signal", "track"):
+            net_balls[x.net].append(name)
+    pairs = []
+    for base in bases:
+        bp, bn = net_balls.get(base + "_P"), net_balls.get(base + "_N")
+        if not bp or not bn:
+            continue
+        pairs.append(base)
+        lp = sorted({L for n in bp for L in balls[n]["layers"]})
+        ln = sorted({L for n in bn for L in balls[n]["layers"]})
+        sp = sorted({s for n in bp for s in balls[n]["sides"]})
+        sn = sorted({s for n in bn for s in balls[n]["sides"]})
+        if not lp or not ln:
+            continue                                               # a ball that does not get out: no_exit says so
+        if lp != ln or sp != sn:
+            fail["pair"].append({"pair": base, "balls": [sorted(bp), sorted(bn)], "layers": [lp, ln], "sides": [sp, sn]})
+    # vias of the rule area, the via sites they stand on
+    w, s, h2c = B.rules["track"], B.rules["clearance"], B.rules["hole_clearance"]
+    in_area = [k for k, v in enumerate(cu.vias) if not outside(v[1], rect)]
+    lo, hi = at(B.site_xy(0, 0)), at(B.site_xy(B.ncol, B.nrow))
+    field = (lo[0] - EPS, lo[1] - EPS, hi[0] + EPS, hi[1] + EPS)      # the ball field out to the outermost via sites
+    site_via, off_site = {}, []
+    tol = 0.25 * min(B.px, B.py)
+    for k in in_area:
+        _, p, d, h = cu.vias[k]
+        i = round((p[0] - C[0]) / B.px + (B.ncol - 1) / 2 + 0.5)
+        j = round((p[1] - C[1]) / B.py + (B.nrow - 1) / 2 + 0.5)
+        sx, sy = at(B.site_xy(i, j))
+        if 0 <= i <= B.ncol and 0 <= j <= B.nrow and math.hypot(p[0] - sx, p[1] - sy) <= tol:
+            keep = max(d / 2 + s, h / 2 + h2c)
+            if (i, j) not in site_via or keep > site_via[i, j][1]:
+                site_via[i, j] = (k, keep)
+        elif not outside(p, field):
+            off_site.append({"net": cu.vias[k][0], "pos": pt(p)})
+    # strips: tracks through each against its room
+    on_layer = collections.defaultdict(list)
+    for k, (n, lay, a, c, _) in enumerate(cu.segs):
+        bx = _box(a, c)
+        if bx[2] >= field[0] and bx[0] <= field[2] and bx[3] >= field[1] and bx[1] <= field[3]:
+            on_layer[lay].append(k)
+    gates = []
+    pad_half = {n: pads[n].r + s for n in B.balls}
+    for c in range(B.ncol):
+        for r in range(B.nrow):
+            for c2, r2 in ((c + 1, r), (c, r + 1)):
+                if c2 < B.ncol and r2 < B.nrow:
+                    halves = [pad_half[B.at[q]] for q in ((c, r), (c2, r2)) if q in B.at]
+                    gates.append((B.pad_layer, (c, r), (c2, r2), at(B.xy(c, r)), at(B.xy(c2, r2)), halves,
+                                  "%s-%s" % (B.label(c, r), B.label(c2, r2))))
+    for L in cfg.signal_layers():
+        if L == B.pad_layer:
+            continue
+        for i in range(B.ncol + 1):
+            for j in range(B.nrow + 1):
+                for i2, j2 in ((i + 1, j), (i, j + 1)):
+                    if i2 <= B.ncol and j2 <= B.nrow:
+                        halves = [site_via[q][1] for q in ((i, j), (i2, j2)) if q in site_via]
+                        gates.append((L, (i, j), (i2, j2), at(B.site_xy(i, j)), at(B.site_xy(i2, j2)), halves,
+                                      "site %d,%d-%d,%d" % (i, j, i2, j2)))
+    full = 0
+    used = collections.Counter()
+    for L, qa, qb, a, c, halves, label in gates:
+        nets = [cu.segs[k][0] for k in on_layer.get(L, ()) if crosses(cu.segs[k][2], cu.segs[k][3], a, c)]
+        if not nets:
+            continue
+        used[L] += 1
+        room = data.strip_cap(math.hypot(c[0] - a[0], c[1] - a[1]), w, s, halves)
+        if len(nets) > room:
+            fail["capacity"].append({"layer": L, "between": label, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
+                                     "tracks": len(nets), "room": room, "obstacles": len(halves), "nets": sorted(nets)})
+        elif len(nets) == room:
+            full += 1
+    # hole to track: every via of the rule area against the tracks of other nets
+    tg = Grid()
+    for k, (n, lay, a, c, tw) in enumerate(cu.segs):
+        tg.add(k, _box(a, c, tw / 2))
+    for k in in_area:
+        n, p, d, h = cu.vias[k]
+        for t in tg.near(_box(p, p, h / 2 + h2c)):
+            tn, lay, a, c, tw = cu.segs[t]
+            if tn == n:
+                continue
+            gap = seg_dist(p, a, c) - h / 2 - tw / 2
+            if gap < h2c - EPS:
+                fail["hole_track"].append({"via": pt(p), "net": n, "hole": r4(h), "track_net": tn, "layer": lay,
+                                           "gap": r4(gap), "need": r4(h2c)})
+    fail["hole_track"].sort(key=lambda f: (f["via"], f["layer"], f["track_net"]))
+    movers = [n for n, x in B.balls.items() if x.kind in ("signal", "track")]
+    out = [n for n in movers if balls[n]["layers"]]
+    by_layer = {L: sum(1 for n in out if L in balls[n]["layers"]) for L in cfg.signal_layers()}
+    kinds = collections.Counter(x.kind for x in B.balls.values())
+    return {"rule_area": area, "rect": [r4(v) for v in rect], "centre": pt(C), "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow,
+            "pad_layer": B.pad_layer, "rules": B.rules,
+            "balls_by_kind": {k: kinds.get(k, 0) for k in ("signal", "track", "plane", "nc")},
+            "movers": len(movers), "balls_out": len(out), "by_layer": by_layer,
+            "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
+            "pairs": pairs, "strips_used": dict(used), "strips_full": full,
+            "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
+
+
+def run(board_dir, board_path=None, fan=None):
+    """-> the result (a dict, the --json file)."""
+    cfg, P, b, pr, bases = load(board_dir, board_path, fan)
+    cu = Copper(b)
+    res = {"tool": "planning.fanout.check", "board": b.path.replace("\\", "/"), "fan": P.fan_path.replace("\\", "/"),
+           "pair_bases": bases, "bga": {}}
+    for ref, B in P.bgas.items():
+        res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu)
+    res["failures"] = sum(D["failures"] for D in res["bga"].values())
+    return res
+
+
+# ---------------------------------------------------------------------------------------------------- report
+def report(res):
+    o = []
+    w = o.append
+    w("BGA 扇出检查（planning.fanout.check，读板子）：%s" % os.path.basename(res["board"]))
+    for ref, D in res["bga"].items():
+        K, r = D["balls_by_kind"], D["rules"]
+        w("")
+        w("== %s：%d × %d 位，球距 %g × %g，焊盘层 %s；规则区 %s %s" % (ref, D["cols"], D["rows"], D["pitch"][0], D["pitch"][1],
+                                                          D["pad_layer"], D["rule_area"], D["rect"]))
+        w("球：信号 %d，走线的电源 %d，平面（电源和地）%d，无网络 %d；规则值：线 %g，间距 %g，孔到铜 %g，焊盘 %g" % (
+            K["signal"], K["track"], K["plane"], K["nc"], r["track"], r["clearance"], r["hole_clearance"], r["pad"]))
+        w("出到规则区外：%d / %d；各层：%s" % (D["balls_out"], D["movers"], "，".join("%s %d" % kv for kv in D["by_layer"].items())))
+        w("过孔：规则区内 %d 个（在过孔位上 %d 个）；共用过孔 %d 处%s" % (D["vias"], D["vias_on_sites"], len(D["shared"]),
+                                                       "：" if D["shared"] else ""))
+        for v in D["shared"]:
+            w("  %s：%s 共用（%.4f, %.4f）" % (v["net"], " + ".join(v["balls"]), v["pos"][0], v["pos"][1]))
+        if D["off_site"]:
+            w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
+        w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
+        w("通道：用到的 %s；正好满的 %d 条（只列出）" % ("，".join("%s %d 条" % kv for kv in sorted(D["strips_used"].items())) or "无", D["strips_full"]))
+        F = D["fail"]
+        for k in KINDS:
+            items = F[k]
+            if not items:
+                w("[%s] %s：无" % (k, TITLE[k]))
+                continue
+            w("[%s] %s：%d 处" % (k, TITLE[k], len(items)))
+            for f in items:
+                if k in ("no_exit", "no_via"):
+                    w("  %s %s（%.4f, %.4f）" % (f["ball"], f["net"], f["pos"][0], f["pos"][1]))
+                elif k == "pair":
+                    w("  %s：%s / %s，层 %s / %s，出口边 %s / %s" % (f["pair"], ",".join(f["balls"][0]), ",".join(f["balls"][1]),
+                                                           "+".join(f["layers"][0]), "+".join(f["layers"][1]),
+                                                           "+".join(f["sides"][0]), "+".join(f["sides"][1])))
+                elif k == "capacity":
+                    w("  %s %s（%.4f, %.4f）：%d 根，容得下 %d（两侧障碍 %d）：%s" % (
+                        f["layer"], f["between"], f["pos"][0], f["pos"][1], f["tracks"], f["room"], f["obstacles"], " ".join(f["nets"])))
+                else:
+                    w("  过孔 %s（%.4f, %.4f）孔 %g 到 %s 上 %s 的线 %.4f，要 %g" % (
+                        f["net"], f["via"][0], f["via"][1], f["hole"], f["layer"], f["track_net"], f["gap"], f["need"]))
+        w("结论：%s" % ("扇出成立" if not D["failures"] else "不成立，%d 处" % D["failures"]))
+    w("")
+    w("合计：%s" % ("全部成立" if not res["failures"] else "%d 处不成立" % res["failures"]))
+    return "\n".join(o) + "\n"
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("board_dir")
+    ap.add_argument("board", nargs="?")
+    ap.add_argument("--fan")
+    ap.add_argument("--json")
+    ap.add_argument("--txt")
+    a = ap.parse_args(argv)
+    try:
+        res = run(a.board_dir, a.board, a.fan)
+    except data.FanError as e:
+        print("fanout check: %s" % e)
+        return 2
+    text = report(res)
+    print(text, end="")
+    if a.json:
+        with open(a.json, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(res, f, ensure_ascii=False, indent=1)
+    if a.txt:
+        with open(a.txt, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    return 1 if res["failures"] else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))

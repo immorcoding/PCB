@@ -65,3 +65,4 @@ Next id: PWR-10
 - 2026-11-28 · friction · PWR-5 · [#52](https://github.com/immorcoding/PCB/issues/52)：“每个球仍有自己的过孔”在 0.65 mm 球距下把 L3 切成孤岛：用 0.4 / 0.2 过孔时 VDD_LOGIC 0 / 10、VDD_GPU 0 / 5 个球接得出来；规则没有说过孔规格和平面最小铜宽的关系。球区内电源和地的过孔改成 0.30 / 0.15、L3 在规则区内最小铜宽 0.10 mm 后五路 44 / 44（数值在规格档 C）。
 - 2026-11-28 · user · PWR-5、RTE-17 · 用户另外交代（和 [#52](https://github.com/immorcoding/PCB/issues/52) 无关，要求记录）：“晶振的包地问题，理论上外部打一圈地过孔即可因为有覆铜。然后晶振信号线尽量从内侧走。”关系到 PWR-5 晶振周围的禁铺区、2026-11-21 那条“晶振线之间的地保护只能用 0.1524 mm 的线”的摩擦，和走线区的包地做法。
 - 2026-12-01 · cite · PWR-5 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：RK3568 封装、三个信号层，电源和地每球一个过孔时，分配这一步 342 个信号球仍全部出得来（还没加电源通道、背面电容和钉住项），容量上不需要共用过孔。
+- 2026-12-01 · cite · PWR-5 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：扇出检查对共用过孔只列位置、不判失败。只读探 H743 板得到一处（+3V3_MCU，H13 + J13）。

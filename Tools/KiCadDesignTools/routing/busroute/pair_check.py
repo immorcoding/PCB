@@ -51,7 +51,7 @@ parallel, the ears' count, heights, line, span and how far they reach out of the
 The uncoupled length is predicted by KiCad 10.0.8's own algorithm (pcbnew/drc/drc_test_provider_diff_pair_coupling
 .cpp, read at tag 10.0.8 for issue 81; #44 measured the rest): uncoupled = max(track length of N, of P) - the coupled
 length, track length = the drawn length of every segment and arc (no vias, no pad-to-die, no fold, each item truncated
-to 1 nm; an arc about KiCad's own snapped centre, docs/tools.md K64); coupled = for every P segment and every N
+to 1 nm; an arc about KiCad's own snapped centre, docs/tools.md K65); coupled = for every P segment and every N
 segment on one layer that are parallel (their infinite lines do
 not meet inside the 32-bit nm range: about 1e-4 rad for a pair 0.25 mm apart) and whose projections overlap, the
 overlap measured on N; for every P arc and N arc that are concentric (centres closer than P's width, radii within

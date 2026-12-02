@@ -90,17 +90,20 @@ def jedec(k):
     return JEDEC[k] if k < n else JEDEC[k // n - 1] + JEDEC[k % n]
 
 
+def strip_cap(width, w, s, halves):
+    """Tracks of width w, spacing s through a strip `width` wide between two obstacle positions; `halves` holds, for
+    each obstacle that is there (0, 1 or 2), its half-width with its clearance to a track's edge. An open side shares
+    the spacing with the next strip."""
+    free = width - sum(halves)
+    k = 0
+    while (k + 1) * w + k * s + (2 - len(halves)) * s / 2 <= free + 1e-9:
+        k += 1
+    return k
+
+
 def strip_caps(pitch, w, s, half):
-    """Tracks of width w, spacing s through a strip one pitch wide with 0, 1, 2 obstacles at its sides; `half` is an
-    obstacle's half-width with its clearance to a track's edge. An open side shares the spacing with the next strip."""
-    caps = []
-    for n in (0, 1, 2):
-        free = pitch - n * half
-        k = 0
-        while (k + 1) * w + k * s + (2 - n) * s / 2 <= free + 1e-9:
-            k += 1
-        caps.append(k)
-    return caps
+    """strip_cap of a strip one pitch wide with 0, 1, 2 equal obstacles at its sides."""
+    return [strip_cap(pitch, w, s, [half] * n) for n in (0, 1, 2)]
 
 
 class Ball:
@@ -286,7 +289,9 @@ def _need(d, key, where):
 
 
 # ---------------------------------------------------------------------------------------------------- loading
-def load(board_dir, fan_path=None):
+def load(board_dir, fan_path=None, geo=None):
+    """The problem of a board folder. geo: the geometry as a dict with the keys described above (the board check
+    reads them from the board itself) instead of the file fan.toml `geo` names."""
     try:
         cfg = config.load(board_dir)
     except config.ConfigError as e:
@@ -322,11 +327,14 @@ def load(board_dir, fan_path=None):
         raise FanError("%s: share.balls is %r (2 or more; share.mode = \"never\" switches sharing off)" % (fan_path, P.share["balls"]))
     P.solve["threads"] = max(1, min(4, int(P.solve["threads"])))
     P.suffix = tuple(fan.get("pairs", {}).get("suffix", ["_P", "_N"]))
-    geo_path = cfg.path(fan.get("geo", os.path.join("out", "plan", "geo.json")))
-    try:
-        geo = json.load(open(geo_path, encoding="utf-8"))
-    except FileNotFoundError:
-        raise FanError("no geometry %s (planning.bga_dump writes it; fan.toml `geo` names another file)" % geo_path)
+    if geo is None:
+        geo_path = cfg.path(fan.get("geo", os.path.join("out", "plan", "geo.json")))
+        try:
+            geo = json.load(open(geo_path, encoding="utf-8"))
+        except FileNotFoundError:
+            raise FanError("no geometry %s (planning.bga_dump writes it; fan.toml `geo` names another file)" % geo_path)
+    else:
+        geo_path = geo.get("board", "<board>")
     P.geo_path = geo_path
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
@@ -387,7 +395,8 @@ def _bga(P, ref, spec, geo, fan):
     # balls and their kinds
     tracks = spec.get("track", [])
     B.balls, B.at = {}, {}
-    net_of = {p["num"]: p.get("net") or None for p in pads}
+    # KiCad names the net of a pin that connects to nothing "unconnected-(<ref>-<pin>-Pad<num>)": a ball without a net
+    net_of = {p["num"]: None if (p.get("net") or "").startswith("unconnected-") else p.get("net") or None for p in pads}
     for (c, r), name in sorted(at.items()):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name

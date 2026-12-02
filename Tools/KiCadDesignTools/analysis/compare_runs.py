@@ -25,9 +25,11 @@ busroute geometry findings, findings and hard findings, the vias of each net of 
 of a length group (not a reference group, whose window is to the clock), tuning shortfalls, decoupling parts over the
 limit and the other placement problem lists (overlap, outside, holes, keep-outs, under, parked, spacing), pour pieces
 without a via (pieces_*.json bucket 0, pour_islands.txt), rules that match nothing (dru_match.json), unconnected
-copper of the copper measure. Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a
-way out (escape_*.json: every status but blocked). Everything else (lengths, positions, slot lengths, text lines) is
-a plain measurement: listed when it differs, never "worse". A count missing on one side counts as 0.
+copper of the copper measure, the BGA fan-out check's failures (fanout_check.json: in all, per BGA, per kind).
+Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a way out (escape_*.json: every
+status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out). Everything else
+(lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
+missing on one side counts as 0.
 
 Exit code 1 = something got worse (0 with --report-only), 0 = nothing worse (differences are listed), 2 = nothing to
 compare.
@@ -202,6 +204,10 @@ def direction(f, key, x, y):
         return LOWER if key == "empty_rules" else None
     if name.startswith("escape_") and name.endswith(".json"):
         return HIGHER if head == "escaped" else None
+    if name == "fanout_check.json":
+        if key == "failures" or re.fullmatch(r"bga\.[^.]+\.(failures|fail\.\w+\.#)", key):
+            return LOWER
+        return HIGHER if re.fullmatch(r"bga\.[^.]+\.balls_out", key) else None
     if name == "measure.json":
         return LOWER if key in ("drc.unconnected_copper", "drc.unconnected_total") or re.fullmatch(r"zones\[\d+\]\.unconnected_pieces", key) else None
     return None
