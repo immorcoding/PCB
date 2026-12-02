@@ -35,7 +35,8 @@ Input: length_groups.json next to the board (lengths mm; missing file = no group
 and board.toml next to the board, the differential pairs (nets <base>_P / <base>_N, spec #64 E):
   [[pairs.group]] name (the rules are <name>_skew, <name>_gap), bases [glob of base names], skew (mm, the
           intra-pair working target), limit (mm, electrical; reported), gap {L: mm} (the nominal gap of a pair's
-          parallel runs per layer, optional), source
+          parallel runs per layer, optional), uncoupled (mm, the uncoupled-length budget, optional: no rule is
+          written for it, routing.busroute.pair_check judges its own prediction against it), source
   -> `skew (max <skew>) (within_diff_pairs)` over every net of the pairs (KiCad judges each pair apart; it skips a
      pair it finds one net of without a word (#44 E4), so a pattern that finds a _P without its _N, or the other way,
      is an error here), and `diff_pair_gap (min <the least of the layers' gaps>)` with no upper limit (#44: with one,
@@ -56,7 +57,7 @@ BEGINS = (BEGIN,) + OLD_BEGINS
 GROUP_KEYS = {"rule", "members", "ref", "ref_pair", "lo", "hi", "cap", "limit", "source", "why", "same_layer", "by_path", "branch"}
 SUM_KEYS = {"name", "nets", "plus_longest_of", "max", "source", "why"}
 FIXED_KEYS = {"rule", "members", "constraint", "source", "why"}
-PAIR_KEYS = {"name", "bases", "skew", "limit", "gap", "source", "why"}
+PAIR_KEYS = {"name", "bases", "skew", "limit", "gap", "uncoupled", "source", "why"}
 
 
 class DataError(ValueError):
@@ -179,6 +180,8 @@ def check_pairs(decls, layers):
             raise DataError("%s: skew (the intra-pair working target, mm) missing" % w)
         if "limit" in d and (not _num(d["limit"]) or d["limit"] < d["skew"]):
             raise DataError("%s: limit must be a number >= skew" % w)
+        if "uncoupled" in d and (not _num(d["uncoupled"]) or d["uncoupled"] <= 0):
+            raise DataError("%s: uncoupled (the uncoupled-length budget, mm) must be a number > 0" % w)
         for L, g in (d.get("gap") or {}).items():
             if L not in layers:
                 raise DataError("%s: gap for %s, a layer the board does not have (%s)" % (w, L, " ".join(layers)))
