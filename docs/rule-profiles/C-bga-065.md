@@ -117,7 +117,7 @@ RK3568 验证板的取值：
 
 ## 规则区的写法
 
-布局时在每个 BGA 外画一个规则区（AD 的 Room），不勾任何禁布项，所有层生效；`.kicad_dru` 里用 `A.intersectsArea('<名字>')` 判断，名字不支持通配符，逐个写。
+布局时在每个 BGA 外画一个规则区（AD 的 Room），不勾任何禁布项，所有层生效；`.kicad_dru` 里用 `A.intersectsArea('<名字>')` 判断，逐个写名字（名字支持通配符，见 [wiki](../wiki/kicad-rules-drc.md)，这里不用）；这四条规则由 `make_project` 按 `place.toml [rule_areas]` 里的名字生成。
 
 **间距规则要排除铺铜区。** `A.intersectsArea()` 对铺铜区是按整块判断的：一块铺铜只要盖到规则区，全板都按区内的 0.09 mm 填充。间距规则的条件写成：
 

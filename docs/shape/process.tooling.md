@@ -45,3 +45,4 @@
 - 2026-12-01 · contradiction · PROC-15 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：票上的验收数“341”取自摸底探针撞到时限时的现有解（界 342，未证明），新工具解出并证到 342。引用撞到时限的结果时要同时写界和“未证明”（`docs/tools.md` K63）。
 - 2026-12-01 · cite · PROC-15 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：扇出分配步是重写的，没有搬探针；基准先写，产物检查带五个必须报错的反例；整个 RK3568 求解（约 3 分钟）放在开关后面，默认一档 15 秒（PROC-6）。
 - 2026-12-01 · cite · PROC-15 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：扇出检查独立于求解，读板子；基准是一个手算的 5 × 5 球阵，五种失败各一个必须报错的反例，另有一例证明限值取自规则文件（孔到铜 0.2 改 0.21 后同一处由过变不过）。
+- 2026-12-01 · friction · PROC-15 · [issue 81](https://github.com/immorcoding/PCB/issues/81)：只有票上要求的四个反例；另五种失败项（耳朵高度、腿距、蛇形幅度、过孔间距、不平行）有代码没有反例，补反例交给了 [issue 82](https://github.com/immorcoding/PCB/issues/82)。
