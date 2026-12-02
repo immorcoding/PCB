@@ -1,0 +1,16 @@
+# A 96-ball DDR3 memory alone (0.8 mm pitch), six layers with three signal layers: the fixture of the fan-out's geometry
+# step for a second pitch and other rule values (issue 75). The geometry and the nets are geo.json.
+[board]
+name = "bga080_96ball_6layer"
+
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+
+[power]
+ground = "GND"
+nets = ["VCC_DDR"]
+
+[[pairs.group]]                       # skew is not used by the fan-out (len_rules needs one)
+name = "ddr"
+skew = 0.1
+bases = ["DDR_CK", "DDR_DQSL", "DDR_DQSU"]

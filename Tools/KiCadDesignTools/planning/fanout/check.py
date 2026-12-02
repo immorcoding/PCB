@@ -22,8 +22,9 @@ are on balls of the BGA.
 Failures (each listed with its place; exit 1 when there is one):
   no_exit     a signal ball (or a supply that leaves as tracks) whose copper has no track end outside the rule area
   no_via      a plane ball (ground, supply) whose own copper reaches no via: from its pad along tracks to the first
-              via or pad (another pad ends the way: a top-layer tie to the next ball is not a via); a via in the pad
-              counts
+              via or pad (another pad ends the way: a top-layer tie to the next ball is not a via, and neither is
+              the next ball's dog-bone, which starts where the tie ends, inside that pad; since issue 75, whose
+              geometry draws such ties); a via in the pad counts
   pair        a declared pair whose balls leave the rule area on different layers or by different sides
   capacity    a strip of the ball field with more tracks through it than it has room for: on the pad layer between two
               neighbouring ball positions, on the other signal layers between two neighbouring via sites (the cell
@@ -158,7 +159,7 @@ class Copper:
         for k, p in enumerate(self.pads):
             if p.net:
                 self.by_net[p.net]["p"].append(k)
-        self._adj = {}
+        self._adj, self._joint = {}, {}
 
     def adj(self, net):
         if net in self._adj:
@@ -174,10 +175,13 @@ class Copper:
         for k in it["p"]:
             g.add(("p", k), self.pads[k].box)
         A = collections.defaultdict(set)
+        J = self._joint.setdefault(net, {})                      # where a track end meets another track or a via
 
-        def link(x, y):
+        def link(x, y, at=None):
             A[x].add(y)
             A[y].add(x)
+            if at is not None:
+                J[x, y] = J[y, x] = at
         for k in it["s"]:
             _, lay, a, c, _ = self.segs[k]
             for e in (a, c):
@@ -187,11 +191,11 @@ class Copper:
                     if o[0] == "s":
                         s2 = self.segs[o[1]]
                         if s2[1] == lay and seg_dist(e, s2[2], s2[3]) <= TOUCH:
-                            link(("s", k), o)
+                            link(("s", k), o, e)
                     elif o[0] == "v":
                         _, p, d, _ = self.vias[o[1]]
                         if math.hypot(e[0] - p[0], e[1] - p[1]) <= d / 2 + EPS:
-                            link(("s", k), o)
+                            link(("s", k), o, e)
                     else:
                         pad = self.pads[o[1]]
                         if (pad.layers is None or lay in pad.layers) and in_pad(e, pad):
@@ -203,6 +207,28 @@ class Copper:
                     link(("v", k), o)
         self._adj[net] = A
         return A
+
+    def own(self, net, start):
+        """A pad's own copper: from the pad along tracks to the first via or pad. Another pad of the net ends the way,
+        also where the track that arrives there (a tie between two balls) meets the next track or a via inside that
+        pad: what lies beyond is the other pad's copper."""
+        A = self.adj(net)
+        J = self._joint.get(net, {})
+        others = [self.pads[k] for k in self.by_net[net]["p"] if ("p", k) != start]
+        seen, todo = {start}, [start]
+        while todo:
+            x = todo.pop()
+            if x != start and x[0] != "s":
+                continue
+            for y in A.get(x, ()):
+                if y in seen:
+                    continue
+                at = J.get((x, y))
+                if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
+                    continue
+                seen.add(y)
+                todo.append(y)
+        return seen
 
     def reach(self, net, start, through):
         """The items reached from `start`; `through(item)` says whether the way goes on past an item (the start
@@ -261,17 +287,11 @@ def load(board_dir, board_path=None, fan=None):
 
 def rule_area(b, pr, B):
     pts = [(B.centre[0] + B.xy(x.c, x.r)[0], B.centre[1] + B.xy(x.c, x.r)[1]) for x in B.balls.values()]
-    hit = []
-    for name, a in b.areas.items():
-        if pr.area_names is not None and name not in pr.area_names:
-            continue
-        x0, y0, x1, y1 = a["rect"]
-        if all(not outside(p, a["rect"]) for p in pts):
-            hit.append(((x1 - x0) * (y1 - y0), name))
-    if not hit:
+    hit = data.rule_area({n: tuple(a["rect"]) for n, a in b.areas.items()}, pts, pr.area_names)   # the geometry step's choice too
+    if hit is None:
         raise data.FanError("%s: no rule area of the board holds its balls (the rule file names %s; the board has %s)" % (
             B.ref, ", ".join(pr.area_names or ["any"]), ", ".join(sorted(b.areas)) or "none"))
-    name = min(hit)[1]
+    name = hit[0]
     if not b.areas[name]["is_rect"]:
         raise data.FanError("%s: rule area %s is not an axis-parallel rectangle: not supported" % (B.ref, name))
     return name, tuple(b.areas[name]["rect"])
@@ -302,7 +322,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
         if x.kind == "nc":
             continue
         start = pad_item[name]
-        first = cu.reach(x.net, start, lambda it: it[0] == "s")    # along tracks to the first via or pad
+        first = cu.own(x.net, start)                               # along tracks to the first via or pad
         vias = sorted(k for t, k in first if t == "v")
         rec["vias"] = [pt(cu.vias[k][1]) for k in vias]
         for k in vias:

@@ -1,0 +1,12 @@
+# The STM32H743's BGA alone (UFBGA176+25, 0.65 mm pitch), with the layer purposes of the H743 board (four signal
+# layers): the fixture that holds the new fan-out against the fan-out drawn on that board, by its numbers only (issue
+# 75). The geometry and the nets are geo.json; the supply nets are that board's PWR class nets on this part.
+[board]
+name = "bga065_201ball_6layer"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[power]
+ground = "GND"
+nets = ["+3V3_MCU", "VCAP1", "VCAP2", "VDDA_MCU"]

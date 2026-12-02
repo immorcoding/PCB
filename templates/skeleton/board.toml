@@ -76,7 +76,10 @@ name = "skeleton"
 # nets = ["<net or pattern>", ...]   # optional: the supply nets (the BGA fan-out's supply balls, planning.fanout)
 
 # Optional: fan.toml in this folder, the BGA fan-out's data (format: planning/fanout/data.py); with it the route step
-# also runs the fan-out check (planning.fanout.check), without it the check is left out.
+# also runs the fan-out check (planning.fanout.check), without it the check is left out. With the fan-out's products
+# (fan_assign.json, fan_geom.json: planning.fanout.assign, then planning.fanout.geometry; committed, never edited by
+# hand) the route step draws the fan-out on the board before the groups (planning.fanout.draw). The fan-out's pairs
+# are the [[pairs.group]] below.
 
 # [[pairs.group]]                # optional: differential pairs (len_rules' rules, busroute.pair_check; RTE-16)
 # name = "<group>"               # rule names <name>_skew, <name>_gap

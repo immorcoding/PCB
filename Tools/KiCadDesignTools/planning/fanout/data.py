@@ -6,7 +6,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
 
     geo = "out/plan/geo.json"        # planning.bga_dump's output, relative to the board folder (the default); the
                                      # tool reads `pads` (ref, num, net, pos, r, layers) and `rules` (w_area,
-                                     # clr_area, via_area, hole_clr): a hand-made file with those keys does as well
+                                     # clr_area, via_area, hole_clr): a hand-made file with those keys does as well.
+                                     # The geometry step also reads `areas` ({name: {"rect": [x0, y0, x1, y1]}}, the
+                                     # board's rule areas) and `rules` extend, min_seg
     [solve]
     seed = 1                         # the solver's random seed
     threads = 4                      # at most core.heavy's four cores
@@ -22,9 +24,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     via = 5.0                        # per signal ball that takes a via
     target = 0.5                     # per mm between a stub and its group's target
     length = 0.1                     # per mm of path inside the ball field
-    [pairs]
-    suffix = ["_P", "_N"]            # nets <base>_P / <base>_N of one BGA are a pair (same layer, out together);
-                                     # [] switches the rule off (pairs then only from [[bga.<ref>.pair]])
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -32,7 +31,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     width = 0.09                     # optional overrides of the rule files' in-area values for this BGA's rule area
     clearance = 0.09                 # (the rule reader gives one set of in-area values per board)
     via_size = [0.30, 0.15]
-    [[bga.U1.channel]]               # a power channel: an empty row or column; no via on either side of it (hard):
+    wide = 0.1016                    # the geometry step's values (issue 75; the assignment does not read them).
+                                     # wide: the width a track takes wherever the room allows it (clear of pads, vias
+                                     # and other tracks at this width); `width` stays the width of the narrow places
+                                     # and of the capacity count. Absent: every track is `width`
+    bone = 0.254                     # width of the dog-bone (pad to via) of a ground or supply ball (absent: `width`)
+    tie = 0.254                      # width of the ties between orthogonally adjacent balls of one plane net on the
+                                     # pad layer; a tie that would come closer than the clearance to other copper is
+                                     # left out and listed. Absent: no ties
+    stub = 0.3                       # how far a track end stands outside the rule area (absent: the rule values'
+                                     # `extend`, where busroute changes to the net class width)
+    [[bga.U1.channel]]              # a power channel: an empty row or column; no via on either side of it (hard):
     from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
                                      # ones too; a supply ball on the channel itself is refused)
@@ -44,8 +53,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]
-    [[bga.U1.pair]]                  # a pair the suffix rule does not find
-    balls = ["AG24", "AH24"]
     [[group]]                        # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"
@@ -65,7 +72,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # listed as left, never moved to another layer or site
 
 board.toml: `[layers] roles` (signal layers), `[power] ground` and `[power] nets` (names or patterns of the supply
-nets; a ball on one of them, or on ground, is a plane ball unless a `track` entry of fan.toml names its net).
+nets; a ball on one of them, or on ground, is a plane ball unless a `track` entry of fan.toml names its net), and
+`[[pairs.group]]` (`bases`: patterns of pair base names, the nets <base>_P / <base>_N): the board's one declaration of
+its differential pairs, which rules.len_rules and the fan-out check read too. A pair counts for a BGA when each of
+its two nets is on exactly one signal ball of it: the two leave on one layer (the assignment), by one side (judged by
+the geometry step and the check). fan.toml declares no pairs (its `[pairs]` and `[[bga.<ref>.pair]]` of issue 74 are
+refused with a pointer to board.toml).
 """
 import fnmatch, json, math, os, re, tomllib
 
@@ -282,6 +294,38 @@ def _match(pats, net):
     return any(fnmatch.fnmatchcase(net or "", p) for p in pats)
 
 
+def pair_bases(decls, nets, where="board.toml"):
+    """The pair bases of board.toml [[pairs.group]] among `nets` (<base>_P and <base>_N both there), sorted. A pattern
+    that finds one net of a pair without the other is refused, as rules.len_rules refuses it (KiCad would skip the
+    pair without a word)."""
+    found = set()
+    for d in decls:
+        for pat in d.get("bases", []):
+            p = {n[:-2] for n in nets if n.endswith("_P") and fnmatch.fnmatchcase(n[:-2], pat)}
+            q = {n[:-2] for n in nets if n.endswith("_N") and fnmatch.fnmatchcase(n[:-2], pat)}
+            lone = sorted([b + "_P" for b in p - q] + [b + "_N" for b in q - p])
+            if lone:
+                raise FanError("%s [[pairs.group]] %s: %s finds %s without the other net of the pair" % (
+                    where, d.get("name", "?"), pat, ", ".join(lone)))
+            found |= p
+    return sorted(found)
+
+
+def rule_area(areas, pts, names=None):
+    """The rule area of a BGA: the named area (one of `names` when given) whose rectangle holds every ball centre,
+    the smallest when several. areas: {name: (x0, y0, x1, y1)}. -> (name, rect) or None."""
+    hit = []
+    for name, (x0, y0, x1, y1) in areas.items():
+        if names is not None and name not in names:
+            continue
+        if all(x0 - 1e-4 <= x <= x1 + 1e-4 and y0 - 1e-4 <= y <= y1 + 1e-4 for x, y in pts):
+            hit.append(((x1 - x0) * (y1 - y0), name))
+    if not hit:
+        return None
+    name = min(hit)[1]
+    return name, tuple(areas[name])
+
+
 def _need(d, key, where):
     if key not in d:
         raise FanError("%s: %s is missing" % (where, key))
@@ -326,7 +370,12 @@ def load(board_dir, fan_path=None, geo=None):
     if int(P.share["balls"]) < 2:
         raise FanError("%s: share.balls is %r (2 or more; share.mode = \"never\" switches sharing off)" % (fan_path, P.share["balls"]))
     P.solve["threads"] = max(1, min(4, int(P.solve["threads"])))
-    P.suffix = tuple(fan.get("pairs", {}).get("suffix", ["_P", "_N"]))
+    if "pairs" in fan:
+        raise FanError("%s: [pairs]: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml" % fan_path)
+    P.pair_decls = list(cfg.get("pairs.group", []))
+    for d in P.pair_decls:
+        if not isinstance(d.get("bases"), list) or not all(isinstance(b, str) for b in d["bases"]):
+            raise FanError("%s: [[pairs.group]] %s: bases must list the pairs' base names (patterns)" % (cfg.toml, d.get("name", "?")))
     if geo is None:
         geo_path = cfg.path(fan.get("geo", os.path.join("out", "plan", "geo.json")))
         try:
@@ -336,6 +385,9 @@ def load(board_dir, fan_path=None, geo=None):
     else:
         geo_path = geo.get("board", "<board>")
     P.geo_path = geo_path
+    P.areas = {n: tuple(float(v) for v in a["rect"]) for n, a in (geo.get("areas") or {}).items() if a.get("rect")}
+    P.geo_rules = dict(geo.get("rules", {}))
+    P.pair_bases = pair_bases(P.pair_decls, {p.get("net") for p in geo.get("pads", []) if p.get("net")}, cfg.toml)
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
     P.bgas = {}
@@ -352,7 +404,10 @@ def load(board_dir, fan_path=None, geo=None):
 
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
-    known = {"layers", "sides", "via", "width", "clearance", "via_size", "channel", "block", "pair", "track"}
+    known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track"}
+    if "pair" in spec:
+        raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
+                       "<base>_P / <base>_N), not in fan.toml" % (where, ref))
     if set(spec) - known:
         raise FanError("%s: unknown key(s) %s" % (where, sorted(set(spec) - known)))
     pads = [p for p in geo.get("pads", []) if p.get("ref") == ref]
@@ -389,6 +444,11 @@ def _bga(P, ref, spec, geo, fan):
     pad = min(2 * p["r"] if p.get("r") else min(p["box"][2] - p["box"][0], p["box"][3] - p["box"][1]) for p in pads)
     B.rules = {"track": w, "clearance": s, "via": via, "hole": hole, "hole_clearance": h2c, "pad": round(pad, 4),
                "override": sorted(k for k in ("width", "clearance", "via_size") if k in spec)}
+    # the geometry step's values (None: not given)
+    B.draw = {k: (float(spec[k]) if k in spec else None) for k in ("wide", "bone", "tie", "stub")}
+    for k, v in B.draw.items():
+        if v is not None and (v <= 0 or (k != "stub" and v < w - 1e-9)):
+            raise FanError("%s: %s = %g (a width not below `width` %g; stub > 0)" % (where, k, v, w))
     keep = max(via / 2 + s, hole / 2 + h2c)
     B.top_caps = {"x": strip_caps(B.px, w, s, pad / 2 + s), "y": strip_caps(B.py, w, s, pad / 2 + s)}
     B.in_caps = {"x": strip_caps(B.px, w, s, keep), "y": strip_caps(B.py, w, s, keep)}
@@ -526,30 +586,18 @@ def _bga(P, ref, spec, geo, fan):
             raise FanError("%s: ball %s (%s) has no via site left (it lies on a power channel)" % (where, b.name, b.net))
         if b.kind == "signal" and not b.sites:
             b.layers = [L for L in b.layers if L == B.pad_layer]
-    # pairs: by the suffix rule, then the listed ones
-    B.pairs = []
+    # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
+    B.pairs, B.pair_base = [], {}
     by_net = {}
     for b in B.balls.values():
         if b.kind == "signal":
             by_net.setdefault(b.net, []).append(b.name)
-    for net, names in sorted(by_net.items()):
-        if len(P.suffix) == 2 and net.endswith(P.suffix[0]) and len(names) == 1:
-            other = by_net.get(net[:-len(P.suffix[0])] + P.suffix[1])
-            if other and len(other) == 1:
-                B.pairs.append((names[0], other[0]))
-    for pr in spec.get("pair", []):
-        a, b2 = _need(pr, "balls", where + " pair")
-        for n in (a, b2):
-            if n not in B.balls or B.balls[n].kind != "signal":
-                raise FanError("%s: pair %s: %s is not a signal ball" % (where, pr["balls"], n))
-        if (a, b2) not in B.pairs and (b2, a) not in B.pairs:
-            B.pairs.append((a, b2))
-    seen = {}
+    for base in P.pair_bases:
+        p, n = by_net.get(base + "_P"), by_net.get(base + "_N")
+        if p and n and len(p) == 1 and len(n) == 1:
+            B.pairs.append((p[0], n[0]))
+            B.pair_base[p[0]] = B.pair_base[n[0]] = base
     for a, b2 in B.pairs:
-        for n in (a, b2):
-            if n in seen:
-                raise FanError("%s: ball %s is in two pairs" % (where, n))
-            seen[n] = 1
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
         ba.layers, bb.layers = list(common), list(common)
