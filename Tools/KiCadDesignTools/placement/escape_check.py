@@ -39,7 +39,9 @@ Per pad the result is the first that applies, with the vias it needs (plane nets
   out     reaches the window boundary
   blocked none of these within --max-vias
 Each pad is checked alone: tracks of the other unrouted nets are not there yet, so `out` says a way exists,
-not that all of them fit at once (capacity is a routing question).
+not that all of them fit at once (capacity is a routing question). For a ball grid (round SMD pads of one size in
+rows and columns, some inside the outermost ones) the report says so, "容量不在此判": whether a BGA's fan-out holds
+is judged by planning.fanout.check from the board (issue 73); this tool keeps LAY-2 for the other packages.
 """
 import argparse, collections, json, math, re, sys
 import numpy as np
@@ -388,7 +390,7 @@ def run(a):
                     paint(R, a, lab, cache[net], res[p.GetNumber()].pop("_dist"), nid(net), a.debug[1])
                 res[p.GetNumber()].pop("_dist", None)
             results[ref] = res
-    return results, netname
+    return results, netname, {ref for ref in a.ref if area_array(fps[ref])}
 
 
 def seg_free_edge(X, Y, edge):
@@ -513,12 +515,30 @@ def paint(R, a, lab, G, dist, n, path):
     Image.fromarray(out).save(path)
 
 
-def report(results):
+def area_array(f):
+    """A ball grid: the copper pads all SMD on one layer, round and of one size, in at least three rows and three
+    columns, with pads inside the outermost rows and columns (a QFN's exposed pad is bigger: not one)."""
+    pads = [p for p in f.Pads() if p.GetLayerSet().CuStack()]
+    if len(pads) < 5 or any(p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD for p in pads):
+        return False
+    lay = {tuple(p.GetLayerSet().CuStack()) for p in pads}
+    shape = {(p.GetShape(p.GetLayerSet().CuStack()[0]), p.GetSizeX(), p.GetSizeY()) for p in pads}
+    if len(lay) != 1 or len(shape) != 1 or next(iter(shape))[0] != pcbnew.PAD_SHAPE_CIRCLE:
+        return False
+    xs = sorted({p.GetPosition().x for p in pads})
+    ys = sorted({p.GetPosition().y for p in pads})
+    return len(xs) >= 3 and len(ys) >= 3 and any(xs[0] < p.GetPosition().x < xs[-1] and ys[0] < p.GetPosition().y < ys[-1] for p in pads)
+
+
+def report(results, bgas=()):
     for ref, res in results.items():
         cnt = collections.Counter((r["status"], r["vias"]) for r in res.values())
         parts = ["%s%s %d" % (s, "" if v in (None, 0) else "+%dvia" % v, k) for (s, v), k in sorted(cnt.items(), key=lambda x: (x[0][0], x[0][1] or 0))]
         blk = sorted(p for p, r in res.items() if r["status"] == "blocked")
         print("%-6s pads %3d: %s%s" % (ref, len(res), ", ".join(parts), ("  BLOCKED: " + " ".join(blk)) if blk else ""))
+        if ref in bgas:
+            # issue 73: a BGA's way out is judged by the fan-out check, which counts the strips; here each ball alone
+            print("%-6s BGA：每个球单独判有没有路，容量不在此判（扇出是否成立由 planning.fanout.check 读板子判）" % ref)
 
 
 def main(argv):
@@ -527,8 +547,8 @@ def main(argv):
     except config.ConfigError as e:
         print("escape_check: %s" % e)
         return 2
-    results, _ = run(a)
-    report(results)
+    results, _, bgas = run(a)
+    report(results, bgas)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)

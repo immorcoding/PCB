@@ -251,6 +251,7 @@ def main():
                        "--layers", "L1", "L4", "L6", "--json", je])
         E = json.load(open(je, encoding="utf-8"))["U1"]
         want("escape exit code", rc, 1)
+        want("escape: a QFN is not a ball grid (no 容量不在此判 note)", "容量不在此判" in out, False)
         st = {p: (r["status"], r["vias"]) for p, r in E.items()}
         want("escape local", sorted(p for p, s in st.items() if s == ("local", 0)), ["3"])
         want("escape plane rails", (st.get("1"), st.get("14")), (("plane", 1), ("plane", 1)))
