@@ -21,5 +21,5 @@
 - 2026-11-24 · cite · PROC-1 · R3：第 19 行的提议做了：驱动的 `route` 一步在各组建完之后、填充和 DRC 之前跑 `rules.len_rules`（`--upto` 时不跑），第一次布通的板不用再跑一次 `rules`；`all` 按 `board.toml [build] all` 跑，缺省是新板的全套 project、rules、sch、pcb-update、layout、copper、route、finish（H743 写明 rules、sch、route、finish，和以前一样）；`regress --board demo` 按同一顺序跑，数字和以前一样。
 - 2026-11-26 · friction · PROC-8 · [#33](https://github.com/immorcoding/PCB/issues/33)：层数先后被预设成 8 层、6 层，用户两次更正为“按扇出需求和容量算出来，再用参考板的实际出线统计核对”；规则里“按各总线占几个信号层来估”对深球阵 BGA 不够，缺按圈的需求和通道容量这一步。
 - 2026-11-30 · cite · PROC-8 · 演示板样板按新的三份文件重写（`templates/demo_board/DESIGN.md` 174 行、`OPEN.md`、`TOOLS.md`），“已定 / 起点”标记拿掉（[issue 95](https://github.com/immorcoding/PCB/issues/95)）。
-- 2026-12-01 · contradiction · PROC-8 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：#53、#65 和 `if-ddr3.md` 说把本板的值写进“SPEC 第 7.2 节”，固定八节的 `DESIGN.md` 没有 7.2；这次放在第 8 节的附加行里，`spec_check` 不查这些行。
-- 2026-12-01 · friction · PROC-8 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：规则要每行在布局前填好，阶段 1 有 7 个值要后面的阶段才定；写成“待定：<阶段>”能过 `spec_check`（它只把恰好“待定”两个字当空）。
+- 2026-12-02 · contradiction · PROC-8 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：#53、#65 和 `if-ddr3.md` 说把本板的值写进“SPEC 第 7.2 节”，固定八节的 `DESIGN.md` 没有 7.2；这次放在第 8 节的附加行里，`spec_check` 不查这些行。
+- 2026-12-02 · friction · PROC-8 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：规则要每行在布局前填好，阶段 1 有 7 个值要后面的阶段才定；写成“待定：<阶段>”能过 `spec_check`（它只把恰好“待定”两个字当空）。
