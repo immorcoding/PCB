@@ -3,8 +3,11 @@
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.rules.fixture <board dir> <out dir>
 
 Builds a fixture board from the board's own empty board (Tools.KiCadDesignTools.project.make_project: its layers
-and real stackup), its .kicad_pro and its .kicad_dru. The cases place rule areas named like the real ones and, per
-case, a few objects that either obey or deliberately break one rule. They come from two files: the rule profile's
+and real stackup), its .kicad_pro and its .kicad_dru. The cases place rule areas named like the real ones (the names
+of place.toml [rule_areas], cfg.rule_areas(): a board without rule areas gets no case that needs one) and, per
+case, a few objects that either obey or deliberately break one rule. A case that needs a net of a net class takes
+f.class_net(<class>): the fixture's project file puts it into that class by a pattern of its own, so no case borrows a
+board's net names. They come from two files: the rule profile's
 templates/<[board] template>/rules_cases.py, when the template has one (build(f, cfg, board): the profile's rules,
 calling the board's hooks widths(f, cfg, X) and cases(f, cfg, X) in its case order), and the board's own
 rules_cases.py (its own rules; without a profile file it has build(f, cfg) and places every case). The lists of
@@ -79,6 +82,9 @@ def profile_cases(cfg):
 
 
 def load_cases(cfg):
+    if not os.path.isfile(os.path.join(cfg.dir, "rules_cases.py")):
+        raise config.ConfigError("%s: no rules_cases.py (the board's own rule cases; without rules of its own, a file "
+                                 "with its docstring only)" % cfg.dir)
     return Cases(profile_cases(cfg), cfg.module("rules_cases"))
 
 
@@ -89,6 +95,14 @@ class Fixture:
         self.nets, self.owner, self.expect, self.what = {}, {}, {}, {}
         self.reword = dict(what or {})          # the board's wording of a profile case (WHAT)
         self.cur = None
+        self.classes = {}                       # net -> net class, for the nets of class_net()
+
+    def class_net(self, cls):
+        """A net of the current case in net class `cls`, named after the class and the case (<cls>_<case>): the
+        fixture's project file puts it there by its own pattern (no board's net name needed)."""
+        net = "%s_%s" % (cls, self.cur.upper().replace(".", "_").replace("-", "_"))
+        self.classes[net] = cls
+        return net
 
     def case(self, cid, what, static=(), window=None):
         """Start a case. static / window: expected {(violation type, rule name or None)} per phase."""
@@ -186,18 +200,43 @@ def copper(board, layer):
     return ps
 
 
-def measure(pcb, cases, L):
-    """[(case, text, ok)] for what DRC cannot report."""
+def class_patterns(pro, classes):
+    """The board's project file (dict) with a net-class pattern for each fixture net of class_net() put first. Error
+    when the class does not exist or one of the board's patterns would put the net into another class too."""
+    import fnmatch
+    ns = pro["net_settings"]
+    have = {c["name"] for c in ns["classes"]}
+    pats = []
+    for net, cls in sorted(classes.items()):
+        if cls not in have:
+            raise config.ConfigError("the fixture's net %s needs net class %s, which the project file does not have (%s)"
+                                     % (net, cls, ", ".join(sorted(have))))
+        other = [p for p in ns.get("netclass_patterns") or [] if p["netclass"] != cls and fnmatch.fnmatchcase(net, p["pattern"])]
+        if other:
+            raise config.ConfigError("the fixture's net %s (class %s) also matches the pattern %s of class %s"
+                                     % (net, cls, other[0]["pattern"], other[0]["netclass"]))
+        pats.append({"netclass": cls, "pattern": net})
+    ns["netclass_patterns"] = pats + list(ns.get("netclass_patterns") or [])
+    return pro
+
+
+def measure(pcb, cases, L, placed):
+    """[(case, text, ok)] for what DRC cannot report (the cases that were placed: a profile case that needs a rule
+    area is left out on a board without one)."""
     b = pcbnew.LoadBoard(pcb)
     cu = copper(b, L[cases.POUR_LAYER])
     inside = lambda x, y: cu.Contains(V(x, y))
     lo, hi = cases.POUR_GAP_RANGE
     out = []
     for cid, (x, y, w) in cases.POUR_GAPS:
+        if cid not in placed:
+            continue
         # first distance from the track edge at which copper starts, 0.01 mm steps
         d = next((k / 100 for k in range(1, 60) if inside(x, y + w / 2 + k / 100)), None)
         out.append((cid, "铺地离走线边 %s mm（%s）" % (d, cases.POUR_GAP_NOTE), d is not None and lo <= d <= hi))
     for cid, (x, y, r), want in cases.PAD_CONNECTIONS:
+        if cid not in placed:
+            continue
         hits = sum(inside(x + (r + 0.12) * math.cos(a * math.pi / 8), y + (r + 0.12) * math.sin(a * math.pi / 8)) for a in range(16))
         kind = "solid" if hits == 16 else "thermal" if 0 < hits < 16 else "isolated"
         out.append((cid, "焊盘外 0.12 mm 一圈 16 个点里 %d 个是铜：%s" % (hits, {"solid": "全连接", "thermal": "花焊盘", "isolated": "没连上"}[kind]), kind == want))
@@ -231,13 +270,21 @@ def main(board_dir, out):
     cases.build(f, cfg)
     pcbnew.SaveBoard(stem + ".kicad_pcb", f.b)
     os.remove(base)
-    # after SaveBoard: pcbnew writes a default .kicad_pro next to a board it saves
-    shutil.copy(cfg.pro, stem + ".kicad_pro")
+    # after SaveBoard: pcbnew writes a default .kicad_pro next to a board it saves; the board's, with the patterns of
+    # the cases' class nets first
+    pro = class_patterns(json.load(open(cfg.pro, encoding="utf-8")), f.classes)
+    json.dump(pro, open(stem + ".kicad_pro", "w", encoding="utf-8", newline="\n"), indent=2, ensure_ascii=False)
     # the static phase is the hand-written part only: the real board's generated block (its windows and fixed rules)
     # is emptied here and regenerated for the fixture by len_rules before the window phase
     dru = open(cfg.dru, encoding="utf-8").read()
-    i, j = len_rules.begin_index(dru), dru.index(len_rules.END)
+    try:
+        i, j = len_rules.begin_index(dru), dru.index(len_rules.END)
+    except ValueError:
+        raise config.ConfigError("%s has no len_rules block (its two marker lines, last in the file: %s ... %s)"
+                                 % (cfg.dru, len_rules.BEGIN, len_rules.END))
     open(stem + ".kicad_dru", "w", encoding="utf-8", newline="\n").write(dru[:i] + len_rules.BEGIN + "\n" + dru[j:])
+    if not os.path.isfile(os.path.join(cfg.dir, "length_groups.json")):
+        raise config.ConfigError("%s: no length_groups.json (len_rules' data; no length groups yet: empty lists)" % cfg.dir)
     shutil.copy(os.path.join(cfg.dir, "length_groups.json"), os.path.join(out, "length_groups.json"))
     # fill the pour once and keep it in the board file
     heavy.kicad_cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--format", "json",
@@ -252,6 +299,8 @@ def main(board_dir, out):
 
     canary = heavy.kicad_py("Tools.KiCadDesignTools.rules.dru_canary", os.path.abspath(stem + ".kicad_pcb"), text=True)
     check(canary.returncode == 0, "金丝雀：" + canary.stdout.strip())
+    areas = cfg.rule_areas()
+    lines.append("规则区（place.toml [rule_areas]）：%s" % ("、".join(areas) if areas else "没有，规格档要规则区的用例没有放"))
 
     static = classify(drc_probe.run_drc(stem + ".kicad_pcb"), f)
     lr = heavy.kicad_py("Tools.KiCadDesignTools.rules.len_rules", os.path.abspath(stem + ".kicad_pcb"), encoding="utf-8")
@@ -274,7 +323,7 @@ def main(board_dir, out):
             text += "  <-- 预期 %s；生成窗口前预期 %s，实际 %s" % (show(e["window"]), show(e["static"]), show(gs))
         check(ok, text)
 
-    for cid, text, ok in measure(stem + ".kicad_pcb", cases, L):
+    for cid, text, ok in measure(stem + ".kicad_pcb", cases, L, f.expect):
         check(ok, "%s 实测：%s" % (cid, text))
     got = drc_probe.measure_lengths(stem + ".kicad_pcb", {cid: "A.NetName == '%s'" % net for cid, net, *_ in cases.VIA_LENGTHS})
     whole = st.via_height(cfg.layers[0].kicad, cfg.layers[-1].kicad)
@@ -302,4 +351,8 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         print(__doc__)
         sys.exit(2)
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    try:
+        sys.exit(main(sys.argv[1], sys.argv[2]))
+    except config.ConfigError as e:                 # a data file or key the board has not given yet: named
+        print("rules.fixture: %s" % e)
+        sys.exit(2)

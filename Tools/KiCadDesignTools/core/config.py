@@ -8,6 +8,7 @@
     cfg.groups                                    # [[route.group]] in build order (dicts)
     cfg.get("layout.edges", {})                   # any value by dotted path
     cfg.rules()                                   # the rule values of the board's .kicad_pro / .kicad_dru (busroute Profile)
+    cfg.rule_areas()                              # the rule areas' names (place.toml [rule_areas] areas)
     cfg.copper_sketch(), cfg.copper_plane()       # the copper sketch; its plane clearance and minimum width (mm)
     config.find("stm32h743_sdram/out/route/x.kicad_pcb")   # the board folder holding a board file (or None)
     python -m Tools.KiCadDesignTools.core.config <board dir>       # print the checked configuration
@@ -136,6 +137,22 @@ class Board:
             else:
                 cache[name] = {}
         return cache[name]
+
+    def rule_areas(self):
+        """The names of the board's rule areas, place.toml [rule_areas] areas in order (the one place they are named:
+        placement.place draws them, project.make_project writes the profile's area rules for them, rules.fixture
+        places them on the fixture board); [] when there are none yet."""
+        areas = self.datafile("place.toml").get("rule_areas", {}).get("areas", [])
+        names = [a.get("name") for a in areas]
+        if not all(isinstance(n, str) and n for n in names):
+            raise ConfigError("%s: every area of place.toml [rule_areas] areas needs a name" % self.dir)
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ConfigError("%s: rule areas named twice in place.toml [rule_areas]: %s" % (self.dir, dup))
+        bad = [n for n in names if "'" in n or '"' in n]
+        if bad:
+            raise ConfigError("%s: a rule area name cannot hold a quote (the rule file quotes it): %s" % (self.dir, bad))
+        return names
 
     @property
     def package(self):

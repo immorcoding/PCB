@@ -15,15 +15,18 @@ widths, via sizes and net classes Default / PWR / XTAL are the profile's values,
                stackup (Tools/KiCadDesignTools/data/stackups/; true thicknesses: KiCad's length rules add the height of
                every via, so a default stackup gives wrong lengths); on an existing board only the copper rows of the
                layer table are brought to [layers] (core.boardtext.sync_layers)
-  .kicad_dru   copied from the template only when the board has none; after that it is the board's, written by hand
-               (never overwritten). Every rule name of the template's rule file is looked for in it: missing ones are
-               listed (a warning, the board may have dropped a rule on purpose)
+  .kicad_dru   copied from the template only when the board has none; after that it is the board's, written by hand,
+               except the block between the template's "rule areas" markers: the profile's rule-area rules, written
+               on every run for the names of place.toml [rule_areas] areas (cfg.rule_areas(); no area: no such rule),
+               so that the template names no board's areas. Every rule name of the template's rule file (its block
+               as written for the board) is looked for in it: missing ones are listed (a warning, the board may have
+               dropped a rule on purpose)
   <lib>.pretty, fp-lib-table   footprints derived from KiCad's stock ones ([[footprints.derived]])
 
 The .kicad_pro is always regenerated (edit board.toml, not the file; KiCad also rewrites the file when the user closes
 the project, RUL-4). The board is never overwritten without --new-pcb (PROC-13).
 """
-import csv, json, os, re, shutil, sys
+import csv, json, os, re, sys
 
 from Tools.KiCadDesignTools.core import boardtext, config, paths, stackup
 from Tools.KiCadDesignTools.rules import drc_probe
@@ -31,6 +34,8 @@ from Tools.KiCadDesignTools.rules import drc_probe
 
 def template(cfg):
     t = cfg.need("board.template")
+    if not os.path.isfile(os.path.join(paths.TEMPLATES, t, t + ".kicad_pro")):
+        raise config.ConfigError("%s: [board] template = %r: there is no templates/%s/%s.kicad_pro" % (cfg.toml, t, t, t))
     return os.path.join(paths.TEMPLATES, t, t)
 
 
@@ -146,17 +151,66 @@ def make_pro(cfg, path):
     return len(classes), len(pats)
 
 
+# The template rule file's block of rule-area rules: between these two marker lines (the first is matched by its
+# start), {A.intersectsArea} / {A.enclosedByArea} (any of A, B and any area function) stand for the board's rule
+# areas, and lines starting with "#:" are notes of the template only.
+AREA_BEGIN = "# >>> rule areas"
+AREA_END = "# <<< rule areas"
+AREA_BLOCK = re.compile(r"^%s[^\n]*\n.*?^%s[^\n]*(?:\n|\Z)" % (re.escape(AREA_BEGIN), re.escape(AREA_END)), re.S | re.M)
+AREA_SLOT = re.compile(r"\{([AB])\.(\w+)\}")
+
+
+def area_block(tpl, areas):
+    """The template's rule-area block written for the rule areas `areas` (names, in order): every slot
+    {A.f} becomes (A.f('<area 1>') || A.f('<area 2>') ...); no rule at all when there are no areas. None when the
+    template has no block."""
+    m = AREA_BLOCK.search(tpl)
+    if not m:
+        return None
+    lines = [l for l in m.group(0).rstrip("\n").split("\n") if not l.startswith("#:")]
+    head, body, end = lines[0], "\n".join(lines[1:-1]), lines[-1]
+    names = [r[0] for r in drc_probe.parse_rules(body)]
+    if not areas:
+        return "%s\n# No rule areas in place.toml [rule_areas] yet; the template's area rules are written here when there are:\n" \
+               "# %s.\n%s\n" % (head, ", ".join(names), end)
+    body = AREA_SLOT.sub(lambda s: "(%s)" % " || ".join("%s.%s('%s')" % (s.group(1), s.group(2), a) for a in areas), body)
+    return "%s\n# Rule areas (place.toml [rule_areas]): %s\n%s\n%s\n" % (head, ", ".join(areas), body, end)
+
+
 def rule_file(cfg, path):
-    """The board's rule file: the template's copied when there is none (-> "copied"); otherwise the template's rule
-    names missing from it (-> list)."""
+    """The board's rule file. When there is none: the template's, its rule-area block written for the board's rule
+    areas (place.toml [rule_areas]). An existing file is the board's, edited by hand: only its rule-area block (between
+    the markers) is rewritten, when the areas or the template's block changed; a file without the block (written before
+    it existed) keeps its own area rules, and the rule areas it does not name are reported.
+    -> (what happened: "copied", "areas", "kept" or "none" (no template rule file), the template's rule names the
+    board's file lacks, notes)."""
     src = template(cfg) + ".kicad_dru"
     if not os.path.isfile(src):
-        return []
+        return "none", [], []
+    tpl = open(src, encoding="utf-8").read()
+    areas = cfg.rule_areas()
+    block = area_block(tpl, areas)
+    want = tpl if block is None else AREA_BLOCK.sub(lambda m: block, tpl, count=1)
+    notes = []
+    if block is not None and not areas:
+        notes.append("no rule areas in place.toml [rule_areas] yet: the template's area rules are left out")
     if not os.path.exists(path):
-        shutil.copyfile(src, path)
-        return "copied"
-    have = {r[0] for r in drc_probe.parse_rules(open(path, encoding="utf-8").read())}
-    return [r[0] for r in drc_probe.parse_rules(open(src, encoding="utf-8").read()) if r[0] not in have]
+        open(path, "w", encoding="utf-8", newline="\n").write(want)
+        return "copied", [], notes
+    text, did = open(path, encoding="utf-8").read(), "kept"
+    if block is not None:
+        if AREA_BLOCK.search(text):
+            new = AREA_BLOCK.sub(lambda m: block, text, count=1)
+            if new != text:
+                open(path, "w", encoding="utf-8", newline="\n").write(new)
+                text, did = new, "areas"
+        else:
+            miss = [a for a in areas if "'%s'" % a not in text]
+            if miss:
+                notes.append("warning: the rule file has no rule-area block (markers %s ... %s) and names no rule area %s "
+                             "of place.toml [rule_areas]" % (AREA_BEGIN, AREA_END, ", ".join(miss)))
+    have = {r[0] for r in drc_probe.parse_rules(text)}
+    return did, [r[0] for r in drc_probe.parse_rules(want) if r[0] not in have], notes
 
 
 def make_footprints(cfg):
@@ -185,6 +239,14 @@ def main(argv):
     if not argv or argv[0].startswith("--"):
         print(__doc__)
         return 2
+    try:
+        return run(argv)
+    except (config.ConfigError, stackup.StackupError) as e:     # a key or file the board has not given yet: named
+        print("make_project: %s" % e)
+        return 2
+
+
+def run(argv):
     cfg = config.load(argv[0])
     NAME = cfg.name
     stem = os.path.join(cfg.dir, NAME)
@@ -200,15 +262,24 @@ def main(argv):
         print("kept the existing %s.kicad_pcb (pass --new-pcb to replace it with an empty board)%s" % (
             NAME, "; its layer table rewritten to LAYERS" if sync_layers(cfg, stem + ".kicad_pcb") else ""))
     tpl = cfg.need("board.template")
-    miss = rule_file(cfg, stem + ".kicad_dru")
-    if miss == "copied":
-        print("wrote %s.kicad_dru: the template's rule file (templates/%s); edit it for this board" % (NAME, tpl))
-    elif miss:
+    did, miss, notes = rule_file(cfg, stem + ".kicad_dru")
+    areas = cfg.rule_areas()
+    if did == "copied":
+        print("wrote %s.kicad_dru: the template's rule file (templates/%s), rule areas %s; edit it for this board (not "
+              "between the rule-area markers)" % (NAME, tpl, ", ".join(areas) or "none"))
+    elif did == "areas":
+        print("rewrote the rule-area block of %s.kicad_dru: rule areas %s" % (NAME, ", ".join(areas) or "none"))
+    for note in notes:
+        print(note)
+    if miss:
         print("warning: %s.kicad_dru has no rule %s of the template's rule file (templates/%s)" % (NAME, ", ".join(miss), tpl))
-    elif os.path.isfile(template(cfg) + ".kicad_dru"):
+    elif did in ("kept", "areas"):
         print("%s.kicad_dru holds every rule name of the template's rule file (templates/%s)" % (NAME, tpl))
     made = make_footprints(cfg)
-    print("wrote %s.pretty/%s.kicad_mod and fp-lib-table" % (cfg.need("board.lib"), ", ".join(made)))
+    if made:
+        print("wrote %s.pretty/%s.kicad_mod and fp-lib-table" % (cfg.need("board.lib"), ", ".join(made)))
+    else:
+        print("wrote %s.pretty (no derived footprint: [[footprints.derived]]) and fp-lib-table" % cfg.need("board.lib"))
     vh = cfg.get("project.via_heights", [])
     if vh:
         print("via heights counted in net lengths: %s mm" % ", ".join(

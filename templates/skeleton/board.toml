@@ -1,0 +1,221 @@
+# Board data of skeleton, read by the build driver (from the repository root):
+#   D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build templates/skeleton <step>
+# Made by `build init` (its default template folder): the structure and the keys, no content. Every key a step needs has a
+# commented line below saying what it is; fill it in (remove the "# ") when the stage that decides it is done. A step
+# whose keys are still missing lists them and runs nothing ("step <name>: missing ..."). Every key is described in
+# Tools/KiCadDesignTools/README.md (and the docstring of the tool that reads it); templates/demo_board is a board with
+# every file filled in (a test piece of the tool chain, not a design to copy from).
+# Coordinates are local mm (board-file mm - [board] origin), x right, y down. Paths are relative to this folder. The
+# design file is DESIGN.md (its table 本板取值 is checked against these files by project.spec_check, the layout
+# step's first command).
+
+[board]
+name = "skeleton"
+# title = "<text>"               # the schematic's title block and the release pictures
+# rev = "<A>"                    # revision letter of the schematic
+# profile = "<A | B | C>"        # rule profile, docs/rule-profiles/<profile>-*.md (RUL-11); spec_check reads its table
+# template = "<folder>"          # project template templates/<folder>/ of that profile, e.g. C-bga-065 (RUL-1)
+# lib = "<name>"                 # the board's own symbol and footprint library (<name>.pretty, <name>.kicad_sym)
+# origin = [<x>, <y>]            # board-file mm of the local frame's origin (the board's top-left corner)
+# stackup = "<name>"             # fab stackup Tools/KiCadDesignTools/data/stackups/<name>.toml (real thicknesses)
+
+[layers]
+# roles = ["signal", ...]        # one role per copper layer, top to bottom: signal, ground, power or mixed (PROC-8)
+# names = ["", ...]              # optional: KiCad user names of the layers, "" keeps KiCad's
+
+# Optional, by stage: [project] via_heights (layer pairs printed by make_project), [project.floors] / track_widths /
+# via_dimensions / [project.diff_pairs] (where the board differs from its template), [netclasses] (bus and pair
+# classes), [netclass_patterns] (pins = "pins.csv", nets, [netclass_patterns.groups]), [[footprints.derived]] (a
+# stock footprint with other pad sizes): Tools/KiCadDesignTools/project/make_project.py.
+
+[schematic]
+# pages = [{ name = "<module>", number = <n>, title = "<text>" }]   # pages in order: sch/<module>.py with build(sh); number = the references' hundreds digit
+# date = "<yyyy-mm-dd>"          # the title block's date
+# power_symbols = ["<net>", ...] # nets drawn as power symbols (the ground net among them)
+# review = <true | false>        # kicad-happy's schematic analyzer in the sch step (RUL-9)
+# cap_sizes = [[<uF>, "<short name>"], ...]   # a capacitor's footprint by value when a page gives none (largest: inf)
+
+[schematic.footprints]           # short name -> library footprint, for the pages (sheet.FP) and cap_sizes
+# <short name> = "<library>:<footprint>"
+
+# Optional: [schematic.defaults] (resistor, test_point, link), [schematic.link_ratings], [schematic.pin_table] (file,
+# ref, page: a large part's pins against its pin table, RUL-6), [schematic.swap] (a memory's byte lanes and swap
+# table): Tools/KiCadDesignTools/schematic/sheet.py, check.py, swap.py.
+
+[layout]
+# decap_limit = <mm>             # a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值)
+# hole_keepout = <mm>            # around a mounting hole's centre, kept free of courtyards (LAY-6)
+# hole_refs = "<regex>"          # references of mounting holes
+# hole_drill_min = <mm>          # ... with a hole at least this big
+# rail = "<regex>"               # supply rails a decoupling capacitor serves
+# ic = "<regex>"                 # parts whose rail pins want a capacitor
+# cap_refs = "<regex>"           # capacitors
+# decap_max_nf = <nF>            # capacitors up to this are the per-pin decoupling (decap_limit applies to them)
+# silk_height = <mm>             # text height for the room beside headers and test points (LAY-8; the fab's minimum)
+# silk_refs = "<regex>"          # parts that need that room
+# tp_refs = "<regex>"            # of them the test points (room for their net name)
+# sketch = { routes = "<routes file>", out = "out/sketch" }   # the line-order sketch: a routes file built on a copy of the placed board (RTE-13); the copper step needs it
+# big_cap_min = "<size code>"    # optional: capacitors of this size and up want room for a via beside them (LAY-4)
+# allow_under = ["<ref>", ...]   # optional: parts with bottom parts under them (place_check)
+
+[layout.edges]                   # optional: connector -> board edge it faces, L / R / T / B (LAY-6)
+
+# [[layout.escape]]              # optional: escape_check runs of the layout step (fine-pitch parts)
+# refs = ["<ref>", ...]          # the parts whose pads need a way out
+# json = "<file>.json"           # the report in the step's out folder
+
+[escape_check]                   # needed with [[layout.escape]] (LAY-2)
+# margin = <mm>                  # the open-board boundary is the courtyard box grown by this
+# max_vias = <n>                 # vias a way out may use
+# grid = <mm>                    # raster step (a ball pitch falls on it)
+# plane_nets = "<regex>"         # nets that end in a plane or pour besides the ground net
+
+[power]
+# ground = "<net>"               # the ground net: never routed, a via at each pad (PWR-5)
+# bus_prefix = "<prefix>"        # optional: nets of the bus group, obstacles of the BGA power group
+# nets = ["<net or pattern>", ...]   # optional: the supply nets (the BGA fan-out's supply balls, planning.fanout)
+
+# Optional: fan.toml in this folder, the BGA fan-out's data (format: planning/fanout/data.py); with it the route step
+# also runs the fan-out check (planning.fanout.check), without it the check is left out.
+
+# [[pairs.group]]                # optional: differential pairs (len_rules' rules, busroute.pair_check; RTE-16)
+# name = "<group>"               # rule names <name>_skew, <name>_gap
+# bases = ["<pattern>", ...]     # pair base names (the _P / _N nets)
+# skew = <mm>                    # intra-pair working target
+# limit = <mm>                   # electrical intra-pair limit
+# gap = { <L> = <mm> }           # gap per layer
+# uncoupled = <mm>               # optional: uncoupled-length budget (without it the column is only reported)
+# source = "<where the numbers come from>"
+# (the pairs' geometry limits are the routes file's TUNING["pair"]: ear_max, ear_legs, amp_max, via_pitch, gnd_via, guard)
+
+[power.bga]                      # copper.bga_power's choices; copper_table reads gnd_via_max
+# gnd_via_max = <mm>             # a capacitor's own ground via: pad edge to via centre (LAY-5)
+# via_pitch = <mm>               # least centre distance between two vias, any nets
+# stub_max = <mm>                # bottom stub, capacitor pad edge to via centre
+# bone_widths = [<mm>, ...]      # dog-bone widths, first legal
+# stub_widths = [<mm>, ...]      # bottom stub widths
+# wide_widths = [<mm>, ...]      # short-and-wide stubs (an LDO's output capacitors)
+# share90_first = <true | false> # a neighbour's via at 90 degrees before a via that joins antipads
+
+# Optional: [probe] (placement.layout_probe's measured trials), [bga.<ref>] supply (the BGA power group), [tune_sites]
+# and [length] (a memory bus: the length tools), [plan.limits] (a length plan without a routes file).
+
+[copper]
+# sketch = "copper.sketch"       # the copper region sketch, the source of every pour (PWR-3, PWR-7)
+# skip_areas = ["<rule area>", ...]   # rule areas cu_sketch measure leaves out ([] when none)
+# pour_check = ["cu-whole:<region>", ...]   # pours whose every piece must hold a via (pour_islands, PWR-6; [] when none)
+
+[copper.slots]                   # plane slots (copper.plane_slots, RTE-5: listed, no limit)
+# ref_layers = { <plane L> = ["<signal L>", ...] }   # plane -> signal layers whose return current runs on it
+# windows = { <NAME> = [<x0>, <y0>, <x1>, <y1>] }      # regions measured
+# report = <mm>                  # slots longer than this are listed
+# blocks = {}                    # BGA blocks of their own on the power plane
+# part_b = "<file>.json"         # the BGA power group's vias (out folder), optional
+
+[copper.table]
+# nets = ["<net>", ...]          # the copper-class nets (PWR-1): their connectivity in the table
+
+# [[copper.views]]               # optional: pictures of the filled copper (views.copper_view; needs [copper_view])
+
+[route]
+# orphans = <true | false>       # copper no group claims is removed and listed
+
+# [[route.group]]                # the route groups in build order, each a routes file (format: routing/busroute/job.py)
+# name = "<group>"
+# file = "routes_<group>.py"
+# env = { <VAR> = "{out}/..." }  # optional: the build's environment; {board}, {out} filled in
+# in_report = <true | false>     # optional: a row in the route table
+
+# [[route.escape]]               # optional: escape_check after routing (refs, json), as [[layout.escape]]
+# [[route.slots]]                # optional: plane slots over a window (name, window, part_b, tail)
+# [[route.views]]                # optional: pictures (layers, scale, name; needs [copper_view])
+
+[route.table]                    # the route step's table (analysis.route_table)
+# bus = "<group>"                # the group of the first part (lengths, serpentines, vias, order)
+# label = "<text>"               # its name in the table
+# title = "<text>"               # the table's first line
+# part_title = "<text>"          # the bus part's heading
+# lane_rule = "<rule>"           # a byte lane's skew rule <lane_rule>N of the rule file
+# straight = <mm>                # straights at least this long are serpentine candidates
+# slot_mark = <mm>               # plane slots longer than this are named (report only)
+# slot_list = <mm>               # plane slots longer than this are listed one by one (report only)
+# sites = "<file>.json"          # the BGA power group's via sites
+# place_refs = ["<ref>", ...]    # their place_check lines go into the table
+
+[place_view]                     # optional: placement pictures
+# label_strip = "<prefix>"       # net-name prefix left out of the labels
+
+[pcb_view]                       # optional: pad colours by net
+# colours = [["<regex>", [<r>, <g>, <b>]], ...]
+
+[copper_view]                    # needed by [[copper.views]] and [[route.views]]
+# layers = ["<L>", ...]
+# label_strip = "<prefix>"
+
+[finish]
+# rest = <s>                     # seconds of pause after each refill, DRC and render
+# clean_passes = <n>             # clean-up passes of narrow copper (each may add keep-outs and refill)
+# pour_layers = ["<L>", ...]     # layers with ground pours (outer from the copper sketch, inner from [finish.pour])
+# render = { sides = ["top", "bottom"], width = <px>, height = <px>, quality = "basic", timeout = <s> }   # optional: 3D renders
+
+[finish.fiducials]               # the fab's fiducials
+# footprint = "<library>:<footprint>"
+# keepout_r = <mm>               # keep-out radius round each
+# edge_min = <mm>                # keep-out edge to board edge, at least
+# top = { <ref> = [<x>, <y>] }   # positions (bottom = { ... } optional)
+# ref_text = [<height>, <stroke>]   # the reference on the Fab layer (mm)
+# ref_offset = <mm>              # ... this far below the fiducial's centre
+
+[finish.pour]                    # inner ground pours and clean-up (finishing.pour)
+# layers = ["<L>", ...]          # the inner signal layers poured with ground
+# clearance = <mm>               # pour to other nets
+# min_width = <mm>               # narrowest pour copper
+# island_min = <mm2>             # smaller pieces without a pad are dropped (DESIGN.md 本板取值)
+# thermal = <mm>                 # gap and spoke of the rule file's tht_thermal
+# tune_margin = <mm>             # serpentine copper to pour
+# sliver_w = <mm>                # narrow ground copper: narrower than this ...
+# sliver_len = <mm>              # ... a spike or sliver this long
+# neck_len = <mm>                # ... or a neck this long
+# gap_reach = <mm>               # return path: ground copper this close to a track edge
+# report_min_width = { <L> = <mm>, ... }   # per layer, the narrowest copper the report accepts
+
+[finish.stitch]                  # ground stitching vias (finishing.stitch; its docstring says how each is used)
+# via = { size = <mm>, drill = <mm> }
+# gnd_in = <mm>                  # ground fill round a via on a pour layer
+# outer = <mm>                   # outer layers: other copper beyond the via
+# lane = <mm>                    # inner signal layers: other copper beyond the via
+# pad = <mm>                     # pads beyond the via
+# crt = <mm>                     # courtyards grown by this
+# edge = <mm>                    # board edge to via centre
+# plane_web = <mm>               # power plane: fill round the via
+# via_gap = <mm>                 # to other vias, edge to edge
+# gnd_spacing = <mm>             # ground vias, centre to centre
+# d_open = <mm>                  # coverage distance in open pour
+# d_dense = <mm>                 # ... near the board edge and in the dense boxes
+# d_rim = <mm>                   # ... along a pour piece's rim
+# edge_band = <mm>               # the band along the board edge that counts as dense
+# min_gain = <mm2>               # least uncovered pour a new via must cover
+# piece_min = <mm2>              # smaller pieces are left as they are (listed)
+# long = <mm>                    # a piece longer than this ...
+# thin = <mm>                    # ... and thinner than this on average gets a via near each end
+# end_r = <mm>                   # ... within this of the end
+# dense = {}                     # dense boxes { <name> = [<x0>, <y0>, <x1>, <y1>] }
+# feed_keep = {}                 # boxes kept free on the power plane (BGA feed tongues)
+# xtal_refs = ["<ref>", ...]     # crystals and their capacitors: no via near them
+# xtal_grow = <mm>               # ... their courtyards grown by this
+
+[finish.teardrops]               # teardrops (last)
+# params = { best_length_ratio = <r>, max_length = <mm>, best_width_ratio = <r>, max_width = <mm>, curved_edges = <bool>, filter_ratio = <r>, allow_two_segments = <bool>, prefer_zone_connections = <bool> }
+# skip_boxes = [[<x0>, <y0>, <x1>, <y1>], ...]   # no teardrops here (the BGA rule areas; [] when none)
+
+[finish.view]
+# close = { <name> = [<x0>, <y0>, <x1>, <y1>] }   # close-ups of the top silkscreen
+
+[publish]                        # release pictures (views.publish)
+# work = "<folder>"              # scratch folder
+# out = "<folder>"               # the pictures
+# view = [<x0>, <y0>, <x1>, <y1>]   # the whole-board view
+# px = <n>                       # pixels across the board view
+# close_px = <n>                 # pixels across a close-up
+# titles = { <L> = "<text>" }    # a picture title per copper layer
+# close = { <name> = [<x0>, <y0>, <x1>, <y1>] }   # optional close-ups
