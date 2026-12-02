@@ -5,34 +5,41 @@
                             a corner of its ball, outside the power channels, inside its block, one net per site and
                             no more balls on it than sharing allows; pinned items as pinned; every path from its ball
                             or via, step by step to a rim node of an allowed side; no strip over its capacity; no
-                            pad-layer track over a via; pairs together; the lists and totals as counted
+                            pad-layer track over a via; pairs on one layer and out by one side; the lists and totals
+                            as counted
     report(P, product)   -> the text report (fan_assign.txt)
 
 The product (coordinates in mm relative to the BGA centre, x to the east, y to the south, the part as placed):
 
     {"tool", "version", "share_mode", "capacity",
      "bga": {ref: {"pitch", "cols", "rows", "pad_layer", "layers", "rules", "caps", "centre" (in the geometry's frame),
-                   "solve": {"status", "share", "out", "bound_out", "passes"},
+                   "solve": {"status", "share", "out", "bound_out", "passes",
+                             "kept": "count" | "cost" (which of the two solves the assignment is from)},
                    "balls": {name: {"net", "kind", "pos", "ring", "group", "pin",
                                     "via": {"site", "corner", "pos"} | null,     # shared: the same site at two balls
                                     "layer": the layer it leaves on | null,
                                     "nodes": the graph nodes of its path (pad layer: via sites [i, j]; other layers:
                                              lattice points [c, r], -1 and cols / rows are the rim),
-                                    "path": the same as points, "lanes": per step [m, n] = the m-th of n tracks of
-                                             its flow in that strip (0 = the northern or western one),
-                                    "exit": {"side", "pos"}}},
+                                    "path": the same as points, "lanes": per step [m, n] = the m-th of the n
+                                             tracks in that strip, all flows together (0 = the northern or western
+                                             one; embed below),
+                                    "exit": {"side", "pos"}}},     # pos: the model's estimate (the sink's node and
+                                             the track's place among those ending there); the drawn track end is the
+                                             geometry step's (fan_geom.json)
                    "vias": [{"site", "pos", "net", "balls", "role"}], "shared": [...], "left": [...], "no_via": [...],
                    "boundary": [...], "channels": [...], "pins": {...}, "totals": {...},
-                   "crossings": [{"layer", "node", "pos", "balls"}]   tracks of two different flows crossing (listed),
+                   "crossings": [{"layer", "node", "pos", "balls"}]   tracks of two flows that cross and could not
+                                    change tails (each flow leaves by a side the other may not use): listed, and the
+                                    geometry step does not draw them,
                    "groups": {name: {"stubs": [{"ball", "net", "layer", "side", "pos"}] clockwise round the BGA,
                                      "order", "wanted", "inversions", "swaps": [{"ball", "net", "takes"}],
                                      "inversions_after"}}}}}
 """
-import collections, math
+import collections, functools, math
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
-VERSION = 1
+VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
 SIDE_ANG = {"N": 0, "E": 2, "S": 4, "W": 6, "NE": 1, "ES": 3, "SW": 5, "NW": 7}
 
@@ -108,35 +115,171 @@ def crossing(a_in, a_out, b_in, b_out):
     return inside(b_in) != inside(b_out)
 
 
-def _crossings(B, balls):
-    """Tracks of different flows (line groups with a side or a target of their own) that cross at a node: the model
-    keeps the tracks of one flow from crossing, not those of two. Listed, for a pin or another target to cure."""
+def _cw(a, b):
+    return (b - a) % 8
+
+
+def trace(B, L, name, nodes, site):
+    """A path as [(node, came, to)]: the direction (0 .. 7 = N NE E SE S SW W NW) it comes from and leaves to at each
+    of its nodes. It comes from its ball (pad layer) or its via (`site`, the other layers) on a diagonal and leaves
+    its last node, a rim node, outwards."""
     step = {(0, -1): 0, (1, 0): 2, (0, 1): 4, (-1, 0): 6}
-    at = collections.defaultdict(list)
-    for name, d in balls.items():
-        if not d["nodes"]:
-            continue
-        b, L = B.balls[name], d["layer"]
-        nodes = [tuple(n) for n in d["nodes"]]
-        n = nodes[0]
-        if L == B.pad_layer:
-            came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
-        else:
-            came = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(d["via"]["site"])]
-        for i, n in enumerate(nodes):
-            if i + 1 < len(nodes):
-                to = step[nodes[i + 1][0] - n[0], nodes[i + 1][1] - n[1]]
-            else:
-                to = SIDE_ANG[_side_key(B, L, n)]
-            at[L, n].append((name, b.cls, came, to))
-            came = (to + 4) % 8
+    b = B.balls[name]
+    n = nodes[0]
+    if L == B.pad_layer:
+        came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    else:
+        came = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(site)]
     out = []
-    for (L, n), through in sorted(at.items()):
-        for i, (na, ca, ai, ao) in enumerate(through):
-            for nb, cb, bi, bo in through[i + 1:]:
-                if ca != cb and crossing(ai, ao, bi, bo):
-                    out.append({"layer": L, "node": list(n), "pos": list(B.node_xy(L, n)), "balls": sorted([na, nb])})
+    for i, n in enumerate(nodes):
+        to = step[nodes[i + 1][0] - n[0], nodes[i + 1][1] - n[1]] if i + 1 < len(nodes) else SIDE_ANG[_side_key(B, L, n)]
+        out.append((n, came, to))
+        came = (to + 4) % 8
     return out
+
+
+def _runs(tp, tq):
+    """The maximal runs of nodes two paths share. -> [(ia, ib, ja, jb)]: P's indices ia <= ib and Q's indices at those
+    two nodes (ja > jb: Q runs the other way)."""
+    iq = {n: j for j, (n, _, _) in enumerate(tq)}
+    out, i = [], 0
+    while i < len(tp):
+        if tp[i][0] not in iq:
+            i += 1
+            continue
+        ia, d = i, 0
+        while i + 1 < len(tp) and tp[i + 1][0] in iq and iq[tp[i + 1][0]] - iq[tp[i][0]] in ((d,) if d else (1, -1)):
+            d = iq[tp[i + 1][0]] - iq[tp[i][0]]
+            i += 1
+        out.append((ia, i, iq[tp[ia][0]], iq[tp[i][0]]))
+        i += 1
+    return out
+
+
+def relation(tp, tq, run):
+    """Two paths along one run they share. -> (crossing, right): do they cross there; is P on the right of Q, seen
+    along P's way (None when the run does not say: they meet at one node and part again)."""
+    ia, ib, ja, jb = run
+    a, f = tp[ia][1], tp[ib][2]                              # P: where it comes from at the run's start, goes to at its end
+    if ia == ib:                                             # one node
+        b, g = tq[ja][1], tq[ja][2]
+        if f == g:                                           # both leave by the sink here
+            return False, _cw(f, a) < _cw(f, b)
+        if len({a, f, b, g}) < 4:
+            return False, None
+        return crossing(a, f, b, g), None
+    b, g = (tq[ja][1], tq[jb][2]) if ja < jb else (tq[ja][2], tq[jb][1])     # Q's far ends at P's start and end
+    c, e = tp[ia][2], tp[ib][1]                              # along the run: forward at its start, back at its end
+    start_right = None if a == b else _cw(c, a) < _cw(c, b)
+    end_left = None if f == g else _cw(e, f) < _cw(e, g)
+    if start_right is None and end_left is None:
+        return False, None
+    if start_right is None:
+        return False, not end_left
+    if end_left is None:
+        return False, start_right
+    return start_right == end_left, start_right
+
+
+def _meeting(T, names):
+    """The pairs of paths that share a node, each once, in the order of `names`."""
+    index = {n: i for i, n in enumerate(names)}
+    at = collections.defaultdict(list)
+    for n in names:
+        for q, _, _ in T[n]:
+            at[q].append(n)
+    pairs = set()
+    for here in at.values():
+        for i, p in enumerate(here):
+            for r in here[i + 1:]:
+                pairs.add((p, r))
+    return sorted(pairs, key=lambda pr: (index[pr[0]], index[pr[1]]))
+
+
+def embed(B, L, paths, sites, swap=True, need=None):
+    """Every path of one layer, all flows together, laid out without crossings.
+
+    paths: {ball: [nodes]}; sites: {ball: via site} (the layers other than the pad layer). The paths of one flow never
+    cross (_paths); those of two flows may. Two paths that cross change tails behind the crossing when each flow may
+    leave by the side the other one took (swap=True; a ball of `need`, {ball: side}, only keeps that side: the two of
+    a pair leave by one side); what cannot be undone that way is returned as crossings. The
+    order of the tracks in every strip and at every sink then follows from where two paths part.
+    -> (paths, lanes {ball: [[m, n] per step]} = the m-th of the n tracks in that strip, 0 the northern or western
+    one; slots {ball: [m, n]} at its sink, 0 the left one seen going out; crossings [{"layer", "node", "pos", "balls"}])."""
+    paths = {n: [tuple(q) for q in p] for n, p in paths.items()}
+    names = sorted(paths, key=lambda n: (B.balls[n].r, B.balls[n].c))
+    for n in names:
+        if len(set(paths[n])) != len(paths[n]):
+            raise ValueError("%s %s: the path of ball %s passes a node twice" % (B.ref, L, n))
+    T = {n: trace(B, L, n, paths[n], sites.get(n)) for n in names}
+    need = need or {}
+    allowed = lambda n, new: ((need[n] in B.rim_sides(L, new[-1]) if n in need else
+                               _exit_side(B, L, new[-1], B.classes[B.balls[n].cls]["sides"]) is not None)
+                              and len(set(new)) == len(new))
+    limit = 4 * len(names) + 16
+    while swap and limit > 0:
+        limit -= 1
+        done = False
+        for p, r in _meeting(T, names):
+            for ia, ib, ja, jb in _runs(T[p], T[r]):
+                if not relation(T[p], T[r], (ia, ib, ja, jb))[0]:
+                    continue
+                if ja <= jb:                                  # the same way: each goes on along the other's tail
+                    new_p, new_r = paths[p][:ib + 1] + paths[r][jb + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
+                else:                                         # opposite ways: each turns off where the other came in
+                    new_p, new_r = paths[p][:ia + 1] + paths[r][ja + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
+                if allowed(p, new_p) and allowed(r, new_r):
+                    paths[p], paths[r] = new_p, new_r
+                    T[p], T[r] = trace(B, L, p, new_p, sites.get(p)), trace(B, L, r, new_r, sites.get(r))
+                    done = True
+                    break
+            if done:
+                break
+        if not done:
+            break
+    # what still crosses; who lies higher (to the south or east; at a sink: to the right going out) where two share
+    higher, crossings = {}, []
+    for p, r in _meeting(T, names):
+        for run in _runs(T[p], T[r]):
+            cross, side = relation(T[p], T[r], run)
+            ia, ib, ja, jb = run
+            if cross:
+                q = T[p][ia][0]
+                crossings.append({"layer": L, "node": list(q), "pos": list(B.node_xy(L, q)), "balls": sorted([p, r])})
+                continue
+            if side is None:
+                continue
+            for i in range(ia, ib):
+                a, b = paths[p][i], paths[p][i + 1]
+                key = frozenset((a, b))
+                asc = b[0] > a[0] or b[1] < a[1]             # going east or north the right-hand track is the higher one
+                higher[p, r, key], higher[r, p, key] = side == asc, side != asc
+            if ib == len(T[p]) - 1 and jb == len(T[r]) - 1 and ja <= jb:
+                higher[p, r, paths[p][-1]], higher[r, p, paths[p][-1]] = side, not side
+    index = {n: i for i, n in enumerate(names)}
+
+    def ordered(here, key):
+        def cmp(p, r):
+            if (p, r, key) in higher:
+                return 1 if higher[p, r, key] else -1
+            return (index[p] > index[r]) - (index[p] < index[r])       # two that cross: by name, they are listed
+        return sorted(here, key=functools.cmp_to_key(cmp))
+
+    through, ends = collections.defaultdict(list), collections.defaultdict(list)
+    for n in names:
+        for i in range(len(paths[n]) - 1):
+            through[frozenset((paths[n][i], paths[n][i + 1]))].append(n)
+        ends[paths[n][-1]].append(n)
+    lanes = {n: [None] * (len(paths[n]) - 1) for n in names}
+    for key, here in through.items():
+        for m, n in enumerate(ordered(here, key)):
+            i = next(i for i in range(len(paths[n]) - 1) if frozenset((paths[n][i], paths[n][i + 1])) == key)
+            lanes[n][i] = [m, len(here)]
+    slots = {}
+    for q, here in ends.items():
+        for m, n in enumerate(ordered(here, q)):
+            slots[n] = [m, len(here)]
+    return {n: [list(q) for q in paths[n]] for n in names}, lanes, slots, crossings
 
 
 def _side_key(B, L, n):
@@ -171,27 +314,41 @@ def _build_bga(P, B, R):
             by_site[s].append(name)
             b._site = s
         balls[name] = d
-    # one path per ball
+    # one path per ball: each flow cut into its paths, then all the flows of a layer laid out together
+    crossings = []
+    own, chosen = R.get("own", {}), R.get("side", {})        # the pairs that have a flow of their own, and its side
     for L, per_cls in R["flows"].items():
+        got = {}
         for k, fl in per_cls.items():
             flow = {(tuple(a), tuple(b2)): n for a, b2, n in fl}
             sinks = {tuple(n): m for n, m in R["sinks"][L][k]}
-            starts = {name: tuple(n) for name, n in R["start"].items()
-                      if balls[name]["layer"] == L and B.balls[name].cls == int(k)}
-            for name, (path, lanes, slot) in _paths(B, L, int(k), flow, sinks, starts).items():
-                d = balls[name]
-                end = path[-1]
-                side = _exit_side(B, L, end, B.classes[int(k)]["sides"])
-                x, y = B.node_xy(L, end)
-                off = (slot - (sinks[end] - 1) / 2) * step
-                if side in ("N", "S"):
-                    x += off if side == "N" else -off
-                else:
-                    y += off if side == "E" else -off
-                d["nodes"] = [list(n) for n in path]
-                d["path"] = [list(B.node_xy(L, n)) for n in path]
-                d["lanes"] = lanes
-                d["exit"] = {"side": side, "pos": [round(x, 4), round(y, 4)]}
+            starts = {name: tuple(n) for name, n in R["start"].items() if balls[name]["layer"] == L and
+                      (own.get(name) == k if k.startswith("pair:") else (name not in own and B.balls[name].cls == int(k)))}
+            for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
+                got[name] = path
+        ok = lambda n: [sd for sd in B.rim_sides(L, tuple(got[n][-1])) if sd in B.classes[B.balls[n].cls]["sides"]]
+        need = {}                                             # a pair leaves by one side, and keeps it
+        for p, q in B.pairs:
+            if p in got and q in got:
+                common = [chosen[p]] if p in chosen else [sd for sd in ok(p) if sd in ok(q)]
+                if common:
+                    need[p] = need[q] = common[0]
+        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need)
+        crossings += cross
+        for name, path in paths.items():
+            d = balls[name]
+            end = tuple(path[-1])
+            side = need.get(name) or _exit_side(B, L, end, B.classes[B.balls[name].cls]["sides"])
+            x, y = B.node_xy(L, end)
+            off = (slots[name][0] - (slots[name][1] - 1) / 2) * step
+            if side in ("N", "S"):
+                x += off if side == "N" else -off
+            else:
+                y += off if side == "E" else -off
+            d["nodes"] = path
+            d["path"] = [list(B.node_xy(L, tuple(n))) for n in path]
+            d["lanes"] = lanes[name]
+            d["exit"] = {"side": side, "pos": [round(x, 4), round(y, 4)]}
     vias = []
     for s in sorted(by_site):
         names = sorted(by_site[s])
@@ -210,12 +367,15 @@ def _build_bga(P, B, R):
         "solve": {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
                   "share": used["share"], "out": len(movers) - len(left),
                   "bound_out": min(len(movers), used["assign"]["bound_out"]) if "bound_out" in used["assign"] else None,
+                  "kept": used.get("kept"),
                   "passes": [{"share": p["share"], "left": p["left"], "no_via": len(p["no_via"]),
-                              "status": p["assign"]["status"], "vars": p["assign"]["vars"], "cons": p["assign"]["cons"]}
+                              "status": p["assign"]["status"], "vars": p["assign"]["vars"], "cons": p["assign"]["cons"],
+                              "kept": p.get("kept"),
+                              "count": {"out": p["count"]["out"], "status": p["count"]["status"]} if p.get("count") else None}
                              for p in R["passes"]]},
         "balls": balls, "vias": vias,
         "shared": [v for v in vias if len(v["balls"]) > 1],
-        "left": left, "no_via": no_via, "lost": R["lost"], "crossings": _crossings(B, balls),
+        "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": [{"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]} for c in B.channels],
         "pins": pins, "groups": {},
@@ -376,6 +536,8 @@ def verify(P, prod):
         for p, q in B.pairs:
             if D["balls"][p]["layer"] != D["balls"][q]["layer"]:
                 say("pair %s / %s: layers %s / %s" % (p, q, D["balls"][p]["layer"], D["balls"][q]["layer"]))
+            elif D["balls"][p]["exit"] and D["balls"][q]["exit"] and D["balls"][p]["exit"]["side"] != D["balls"][q]["exit"]["side"]:
+                say("pair %s / %s: sides %s / %s" % (p, q, D["balls"][p]["exit"]["side"], D["balls"][q]["exit"]["side"]))
         movers = [n for n, b in B.balls.items() if b.kind in ("signal", "track")]
         left = sorted(n for n in movers if not D["balls"][n]["layer"])
         if sorted(D["left"]) != left:
@@ -405,8 +567,8 @@ def _check_path(B, n, b, d):
     side = _exit_side(B, L, nodes[-1], B.classes[b.cls]["sides"])
     if side is None:
         out.append("ball %s: its path ends at %s, not on a side it may leave by (%s)" % (n, nodes[-1], " ".join(B.classes[b.cls]["sides"])))
-    elif not d["exit"] or d["exit"]["side"] != side:
-        out.append("ball %s: exit %s, its path ends on side %s" % (n, d["exit"], side))
+    elif not d["exit"] or d["exit"]["side"] not in B.rim_sides(L, nodes[-1]) or d["exit"]["side"] not in B.classes[b.cls]["sides"]:
+        out.append("ball %s: exit %s, its path ends on side %s" % (n, d["exit"], B.rim_sides(L, nodes[-1])))
     return out
 
 
@@ -432,6 +594,11 @@ def report(P, prod, problems=()):
         w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
             {"optimal": "到停止条件", "time limit": "到时限"}.get(S["status"], S["status"]), T["out"], T["out"] + T["left"],
             "（上界 %s）" % S["bound_out"] if S["bound_out"] is not None else "", T["vias"], T["shared"], S["share"]))
+        cnt = next((p["count"] for p in S["passes"] if p["share"] == S["share"] and p.get("count")), None)
+        if cnt:
+            w("  先数个数：出得去 %d 个（%s）；带代价的一遍%s" % (
+                cnt["out"], "已证到上界" if cnt["status"] == 0 else "到时限，未证明",
+                "没达到这个数，保留数个数那一遍的分配" if S.get("kept") == "count" else "也达到，用它的分配"))
         if len(S["passes"]) > 1:
             w("  先后两遍：" + "；".join("每孔 %d 球时剩 %d 个球、%d 个电源球没孔" % (p["share"], p["left"], p["no_via"]) for p in S["passes"]))
         w("各层出线：" + "，".join("%s %d" % (L, k) for L, k in T["by_layer"].items()))
@@ -451,7 +618,7 @@ def report(P, prod, problems=()):
         if D["lost"]:
             w("分到了层但画不出路径的球（%d）：%s" % (len(D["lost"]), "，".join(D["lost"])))
         if D["crossings"]:
-            w("不同线组的线在同一层交叉（%d 处，模型不排除，要用钉住项或目标位置解开）：%s" % (len(D["crossings"]), "，".join(
+            w("不同线组的线在同一层交叉、换尾也解不开（%d 处，几何步不画，要用钉住项、出口边或目标位置解开）：%s" % (len(D["crossings"]), "，".join(
                 "%s %s 处 %s × %s" % (c["layer"], c["node"], c["balls"][0], c["balls"][1]) for c in D["crossings"])))
         w("共用过孔（%d 处，逐处）：%s" % (len(D["shared"]), "" if D["shared"] else "无"))
         for v in D["shared"]:
@@ -481,5 +648,5 @@ def report(P, prod, problems=()):
     else:
         w("产物自查：通过（过孔位、通道、容量、路径、钉住项、差分对、清单和合计）")
     w("模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行、背面电容；同一线组的线互不交叉，不同线组（各自有出口边或目标）")
-    w("之间的交叉只列出、不排除。板子上的结论由扇出检查读板子给。")
+    w("之间交叉的两根在交叉点之后互换去路（双方的出口边都允许时），换不了的列出、几何步不画。板子上的结论由扇出检查读板子给。")
     return "\n".join(o) + "\n"

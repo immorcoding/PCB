@@ -21,7 +21,9 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
               sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
   copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
-  route       every [[route.group]] stripped, placement, pours, the groups rebuilt in order (--upto GROUP: only up to
+  route       every [[route.group]] stripped, placement, pours, the BGA fan-out drawn (when the board has a
+              fan_geom.json: planning.fanout.draw, after the geometry is drawn again and compared with it), the groups
+              rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
               measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), canary,
               pictures, placement check, table
@@ -82,6 +84,8 @@ COPPER_VIEW = "Tools.KiCadDesignTools.views.copper_view"     # pictures of the f
 ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's table ([route.table])
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
 FANOUT_CHECK = "Tools.KiCadDesignTools.planning.fanout.check" # the BGA fan-out read from the board (fan.toml)
+FANOUT_DRAW = "Tools.KiCadDesignTools.planning.fanout.draw"   # the fan-out's geometry (fan_geom.json) onto the board
+FANOUT_GROUP = "fanout"                                      # planning.fanout.draw's group in <board>.busroute.json
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
 INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
 # What a step cannot run without, checked before it runs anything (also with --dry-run): board.toml keys (dotted) and
@@ -569,7 +573,8 @@ class Build:
             self.r.copy(BRD, OBST)
             self.r.copy(self.D + "/" + self.N + ".busroute.json", O + "/obstacles.busroute.json")
             self.r.py(BOARDTEXT, self.D, "strip", OBST, obst_group, filt=quiet)
-        self.r.py(BOARDTEXT, self.D, "strip", BRD, *names, filt=quiet)
+        fan = os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json"))
+        self.r.py(BOARDTEXT, self.D, "strip", BRD, *(names + ([FANOUT_GROUP] if fan else [])), filt=quiet)
         if rt.get("orphans", True):
             rc, data = self.r.py(BOARDTEXT, self.D, "orphans", BRD, filt=quiet, out=O + "/orphans.txt")
             self.pr(data)
@@ -578,6 +583,7 @@ class Build:
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", sketch, "--board", BRD, filt=quiet, out=O + "/sketch_check.txt")
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "apply", sketch, BRD, filt=quiet)
         echo(grep(data, r"^warning: a ~", invert=True))
+        self.fanout_draw(O, BRD)
         codes = {}
         for g in groups:
             if g["name"] not in build:
@@ -647,6 +653,18 @@ class Build:
         print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, table exit %s" % (
             time.time() - T0, codes, PC, FC, RT))
         return 0
+
+    def fanout_draw(self, O, board):
+        """The BGA fan-out onto `board` (planning.fanout.draw) when the board folder has a fan_geom.json, before the
+        groups: the geometry is first drawn again from fan_assign.json into <O>/fanout and compared with the committed
+        product; a product that differs (edited by hand, out of date) or cannot be drawn stops the step."""
+        if not os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json")):
+            print("== no fan_geom.json: no BGA fan-out drawn")
+            return "-"
+        print("== BGA fan-out onto the board (Tools.KiCadDesignTools.planning.fanout.draw)")
+        rc, data = self.r.py(FANOUT_DRAW, self.D, board, "--check", O + "/fanout", filt=quiet, out=O + "/fanout_draw.txt")
+        self.pr(data)
+        return rc
 
     def fanout_check(self, O, board):
         """The BGA fan-out check (planning.fanout.check) on `board` when the board folder has a fan.toml: its report

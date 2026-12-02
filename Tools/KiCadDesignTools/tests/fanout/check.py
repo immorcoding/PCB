@@ -46,7 +46,10 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
      DM-D2, D7-D6). D0 .. D7 may swap: B3 takes D2, B4 takes D3, B7 takes D6, B8 takes D7; DM stays, 1 inversion
      is left (DM before D3).
    Variants: without the two channels no via is shared; with them never a via on the channels' sites; DM pinned to
-   L4 and H1's via pinned to its SE corner are obeyed; sharing switched off leaves two supply balls without a via
+   L4 and H1's via pinned to its SE corner are obeyed; the pair is the one of board.toml [[pairs.group]] (a fan.toml
+   that declares pairs itself is refused, exit 2); the count comes first (the product names both solves and which
+   one it kept); two flows on one layer laid out together (product.embed: two tracks that cross change tails when
+   both may leave by the other's side, else the crossing is listed); sharing switched off leaves two supply balls without a via
    (exit 1, listed); a ground block round H1's SE site puts its via there and lists H8 (no site in the block); VB
    declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
    channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
@@ -62,11 +65,13 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    numbers, and a run cut off after 3 seconds still writes a product that passes its check and lists the balls
    left (exit 1). --full (or FANOUT_FULL=1) solves the four cases again (about 3 minutes: 63 / 48 / 35 / 27 s on
    2026-12-01) and compares the numbers; --full --store also rewrites the stored products.
-   Case 1 is not the survey's number: the survey's run of that case ended at its 120 s time limit with 341 found
-   (U19 left) and a bound of 342, "not proven". This tool finds 342 with one via per ball and proves it; the survey
-   probe's own model, with the choices of that product fixed, also says 342 (docs/tools.md K63). The benchmark
-   therefore takes 341 as the floor and 342 as the ceiling for case 1 and the survey's exact numbers for the others;
-   which number the acceptance line of issue 74 should carry is the user's to decide.
+   Case 1 is not the survey's number: the survey's run of that case ended at its time limit with 341 found (U19
+   left) and a bound of 342, "not proven". This tool finds 342 with one via per ball and proves it; the survey
+   probe's own model, with the choices of that product fixed, also says 342 (docs/tools.md K63). The benchmark holds
+   exactly 342 for every case (issue 75; until then case 1 accepted 341 .. 342).
+   Since issue 75 the pairs are declared in board.toml [[pairs.group]] only: cases 1 - 3 (no pairs) are the fixture
+   bga065_636ball_6layer/, case 4 the fixture bga065_636ball_6layer_pairs/ (the same geometry file, its board.toml
+   with the 49 pairs; the 98 balls carry the nets <base>_P / <base>_N).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -76,6 +81,10 @@ from Tools.KiCadDesignTools.planning.fanout import assign, data, product
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RK = os.path.join(HERE, "bga065_636ball_6layer")
+RKP = os.path.join(HERE, "bga065_636ball_6layer_pairs")
+# the survey's four cases: (board folder, fan file, stored product)
+CASES = {1: (RK, "fan_1.toml", "expect_1.json"), 2: (RK, "fan_2.toml", "expect_2.json"), 3: (RK, "fan_3.toml", "expect_3.json"),
+         4: (RKP, "fan.toml", "expect.json")}
 
 MAP = """
 A   A1   A2   A3   .    A5   A6   A7   A8
@@ -95,6 +104,10 @@ roles = ["signal", "ground", "power", "signal"]
 [power]
 ground = "GND"
 nets = ["VA", "VB"]
+[[pairs.group]]
+name = "clk"
+bases = ["CK"]
+skew = 0.1
 """
 FAN = """
 geo = "geo.json"
@@ -144,7 +157,7 @@ site = "SE"
 ORDER = ["D0", "D1", "D2", "D3", "DM", "D4", "D5", "D6", "D7"]
 
 
-def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="", far=False):
+def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="", far=False, board=BOARD):
     d = os.path.join(root, name)
     os.makedirs(d)
     pads = []
@@ -165,7 +178,7 @@ def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="
         channels = channels + '[bga.U2]\nsides = ["S"]\n'
     json.dump({"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2}},
               open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
-    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % {
         "channels": rules + channels, "pins": pins, "tx": 2.5 * pitch, "ty": -4.5 * pitch, "order": order})
     return d
@@ -224,6 +237,13 @@ def synthetic(root, bad):
     for s in ("共用过孔（2 处", "E3 + E4", "颠倒 3 对", "B3 处的 D3 改接 D2", "换后颠倒 1 对", "没出去的球（0）"):
         if s not in txt and not (s == "E3 + E4" and "E4 + E5" in txt):
             bad.append("8x8 report: no %r" % s)
+    # the count comes first (issue 75): each pass solves for the number of balls out, then with the costs, and says
+    # which of the two its assignment is from; here both reach 18 and the one with the costs is kept
+    S = D["solve"]
+    expect("count first", (S["kept"], [(p["share"], p["count"]["out"], p["count"]["status"], p["kept"]) for p in S["passes"]]),
+           ("cost", [(1, 18, 0, "cost"), (2, 18, 0, "cost")]))
+    if "先数个数：出得去 18 个（已证到上界）" not in txt:
+        bad.append("8x8 report: the count-first line is missing")
     # the same run again: the same file
     first = open(os.path.join(d, "fan_assign.json"), "rb").read()
     assign.run(d, quiet=True)
@@ -302,6 +322,20 @@ def synthetic(root, bad):
     # yes; two bends back to back (a knock-knee) no; a track from a via at the SW going north against west to east yes
     expect("crossing rule", [product.crossing(6, 2, 4, 0), product.crossing(6, 0, 4, 2), product.crossing(5, 0, 6, 2),
                              product.crossing(6, 2, 6, 0)], [True, False, True, False])
+    # pairs come from board.toml [[pairs.group]] alone (issue 75). Without the declaration CK_P and CK_N are two
+    # signals like DM: still 18 out with one of the three on L1's last place and two vias, but no pair in the product
+    code, prod, problems = assign.run(folder(root, "nopair", board=BOARD.split("[[pairs.group]]")[0]), quiet=True)
+    T = prod["bga"]["U1"]["totals"]
+    expect("no pair declared", [code, problems, T["pairs"], T["out"], T["by_layer"]], [0, [], 0, 18, {"L1": 16, "L4": 2}])
+    # a fan.toml that declares pairs itself (the two ways of issue 74) is refused and points to board.toml
+    for what, kw in (("[pairs]", {"pins": '[pairs]\nsuffix = ["_P", "_N"]\n'}),
+                     ("[[bga.U1.pair]]", {"channels": CHANNELS + '[[bga.U1.pair]]\nballs = ["C4", "C5"]\n'})):
+        try:
+            assign.run(folder(root, "pairs" + str(len(what)), **kw), quiet=True)
+            bad.append("8x8: a fan.toml with %s was accepted" % what)
+        except data.FanError as e:
+            if "board.toml [[pairs.group]]" not in str(e):
+                bad.append("8x8 %s in fan.toml: %s" % (what, e))
     # a channel through supply balls is refused
     try:
         assign.run(folder(root, "badchannel", channels='[[bga.U1.channel]]\nfrom = "E1"\nto = "E8"\n'), quiet=True)
@@ -313,7 +347,7 @@ def synthetic(root, bad):
 
 
 SURVEY = [341, 342, 342, 342]        # ring_capacity.md of the survey (issue 32); case 1 there: "time limit reached", bound 342
-BOUND = 342                          # the signal balls of the package
+WANT = [342, 342, 342, 342]          # what the benchmark holds (case 1: the proven number, issue 75's hand-over)
 KEEP = ("via", "layer", "nodes", "exit")
 
 
@@ -330,24 +364,21 @@ def slim(prod):
 
 
 def judge(case, out, bad):
-    """The survey's number for a case against the tool's. Case 1 is the one the survey did not finish (341 found, bound
-    342, at its time limit): there the tool may not fall below what the survey found nor exceed the bound."""
-    want = SURVEY[case - 1]
-    if (want <= out <= BOUND) if case == 1 else (out == want):
-        return
-    bad.append("RK3568 case %d: %d balls out, the survey %d" % (case, out, want))
+    """Every case: all 342 signal balls out. Case 1 is the one the survey did not finish (341 found at its time limit,
+    bound 342); the tool proves 342 there (docs/tools.md K63), and since issue 75 the benchmark holds exactly that."""
+    if out != WANT[case - 1]:
+        bad.append("RK3568 case %d: %d balls out, expected %d (the survey: %d)" % (case, out, WANT[case - 1], SURVEY[case - 1]))
 
 
 def rk3568(root, bad, full, store):
     outs, secs = [], []
     for k in (1, 2, 3, 4):
-        fan = os.path.join(RK, "fan_%d.toml" % k)
-        exp = os.path.join(RK, "expect_%d.json" % k)
-        P = data.load(RK, fan)
+        folder_, fan, exp = CASES[k][0], os.path.join(CASES[k][0], CASES[k][1]), os.path.join(CASES[k][0], CASES[k][2])
+        P = data.load(folder_, fan)
         if full:
             import time
             t = time.time()
-            code, prod, problems = assign.run(RK, fan=fan, out=os.path.join(root, "rk%d" % k), capacity=True, quiet=True)
+            code, prod, problems = assign.run(folder_, fan=fan, out=os.path.join(root, "rk%d" % k), capacity=True, quiet=True)
             secs.append(time.time() - t)
             if code != 0 or problems:
                 bad.append("RK3568 case %d: exit %d, product check %r" % (k, code, problems[:3]))
@@ -388,7 +419,7 @@ def rk3568(root, bad, full, store):
     txt = open(os.path.join(d, "fan_assign.txt"), encoding="utf-8").read()
     if "到时限" not in txt or "没出去的球（%d）" % len(left) not in txt:
         bad.append("RK3568 cut off at 3 s: the report does not say so")
-    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342)%s; cut off at 3 s: %d left, listed" % (
+    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342, here proven)%s; cut off at 3 s: %d left, listed" % (
         " / ".join(str(o) for o in outs), " / ".join(str(s) for s in SURVEY),
         ", solved in %s s" % " / ".join("%.0f" % s for s in secs) if full else ", stored products checked (--full solves them)",
         len(left))

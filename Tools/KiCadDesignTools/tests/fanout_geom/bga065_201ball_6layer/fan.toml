@@ -1,0 +1,9 @@
+# Every signal layer, any side, the rule values of the geometry file (the H743 board's: 0.09 / 0.09, via 0.30 / 0.15);
+# the dog-bone of a supply or ground ball 0.2 (that board's first dog-bone width), no ties, one track width.
+geo = "geo.json"
+
+[solve]
+time = 120
+
+[bga.U1]
+bone = 0.2

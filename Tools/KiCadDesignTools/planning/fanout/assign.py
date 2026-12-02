@@ -1,7 +1,7 @@
 """BGA fan-out, the assignment step (spec #64 C, issue 74): which layer each ball leaves on, its via site and the
 channels it passes, solved on the ball lattice from the package geometry and the nets alone. No board is needed
 beyond what `planning.bga_dump` wrote (or a hand-made geometry file), so it runs before placement to judge the
-layer count; the geometry step (vias, dog-bones, tracks; issue 75) draws what it decided.
+layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, tracks) draws what it decided.
 
     python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
                                                             [--share never|auto|always] [--capacity]
@@ -18,8 +18,16 @@ core.heavy.run: the machine-wide lock, below-normal priority, four cores; fixed 
 time limit per solve (fan.toml [solve]). At the time limit the best assignment found is written all the same and the
 balls that did not get out are listed.
 
-Data: <board dir>/fan.toml (format: data.py), board.toml (`[layers] roles`, `[power] ground`, `[power] nets`), the
-rule values from the geometry's dump of the rule files. Product: fan_assign.json (format: product.py; coordinates
+Data: <board dir>/fan.toml (format: data.py), board.toml (`[layers] roles`, `[power] ground`, `[power] nets`,
+`[[pairs.group]]`: the differential pairs, declared there alone), the rule values from the geometry's dump of the rule
+files.
+
+Each BGA is solved for the count first (how many balls get out), then with the costs (few vias, stubs near their
+targets, short paths); when the solve with the costs ends at its time limit with fewer balls out, the counting
+solve's assignment is kept and the product says so (`solve.kept`). A pair leaves on one layer and by one side: a pair
+whose two paths would part round a corner of the array is given a flow of its own (model.py route). Tracks of two
+line groups that cross change tails where both groups may leave by the other's side; what is left is listed
+(`crossings`) and not drawn by the geometry step. Product: fan_assign.json (format: product.py; coordinates
 relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
 intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit.
 
@@ -67,7 +75,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      timeout=len(P.bgas) * passes * (limit + 60.0) + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0)
+                      timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
+                      + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0)
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:
             if r.returncode == 2:
@@ -92,7 +101,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     if not quiet:
         for ref, D in prod["bga"].items():
             T = D["totals"]
-            secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] for p in raw["bga"][ref]["passes"])
+            secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] + (p["count"] or {}).get("seconds", 0.0)
+                       for p in raw["bga"][ref]["passes"])
             print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
                 ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
                 T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
