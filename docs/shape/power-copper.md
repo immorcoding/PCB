@@ -66,3 +66,4 @@ Next id: PWR-10
 - 2026-11-28 · user · PWR-5、RTE-17 · 用户另外交代（和 [#52](https://github.com/immorcoding/PCB/issues/52) 无关，要求记录）：“晶振的包地问题，理论上外部打一圈地过孔即可因为有覆铜。然后晶振信号线尽量从内侧走。”关系到 PWR-5 晶振周围的禁铺区、2026-11-21 那条“晶振线之间的地保护只能用 0.1524 mm 的线”的摩擦，和走线区的包地做法。
 - 2026-12-01 · cite · PWR-5 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：RK3568 封装、三个信号层，电源和地每球一个过孔时，分配这一步 342 个信号球仍全部出得来（还没加电源通道、背面电容和钉住项），容量上不需要共用过孔。
 - 2026-12-01 · cite · PWR-5 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：扇出检查对共用过孔只列位置、不判失败。只读探 H743 板得到一处（+3V3_MCU，H13 + J13）。
+- 2026-12-01 · friction · PWR-5 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：“井”字连线只有画或不画一种线宽，没有按两侧过孔的网络分两种线宽；共用过孔和“每球一个过孔”相抵（已知）。

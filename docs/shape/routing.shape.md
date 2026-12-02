@@ -20,3 +20,5 @@
 - 2026-11-23 · RTE-11 · 相关：线在过孔处直着换层继续走，DRC 的 `corner_angle` 会按 90° 报；七处慢速线的分叉放在了过孔上，各省一个过孔。
 - 2026-11-28 · cite · RTE-20 · [#53](https://github.com/immorcoding/PCB/issues/53)：自查清单第 (5) 条的“选定的阵型”就是排法 D。
 - 2026-11-30 · cite · RTE-11 · [issue 79](https://github.com/immorcoding/PCB/issues/79)：`busroute` 能走多于两个焊盘的网络了，分叉按 RTE-11 判：落在线上报 CORNER，落在过孔上只记 NOTE，落在焊盘中心通过。“声明过的分叉点”还没有核对（NOTE 处留了接口，归高速检查和 `tee_plan` 的票）。KiCad 实测（`docs/tools.md` K62）：过孔处的拐角检查只比同一层的线，L1 主干加两条反向的 L3 分支过 DRC。
+- 2026-12-01 · contradiction · RTE-11 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：两个球共用一个过孔时，两条狗骨在过孔处成 90°，规格档的 `corner_angle` 逐处报（RK3568 情形 4 有 132 处，`docs/tools.md` K68）。要么给规则开例外，要么不共用过孔，等用户定。
+- 2026-12-01 · friction · RTE-8 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：`track_shape` 的 `chamfer` 0.35 在 0.65 mm 球阵里做不到（绕焊盘的切角最多 0.347 mm）；这次没在扇出产物上跑 `track_shape`。
