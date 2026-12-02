@@ -34,6 +34,7 @@ Next id: RUL-13
 - 2026-11-24 · friction · RUL-12 · 球距计算表没有工具，规格档 C 里的三张表是手算的；下一档（0.5 mm 球距）要重算时，可以写一个从焊盘直径和规则值出余量表的小脚本（输入：球距、焊盘、区内线宽 / 间距 / 过孔、孔到铜）。是否值得做请主会话定。
 - 2026-11-24 · cite · RUL-1 · R2：工具代码里的规则数值副本（规则区内外的线宽 / 间距 / 过孔、孔到铜、孔到孔、插件孔间距、平面铺铜间距和最小宽度）去掉了，`escape_check`、`bga_power`、`power_ties`、`bga_grid` / `bga_fan`、`tune_sites` 从板子的 `.kicad_pro` / `.kicad_dru`（`cfg.rules()`）和 `copper.sketch` 读。规则区外不按网络时取最窄的网络类。没建 `templates/C-bga-065/profile.toml`：这些数已经在模板生成的工程文件和规则文件里，再写一份就违反“别处不重复”。
 - 2026-11-24 · cite · RUL-2 · R3：规格档 C 的 15 条规则（和 Default 类间距）的基准用例搬进模板 `templates/C-bga-065/rules_cases.py`，板目录的 `rules_cases.py` 只写本板规则的用例（`widths`、`cases` 两个钩子，`WHAT` 可改写某个用例的说明）；两块板的 `rules_fixture.txt` 前后逐字节相同（H743 92 例、演示板 59 例，0 项不符）。
+- 2026-12-01 · friction · RUL-2 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：规格档模板的规则文件原先没有 `len_rules` 的标记，从模板起的新板跑规则这一步会让夹具崩；已补，并且现在有基准（`init`）覆盖“从模板起的板”。
 - 2026-11-26 · cite · RUL-3 · 起作用：[#33](https://github.com/immorcoding/PCB/issues/33) 按叠层算了 RK3568 验证板的 50 Ω 和 100 Ω 线宽作起点，计算器核对另开了用户的任务票 [#46](https://github.com/immorcoding/PCB/issues/46)。摩擦：`impedance.py` 把叠层和 H743 的层用途写死在代码里，换层序要改代码；已定改成读叠层文件和 `board.toml` 的层用途。
 - 2026-11-26 · cite · RUL-3 · 起作用：用户在计算器上核了 RK3568 验证板的线宽（[#46](https://github.com/immorcoding/PCB/issues/46)）。单端 50 Ω 和工具差 1% 以内，外层差分 100 Ω 工具偏宽 5%（0.109 对 0.104）。摩擦：计算器不接受小于 0.1 mm 的线宽输入，0.09 mm 收窄段只能外推；L4 差分改取间距 0.20 使线宽 ≥ 0.1 mm。板厂工艺参数页的网址和数值记进了 `docs/design-rules.md`。
 - 2026-11-26 · cite · RUL-12 · 起作用：RK3568 验证板按真实焊盘 0.30 列了球距计算表，瑞芯微的值和规格档 C 的值并排（[重定规则值票](https://github.com/immorcoding/PCB/issues/48)）。规格档 C 里“芯片厂的 0.4 / 0.2 过孔不能用”是按没核过的焊盘 0.35 算的，重算后不成立；做不出的只有“线穿过两个 0.2 孔之间”。教训：计算表的焊盘直径要先有出处再算。表仍是手算的（2026-11-24 那条“没有工具”的摩擦再出现一次）。
@@ -43,6 +44,8 @@ Next id: RUL-13
 - 2026-11-30 · cite · RUL-1 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：`escape_check` 的板边带宽不再是代码里的 0.3，改成规则文件的铜到板边间距加半个区外线宽（规格档 C 下是 0.3048）；基准的数没变。
 - 2026-12-01 · friction · RUL-1 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：规则读取每块板只给一套区内值，`fan.toml` 只好按 BGA 覆盖 `width`、`clearance`、`via_size`，成了规则数值的第二份；和 [issue 79](https://github.com/immorcoding/PCB/issues/79) 留下的“每个规则区各自的取值”是同一个缺口。
 - 2026-12-01 · friction · RUL-1 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：差分对有两处声明：分配步读 `fan.toml [pairs] suffix` 和 `[[bga.<ref>.pair]]`，检查只读 `board.toml [[pairs.group]]`。并到 `[[pairs.group]]` 的事交给了 [issue 75](https://github.com/immorcoding/PCB/issues/75)。
+- 2026-12-01 · cite · RUL-1 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：规则区的名字只有一个出处 `place.toml [rule_areas]`（票上写的是 `board.toml`，那样会成第二份）；模板 C 的四条规则区规则放在规则文件的一对标记之间，由 `make_project` 按名字生成，标记外归板子自己，和 `len_rules` 的做法相同。
+- 2026-12-01 · friction · RUL-1 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：`board.toml` 的 `[copper] skip_areas`、`[tune_sites] area_prefix`、`[finish.teardrops] skip_boxes` 仍各自重复规则区的信息，这次没动。
 - 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic

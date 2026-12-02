@@ -42,6 +42,7 @@
 - 2026-11-30 · cite · PROC-18 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：“小改后验”一类的工具把写死的取值挪进了数据文件（`board.toml`、`silk.toml`、`place.toml`、叠层文件），逻辑没动、预期数字没变；清查时没读完的四个模块和工程模板补查了，属于模型改动的发现列在票上，留给各自的票。
 - 2026-11-30 · contradiction · PROC-18 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：工具索引写 `build init` 只取演示板的文件结构，实际把演示板的内容（H743 / SDRAM 的数据）整份复制；模板 C 的规则文件和规则用例也绑着 `BGA_MCU` / `BGA_SDRAM` 和 `HSE_*` 网络。起 RK3568 板时要留意，可能要另开一张骨架模板的票。
 - 2026-11-30 · friction · PROC-17 · [issue 72](https://github.com/immorcoding/PCB/issues/72) 合并后 H743 板在 main 上的 `sch`、`layout`、`finish` 三步会停在新的必填项上，只能从标签 `h743-toolchain` 重建（规则里写明的后果，第一次真的发生）。
+- 2026-12-01 · friction · PROC-17 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：默认的 `regress` 到了 25 个基准、超过 10 分钟，`init` 一个就约 2 分钟。
 - 2026-12-01 · contradiction · PROC-15 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：票上的验收数“341”取自摸底探针撞到时限时的现有解（界 342，未证明），新工具解出并证到 342。引用撞到时限的结果时要同时写界和“未证明”（`docs/tools.md` K63）。
 - 2026-12-01 · cite · PROC-15 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：扇出分配步是重写的，没有搬探针；基准先写，产物检查带五个必须报错的反例；整个 RK3568 求解（约 3 分钟）放在开关后面，默认一档 15 秒（PROC-6）。
 - 2026-12-01 · cite · PROC-15 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：扇出检查独立于求解，读板子；基准是一个手算的 5 × 5 球阵，五种失败各一个必须报错的反例，另有一例证明限值取自规则文件（孔到铜 0.2 改 0.21 后同一处由过变不过）。
