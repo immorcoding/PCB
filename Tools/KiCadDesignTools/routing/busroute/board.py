@@ -239,7 +239,7 @@ class Board:
         tracks = [(lay, a, b) for (n, lay, a, b, w, is_arc) in self.tracks if n == net and not is_arc]
         tracks += [(lay, s, m, e) for (n, lay, s, m, e, w) in self.arc_items if n == net]
         vias = [(v[1], v[2]) for v in self.vias if v[0] == net]
-        return netlength.measure(tracks, vias, self.net_pads(net), self.via_height)
+        return netlength.measure(tracks, vias, self.net_pads(net), self.via_height, origin=self.origin)
 
     def net_pads(self, net):
         """Every pad of the net, including pads that share their number with another pad of the footprint (which

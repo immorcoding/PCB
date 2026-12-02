@@ -25,7 +25,10 @@ Added by the full table (table):
   [跨缝]   tracks on the layers the power plane is reference for ([copper.slots] ref_layers) over the gaps between its
            blocks (copper sketch)
   [差分对] the pairs of [route.table.pairs]: DRC-measured length of each line, intra-pair difference, the pair
-           rules' DRC items
+           rules' DRC items (the frozen H743 board's own list; a board with board.toml [[pairs.group]] gets the
+           section below instead)
+  [差分对] every pair of board.toml [[pairs.group]], one row each, 失败 and 只列出 apart (routing.busroute.pair_check,
+           with its probe DRC; pairs.json in <out dir>); a failed item fails the table
   [布局]   place_check (place_check.txt, as the layout step runs it) and the copper sketch check (sketch_check.txt)
 Reads <out dir>/<group>/metrics.json of each ROUTE2_GROUPS entry (the group build: lengths as DRC measures them, the
 serpentines). Writes <out dir>/table.txt (the bus part also as table_route1.txt) and straights.json; exit 1 when a
@@ -656,6 +659,21 @@ def table(cfg, board_path, odir):
             A("         ! %s: %s" % (v["type"], v["description"]))
         if pv:
             bad.append("pair DRC")
+    # ---- the differential pairs of board.toml [[pairs.group]], one row per pair (routing.busroute.pair_check: its
+    # own probe DRC on a copy; pairs.json beside the table for compare_runs)
+    if cfg.get("pairs.group"):
+        from Tools.KiCadDesignTools.routing.busroute import pair_check
+        A("")
+        try:
+            pr = pair_check.run(cfg, board_path)
+            for l in pair_check.table(pr):
+                A(l)
+            json.dump(pair_check.to_json(pr), open(os.path.join(odir, "pairs.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            if pr["fail"]:
+                bad.append("pairs (%d)" % pr["fail"])
+        except pair_check.PairDataError as e:
+            A("[差分对] 数据读不了：%s" % e)
+            bad.append("pairs data")
     # ---- placement and copper sketch
     A("")
     A("[布局] place_check.py（参数同 layout 一步）：")

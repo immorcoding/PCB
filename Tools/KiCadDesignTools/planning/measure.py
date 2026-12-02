@@ -193,7 +193,7 @@ def trace(board, net, start_refs, layers, via_h):
     tracks = [(it[1]["layer"], it[1]["a"], it[1]["b"]) if it[0] == "seg" else (it[1]["layer"], it[1]["a"], it[1]["m"], it[1]["b"])
               for it in path if it[0] != "via"]
     vs = [(it[1], vias[key(it[1])][2]) for it in path if it[0] == "via"]
-    conv = netlength.measure(tracks, vs, [start] if end is start else [start, end], via_h)
+    conv = netlength.measure(tracks, vs, [start] if end is start else [start, end], via_h, origin=board.origin)
     return {"net": net, "path": path, "len": conv["length"], "drawn": total, "conv": conv, "vias": nv, "ok": ok, "start": start,
             "end": end, "unused": len(items) - len(used), "all_vias": len(vias), "pads": len(pads)}
 
