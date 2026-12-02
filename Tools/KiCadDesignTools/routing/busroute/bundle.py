@@ -215,7 +215,8 @@ class Bus:
         self.board, self.profile, self.sketch = board, profile, sketch
         self.areas = board.rule_areas(profile.area_names)
         self.min_seg, self.fan_step, self.fan_max = profile.lane_min_seg, fan_step, fan_max
-        self.plan, self.kept, self.secs, self.bundles = {}, {}, [], []
+        self.plan, self.kept, self.secs, self.bundles = {}, {}, [], []     # kept: {net: [chain of raw pieces]}
+        self.kept_chains = set()                            # kept nets given as chains (routes() gives them back so)
         self.cont, self.stitch, self.fields = {}, [], []
         self.problems, self._routes = [], None
         self.slots = []                                     # chains of merged antipads of the via fields (all, any length)
@@ -236,9 +237,15 @@ class Bus:
         return out
 
     def keep(self, routes):
-        """Routes written elsewhere (by hand, by the fan-out): returned unchanged by routes(), used as obstacles."""
+        """Routes written elsewhere (by hand, by the fan-out): returned unchanged by routes(), used as obstacles. A net
+        may be given as one list of pieces or as a list of chains (a net with branches, routes.py)."""
         for net, pieces in routes.items():
-            self.kept[net] = self._raw(net, pieces)
+            if pieces and isinstance(pieces[0], list):
+                self.kept[net] = [self._raw(net, ch) for ch in pieces]
+                self.kept_chains.add(net)
+            else:
+                self.kept[net] = [self._raw(net, pieces)]
+                self.kept_chains.discard(net)
 
     @staticmethod
     def _is_pieces(spec):
@@ -388,7 +395,7 @@ class Bus:
         U0 = bundle.U(k, at if not isinstance(at, dict) else min(at.values()))
         V = {i: L["V"][i] + bundle.shift(k, i, U0) for i in lanes}
         p0 = fpt(at_uv(L["D"], U0 + ((U0 - V[lanes[0]]) % 2 if diag(L["D"]) else 0), V[lanes[0]]))
-        d, h = via_size(pr, self.areas, bundle.nets[lanes[0]], p0)
+        d, h = max(via_size(pr, self.areas, bundle.nets[i], p0) for i in lanes)    # the largest via of the lanes' nets
         inside = d == pr.via_area[0] and any(in_rect(p0, R) for R in self.areas.values())
         w = pr.w_area if inside else max(pr.width(bundle.nets[i]) for i in lanes)
         clr = pr.clr_area if inside else max(pr.clr(bundle.nets[i]) for i in lanes)
@@ -574,8 +581,9 @@ class Bus:
             return self._routes
         self.problems = [p for p in self.problems if p["kind"] == "SLOT"]
         sc = Scene(self.board, self.profile, skip_nets=set(self.plan) | set(self.kept))
-        for net, raw in self.kept.items():
-            self._put_pieces(sc, net, raw)
+        for net, chains in self.kept.items():
+            for raw in chains:
+                self._put_pieces(sc, net, raw)
         for net, items in self.plan.items():
             for it in items:
                 if "raw" in it:
@@ -610,7 +618,8 @@ class Bus:
             self._fan_group(b, True, sc)
         for b in self.bundles:
             self._fan_group(b, False, sc)
-        out = {net: [tuple(pc) for pc in raw] for net, raw in self.kept.items()}
+        out = {net: [[tuple(pc) for pc in raw] for raw in chains] if net in self.kept_chains else [tuple(pc) for pc in chains[0]]
+               for net, chains in self.kept.items()}
         for net, items in self.plan.items():
             flat = []
             for it in items:

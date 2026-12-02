@@ -92,7 +92,7 @@ class Rules:
         self.layers = list(layers)            # the signal layers (the copper a track may use)
         self.serp_clr = serp_clr
         self.yield_nets = set(yield_nets)
-        self.limits = limits or {}            # serpentine limits (busroute tune.DEFAULTS + the routes file's TUNING)
+        self.limits = limits or {}            # serpentine limits (the routes file's TUNING or board.toml [plan.limits])
 
     @classmethod
     def of(cls, cfg, board, routes=None):
@@ -100,11 +100,18 @@ class Rules:
         .kicad_pro / .kicad_dru (next to the board file) and its rule areas."""
         from Tools.KiCadDesignTools.routing.busroute.profile import Profile
         from Tools.KiCadDesignTools.routing.busroute import tune
+        from Tools.KiCadDesignTools.core import config
         prof = Profile.from_project(board.path)
         name = routes if routes is not None else cfg.get("plan.routes")
         mod = cfg.module(name) if name else None
-        lim = dict(tune.DEFAULTS)
-        lim.update({k: v for k, v in (getattr(mod, "TUNING", None) or {}).items() if k != "groups"})
+        # the serpentine limits: the routes file's TUNING, or board.toml [plan.limits] when there is no routes file;
+        # every key of busroute's TUNING (tune.DEFAULTS names them), none filled in here (issue 72)
+        src = getattr(mod, "TUNING", None) if mod is not None else cfg.get("plan.limits")
+        where = "%s TUNING" % name if mod is not None else "%s [plan.limits]" % cfg.toml
+        miss = sorted(set(tune.DEFAULTS) - set(src or {}))
+        if miss:
+            raise config.ConfigError("%s: serpentine limits missing: %s" % (where, ", ".join(miss)))
+        lim = {k: v for k, v in src.items() if k != "groups"}
         yn = getattr(mod, "YIELD_NETS", None)
         if yn is None:
             yn = [cfg.get("power.ground")] if cfg.get("power.ground") else []

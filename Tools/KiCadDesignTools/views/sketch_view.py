@@ -36,6 +36,7 @@ def main(cfg, out):
     regions = read_sketch(cfg.path(cfg.need("copper.sketch")))
     plan = Plan(cfg, fan=False)
     W, H = plan.width, plan.height
+    hole_r = cfg.datafile("place.toml")["holes"]["r"] if plan.holes else None    # place.toml [holes] r: drawn radius
     bodies = [(a["label"], a["centre"], a["size"]) for a in plan.areas]
     colours = {}
     palette = plt.get_cmap("tab20")
@@ -48,7 +49,7 @@ def main(cfg, out):
             ax.add_patch(Rectangle((cx - bw / 2 - m, cy - bh / 2 - m), bw + 2 * m, bh + 2 * m, fill=False, lw=0.6, ls="--", ec="0.5"))
             ax.text(cx, cy, name, ha="center", va="center", fontsize=8, color="0.3")
         for hx, hy in (plan.place[ref][:2] for ref in plan.holes):
-            ax.add_patch(plt.Circle((hx, hy), 1.6, fill=False, ec="0.3"))
+            ax.add_patch(plt.Circle((hx, hy), hole_r, fill=False, ec="0.3"))
         for r in regions:
             if r["layer"] != layer or r["whole"]:
                 continue

@@ -1,6 +1,6 @@
-# 设计规则：数值和事实
+# 设计规则：数值和写法
 
-规则的数值、和 Altium 的对照、板厂覆盖值、规则文件的坑。"该怎么做"在 [shape/](shape/)（起工程和确认规则生效见 [shape/rules-and-schematic.md](shape/rules-and-schematic.md)），工具命令在 [tools.md](tools.md)。
+规则的数值、和 Altium 的对照、板厂覆盖值、规则文件的写法。KiCad 规则的行为和板厂公布的工艺能力是资料，在 [wiki](wiki/index.md)。"该怎么做"在 [shape/](shape/)（起工程和确认规则生效见 [shape/rules-and-schematic.md](shape/rules-and-schematic.md)），工具命令在 [tools.md](tools.md)。
 
 来源：Altium 规则集 `E:\AD25workspace\pcb_rules\common.RUL`（54 条，2026-11-12 迁移）。模板文件：`templates/common/`（`common.kicad_pro` / `.kicad_pcb` / `.kicad_dru`），新工程把三个文件复制过去并改成同一个工程名。差分对的线宽和间距模板里故意没填。
 
@@ -41,21 +41,15 @@
 Fanout、RoutingTopology、RoutingPriority、RoutingLayers、LayerPairs、Testpoint 系列、BackDrilling、Height、ComponentOrientations、ParallelSegment、Length（100000 mil）、StubLength、MaximumViaCount（1000）、NetAntennae、SupplyNets、UnpouredPolygon。
 ReturnPath 由 kicad-happy 的回流路径分析覆盖。
 
-## 已知陷阱
+## 规则文件的写法
 
-- **`.kicad_dru` 任何语法错误都会让整个文件静默失效**，kicad-cli 不报错，DRC 照常输出，只是自定义规则全部不生效。
-  - 角度不带单位：`(min 135)`，写 `135deg` 会失效。
-  - `min_resolved_spokes` 直接写数字：`(constraint min_resolved_spokes 2)`，写 `(min 2)` 会失效。
-  - 数值必须带单位：`(min 0.09mm)`，写 `(min 0.09)` 会失效（角度和 `min_resolved_spokes` 除外，见上）。
-  - 条件里的相等写 `==`，单个 `=` 会失效。
-  - 约束名拼错（如 `clearence`）会失效。
-  - 规则行尾不能跟 `#` 注释：`(constraint ... ))   # 说明` 会让整个文件失效（2026-11-12 踩过，金丝雀抓到）。注释单独占一行。
-- **名字拼错不会让文件失效，只会让那条规则匹配不到任何东西**：网络类名、网络名、规则区名、函数名拼错时文件照常加载，金丝雀抓不到；要另外检查每条规则至少匹配一个对象（RUL-2）。
-- `track_angle` 的阈值按整数度比较：写 `(min 134.9)` 等同于 135。KiCad 把部分精确的 45° 拐弯量成 134.9999° 并报错（常见于起点在旋转 45° 的焊盘上的走线），所以带 45° 旋转器件的工程把 `corner_angle` 写成 `(min 134)`。
-- **`intersectsArea()` 对铺铜区是按整块判断的**：规则区的间距规则只写 `A.intersectsArea('BGA_…')` 时，一块铺铜只要盖到规则区，全板都按区内的间距填充（H7 的铜皮原型上实测 0.092 mm，铺铜区设的是 0.20；废弃的 RK3568 板也是这样）。条件前面加 `A.Type != 'Zone' && B.Type != 'Zone'`，写法见 [规格档 C](rule-profiles/C-bga-065.md)。金丝雀查不出这种作用范围的错，要量一处铺铜到别的铜的实际距离。
-- `corner_angle` 也会报 90° 的 T 型分叉，需要逐条判断。
-- 每处角度违规会报两次（两段走线各一次）。
-- **`corner_angle` 只比较相邻两段**：两个 45° 拐点之间夹一段极短的线（四层板 `MOTOR3`：0.05 mm），每个拐点都是 135°，不报，看上去却是直角。`min_segment` 把 0.1 mm 以下的挡掉；0.1–0.35 mm 的小倒角由 `analysis.track_shape` 的 `sharp` 项查。下限不能在 DRC 里直接提高：0.2 mm 时四层板多报 5 条正常的焊盘出线，0.3 mm 时多报 20 条。
+KiCad 规则文件的行为（写错时整份静默失效、名字拼错匹配不到、角度按整数度比、`intersectsArea()` 按整块判断、`corner_angle` 怎么报）和 2026-11-12 的验证记录在 [KiCad 的规则和 DRC](wiki/kicad-rules-drc.md)。这里只记我们怎么写：
+
+- 角度不带单位（`(min 135)`），`min_resolved_spokes` 直接写数字，其他数值带单位，相等写 `==`，注释单独占一行。改完跑金丝雀，并检查每条规则至少匹配一个对象（RUL-2）。
+- 带 45° 旋转器件的工程把 `corner_angle` 写成 `(min 134)`。
+- 规则区的间距规则前面加 `A.Type != 'Zone' && B.Type != 'Zone'`，写法见 [规格档 C](rule-profiles/C-bga-065.md)；金丝雀查不出这种作用范围的错，要量一处铺铜到别的铜的实际距离。
+- `corner_angle` 报出的 90° T 型分叉逐条判断；每处违规报两次，计数时按处算。
+- `min_segment` 只挡 0.1 mm 以下的线段，0.1–0.35 mm 的小倒角由 `analysis.track_shape` 的 `sharp` 项查。不在 DRC 里提高这个下限：0.2 mm 时四层板多报 5 条正常的焊盘出线，0.3 mm 时多报 20 条。
 
 ## 走线形状（DRC 不查，用 `python -m Tools.KiCadDesignTools.analysis.track_shape <板>` 查）
 
@@ -74,14 +68,13 @@ ReturnPath 由 kicad-happy 的回流路径分析覆盖。
 
 文字下限是字高 1.0 mm、线宽 0.15 mm（嘉立创两个站点写的最小字高，2026-11-18 起）；四层板实际用的 0.8 × 0.6 mm 低于它，那块板不改。印什么、位号留不留见 [shape/finishing.md](shape/finishing.md)。
 
-## 验证记录（2026-11-12，KiCad 10.0.8）
+## 板厂工艺参数
 
-在测试板上放置故意违规的走线/过孔，确认触发：90° 拐角、PWR 线 0.13 mm 过细、信号线 1.0 mm 过粗、过孔孔径 0.2 mm 过小；45° 拐弯和 0.13 mm 信号线不误报；`+3V3` 自动归入 PWR。
-铺铜后在焊盘外 0.15 mm 处 8 方向取样：插件焊盘为辐条（花焊盘），贴片焊盘四周全铜；去掉规则文件后贴片焊盘变回 KiCad 默认的花焊盘。
+各板的规则下限以板厂公布的工艺能力为准。嘉立创公布的数、阻抗计算器核过的线宽、6 层和 8 层叠层记在 [板厂工艺能力](wiki/fab-capability.md)。出处是嘉立创的工艺参数页 <https://www.jlc.com/portal/vtechnology.html>（服务端渲染的文字，子任务可以直接抓取）；页面没有标更新日期，起新板或改规格档的下限时重新读一遍，读到的新数由用户决定是否更新 wiki（PROC-20）。阻抗线宽在阻抗计算器上核（RUL-3，浏览器渲染，由用户操作）。
 
 ## 规格档
 
-一块板子开工时选一档，每一档是一套自洽的数值；不从低一档改起（见 [shape/rules-and-schematic.md](shape/rules-and-schematic.md) 的 RUL-11、RUL-12）。本文件上面的对照表、陷阱和线形标准对三档都适用。
+一块板子开工时选一档，每一档是一套自洽的数值；不从低一档改起（见 [shape/rules-and-schematic.md](shape/rules-and-schematic.md) 的 RUL-11、RUL-12）。本文件上面的对照表、规则文件的写法和线形标准对三档都适用。
 
 | 档 | 适用 | 状态 |
 |---|---|---|

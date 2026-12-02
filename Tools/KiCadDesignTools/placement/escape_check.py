@@ -7,15 +7,16 @@ board). Options:
   --ref REF            part whose pads are checked (repeatable)
   --window X0 Y0 X1 Y1 the open-board boundary for all parts (local mm, see --origin); default per part: its
                        courtyard box grown by --margin
-  --margin MM          default 3
+  --margin MM          default board.toml [escape_check] margin
   --layers L1 L3 ...   signal layers tracks may use (L1 = F.Cu, Ln = B.Cu); default the board's signal layers
                        (board.toml [layers] roles)
   --plane NET ...      nets that end in a plane or pour: they are connected as soon as a via can stand
                        somewhere the pad reaches (default the ground net, board.toml [power] ground, and every net
-                       starting with +)
-  --max-vias N         default 2
-  --grid MM            raster step, default 0.025
+                       matching [escape_check] plane_nets, a regex)
+  --max-vias N         default [escape_check] max_vias
+  --grid MM            raster step, default [escape_check] grid
   --origin X Y         default board.toml [board] origin
+No value is built in: exit 2 when board.toml lacks one.
   --debug REF.PAD PNG  paint what that pad reaches (per layer, side by side): blocked dark, free grey, reached
                        without a via green, after one via yellow, after two orange
 
@@ -27,8 +28,8 @@ the rule file names (BGA_MCU, BGA_SDRAM) and outside them the narrowest net clas
   via                  0.30 / 0.15   0.45 / 0.20
   hole to copper       0.20          0.20
 Every copper object on the board is an obstacle for other nets: pads (their real outline), tracks, vias, through
-holes; footprint and board rule areas that forbid tracks are walls on their layers; the board edge with
-0.3 mm. Distances are taken at cell centres on a grid aligned to multiples of --grid (0.65 and 0.8 mm ball
+holes; footprint and board rule areas that forbid tracks are walls on their layers; the board edge with the
+rule file's copper-to-edge clearance plus half the outside track width (0.3 before issue 72). Distances are taken at cell centres on a grid aligned to multiples of --grid (0.65 and 0.8 mm ball
 grids fall on it), with half a cell of tolerance, so a channel that is exactly as wide as the rule needs
 counts as open.
 
@@ -38,7 +39,9 @@ Per pad the result is the first that applies, with the vias it needs (plane nets
   out     reaches the window boundary
   blocked none of these within --max-vias
 Each pad is checked alone: tracks of the other unrouted nets are not there yet, so `out` says a way exists,
-not that all of them fit at once (capacity is a routing question).
+not that all of them fit at once (capacity is a routing question). For a ball grid (round SMD pads of one size in
+rows and columns, some inside the outermost ones) the report says so, "容量不在此判": whether a BGA's fan-out holds
+is judged by planning.fanout.check from the board (issue 73); this tool keeps LAY-2 for the other packages.
 """
 import argparse, collections, json, math, re, sys
 import numpy as np
@@ -56,11 +59,11 @@ def opts(argv):
     p.add_argument("board")
     p.add_argument("--ref", action="append", required=True)
     p.add_argument("--window", nargs=4, type=float)
-    p.add_argument("--margin", type=float, default=3.0)
+    p.add_argument("--margin", type=float)
     p.add_argument("--layers", nargs="+")
     p.add_argument("--plane", nargs="*")
-    p.add_argument("--max-vias", type=int, default=2)
-    p.add_argument("--grid", type=float, default=0.025)
+    p.add_argument("--max-vias", type=int)
+    p.add_argument("--grid", type=float)
     p.add_argument("--origin", nargs=2, type=float)
     p.add_argument("--json")
     p.add_argument("--debug", nargs=2)
@@ -69,6 +72,10 @@ def opts(argv):
     a.layers = a.layers or cfg.signal_layers()
     a.origin = a.origin or list(cfg.origin)
     a.ground = cfg.need("power.ground")
+    for k in ("margin", "max_vias", "grid"):            # the board's [escape_check] unless given (no value built in)
+        if getattr(a, k) is None:
+            setattr(a, k, cfg.need("escape_check." + k))
+    a.plane_nets = cfg.need("escape_check.plane_nets") if a.plane is None else None
     a.rules = cfg.rules()
     return a
 
@@ -207,7 +214,7 @@ def run(a):
             netname.append(n)
         return netid[n]
     plane = set(a.plane) if a.plane is not None else None
-    is_plane = (lambda n: n in plane) if plane is not None else (lambda n: n == a.ground or n.startswith("+"))
+    is_plane = (lambda n: n in plane) if plane is not None else (lambda n: n == a.ground or bool(re.search(a.plane_nets, n)))
 
     def cbox(ref):
         f = fps[ref]
@@ -343,7 +350,7 @@ def run(a):
         for k in range(len(edge)):
             a_, b_ = edge[k - 1], edge[k]
             ins ^= ((a_[1] > Y) != (b_[1] > Y)) & (X < a_[0] + (Y - a_[1]) * (b_[0] - a_[0]) / ((b_[1] - a_[1]) or 1e-12))
-        bad = ~ins | (seg_free_edge(X, Y, edge) < 0.3)
+        bad = ~ins | (seg_free_edge(X, Y, edge) < pr.edge_clr + pr.w_out() / 2)    # a track there keeps the edge clearance
         for L in a.layers:
             R.trk[L][bad] = MIXED
         R.via[bad] = MIXED
@@ -383,7 +390,7 @@ def run(a):
                     paint(R, a, lab, cache[net], res[p.GetNumber()].pop("_dist"), nid(net), a.debug[1])
                 res[p.GetNumber()].pop("_dist", None)
             results[ref] = res
-    return results, netname
+    return results, netname, {ref for ref in a.ref if area_array(fps[ref])}
 
 
 def seg_free_edge(X, Y, edge):
@@ -508,18 +515,40 @@ def paint(R, a, lab, G, dist, n, path):
     Image.fromarray(out).save(path)
 
 
-def report(results):
+def area_array(f):
+    """A ball grid: the copper pads all SMD on one layer, round and of one size, in at least three rows and three
+    columns, with pads inside the outermost rows and columns (a QFN's exposed pad is bigger: not one)."""
+    pads = [p for p in f.Pads() if p.GetLayerSet().CuStack()]
+    if len(pads) < 5 or any(p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD for p in pads):
+        return False
+    lay = {tuple(p.GetLayerSet().CuStack()) for p in pads}
+    shape = {(p.GetShape(p.GetLayerSet().CuStack()[0]), p.GetSizeX(), p.GetSizeY()) for p in pads}
+    if len(lay) != 1 or len(shape) != 1 or next(iter(shape))[0] != pcbnew.PAD_SHAPE_CIRCLE:
+        return False
+    xs = sorted({p.GetPosition().x for p in pads})
+    ys = sorted({p.GetPosition().y for p in pads})
+    return len(xs) >= 3 and len(ys) >= 3 and any(xs[0] < p.GetPosition().x < xs[-1] and ys[0] < p.GetPosition().y < ys[-1] for p in pads)
+
+
+def report(results, bgas=()):
     for ref, res in results.items():
         cnt = collections.Counter((r["status"], r["vias"]) for r in res.values())
         parts = ["%s%s %d" % (s, "" if v in (None, 0) else "+%dvia" % v, k) for (s, v), k in sorted(cnt.items(), key=lambda x: (x[0][0], x[0][1] or 0))]
         blk = sorted(p for p, r in res.items() if r["status"] == "blocked")
         print("%-6s pads %3d: %s%s" % (ref, len(res), ", ".join(parts), ("  BLOCKED: " + " ".join(blk)) if blk else ""))
+        if ref in bgas:
+            # issue 73: a BGA's way out is judged by the fan-out check, which counts the strips; here each ball alone
+            print("%-6s BGA：每个球单独判有没有路，容量不在此判（扇出是否成立由 planning.fanout.check 读板子判）" % ref)
 
 
 def main(argv):
-    a = opts(argv)
-    results, _ = run(a)
-    report(results)
+    try:
+        a = opts(argv)
+    except config.ConfigError as e:
+        print("escape_check: %s" % e)
+        return 2
+    results, _, bgas = run(a)
+    report(results, bgas)
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(results, f, indent=1)

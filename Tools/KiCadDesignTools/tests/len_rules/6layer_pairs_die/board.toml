@@ -1,0 +1,22 @@
+# The len_rules benchmark's board folder (tests/len_rules/check.py copies it into a temp folder with the board it
+# builds): six layers on the JLC06161H-3313E stackup, an SoC-side part U1 whose pads carry pad-to-die lengths and a
+# memory-side part U2 without, two differential pairs DQS0 and CK.
+[board]
+name = "bench"
+origin = [100.0, 100.0]
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[length]
+start_refs = ["U1"]
+
+# Differential pairs (nets <base>_P / <base>_N): the intra-pair rules rules.len_rules writes.
+[[pairs.group]]
+name = "ddr"
+bases = ["DQS*", "CK"]
+skew = 0.15                      # mm, intra-pair working target
+limit = 0.3048                   # mm, electrical upper limit (reported)
+gap = {L1 = 0.15, L3 = 0.2}      # mm, smallest gap of a pair's parallel runs per layer; never an upper limit
+source = "bench: DQS / CK intra-pair 6 mil, limit 12 mil (#35)"

@@ -25,7 +25,10 @@ Added by the full table (table):
   [跨缝]   tracks on the layers the power plane is reference for ([copper.slots] ref_layers) over the gaps between its
            blocks (copper sketch)
   [差分对] the pairs of [route.table.pairs]: DRC-measured length of each line, intra-pair difference, the pair
-           rules' DRC items
+           rules' DRC items (the frozen H743 board's own list; a board with board.toml [[pairs.group]] gets the
+           section below instead)
+  [差分对] every pair of board.toml [[pairs.group]], one row each, 失败 and 只列出 apart (routing.busroute.pair_check,
+           with its probe DRC; pairs.json in <out dir>); a failed item fails the table
   [布局]   place_check (place_check.txt, as the layout step runs it) and the copper sketch check (sketch_check.txt)
 Reads <out dir>/<group>/metrics.json of each ROUTE2_GROUPS entry (the group build: lengths as DRC measures them, the
 serpentines). Writes <out dir>/table.txt (the bus part also as table_route1.txt) and straights.json; exit 1 when a
@@ -48,7 +51,7 @@ from Tools.KiCadDesignTools.routing.busroute.metrics import LEN_TOL
 HARD_DRC = ("clearance", "hole_clearance", "annular_width", "copper_edge_clearance", "hole_to_hole", "shorting_items", "tracks_crossing",
             "track_width", "via_diameter", "track_angle", "isolated_copper", "starved_thermal")
 PAIR_TYPES = ("diff_pair_gap_out_of_range", "diff_pair_uncoupled_length_too_long", "skew_out_of_range")
-LENGTH_DRC = ("length_out_of_range", "skew_out_of_range")       # the length rules (SPEC 14 stop 6: none may report)
+LENGTH_DRC = ("length_out_of_range", "skew_out_of_range")       # the length rules (DESIGN 14 stop 6: none may report)
 # The route step runs on the board as the last finish left it: the finish step's zones (names FINISH_PREFIX...: the
 # inner ground pours and their keep-outs) stay, its stitching vias belong to no routes file and are removed with the
 # orphans. The pours' pieces that only those vias held are then isolated; the finish step strips its zones, pours them
@@ -284,7 +287,7 @@ def bus_table(cfg, board_path, odir):
     v = sd["vias"]
     per = {n: x["vias"] for n, x in Ln["nets"].items()}
     clock = set(cfg.need("tune_sites.clock"))
-    # the via limit holds for the data lanes, their NBL and the clock only (SPEC 9, rule sdram_via_max); address and
+    # the via limit holds for the data lanes, their NBL and the clock only (DESIGN 9, rule sdram_via_max); address and
     # command lines over it are reported
     tight = [n for n in v["over_limit"] if n in data or n in clock]
     lim = v["limit"]                                     # the routes file's VIA_LIMIT, else the rule file's via_count
@@ -624,7 +627,7 @@ def table(cfg, board_path, odir):
                     unexplained.append(n)
             if unexplained:
                 bad.append("%s length check (%s)" % (name, " ".join(unexplained)))
-    # ---- tracks on the layers over the gaps between the power plane's blocks (SPEC 6: L4 and L6 reference the split
+    # ---- tracks on the layers over the gaps between the power plane's blocks (DESIGN 6: L4 and L6 reference the split
     # power plane L5; every line that crosses a gap is listed, nothing is re-routed for it here)
     A("")
     for l in gap_crossings(cfg, b, side):
@@ -656,6 +659,21 @@ def table(cfg, board_path, odir):
             A("         ! %s: %s" % (v["type"], v["description"]))
         if pv:
             bad.append("pair DRC")
+    # ---- the differential pairs of board.toml [[pairs.group]], one row per pair (routing.busroute.pair_check: its
+    # own probe DRC on a copy; pairs.json beside the table for compare_runs)
+    if cfg.get("pairs.group"):
+        from Tools.KiCadDesignTools.routing.busroute import pair_check
+        A("")
+        try:
+            pr = pair_check.run(cfg, board_path)
+            for l in pair_check.table(pr):
+                A(l)
+            json.dump(pair_check.to_json(pr), open(os.path.join(odir, "pairs.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            if pr["fail"]:
+                bad.append("pairs (%d)" % pr["fail"])
+        except pair_check.PairDataError as e:
+            A("[差分对] 数据读不了：%s" % e)
+            bad.append("pairs data")
     # ---- placement and copper sketch
     A("")
     A("[布局] place_check.py（参数同 layout 一步）：")

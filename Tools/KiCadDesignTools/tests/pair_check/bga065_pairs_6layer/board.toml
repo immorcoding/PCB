@@ -1,0 +1,25 @@
+# The pair_check benchmark's board folder (tests/pair_check/check.py copies it into a temp folder with the board it
+# builds): six layers on the JLC06161H-3313E stackup; a 0.65 mm BGA (the RK3568's real ball positions and
+# pad-to-die lengths for five pairs) with its rule area, the five pairs routed out of it, one through two via pairs.
+[board]
+name = "bench"
+origin = [100.0, 100.0]
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[length]
+start_refs = ["U1"]
+
+[power]
+ground = "GND"
+
+# Differential pairs (nets <base>_P / <base>_N): the values of docs/rule-profiles/if-ddr3.md (差分对, 等长).
+[[pairs.group]]
+name = "ddr"
+bases = ["DQS*", "CLK"]
+skew = 0.15                              # mm, intra-pair working target (6 mil)
+limit = 0.3048                           # mm, electrical upper limit (12 mil)
+gap = {L1 = 0.15, L4 = 0.20, L6 = 0.15}  # mm, nominal gap of the parallel runs per layer (#46: outer 0.104 / 0.15, L4 0.103 / 0.20)
+source = "if-ddr3.md: DQS / CLK intra-pair 6 mil target, 12 mil limit (HS p.32)"

@@ -2,17 +2,19 @@
 
 The routes file is a Python file in the board's folder:
 
-    BOARD  = "stm32h743_sdram.kicad_pcb"      # relative to the routes file
-    ORIGIN = (100, 100)                       # local mm = board-file mm - ORIGIN
-    GROUP  = "sdram"                          # the build owns the nets it returns: their old tracks are replaced
+    BOARD  = "board.kicad_pcb"                # relative to the routes file
+    GROUP  = "bus"                            # the build owns the nets it returns: their old tracks are replaced
     def routes(job):                          # job.board, job.profile, job.sketch, job.fanout(ref), job.bus()
         ...
         return {net: pieces}                  # the routes format (routes.py)
     # optional:
+    ORIGIN = (100, 100)     local mm = board-file mm - ORIGIN. Normally left out: the origin is [board] origin of the
+                            board folder's board.toml (origin() below); without a board.toml ORIGIN, else (0, 0)
     NETS = [...]            nets that must be routed (a missing one is reported)
-    REF = ["FMC_SDCLK", "FMC_SDCLK_R"]        reference of the length table (pieces summed)
+    REF = ["CLK", "CLK_R"]  reference of the length table (pieces summed)
     GROUPS = {"data": [...], "addr": [...]}   length groups (default: one group with every net)
-    LEN_MAX, VIA_LIMIT, VIA_TARGET            default: the limits of the net class in the .kicad_dru; target none
+    LEN_MAX, VIA_LIMIT, VIA_TARGET            default: each net's limits in the .kicad_dru (rules naming its class or
+                            its name, Profile.limit); target none
                             (LEN_MAX may be a dict {net: mm}: those nets get their own cap, the rest the class limit)
     VIEWS = [("name", x0, y0, x1, y1, px_per_mm)]
     SKETCH = True           line-order sketch: shape findings are listed but do not fail the build
@@ -29,10 +31,10 @@ The routes file is a Python file in the board's folder:
         "groups": {"lane0": {"nets": [...], "spread": 5.0}, ...},   # longest - shortest of a group must end <= spread
         "margin": 0.3,      # each short net is aimed at (longest of its group - spread + margin)
         "radius": 0.25, "amp": 0.5, "amp_max": 2.0,                 # largest bend radius; hump height from amp up to amp_max
-        "pitch": {"default": 0.3, "FMC_SDCLK_R": 0.5},              # leg centre distance, per net; bends are pitch / 2
+        "pitch": {"default": 0.3, "CLK_R": 0.5},                    # leg centre distance, per net; bends are pitch / 2
         "end": 0.35, "clr": 0.19, "area_gap": 0.127,                # straight between a corner and the first arc; copper to
                                                                     # other copper; copper to a rule-area edge
-        "keep": 0.7}        # (optional) straight left at both ends of a block inside its site (RTE-2)
+        "keep": 0.7}        # straight left at both ends of a block inside its site (RTE-2)
                             A group may instead be {"nets": [...], "ref": [nets summed], "lo": -20, "hi": 20}: every
                             member within lo..hi of the summed reference; the reference is lengthened first (tune.py).
     TUNE_OBSTACLES = path   a board whose other nets' copper the serpentines also keep clear of (groups built later)
@@ -125,6 +127,43 @@ def load(path):
     return mod
 
 
+def origin(mod, routes_file, pcb):
+    """The local frame's origin (board-file mm): [board] origin of the routes file's board folder (core.config.find:
+    the nearest board.toml at or above the routes file, else above the board file); without a board.toml the routes
+    file's ORIGIN, else (0, 0) (the file's own frame). A routes file's ORIGIN that differs from board.toml's stops the
+    build."""
+    from Tools.KiCadDesignTools.core import config
+    given = getattr(mod, "ORIGIN", None)
+    try:
+        cfg = config.find(routes_file) or config.find(pcb)
+    except config.ConfigError as e:
+        raise RouteError("origin: %s" % e)
+    if cfg is None:
+        return tuple(float(v) for v in given) if given is not None else (0.0, 0.0)
+    o = tuple(float(v) for v in cfg.origin)
+    if given is not None and any(abs(float(a) - b) > 1e-9 for a, b in zip(given, o)):
+        raise RouteError("ORIGIN %r in %s is not [board] origin %r of %s: leave ORIGIN out (board.toml holds it)" % (
+            tuple(given), os.path.basename(routes_file), list(o), cfg.toml))
+    return o
+
+
+def profile_of(mod, routes_file, pcb):
+    """The Profile of the board (its .kicad_pro / .kicad_dru), the routes file's PROFILE applied. The plane clearance
+    round a foreign via (a via field's antipads, Profile.plane_clr) is the board's copper sketch's plane_clearance when
+    the board folder has one ([copper] sketch) and PROFILE does not set it."""
+    from Tools.KiCadDesignTools.core import config
+    pr = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
+    if "plane_clr" not in (getattr(mod, "PROFILE", None) or {}):
+        try:
+            cfg = config.find(routes_file) or config.find(pcb)
+            if cfg is not None and cfg.get("copper.sketch") and os.path.isfile(cfg.path(cfg.get("copper.sketch"))):
+                pr.plane_clr = cfg.copper_plane()[0]
+                pr.sources["plane_clr"] = cfg.get("copper.sketch")
+        except Exception as e:                              # a sketch that cannot be read: said, not swallowed
+            raise RouteError("plane clearance from the copper sketch: %s" % e)
+    return pr
+
+
 def compute(mod, board, profile, sketch, job=None, budget=False):
     """The geometry stage. -> dict(resolved, segs, vias, arcs, lens, natural, tuning, findings, job).
     budget=True: stop after the natural lengths and return the tuning budget (tune.Tuning.budget) as "budget"."""
@@ -135,7 +174,7 @@ def compute(mod, board, profile, sketch, job=None, budget=False):
     open_ok = bool(getattr(mod, "OPEN_ENDS", False))
     resolved, f1 = resolve(board, profile, R, open_ok)
     segs, vias = expand(board, profile, resolved, extras)
-    lens = natural = lengths(board, resolved)
+    lens = natural = lengths(board, resolved, vias)
     opts = {"via_limit": getattr(mod, "VIA_LIMIT", None), "len_max": getattr(mod, "LEN_MAX", None), "yield_nets": getattr(mod, "YIELD_NETS", ()),
             "allow_via_on": getattr(mod, "ALLOW_VIA_ON", ()), "shared": shared,
             "skip_items": old_items(board.path, mod.GROUP) if shared else None}
@@ -150,7 +189,7 @@ def compute(mod, board, profile, sketch, job=None, budget=False):
         if ob:
             if not os.path.isfile(ob):
                 raise RouteError("TUNE_OBSTACLES: no board %s" % ob)
-            opts = dict(opts, obstacles=Board(ob, getattr(mod, "ORIGIN", (0.0, 0.0))))
+            opts = dict(opts, obstacles=Board(ob, board.origin))
         T = tune.Tuning(spec, board, profile, resolved, segs, vias, lens, job.all_sites(), opts)
         if budget:
             return {"budget": T.budget(), "natural": natural, "job": job}
@@ -181,9 +220,9 @@ def budget(routes_file, log=print):
     routes_file = os.path.abspath(routes_file)
     mod = load(routes_file)
     pcb = os.path.normpath(os.path.join(os.path.dirname(routes_file), mod.BOARD))
-    board = Board(pcb, getattr(mod, "ORIGIN", (0.0, 0.0)))
-    profile = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
     try:
+        board = Board(pcb, origin(mod, routes_file, pcb))
+        profile = profile_of(mod, routes_file, pcb)
         c = compute(mod, board, profile, bool(getattr(mod, "SKETCH", False)), budget=True)
     except RouteError as e:
         log("ERROR %s: %s" % (type(e).__name__, e))
@@ -201,9 +240,13 @@ def run(routes_file, fast=False, sketch=False, out=None, write_board=False, refi
     mod = load(routes_file)
     pcb = os.path.normpath(os.path.join(os.path.dirname(routes_file), mod.BOARD))
     sketch = sketch or bool(getattr(mod, "SKETCH", False))
-    origin = getattr(mod, "ORIGIN", (0.0, 0.0))
-    board = Board(pcb, origin)
-    profile = Profile.from_project(pcb, getattr(mod, "PROFILE", None))
+    try:
+        origin_ = origin(mod, routes_file, pcb)
+        profile = profile_of(mod, routes_file, pcb)
+    except RouteError as e:
+        log("ERROR %s: %s" % (type(e).__name__, e))
+        return {"error": str(e), "error_type": type(e).__name__, "findings": []}, 2
+    board = Board(pcb, origin_)
     jb = Job(board, profile, sketch)
     try:
         c = compute(mod, board, profile, sketch, jb)
@@ -215,10 +258,13 @@ def run(routes_file, fast=False, sketch=False, out=None, write_board=False, refi
     resolved, segs, vias, arcs, lens, finds = c["resolved"], c["segs"], c["vias"], c["arcs"], c["lens"], c["findings"]
     hard = sum(1 for f in finds if f["hard"])
     nets = sorted(resolved)
+    vl = {n: getattr(mod, "VIA_LIMIT", None) or profile.limit(n, "via_max") for n in nets}     # per net (class or name rules)
+    vl = {n: v for n, v in vl.items() if v is not None}
     info = {"group": mod.GROUP, "board": pcb, "routes_file": routes_file, "mode": "sketch" if sketch else "final",
             "built": {"nets": len(nets), "segments": len(segs), "vias": len(vias), "stitching_vias": sum(1 for v in vias if not v[4])},
             "groups": getattr(mod, "GROUPS", None) or {"all": nets}, "ref": getattr(mod, "REF", None),
-            "via_limit": getattr(mod, "VIA_LIMIT", None) or (profile.limit(nets[0], "via_max") if nets else None), "via_target": getattr(mod, "VIA_TARGET", None),
+            "via_limit": getattr(mod, "VIA_LIMIT", None) or min(vl.values(), default=None), "via_limits": vl,
+            "via_target": getattr(mod, "VIA_TARGET", None),
             "len_max": getattr(mod, "LEN_MAX", None), "not_routed": c["missing"], "profile": profile.describe()}
     extra = {"round": getattr(mod, "ROUND", None), "notes": c["job"].notes, "tuning_sites": [s for b in c["job"].buses for s in b.tuning()],
              "slots": {"limit": profile.slot_max, "chains": [x for b in c["job"].buses for x in b.slots]}}
@@ -256,9 +302,9 @@ def run(routes_file, fast=False, sketch=False, out=None, write_board=False, refi
             elif os.path.isfile(os.path.join(out, stem + ext)):
                 os.remove(os.path.join(out, stem + ext))
     shared = bool(getattr(mod, "SHARED", False))
-    w = write(pcb, dst, mod.GROUP, segs, vias, nets, origin, board.cu, shared=shared, arcs=arcs)
+    w = write(pcb, dst, mod.GROUP, segs, vias, nets, origin_, board.cu, shared=shared, arcs=arcs)
     ext = metrics.external(dst, nets, refill=refill and bool(board.zones))
-    after = Board(dst, origin)                              # what is in the file now
+    after = Board(dst, origin_)                              # what is in the file now
     key = lambda n, l, a, c, wd: (n, l, round(a[0], 5), round(a[1], 5), round(c[0], 5), round(c[1], 5), round(wd, 5))
     want = sorted(key(*s) for s in segs)
     got = sorted(key(n, l, a, c, wd) for n, l, a, c, wd, is_arc in after.tracks if n in resolved and not is_arc)

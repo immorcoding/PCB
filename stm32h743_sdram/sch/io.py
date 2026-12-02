@@ -1,4 +1,4 @@
-"""Page 8: microSD, CAN, SWD and debug UART connectors, user LEDs and key, mounting holes (SPEC 2.2, 3, 4, 10).
+"""Page 8: microSD, CAN, SWD and debug UART connectors, user LEDs and key, mounting holes (DESIGN 2.2, 3, 4, 10).
 
 Datasheet checks (RUL-10). "img" = read off the rendered page, "text" = text layer only.
 
@@ -30,7 +30,7 @@ SWD header J803, Samtec FTSH-105-01-L-DV-K (print FTSH-1XX-XX-XXX-DV sheet 2 Fig
   print rev H sheet 1, img): 2 x 5, 1.27 mm, pad 01 and 02 face each other at one end, odd numbers in one row.
   Stock footprint PinHeader_2x05_P1.27mm_Vertical_SMD has the same numbering and pitch; its pads are
   2.4 x 0.74 at +/-1.95, Samtec recommends 2.79 x 0.74 at +/-2.035 (0.28 mm longer on the outside), and it has
-  no outline for the 5.08 mm wide shroud. Pin order is the ARM 10-pin Cortex debug order as fixed in SPEC 10.
+  no outline for the 5.08 mm wide shroud. Pin order is the ARM 10-pin Cortex debug order as fixed in DESIGN 10.
 UART header J804 and jumper JP801: 2.54 mm straight pin strip, Samtec HTSW-1xx-07-L-S (catalog p.1, text).
 LEDs D802 / D803, Vishay TLMG1100-GS15 (green) / TLMS1100-GS15 (red), 0603 (doc 83173 p.1, 12, img):
   VF 1.8 / 2.1 / 2.4 V at 20 mA. Active high: pin - 470R - LED - GND, about 3 mA.

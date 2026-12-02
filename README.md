@@ -14,7 +14,7 @@
 | [`steval_fcu001v2/`](steval_fcu001v2/) | 按 ST 评估板 STEVAL-FCU001V2（小四轴飞控）的原理图重新录入，自己画的 40 × 40 mm 板 | 4 | 整层地、电源层分块 |
 | [`stm32h743_sdram/`](stm32h743_sdram/) | STM32H743 BGA（0.65 mm 间距）加 SDRAM | 6 | BGA 扇出、并行总线线序和分组等长、电源层按草图分块；布局和走线做法的范例 |
 
-每块板的目录只放数据：原理图页、`board.toml`、`place.toml`、`silk.toml`、走线描述等；H743 板的设计依据在 [`stm32h743_sdram/SPEC.md`](stm32h743_sdram/SPEC.md)。
+每块板的目录只放数据：原理图页、`board.toml`、`place.toml`、`silk.toml`、走线描述等；设计事实在板目录的 `DESIGN.md`（H743 板：[`stm32h743_sdram/DESIGN.md`](stm32h743_sdram/DESIGN.md)），未核对项和风险在 `OPEN.md`，工具在这块板上的验证记录在 `TOOLS.md`。
 
 ## 仓库结构
 
@@ -24,6 +24,7 @@ templates/                新板模板（common 通用、C-bga-065 用于 0.65 m
 docs/design-rules.md      设计规则的数值，以及和 Altium 规则的对照
 docs/rule-profiles/       三套规格档：A 通用、B 0.8 mm BGA、C 0.65 mm 及以下 BGA
 docs/shape/               流程和约定：推进流程、规则与原理图、布局、电源与铜皮、走线、收尾
+docs/wiki/                资料：厂商指南、官方参考板、板厂能力、KiCad 实测行为，按主题一页
 docs/tools.md             KiCad / pcbnew 踩过的坑
 ```
 
@@ -37,7 +38,7 @@ docs/tools.md             KiCad / pcbnew 踩过的坑
 # 构建一块板的某一步（--dry-run 只打印要执行的命令）
 D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build stm32h743_sdram <步骤> [--dry-run]
 
-# 从模板新建一块板
+# 新建一块板（骨架：只有文件结构和必填项；加 --from templates/demo_board 复制整块演示板）
 D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init <名字>
 
 # 改了工具或规则文件后，跑全部基准测试

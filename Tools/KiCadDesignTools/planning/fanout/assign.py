@@ -1,0 +1,136 @@
+"""BGA fan-out, the assignment step (spec #64 C, issue 74): which layer each ball leaves on, its via site and the
+channels it passes, solved on the ball lattice from the package geometry and the nets alone. No board is needed
+beyond what `planning.bga_dump` wrote (or a hand-made geometry file), so it runs before placement to judge the
+layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, tracks) draws what it decided.
+
+    python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
+                                                            [--share never|auto|always] [--capacity]
+
+    --fan FILE     another data file than <board dir>/fan.toml
+    --out DIR      where the product goes (default: the board folder)
+    --time S       seconds per solve instead of fan.toml [solve] time
+    --share MODE   instead of fan.toml [share] mode
+    --capacity     count only: the objective is the number of balls out (the survey's question "how many get out")
+
+Any Python >= 3.11 starts it; the solve itself runs in a Python with numpy and scipy (scipy.optimize.milp, HiGHS):
+`PCB_SOLVER_PY`, else this interpreter when it has scipy, else `python` on PATH. That one process goes through
+core.heavy.run: the machine-wide lock, below-normal priority, four cores; fixed seed, at most four solver threads, a
+time limit per solve (fan.toml [solve]). At the time limit the best assignment found is written all the same and the
+balls that did not get out are listed.
+
+Data: <board dir>/fan.toml (format: data.py), board.toml (`[layers] roles`, `[power] ground`, `[power] nets`,
+`[[pairs.group]]`: the differential pairs, declared there alone), the rule values from the geometry's dump of the rule
+files.
+
+Each BGA is solved for the count first (how many balls get out), then with the costs (few vias, stubs near their
+targets, short paths); when the solve with the costs ends at its time limit with fewer balls out, the counting
+solve's assignment is kept and the product says so (`solve.kept`). A pair leaves on one layer and by one side: a pair
+whose two paths would part round a corner of the array is given a flow of its own (model.py route). Tracks of two
+line groups that cross change tails where both groups may leave by the other's side; what is left is listed
+(`crossings`) and not drawn by the geometry step. Product: fan_assign.json (format: product.py; coordinates
+relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
+intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit.
+
+Exit code: 0 every signal ball out and every supply ball with a via; 1 something is left (the product is written);
+2 data the tool cannot work with; 3 the product failed its own check (a defect of the tool).
+"""
+import json, os, shutil, subprocess, sys, tempfile
+
+from Tools.KiCadDesignTools.core import heavy, paths
+from Tools.KiCadDesignTools.planning.fanout import data, product
+
+WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
+
+
+def solver_python():
+    """A Python with numpy and scipy for the solver worker."""
+    env = os.environ.get("PCB_SOLVER_PY")
+    if env:
+        return env
+    try:
+        import scipy.optimize  # noqa: F401
+        return sys.executable
+    except Exception:
+        pass
+    for name in ("python", "python3"):
+        p = shutil.which(name)
+        if p and os.path.normcase(os.path.abspath(p)) != os.path.normcase(os.path.abspath(sys.executable)):
+            return p
+    raise data.FanError("no Python with scipy for the solver (set PCB_SOLVER_PY)")
+
+
+def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
+    """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out`."""
+    P = data.load(board_dir, fan)
+    out = out or P.dir
+    os.makedirs(out, exist_ok=True)
+    limit = float(time if time is not None else P.solve["time"])
+    passes = 1 if (share or P.share["mode"]) != "auto" else 2
+    fd, raw_path = tempfile.mkstemp(suffix=".json", prefix="fan_raw_")
+    os.close(fd)
+    argv = [solver_python(), "-m", WORKER, os.path.abspath(P.dir), "--fan", os.path.abspath(P.fan_path), "--raw", raw_path]
+    argv += ["--time", str(limit)] if time is not None else []
+    argv += ["--share", share] if share else []
+    argv += ["--capacity"] if capacity else []
+    try:
+        # the worker's own time limits end it; this timeout only catches a worker that hangs
+        r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
+                      + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0)
+        said = heavy.decode(r.stdout or b"")
+        if r.returncode != 0:
+            if r.returncode == 2:
+                raise data.FanError(said.strip().replace("fan.toml: ", "", 1))
+            raise RuntimeError("the solver worker failed (exit %s%s):\n%s" % (r.returncode, ", timed out" if r.timed_out else "", said))
+        raw = json.load(open(raw_path, encoding="utf-8"))
+    finally:
+        if os.path.exists(raw_path):
+            os.remove(raw_path)
+    prod = product.build(P, raw)
+    problems = product.verify(P, prod)
+    text = product.report(P, prod, problems)
+    with open(os.path.join(out, "fan_assign.json"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(product.dumps(prod))
+    with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({ref: {"passes": R["passes"], "used": R["used"]} for ref, R in raw["bga"].items()}, f, indent=1)
+        f.write("\n")
+    left = sum(len(D["left"]) + len(D["no_via"]) for D in prod["bga"].values())
+    code = 3 if problems else 1 if left else 0
+    if not quiet:
+        for ref, D in prod["bga"].items():
+            T = D["totals"]
+            secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] + (p["count"] or {}).get("seconds", 0.0)
+                       for p in raw["bga"][ref]["passes"])
+            print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
+                ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
+                T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
+            if D["left"]:
+                print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
+        for p in problems:
+            print("  CHECK " + p)
+        print("wrote %s (.json, .txt, .log)" % os.path.join(out, "fan_assign").replace("\\", "/"))
+    return code, prod, problems
+
+
+def main(argv):
+    if not argv or argv[0].startswith("--"):
+        print(__doc__)
+        return 2
+    opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
+    try:
+        code, _, _ = run(argv[0], fan=opt("--fan"), out=opt("--out"), time=float(opt("--time")) if opt("--time") else None,
+                         share=opt("--share"), capacity="--capacity" in argv)
+    except data.FanError as e:
+        print("fan.toml: %s" % e)
+        return 2
+    return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))

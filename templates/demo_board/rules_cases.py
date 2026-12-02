@@ -29,7 +29,7 @@ def cases(f, cfg, X):
         y = f.run(net, length, 5, y) + 0.5
     net_len("l01", "SDCLK 串阻前一段 3 mm", "FMC_SDCLK", 3)
     net_len("l02", "SDCLK 串阻后一段 17 mm（合计 20 mm，由 len_rules 报）", "FMC_SDCLK_R", 17)
-    # byte lane 0: longest minus shortest <= 1.27 mm (SPEC 7.2)
+    # byte lane 0: longest minus shortest <= 1.27 mm (DESIGN 8)
     net_len("l03", "通道 0 数据线 24.5 mm：比本组最长的短 0.5 mm，不报", "FMC_D0", 24.5)
     net_len("l04", "通道 0 数据线 24 mm：比本组最长的短 1.0 mm，不报", "FMC_D1", 24)
     net_len("l05", "通道 0 的 NBL0 25 mm：本组最长，证明 NBL 在组里", "FMC_NBL0", 25)

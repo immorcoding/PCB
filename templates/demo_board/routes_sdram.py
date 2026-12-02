@@ -5,7 +5,7 @@ is written by hand (PATHS: ball to ball, local mm; MCU centre (14, 14), SDRAM ce
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.routing.busroute.build templates\demo_board\routes_sdram.py --fast
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.routing.busroute.build templates\demo_board\routes_sdram.py --tuning-budget
 
-Layers (SPEC 6, 9): L1 the ball escapes and the nets that need no layer change (NBL0, BA0, the clock's MCU side);
+Layers (DESIGN 3, 6): L1 the ball escapes and the nets that need no layer change (NBL0, BA0, the clock's MCU side);
 L3 the eight data bits; L4 the four address lines and the clock's SDRAM side. Byte lane on L3, data bits swapped on
 the SDRAM side (swap.csv) so that no two L3 lines cross: going round the MCU clockwise the data balls are D2, D3
 (north east), D1, D0 (east), D7, D6, D4, D5 (south), and the SDRAM's lane balls seen from the west, north to south,
@@ -19,7 +19,6 @@ have serpentine sites. The address lines meet the window round the clock (length
 import os
 
 BOARD = os.environ.get("BOARD", "demo_board.kicad_pcb")
-ORIGIN = (100, 100)
 GROUP = "sdram"
 REF = ["FMC_SDCLK", "FMC_SDCLK_R"]
 VIA_LIMIT = 3                 # the byte lane and the clock (rule sdram_via_max)
@@ -31,7 +30,7 @@ GROUPS = {"lane0": LANE, "addr": ADDR, "clock": REF}
 NETS = LANE + ADDR + REF
 YIELD_NETS = ["GND"]
 DRC_IGNORE = {}
-ADDR_WINDOW = 10              # SPEC 7.2: every address line within 10 mm of the clock (both pieces summed)
+ADDR_WINDOW = 10              # DESIGN 8: every address line within 10 mm of the clock (both pieces summed)
 TUNING = {"groups": {"lane0": {"nets": LANE, "spread": 0.9},
                      "addr": {"nets": ADDR, "ref": REF, "lo": -ADDR_WINDOW, "hi": ADDR_WINDOW}},
           "margin": 0.3, "radius": 0.25, "amp": 0.5, "amp_max": 2.0, "pitch": {"default": 0.3, "FMC_SDCLK": 0.5, "FMC_SDCLK_R": 0.5},

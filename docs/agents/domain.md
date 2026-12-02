@@ -13,6 +13,8 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 
 This project's working standards are in `docs/shape/`, indexed from `CLAUDE.md`. Read the shape file for the area you are touching alongside the glossary and ADRs. A decision that should bind future work goes into `docs/shape/` through the `shape-your-project` skill; write an ADR only for a decision shape does not cover.
 
+Facts from sources (vendor guides, official reference boards, fab capability, KiCad behaviour we measured) live in `docs/wiki/`, indexed by `docs/wiki/index.md`. Shape rules cite wiki pages; the wiki is read-only during implementation (PROC-20).
+
 ## File structure
 
 This is a single-context repo:

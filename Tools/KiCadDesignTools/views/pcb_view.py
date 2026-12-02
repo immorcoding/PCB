@@ -4,25 +4,31 @@
 
 For qualitative review only (crowding, signal flow, crossings). Zone boxes and
 labels are taken from Cmts.User. The ratsnest is a per-net minimum spanning
-tree over pad centres; GND is skipped (it goes to the pour).
+tree over pad centres; the ground net is skipped (it goes to the pour).
+The board's values come from the board folder the board file is in (core.config.find): the ground net
+([power] ground, drawn dark grey) and the pad and ratsnest colours ([pcb_view] colours = [[regex, [r, g, b]], ...],
+the first match; other nets grey). Outside a board folder: no ground net, every net grey.
 """
-import sys, math
+import re, sys, math
 import pcbnew
 from PIL import Image, ImageDraw, ImageFont
 
+from Tools.KiCadDesignTools.core import config
+
 mm = pcbnew.ToMM
+OTHER = (110, 120, 130)
+COLOURS = []                     # [(compiled regex, colour)] of [pcb_view] colours
 
 
 def net_colour(name):
     n = name.lstrip("/")
-    if n.startswith(("+", "VBUS", "VBAT")): return (220, 60, 50)
-    if n.startswith("USB_"): return (40, 110, 230)
-    if "OSC" in n: return (200, 120, 0)
-    if n in ("NRST", "BOOT0", "SWDIO", "SWCLK"): return (150, 60, 190)
-    return (110, 120, 130)
+    return next((c for rx, c in COLOURS if rx.search(n)), OTHER)
 
 
 def main(path, out, rats=True, scale=36):
+    cfg = config.find(path)
+    ground = cfg.get("power.ground") if cfg else None
+    COLOURS[:] = [(re.compile(rx), tuple(c)) for rx, c in (cfg.get("pcb_view.colours", []) if cfg else [])]
     b = pcbnew.LoadBoard(path)
     bb = b.GetBoardEdgesBoundingBox()
     x0, y0 = mm(bb.GetLeft()) - 2, mm(bb.GetTop()) - 2
@@ -61,7 +67,7 @@ def main(path, out, rats=True, scale=36):
             c = X(p.GetPosition())
             box = p.GetBoundingBox()
             w, h = mm(box.GetWidth()) * scale / 2, mm(box.GetHeight()) * scale / 2
-            col = net_colour(p.GetNetname()) if p.GetNetname() and p.GetNetname() != "GND" else (70, 70, 70)
+            col = net_colour(p.GetNetname()) if p.GetNetname() and p.GetNetname() != ground else (70, 70, 70)
             if p.GetNetname() == "": col = (190, 190, 190)
             try:
                 poly = p.GetEffectivePolygon(pcbnew.F_Cu if p.IsOnLayer(pcbnew.F_Cu) else pcbnew.B_Cu, pcbnew.ERROR_INSIDE)
@@ -69,7 +75,7 @@ def main(path, out, rats=True, scale=36):
                 d.polygon([X(o.CPoint(k)) for k in range(o.PointCount())], fill=col + (200,))
             except Exception:
                 d.rectangle([c[0] - w, c[1] - h, c[0] + w, c[1] + h], fill=col + (200,))
-            if p.GetNetname() and p.GetNetname() != "GND":
+            if p.GetNetname() and p.GetNetname() != ground:
                 nets.setdefault(p.GetNetname(), []).append(c)
     for layer, col in ((pcbnew.B_Cu, (40, 90, 220, 170)), (pcbnew.F_Cu, (210, 40, 40, 200))):
         for t in b.GetTracks():

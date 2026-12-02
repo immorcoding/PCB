@@ -2,17 +2,18 @@
 
     python -m Tools.KiCadDesignTools.analysis.compare_runs <out A> <out B> [--json OUT] [--tol 1e-4] [--show N] [--report-only]
 
-<out A> / <out B> are the folders the build steps wrote into (each holding rules/, sch/, route2/, finish/ ... as far as
-they were run). What is compared, where both runs have the file:
+<out A> / <out B> are the folders the build steps wrote into (each holding rules/, sch/, route/, finish/ ... as far as
+they were run). Every .json and .txt report in the tree is compared, where both runs have the file (there is no list
+of names: a board names some reports itself, e.g. plane_slots --stem, [[layout.escape]] json); the format decides how:
 
-  route2/<group>/metrics.json   per net: DRC length, via count; the group's DRC counts by type, unconnected, track_shape
-                                counts, built copper, tuning shortfalls, findings, verdict
-  */drc.json, finish/drc_*.json DRC items by type, unconnected, schematic parity by type
-  measure.json, slots*.json, place_check.json, escape_*.json, pieces_*.json, power*_sites.json
-                                every number and string in the file (paths, timings and the board name left out)
-  pour_islands.txt, canary.txt, rules_fixture.txt (first line and FAIL lines), sch_check.txt, orphans.txt, table.txt,
-  drc_summary.txt, stitch*.txt, silk.txt, len_rules.txt
-                                the lines, with times ("12 s", "build 3.4 s") taken out
+  <group>/metrics.json          (busroute's) per net: DRC length, via count; the group's DRC counts by type,
+                                unconnected, track_shape counts, built copper, tuning shortfalls, findings, verdict
+  drc*.json                     (kicad-cli's) DRC items by type, unconnected, schematic parity by type
+  any other .json               every number and string in the file (paths, timings and the board name left out)
+  rules_fixture.txt             the first line and the FAIL lines
+  any other .txt                the lines, with times ("12 s", "build 3.4 s") taken out
+Left out: drc_summary.json, and the steps' bookkeeping of what they wrote (<board>.busroute.json, <board>.finish.json:
+item records, not measurements).
 
 Numbers are equal when they differ by no more than --tol. Prints every difference as "key: A -> B" (up to --show per
 file, default 40) and a count per file.
@@ -24,9 +25,11 @@ busroute geometry findings, findings and hard findings, the vias of each net of 
 of a length group (not a reference group, whose window is to the clock), tuning shortfalls, decoupling parts over the
 limit and the other placement problem lists (overlap, outside, holes, keep-outs, under, parked, spacing), pour pieces
 without a via (pieces_*.json bucket 0, pour_islands.txt), rules that match nothing (dru_match.json), unconnected
-copper of the copper measure. Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a
-way out (escape_*.json: every status but blocked). Everything else (lengths, positions, slot lengths, text lines) is
-a plain measurement: listed when it differs, never "worse". A count missing on one side counts as 0.
+copper of the copper measure, the BGA fan-out check's failures (fanout_check.json: in all, per BGA, per kind).
+Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a way out (escape_*.json: every
+status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out). Everything else
+(lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
+missing on one side counts as 0.
 
 Exit code 1 = something got worse (0 with --report-only), 0 = nothing worse (differences are listed), 2 = nothing to
 compare.
@@ -37,12 +40,7 @@ SKIP_KEYS = {"board", "file", "routes_file", "seconds", "build_seconds", "source
              "kicad_pro", "kicad_dru", "date", "time", "source", "date_iso", "kicad_version", "host"}
 TIME_RE = re.compile(r"\b\d+(?:\.\d+)?\s*s\b|\b\d+(?:\.\d+)? seconds\b|\d+m\d+(?:\.\d+)?s")
 PATH_RE = re.compile(r"[A-Za-z]:[\\/][^\s,;'\"]*|/[a-z]/[^\s,;'\"]*")
-JSON_FILES = ["measure.json", "slots.json", "slots_l5.json", "place_check.json", "escape_bga.json", "escape_parts.json",
-              "pieces_before.json", "pieces_after.json", "power_sites.json", "power_bga_sites.json", "layout_probe.json",
-              "length_groups.json", "dru_match.json"]
-TEXT_FILES = ["pour_islands.txt", "canary.txt", "sch_check.txt", "orphans.txt", "table.txt", "drc_summary.txt",
-              "stitch.txt", "stitch2.txt", "silk.txt", "len_rules.txt", "pieces_before.txt", "pieces_after.txt",
-              "dru_match.txt", "slots.txt", "slots_l5.txt", "measure.txt", "escape.txt", "sketch_check.txt"]
+SKIP_FILES = re.compile(r"^drc_summary\.json$|\.(busroute|finish)\.json$")   # not reports (see the docstring)
 
 
 def flat(obj, pre="", out=None):
@@ -124,36 +122,30 @@ def text_probe(path):
 
 
 def collect(root):
-    """{relative file: {key: value}} for every file this tool knows in the out tree."""
+    """{relative file: {key: value}} for every .json and .txt report in the out tree (SKIP_FILES left out)."""
     res = {}
-    for p in sorted(glob.glob(os.path.join(root, "**", "metrics.json"), recursive=True)):
-        try:
-            res[os.path.relpath(p, root)] = metrics_probe(json.load(open(p, encoding="utf-8")))
-        except Exception as e:
-            res[os.path.relpath(p, root)] = {"error": str(e)}
-    for p in sorted(glob.glob(os.path.join(root, "**", "drc*.json"), recursive=True)):
-        rel = os.path.relpath(p, root)
-        if os.path.basename(p) == "drc_summary.json":
-            continue
-        try:
-            res[rel] = drc_probe(json.load(open(p, encoding="utf-8")))
-        except Exception as e:
-            res[rel] = {"error": str(e)}
-    for name in JSON_FILES:
-        for p in sorted(glob.glob(os.path.join(root, "**", name), recursive=True)):
-            try:
-                d = json.load(open(p, encoding="utf-8"))
-                res[os.path.relpath(p, root)] = dict(flat(d), **derived(name, d))
-            except Exception as e:
-                res[os.path.relpath(p, root)] = {"error": str(e)}
-    for name in TEXT_FILES + ["rules_fixture.txt"]:
-        for p in sorted(glob.glob(os.path.join(root, "**", name), recursive=True)):
-            res[os.path.relpath(p, root)] = text_probe(p)
+    files = sorted(p for p in glob.glob(os.path.join(root, "**", "*"), recursive=True)
+                   if os.path.isfile(p) and p.endswith((".json", ".txt")) and not SKIP_FILES.search(os.path.basename(p)))
+    for p in files:
+        rel, name = os.path.relpath(p, root), os.path.basename(p)
+        if name.endswith(".txt"):
+            res[rel] = text_probe(p)
             if name == "pour_islands.txt":
                 for l in open(p, encoding="utf-8", errors="replace"):
                     m = POUR_RE.match(l.strip())
                     if m:
-                        res[os.path.relpath(p, root)]["without_via." + m.group(1)] = int(m.group(2))
+                        res[rel]["without_via." + m.group(1)] = int(m.group(2))
+            continue
+        try:
+            d = json.load(open(p, encoding="utf-8"))
+            if name == "metrics.json":
+                res[rel] = metrics_probe(d)
+            elif name.startswith("drc"):
+                res[rel] = drc_probe(d)
+            else:
+                res[rel] = dict(flat(d), **derived(name, d))
+        except Exception as e:
+            res[rel] = {"error": str(e)}
     return res
 
 
@@ -212,6 +204,10 @@ def direction(f, key, x, y):
         return LOWER if key == "empty_rules" else None
     if name.startswith("escape_") and name.endswith(".json"):
         return HIGHER if head == "escaped" else None
+    if name == "fanout_check.json":
+        if key == "failures" or re.fullmatch(r"bga\.[^.]+\.(failures|fail\.\w+\.#)", key):
+            return LOWER
+        return HIGHER if re.fullmatch(r"bga\.[^.]+\.balls_out", key) else None
     if name == "measure.json":
         return LOWER if key in ("drc.unconnected_copper", "drc.unconnected_total") or re.fullmatch(r"zones\[\d+\]\.unconnected_pieces", key) else None
     return None

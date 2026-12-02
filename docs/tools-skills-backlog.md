@@ -11,11 +11,11 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | 项 | 现状 | 在哪 / 哪个提交 |
 |---|---|---|
 | T1 线序分配 | **搁置**：没有通用化；`line_order.py` 已删（最后在 `a889ac4`），它的结果留档在 `stm32h743_sdram/probes/line_order/`（`balls_identity.json` 仍由 `planning.bga_plan` 读） | 删除：`ff313ff` |
-| T2 busroute 去依赖、差分对、蛇形 | **部分**：去依赖做完（基准自带夹具 `tests/busroute/fixture/`）；蛇形和按量预留在整合前做完（`routing/busroute/tune.py`）；差分对没做（以太网两对按两根网络写、`route_table` 报对内差） | `1c356fb`（阶段 1） |
+| T2 busroute 去依赖、差分对、蛇形 | **部分**：去依赖做完（基准自带夹具 `tests/busroute/bga065_bga080_6layer/`）；蛇形和按量预留在整合前做完（`routing/busroute/tune.py`）；差分对没做（以太网两对按两根网络写、`route_table` 报对内差） | `1c356fb`（阶段 1） |
 | T3 新工程生成 | **做完**：两条路都走了，规格档 C 的模板 `templates/C-bga-065/`，加通用生成器 `project.make_project`（模板 + `board.toml`）；H743 的工程文件逐字节不变 | `b89692b`（3A）、`45bf65e`（H4a） |
 | T4 规则基准板 | **做完**：框架 `rules.fixture`，用例表是板目录的 `rules_cases.py`；和 `tests/drc_tools` 没有合并框架 | `b89692b`（3A） |
 | T5 原理图画法层和网表核对 | **做完**：画法 `schematic/sheet.py`，生成 `schematic.generate`（`[schematic] pages`），核对 `schematic.check`（意图、引脚表 `[schematic.pin_table]`、换位 `[schematic.swap]`，后两项可选），单页试画 `schematic.build --page`（代替 `try_page.sh`）；`kisch.py` 文档里的错路径已改 | `5da90d6`（3B） |
-| T6 阻抗 | **部分**：叠层有了数据文件（`Tools/KiCadDesignTools/data/stackups/JLC06161H-3313E.toml`，`core/stackup.py`，长度测量用它的过孔高度），`rules.impedance` 仍用自己写死的表 | `0922b81`（H3） |
+| T6 阻抗 | **做完**（#68）：`rules.impedance` 从叠层文件读介质、从 `board.toml` 读层用途，输出每层延时 | `0922b81`（H3） |
 | T7 指标表汇总 | **部分**：每步一张表（`copper.copper_table`、`analysis.route_table`，布局的 `place_check` / `layout_probe`），两次构建按数字比用 `analysis.compare_runs`（驱动的 `compare`）；没有一条命令出八组的整表 | `6f59732`（3D）、`0366db2`（3G） |
 | T8 铜皮草图读回、视图 | **部分**：`read --sketch` 能读回 `whole`（整合前）；视图是 `views.sketch_view`，外形和规则区仍从 `place.toml` 取，不从板文件读，没并进 `cu_sketch` | `091faea`（3C） |
 | T9 摆位辅助和粗筛 | **部分**：`placement.place` 通用（坐标在 `place.toml`，`--pcb` / `--rot` 试转向）；飞线交叉数粗筛没做 | `091faea`（3C） |
@@ -111,7 +111,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 
 **规模**：去依赖小；差分对中到大；蛇形在本项目里做。**依赖**：T3（叠层来源）。
 
-**现状（2026-11-24）**：去依赖做完（阶段 1，`1c356fb`：基准的叠层、工程文件、规则文件和 BGA-90 封装冻结进 `tests/busroute/fixture/`）；`Profile` 的类默认值仍是 C 档的数，只在文件里读不到时用；蛇形和按量预留做完（`tune.py`、`--tuning-budget`、`humps=`）；差分对没做。
+**现状（2026-11-24）**：去依赖做完（阶段 1，`1c356fb`：基准的叠层、工程文件、规则文件和 BGA-90 封装冻结进 `tests/busroute/bga065_bga080_6layer/`）；`Profile` 的类默认值仍是 C 档的数，只在文件里读不到时用；蛇形和按量预留做完（`tune.py`、`--tuning-budget`、`humps=`）；差分对没做。
 
 ### T3 新工程生成（`stm32h743_sdram/make_project.py`，224 行）
 
@@ -160,6 +160,8 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 **规模**：小。**依赖**：T3（叠层的单一来源）。
 
 **现状（2026-11-24）**：部分。叠层的单一来源有了（`data/stackups/<名>.toml`，`core/stackup.py`，`board.toml` 的 `[board] stackup`），`rules.impedance` 还没改成读它。
+
+**现状（2026-11-30）**：做完（#68）。`rules.impedance` 从叠层文件读介质和板厂计算器参数（`[impedance]`），从 `[layers] roles` 找每个信号层上下最近的平面，新增每层延时（ps/mm）；基准加了验证板层序的夹具 `tests/impedance/6layer_sgpsgs/`。
 
 ### T7 指标表汇总（PROC-4）
 
@@ -213,7 +215,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 
 ### 已经通用、收尾时只需维护的
 
-`dru_canary`、`dru_match`、`drc_probe`、`len_rules`、`regress`、`kisch`、`net2pcb`、`pcb_view`、`layer_view`、`via_spots`、`pour_islands`、`teardrops`、`silk_refs`。`track_shape.py` 还不认圆弧（RTE-8 信号），SPEC 第 11 节把"圆弧几何检查并进 `track_shape.py`"列为本项目要写的，停点 6 之后看是否已做。
+`dru_canary`、`dru_match`、`drc_probe`、`len_rules`、`regress`、`kisch`、`net2pcb`、`pcb_view`、`layer_view`、`via_spots`、`pour_islands`、`teardrops`、`silk_refs`。`track_shape.py` 还不认圆弧（RTE-8 信号），H743 板 `DESIGN.md` 第 11 节把"圆弧几何检查并进 `track_shape.py`"列为本项目要写的，停点 6 之后看是否已做。
 
 **现状（2026-11-24）**：都在 `Tools/KiCadDesignTools/` 的类别下（阶段 1，`1c356fb`）；`analysis.track_shape` 认圆弧（2026-11-22，带基准）。
 
@@ -226,24 +228,24 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 - skill 写"什么时候做、按什么顺序、跑哪些脚本、交什么"，规则本身留在 `docs/shape/`，skill 里只写编号和文件路径，加载时去读。否则规则一改，skill 就和 shape 打架。
 - 数值只在 `docs/design-rules.md`、`docs/rule-profiles/` 和工程的规则文件里（RUL-1），skill 不抄数。
 - 命令和坑留在 `docs/tools.md`，skill 指过去。
-- 每块板的决定留在板目录的 `SPEC.md`、`unverified.md`。
+- 每块板的决定留在板目录的 `DESIGN.md`、`OPEN.md`（H743 板是 `unverified.md`），工具验证记录在 `TOOLS.md`。
 - 子任务能不能加载 skill 要先验证：`docs/tools.md` 记着 kicad-happy 的 skill 在子 agent 和后台会话里调不了。如果项目 skill 也一样，skill 只能给主会话用，子任务照 CLAUDE.md 的做法拿文件（第 7 节问题）。
 
 一种组织法（**推**，第 7 节问用户）：一个 `pcb-board` skill，`SKILL.md` 只放阶段索引和停点流程，每个阶段一个子文件，用到哪个阶段读哪个；另外几个跨阶段的小 skill 单列（S8、S10、S11）。这样触发词不重叠。下面按阶段列内容，合并还是分开到时候再定。
 
 | # | 名字（暂定） | 什么时候加载 | 带哪些规则和文档 | 调哪些脚本 |
 |---|---|---|---|---|
-| S1 | 方案 | 开一块新板、定器件 / 板型 / 叠层，写 `SPEC.md` | PROC-1、2、7、8；RUL-11、12；PWR-1；RTE-14；LAY-10；`SPEC.md` 的节结构（H743 的第 1–16 节可当骨架）、`unverified.md` 的表头和"谁核"口径 | `impedance.py`（估线宽）；问别人的问题用用户的 `/to-questionnaire` |
-| S2 | 规则（停点 1） | 新建工程、改 `.kicad_dru` 或 `.kicad_pro` | RUL-1–5、11、12；`docs/design-rules.md` 的已知陷阱；`docs/rule-profiles/*`；tools.md 里 `SaveBoard` 写默认 `.kicad_pro`、`intersectsArea` 对铺铜区按整块判两条 | T3、`dru_canary`、`dru_match`、T4、`impedance`、`len_rules` |
+| S1 | 方案 | 开一块新板、定器件 / 板型 / 叠层，写 `DESIGN.md` | PROC-1、2、7、8；RUL-11、12；PWR-1；RTE-14；LAY-10；`DESIGN.md` 的固定节（样板 `templates/demo_board/DESIGN.md`）、`OPEN.md` 的表头 | `impedance.py`（估线宽）；问别人的问题用用户的 `/to-questionnaire` |
+| S2 | 规则（停点 1） | 新建工程、改 `.kicad_dru` 或 `.kicad_pro` | RUL-1–5、11、12；`docs/design-rules.md` 的规则文件的写法、wiki 的 `kicad-rules-drc.md`；`docs/rule-profiles/*`；tools.md 里 `SaveBoard` 写默认 `.kicad_pro`、`intersectsArea` 对铺铜区按整块判两条 | T3、`dru_canary`、`dru_match`、T4、`impedance`、`len_rules` |
 | S3 | 原理图（停点 2） | 写或改原理图页、核网表 | RUL-6–10；PROC-13、14；tools.md 的 `kisch` 分页说明、两脚件方向、`+3V3A`；分页并行时公共模块只由主会话改、子任务发现公共代码的错当场上报（PROC-13 信号） | `kisch`、`sch_build.sh`、T5、kicad-happy 的 `analyze_schematic.py` |
 | S4 | 草图（停点 3） | 摆两端器件、出线序草图和铜皮区域草图 | LAY-1、7；PWR-1、3、7、8、9；RTE-1、13、14、15；PROC-3；本文第 0 节的并行口径；inbox"待整理"里的交叉口径和粗筛（清 inbox 之后在 routing.md 里的编号） | T1、T9、`busroute --sketch --fast`、`cu_sketch check/apply` |
 | S5 | 布局（停点 4） | 摆其余器件、布局验收 | LAY-2–10；FIN-1（位号留不留在这里问） | `place.py`（每板）、`pcb_view`、`via_spots`、kicad-happy 的 `emc`（LAY-9） |
 | S6 | 电源与铜皮（停点 5） | 写铺铜区、查连通 | PWR-2–9 | `cu_sketch apply/measure/read`、`pour_islands`、`kicad-cli ... --refill-zones` |
 | S7 | 走线（停点 6、7） | 扇出、总线、零散线、等长 | RTE-2–12、15；PROC-3（轮数上限）、PROC-6（构建时间） | `busroute`、`len_rules`、`track_shape`、蛇形（待写）；KiCadRoutingTools 只按 RTE-4 的例外用 |
-| S8 | 停点交接 | 到停点、交付、提交板子之前 | PROC-4、9、10、11、12；`SPEC.md` 第 14 节"每个停点交什么"的七项（通用的部分）；用 AD 的说法解释；提醒"文件 → 还原" | T7、T11 |
+| S8 | 停点交接 | 到停点、交付、提交板子之前 | PROC-4、9、10、11、12；H743 板 `DESIGN.md` 第 14 节"每个停点交什么"的七项（通用的部分）；用 AD 的说法解释；提醒"文件 → 还原" | T7、T11 |
 | S9 | 收尾（停点 8） | 丝印、泪滴、最后检查 | FIN-1–4 | `teardrops`、`silk_refs` 或每板 `silk.py`、`--schematic-parity` 的 DRC、`dru_canary` |
-| S10 | KiCad 脚本 | 写或改调用 pcbnew / `kicad-cli` 的脚本、手写 `.kicad_dru` | 只指向 `docs/tools.md` 的"已知的坑"和 `docs/design-rules.md` 的"已知陷阱"，不复制 | 无 |
-| S11 | 读规格书 | 从 PDF 取引脚表、尺寸、时序（多由 Sonnet 子任务做） | PROC-14、RUL-10；tools.md 的厂商下载限制表；"拿不到的列地址请用户下载，不绕过" | `pdftotext`、`pdftoppm` |
+| S10 | KiCad 脚本 | 写或改调用 pcbnew / `kicad-cli` 的脚本、手写 `.kicad_dru` | 只指向 `docs/tools.md` 的"已知的坑"和 `docs/design-rules.md` 的"规则文件的写法"和 wiki 的 `kicad-rules-drc.md`，不复制 | 无 |
+| S11 | 读规格书 | 从 PDF 取引脚表、尺寸、时序（多由 Haiku 子任务做） | PROC-14、RUL-10；tools.md 的厂商下载限制表；"拿不到的列地址请用户下载，不绕过" | `pdftotext`、`pdftoppm` |
 
 **留在 `docs/shape/` 不进 skill 的**：每条规则的正文、级别、_Why_、_Source_、Signals、Open questions、References、`Next id`。规则的改动只走 `shape-your-project`。
 
@@ -256,7 +258,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 - **出图**：`pcb_view`、`layer_view`、`busroute/render.py`、`sketch_view.py` 四处各画各的（**推**：可以共用一个底图模块，收益不大，不急）。
 - **S3 和 kicad-happy 的 `kicad` skill、S5 和 `emc`、S11 和 `datasheets`**：kicad-happy 的部分直接调用，不重写；我们的 skill 只写"什么时候跑、发现怎么甄别"（RUL-9、LAY-9、PROC-14）。
 - **阶段 skill 和 CLAUDE.md 的"改哪个区域先读那个区域文件"**：skill 不另立一套读文件的规矩，照 CLAUDE.md。
-- **S8 和每块板 `SPEC.md` 的停点表**：停点的个数和各停点的完成标准是每块板的事，留在 SPEC；skill 只带通用的交接内容。
+- **S8 和每块板的停点表**：停点的个数和各停点的完成标准是每块板的事，留在板子的阶段票（H743 板在 `DESIGN.md` 第 14 节）；skill 只带通用的交接内容。
 - **S1 和用户的 `/to-questionnaire`、`/grilling`、`/prototype`**：S1 里遇到"只有别人能答"的问题指过去，不自己做问卷。
 
 ## 5. 不做成工具或 skill 的
@@ -272,7 +274,7 @@ H743 板交付、合回 `main` 之后做了一轮工具整合（合并前由用�
 | 重写 kicad-happy 已有的审查 | 见第 4 节 |
 | 模型和思考程度的分工表做成 skill | 它要每次会话都生效，用户写在 CLAUDE.md 里，留在那里 |
 | 轮数上限、构建时间上限写进代码当判据 | 它们是规则（PROC-3、PROC-6），工具只报数，停不停由规则和用户定 |
-| 每块板的 `gen_sch.py` 页模块、`place.py` 坐标表、`SPEC.md` 内容 | 每块板的事 |
+| 每块板的 `gen_sch.py` 页模块、`place.py` 坐标表、`DESIGN.md` 内容 | 每块板的事 |
 | 厂商下载限制、pcbnew 的坑 | 是事实，留在 `docs/tools.md`；S10、S11 只指过去 |
 
 ## 6. 建议的顺序

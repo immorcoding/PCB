@@ -22,7 +22,8 @@ for footprints and drawings (the project file's bytes are kept: make_project is 
 listed in <board>.finish.json, so that `strip` can take exactly that away again.
 
 board.toml [finish] pour_layers (the layers with ground pours), [finish.fiducials] (footprint, keep-out radius, the
-fab's minimum edge distance of the keep-out, top / bottom {reference: [x, y]}), [finish.pour], [finish.stitch],
+fab's minimum edge distance of the keep-out, top / bottom {reference: [x, y]}, the Fab-layer reference's text
+ref_text = [height, stroke] and its distance below the centre ref_offset), [finish.pour], [finish.stitch],
 [finish.teardrops]; silk.toml for the silkscreen; [power] ground; the board extent from place.toml [outline].
 """
 import json, math, os, re, sys
@@ -115,7 +116,7 @@ def strip(cfg, path):
     b = pcbnew.LoadBoard(path)
     silk = (pcbnew.F_SilkS, pcbnew.B_SilkS)
     old = [d for d in b.GetDrawings() if d.GetLayer() in silk]
-    fps = [fp for fp in b.GetFootprints() if fp.GetReference().startswith("FID")]
+    fps = [fp for fp in b.GetFootprints() if fp.GetReference() in fiducial_refs(cfg)]
     # FIN_: the fiducials' and the pours' keep-outs and the inner ground pours (finishing.pour)
     zones = [z for z in b.Zones() if z.GetZoneName().startswith("FIN_") or z.IsTeardropArea()]
     for item in old + fps + zones:
@@ -126,6 +127,11 @@ def strip(cfg, path):
 
 
 # ---------------------------------------------------------------------------------------------------- fiducials
+def fiducial_refs(cfg):
+    fid = cfg.get("finish.fiducials") or {}
+    return set(fid.get("top", {})) | set(fid.get("bottom", {}))
+
+
 def fiducials(cfg, path):
     """The fiducials of [finish.fiducials] (top ones on F.Cu, bottom ones flipped to B.Cu), each with a round keep-out
     on its copper layer (no track, via or pour); what already lies in a keep-out is listed, nothing is moved."""
@@ -133,6 +139,8 @@ def fiducials(cfg, path):
     OX, OY = cfg.origin
     fid = cfg.need("finish.fiducials")
     FID_KO = fid["keepout_r"]
+    th, stroke = cfg.need("finish.fiducials.ref_text")
+    dy = cfg.need("finish.fiducials.ref_offset")
     outline = cfg.datafile("place.toml")["outline"]
     W, H = outline["width"], outline["height"]
 
@@ -153,9 +161,9 @@ def fiducials(cfg, path):
         fp.SetExcludedFromPosFiles(True)
         uuids.stamp_footprint(fp, "finish:fiducial:%s" % ref)      # the library file has no uuids: pcbnew made random ones
         fp.Reference().SetLayer(pcbnew.F_Fab)
-        fp.Reference().SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(0.5), pcbnew.FromMM(0.5)))
-        fp.Reference().SetTextThickness(pcbnew.FromMM(0.08))
-        fp.Reference().SetPosition(P(x, y + 1.6))
+        fp.Reference().SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(th), pcbnew.FromMM(th)))
+        fp.Reference().SetTextThickness(pcbnew.FromMM(stroke))
+        fp.Reference().SetPosition(P(x, y + dy))
         b.Add(fp)
         if side == "B":                                   # after Add: flipping a footprint that has no board crashes pcbnew
             fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
@@ -186,7 +194,7 @@ def fiducials(cfg, path):
                 if sh.Collide(pcbnew.VECTOR2I(pcbnew.FromMM(OX + x), pcbnew.FromMM(OY + y)), pcbnew.FromMM(FID_KO)):
                     hits.append("%s: %s track %s" % (ref, side, t.GetNetname()))
         for fp in b.GetFootprints():
-            if fp.GetReference().startswith("FID"):
+            if fp.GetReference() in fiducial_refs(cfg):
                 continue
             for p in fp.Pads():
                 if p.IsOnLayer(cu) and p.GetEffectiveShape(cu).Collide(
@@ -194,7 +202,7 @@ def fiducials(cfg, path):
                     hits.append("%s: pad %s.%s" % (ref, fp.GetReference(), p.GetNumber()))
         edge = min(x, y, W - x, H - y) - FID_KO
         if edge < fid["edge_min"]:
-            hits.append("%s: keep-out %.2f mm from the board edge (JLCPCB: %g)" % (ref, edge, fid["edge_min"]))
+            hits.append("%s: keep-out %.2f mm from the board edge (the fab's least: %g)" % (ref, edge, fid["edge_min"]))
     save_board(b, path)
     print("fiducials: %s; in the keep-outs: %s" % (", ".join("%s %s (%.2f, %.2f)" % (r, sd, x, y) for r, (x, y), sd in sides),
                                                   "; ".join(hits) or "nothing"))

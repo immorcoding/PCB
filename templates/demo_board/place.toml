@@ -2,7 +2,7 @@
 #   D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.placement.place templates/demo_board
 # Local frame (mm): origin at the board's top-left corner ([board] origin), x right, y down. A part is [x, y, rot] or
 # [x, y, rot, "B"] (bottom); rotations are KiCad's (counter-clockwise seen from the top). Every part not listed is
-# parked below the board. SPEC 8: U1 not turned (A1 top-left), U2 east of it, headers on the board edges.
+# parked below the board. DESIGN 5: U1 not turned (A1 top-left), U2 east of it, headers on the board edges.
 
 [outline]                        # Edge.Cuts: a rectangle with rounded corners
 width = 40.0

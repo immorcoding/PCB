@@ -1,0 +1,27 @@
+# The memory's fan-out: every signal layer, any side. Its rule area's values are not the board's one set of in-area
+# values (0.09 / 0.09, via 0.30 / 0.15) but the ones decided for this part (issue 48): track 0.1016, clearance 0.127,
+# via 0.4 / 0.2; dog-bones and ties of the supply and ground balls 0.254.
+geo = "geo.json"
+
+[solve]
+time = 60
+
+[bga.U1]
+width = 0.1016
+clearance = 0.127
+via_size = [0.4, 0.2]
+bone = 0.254
+tie = 0.254
+
+# Without pins every signal of this part leaves on L1 (two blocks of three columns, no via needed). The fixture is to
+# draw vias and inner-layer tracks at this pitch too, so the lower byte lane goes down to L6 and the address lines to
+# L4, as a board's layer plan would pin them.
+[[pin]]
+bga = "U1"
+nets = ["DDR_DQ[0-7]", "DDR_LDM", "DDR_DQSL_?"]
+layer = "L6"
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_A[0-9]*", "DDR_BA[0-2]"]
+layer = "L4"

@@ -3,9 +3,10 @@
     python -m Tools.KiCadDesignTools.tests.compare_runs.check
 
 Two small out trees in a temp directory (a busroute group's metrics.json, a DRC report, a rule fixture report, a
-table with a time and a path in it): the same numbers with other times, paths and timing keys compare equal; a DRC
-type count, a net length beyond --tol, a fixture FAIL line and a file on one side only are reported; empty trees give
-exit 2. Directions (PROC-4): a tree "worse" that moves one item of each kind the wrong way (lower is better: DRC by
+table with a time and a path in it, a JSON and a text report under names the tool has no list of, the bookkeeping
+files <board>.busroute.json / <board>.finish.json): the same numbers with other times, paths and timing keys compare
+equal; a DRC type count, a net length beyond --tol, a fixture FAIL line, the two reports with unlisted names and a
+file on one side only are reported, the bookkeeping files are not; empty trees give exit 2. Directions (PROC-4): a tree "worse" that moves one item of each kind the wrong way (lower is better: DRC by
 type, unconnected, track_shape, geometry findings, vias of a net in a group with a via limit, a lane's spread, tuning
 shortfall, decoupling over the limit, a pour piece without a via in pieces_*.json and pour_islands.txt, a rule that
 matches nothing; higher is better: nets built, the verdict ok, balls with a way out) and one of each the right way
@@ -39,6 +40,12 @@ def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x
     w("route/table.txt", "route step: %d s\nboard %s/b.kicad_pcb\nlane spread 0.6 mm\n" % (seconds, path))
     if extra_file:
         w("route/orphans.txt", "orphans: 0 item(s) owned by no group removed\n")
+    # reports under names this tool has never heard of (a board's own stems, a new tool's report) are compared too;
+    # the steps' bookkeeping of what they wrote (<board>.busroute.json, <board>.finish.json) is not a report
+    w("copper/slots_inner.json", {"slots": [{"length": length}]})
+    w("layout/fanout_report.txt", "balls without a stub: %d\n" % drc_extra)
+    w("route/bench.busroute.json", {"items": [length]})
+    w("finish/bench.finish.json", {"vias": [[length, 1.0]]})
     # the direction cases: one item of each kind (base, worse with k = +1, better with k = -1), plain measurements
     j = max(k, 0)
     w("route/bus/metrics.json", {
@@ -53,6 +60,8 @@ def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x
                                   "decoupling": {"per_ic": {"U1": {"over": [["C1", 3.1]] * (1 + k), "worst": 3.1}}}})
     w("route/escape_bga.json", {"U1": {"A1": {"status": "out" if k <= 0 else "blocked", "vias": 1},
                                        "A2": {"status": "local" if k < 0 else "blocked", "vias": 0}}})
+    w("route/fanout_check.json", {"failures": 1 + k, "bga": {"U1": {"failures": 1 + k, "balls_out": 20 - k, "vias": 7,
+                                                                   "fail": {"no_exit": [{}] * (1 + k), "pair": []}}}})
     w("finish/pieces_after.json", {"L1": {"0": 1 + k, "1": 5}})
     w("finish/pour_islands.txt", "cu-whole:L1_GND: 13 pieces, %d without a via or through-hole pad\n" % (1 + k))
     w("finish/dru_match.json", {"loaded": True, "rules": [{"rule": "a", "matched": 3}, {"rule": "b", "matched": 0 if k >= 0 else 2},
@@ -88,7 +97,9 @@ def main():
         diff = {f: {k for k, _, _ in v.get("differences", [])} for f, v in j.items()}
         m = os.path.join("route", "sdram", "metrics.json")
         want = {m: {"len_drc.FMC_D0", "len_geom.FMC_D0"}, os.path.join("finish", "drc.json"): {"violations.silk_over_copper"},
-                os.path.join("rules", "rules_fixture.txt"): {"line0000", "line0001"}}
+                os.path.join("rules", "rules_fixture.txt"): {"line0000", "line0001"},
+                os.path.join("copper", "slots_inner.json"): {"slots[0].length"},
+                os.path.join("layout", "fanout_report.txt"): {"line0000"}}
         got = {f: k for f, k in diff.items() if k}
         if rc != 1 or got != want or j.get(os.path.join("route", "orphans.txt")) != {"only_in": "B"}:
             bad.append("differences: exit %d, got %s, one side %s; expected %s and orphans.txt only in B\n%s"
@@ -108,6 +119,7 @@ def main():
                                                           "findings", "hard_findings", "ok"},
                       J("layout", "place_check.json"): {"decoupling.per_ic.U1.over.#", "parts.placed"},
                       J("route", "escape_bga.json"): {"escaped.U1"},
+                      J("route", "fanout_check.json"): {"failures", "bga.U1.failures", "bga.U1.balls_out", "bga.U1.fail.no_exit.#"},
                       J("finish", "pieces_after.json"): {"L1.0"},
                       J("finish", "pour_islands.txt"): {"without_via.cu-whole:L1_GND"},
                       J("finish", "dru_match.json"): {"empty_rules"}}
@@ -118,13 +130,13 @@ def main():
         head = next((i for i, l in enumerate(lines) if l.startswith("变差 / worse: ")), None)
         first_file = next((i for i, l in enumerate(lines) if "values," in l), None)
         n_listed = len([l for l in lines[head + 1:first_file] if l.startswith("  ")]) if head is not None and first_file else -1
-        if rc != 1 or got != want_worse or head is None or first_file is None or head > first_file or n_listed != 17 \
-                or "变差 / worse: 17" not in out or "  ! built.nets: 10 -> 9" not in out:
+        if rc != 1 or got != want_worse or head is None or first_file is None or head > first_file or n_listed != 21 \
+                or "变差 / worse: 21" not in out or "  ! built.nets: 10 -> 9" not in out:
             bad.append("worse: exit %d, worse %s, section at line %s before the files at %s, %d listed; expected %s\n%s"
                        % (rc, got, head, first_file, n_listed, want_worse, out))
         rc, out = run(p("a"), p("worse"), "--report-only")
-        if rc != 0 or "变差 / worse: 17" not in out:
-            bad.append("--report-only: exit %d, expected 0 with the 17 items listed\n%s" % (rc, out[:600]))
+        if rc != 0 or "变差 / worse: 21" not in out:
+            bad.append("--report-only: exit %d, expected 0 with the 21 items listed\n%s" % (rc, out[:600]))
         rc, out = run(p("a"), p("better"), "--json", p("better.json"))
         j = json.load(open(p("better.json"), encoding="utf-8"))
         ndiff = sum(len(v.get("differences", [])) for v in j.values())
@@ -144,7 +156,7 @@ def main():
         print("\n".join(bad))
         return 1
     print("OK compare_runs: times / paths / timing keys left out; DRC count, length over --tol, fixture FAIL, one-sided file found; empty trees; "
-          "17 wrong-way items of 17 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0")
+          "21 wrong-way items of 21 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0")
     return 0
 
 

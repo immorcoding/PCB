@@ -1,0 +1,38 @@
+# Silkscreen of skeleton, written by the finish step (Tools.KiCadDesignTools.finishing.silk; format in its docstring).
+# Coordinates are local mm, x right, y down. Sizes within what the fab prints (docs/design-rules.md). Reference
+# designators go to the Fab layer (all or none, FIN-1); printed: functions of connector pins, test-point names, A1
+# corners, the title block (FIN-2).
+
+[sizes]                          # text sizes by name: [height, width, stroke] (mm)
+# <name> = [<h>, <w>, <stroke>]
+
+[place]                          # how far items keep from things (mm) and how far they may slide from their anchor
+# icon_width = <mm>              # stroke of the glyphs
+# pad_silk = <mm>                # pad (mask opening) to silkscreen
+# silk_gap = <mm>                # to other footprints' silkscreen
+# body_in = <mm>                 # courtyards shrunk by this: no text under a part
+# edge = <mm>                    # board edge to text
+# item_gap = <mm>                # between the items placed here
+# reach = <mm>                   # how far an item may slide from its anchor
+
+[refs]                           # optional: references on the silkscreen of a sparse board (finishing.silk_refs)
+# size = [<h>, <w>, <stroke>]
+# pad_gap = <mm>
+# silk_gap = <mm>
+# edge = <mm>
+
+[mask]
+# fine = {}                      # { <ref> = <mm> }: fine-pitch footprints with their own solder-mask expansion
+
+[a1]
+# parts = [["<ref>", "<ball>"], ...]   # a dot outside the body at the corner nearest this ball
+
+[labels]
+# texts = [["<text>", <x>, <y>, <rot>, "<size name>", "<F | B>"], ...]   # rot 90 reads upwards
+# icons = [["<glyph>", <x>, <y>, <scale>, "<F | B>"], ...]
+
+# [[title]]                      # a title block: side, anchor, reserved box round it, items below it
+# side = "F"
+# at = [<x>, <y>]
+# reserve = [<dx0>, <dy0>, <dx1>, <dy1>]
+# items = [{ text = "<text>", d = [<dx>, <dy>], size = "<size name>", reach = <mm> }, ...]

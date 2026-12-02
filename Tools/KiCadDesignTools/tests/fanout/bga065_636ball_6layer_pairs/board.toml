@@ -1,0 +1,75 @@
+# The RK3568 package with the survey's 49 differential pairs (issue 32, case 4): the same package, layers and supply
+# nets as the folder beside it (bga065_636ball_6layer/, whose geo.json this fixture reads), and the pairs declared the
+# one way a board declares them, [[pairs.group]] at the end (nets <base>_P / <base>_N).
+[board]
+name = "bga065_636ball_6layer_pairs"
+
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+
+[power]
+ground = "GND"
+nets = [
+    "DDRPHY_VDDQ",
+    "DDRPHY_VDDQL",
+    "EDP_TX_AVDD_0V9",
+    "EDP_TX_AVDD_1V8",
+    "HDMI_TX_AVDD_0V9",
+    "HDMI_TX_AVDD_1V8",
+    "MIPI_CSI_RX_AVDD_0V9",
+    "MIPI_CSI_RX_AVDD_1V8",
+    "MIPI_DSI_TX0/LVDS_TX0_AVDD_0V9",
+    "MIPI_DSI_TX0/LVDS_TX0_AVDD_1V8",
+    "MIPI_DSI_TX1_AVDD_0V9",
+    "MIPI_DSI_TX1_AVDD_1V8",
+    "MULTI_PHY_AVDD_0V9",
+    "MULTI_PHY_AVDD_1V8",
+    "OTP_VCC18",
+    "PCIE30_AVDD_0V9",
+    "PCIE30_AVDD_1V8",
+    "PMUIO1",
+    "PMUIO2",
+    "PMUPLL_AVDD_0V9",
+    "PMUPLL_AVDD_1V8",
+    "PMU_VDD_LOGIC_0V9",
+    "SARADC_AVDD_1V8",
+    "SYSPLL_AVDD_0V9",
+    "SYSPLL_AVDD_1V8",
+    "USB2_AVDD_0V9",
+    "USB2_AVDD_1V8",
+    "USB2_AVDD_3V3",
+    "USB3_AVDD_0V9",
+    "USB3_AVDD_1V8",
+    "USB3_AVDD_3V3",
+    "VCCIO1",
+    "VCCIO2",
+    "VCCIO3",
+    "VCCIO4",
+    "VCCIO5",
+    "VCCIO6",
+    "VCCIO7",
+    "VDD_CPU",
+    "VDD_CPU_COM",
+    "VDD_GPU",
+    "VDD_LOGIC",
+    "VDD_NPU",
+]
+
+[[pairs.group]]                       # the survey's 49 pairs; skew is not used by the fan-out (len_rules needs one)
+name = "survey"
+skew = 0.1
+bases = [
+    "DDR3_CLK", "DDR3_DQS0", "DDR3_DQS1", "DDR3_DQS2",
+    "DDR3_DQS3", "DDR_ECC_DQS", "EDP_TX_AUX", "EDP_TX_D0",
+    "EDP_TX_D1", "EDP_TX_D2", "EDP_TX_D3", "HDMI_TX_CLK",
+    "HDMI_TX_D0", "HDMI_TX_D1", "HDMI_TX_D2", "LVDS_TX0_CLK",
+    "LVDS_TX0_D0", "LVDS_TX0_D1", "LVDS_TX0_D2", "LVDS_TX0_D3",
+    "MIPI_CSI_RX_CLK0", "MIPI_CSI_RX_CLK1", "MIPI_CSI_RX_D0", "MIPI_CSI_RX_D1",
+    "MIPI_CSI_RX_D2", "MIPI_CSI_RX_D3", "MIPI_DSI_TX1_CLK", "MIPI_DSI_TX1_D0",
+    "MIPI_DSI_TX1_D1", "MIPI_DSI_TX1_D2", "MIPI_DSI_TX1_D3", "MULTI_PHY0_REFCLK",
+    "MULTI_PHY1_REFCLK", "PCIE20_REFCLK", "PCIE30_REFCLK_IN", "PCIE30_RX0",
+    "PCIE30_RX1", "PCIE30_TX0", "PCIE30_TX1", "QSGMII_RX_M0",
+    "QSGMII_RX_M1", "QSGMII_TX_M0", "QSGMII_TX_M1", "SATA0_RX",
+    "SATA0_TX", "USB2_HOST2_D", "USB2_HOST3_D", "USB3_HOST1_D",
+    "USB3_OTG0_D",
+]

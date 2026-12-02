@@ -2,9 +2,10 @@
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.busroute.check [--keep]
 
-Builds a 40 x 30 mm six-layer board in a temp folder from the files in fixture/ (frozen 2026-11-24 from the H743
-project: the empty board with its stackup as stm32h743_sdram/make_project.py wrote it, its .kicad_pro, its
-.kicad_dru without the block len_rules.py generates from the real board's lengths, and its 90-ball footprint):
+Builds a 40 x 30 mm six-layer board in a temp folder from the files in bga065_bga080_6layer/ (the case: a 0.65 mm
+BGA to a 0.8 mm 90-ball BGA, six layers; frozen 2026-11-24 from a real board of that kind: the empty board with its
+stackup (JLC06161H-3313E) as project.make_project writes it, its .kicad_pro, its .kicad_dru (profile C) without the
+block len_rules.py generates from the real board's lengths, and its 90-ball footprint):
 U1 = the stock UFBGA-201 0.65 mm footprint, U2 = the 90-ball 0.8 mm footprint (0.33 mm pads), one rule area round
 each (BGA_MCU, BGA_SDRAM: package + 1 mm), ground pours on L2 and L5. Then routes the twelve nets of
 bench_routes.py and expects:
@@ -23,6 +24,18 @@ bench_routes.py and expects:
   obstacles         part X1 with two plated pads numbered SH and an F.Cu keep-out inside the footprint
                     (bench_obstacles.py): the fast check reports the track over the first SH pad and in the keep-out
   length verdict    metrics.length_check: a geometry-vs-DRC difference fails only nets with a length rule
+
+Nets with three pads (bench_multipad.py; each on its own copy of the board with only that net):
+  tee               TEE (U1.F15, U2.A1, U2.A3): an L1 trunk into a fork via, two L3 branches out of it to dog-bone vias
+                    and down to the balls (three chains through Bus.keep): full build, connected, DRC clean, the fork
+                    listed (NOTE), length 13.5542 by hand = geometry, geometry = DRC within 0.002
+  daisy             DAISY (U1.F15, U2.A1, U2.B1): one chain through A1's centre: the same checks, length 8.0299 by hand
+  must fail         a fork on the line without the via (CORNER, RTE-11), the branch missing (PATH: U2.A3 not reached), a
+                    branch starting between two points of the trunk (PATH)
+  origin            with a board.toml (origin [100, 100]) beside the routes file: no ORIGIN gives the tee's length; ORIGIN
+                    (0, 0) against it stops the build (exit 2)
+  limits by name    Profile.limit reads rules on net names (the bench's sdram_via_max FMC_D* 3, sdram_lane1 skew 1.27)
+                    after class rules; a rule limiting FMC_D11 to 1 via: VIAS on FMC_D11 only, metrics over_limit [FMC_D11]
 
 Length tuning (tune.py), on the same board with other balls on the nets (TUNE_PADS) and bench_tune.py:
   plain             the routes without TUNING: DRC reports the lane's skew (the bench's rule bench_lane1, 5 mm, which
@@ -47,7 +60,7 @@ Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. --keep leaves the t
 import os, shutil, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "fixture")
+FIXTURE = os.path.join(HERE, "bga065_bga080_6layer")
 SDRAM_FP = "BGA-90_8.0x13.0mm_Layout2x3x15_P0.8mm"
 import pcbnew                                               # noqa: E402
 from Tools.KiCadDesignTools.core import paths                     # noqa: E402
@@ -110,8 +123,9 @@ IGNORE = {"lib_footprint_issues": "the two footprints are loaded from library fo
           "skew_out_of_range": "the project's byte-lane skew rules (sdram_lane0-3, added after this benchmark) see the bench nets FMC_D0-D7; matching is not benchmarked here"}
 
 
-def make_board(tmp, pads=None):
-    """The benchmark board in `tmp`; `pads` = {net: (U1 ball, U2 ball)} (default PADS)."""
+def make_board(tmp, pads=None, extra=None):
+    """The benchmark board in `tmp`; `pads` = {net: (U1 ball, U2 ball)} (default PADS); `extra` = {net: [(ref, ball)]}
+    more pads of those nets (nets with three pads and more)."""
     pads = pads or PADS
     pcb = os.path.join(tmp, "bench.kicad_pcb")
     shutil.copyfile(os.path.join(FIXTURE, "six_layer.kicad_pcb"), pcb)   # empty six-layer board with the real stackup
@@ -127,7 +141,7 @@ def make_board(tmp, pads=None):
     for a, c in (((0, 0), (40, 0)), ((40, 0), (40, 30)), ((40, 30), (0, 30)), ((0, 30), (0, 0))):
         s = pcbnew.PCB_SHAPE(b); s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(V(*a)); s.SetEnd(V(*c))
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(0.1)); b.Add(s)
-    for name, (x0, y0, x1, y1) in AREAS.items():           # rule areas as stm32h743_sdram/place.py draws them
+    for name, (x0, y0, x1, y1) in AREAS.items():           # rule areas as placement.place draws them
         z = pcbnew.ZONE(b); z.SetIsRuleArea(True); z.SetZoneName(name); z.SetLayerSet(pcbnew.LSET.AllCuMask())
         for f in ("SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowZoneFills", "SetDoNotAllowFootprints"):
             getattr(z, f)(False)
@@ -145,6 +159,10 @@ def make_board(tmp, pads=None):
             p.SetLocalSolderMaskMargin(0)
         for n, balls in pads.items():
             by[balls[0 if ref == "U1" else 1]].SetNet(net(n))
+        for n, more in (extra or {}).items():
+            for r, ball in more:
+                if r == ref:
+                    by[ball].SetNet(net(n))
     for layer in (pcbnew.In1_Cu, pcbnew.In4_Cu):            # ground planes; filled by the DRC run
         z = pcbnew.ZONE(b); z.SetZoneName("GND_%d" % layer); z.SetLayer(layer); z.SetNet(net("GND"))
         z.SetLocalClearance(mm(0.2)); z.SetMinThickness(mm(0.2)); z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
@@ -159,9 +177,9 @@ def make_board(tmp, pads=None):
     return pcb
 
 
-# fixture/bench.kicad_dru: the project's rule file, hand-written rules only: the block rules/len_rules.py generates at
-# its end holds windows measured on the real board (sdram_addr_window: FMC_A* within 20 mm of the real SDCLK, ...),
-# which the bench nets of the same names would fall outside of; it is emptied, as stm32h743_sdram/rules_fixture.py does.
+# bga065_bga080_6layer/bench.kicad_dru: the project's rule file, hand-written rules only: the block rules/len_rules.py
+# generates at its end holds windows measured on the real board (sdram_addr_window: FMC_A* within 20 mm of the real
+# SDCLK, ...), which the bench nets of the same names would fall outside of; it is emptied, as rules.fixture does (K57).
 
 
 def obst_board(src, dst):
@@ -233,6 +251,9 @@ def tuning(tmp, want):
     want(code == 1 and [x["net"] for x in b["short"]] == ["FMC_A3"], "budget: exit %d, short %r" % (code, b.get("short")))
     want(got == TUNE_BUDGET, "budget changed:\nTUNE_BUDGET = %r" % (got,))
     want(budget_s < 10, "budget took %.1f s" % budget_s)
+    os.environ["BUSROUTE_BENCH"] = "nokeep"                 # a TUNING without "keep": refused, no fallback (issue 79)
+    b, code = job.budget(rt, log=quiet)
+    want(code == 2 and "keep missing" in b.get("error", ""), "nokeep: exit %d, %r" % (code, b.get("error")))
 
     for variant in ("tune", "short"):
         m, code = build(variant, "out_" + variant)
@@ -324,6 +345,84 @@ def tuning(tmp, want):
     want(a2.get("ref") and a2.get("ref+obstacle") and a2["ref"][0][3] < OBST[0][0] and a2["ref+obstacle"][0][3] > OBST[1][0],
          "ref: the obstacle track did not move A2's block: %r" % (a2,))
     return time.time() - t0, budget_s
+
+
+# Nets with three pads (bench_multipad.py): net -> (pads (U1 ball, U2 ball), the third pad, length by hand (mm)).
+MULTI = {"TEE": (("F15", "A1"), ("U2", "A3"), 13.5542), "DAISY": (("F15", "A1"), ("U2", "B1"), 8.0299)}
+BOARD_TOML = ('[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", "power", "signal"]\n\n'
+              '[copper]\nsketch = "copper.sketch"\n')
+SKETCH = "planes L2 L5\nplane_clearance 0.15\n"      # the plane clearance a via field's antipads are reckoned with
+# A per-net via limit by net name (the bench's own rule, after the project's: it wins): FMC_D11 has 2 vias.
+VIA_RULE = '\n(rule "bench_via_d11"\n  (condition "A.NetName == \'FMC_D11\'")\n  (constraint via_count (max 1)))\n'
+
+
+def multi_pad(tmp, want):
+    """Nets with three pads, the origin from board.toml, limits by net name (see the module text). -> seconds."""
+    t0 = time.time()
+    quiet = lambda *a: None
+    for net, (balls, third, length) in MULTI.items():
+        d = os.path.join(tmp, "mp_" + net.lower())
+        os.makedirs(d)
+        make_board(d, {net: balls}, {net: [third]})
+        shutil.copy(os.path.join(HERE, "bench_multipad.py"), os.path.join(d, "bench_multipad.py"))
+        rf = os.path.join(d, "bench_multipad.py")
+        variant = "tee" if net == "TEE" else "daisy"
+        os.environ["BUSROUTE_BENCH"] = variant
+        m, code = job.run(rf, out=os.path.join(d, "out"), pictures=False, log=quiet)
+        if "error" in m:
+            want(False, "%s: could not be built: %s" % (variant, m["error"]))
+            continue
+        hard = [f for f in m["findings"] if f["hard"]]
+        c, L = m["connectivity"], m["length"]
+        other = {k: v for k, v in c["drc_by_type_board"].items() if k not in IGNORE}
+        want(code == 0 and m["ok"] and not hard, "%s: exit %d, hard findings %r" % (variant, code, [f["text"] for f in hard]))
+        if net == "TEE":                                    # the fork at the via: listed (RTE-11 declared exception)
+            notes = [f["text"] for f in m["findings"] if f["kind"] == "NOTE" and "fork" in f["text"]]
+            want(len(notes) == 1 and "3 tracks fork at the via at (24.6000, 9.0000) (1 on L1, 2 on L3)" in notes[0],
+                 "tee: fork notes %r" % (notes,))
+        want(not other and c["drc_unconnected_board"] == 0 and c["pcbnew"]["fully_connected"] == 1 and m["written"]["matches_model"],
+             "%s: DRC %r, unconnected %d, connected %r" % (variant, other, c["drc_unconnected_board"], c["pcbnew"]))
+        got, drc = L["nets"].get(net, {}).get("length"), L["drc"].get(net)
+        want(got is not None and abs(got - length) <= 1e-4, "%s: length %r, by hand %.4f" % (variant, got, length))
+        want(drc is not None and got is not None and abs(got - drc) <= 0.002, "%s: geometry %r against DRC %r" % (variant, got, drc))
+        if net != "TEE":
+            continue
+        tee_len = got
+        for v, kind, needle in (("tee_track", "CORNER", "3 tracks fork on L1 at (23.3000, 9.8000) on the line"),
+                                ("tee_open", "PATH", "U2.A3"), ("tee_mid", "PATH", "between two of its points")):
+            os.environ["BUSROUTE_BENCH"] = v
+            mv, cv = job.run(rf, fast=True, log=quiet)
+            pf = [f["text"] for f in mv.get("findings", []) if f["kind"] == kind and f["hard"]]
+            want(cv == 1 and any(needle in t for t in pf), "%s: exit %d, %s findings %r" % (v, cv, kind, pf))
+        want(m["profile"]["plane_clr"] == 0.2, "tee: plane_clr without a copper sketch %r" % m["profile"].get("plane_clr"))
+        open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD_TOML)
+        open(os.path.join(d, "copper.sketch"), "w", encoding="utf-8").write(SKETCH)
+        os.environ["BUSROUTE_BENCH"] = "tee_toml"
+        mv, cv = job.run(rf, fast=True, log=quiet)
+        want(cv == 0 and mv.get("length", {}).get("nets", {}).get("TEE", {}).get("length") == tee_len,
+             "tee_toml (origin from board.toml): exit %d, %r" % (cv, mv.get("error") or mv.get("length", {}).get("nets")))
+        want(mv.get("profile", {}).get("plane_clr") == 0.15, "tee_toml: plane_clr from the copper sketch %r" % mv.get("profile", {}).get("plane_clr"))
+        os.environ["BUSROUTE_BENCH"] = "tee_clash"
+        mv, cv = job.run(rf, fast=True, log=quiet)
+        want(cv == 2 and "board.toml" in (mv.get("error") or ""), "tee_clash (ORIGIN against board.toml): exit %d, %r" % (cv, mv.get("error")))
+    # limits by net name: the bench's rule file limits FMC_D* to 3 vias and each byte lane's skew by NetName conditions
+    pcb = os.path.join(tmp, "bench.kicad_pcb")
+    from Tools.KiCadDesignTools.routing.busroute import Profile
+    pr = Profile.from_project(pcb)
+    lim = (pr.limit("FMC_D3", "via_max"), pr.limit("FMC_D9", "skew_max"), pr.limit("FMC_D3", "length_max"), pr.limit("TEE", "via_max"))
+    want(lim == (3, 1.27, 60.0, None), "profile limits by net name: %r" % (lim,))
+    d = os.path.join(tmp, "via_d11")
+    os.makedirs(d)
+    for ext in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
+        shutil.copy(os.path.splitext(pcb)[0] + ext, os.path.join(d, "bench" + ext))
+    open(os.path.join(d, "bench.kicad_dru"), "a", encoding="utf-8", newline="\n").write(VIA_RULE)
+    shutil.copy(os.path.join(HERE, "bench_routes.py"), os.path.join(d, "bench_routes.py"))
+    os.environ["BUSROUTE_BENCH"] = "hand"
+    mv, cv = job.run(os.path.join(d, "bench_routes.py"), fast=True, log=quiet)
+    vf = [f["net"] for f in mv.get("findings", []) if f["kind"] == "VIAS"]
+    want(cv == 1 and vf == ["FMC_D11"] and mv.get("vias", {}).get("over_limit") == ["FMC_D11"],
+         "via limit by net: exit %d, VIAS %r, over_limit %r" % (cv, vf, mv.get("vias", {}).get("over_limit")))
+    return time.time() - t0
 
 
 def main(argv):
@@ -484,6 +583,7 @@ def main(argv):
         except RouteError as e:
             want(False, "a track on the routing layer L3 was refused: %s" % e)
 
+        times["multi"] = multi_pad(tmp, want)
         times["tune"], times["budget"] = tuning(tmp, want)
     except StopIteration:
         pass
@@ -495,7 +595,7 @@ def main(argv):
         else:
             print("OK busroute: 12 nets (ring 0-3 fan-out, bundle with corner and per-leg gaps, join, via field), DRC clean, "
                   "geometry = DRC lengths, 2 builds identical, 2 groups = 1 build, 4 negative cases, plane slots (no limit; PROFILE limit), obstacles (shield tab, footprint keep-out), "
-                  "length verdict, fan-out @layer and keep, a shared group of ties; "
+                  "length verdict, fan-out @layer and keep, a shared group of ties, 3-pad nets (tee at a via, daisy chain, 3 must-fail; origin from board.toml; limits by net name) %.0f s; " % times.get("multi", 0) +
                   "tuning (bundle slots, bump, free site both-sided, raised amp, missing, humps=n, summed reference group, obstacle board, budget %.1f s) %.0f s; %.0f s%s" % (
                       times.get("budget", 0), times.get("tune", 0), time.time() - t0, "; kept " + tmp if keep else ""))
         if not keep:

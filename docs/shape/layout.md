@@ -2,12 +2,13 @@
 
 器件怎么摆，以及布局按什么验收。间距、过孔等数值在 [design-rules.md](../design-rules.md)。
 
-Next id: LAY-11
+Next id: LAY-12
 
 ## Pillars
 
 - 器件围着铜皮摆，不是摆完器件再找地方放铜皮。
 - 布局合不合格，看的是后面能不能走线、能不能供电。
+- 规则跟着事实走：厂商指南、板厂能力和实测推翻了哪条，就改哪条（PROC-16）。
 
 ## acceptance
 
@@ -15,7 +16,7 @@ Next id: LAY-11
 
 ### Rules
 
-- **LAY-2** · provisional · 布局按三项指标验收：每颗去耦电容到它的电源脚的距离、每个引脚或球有没有出线通道、每路电源的焊盘和过孔能不能连成一块。小去耦到它的电源脚或球的距离上限在规格档里，大电容不设上限。 _Why:_ 六层废弃板的去耦离芯片 10–27 mm，PMIC 的几个引脚没有引出位置，各路电源的过孔散布全板；ST 自己的 H7 板上去耦到最近电源球是 0.35–2.04 mm。
+- **LAY-2** · provisional · 布局按三项指标验收：每颗去耦电容到它的电源脚的距离、每个引脚或球有没有出线通道、每路电源的焊盘和过孔能不能连成一块。小去耦到它的电源脚或球的距离上限在规格档里，大电容不设上限。 _Why:_ 六层废弃板的去耦离芯片 10–27 mm，PMIC 的几个引脚没有引出位置，各路电源的过孔散布全板；ST 自己的 H7 板上去耦到最近电源球是 0.35–2.04 mm。 _Source:_ [BGA 扇出](../wiki/bga-fanout.md) 的 STM32H743 一节
 - **LAY-3** · provisional · 交审查前试走四类网络：关键信号、电源主干、去耦、局部电路（晶振、降压环路），试走暴露的问题在布局阶段改掉。 _Why:_ 四层板没试走就交了布局，走线中途改了十几个器件的位置；六层废弃板只试走了 DDR。
 - **LAY-9** · exploring · 布局验收时跑 kicad-happy 的 `emc` skill 查去耦和地平面，发现逐条甄别；结果和 LAY-2 的三项指标一起给用户。 _Why:_ 六层废弃板的去耦离芯片 10–27 mm，布局阶段跑一次去耦检查就能发现。
 - **LAY-6** · provisional · 封装自带的禁布区和板边开槽在布局阶段查。 _Why:_ 四层板的蓝牙模块带一个比外框大的禁布区，外框不重叠也报错。
@@ -31,7 +32,11 @@ Next id: LAY-11
 - 2026-11-24 · friction · LAY-2 · 演示板 SPEC 2.2 只给 U2 两颗 100 nF，`place_check` 的 2.5 mm 上限对 U2 的大部分电源球做不到（U1 也有 K4、VREF+、VDDA 三个超出），记为未核对项 U5；样板 SPEC 的去耦个数应按电源球数给。
 - 2026-11-24 · cite · LAY-2 · 去耦距离上限从代码搬进数据：`board.toml [layout] decap_limit`（H743、演示板都是规格档 C 的 2.5 mm），驱动把它传给 `place_check --limit`（不再有代码默认值），铜皮表也读它；两块板的报告前后逐字节相同。演示板 SPEC 第 7.2 节这一行的“数据源”改成 `board.toml:layout.decap_limit`，`spec_check` 对得上。
 - 2026-11-24 · friction · LAY-9 · 规则对照里没有工具覆盖：驱动的 `layout` 一步不跑 kicad-happy 的 `emc`（`sch` 一步会跑 `analyze_schematic.py`）。建议 layout 一步照 sch 的做法在系统 Python 下跑它的 PCB 分析，结果计数写进 `out/layout/`，甄别仍由人做；改不改请主会话定。
+- 2026-11-27 · friction · LAY-2 · 碍事：`escape_check` 逐焊盘单独判，636 球上恒为通过（2026-11-26 摸底的同一条摩擦）。用户同意不往它里面加容量：BGA 的出线口径改由读板子的扇出检查给（线头到区外、电源地球接过孔、差分对同层同出、通道占用不超容量），`escape_check` 只管普通封装并在 BGA 上注明“容量不在此判”。检查写出来后 LAY-2 的指标一栏要跟着改。
+- 2026-11-28 · friction · LAY-2 · [#52](https://github.com/immorcoding/PCB/issues/52)：第三项指标“每路电源的焊盘和过孔能不能连成一块”要跨 L3、背面、顶层三层一起判：EVB1 靠背面球区下的小铜皮和顶层“井”字连线把被地球隔开的同一路球连起来。
 
+- 2026-11-30 · friction · LAY-2 · [issue 70](https://github.com/immorcoding/PCB/issues/70)：摆位工具通用化后（任意一侧、多个主芯片），颗粒间距在决定票上按球区到球区定（7.5 mm），`place.toml` 的 `gap` 按封装本体算，两个口径对不上；`place_check` 现在两种都列。数据文件加 `gap_from` 的事并进 [issue 71](https://github.com/immorcoding/PCB/issues/71)。
+- 2026-12-01 · cite · LAY-2 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：BGA 的通道容量改由 `planning.fanout.check` 读板子判，`escape_check` 遇到球阵注明“容量不在此判”（#45 的决定）。
 ## placement
 
 摆放的顺序、间隔和算法。
@@ -43,6 +48,7 @@ Next id: LAY-11
 - **LAY-5** · exploring · 背面器件不放在顶面器件焊盘的投影下，约定的 BGA 背面去耦除外；BGA 背面的去耦用规格档定的小封装，贴着所服务球的过孔摆。 _Why:_ 背面电容的过孔会顶到上面的焊盘；六层废弃板的 PMIC 输入电容正好压在散热焊盘下；用户 2026-11-23：BGA 下方都该用小封装（H743 板是 0402）。
 - **LAY-7** · provisional · 焊盘坐标从板文件里打出来再算，不按封装方向心算。 _Why:_ 四层板上 MCU 引脚行号心算错了一格。
 - **LAY-8** · provisional · 排针、测试点旁边在布局阶段就给丝印留位置（排针之间、排针到板边至少一列字的宽度）；位号留不留也在这一阶段问用户。 _Why:_ 丝印放不下时只能回头挪器件。
+- **LAY-11** · exploring · 接口的附属器件（端接、VREF 的分压和去耦、ZQ 电阻、复位电容）在线序草图阶段就占位，位置要求照芯片厂的指南写进 `DESIGN.md`；厂商要求在分叉点上的器件和分叉点一起定位置。 _Why:_ 瑞芯微要求 CLK 的 RC 必须在 T 型的分叉点上，VREF 的电容贴着球；线序排完再找地方放，分叉点就得挪。 _Source:_ [DDR3 走线](../wiki/ddr3-routing.md) 的端接和附属器件一节、[高速规则票](https://github.com/immorcoding/PCB/issues/43)
 
 ### Signals
 
@@ -57,6 +63,9 @@ Next id: LAY-11
 - 2026-11-22 · LAY-5 的信号（去耦接到相邻狗骨过孔）· 部分守不住：12 个背面去耦的电源焊盘 0.7 mm 内没有所服务球的过孔，用了自己的过孔。
 - 2026-11-24 · cite · LAY-5 · R2：上面那条提议里的 `STUB_MAX = 0.7`、`GND_VIA_MAX = 1.0` 已从 `copper.bga_power` 代码挪进 `board.toml [power.bga]`（`stub_max`、`gnd_via_max`，铜皮表的“超过 1.0 mm”也读它）；归不归规格档 C 仍等用户定，定了以后规格档表里写一行、`spec_check` 对着查 `board.toml`。
 - 2026-11-24 · cite · LAY-4 · 起作用：`placement.place_check` 加了 spacing 一项（驱动传 `--rules <板目录>`）：同一面相邻器件对着的焊盘铜到铜间距小于一根线（线宽 + 2 × 间距，规则区内 0.27、区外最窄网络类 0.3556）或大电容旁小于一个过孔（过孔 + 2 × 间距，区外 0.704、区内 0.48）的列出并计数，对着的焊盘同网络的、BGA 背面去耦区里的另列不计；只报，不改退出码、不拦布局一步。layout.md Signals 里 2026-11-24 那条“没有工具查”可以关掉。H743 板只读跑（板文件 sha1 前后相同）：89 对相邻器件；按它的数据（没有 `big_cap_min`）计数 0、同网络 2（C503 / R509 0.340、C510 / C511 0.330）；加 `--big-cap-min 0805` 计数 3（C105 / R111 0.675、C705 / U701 0.625、C802 / R803 0.595，都 < 0.704）、同网络 8、BGA 背面区 0。
+- 2026-11-27 · cite · LAY-7 · 起作用：[摆位原型票](https://github.com/immorcoding/PCB/issues/34)三个方案的球位全部从封装文件读；照搬 EVB1 中心坐标的那个方案算出的球距 5.37 / 7.85 mm 和官方板一致。
+- 2026-11-27 · cite · LAY-11 · 起作用：[摆位原型票](https://github.com/immorcoding/PCB/issues/34)里 CK 的 RC 和分叉过孔一起占了位（背面、贴着分叉过孔）；球区间距 5.0 mm 的方案角上净空只有约 1 mm，分叉过孔和 RC 排不开，是选 7.5 mm 的理由之一。
+- 2026-11-30 · cite · LAY-11 · wiki 的 [DDR3 走线](../wiki/ddr3-routing.md) 记下瑞芯微对 CLK 的 RC 位置有两种写法：CHK 43 和 HDG 正文写“必须在分支点”，HDG 图注写 “close to CLKP/N signal terminal”。用户 2026-11-30 定维持在分支点（清单用的是“必须”，正文一致），本条和 RTE-11 不改。
 
 ## changes
 
@@ -71,3 +80,5 @@ Next id: LAY-11
 - 2026-11-21 · LAY-10 · 相关：QSPI 换位置和 RJ45 下移各按一个块的小改处理，没有开 try 分支。
 - 2026-11-21 · LAY-10 · 起作用也有摩擦：用户提出以太网口西移，我按“改板框”开了 `try/eth-west`；用户随后说明板框不变、只是接口本体探出板边，改动缩成一个块平移加几个邻居下移，按字面是小改。“连接器本体探出板边”算不算改板框，规则没写。
 - 2026-11-21 · LAY-10 · 用户选了 `try/eth-west`（“暂定就这样，后续有问题再调”），已合回 `integration-h743`。
+- 2026-11-28 · friction · LAY-10 · RK3568 验证板不送打样，板框只是设计边界。用户同意板框按余量定（西、北为 DDR 规则区外 2 mm，东、南为 SoC 规则区外 6.5 mm），摆位或分叉过孔带变了就按余量重算、不再单独问，不开 `try/` 分支。规则没有区分“要送厂的板框”和“只当设计边界的板框”；用户 2026-11-28 定暂不改规则，复查时再看。[决定票](https://github.com/immorcoding/PCB/issues/60)
+- 2026-11-28 · cite · LAY-10 · [#59](https://github.com/immorcoding/PCB/issues/59)：试过把两颗颗粒各挪开 2 mm 打开口子，有 2 到 5 根分支超过 15.24 mm，不挪。

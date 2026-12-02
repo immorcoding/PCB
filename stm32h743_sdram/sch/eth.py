@@ -1,4 +1,4 @@
-"""Page 5: Ethernet PHY and RJ45 (SPEC 2.2, 3, 4, 5, 9).
+"""Page 5: Ethernet PHY and RJ45 (DESIGN 2.2, 3, 4, 5, 9).
 
 Sources, read off the rendered pages (PROC-14); page numbers are PDF pages:
   [L] Microchip LAN8742A/LAN8742Ai DS00001989A (2015), datasheet/DS_LAN8742_00001989A.pdf
@@ -38,7 +38,7 @@ Reset [L] p.11, p.109: nRST has an internal pull-up. R501 4.7 k to GND holds the
   are up (tpurstd), low for at least 100 us (trstia), rising edge monotonic.
 REFCLKO [L] p.34, p.110 Table 5-12: "not part of the RMII specification", a timing analysis is required.
   toval 7.0 ns max, toinvld 3.0 ns min, TXD / TXEN setup 7.5 ns, hold 2.0 ns, for a 10-25 pF load. These
-  are the numbers the length rules in SPEC section 9 were derived from. REFCLKO stops in the power-down modes.
+  are the numbers the length rules in DESIGN.md section 9 were derived from. REFCLKO stops in the power-down modes.
 RBIAS [L] p.12: 12.1 k 1 % to ground. MDIO [L] p.11: internal pull-up only; R503 1.5 k to VDDIO added.
 Crystal [L] p.114 Figure 5-8, Table 5-17 (the 100 uW circuit): CL 8-12 pF, C0 5 pF max, ESR 80 ohm max,
   drive 100 uW, tolerance + stability about +-45 ppm, and Rs = 500 ohm (495-505) in series with XTAL2.

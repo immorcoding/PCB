@@ -6,7 +6,7 @@
           (Bundle.slot, all starting at station 1.2, humps north): D8 six humps, D9 two humps under D8's, D10 a
           bump. Spread 4.2: check.py's skew rule bench_lane1 (5 mm, it wins over the project's sdram_lane1, 1.27 mm
           since 2026-11-24) covers exactly these five nets.
-          On the east leg D11 runs 0.25 mm south of D10 (the lane pitch of the H743 board: 0.148 mm edge to edge, below
+          On the east leg D11 runs 0.25 mm south of D10 (the bundle pitch on the real board of this case: 0.148 mm edge to edge, below
           clr 0.19): D10's bump is drawn all the same, it comes no closer to D11 than the straight it replaces.
   hand    L1, FMC_A0..A3 written by hand (bus.keep) from the north row of U1 over the top to the north row
           of U2, nested; A0 is the longest. Free-standing sites (job.slot): A1 double-sided ("both", pitch 0.5),
@@ -19,7 +19,7 @@
           other copper is an obstacle as well (TUNE_OBSTACLES): A2's block slides east past that track.
   humps   (variant "humps", fast check only) as "tune", D10's site with humps=1: one hump of height amp (0.5, adds 0.7425)
           instead of the bump, 0.5003 more than D10 needs (a NOTE), still inside the lane's window.
-BUSROUTE_BENCH selects the variant: tune (default), short, plain (no TUNING: the natural lengths), ref, humps.
+BUSROUTE_BENCH selects the variant: tune (default), short, plain (no TUNING: the natural lengths), ref, humps, nokeep (TUNING without "keep": refused).
 """
 import os
 from Tools.KiCadDesignTools.routing.busroute import Bundle
@@ -41,8 +41,10 @@ if VARIANT != "plain":
                    "hand": {"nets": HAND if VARIANT == "short" else HAND[:3], "spread": 2.0}},
         "margin": 0.3, "radius": 0.25, "amp": 0.5, "amp_max": 2.0,
         "pitch": {"default": 0.3, "FMC_A1": 0.5},
-        "end": 0.35, "clr": 0.19, "area_gap": 0.127,
+        "end": 0.35, "clr": 0.19, "area_gap": 0.127, "keep": 0.7,
     }
+if VARIANT == "nokeep":                                     # must fail: every TUNING key is required (no fallback)
+    del TUNING["keep"]
 if VARIANT == "ref":
     TUNING["groups"]["hand"] = {"nets": ["FMC_A0", "FMC_A1"], "ref": ["FMC_A3", "FMC_A2"], "lo": -16.0, "hi": -12.5}
 

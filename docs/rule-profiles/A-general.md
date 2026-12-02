@@ -26,9 +26,8 @@
 | USB2 对内等长 | `(constraint skew (max 0.5mm))` | 加 `(within_diff_pairs)` | 不加的话，同一网络类里的两对差分线（保护器件两侧各一对）会互相比较长度 | `.kicad_dru` 的 `usb2_skew` |
 | USB2 对内间距上限 | 0.7 mm | 0.8 mm | 差分对在 U3 处绕开中间的地焊盘，分开 0.77 mm、长约 1.4 mm | `.kicad_dru` 的 `usb2_gap` |
 
-已知陷阱（四层板上新踩的）：
+四层板上踩到的 KiCad 行为（网络类模式只认 `*`、`VBAT*` 连带采样线、0.5 mm LGA 的阻焊桥、封装自带的禁布区）记在 [KiCad 的规则和 DRC](../wiki/kicad-rules-drc.md)。这一档的写法：
 
-- **网络类通配符只认 `*`**：`*MOTOR?_N`、`*USB_D[+-]` 这类写法不报错也不匹配，网络留在 Default 类。表现是 1 mm 的电机线被 `signal_width` 报过宽、USB 的等长规则不触发。逐个网络名写。
-- **`VBAT*` 会把 `VBAT_SENSE` 归进 PWR**：采样线也按 PWR 的 0.1524 mm 下限检查。
-- **0.5 mm 间距 LGA 的阻焊桥**：阻焊扩展 0.05 mm 时焊盘间只剩 0.05 mm，低于 0.08 mm 下限，每个焊盘对报一条 `solder_mask_bridge`。给这些封装打开"允许阻焊桥"（`fp.SetAllowSolderMaskBridges(True)`），代价是每个封装多一条 `lib_footprint_mismatch`。
-- **封装自带的禁布区**：`RF_Module:ST_SPBTLE` 带一个 12 × 12 mm 的四层禁布区，比外框大，布局时外框不重叠也会报 `items_not_allowed`。`placement.via_spots`（`Tools/KiCadDesignTools/placement/via_spots.py`）不看封装里的禁布区。
+- 网络类模式只用 `*`，需要 `?`、`[]` 的网络逐个写名字；`VBAT*` 这类前缀会连带采样线，写之前查一遍会匹配到哪些网络。
+- 0.5 mm 间距的 LGA 打开“允许阻焊桥”（`fp.SetAllowSolderMaskBridges(True)`），接受每个封装多一条 `lib_footprint_mismatch`。
+- `placement.via_spots`（`Tools/KiCadDesignTools/placement/via_spots.py`）不看封装里的禁布区，带禁布区的封装旁边的过孔位要另外查。

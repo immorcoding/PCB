@@ -1,0 +1,23 @@
+# Survey case 3 of 4 (issue 32, ring_capacity.md): as case 2, the DDR3 data group on the outer layers only
+geo = "geo.json"
+
+[solve]
+time = 120
+
+[share]
+mode = "always"
+balls = 2
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+# the geometry step's values (issue 75), as decided for this package: tracks 0.1016 wherever the room allows and 0.09
+# through the narrow places, dog-bones and ties of the supply and ground balls 0.254 (issues 48 and 52)
+wide = 0.1016
+bone = 0.254
+tie = 0.254
+
+[[group]]                            # the DDR3 data group (44 balls): outer layers only
+name = "ddr3_data"
+bga = "U1"
+nets = ["*DDR3_DQ[0-9]*", "*DDR3_DM[0-9]*", "*DDR3_DQS[0-9]*"]
+layers = ["L1", "L6"]

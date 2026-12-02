@@ -1,0 +1,8 @@
+# Impedance benchmark: six layers signal / ground / power / signal / ground / signal on JLC06161H-3313E (the layer
+# order of the 6-layer high-speed validation board, issue 33). Every signal layer is referenced to planes only.
+[board]
+name = "bench"
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]

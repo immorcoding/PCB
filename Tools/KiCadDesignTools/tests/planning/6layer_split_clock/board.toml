@@ -1,0 +1,35 @@
+# The planning benchmark's board folder (tests/planning/check.py copies it into a temp folder with the board it builds).
+[board]
+name = "bench"
+origin = [100.0, 100.0]
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[power]
+ground = "GND"                   # its pours yield (no [plan] routes here: [plan.limits] are the block limits)
+
+[tune_sites]
+addr = ["A0", "A1"]
+clock = ["CK", "CK_R"]
+
+[length]
+start_refs = ["U1", "R1"]
+window_rule = "bench_window"
+
+[plan]
+block_free_layers = ["L1"]
+
+# The serpentine limits a routes file's TUNING would give (no [plan] routes here): busroute's TUNING keys, all of them
+# (planning.check takes no default); the numbers are the ones the bench had from busroute tune.DEFAULTS before issue 72.
+[plan.limits]
+margin = 0.3
+radius = 0.25
+amp = 0.5
+amp_max = 2.0
+pitch = { default = 0.3 }
+end = 0.35
+clr = 0.19
+area_gap = 0.127
+keep = 0.7

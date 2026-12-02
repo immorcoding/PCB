@@ -16,13 +16,17 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   pcb-update  the sch step's netlist into the board (schematic.net2pcb, KiCad's "Update PCB from Schematic"): missing
               footprints added, changed ones replaced in place, values and pad nets refreshed, placed positions kept;
               the project file first (the empty board when there is none) and again after the save
-  layout      SPEC.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
-              place.toml), the line-order sketch on a copy, placement / escape / copper-sketch checks, measured trials
-              (placement.layout_probe, [probe])
+  layout      DESIGN.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
+              place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
+              measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
+              sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
   copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
-  route       every [[route.group]] stripped, placement, pours, the groups rebuilt in order (--upto GROUP: only up to
+  route       every [[route.group]] stripped, placement, pours, the BGA fan-out drawn (when the board has a
+              fan_geom.json: planning.fanout.draw, after the geometry is drawn again and compared with it), the groups
+              rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
-              measures, plane slots, escape check, canary, pictures, placement check, table
+              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), canary,
+              pictures, placement check, table
   finish      after every route: fiducials, inner pours and clean-up, stitching, silkscreen, teardrops, final DRC with
               schematic parity, canary, pictures (FINISH_BOARD=<copy> runs it on a copy, as build.sh did)
   checks      every rule of the rule file matches something (one DRC per rule, one at a time: about 30 minutes)
@@ -31,10 +35,19 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               project, rules, sch, pcb-update, layout, copper, route, finish: a board from its data files alone
   compare     compare_runs on two out trees, and board_diff on the board copies they hold (<name>.kicad_pcb)
   init NAME   a new board folder <parent>/NAME (parent: the repository root, or --parent, a folder inside the
-              repository: board folders are imported as packages) from a template folder (--from, default
-              templates/demo_board): its data files copied (no out/, no generated KiCad files: those come from the
-              steps), file names and the text of the data files with the template's board name (and folder path)
-              replaced by NAME; then `all` builds it (project, rules, sch, pcb-update, layout, copper, route, finish)
+              repository: board folders are imported as packages) from a template folder: by default the skeleton
+              templates/skeleton (every data file, DESIGN.md, OPEN.md, TOOLS.md with their format and required keys,
+              each key a commented line saying what it is, no part, net or coordinate); --from DIR copies another
+              board folder whole, content included (--from templates/demo_board: the demo board, which `regress
+              --board demo` builds). No out/, no generated KiCad files (those come from the steps); file names and
+              the text of the data files with the template's board name (and folder path) replaced by NAME. Then the
+              data are filled in and `all` builds it (project, rules, sch, pcb-update, layout, copper, route, finish)
+
+Before a step runs anything (--dry-run too) the driver checks the board's data for what the step needs (NEEDS: keys of
+board.toml and the other data files, files they name, the schematic's page modules) and stops with exit 2 listing all
+that is missing ("step <name>: missing ..."); `all` checks every step first and runs none when one lacks something.
+A step that works on the board file stops the same way when there is none yet. A value a step's own code needs and
+the list does not name stops the step with its name ("step <name> stopped: ..."), not a traceback.
 
 Every step first looks for KiCad's lock files in the board folder (hidden ones too) and stops when one is there,
 runs below normal priority on four cores and holds the machine-wide heavy lock; every child goes through
@@ -50,7 +63,7 @@ A step stops at the first child that fails and returns its exit code ("step <nam
 (a timeout: 124) or an expected output missing (a refill's DRC report: 3). A child whose exit code is a verdict
 (findings) does not stop the step; its code is reported in the step's last line, as build.sh did: the rule fixture,
 the canary, rule matching, len_rules, the schematic checks and kicad-happy, the line-order sketch builds, the groups'
-builds (their findings go to the tables), place_check, escape_check, the layout step's sketch check, the tables, the
+builds (their findings go to the tables), place_check, escape_check, the fan-out check, the layout step's sketch check, the tables, the
 finish step's clean-up (exit 10: keep-outs added, refill and run again) and the 3D renders.
 """
 import json, os, re, shutil, sys, time, collections
@@ -62,7 +75,7 @@ STEPS = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "
 # `all` on a board without [build] all: a new board from its data files, init to the finished board
 ALL = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "finish")
 PROJECT = "Tools.KiCadDesignTools.project.make_project"      # the project file, after every SaveBoard too
-SPEC_CHECK = "Tools.KiCadDesignTools.project.spec_check"     # SPEC.md's table 本板取值 against the profile and the data
+SPEC_CHECK = "Tools.KiCadDesignTools.project.spec_check"     # DESIGN.md's table 本板取值 against the profile and the data
 PLACE = "Tools.KiCadDesignTools.placement.place"             # every part from <board dir>/place.toml
 BOARDTEXT = "Tools.KiCadDesignTools.core.boardtext"          # unfill / strip / orphans (text edits of the board file)
 SLOTS = "Tools.KiCadDesignTools.copper.plane_slots"          # plane slots, cut-off vias, feed necks ([copper.slots])
@@ -70,8 +83,52 @@ COPPER_TABLE = "Tools.KiCadDesignTools.copper.copper_table"  # the copper step's
 COPPER_VIEW = "Tools.KiCadDesignTools.views.copper_view"     # pictures of the filled copper ([copper_view])
 ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's table ([route.table])
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
+FANOUT_CHECK = "Tools.KiCadDesignTools.planning.fanout.check" # the BGA fan-out read from the board (fan.toml)
+FANOUT_DRAW = "Tools.KiCadDesignTools.planning.fanout.draw"   # the fan-out's geometry (fan_geom.json) onto the board
+FANOUT_GROUP = "fanout"                                      # planning.fanout.draw's group in <board>.busroute.json
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
-INIT_FROM = "templates/demo_board"                           # init's default template folder
+INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
+# What a step cannot run without, checked before it runs anything (also with --dry-run): board.toml keys (dotted) and
+# "<file>:<key>" in another data file of the board folder ("<file>:" alone: the file). Missing = absent, "" or an empty
+# table; NONEMPTY keys also when an empty list. A key whose value is a file of the board folder (FILE_KEYS) needs the
+# file too. WHEN: keys needed only when the board has the first one (its optional parts). The products of earlier steps
+# (the board file, the netlist) are checked when the step runs, not here. Every key named here has a line in the
+# skeleton's data files (templates/skeleton; tests/init checks it).
+PROJECT_KEYS = ("board.template", "board.stackup", "board.lib")
+NEEDS = {
+    "project": PROJECT_KEYS,
+    "rules": PROJECT_KEYS + ("rules_cases.py:", "length_groups.json:"),
+    "sch": ("board.title", "board.rev", "board.lib", "schematic.pages", "schematic.date", "schematic.power_symbols",
+            "schematic.footprints"),
+    "pcb-update": PROJECT_KEYS,
+    "layout": ("board.profile", "DESIGN.md:", "place.toml:outline.width", "place.toml:outline.height",
+               "place.toml:outline.corner_r", "place.toml:parts", "layout.decap_limit", "layout.hole_keepout",
+               "layout.hole_refs", "layout.hole_drill_min", "layout.rail", "layout.ic", "layout.cap_refs",
+               "layout.decap_max_nf", "layout.silk_height", "layout.silk_refs", "layout.tp_refs", "power.ground"),
+    "copper": ("copper.sketch", "copper.skip_areas", "copper.pour_check", "copper.table.nets", "copper.slots.ref_layers",
+               "copper.slots.blocks", "copper.slots.report", "layout.sketch.routes", "layout.sketch.out",
+               "layout.decap_limit", "power.ground", "power.bga.gnd_via_max"),
+    "route": ("route.group", "route.table.bus", "copper.sketch", "copper.skip_areas", "copper.pour_check",
+              "copper.slots.ref_layers", "power.ground"),
+    "finish": ("finish.rest", "finish.clean_passes", "finish.pour_layers", "finish.fiducials.footprint",
+               "finish.fiducials.ref_text", "finish.fiducials.ref_offset", "finish.pour.layers", "finish.stitch.via",
+               "finish.teardrops.params", "finish.teardrops.skip_boxes", "finish.view.close", "copper.pour_check",
+               "copper.slots.ref_layers", "power.ground", "silk.toml:sizes", "silk.toml:place.icon_width",
+               "silk.toml:place.pad_silk", "silk.toml:place.silk_gap", "silk.toml:place.body_in", "silk.toml:place.edge",
+               "silk.toml:place.item_gap", "silk.toml:place.reach", "silk.toml:mask.fine", "silk.toml:a1.parts",
+               "silk.toml:labels.texts", "silk.toml:labels.icons", "silk.toml:title"),
+    "checks": (),
+    "publish": ("publish.work", "publish.out", "publish.view", "publish.px", "publish.close_px", "publish.titles"),
+}
+WHEN = {
+    "layout": (("layout.escape", "escape_check.margin", "escape_check.max_vias", "escape_check.grid",
+                "escape_check.plane_nets"),),
+    "copper": (("copper.views", "copper_view"),),
+    "route": (("route.views", "copper_view"),),
+}
+NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes"}
+FILE_KEYS = {"copper.sketch", "layout.sketch.routes"}
+BOARD_FILE = {"layout", "copper", "route", "finish", "checks", "publish"}    # steps that work on the board file
 # what init leaves out of the template: the steps' outputs and KiCad's own files (fnmatch patterns on names)
 GENERATED = ("out", "__pycache__", "publish", "*-backups", "*.kicad_pcb", "*.kicad_pro", "*.kicad_prl", "*.kicad_sch",
              "*.kicad_sym", "*.pretty", "fp-lib-table", "sym-lib-table", "*.busroute.json", "*.finish.json", "*.pdf",
@@ -297,9 +354,10 @@ class Build:
             args += ["--not-supply", ",".join(lay["not_supply"])]
         if lay.get("silk_refs"):
             args += ["--silk-refs", lay["silk_refs"]]
-        args += ["--limit", "%g" % self.cfg.need("layout.decap_limit")]      # LAY-2: the profile's value, SPEC 本板取值
+        args += ["--limit", "%g" % self.cfg.need("layout.decap_limit")]      # LAY-2: the profile's value, DESIGN.md 本板取值
         args += ["--ground", self.cfg.need("power.ground")]                  # a decoupling capacitor has a pad on it
         args += ["--rules", self.D]                                          # LAY-4: rule files, [layout] big_cap_min
+        args += ["--place", self.D]                                          # place.toml: parts declared beside others
         args += ["--json", O + "/place_check.json"]
         rc, data = self.r.py("Tools.KiCadDesignTools.placement.place_check", *args, out=O + "/place_check.txt", ok=KEEP)
         echo(show(data))
@@ -329,7 +387,7 @@ class Build:
         FX, _ = self.r.py("Tools.KiCadDesignTools.rules.fixture", self.D, O, out=O + "/fixture.log", ok=KEEP)
         if not self.dry and os.path.isfile(O + "/rules_fixture.txt"):
             lines = open(O + "/rules_fixture.txt", encoding="utf-8").read().splitlines()
-            echo(lines[:1] + [l for l in lines if l.startswith("FAIL")])
+            echo(lines[:1] + [l for l in lines if l.startswith("FAIL") or l.startswith("规则区")])
         # 2. the real board: rule file loaded, rules that match nothing, length windows current
         rc, data = self.r.py("Tools.KiCadDesignTools.rules.dru_canary", self.BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         self.pr(data)
@@ -340,8 +398,9 @@ class Build:
             DM, data = self.r.py("Tools.KiCadDesignTools.rules.dru_match", self.BRD, "--json", O + "/dru_match.json", out=O + "/dru_match.txt",
                                  ok=KEEP)
             echo(text(data).splitlines()[-1:])
-        # exit 1: a length sum over its limit (reported in len_rules.txt); the generated block is written either way
-        rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", self.BRD, filt=quiet, out=O + "/len_rules.txt", ok=KEEP)
+        # exit 1: a length sum over its limit (reported in len_rules.txt); the generated block is written either way;
+        # exit 2: the length data or the pair declarations cannot be turned into rules (the step stops)
+        rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", self.BRD, filt=quiet, out=O + "/len_rules.txt", ok=(0, 1))
         self.pr(data)
         print("rules step: %d s; fixture exit %s, dru_match exit %s (2 = the board has no objects yet)" % (time.time() - T0, FX, DM))
         return FX
@@ -395,22 +454,27 @@ class Build:
 
     def step_layout(self):
         O, T0 = self.out("layout"), time.time()
-        # PROC-8: the SPEC's 本板取值 complete and in line with the data files before anything is placed
+        # PROC-8: DESIGN.md's 本板取值 complete and in line with the data files before anything is placed
         SC, data = self.r.py(SPEC_CHECK, self.D, filt=quiet, out=O + "/spec_check.txt", ok=(0, 1))
         self.pr(data)
         if SC == 1:
-            print("layout step: stopped, SPEC.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
+            print("layout step: stopped, DESIGN.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
             return 1
         lay = self.cfg.need("layout")
-        sk = lay["sketch"]
-        SKO = self.D + "/" + sk["out"]
-        SK = SKO + "/" + self.N + ".kicad_pcb"
         rc, data = self.r.py(PLACE, self.D, filt=quiet)
         self.pr(data)
-        SB, data = self.busroute(sk["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", ok=KEEP)
-        print("== line-order sketch on the placed board")
-        echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
-        echo(grep(data, r"^  ! "))
+        # optional parts of the step: the line-order sketch ([layout] sketch; the escape runs use its copy, else the
+        # placed board), the copper sketch check ([copper] sketch), the measured trials ([probe])
+        sk, SK, SB = lay.get("sketch"), self.BRD, "-"
+        if sk:
+            SKO = self.D + "/" + sk["out"]
+            SK = SKO + "/" + self.N + ".kicad_pcb"
+            SB, data = self.busroute(sk["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", ok=KEEP)
+            print("== line-order sketch on the placed board")
+            echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
+            echo(grep(data, r"^  ! "))
+        else:
+            print("== no line-order sketch ([layout] sketch): escape runs on the placed board")
         print("== placement (Tools.KiCadDesignTools.placement.place_check)")
         PC = self.place_check(O, lambda d: grep(quiet(d), r"keep-out \[", invert=True))
         print("== ways out of the fine-pitch parts (Tools.KiCadDesignTools.placement.escape_check)")
@@ -418,14 +482,18 @@ class Build:
             rc, data = self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(SK, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
                                  ok=KEEP)
             self.pr(data)
-        print("== copper region sketch (Tools.KiCadDesignTools.copper.cu_sketch check)")
-        # a report here (the copper and route steps stop on a rejected sketch)
-        rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", self.D + "/" + self.cfg.need("copper.sketch"), "--board", self.BRD, filt=quiet,
-                             ok=KEEP)
-        echo(text(data).splitlines()[-40:])
-        print("== measured trial checks")
-        rc, data = self.r.py("Tools.KiCadDesignTools.placement.layout_probe", self.D, "--json", O + "/layout_probe.json", filt=quiet)
-        self.pr(data)
+        if self.cfg.get("copper.sketch"):
+            print("== copper region sketch (Tools.KiCadDesignTools.copper.cu_sketch check)")
+            # a report here (the copper and route steps stop on a rejected sketch)
+            rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", self.D + "/" + self.cfg.need("copper.sketch"), "--board", self.BRD, filt=quiet,
+                                 ok=KEEP)
+            echo(text(data).splitlines()[-40:])
+        else:
+            print("== no copper region sketch ([copper] sketch): not checked")
+        if self.cfg.get("probe"):
+            print("== measured trial checks")
+            rc, data = self.r.py("Tools.KiCadDesignTools.placement.layout_probe", self.D, "--json", O + "/layout_probe.json", filt=quiet)
+            self.pr(data)
         print("layout step: %d s; sketch build exit %s, place_check exit %s" % (time.time() - T0, SB, PC))
         return 0
 
@@ -505,7 +573,8 @@ class Build:
             self.r.copy(BRD, OBST)
             self.r.copy(self.D + "/" + self.N + ".busroute.json", O + "/obstacles.busroute.json")
             self.r.py(BOARDTEXT, self.D, "strip", OBST, obst_group, filt=quiet)
-        self.r.py(BOARDTEXT, self.D, "strip", BRD, *names, filt=quiet)
+        fan = os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json"))
+        self.r.py(BOARDTEXT, self.D, "strip", BRD, *(names + ([FANOUT_GROUP] if fan else [])), filt=quiet)
         if rt.get("orphans", True):
             rc, data = self.r.py(BOARDTEXT, self.D, "orphans", BRD, filt=quiet, out=O + "/orphans.txt")
             self.pr(data)
@@ -514,6 +583,7 @@ class Build:
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", sketch, "--board", BRD, filt=quiet, out=O + "/sketch_check.txt")
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "apply", sketch, BRD, filt=quiet)
         echo(grep(data, r"^warning: a ~", invert=True))
+        self.fanout_draw(O, BRD)
         codes = {}
         for g in groups:
             if g["name"] not in build:
@@ -530,9 +600,10 @@ class Build:
         else:
             # the windows of the rule file's generated block from the lengths just routed (RTE-2), before the DRC that
             # judges them: a board routed for the first time needs no second rules step. Exit 1: a sum over its
-            # limit (a verdict, in len_rules.txt); the block is written either way, only when it changed.
+            # limit (a verdict, in len_rules.txt); the block is written either way, only when it changed. Exit 2:
+            # the length data or the pair declarations cannot be turned into rules (the step stops).
             print("== length-window rules (Tools.KiCadDesignTools.rules.len_rules)")
-            rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", BRD, filt=quiet, out=O + "/len_rules.txt", ok=KEEP)
+            rc, data = self.r.py("Tools.KiCadDesignTools.rules.len_rules", BRD, filt=quiet, out=O + "/len_rules.txt", ok=(0, 1))
             self.pr(data)
         print("== refill and save (kicad-cli), DRC, measure")
         self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
@@ -558,6 +629,7 @@ class Build:
             self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(BRD, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
                       out=O + "/escape.txt", append=not first, ok=KEEP)
             first = False
+        FC = self.fanout_check(O, BRD)
         self.r.py("Tools.KiCadDesignTools.rules.dru_canary", BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         if self.skip_match:
             self.match_skipped(O, tee=False)
@@ -578,8 +650,34 @@ class Build:
             print(l)
             if l == part:
                 break
-        print("route step: %d s; group exits %s, place_check exit %s, table exit %s" % (time.time() - T0, codes, PC, RT))
+        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, table exit %s" % (
+            time.time() - T0, codes, PC, FC, RT))
         return 0
+
+    def fanout_draw(self, O, board):
+        """The BGA fan-out onto `board` (planning.fanout.draw) when the board folder has a fan_geom.json, before the
+        groups: the geometry is first drawn again from fan_assign.json into <O>/fanout and compared with the committed
+        product; a product that differs (edited by hand, out of date) or cannot be drawn stops the step."""
+        if not os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json")):
+            print("== no fan_geom.json: no BGA fan-out drawn")
+            return "-"
+        print("== BGA fan-out onto the board (Tools.KiCadDesignTools.planning.fanout.draw)")
+        rc, data = self.r.py(FANOUT_DRAW, self.D, board, "--check", O + "/fanout", filt=quiet, out=O + "/fanout_draw.txt")
+        self.pr(data)
+        return rc
+
+    def fanout_check(self, O, board):
+        """The BGA fan-out check (planning.fanout.check) on `board` when the board folder has a fan.toml: its report
+        to <O>/fanout_check.txt and .json; the exit code is a verdict (0 holds, 1 failures, 2 data), "-" without a
+        fan.toml."""
+        if not os.path.isfile(os.path.join(self.cfg.dir, "fan.toml")):
+            print("== no fan.toml: BGA fan-out check not run")
+            return "-"
+        print("== BGA fan-out (Tools.KiCadDesignTools.planning.fanout.check)")
+        rc, data = self.r.py(FANOUT_CHECK, self.D, board, "--json", O + "/fanout_check.json", filt=quiet,
+                             out=O + "/fanout_check.txt", ok=KEEP)
+        echo(grep(data, r"^== |^出到规则区外|^过孔|^\[\w+\] .*处$|^结论|^fanout check"))
+        return rc
 
     def step_finish(self):
         O, T0 = self.out("finish"), time.time()
@@ -713,6 +811,64 @@ class Build:
         return code
 
 
+def need_keys(step):
+    """Every key the pre-flight of `step` may name (NEEDS and WHEN)."""
+    return list(NEEDS.get(step, ())) + [k for w in WHEN.get(step, ()) for k in w]
+
+
+def _value(cfg, key):
+    """(value or None, where it is written: "board.toml [layout] decap_limit") of a NEEDS key."""
+    f, k = key.partition(":")[::2] if ":" in key else ("board.toml", key)
+    if not k:
+        return (True if os.path.isfile(cfg.path(f)) else None), f
+    d = cfg.data if f == "board.toml" else cfg.datafile(f) if f.endswith(".toml") else {}
+    for part in k.split("."):
+        d = d.get(part) if isinstance(d, dict) else None
+    sec, _, leaf = k.rpartition(".")
+    return d, "%s [%s]%s" % (f, sec, " " + leaf) if sec else "%s [%s]" % (f, leaf)
+
+
+def missing(cfg, step):
+    """What `step` lacks in the board's data (NEEDS, WHEN, files named by keys, the schematic pages' modules, the
+    template and stackup named): [text], empty when it can run."""
+    out = []
+    keys = list(NEEDS.get(step, ()))
+    for w in WHEN.get(step, ()):
+        if cfg.get(w[0]) is not None:
+            keys += list(w[1:])
+    for k in keys:
+        v, where = _value(cfg, k)
+        if v is None or v == "" or (k in NONEMPTY and not v):
+            out.append(where if not k.endswith(":") else "the file %s" % where)
+        elif k in FILE_KEYS and not os.path.isfile(cfg.path(v)):
+            out.append("the file %s (%s)" % (v, where))
+    if step == "sch" and cfg.get("schematic.pages"):
+        for p in cfg.get("schematic.pages"):
+            if not isinstance(p, dict) or not all(p.get(k) is not None for k in ("name", "number", "title")):
+                out.append("board.toml [schematic] pages: name, number and title of every page (%r)" % (p,))
+            elif not os.path.isfile(cfg.path(os.path.join("sch", p["name"] + ".py"))):
+                out.append("the page module sch/%s.py" % p["name"])
+    if step in ("project", "rules", "pcb-update"):
+        t, s = cfg.get("board.template"), cfg.get("board.stackup")
+        if t and not os.path.isfile(os.path.join(paths.TEMPLATES, t, t + ".kicad_pro")):
+            out.append("board.toml board.template = %r: there is no templates/%s/%s.kicad_pro" % (t, t, t))
+        if s and not os.path.isfile(os.path.join(paths.DATA, "stackups", s + ".toml")):
+            out.append("board.toml board.stackup = %r: there is no Tools/KiCadDesignTools/data/stackups/%s.toml" % (s, s))
+    return out
+
+
+def preflight(cfg, steps):
+    """Print what each of `steps` lacks -> True when every one can run."""
+    bad = [(s, missing(cfg, s)) for s in steps]
+    bad = [(s, m) for s, m in bad if m]
+    for s, m in bad:
+        print("step %s: missing %s" % (s, "; ".join(m)))
+    if bad:
+        print("nothing run: fill these in (the skeleton templates/skeleton has a line on each key; the keys in "
+              "Tools/KiCadDesignTools/README.md), then run the step again")
+    return not bad
+
+
 def all_steps(cfg):
     """The steps of `all`: board.toml [build] all, or ALL (a board built from its data files alone)."""
     steps = list(cfg.get("build.all", ALL))
@@ -738,9 +894,26 @@ def _repo_path(p):
     return os.path.normpath(p if os.path.isabs(p) else os.path.join(paths.REPO, p))
 
 
+def template_name(src):
+    """The board name of a template folder ([board] name of its board.toml). Read without config's checks: the
+    skeleton has no layer roles yet."""
+    import tomllib
+    p = os.path.join(src, "board.toml")
+    try:
+        with open(p, "rb") as f:
+            name = tomllib.load(f).get("board", {}).get("name")
+    except FileNotFoundError:
+        raise config.ConfigError("no board.toml in %s" % src)
+    except tomllib.TOMLDecodeError as e:
+        raise config.ConfigError("%s: %s" % (p, e))
+    if not name:
+        raise config.ConfigError("%s: [board] name is missing" % p)
+    return name
+
+
 def init(name, src=None, parent=None, dry=False):
-    """A new board folder <parent>/<name> from a template folder: its data files, the template's board name replaced.
-    -> exit code (0 written, 2 refused)."""
+    """A new board folder <parent>/<name> from a template folder (default the skeleton): its data files, the
+    template's board name replaced. -> exit code (0 written, 2 refused)."""
     import fnmatch
     src = _repo_path(src or INIT_FROM)
     parent = _repo_path(parent or ".")
@@ -749,7 +922,7 @@ def init(name, src=None, parent=None, dry=False):
         print("init: %r is not a Python name (the board folder is imported as a package: letters, digits, _)" % name)
         return 2
     try:
-        old = config.load(src)
+        old_name = template_name(src)
     except config.ConfigError as e:
         print("init: the template %s: %s" % (src, e))
         return 2
@@ -773,11 +946,11 @@ def init(name, src=None, parent=None, dry=False):
                 files.append(os.path.relpath(os.path.join(root, n), src))
     # the folder path first (comments and commands naming the template's folder), then the bare board name
     subs = [(rel_src, rel_dst), (rel_src.replace("/", "\\"), rel_dst.replace("/", "\\")),
-            (rel_src.replace("/", "."), rel_dst.replace("/", ".")), (old.name, name)]
-    print("# init %s from %s (template board %s): %d files" % (rel_dst, rel_src, old.name, len(files)))
+            (rel_src.replace("/", "."), rel_dst.replace("/", ".")), (old_name, name)]
+    print("# init %s from %s (template board %s): %d files" % (rel_dst, rel_src, old_name, len(files)))
     renamed = edited = 0
     for f in files:
-        to = f.replace(old.name, name)
+        to = f.replace(old_name, name)
         a, b = os.path.join(src, f), os.path.join(dst, to)
         text = os.path.splitext(f)[1].lower() in TEXT
         if dry:
@@ -795,11 +968,22 @@ def init(name, src=None, parent=None, dry=False):
         renamed += to != f
     if dry:
         return 0
-    cfg = config.load(dst)
     print("wrote %s: %d files (%d renamed, %d with the name replaced); board %s, package %s" % (
-        rel_dst, len(files), renamed, edited, cfg.name, cfg.package))
-    print("next: python -m Tools.KiCadDesignTools.build %s all   (or one step at a time, in this order: %s)"
-          % (rel_dst, " | ".join(all_steps(cfg))))
+        rel_dst, len(files), renamed, edited, name, rel_dst.replace("/", ".")))
+    try:
+        cfg = config.load(dst)
+        steps = all_steps(cfg)
+    except config.ConfigError as e:
+        # the skeleton: no layer roles yet
+        print("board.toml: %s" % e)
+        print("next: fill in the data files (each key has a commented line saying what it is), first board.toml [board] "
+              "(%s) and [layers] roles; then python -m Tools.KiCadDesignTools.build %s project; every step lists what it "
+              "still lacks" % (", ".join(k.split(".")[1] for k in PROJECT_KEYS + ("board.profile",)), rel_dst))
+        return 0
+    lack = [s for s in steps if missing(cfg, s)]
+    print("next: python -m Tools.KiCadDesignTools.build %s all   (or one step at a time, in this order: %s)%s"
+          % (rel_dst, " | ".join(steps), "; the data lack what the steps %s need (a step lists it)" % ", ".join(lack)
+             if lack else ""))
     return 0
 
 
@@ -861,11 +1045,26 @@ def main(argv):
     if len(args) != 2:
         print(__doc__)
         return 2
+    try:
+        steps = all_steps(cfg) if step == "all" else [step]
+        if not preflight(cfg, steps):                # what the board's data lacks, before anything runs (also --dry-run)
+            return 2
+    except config.ConfigError as e:
+        print("board data: %s" % e)
+        return 2
+    if step in BOARD_FILE and not flags["--dry-run"] and not os.path.isfile(cfg.pcb):
+        print("step %s: there is no %s yet: run the project step (and sch, pcb-update for the parts) first"
+              % (step, os.path.basename(cfg.pcb)))
+        return 2
     b = Build(cfg, out or os.path.join(cfg.dir, "out"), dry=flags["--dry-run"], skip_match=flags["--skip-match"], upto=upto,
               render=not flags["--no-render"])
     if flags["--dry-run"]:
         print("# dry run: %s %s (out %s)" % (cfg.name, step, b.out_root))
-        return getattr(b, "step_" + step.replace("-", "_"))()
+        try:
+            return getattr(b, "step_" + step.replace("-", "_"))()
+        except config.ConfigError as e:
+            print("step %s stopped: %s" % (step, e))
+            return 2
     locks = heavy.kicad_lock(cfg.dir)
     if locks and not (step == "finish" and os.environ.get("FINISH_BOARD")):
         print("KiCad has the project open (%s): nothing written" % ", ".join(locks))
@@ -881,6 +1080,9 @@ def main(argv):
         except Stop as s:
             print("step %s stopped: %s" % (step, s))
             return s.code
+        except config.ConfigError as e:                 # a value the pre-flight does not list: named, no traceback
+            print("step %s stopped: %s" % (step, e))
+            return 2
 
 
 if __name__ == "__main__":
