@@ -1,0 +1,35 @@
+# Placement of rk3568_ddr3_core, applied by the layout step (Tools.KiCadDesignTools.placement.place):
+#   D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.placement.place rk3568_ddr3_core
+# Local frame (mm): origin at the board's top-left corner ([board] origin), x right, y down. A part is [x, y, rot] or
+# [x, y, rot, "B"] (bottom); rotations are KiCad's (counter-clockwise seen from the top). A part may instead stand
+# beside one listed before it: { east_of = "<ref>", gap = <mm>, rot = <deg>, along = <mm> } (or west_of, north_of,
+# south_of). Every part not listed is parked below the board. Format in detail: placement/place.py.
+
+[outline]                        # Edge.Cuts: a rectangle with rounded corners
+# width = <mm>
+# height = <mm>
+# corner_r = <mm>
+
+[bodies]                         # package bodies (w, h) at rotation 0 of the parts with a rule area
+# <ref> = [<w>, <h>]
+
+# Rule areas on every copper layer, every flag off: package body + margin (the fine-pitch exceptions, RUL-5); optional
+# F.Cu-only no-pour keep-outs over the same rectangles. Their names are the rule file's: make_project writes the
+# profile's area rules for exactly these names (the block between the "rule areas" markers of the .kicad_dru).
+[rule_areas]
+margin = 1.0                     # package outline + 1 mm on every side (issue 48; DESIGN 7)
+# The SoC and the two DDR3 parts (A west of the SoC, B north of it: issue 34). ref and no_pour are filled in with the
+# references of the schematic (stage 2) and the placement (stage 3); the names are the rule file's.
+areas = [
+    { name = "BGA_SOC", label = "RK3568" },
+    { name = "BGA_DDR_A", label = "DDR3 A" },
+    { name = "BGA_DDR_B", label = "DDR3 B" },
+]
+
+[pads]
+# mask_margin_zero = ["<ref>", ...]   # pads with a solder-mask opening equal to the pad (a profile exception)
+
+[park]
+# skip = ["<reference prefix>", ...]  # parts not parked (the fiducials are the finish step's)
+
+[parts]                          # every placed part: <ref> = [x, y, rot] or [x, y, rot, "B"], or beside another

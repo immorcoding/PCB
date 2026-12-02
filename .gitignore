@@ -40,3 +40,6 @@ templates/demo_board/sym-lib-table
 templates/demo_board/*.busroute.json
 templates/demo_board/*.finish.json
 templates/demo_board/*.pdf
+
+# RK3568 core-block verification board: build outputs (the steps write them again)
+rk3568_ddr3_core/out/

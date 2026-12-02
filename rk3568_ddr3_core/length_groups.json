@@ -1,0 +1,6 @@
+{
+  "_": "Length groups (DESIGN.md section 6; the numbers in section 8, 本板取值), read by Tools.KiCadDesignTools.rules.len_rules, which writes them as rules into the generated block at the end of the rule file. groups: {rule, members (a rule condition), ref or ref_pair, lo, hi (mm relative to the reference), cap, limit, source, why, same_layer, by_path, branch}; fixed: {rule, members, constraint, why}; sums: {name, nets, max}. Every field: rules/len_rules.py. None yet: empty lists.",
+  "groups": [],
+  "fixed": [],
+  "sums": []
+}

@@ -1,0 +1,15 @@
+# Copper region sketch of rk3568_ddr3_core (LAY-1, PWR-1, 3, 7, 8), read by Tools.KiCadDesignTools.copper.cu_sketch (format
+# and checks in its docstring). This text is the source of every pour; a zone dragged in KiCad is read back into it
+# before anything else runs. Coordinates: mm from the board's top-left corner, x right, y down. Edges 0 / 45 / 90
+# degrees only. board.toml [copper] sketch names this file.
+#
+# The parameters, then one region per pour (uncomment and fill in when the copper plan is drawn):
+# origin <x> <y>              # = board.toml [board] origin
+# planes <L> ...              # the plane layers (the ground and power roles of board.toml [layers])
+# gap <mm>                    # plane layers: between regions of different nets (PWR-8; DESIGN.md 本板取值)
+# clearance <mm>              # outer layers: local pour to anything else
+# plane_clearance <mm>        # zone clearance written on plane layers
+# minwidth <mm>               # narrowest drawn part (DESIGN.md 本板取值)
+#
+# region <name> <net> <layer> [whole] [priority=N] [clearance=mm] [minwidth=mm] [islands=keep|remove]
+#   x,y  x,y  x,y ...

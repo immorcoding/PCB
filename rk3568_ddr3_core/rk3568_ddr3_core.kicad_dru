@@ -1,0 +1,128 @@
+(version 1)
+# Custom DRC rules of the RK3568 + DDR3 core-block verification board (rk3568_ddr3_core). Rule profile C
+# (docs/rule-profiles/C-bga-065.md): the 15 rules of templates/C-bga-065/C-bga-065.kicad_dru, copied by
+# Tools.KiCadDesignTools.project.make_project on 2026-12-02 (the rule-area block between its markers is written by
+# make_project for the areas of place.toml [rule_areas]), with this board's changes and own rules (DESIGN 7; approved by
+# the user 2026-11-26 in issue 48, RUL-5):
+#   via_size              smallest via outside the rule areas 0.40 / 0.20 (the profile's 0.45 / 0.20)
+#   ddr3_via_clearance    DDR lines 0.15 mm from another net's via pad outside the rule areas
+# The per-area values of issue 48 (SoC area tracks 0.09 - 0.1016; DDR3 areas 0.1016, via 0.4 / 0.2, clearance 0.127)
+# are NOT written yet: the generated area rules give every area the profile's values (OPEN.md item 4). The block at
+# the end is the length windows of rules.len_rules (empty until the net names exist, stage 2).
+# Later rules override earlier ones.
+#
+# ANY syntax error silently disables this WHOLE file (kicad-cli reports nothing). Known traps:
+# angles are unitless ("135", not "135deg"); min_resolved_spokes takes a bare number ("2", not "(min 2)");
+# every other number needs a unit; no '#' comment after a rule line; '==' not '='.
+# A misspelt net class, net, rule area or function name does NOT disable the file: that one rule just
+# matches nothing. After every edit run the driver's rules step (canary, behaviour of every rule on the fixture
+# board, the count of rules that match no object on the real board).
+#
+# Outside the BGA rule areas: track >= 0.1016, clearance 0.127 (net classes), via >= 0.40 / 0.2 (this board).
+# Inside the rule areas (package outline + 1 mm, all layers): signal track exactly 0.09, clearance >= 0.09,
+# via >= 0.30 / 0.15 (annular ring 0.075). These are exceptions the user approves per board (RUL-5). The areas are
+# the board's: their names are those of place.toml [rule_areas] areas, which make_project writes into the block below.
+
+# --- Track width (AD Width rules, min / preferred / max) ---
+(rule "signal_width"
+  (condition "A.Type == 'Track'")
+  (constraint track_width (min 0.1016mm) (opt 0.2032mm) (max 0.8128mm)))
+
+(rule "pwr_width"
+  (condition "A.Type == 'Track' && A.NetClass == 'PWR'")
+  (constraint track_width (min 0.1524mm) (opt 0.3048mm) (max 2.54mm)))
+
+# --- Holes and vias ---
+# 0.15 is the small via drill inside the rule areas, 3.3 leaves room for 3.2 mm M3 holes.
+(rule "hole_range"
+  (constraint hole_size (min 0.15mm) (max 3.3mm)))
+
+# This board (issue 48, DESIGN 7): signal vias outside the ball fields 0.4 / 0.2, supply vias 0.5 / 0.3; the profile's
+# 0.45 / 0.20 and annular 0.125 lowered to 0.40 / 0.20 and 0.10.
+(rule "via_size"
+  (condition "A.Type == 'Via'")
+  (constraint hole_size (min 0.2mm) (max 0.762mm))
+  (constraint via_diameter (min 0.4mm) (max 1.27mm))
+  (constraint annular_width (min 0.1mm)))
+
+# JLC: plated component holes need 0.28 mm to tracks and 0.3 mm to inner copper (vias: 0.2, board setting),
+# and 0.45 mm hole edge to hole edge (vias: 0.2; the board setting is 0.254).
+(rule "pth_hole_clearance"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
+  (constraint hole_clearance (min 0.3mm)))
+
+(rule "pth_hole_to_hole"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
+  (constraint hole_to_hole (min 0.45mm)))
+
+# >>> rule areas: written by Tools.KiCadDesignTools.project.make_project from place.toml [rule_areas] -- do not edit between the markers
+# Rule areas (place.toml [rule_areas]): BGA_SOC, BGA_DDR_A, BGA_DDR_B
+# The rules of the BGA rule areas, after the general width and via rules (they override them inside the areas) and
+# before xtal_width (which overrides them).
+#
+# A track that touches a rule area (also one that crosses its edge) may be 0.09.
+(rule "bga_width"
+  (condition "A.Type == 'Track' && (A.intersectsArea('BGA_SOC') || A.intersectsArea('BGA_DDR_A') || A.intersectsArea('BGA_DDR_B'))")
+  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 2.54mm)))
+
+# A signal track that lies wholly inside a rule area must be exactly 0.09. Scripts change width 0.3 mm
+# outside the area edge; DRC judges each segment, so the change has to be at least half a track width outside.
+(rule "bga_width_inside"
+  (condition "A.Type == 'Track' && A.NetClass != 'PWR' && (A.enclosedByArea('BGA_SOC') || A.enclosedByArea('BGA_DDR_A') || A.enclosedByArea('BGA_DDR_B'))")
+  (constraint track_width (min 0.09mm) (opt 0.09mm) (max 0.09mm)))
+
+# Small vias only when the whole via is inside a rule area (enclosedByArea, not intersectsArea: a via
+# that straddles the edge keeps the outside limits). No small via outside: change the placement instead.
+(rule "bga_via"
+  (condition "A.Type == 'Via' && (A.enclosedByArea('BGA_SOC') || A.enclosedByArea('BGA_DDR_A') || A.enclosedByArea('BGA_DDR_B'))")
+  (constraint hole_size (min 0.15mm) (max 0.762mm))
+  (constraint via_diameter (min 0.3mm) (max 1.27mm))
+  (constraint annular_width (min 0.075mm)))
+
+# The two Type tests keep pours out of this rule: intersectsArea() is true for a whole pour as soon as it
+# overlaps a rule area, and the pour would then be filled at 0.09 mm everywhere on the board (issue 16).
+(rule "bga_clearance"
+  (condition "A.Type != 'Zone' && B.Type != 'Zone' && (A.intersectsArea('BGA_SOC') || A.intersectsArea('BGA_DDR_A') || A.intersectsArea('BGA_DDR_B'))")
+  (constraint clearance (min 0.09mm)))
+# <<< rule areas
+
+# Crystal lines keep 0.254 everywhere (no exception inside the areas). After the area rules so that it wins.
+(rule "xtal_width"
+  (condition "A.Type == 'Track' && A.NetClass == 'XTAL'")
+  (constraint track_width (min 0.254mm) (opt 0.254mm) (max 0.254mm)))
+
+# --- Corners: no 90-degree or acute bends (interior angle >= 135) ---
+# 134 rather than 135: KiCad measures some exact 45-degree turns as 134.9999 and flags them.
+# Also reports 90-degree T-junctions; triage those case by case.
+(rule "corner_angle"
+  (constraint track_angle (min 134)))
+
+# --- Shortest segment (small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
+(rule "min_segment"
+  (condition "A.Type == 'Track'")
+  (constraint track_segment_length (min 0.1mm)))
+
+# --- Pour connection: thermal relief for through-hole, solid for SMD ---
+(rule "tht_thermal"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
+  (constraint zone_connection thermal_reliefs)
+  (constraint thermal_spoke_width (min 0.254mm))
+  (constraint thermal_relief_gap (min 0.254mm))
+  (constraint min_resolved_spokes 2))
+
+(rule "smd_solid"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'SMD'")
+  (constraint zone_connection solid))
+
+# ---- the board's own rules (DESIGN 7, 8) ----
+# DDR lines (net classes DDR3 and DDR3_DIFF) keep 0.15 mm from the pad of another net's via outside the rule areas
+# (issue 48; Rockchip HS p.27 item 9, 6 mil). Inside the ball fields it does not apply (the profile's 0.09 there).
+# The rule-area names are those of place.toml [rule_areas]: rename them here too.
+(rule "ddr3_via_clearance"
+  (condition "A.Type == 'Track' && (A.NetClass == 'DDR3' || A.NetClass == 'DDR3_DIFF') && B.Type == 'Via' && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
+  (constraint clearance (min 0.15mm)))
+
+# The board's own rules (buses, lengths, via counts) go above this line; the block below is the length windows that
+# Tools.KiCadDesignTools.rules.len_rules writes from length_groups.json (it must stay last in the file).
+# >>> generated by Tools.KiCadDesignTools.rules.len_rules from length_groups.json -- do not edit between the markers
+# <<< generated
