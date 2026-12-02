@@ -260,7 +260,7 @@ class Settings:
     def __init__(self, d):
         if not isinstance(d, dict) or "groups" not in d:
             raise RouteError("TUNING needs a dict with 'groups'")
-        bad = set(d) - set(DEFAULTS) - {"groups"}
+        bad = set(d) - set(DEFAULTS) - {"groups", "pair"}     # "pair": the pair limits (routing.busroute.pair_check)
         if bad:
             raise RouteError("TUNING: unknown key(s) %s" % ", ".join(sorted(bad)))
         miss = sorted(set(DEFAULTS) - set(d))                # every limit from the routes file: no fallback (issue 79)

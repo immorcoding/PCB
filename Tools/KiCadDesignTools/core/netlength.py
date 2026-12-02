@@ -31,7 +31,8 @@ merge tracks, optimise traces in pads; tests/len_rules checks every rule against
   4. a joined line that starts (or ends) exactly on a pad's centre and inside its polygon: from the centre straight
      to where the line leaves the pad, then on as drawn (clipLineToPad); a bend inside a pad is so measured short
      (docs/tools.md K53)
-  5. track = the folded lines (arcs by their true length); die = the pad-to-die of every pad given; length = track +
+  5. track = the folded lines (an arc: KiCad's radius times angle about KiCad's own centre, kicad_arc_centre, when
+     `origin` is given; the exact circle without it); die = the pad-to-die of every pad given; length = track +
      via + die. The SoC side's in-package length enters only through its pads' die_length in the board (#35: written
      into the board's copy of the footprint; the memory side has none); this module adds what the board holds.
 A fold that would start inside an arc (the line leaves the pad or via on an arc) is left as drawn and counted in
@@ -84,6 +85,101 @@ def arc_center(a, m, b):
     return (ux, uy), math.hypot(ax - ux, ay - uy)
 
 
+def _div(a, b):
+    """a / b with IEEE semantics (C++ double division: x / 0 = +-inf, 0 / 0 = nan)."""
+    if b != 0:
+        return a / b
+    if a == 0 or a != a:
+        return math.nan
+    return math.copysign(math.inf, a) * math.copysign(1.0, b)
+
+
+def _floor(x):
+    return math.floor(x) if math.isfinite(x) else x
+
+
+def kicad_arc_centre(s, m, e):
+    """The centre KiCad 10.0.8 gives the arc s -> m -> e (CalcArcCenter of libs/kimath/src/trigo.cpp, the VECTOR2I
+    overload: points and result in integer nm of the board file, absolute). It snaps the centre to a 100 nm, else a
+    10 nm grid when that lies within its own error estimate, so an arc's radius and angle (and its length in DRC)
+    differ from the exact circle through the three points: up to about 50 nm on an arc of radius 0.09 mm."""
+    S, M, E = [(float(p[0]), float(p[1])) for p in (s, m, e)]
+    if max(S[0], M[0], E[0]) - min(S[0], M[0], E[0]) < 5.0 and max(S[1], M[1], E[1]) - min(S[1], M[1], E[1]) < 5.0:
+        cx, cy = (S[0] + M[0] + E[0]) / 3.0, (S[1] + M[1] + E[1]) / 3.0
+        return (_kiround(cx), _kiround(cy))
+    y21, x21, y32, x32 = M[1] - S[1], M[0] - S[0], E[1] - M[1], E[0] - M[0]
+    if (x21 == 0.0 and y32 == 0.0) or (y21 == 0.0 and x32 == 0.0):
+        return (_kiround((S[0] + E[0]) / 2.0), _kiround((S[1] + E[1]) / 2.0))
+    eps = 2.220446049250313e-16
+    if x21 == 0.0:
+        x21 = eps
+    if x32 == 0.0:
+        x32 = -eps
+    aS, bS = _div(y21, x21), _div(y32, x32)
+    daS = aS * math.hypot(_div(0.5, y21), _div(0.5, x21))
+    dbS = bS * math.hypot(_div(0.5, y32), _div(0.5, x32))
+    if aS == bS:
+        if S == E:
+            return (_kiround((S[0] + M[0]) / 2.0), _kiround((S[1] + M[1]) / 2.0))
+        aS += eps
+        bS -= eps
+    if aS == 0.0:
+        aS = 1e-10
+    if bS == 0.0:
+        bS = 1e-10
+    r2 = 0.7071067811865476                                         # M_SQRT1_2
+    sq = lambda *v: math.sqrt(sum(x * x for x in v))
+    ab = aS * bS * (S[1] - E[1])
+    dab = ab * sq(_div(daS, aS), _div(dbS, bS), _div(r2, S[1] - E[1]))
+    bsm = bS * (S[0] + M[0])
+    dbsm = bsm * sq(_div(dbS, bS), _div(r2, S[0] + M[0]))
+    ame = aS * (M[0] + E[0])
+    dame = ame * sq(_div(daS, aS), _div(r2, M[0] + E[0]))
+    tw = 2 * (bS - aS)
+    dtw = 2 * math.sqrt(dbS * dbS + daS * daS)
+    num = ab + bsm - ame
+    dnum = sq(dab, dbsm, dame)
+    cx = _div(ab + bsm - ame, tw)
+    dcx = cx * math.sqrt(_div(dnum, num) ** 2 + _div(dtw, tw) ** 2)
+    ny = (S[0] + M[0]) / 2.0 - cx
+    dny = math.sqrt(1.0 / 8.0 + dcx * dcx)
+    first = _div(ny, aS)
+    dfirst = first * math.sqrt(_div(dny, ny) ** 2 + _div(daS, aS) ** 2)
+    cy = first + (S[1] + M[1]) / 2.0
+    dcy = math.sqrt(dfirst * dfirst + 1.0 / 8.0)
+    r100x, r100y = _floor((cx + 50.0) / 100.0) * 100.0, _floor((cy + 50.0) / 100.0) * 100.0
+    r10x, r10y = _floor((cx + 5.0) / 10.0) * 10.0, _floor((cy + 5.0) / 10.0) * 10.0
+    if abs(r100x - cx) < dcx and abs(r100y - cy) < dcy:
+        cx, cy = r100x, r100y
+    elif abs(r10x - cx) < dcx and abs(r10y - cy) < dcy:
+        cx, cy = r10x, r10y
+    return (_kiround(cx), _kiround(cy))
+
+
+def _kiround(v):
+    """KiROUND: to the nearest integer, halves away from zero."""
+    return int(math.floor(v + 0.5)) if v >= 0 else -int(math.floor(-v + 0.5))
+
+
+def kicad_arc_length(s, m, e):
+    """An arc's length as KiCad 10.0.8 measures it (SHAPE_ARC::GetLength, PCB_ARC::GetLength): the radius from KiCad's
+    centre (kicad_arc_centre) to the start, times the angle at that centre from start to end, the way the mid point
+    turns. Points in integer nm, absolute; result in nm."""
+    c = kicad_arc_centre(s, m, e)
+    if tuple(s) == tuple(e):
+        return 2 * math.pi * math.dist(s, c)
+    r = math.hypot(s[0] - c[0], s[1] - c[1])
+    t0 = math.degrees(math.atan2(s[1] - c[1], s[0] - c[0]))
+    t1 = math.degrees(math.atan2(e[1] - c[1], e[0] - c[0]))
+    ang = t1 - t0
+    ccw = (e[0] - m[0]) * (s[1] - m[1]) - (e[1] - m[1]) * (s[0] - m[0]) > 0        # SHAPE_ARC::IsCCW
+    if ccw and ang < 0:
+        ang += 360.0
+    elif not ccw and ang > 0:
+        ang -= 360.0
+    return abs(r * math.radians(ang))
+
+
 def arc_length(a, m, b):
     """True length of the arc a -> m -> b (the chord when the points are collinear); any unit."""
     c, r = arc_center(a, m, b)
@@ -96,8 +192,14 @@ def arc_length(a, m, b):
     return sweep * r
 
 
-def _elem_len(e):
-    return math.dist(e[0], e[-1]) if len(e) == 2 else arc_length(*e)
+def _elem_len(e, org=None):
+    """Length of an element in nm: a segment as drawn; an arc as KiCad measures it when `org` (the frame's origin in
+    the board file, integer nm) is given, else the exact circle."""
+    if len(e) == 2:
+        return math.dist(e[0], e[-1])
+    if org is None:
+        return arc_length(*e)
+    return kicad_arc_length(*[(p[0] + org[0], p[1] + org[1]) for p in e])
 
 
 def _inside_poly(p, poly):
@@ -181,8 +283,8 @@ class _Line:
     def reverse(self):
         self.el = [tuple(reversed(e)) for e in reversed(self.el)]
 
-    def length(self):
-        return sum(_elem_len(e) for e in self.el) / NM
+    def length(self, org=None):
+        return sum(_elem_len(e, org) for e in self.el) / NM
 
 
 def _rev(e):
@@ -248,15 +350,19 @@ def _clip(line, from_start, inside, exit_pt, centre):
 
 
 # ----------------------------------------------------------------------------------------------- the measure
-def measure(tracks, vias, pads, via_h, order=default_order):
-    """The length of the given items as KiCad's DRC counts them (module text). -> dict (mm)."""
+def measure(tracks, vias, pads, via_h, order=default_order, origin=None):
+    """The length of the given items as KiCad's DRC counts them (module text). -> dict (mm).
+    origin: where the frame's (0, 0) lies in the board file (mm); with it an arc is measured from KiCad's own centre
+    (kicad_arc_centre, which depends on the absolute position), without it on the exact circle (they differ by up to
+    about 50 nm on an arc of radius 0.09 mm)."""
+    org = None if origin is None else _k(origin)
     lines = []
     for t in tracks:
         layer, pts = t[0], [_k(p) for p in t[1:]]
         if pts[0] == pts[-1] and len(pts) == 2:
             continue
         lines.append(_Line(layer, [tuple(pts)]))
-    drawn = sum(ln.length() for ln in lines)
+    drawn = sum(ln.length(org) for ln in lines)
     vs = [(_k(p), d * NM / 2) for p, d in vias]
     pd = [(p, _k(p.pos)) for p in pads]
     # 1. via heights from the layers of the lines ending on each via (before the join, as KiCad)
@@ -306,7 +412,7 @@ def measure(tracks, vias, pads, via_h, order=default_order):
                 unmodelled += _clip(ln, False, ins, ex, c) == "arc"
     layers = {}
     for ln in lines:
-        layers[ln.layer] = layers.get(ln.layer, 0.0) + ln.length()
+        layers[ln.layer] = layers.get(ln.layer, 0.0) + ln.length(org)
     track = sum(layers.values())
     die = sum(float(getattr(p, "die", 0.0) or 0.0) for p in pads)
     return {"length": track + via_mm + die, "track": track, "via": via_mm, "die": die, "layers": layers,

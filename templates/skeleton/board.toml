@@ -73,6 +73,20 @@ name = "skeleton"
 [power]
 # ground = "<net>"               # the ground net: never routed, a via at each pad (PWR-5)
 # bus_prefix = "<prefix>"        # optional: nets of the bus group, obstacles of the BGA power group
+# nets = ["<net or pattern>", ...]   # optional: the supply nets (the BGA fan-out's supply balls, planning.fanout)
+
+# Optional: fan.toml in this folder, the BGA fan-out's data (format: planning/fanout/data.py); with it the route step
+# also runs the fan-out check (planning.fanout.check), without it the check is left out.
+
+# [[pairs.group]]                # optional: differential pairs (len_rules' rules, busroute.pair_check; RTE-16)
+# name = "<group>"               # rule names <name>_skew, <name>_gap
+# bases = ["<pattern>", ...]     # pair base names (the _P / _N nets)
+# skew = <mm>                    # intra-pair working target
+# limit = <mm>                   # electrical intra-pair limit
+# gap = { <L> = <mm> }           # gap per layer
+# uncoupled = <mm>               # optional: uncoupled-length budget (without it the column is only reported)
+# source = "<where the numbers come from>"
+# (the pairs' geometry limits are the routes file's TUNING["pair"]: ear_max, ear_legs, amp_max, via_pitch, gnd_via, guard)
 
 [power.bga]                      # copper.bga_power's choices; copper_table reads gnd_via_max
 # gnd_via_max = <mm>             # a capacitor's own ground via: pad edge to via centre (LAY-5)

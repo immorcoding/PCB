@@ -42,6 +42,7 @@ Next id: RUL-13
 - 2026-11-26 · friction · RUL-1 · 模板 C 的网络类匹配 `*/-*` 把 12 个带 `/-/` 的 RK 引脚全名分进了 PWR 类；正式起板用短网络名。
 - 2026-11-30 · cite · RUL-1 · [issue 72](https://github.com/immorcoding/PCB/issues/72)：`escape_check` 的板边带宽不再是代码里的 0.3，改成规则文件的铜到板边间距加半个区外线宽（规格档 C 下是 0.3048）；基准的数没变。
 - 2026-12-01 · friction · RUL-1 · [issue 74](https://github.com/immorcoding/PCB/issues/74)：规则读取每块板只给一套区内值，`fan.toml` 只好按 BGA 覆盖 `width`、`clearance`、`via_size`，成了规则数值的第二份；和 [issue 79](https://github.com/immorcoding/PCB/issues/79) 留下的“每个规则区各自的取值”是同一个缺口。
+- 2026-12-01 · friction · RUL-1 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：差分对有两处声明：分配步读 `fan.toml [pairs] suffix` 和 `[[bga.<ref>.pair]]`，检查只读 `board.toml [[pairs.group]]`。并到 `[[pairs.group]]` 的事交给了 [issue 75](https://github.com/immorcoding/PCB/issues/75)。
 - 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic

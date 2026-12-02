@@ -101,7 +101,7 @@ def build(f, cfg, board):
         f.case("c01", "区内两根 0.09 的线，间距 0.10"); f.pair("N20", "N21", 17, 11, 0.09, 0.10, 3)
         f.case("c02", "区内间距 0.08：低于 0.09", {(C, "bga_clearance")}); f.pair("N22", "N23", 17, 12, 0.09, 0.08, 3)
     # KiCad names the net class in a clearance violation ("netclass 'Default'") only when the rule file has a clearance
-    # rule of its own; without one (no rule area, so no bga_clearance) it names no source (docs/tools.md K64)
+    # rule of its own; without one (no rule area, so no bga_clearance) it names no source (docs/tools.md K67)
     cls = "Default" if any("clearance" in r[2] for r in drc_probe.parse_rules(open(cfg.dru, encoding="utf-8").read())) else None
     f.case("c03", "区外间距 0.10：低于网络类的 0.127", {(C, cls)}); f.pair("N24", "N25", X, 44, 0.1016, 0.10)
     f.case("c04", "区外间距 0.13"); f.pair("N26", "N27", X, 45, 0.1016, 0.13)

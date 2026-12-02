@@ -36,6 +36,7 @@ Next id: LAY-12
 - 2026-11-28 · friction · LAY-2 · [#52](https://github.com/immorcoding/PCB/issues/52)：第三项指标“每路电源的焊盘和过孔能不能连成一块”要跨 L3、背面、顶层三层一起判：EVB1 靠背面球区下的小铜皮和顶层“井”字连线把被地球隔开的同一路球连起来。
 
 - 2026-11-30 · friction · LAY-2 · [issue 70](https://github.com/immorcoding/PCB/issues/70)：摆位工具通用化后（任意一侧、多个主芯片），颗粒间距在决定票上按球区到球区定（7.5 mm），`place.toml` 的 `gap` 按封装本体算，两个口径对不上；`place_check` 现在两种都列。数据文件加 `gap_from` 的事并进 [issue 71](https://github.com/immorcoding/PCB/issues/71)。
+- 2026-12-01 · cite · LAY-2 · [issue 73](https://github.com/immorcoding/PCB/issues/73)：BGA 的通道容量改由 `planning.fanout.check` 读板子判，`escape_check` 遇到球阵注明“容量不在此判”（#45 的决定）。
 ## placement
 
 摆放的顺序、间隔和算法。

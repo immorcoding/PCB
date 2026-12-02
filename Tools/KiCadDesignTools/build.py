@@ -23,7 +23,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
   route       every [[route.group]] stripped, placement, pours, the groups rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
-              measures, plane slots, escape check, canary, pictures, placement check, table
+              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), canary,
+              pictures, placement check, table
   finish      after every route: fiducials, inner pours and clean-up, stitching, silkscreen, teardrops, final DRC with
               schematic parity, canary, pictures (FINISH_BOARD=<copy> runs it on a copy, as build.sh did)
   checks      every rule of the rule file matches something (one DRC per rule, one at a time: about 30 minutes)
@@ -60,7 +61,7 @@ A step stops at the first child that fails and returns its exit code ("step <nam
 (a timeout: 124) or an expected output missing (a refill's DRC report: 3). A child whose exit code is a verdict
 (findings) does not stop the step; its code is reported in the step's last line, as build.sh did: the rule fixture,
 the canary, rule matching, len_rules, the schematic checks and kicad-happy, the line-order sketch builds, the groups'
-builds (their findings go to the tables), place_check, escape_check, the layout step's sketch check, the tables, the
+builds (their findings go to the tables), place_check, escape_check, the fan-out check, the layout step's sketch check, the tables, the
 finish step's clean-up (exit 10: keep-outs added, refill and run again) and the 3D renders.
 """
 import json, os, re, shutil, sys, time, collections
@@ -80,6 +81,7 @@ COPPER_TABLE = "Tools.KiCadDesignTools.copper.copper_table"  # the copper step's
 COPPER_VIEW = "Tools.KiCadDesignTools.views.copper_view"     # pictures of the filled copper ([copper_view])
 ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's table ([route.table])
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
+FANOUT_CHECK = "Tools.KiCadDesignTools.planning.fanout.check" # the BGA fan-out read from the board (fan.toml)
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
 INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
 # What a step cannot run without, checked before it runs anything (also with --dry-run): board.toml keys (dotted) and
@@ -621,6 +623,7 @@ class Build:
             self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(BRD, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
                       out=O + "/escape.txt", append=not first, ok=KEEP)
             first = False
+        FC = self.fanout_check(O, BRD)
         self.r.py("Tools.KiCadDesignTools.rules.dru_canary", BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         if self.skip_match:
             self.match_skipped(O, tee=False)
@@ -641,8 +644,22 @@ class Build:
             print(l)
             if l == part:
                 break
-        print("route step: %d s; group exits %s, place_check exit %s, table exit %s" % (time.time() - T0, codes, PC, RT))
+        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, table exit %s" % (
+            time.time() - T0, codes, PC, FC, RT))
         return 0
+
+    def fanout_check(self, O, board):
+        """The BGA fan-out check (planning.fanout.check) on `board` when the board folder has a fan.toml: its report
+        to <O>/fanout_check.txt and .json; the exit code is a verdict (0 holds, 1 failures, 2 data), "-" without a
+        fan.toml."""
+        if not os.path.isfile(os.path.join(self.cfg.dir, "fan.toml")):
+            print("== no fan.toml: BGA fan-out check not run")
+            return "-"
+        print("== BGA fan-out (Tools.KiCadDesignTools.planning.fanout.check)")
+        rc, data = self.r.py(FANOUT_CHECK, self.D, board, "--json", O + "/fanout_check.json", filt=quiet,
+                             out=O + "/fanout_check.txt", ok=KEEP)
+        echo(grep(data, r"^== |^出到规则区外|^过孔|^\[\w+\] .*处$|^结论|^fanout check"))
+        return rc
 
     def step_finish(self):
         O, T0 = self.out("finish"), time.time()
