@@ -1,6 +1,6 @@
 {
  "source": "U201 (STM32H743IIK6, UFBGA176+25, 0.65 mm pitch, pad 0.30) of the frozen board stm32h743_sdram (main, 2026-12-02; read only): ball names, nets and positions as planning.bga_dump reads them, moved so that the array stands at (20, 20); `areas` its rule area BGA_MCU moved the same way; `rules` the in-area values of that board's rule files (busroute Profile). Cut down to the keys planning.fanout reads",
- "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.3, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+ "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": 0.09, "clr": 0.09, "via": [0.3, 0.15]}}, "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
  "areas": {"BGA_MCU": {"rect": [14.0, 14.0, 26.0, 26.0]}},
  "pads": [
   {"ref": "U1", "num": "A1", "net": "SAI1_SD_B", "pos": [15.45, 15.45], "layers": ["L1"], "r": 0.15},

@@ -2,7 +2,7 @@
  "source": "probe/rk3568-tools 4830e48: rk3568_ddr3_core/probes/survey/out/plan/geo.json (planning.bga_dump of the survey board), cut down to the keys planning.fanout reads. Changed for issue 75: the 98 balls of the survey's 49 pairs carry the nets <base>_P / <base>_N (the survey paired them by pin name, e.g. DDR3_CLKP / DDR3_CLKN), so that board.toml [[pairs.group]] can declare them; `areas` is the rule area decided for this package (issue 48: the 19 x 19 mm body + 1 mm on each side), `rules` extend and min_seg are busroute's Profile defaults as bga_dump writes them",
  "fp": {"U1": {"pos": [20.0, 20.0], "rot": 0.0, "lib": "BGA-636_19x19mm_Layout28x28_P0.65mm"}},
  "layers": ["L1", "L2", "L3", "L4", "L5", "L6"],
- "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.3, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+ "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": 0.1016, "clr": 0.09, "via": [0.3, 0.15]}}, "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
  "areas": {"BGA_MCU": {"rect": [9.5, 9.5, 30.5, 30.5]}},
  "pads": [
   {"ref": "U1", "num": "A1", "net": "GND", "pos": [11.225, 11.225], "layers": ["L1"], "r": 0.15},

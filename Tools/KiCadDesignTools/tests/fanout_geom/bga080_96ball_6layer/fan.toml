@@ -1,15 +1,12 @@
-# The memory's fan-out: every signal layer, any side. Its rule area's values are not the board's one set of in-area
-# values (0.09 / 0.09, via 0.30 / 0.15) but the ones decided for this part (issue 48): track 0.1016, clearance 0.127,
-# via 0.4 / 0.2; dog-bones and ties of the supply and ground balls 0.254.
+# The memory's fan-out: every signal layer, any side. Its rule area's values are the ones decided for this part (issue
+# 48): track 0.1016, clearance 0.127, via 0.4 / 0.2, the rule area's own (geo.json `rules` area_values BGA_SDRAM;
+# on a board: place.toml [rule_areas], issue 130); dog-bones and ties of the supply and ground balls 0.254.
 geo = "geo.json"
 
 [solve]
 time = 60
 
 [bga.U1]
-width = 0.1016
-clearance = 0.127
-via_size = [0.4, 0.2]
 bone = 0.254
 tie = 0.254
 

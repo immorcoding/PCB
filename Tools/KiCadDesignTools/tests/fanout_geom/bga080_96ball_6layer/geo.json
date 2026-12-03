@@ -1,6 +1,6 @@
 {
  "source": "a 96-ball DDR3 x16 memory (FBGA-96, 9 x 13 mm, 0.8 mm pitch, two blocks of 3 x 16 balls): ball positions of KiCad 10.0.8's footprint Package_BGA:BGA-96_9.0x13.0mm_Layout2x3x16_P0.8mm, ball names of its symbol Memory_RAM:AS4C256M16D3 (the JEDEC ball-out), read 2026-12-02; the nets are made from the pin names (VDD, VDDQ -> VCC_DDR; VSS, VSSQ -> GND; NC: none; CK, DQS -> <base>_P / _N; the rest DDR_<name>). Pad 0.38 as decided for this part (issue 48, the EVB1 value; the KiCad footprint has 0.40). `areas`: the body + 1 mm on each side; `rules`: the profile-C values of the rule files the benchmark board gets (this BGA's own values are fan.toml's overrides)",
- "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.3, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+ "rules": {"area_values": {"BGA_SDRAM": {"w": 0.1016, "w_max": 0.1016, "clr": 0.127, "via": [0.4, 0.2]}}, "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
  "areas": {"BGA_SDRAM": {"rect": [14.5, 12.5, 25.5, 27.5]}},
  "pads": [
   {"ref": "U1", "num": "A1", "net": "VCC_DDR", "pos": [16.8, 14.0], "layers": ["L1"], "r": 0.19},

@@ -36,7 +36,7 @@ keeps the run with fewer refusals.
 """
 import math
 from .geom import G, R2, DIRS, RouteError, dot, right, fpt, ipt
-from .routes import split_widths, via_size
+from .routes import area_widths, split_widths, via_size
 from .checks import Scene
 
 SIDES = ("N", "E", "S", "W")
@@ -200,7 +200,7 @@ class Fanout:
                 p = fpt(pc[1])
                 items.append(sc.via(net, p, *via_size(pr, self.areas, net, p)))
             else:
-                items += [sc.seg(net, pc[0], a, c, w) for a, c, w in split_widths([fpt(p) for p in pc[1]], self.areas, pr.w_area, pr.width(net), pr.extend, pr.min_seg)]
+                items += [sc.seg(net, pc[0], a, c, w) for a, c, w in split_widths([fpt(p) for p in pc[1]], self.areas, area_widths(pr, self.areas), pr.width(net), pr.extend, pr.min_seg)]
         why = sc.conflict(items)
         if why:
             return "GAP " + why
@@ -219,7 +219,7 @@ class Fanout:
                     sc.add(sc.via(net, p, *(tuple(pc[2]) if len(pc) > 2 and pc[2] else via_size(self.profile, self.areas, net, p))))
                 else:
                     pts = [self.board.pad(q, net).pos if isinstance(q, str) else (float(q[0]), float(q[1])) for q in pc[1]]
-                    for a, c, w in split_widths(pts, self.areas, self.profile.w_area, self.profile.width(net), self.profile.extend, self.profile.min_seg):
+                    for a, c, w in split_widths(pts, self.areas, area_widths(self.profile, self.areas), self.profile.width(net), self.profile.extend, self.profile.min_seg):
                         sc.add(sc.seg(net, pc[0], a, c, w))
         used, leads, refused, plan = {}, {}, {}, []
         for ball, spec in reqs.items():

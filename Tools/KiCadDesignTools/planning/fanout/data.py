@@ -5,8 +5,10 @@ all start from here.
 fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else optional):
 
     geo = "out/plan/geo.json"        # planning.bga_dump's output, relative to the board folder (the default); the
-                                     # tool reads `pads` (ref, num, net, pos, r, layers) and `rules` (w_area,
-                                     # clr_area, via_area, hole_clr): a hand-made file with those keys does as well.
+                                     # tool reads `pads` (ref, num, net, pos, r, layers) and `rules` (area_values
+                                     # {area: {w, w_max, clr, via}} with `areas`: a BGA takes the values of the area
+                                     # that holds its balls; else the one set w_area, clr_area, via_area; and
+                                     # hole_clr): a hand-made file with those keys does as well.
                                      # The geometry step also reads `areas` ({name: {"rect": [x0, y0, x1, y1]}}, the
                                      # board's rule areas) and `rules` extend, min_seg
     [solve]
@@ -28,14 +30,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
     via = "through"                  # the only kind implemented (blind / buried: the interface is open)
-    width = 0.09                     # optional overrides of the rule files' in-area values for this BGA's rule area
-    clearance = 0.09                 # (the rule reader gives one set of in-area values per board)
-    via_size = [0.30, 0.15]
+                                     # The in-area values (track width, clearance, via) are the BGA's rule area's:
+                                     # place.toml [rule_areas] (width = [min, max], via, clearance) through the rule
+                                     # file (issue 130); the keys `width`, `clearance`, `via_size` of earlier versions
+                                     # are refused with a pointer there. The narrowest width of the area is the track
+                                     # of the narrow places and of the capacity count.
     wide = 0.1016                    # the geometry step's values (issue 75; the assignment does not read them).
                                      # wide: the width a track takes wherever the room allows it (clear of pads, vias
-                                     # and other tracks at this width); `width` stays the width of the narrow places
-                                     # and of the capacity count. Absent: every track is `width`
-    bone = 0.254                     # width of the dog-bone (pad to via) of a ground or supply ball (absent: `width`)
+                                     # and other tracks at this width); within the area's width range [min, max] (an
+                                     # error outside it). Absent: every track is the area's narrowest width
+    bone = 0.254                     # width of the dog-bone (pad to via) of a ground or supply ball (absent: the narrowest)
+                                     # bone and tie: not below the area's narrowest width (an error)
     tie = 0.254                      # width of the ties between orthogonally adjacent balls of one plane net on the
                                      # pad layer; a tie that would come closer than the clearance to other copper is
                                      # left out and listed. Absent: no ties
@@ -89,6 +94,7 @@ JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1}
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
+OLD_KEYS = ("width", "clearance", "via_size")      # [bga.<ref>] keys of the in-area values before issue 130: refused
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
 
 
@@ -432,23 +438,46 @@ def _bga(P, ref, spec, geo, fan):
     B.sides = [s for s in SIDES if s in spec.get("sides", SIDES)]
     if not B.sides or set(spec.get("sides", [])) - set(SIDES):
         raise FanError("%s: sides %s (some of N, E, S, W)" % (where, spec.get("sides")))
-    # rule values and the strip capacities they give
+    # rule values: those of the BGA's rule area (issue 130), and the strip capacities they give
+    old = [k for k in OLD_KEYS if k in spec]
+    if old:
+        raise FanError("%s: %s: the in-area values are the rule area's, given in place.toml [rule_areas] (width = [min, "
+                       "max], via = [diameter, drill], clearance) and written into the rule file by make_project (issue "
+                       "130); take them out of fan.toml" % (where, ", ".join(old)))
     rv = geo.get("rules", {})
+    centres = [tuple(p["pos"]) for p in pads]
+    per = rv.get("area_values") or {}
+    hit = rule_area(P.areas, centres, set(per)) if per else None
     try:
-        w = float(spec.get("width", rv["w_area"]))
-        s = float(spec.get("clearance", rv["clr_area"]))
-        via, hole = (float(v) for v in spec.get("via_size", rv["via_area"]))
+        if hit is not None:
+            av = per[hit[0]]
+            w, w_max, s, (via, hole) = float(av["w"]), float(av["w_max"]), float(av["clr"]), (float(v) for v in av["via"])
+        else:
+            if per and len({json.dumps(v, sort_keys=True) for v in per.values()}) > 1:
+                raise FanError("%s: no rule area of the geometry holds the balls of %s and the rule areas' in-area values "
+                               "differ (%s): place the part in its rule area first" % (where, ref, ", ".join(sorted(per))))
+            w, s = float(rv["w_area"]), float(rv["clr_area"])
+            via, hole = (float(v) for v in rv["via_area"])
+            w_max = w
         h2c = float(rv["hole_clr"])
     except KeyError as e:
         raise FanError("%s: the geometry's rule values have no %s" % (where, e))
     pad = min(2 * p["r"] if p.get("r") else min(p["box"][2] - p["box"][0], p["box"][3] - p["box"][1]) for p in pads)
-    B.rules = {"track": w, "clearance": s, "via": via, "hole": hole, "hole_clearance": h2c, "pad": round(pad, 4),
-               "override": sorted(k for k in ("width", "clearance", "via_size") if k in spec)}
-    # the geometry step's values (None: not given)
+    B.rules = {"track": w, "track_max": w_max, "clearance": s, "via": via, "hole": hole, "hole_clearance": h2c,
+               "pad": round(pad, 4), "area": hit[0] if hit else None}
+    # the geometry step's values (None: not given): within the rule area's range (issue 130)
     B.draw = {k: (float(spec[k]) if k in spec else None) for k in ("wide", "bone", "tie", "stub")}
     for k, v in B.draw.items():
-        if v is not None and (v <= 0 or (k != "stub" and v < w - 1e-9)):
-            raise FanError("%s: %s = %g (a width not below `width` %g; stub > 0)" % (where, k, v, w))
+        if v is None:
+            continue
+        if v <= 0:
+            raise FanError("%s: %s = %g (> 0)" % (where, k, v))
+        if k == "wide" and not (w - 1e-9 <= v <= w_max + 1e-9):
+            raise FanError("%s: wide = %g: a signal track's width inside rule area %s is %g to %g (place.toml "
+                           "[rule_areas] width)" % (where, v, hit[0] if hit else "(the one set)", w, w_max))
+        if k in ("bone", "tie") and v < w - 1e-9:
+            raise FanError("%s: %s = %g: below the narrowest track of rule area %s, %g (place.toml [rule_areas] "
+                           "width)" % (where, k, v, hit[0] if hit else "(the one set)", w))
     keep = max(via / 2 + s, hole / 2 + h2c)
     B.top_caps = {"x": strip_caps(B.px, w, s, pad / 2 + s), "y": strip_caps(B.py, w, s, pad / 2 + s)}
     B.in_caps = {"x": strip_caps(B.px, w, s, keep), "y": strip_caps(B.py, w, s, keep)}

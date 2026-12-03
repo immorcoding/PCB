@@ -16,10 +16,14 @@
 # Rule areas on every copper layer, every flag off: package body + margin (the fine-pitch exceptions, RUL-5); optional
 # F.Cu-only no-pour keep-outs over the same rectangles. Their names are the rule file's: make_project writes the
 # profile's area rules for exactly these names (the block between the "rule areas" markers of the .kicad_dru).
+# An area may give its own in-area values (each one optional, the profile's where left out; the approved exception,
+# RUL-5; issue 130): width = [<min>, <max>] (a signal track wholly inside), via = [<diameter>, <drill>] (a via wholly
+# inside), clearance = <mm>. The tools take them from the rule file make_project writes (not from fan.toml).
 [rule_areas]
 # margin = <mm>
 # areas = [
 #     { name = "<area>", ref = "<ref>", label = "<text>", no_pour = "<keep-out name>" },
+#     { name = "<area>", ref = "<ref>", width = [<min>, <max>], via = [<diameter>, <drill>], clearance = <mm> },
 # ]
 
 [pads]

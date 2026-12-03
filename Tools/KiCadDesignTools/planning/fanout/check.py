@@ -13,8 +13,8 @@ fan.toml [[bga.<ref>.track]] names its net (a supply that leaves as tracks, judg
 with a net is a signal ball. The allowed layers and sides, pins and line groups of fan.toml are the assignment's
 choices and are not judged here. The BGA's rule area: the named rule area of the board (one of those the rule file
 names) whose rectangle holds every ball centre, the smallest when several.
-Values: track width, clearance, via and hole to copper inside the rule area from the board folder's rule files
-(core.config rules(); fan.toml [bga.<ref>] width / clearance / via_size override them, as for the assignment step);
+Values: track width, clearance, via and hole to copper inside the rule area from the board folder's rule files,
+those of the BGA's own rule area (core.config rules().area(name), issue 130; as for the assignment step);
 pads and vias by their real size on the board. Differential pairs: board.toml [[pairs.group]] (nets <base>_P /
 <base>_N), the board's one pair declaration (rules.len_rules reads it too); a pair counts here when both of its nets
 are on balls of the BGA.
@@ -279,8 +279,11 @@ def load(board_dir, board_path=None, fan=None):
         for p in b.by_ref.get(ref, []):
             pads.append({"ref": ref, "num": p.num, "net": p.net or None, "pos": list(p.pos), "r": p.r, "box": list(p.box),
                          "layers": sorted(p.layers) if p.layers else None})
+    # the rule areas and their in-area values (issue 130): each BGA takes the values of the rule area that holds it
     geo = {"board": b.path.replace("\\", "/"), "pads": pads,
-           "rules": {"w_area": pr.w_area, "clr_area": pr.clr_area, "via_area": list(pr.via_area), "hole_clr": pr.hole_clr}}
+           "areas": {n: {"rect": list(a["rect"])} for n, a in b.areas.items()
+                     if a["is_rect"] and (pr.area_names is None or n in pr.area_names)},
+           "rules": dict(pr.geo_rules(), hole_clr=pr.hole_clr)}
     P = data.load(cfg.dir, fan_path, geo=geo)
     decls = cfg.get("pairs.group", [])
     try:

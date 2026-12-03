@@ -4,6 +4,8 @@
     condition.objects("A.Layer == 'B.Cu'")                 -> {"A"}        (quoted strings are not object references)
     condition.area_scope("... && !A.intersectsArea('X')")  -> AreaScope(kind="out", ...)
     condition.requires("A.Type == 'Via' && ...", "A.Type", "Via") -> True
+    condition.required_props("A.NetClass == 'DDR' && ...")  -> {"a.netclass"}
+    condition.area_names("A.Type == 'Via' && (A.enclosedByArea('X') || A.enclosedByArea('Y'))") -> ["X", "Y"]
     condition.parse(cond)                                  -> the expression tree (ConditionError when it cannot)
 
 area_scope(cond).kind:
@@ -265,3 +267,28 @@ def requires(cond, prop, value):
     except ConditionError:
         return False
     return (prop.lower(), value.lower()) in _forced_eq(tree, False) if cond and cond.strip() else False
+
+
+def required_props(cond):
+    """The properties (object.prop, lower case) that the condition holds only with one given value of
+    (`A.NetClass == 'DDR' && ...` -> {"a.netclass"}); set() also when it cannot be parsed."""
+    try:
+        tree = parse(cond or "")
+    except ConditionError:
+        return set()
+    return {p for p, _ in _forced_eq(tree, False)} if cond and cond.strip() else set()
+
+
+def area_names(cond):
+    """The rule areas the condition names: the first argument of each area call (`A.enclosedByArea('X')` -> "X"),
+    quoted strings only, in order, each once (issue 130: the reader groups in-area values by these names). [] when
+    the condition names none or cannot be parsed."""
+    try:
+        tree = parse(cond or "")
+    except ConditionError:
+        return []
+    out = []
+    for call, _ in _area_calls(tree):
+        if call[3] and call[3][0][0] == "str" and call[3][0][1] not in out:
+            out.append(call[3][0][1])
+    return out
