@@ -1,6 +1,6 @@
 (version 1)
 # Custom DRC rules of the RK3568 + DDR3 core-block verification board (rk3568_ddr3_core). Rule profile C
-# (docs/rule-profiles/C-bga-065.md): the 15 rules of templates/C-bga-065/C-bga-065.kicad_dru, copied by
+# (docs/rule-profiles/C-bga-065.md): the 16 rules of templates/C-bga-065/C-bga-065.kicad_dru, copied by
 # Tools.KiCadDesignTools.project.make_project on 2026-12-02 (the rule-area block between its markers is written by
 # make_project for the areas of place.toml [rule_areas]), with this board's changes and own rules (DESIGN 7; approved by
 # the user 2026-11-26 in issue 48, RUL-5):
@@ -101,6 +101,16 @@
 # Also reports 90-degree T-junctions; triage those case by case.
 (rule "corner_angle"
   (constraint track_angle (min 134)))
+
+# The one exception (user, 2026-12-02, issue 128): two balls of one net that share a via have their two dog-bones
+# meet at 90 degrees on it; not a violation. Tools.KiCadDesignTools.planning.fanout.draw puts the dog-bones of each
+# shared via into a KiCad group of their own (fanout_shared_via_<ref>_<balls>); DRC's corner check compares the two
+# tracks of a corner (A and B), and the exception holds only when both are in such a group. A right angle along a
+# track, at a via no balls share, or between a dog-bone and any other track is still corner_angle's
+# (docs/tools.md K68). Down to 89, not further: 89 rather than 90 for the reason of 134 above. After corner_angle.
+(rule "corner_shared_via"
+  (condition "A.memberOfGroup('fanout_shared_via*') && B.memberOfGroup('fanout_shared_via*')")
+  (constraint track_angle (min 89)))
 
 # --- Shortest segment (small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
 (rule "min_segment"
