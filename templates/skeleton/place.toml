@@ -3,7 +3,8 @@
 # Local frame (mm): origin at the board's top-left corner ([board] origin), x right, y down. A part is [x, y, rot] or
 # [x, y, rot, "B"] (bottom); rotations are KiCad's (counter-clockwise seen from the top). A part may instead stand
 # beside one listed before it: { east_of = "<ref>", gap = <mm>, rot = <deg>, along = <mm> } (or west_of, north_of,
-# south_of). Every part not listed is parked below the board. Format in detail: placement/place.py.
+# south_of; gap_from = "balls": `gap` between the outermost ball centres, default "body": between the bodies). Every
+# part not listed is parked below the board. Format in detail: placement/place.py.
 
 [outline]                        # Edge.Cuts: a rectangle with rounded corners
 # width = <mm>

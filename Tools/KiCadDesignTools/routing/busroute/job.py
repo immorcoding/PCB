@@ -2,14 +2,18 @@
 
 The routes file is a Python file in the board's folder:
 
-    BOARD  = "board.kicad_pcb"                # relative to the routes file
+    BOARD  = "board.kicad_pcb"                # relative to the routes file; may be left out in a board folder (and
+                                              # must be in its core block, issue 71): the board folder's own board
     GROUP  = "bus"                            # the build owns the nets it returns: their old tracks are replaced
     def routes(job):                          # job.board, job.profile, job.sketch, job.fanout(ref), job.bus()
         ...
         return {net: pieces}                  # the routes format (routes.py)
     # optional:
     ORIGIN = (100, 100)     local mm = board-file mm - ORIGIN. Normally left out: the origin is [board] origin of the
-                            board folder's board.toml (origin() below); without a board.toml ORIGIN, else (0, 0)
+                            board folder's board.toml (origin() below); without a board.toml ORIGIN, else (0, 0).
+                            A routes file in the board's core block (core/, issue 71) is in the block's coordinates:
+                            [board] origin + [core] origin (the board's pads, the fan-out's track ends, VIEWS and
+                            the findings' positions too)
     NETS = [...]            nets that must be routed (a missing one is reported)
     REF = ["CLK", "CLK_R"]  reference of the length table (pieces summed)
     GROUPS = {"data": [...], "addr": [...]}   length groups (default: one group with every net)
@@ -121,6 +125,14 @@ def load(path):
     mod = importlib.util.module_from_spec(spec)
     ROUTES_FILE = os.path.abspath(path)
     spec.loader.exec_module(mod)
+    if not hasattr(mod, "BOARD"):       # a routes file of a board folder (or its core block) may leave out its board
+        from Tools.KiCadDesignTools.core import config
+        try:
+            cfg = config.find(path)
+        except config.ConfigError as e:
+            raise RouteError("%s: BOARD left out, and the board folder cannot be read: %s" % (path, e))
+        if cfg is not None:
+            mod.BOARD = cfg.pcb
     for a in ("BOARD", "GROUP", "routes"):
         if not hasattr(mod, a):
             raise RouteError("%s: %s is missing" % (path, a))
@@ -129,21 +141,24 @@ def load(path):
 
 def origin(mod, routes_file, pcb):
     """The local frame's origin (board-file mm): [board] origin of the routes file's board folder (core.config.find:
-    the nearest board.toml at or above the routes file, else above the board file); without a board.toml the routes
-    file's ORIGIN, else (0, 0) (the file's own frame). A routes file's ORIGIN that differs from board.toml's stops the
-    build."""
+    the nearest board.toml at or above the routes file, else above the board file), plus [core] origin for a routes
+    file of the board's core block (core/, issue 71: it is written in the block's coordinates); without a board.toml
+    the routes file's ORIGIN, else (0, 0) (the file's own frame). A routes file's ORIGIN that differs stops the build."""
     from Tools.KiCadDesignTools.core import config
     given = getattr(mod, "ORIGIN", None)
     try:
         cfg = config.find(routes_file) or config.find(pcb)
+        if cfg is None:
+            return tuple(float(v) for v in given) if given is not None else (0.0, 0.0)
+        f = cfg.frame(routes_file)
     except config.ConfigError as e:
         raise RouteError("origin: %s" % e)
-    if cfg is None:
-        return tuple(float(v) for v in given) if given is not None else (0.0, 0.0)
     o = tuple(float(v) for v in cfg.origin)
+    if any(f):
+        o = (round(o[0] + f[0], 6), round(o[1] + f[1], 6))
     if given is not None and any(abs(float(a) - b) > 1e-9 for a, b in zip(given, o)):
-        raise RouteError("ORIGIN %r in %s is not [board] origin %r of %s: leave ORIGIN out (board.toml holds it)" % (
-            tuple(given), os.path.basename(routes_file), list(o), cfg.toml))
+        raise RouteError("ORIGIN %r in %s is not [board] origin %r of %s%s: leave ORIGIN out (board.toml holds it)" % (
+            tuple(given), os.path.basename(routes_file), list(o), cfg.toml, " plus [core] origin" if any(f) else ""))
     return o
 
 

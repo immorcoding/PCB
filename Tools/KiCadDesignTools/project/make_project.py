@@ -287,7 +287,7 @@ def area_values(cfg, tpl=None):
     out = {}
     where = "%s place.toml [rule_areas]" % cfg.dir
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
-    for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []):
+    for a in cfg.rule_area_decls():
         v = base
         if "width" in a:
             w = a["width"]
@@ -462,7 +462,7 @@ def run(argv):
     elif did == "areas":
         print("rewrote the rule-area block of %s.kicad_dru: rule areas %s" % (NAME, ", ".join(areas) or "none"))
     groups = area_groups(cfg)
-    if len(groups) > 1 or any(k in a for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []) for k in AREA_KEYS):
+    if len(groups) > 1 or any(k in a for a in cfg.rule_area_decls() for k in AREA_KEYS):
         print("in-area values by group (rule names: group 1 the template's, group N with _gN): %s" % "; ".join(
             "%d %s: %s" % (k + 1, ", ".join(n), _describe(v)) for k, (_, n, v) in enumerate(groups)))
     for note in notes:

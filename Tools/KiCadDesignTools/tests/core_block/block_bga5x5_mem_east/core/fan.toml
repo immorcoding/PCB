@@ -1,0 +1,7 @@
+# The core block's fan-out (fixture of tests/core_block): U1, the 5 x 5 array of tests/fanout_geom with its assignment
+# by hand (fan_assign.json); the geometry is the board's bga_dump (out/plan/geo.json of the board folder).
+
+[bga.U1]
+bone = 0.254
+tie = 0.254
+stub = 0.3                       # track ends 0.3 outside the rule area (x +-2.9)

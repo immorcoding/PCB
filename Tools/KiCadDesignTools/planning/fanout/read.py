@@ -2,9 +2,9 @@
 fork tool (tee_plan), tables. Reads the geometry step's product fan_geom.json; pure Python.
 
     from Tools.KiCadDesignTools.planning.fanout import read
-    fan = read.load(board_dir)                 # <board dir>/fan_geom.json; positions in local board mm
-    fan = read.load(board_dir, board=job.board)   # ... with each BGA's centre taken from that board (a busroute Board)
-    fan = read.current(job.board)              # in a routes file: the board folder of the routes file being built
+    fan = read.load(board_dir)                 # the board folder's fan_geom.json (or its core block's); local board mm
+    fan = read.load(board_dir, board=job.board)   # ... positions in that board's frame (a busroute Board)
+    fan = read.current(job.board)              # in a routes file: the fan-out of the routes file's board folder
 
     fan.refs                                   # the BGAs
     fan.stub("U1", "AG24")                     # one ball's track end -> Stub, or None when the ball has none
@@ -23,12 +23,19 @@ Stub: ref, ball, net, layer, side ("N" is the board's -y), pos (the end point, `
 dir (unit vector going out), width (of the last piece), index / of (its place among the ends of that side and layer,
 0 = leftmost going out), group (the line group of fan.toml), pair (the pair's base name), kind ("signal" | "track").
 
-Coordinates: the product is relative to each BGA's centre; `load` adds the centre the product was made with (the
-geometry file's frame = local board mm), or, with `board`, the centre of the part as it stands on that board (its
-array must be the product's: same pitch and size). The block origin of issue 71 will take the place of this.
-The product is never edited by hand; this module only reads it.
+Coordinates: the product is relative to each BGA's centre and records that centre in the frame of the folder it lies
+in: local board mm for a board folder's own, the block's coordinates for a core block's (core/, issue 71; the block
+stands at board.toml [core] origin, core.config `cfg.frame`). `load` gives positions in local board mm, or, with
+`board`, in that busroute Board's frame (its origin: a routes file of the core block reads the board in the block's
+coordinates, and gets the track ends in them). With `board` each BGA must stand on it where the data put it: its
+ball array of the product's pitch and size, centred on that point (to 0.0001 mm), else ReadError (run the placement
+again, or the fan-out). The product is never edited by hand; this module only reads it.
 """
 import fnmatch, json, os
+
+from Tools.KiCadDesignTools.core import config
+
+TOL = 1e-4                  # mm: a BGA's centre on the board against the one the data give
 
 SIDES = ("N", "E", "S", "W")
 DIRS = {"N": (0.0, -1.0), "E": (1.0, 0.0), "S": (0.0, 1.0), "W": (-1.0, 0.0)}
@@ -59,22 +66,27 @@ def board_centre(board, ref):
 
 
 class Fan:
-    def __init__(self, prod, board=None, path=None):
+    def __init__(self, prod, board=None, path=None, offset=(0.0, 0.0)):
+        """offset: where the (0, 0) of the product's frame stands in the frame the positions are given in."""
         if prod.get("tool") != "planning.fanout.geometry":
             raise ReadError("%s is not a product of planning.fanout.geometry" % (path or "the file"))
         self.path, self.prod = path, prod
         self.refs = list(prod["bga"])
         self.centre = {}
         for ref, D in prod["bga"].items():
-            c = tuple(D["centre"])
+            c = (round(D["centre"][0] + offset[0], 6), round(D["centre"][1] + offset[1], 6))
             if board is not None:
-                c = board_centre(board, ref)
+                on = board_centre(board, ref)
                 pads = board.by_ref[ref]
                 span = (round(max(p.pos[0] for p in pads) - min(p.pos[0] for p in pads), 4),
                         round(max(p.pos[1] for p in pads) - min(p.pos[1] for p in pads), 4))
                 want = (round((D["cols"] - 1) * D["pitch"], 4), round((D["rows"] - 1) * D["pitch"], 4))
                 if span != want:
                     raise ReadError("%s on the board spans %s mm, the fan-out was made for %s: run assign and geometry again" % (ref, span, want))
+                if abs(on[0] - c[0]) > TOL or abs(on[1] - c[1]) > TOL:
+                    raise ReadError("%s stands centred at (%.4f, %.4f) on the board, the fan-out's data put its centre at "
+                                    "(%.4f, %.4f) (this board's frame): run the placement again, or the fan-out (bga_dump, "
+                                    "assign, geometry)" % (ref, on[0], on[1], c[0], c[1]))
             self.centre[ref] = c
         self._tracks = {ref: {} for ref in self.refs}
         for ref, D in prod["bga"].items():
@@ -137,17 +149,26 @@ class Fan:
 
 
 def load(board_dir, board=None, geom=None):
-    """The fan-out of a board folder (its fan_geom.json, or `geom`)."""
-    path = geom or os.path.join(board_dir, "fan_geom.json")
+    """The fan-out of a board folder (its fan_geom.json or its core block's, or `geom`); board_dir may be the core
+    block's folder too (a routes file's own folder)."""
+    try:
+        cfg = config.find(os.path.join(board_dir, "fan_geom.json"))
+        path = geom or (cfg.data_path("fan_geom.json") if cfg else None) or os.path.join(board_dir, "fan_geom.json")
+        off = cfg.frame(path) if cfg else (0.0, 0.0)            # the product's frame in local board mm
+    except config.ConfigError as e:
+        raise ReadError(str(e))
+    if cfg is not None and board is not None:                   # local board mm -> the board's frame
+        off = (off[0] + cfg.origin[0] - board.origin[0], off[1] + cfg.origin[1] - board.origin[1])
     try:
         prod = json.load(open(path, encoding="utf-8"))
     except FileNotFoundError:
         raise ReadError("no %s (planning.fanout.geometry writes it)" % path)
-    return Fan(prod, board, path)
+    return Fan(prod, board, path, off)
 
 
 def current(board=None):
-    """In a routes file: the fan-out of the board folder that holds the routes file busroute is building."""
+    """In a routes file: the fan-out of the board folder (or core block) that holds the routes file busroute is
+    building."""
     from Tools.KiCadDesignTools.routing.busroute import job
     if not job.ROUTES_FILE:
         raise ReadError("no routes file is being built (busroute.job.load sets it): use read.load(<board dir>)")

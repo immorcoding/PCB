@@ -4,9 +4,10 @@ and the rule values; a re-run writes the same bytes.
 
     python -m Tools.KiCadDesignTools.planning.fanout.geometry <board dir> [--fan FILE] [--assign FILE] [--out DIR]
 
-    --fan FILE      another data file than <board dir>/fan.toml
-    --assign FILE   another assignment than <board dir>/fan_assign.json
-    --out DIR       where the product goes (default: the board folder)
+    --fan FILE      another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
+    --assign FILE   another assignment than fan_assign.json next to the products
+    --out DIR       where the product goes (default: the board folder; for the core block's fan.toml its folder,
+                    each BGA's centre then recorded in the block's coordinates)
 
 Product: fan_geom.json and the report fan_geom.txt, to be committed and never edited by hand (a human intervention is
 a `[[pin]]` in fan.toml, then assign and geometry again; the route step of the build redraws the geometry and stops on
@@ -684,7 +685,7 @@ def draw_bga(P, B, D):
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
     return {
-        "centre": list(B.centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
+        "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
         "values": {"track": mm(w), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
                    "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg)},
@@ -839,16 +840,17 @@ def failures(prod):
 
 
 def run(board_dir, fan=None, assignment=None, out=None, quiet=False, write=True):
-    """-> (exit code, product, report text). Writes fan_geom.json / .txt into `out` (default: the board folder)."""
+    """-> (exit code, product, report text). Writes fan_geom.json / .txt into `out` (default: the folder of fan.toml's
+    products, the board folder or its core block)."""
     P = data.load(board_dir, fan)
-    path = assignment or os.path.join(P.dir, "fan_assign.json")
+    path = assignment or os.path.join(P.home, "fan_assign.json")
     try:
         A = json.load(open(path, encoding="utf-8")) if isinstance(path, str) else path
     except FileNotFoundError:
         raise data.FanError("no assignment %s (planning.fanout.assign writes it)" % path)
     prod = build(P, A)
     text = report(P, prod)
-    out = out or P.dir
+    out = out or P.home
     if write:
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "fan_geom.json"), "w", encoding="utf-8", newline="\n") as f:

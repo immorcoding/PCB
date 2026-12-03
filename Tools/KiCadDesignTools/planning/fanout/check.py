@@ -259,9 +259,9 @@ def load(board_dir, board_path=None, fan=None):
     from Tools.KiCadDesignTools.rules import len_rules
     try:
         cfg = config.load(board_dir)
+        fan_path = fan or cfg.data_path("fan.toml") or os.path.join(cfg.dir, "fan.toml")   # or the core block's (issue 71)
     except config.ConfigError as e:
         raise data.FanError(str(e))
-    fan_path = fan or os.path.join(cfg.dir, "fan.toml")
     if not os.path.isfile(fan_path):
         raise data.FanError("no %s: the check reads the BGAs of fan.toml [bga.<ref>]" % fan_path)
     board_path = board_path or cfg.pcb

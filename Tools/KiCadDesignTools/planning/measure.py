@@ -90,7 +90,7 @@ def groups(cfg):
     window = None
     rule = cfg.get("length.window_rule")
     if rule:
-        lg = json.load(open(cfg.path("length_groups.json"), encoding="utf-8"))
+        lg = cfg.length_groups()                # the board's, with its core block's (issue 71)
         g = [g for g in lg.get("groups", []) if g.get("rule") == rule]
         if not g:
             raise ValueError("length_groups.json has no group %r ([length] window_rule)" % rule)

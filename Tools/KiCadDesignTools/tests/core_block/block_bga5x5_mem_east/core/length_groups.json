@@ -1,0 +1,6 @@
+{
+  "_": "The core block's length group (fixture of tests/core_block): the two outer memory lines against the middle one.",
+  "groups": [
+    {"rule": "mem_window", "members": "A.NetName == 'S8' || A.NetName == 'S13'", "ref": ["S10"], "lo": -1, "hi": 1}
+  ]
+}

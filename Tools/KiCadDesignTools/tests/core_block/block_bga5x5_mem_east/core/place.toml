@@ -1,0 +1,19 @@
+# The core block's placement (fixture of tests/core_block; the bench board): block coordinates, the BGA's centre at
+# (0, 0), x east, y south. U1 a 5 x 5 BGA (pitch 0.65), U2 a memory of three pads in a column (pitch 0.8) east of it,
+# its pad centres 4.0 mm from U1's outermost ball centres, C1 on the back.
+
+[bodies]
+U1 = [4.2, 4.2]
+U2 = [1.0, 2.4]
+C1 = [1.0, 0.5]
+
+[rule_areas]
+margin = 0.5                     # body + 0.5: the BGA's rule area +-2.6 round its centre
+areas = [
+    { name = "BGA_MCU", ref = "U1", label = "MAIN" },
+]
+
+[parts]
+U1 = [0.0, 0.0, 0]
+U2 = { east_of = "U1", gap = 4.0, gap_from = "balls", rot = 0, name = "MEM_E" }
+C1 = [0.0, 4.0, 90, "B"]

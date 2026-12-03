@@ -1,0 +1,13 @@
+# The board's own placement (fixture of tests/core_block): the outline and one part of the board, R1, at a fixed
+# local position. The core block's parts are in core/place.toml.
+
+[outline]
+width = 30.0
+height = 30.0
+corner_r = 0.5
+
+[bodies]
+R1 = [1.0, 0.5]
+
+[parts]
+R1 = [3.0, 3.0, 0]

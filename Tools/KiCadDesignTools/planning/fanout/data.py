@@ -346,7 +346,16 @@ def load(board_dir, fan_path=None, geo=None):
         cfg = config.load(board_dir)
     except config.ConfigError as e:
         raise FanError(str(e))
-    fan_path = fan_path or os.path.join(cfg.dir, "fan.toml")
+    try:
+        fan_path = fan_path or cfg.data_path("fan.toml") or os.path.join(cfg.dir, "fan.toml")
+        blk = cfg.core
+        P = Problem()
+        # a core block's fan-out (issue 71): its products go next to its fan.toml and record each BGA's centre in the
+        # block's coordinates (the same bytes on every board the block stands on)
+        P.home = blk.dir if blk and blk.holds(fan_path) else cfg.dir
+        P.frame = cfg.frame(fan_path)
+    except config.ConfigError as e:
+        raise FanError(str(e))
     try:
         with open(fan_path, "rb") as f:
             fan = tomllib.load(f)
@@ -354,7 +363,6 @@ def load(board_dir, fan_path=None, geo=None):
         raise FanError("no %s" % fan_path)
     except tomllib.TOMLDecodeError as e:
         raise FanError("%s: %s" % (fan_path, e))
-    P = Problem()
     P.dir, P.fan_path, P.fan = cfg.dir, fan_path, fan
     P.ground = cfg.get("power.ground")
     if not P.ground:
@@ -426,6 +434,8 @@ def _bga(P, ref, spec, geo, fan):
     B.px, B.py, x0, y0, at = _lattice(ref, pads)
     B.ncol, B.nrow = max(c for c, _ in at) + 1, max(r for _, r in at) + 1
     B.centre = (round(x0 + (B.ncol - 1) / 2 * B.px, 4), round(y0 + (B.nrow - 1) / 2 * B.py, 4))      # in the geometry's frame
+    # ... and in the frame of the fan.toml's folder (a core block's: the block's coordinates), as the products record it
+    B.data_centre = (round(B.centre[0] - P.frame[0], 4), round(B.centre[1] - P.frame[1], 4))
     _labels(B, at)
     pl = {tuple(p.get("layers") or ["L1"]) for p in pads}
     if len(pl) != 1 or len(next(iter(pl))) != 1:

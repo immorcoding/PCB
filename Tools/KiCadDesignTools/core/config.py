@@ -14,21 +14,78 @@
     config.find("stm32h743_sdram/out/route/x.kicad_pcb")   # the board folder holding a board file (or None)
     python -m Tools.KiCadDesignTools.core.config <board dir>       # print the checked configuration
 
+The core block (decision #60, issue 71): a board folder may hold a folder `core/` with the data of a block that moves
+from board to board unchanged, written in the block's own coordinates (the SoC centre at (0, 0), x east, y south):
+`place.toml` (the block's parts, back-side capacitors too, its bodies and rule areas), `fan.toml` with the fan-out's
+products, `tee.toml`, routes files, `length_groups.json`. board.toml places it:
+
+    [core]
+    origin = [27.0, 27.0]            # local mm (the board's [board] origin frame) of the block's (0, 0)
+
+Translation only: a rotation or a mirror (keys rotation, mirror ..., or a third number in origin) is refused. The
+tools read the block through these, and a board without core/ reads exactly what it read before:
+    cfg.core                                      # Block (.dir, .origin, .holds(path), .datafile(name)) or None
+    cfg.data_path("fan.toml")                     # a data file of the board folder or of core/ (one place, not both)
+    cfg.frame(path)                               # (dx, dy) local mm of the frame a data file is written in
+    cfg.placement()                               # place.toml with core/place.toml added (parts moved by the origin)
+    cfg.rule_area_decls()                         # the rule areas of both, the block's first
+    cfg.length_groups()                           # length_groups.json of both, merged
+
 Layer roles: signal, ground, power, mixed (a ground or power layer is a plane layer: busroute refuses tracks on it,
 docs/tools.md). L1 is F.Cu and Ln is B.Cu; the inner layers are In1.Cu .. In(n-2).Cu top to bottom; KiCad's layer
 ids are 0 for F.Cu, 2 for B.Cu and 2 + 2k for Ink.Cu. Every board.toml key is described in Tools/KiCadDesignTools/README.md.
 """
-import os, sys, tomllib
+import json, os, sys, tomllib
 from dataclasses import dataclass
 
 from Tools.KiCadDesignTools.core import paths
 
 ROLES = {"signal", "ground", "power", "mixed"}
 KICAD_TYPE = {"signal": "signal", "ground": "power", "power": "power", "mixed": "mixed"}
+CORE = "core"                         # the core block's folder in a board folder (decision #60)
+CORE_KEYS = {"origin"}                # board.toml [core]
+TURNS = ("rotation", "rotate", "rot", "angle", "orientation", "mirror", "mirrored", "flip", "flipped", "side", "bottom")
+CORE_PLACE = {"bodies", "rule_areas", "parts", "pads"}   # the sections core/place.toml may hold (the rest is the board's)
 
 
 class ConfigError(ValueError):
     pass
+
+
+class Block:
+    """The core block of a board folder: its folder and where its (0, 0) stands in the board's local frame."""
+
+    def __init__(self, folder, origin):
+        self.dir, self.origin = folder, (float(origin[0]), float(origin[1]))
+        self._data = {}
+
+    def holds(self, path):
+        """Whether `path` is a file of the block's folder (or below it)."""
+        p, d = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(self.dir))
+        return p.startswith(d + os.sep)
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def datafile(self, name):
+        """A TOML data file of the block's folder, read once; {} when it does not exist."""
+        if name not in self._data:
+            self._data[name] = _toml(self.path(name))
+        return self._data[name]
+
+    def move(self, x, y):
+        """A block point in the board's local frame (mm, on the nanometre)."""
+        return round(x + self.origin[0], 6), round(y + self.origin[1], 6)
+
+
+def _toml(p):
+    if not os.path.isfile(p):
+        return {}
+    with open(p, "rb") as f:
+        try:
+            return tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise ConfigError("%s: %s" % (p, e))
 
 
 @dataclass
@@ -128,22 +185,126 @@ class Board:
         file does not exist."""
         cache = self.__dict__.setdefault("_data", {})
         if name not in cache:
-            p = os.path.join(self.dir, name)
-            if os.path.isfile(p):
-                with open(p, "rb") as f:
-                    try:
-                        cache[name] = tomllib.load(f)
-                    except tomllib.TOMLDecodeError as e:
-                        raise ConfigError("%s: %s" % (p, e))
-            else:
-                cache[name] = {}
+            cache[name] = _toml(os.path.join(self.dir, name))
         return cache[name]
 
+    # ------------------------------------------------------------------ the core block (issue 71)
+    @property
+    def core(self):
+        """The core block (Block) when board.toml has [core], else None. [core] without the folder core/, or core/
+        without [core] origin, is an error (said when a tool asks for the block)."""
+        c = self.data.get("core")
+        folder = os.path.join(self.dir, CORE)
+        if c is None:
+            if os.path.isdir(folder):
+                raise ConfigError("%s: the folder %s/ holds a core block, but board.toml has no [core] origin (where "
+                                  "the block's (0, 0) stands on this board)" % (self.toml, CORE))
+            return None
+        if not os.path.isdir(folder):
+            raise ConfigError("%s: [core] origin is given but there is no folder %s/ (the core block's data)" % (self.toml, CORE))
+        if "_core" not in self.__dict__:
+            self._core = Block(folder, c["origin"])
+        return self._core
+
+    def data_path(self, name):
+        """The path of the data file `name` (fan.toml, fan_geom.json, tee.toml ...): in the board folder or in its core
+        block's folder, never both (one place per value: ConfigError); None when neither has it."""
+        own = os.path.join(self.dir, name)
+        blk = self.core
+        there = [p for p in [own] + ([blk.path(name)] if blk else []) if os.path.isfile(p)]
+        if len(there) > 1:
+            raise ConfigError("%s: %s is both in the board folder and in its core block %s/: one of them" % (self.dir, name, CORE))
+        return there[0] if there else None
+
+    def frame(self, path):
+        """(dx, dy): where the (0, 0) of the coordinates written in the data file `path` stands in the board's local
+        frame: the block origin for a file of the core block, (0, 0) for any other."""
+        blk = self.core
+        return blk.origin if blk and blk.holds(path) else (0.0, 0.0)
+
+    def placement(self):
+        """place.toml as the placement tools read it: with a core block, its core/place.toml added (issue 71): the
+        block's parts first, their positions moved by the block origin (a part beside another keeps its declaration;
+        a board part may stand beside a block part, not the other way round), its bodies, its rule areas first (each
+        area with "margin", the [rule_areas] margin of the file that declares it), pads.mask_margin_zero of both. A
+        ref, body or rule area in both files, or a section that is the board's own (outline, holes ...) in the block's
+        file is an error. Without a core block: place.toml as it is."""
+        d = self.datafile("place.toml")
+        blk = self.core
+        if blk is None:
+            return d
+        if "_placement" in self.__dict__:
+            return self._placement
+        c = blk.datafile("place.toml")
+        where = os.path.join(CORE, "place.toml")
+        bad = sorted(set(c) - CORE_PLACE)
+        if bad:
+            raise ConfigError("%s/%s: %s: the board's own, in the board's place.toml (the block holds %s)" % (
+                self.dir, where, ", ".join("[%s]" % k for k in bad), ", ".join("[%s]" % k for k in sorted(CORE_PLACE))))
+        out = {k: v for k, v in d.items()}
+        parts = {}
+        for ref, v in c.get("parts", {}).items():
+            if isinstance(v, dict):
+                parts[ref] = v
+                continue
+            if not (isinstance(v, list) and len(v) >= 3):
+                raise ConfigError("%s/%s: [parts] %s = %r ([x, y, rot] or [x, y, rot, \"B\"])" % (self.dir, where, ref, v))
+            parts[ref] = [*blk.move(v[0], v[1]), *v[2:]]
+        both = sorted(set(parts) & set(d.get("parts", {})))
+        if both:
+            raise ConfigError("%s: %s in both place.toml and %s [parts]: one of them" % (self.dir, " ".join(both), where))
+        out["parts"] = dict(parts, **d.get("parts", {}))
+        bodies = c.get("bodies", {})
+        both = sorted(set(bodies) & set(d.get("bodies", {})))
+        if both:
+            raise ConfigError("%s: the bodies of %s in both place.toml and %s: one of them" % (self.dir, " ".join(both), where))
+        out["bodies"] = dict(bodies, **d.get("bodies", {}))
+        ra, rb = c.get("rule_areas", {}), d.get("rule_areas", {})
+        areas = [dict(a, margin=ra.get("margin", 0.0)) for a in ra.get("areas", [])]
+        areas += [dict(a, margin=rb.get("margin", 0.0)) for a in rb.get("areas", [])]
+        out["rule_areas"] = dict(rb, areas=areas)
+        mz = list(c.get("pads", {}).get("mask_margin_zero", [])) + list(d.get("pads", {}).get("mask_margin_zero", []))
+        if mz:
+            out["pads"] = dict(d.get("pads", {}), mask_margin_zero=mz)
+        self._placement = out
+        return out
+
+    def rule_area_decls(self):
+        """The rule areas' declarations ([rule_areas] areas of cfg.placement(): name, ref, label, no_pour, the in-area
+        values), the core block's first."""
+        return list(self.placement().get("rule_areas", {}).get("areas", []))
+
+    def length_groups(self):
+        """length_groups.json of the board folder ({} without one) with the core block's added: its groups, sums and
+        fixed rules first. A group or fixed rule (`rule`) or a sum (`name`) in both is an error."""
+        def read(p):
+            if not os.path.isfile(p):
+                return {}
+            try:
+                return json.load(open(p, encoding="utf-8"))
+            except ValueError as e:
+                raise ConfigError("%s: %s" % (p, e))
+        own = read(os.path.join(self.dir, "length_groups.json"))
+        blk = self.core
+        c = read(blk.path("length_groups.json")) if blk else {}
+        if not c:
+            return own
+        out = dict(own)
+        for k, key in (("groups", "rule"), ("fixed", "rule"), ("sums", "name")):
+            names = [g.get(key) for g in c.get(k, [])]
+            both = sorted(set(names) & {g.get(key) for g in own.get(k, [])})
+            if both:
+                raise ConfigError("%s: length_groups.json %s %s in both the board's and %s/length_groups.json" % (
+                    self.dir, k, " ".join(map(str, both)), CORE))
+            if c.get(k) or own.get(k) is not None:
+                out[k] = list(c.get(k, [])) + list(own.get(k, []))
+        return out
+
     def rule_areas(self):
-        """The names of the board's rule areas, place.toml [rule_areas] areas in order (the one place they are named:
-        placement.place draws them, project.make_project writes the profile's area rules for them, rules.fixture
-        places them on the fixture board); [] when there are none yet."""
-        areas = self.datafile("place.toml").get("rule_areas", {}).get("areas", [])
+        """The names of the board's rule areas, place.toml [rule_areas] areas in order (the core block's first) (the
+        one place they are named: placement.place draws them, project.make_project writes the profile's area rules for
+        them, rules.fixture places them on the fixture board); [] when there are none yet."""
+        areas = self.rule_area_decls()
         names = [a.get("name") for a in areas]
         if not all(isinstance(n, str) and n for n in names):
             raise ConfigError("%s: every area of place.toml [rule_areas] areas needs a name" % self.dir)
@@ -190,8 +351,7 @@ class Board:
             return
         from Tools.KiCadDesignTools.project import make_project
         want = make_project.area_values(self)
-        own = {a["name"] for a in self.datafile("place.toml").get("rule_areas", {}).get("areas", [])
-               if any(k in a for k in make_project.AREA_KEYS)}
+        own = {a["name"] for a in self.rule_area_decls() if any(k in a for k in make_project.AREA_KEYS)}
         bad = []
         for name, v in want.items():
             got = pr.area_values.get(name)
@@ -264,6 +424,20 @@ class Board:
         dup = sorted({x for x in names if names.count(x) > 1})
         if dup:
             raise ConfigError("%s: route groups named twice: %s" % (self.toml, dup))
+        c = d.get("core")
+        if c is not None:                  # the block origin: translation only (decision #60, 6)
+            if not isinstance(c, dict):
+                raise ConfigError("%s: core must be a table [core] with origin = [x, y]" % self.toml)
+            turn = sorted(k for k in c if k.lower() in TURNS)
+            o = c.get("origin")
+            if turn or (isinstance(o, list) and len(o) > 2):
+                raise ConfigError("%s: [core] %s: the core block is placed by translation only (decision #60): no rotation, "
+                                  "no mirror; origin = [x, y]" % (self.toml, ", ".join(turn) or "origin = %r" % (o,)))
+            bad = sorted(set(c) - CORE_KEYS)
+            if bad:
+                raise ConfigError("%s: [core] unknown key(s) %s (only origin = [x, y])" % (self.toml, bad))
+            if not (isinstance(o, list) and len(o) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in o)):
+                raise ConfigError("%s: [core] origin = %r: two numbers [x, y], local mm of the block's (0, 0)" % (self.toml, o))
 
 
 def load(path):
@@ -298,6 +472,14 @@ def main(argv):
     print("signal layers: %s; plane layers: %s" % (" ".join(cfg.signal_layers()), " ".join(cfg.plane_layers())))
     print("route groups in build order: %s" % ", ".join("%s (%s)" % (g["name"], g["file"]) for g in cfg.groups))
     print("sections: %s" % ", ".join(sorted(cfg.data)))
+    try:
+        blk = cfg.core
+    except ConfigError as e:
+        print("core block: %s" % e)
+        return 1
+    if blk:
+        print("core block %s/ at (%g, %g) local mm: %s" % (CORE, blk.origin[0], blk.origin[1],
+                                                        ", ".join(sorted(os.listdir(blk.dir))) or "empty"))
     return 0
 
 
