@@ -54,9 +54,12 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
    channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
    on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check;
-   the far end given as a second BGA (peer) instead of a written order; other rule values through the BGA's
-   overrides (0.8 mm pitch with the values outside a rule area: 3 / 2 / 0 tracks between vias; a 0.6 / 0.3 via:
-   3 / 1 / 0), their expected numbers worked out beside each case below.
+   the far end given as a second BGA (peer) instead of a written order; other rule values through the geometry's
+   rule values (0.8 mm pitch with the values outside a rule area: 3 / 2 / 0 tracks between vias; a 0.6 / 0.3 via:
+   3 / 1 / 0), their expected numbers worked out beside each case below; issue 130: the values of the BGA's own
+   rule area when the geometry gives values per area (two areas with different values, the BGA in one of them),
+   fan.toml's `width` / `clearance` / `via_size` of earlier versions refused with a pointer to place.toml
+   [rule_areas], `wide` outside the area's width range refused.
 
 2. The real RK3568 package (fixture bga065_636ball_6layer/: bga_dump's geometry of the survey board and its nets,
    cut down to the keys the tool reads): the survey's four cases, count only (--capacity), must give
@@ -157,7 +160,10 @@ site = "SE"
 ORDER = ["D0", "D1", "D2", "D3", "DM", "D4", "D5", "D6", "D7"]
 
 
-def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="", far=False, board=BOARD):
+def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules=None, far=False, board=BOARD, fan_extra=""):
+    """rules: the geometry's rule values over the profile's one set (issue 130: the in-area values are the rule
+    area's, never fan.toml's); with area_values, two rule areas: NEAR round U1, FAR beside it. fan_extra: text put
+    into [bga.U1] of fan.toml."""
     d = os.path.join(root, name)
     os.makedirs(d)
     pads = []
@@ -176,11 +182,17 @@ def folder(root, name, channels=CHANNELS, pins="", pitch=0.65, pad=0.30, rules="
             pads.append({"ref": "U2", "num": "B%d" % (c + 1), "net": net, "layers": ["L1"], "r": pad / 2, "pos": [20 + c * pitch, 10.0 + pitch]})
         order = 'peer = "U2"'
         channels = channels + '[bga.U2]\nsides = ["S"]\n'
-    json.dump({"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2}},
-              open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    R = {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2}
+    R.update(rules or {})
+    R = {k: v for k, v in R.items() if v is not None}
+    geo = {"pads": pads, "rules": R}
+    if "area_values" in R:
+        h = round(5 * pitch, 4)
+        geo["areas"] = {"FAR": {"rect": [0.0, 0.0, 5.0, 5.0]}, "NEAR": {"rect": [20 - h, 30 - h, 20 + h, 30 + h]}}
+    json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
     open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % {
-        "channels": rules + channels, "pins": pins, "tx": 2.5 * pitch, "ty": -4.5 * pitch, "order": order})
+        "channels": fan_extra + channels, "pins": pins, "tx": 2.5 * pitch, "ty": -4.5 * pitch, "order": order})
     return d
 
 
@@ -300,24 +312,46 @@ def synthetic(root, bad):
     expect("far end as a BGA", [code, problems, g["wanted"], g["inversions"], g["inversions_after"], len(g["swaps"]),
                                 prod["bga"]["U2"]["totals"]["out"], prod["bga"]["U1"]["totals"]["out"]],
            [0, [], ORDER, 3, 1, 4, 9, 18])
-    # other rule values, by the board's overrides. 0.8 mm pitch, pad 0.33 with the values outside a rule area (track
+    # other rule values, by the geometry's rule values. 0.8 mm pitch, pad 0.33 with the values outside a rule area (track
     # 0.1016, clearance 0.127, via 0.45 / 0.2): between two pads 0.47 - 2 x 0.127 = 0.216, one track; between two vias
     # 0.8 - 2 x (0.225 + 0.127) = 0.096, no track (rule profile C: "short by 0.006"); one via: 0.448, two tracks. The
     # answer by hand stays the same (no L4 track passes between two vias), the stubs 0.2286 apart above column 7.
-    wide = 'width = 0.1016\nclearance = 0.127\nvia_size = [0.45, 0.2]\n'
+    wide = {"w_area": 0.1016, "clr_area": 0.127, "via_area": [0.45, 0.2]}
     code, prod, problems = assign.run(folder(root, "pitch080", pitch=0.8, pad=0.33, rules=wide), quiet=True)
     D = prod["bga"]["U1"]
     T = D["totals"]
     expect("0.8 mm pitch", [code, problems, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"], T["out"], T["by_layer"], T["shared"],
                             D["balls"]["C4"]["via"]["site"], D["balls"]["C5"]["via"]["site"], D["balls"]["C3"]["nodes"],
-                            D["balls"]["C4"]["exit"]["pos"], D["balls"]["C5"]["exit"]["pos"], D["rules"]["override"]],
+                            D["balls"]["C4"]["exit"]["pos"], D["balls"]["C5"]["exit"]["pos"],
+                            [D["rules"][k] for k in ("track", "track_max", "clearance", "via", "hole", "area")]],
            [0, [], [3, 2, 1], [3, 2, 0], 18, {"L1": 16, "L4": 2}, 2, [4, 2], [5, 2], [[3, 2], [3, 1], [3, 0]],
-            [1.8857, -3.6], [2.1143, -3.6], ["clearance", "via_size", "width"]])
+            [1.8857, -3.6], [2.1143, -3.6], [0.1016, 0.1016, 0.127, 0.45, 0.2, None]])
     # a big via (0.6 / 0.3) at 0.65 mm: beside one via 0.65 - 0.39 = 0.26, one track; between two none: 3, 1, 0
-    code, prod, problems = assign.run(folder(root, "bigvia", rules='via_size = [0.6, 0.3]\n'), quiet=True)
+    code, prod, problems = assign.run(folder(root, "bigvia", rules={"via_area": [0.6, 0.3]}), quiet=True)
     D = prod["bga"]["U1"]
     expect("big via", [code, problems, D["caps"]["other"]["x"], D["totals"]["out"], D["totals"]["by_layer"]],
            [0, [], [3, 1, 0], 18, {"L1": 16, "L4": 2}])
+    # issue 130: values per rule area. The array's own area NEAR has the big via (0.6 / 0.3, the case above: 3, 1, 0),
+    # FAR beside it the profile's; no one set (the areas differ): U1 takes NEAR's, and `wide` within NEAR's range
+    per = {"area_values": {"FAR": {"w": 0.09, "w_max": 0.09, "clr": 0.09, "via": [0.30, 0.15]},
+                           "NEAR": {"w": 0.09, "w_max": 0.1016, "clr": 0.09, "via": [0.6, 0.3]}},
+           "w_area": None, "clr_area": None, "via_area": None}         # no one set: the dump leaves them out
+    code, prod, problems = assign.run(folder(root, "perarea", rules=per, fan_extra="wide = 0.1016\n"), quiet=True)
+    D = prod["bga"]["U1"]
+    expect("per area", [code, problems, D["rules"]["area"], D["rules"]["via"], D["rules"]["track_max"], D["caps"]["other"]["x"],
+                        D["totals"]["out"]], [0, [], "NEAR", 0.6, 0.1016, [3, 1, 0], 18])
+    # wide beyond NEAR's range, and the in-area keys of fan.toml before issue 130: refused, with the place to give them
+    for what, extra, want in (("wide 0.11", "wide = 0.11\n", "0.09 to 0.1016"),
+                              ("bone 0.08", "bone = 0.08\n", "below the narrowest"),
+                              ("width", "width = 0.1016\n", "place.toml [rule_areas]"),
+                              ("clearance", "clearance = 0.127\n", "place.toml [rule_areas]"),
+                              ("via_size", "via_size = [0.4, 0.2]\n", "place.toml [rule_areas]")):
+        try:
+            assign.run(folder(root, "refuse_" + what.split()[0] + what[-2:].strip(), rules=per, fan_extra=extra), quiet=True)
+            bad.append("8x8: fan.toml %s was accepted" % what)
+        except data.FanError as e:
+            if want not in str(e):
+                bad.append("8x8 fan.toml %s: %s" % (what, e))
     # which tracks through one node cross (directions 0 .. 7 = N NE E SE S SW W NW): straight across each other
     # yes; two bends back to back (a knock-knee) no; a track from a via at the SW going north against west to east yes
     expect("crossing rule", [product.crossing(6, 2, 4, 0), product.crossing(6, 0, 4, 2), product.crossing(5, 0, 6, 2),

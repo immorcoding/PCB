@@ -20,7 +20,15 @@ widths, via sizes and net classes Default / PWR / XTAL are the profile's values,
   .kicad_dru   copied from the template only when the board has none; after that it is the board's, written by hand,
                except the block between the template's "rule areas" markers: the profile's rule-area rules, written
                on every run for the names of place.toml [rule_areas] areas (cfg.rule_areas(); no area: no such rule),
-               so that the template names no board's areas. Every rule name of the template's rule file (its block
+               so that the template names no board's areas. Per area (issue 130): an area of place.toml may give its
+               own in-area values, `width = [min, max]` (a signal track wholly inside: min..max; a track that
+               touches the area: at least min), `via = [diameter, drill]` (a via wholly inside: at least that;
+               annular ring (diameter - drill) / 2), `clearance`; a key left out keeps the template's value. Areas
+               with the same values are one group, numbered by their first area: group 1's rules keep the
+               template's names (bga_width, bga_width_inside, bga_via, bga_clearance), group N's take the suffix _gN;
+               each template rule is written once per group, in group order (an object that touches areas of two
+               groups gets the later group's rule, KiCad's later-wins). With no area values the block is the one
+               written before issue 130, byte for byte. Every rule name of the template's rule file (its block
                as written for the board) is looked for in it: missing ones are listed (a warning, the board may have
                dropped a rule on purpose)
   <lib>.pretty, fp-lib-table   footprints derived from KiCad's stock ones ([[footprints.derived]])
@@ -31,7 +39,7 @@ the project, RUL-4). The board is never overwritten without --new-pcb (PROC-13).
 import csv, json, os, re, sys
 
 from Tools.KiCadDesignTools.core import boardtext, config, paths, stackup
-from Tools.KiCadDesignTools.rules import drc_probe
+from Tools.KiCadDesignTools.rules import condition, drc_probe
 
 
 def template(cfg):
@@ -162,21 +170,203 @@ AREA_BLOCK = re.compile(r"^%s[^\n]*\n.*?^%s[^\n]*(?:\n|\Z)" % (re.escape(AREA_BE
 AREA_SLOT = re.compile(r"\{([AB])\.(\w+)\}")
 
 
-def area_block(tpl, areas):
-    """The template's rule-area block written for the rule areas `areas` (names, in order): every slot
-    {A.f} becomes (A.f('<area 1>') || A.f('<area 2>') ...); no rule at all when there are no areas. None when the
-    template has no block."""
+AREA_KEYS = ("width", "via", "clearance")     # place.toml [rule_areas] areas: an area's own in-area values (issue 130)
+_PLACEHOLDER = "__area__"
+
+
+def _block_parts(tpl):
+    """(head line, [text between rules or a rule's text], end line) of the template's block, the "#:" lines left
+    out; None when the template has no block. A rule's text starts at its `(rule "` line and ends where its
+    parentheses close (parentheses inside double quotes not counted)."""
     m = AREA_BLOCK.search(tpl)
     if not m:
         return None
     lines = [l for l in m.group(0).rstrip("\n").split("\n") if not l.startswith("#:")]
-    head, body, end = lines[0], "\n".join(lines[1:-1]), lines[-1]
-    names = [r[0] for r in drc_probe.parse_rules(body)]
+    parts, cur, depth = [], [], 0
+    for l in lines[1:-1]:
+        if depth == 0 and l.startswith("(rule "):
+            if cur:
+                parts.append(("text", "\n".join(cur)))
+            cur = []
+        cur.append(l)
+        if depth or l.startswith("(rule "):
+            depth += sum({"(": 1, ")": -1}.get(c, 0) for c in re.sub(r'"[^"]*"', '""', l))
+            if depth == 0:
+                parts.append(("rule", "\n".join(cur)))
+                cur = []
+    if cur:
+        parts.append(("text", "\n".join(cur)))
+    return lines[0], parts, lines[-1]
+
+
+def _fill(text, names):
+    """A rule text with its slots written for the areas `names`."""
+    return AREA_SLOT.sub(lambda s: "(%s)" % " || ".join("%s.%s('%s')" % (s.group(1), s.group(2), a) for a in names), text)
+
+
+def _role(rule_text):
+    """What a template area rule sets (busroute.profile's reading, rules.condition): "width_in" (track width of a
+    track wholly inside: min, opt = w, max = w_max), "width_touch" (a track that touches: min, opt = w), "via"
+    (via_diameter, hole_size, annular_width minimums), "clearance", or None (copied as it is)."""
+    from Tools.KiCadDesignTools.routing.busroute.profile import Profile
+    p = Profile()
+    p._read_dru(_fill(rule_text, [_PLACEHOLDER]))
+    vals = p.area_values.get(_PLACEHOLDER, {})
+    if "w" in vals:
+        return "width_in"
+    if "via" in vals:
+        return "via"
+    if "clr" in vals:
+        return "clearance"
+    sc = condition.area_scope(_fill(re.search(r'\(condition\s+"([^"]*)"\)', rule_text).group(1), [_PLACEHOLDER])) \
+        if '(condition "' in rule_text else None
+    if sc is not None and sc.kind == "in" and sc.touch and "(constraint track_width" in rule_text:
+        return "width_touch"
+    return None
+
+
+def _num(v):
+    return "%g" % round(v, 6)
+
+
+def _set(text, constraint, field, value):
+    """The rule text with `(field <old>mm)` of `(constraint <constraint> ...)` set to `value` (left as it is when the
+    old value is the same, so that the template's own spelling stays)."""
+    m = re.search(r"\(constraint\s+%s\b[^\n]*" % constraint, text)
+    if not m:
+        return text
+    seg = m.group(0)
+    k = re.search(r"\(%s\s+([-\d.]+)mm\)" % field, seg)
+    if not k or abs(float(k.group(1)) - value) < 1e-9:
+        return text
+    seg2 = seg[:k.start(1)] + _num(value) + seg[k.end(1):]
+    return text[:m.start()] + seg2 + text[m.end():]
+
+
+def _with_values(rule_text, role, v):
+    if role == "width_in":
+        for f, x in (("min", v.w), ("opt", v.w), ("max", v.w_max)):
+            rule_text = _set(rule_text, "track_width", f, x)
+    elif role == "width_touch":
+        for f, x in (("min", v.w), ("opt", v.w)):
+            rule_text = _set(rule_text, "track_width", f, x)
+    elif role == "via":
+        rule_text = _set(rule_text, "via_diameter", "min", v.via[0])
+        rule_text = _set(rule_text, "hole_size", "min", v.via[1])
+        rule_text = _set(rule_text, "annular_width", "min", (v.via[0] - v.via[1]) / 2)
+    elif role == "clearance":
+        rule_text = _set(rule_text, "clearance", "min", v.clr)
+    return rule_text
+
+
+def template_values(tpl):
+    """The template block's in-area values (busroute.profile AreaValues: w, w_max, clr, via), read from its rules as
+    the rule reader reads a board's; None when the template has no block."""
+    from Tools.KiCadDesignTools.routing.busroute.profile import Profile
+    parts = _block_parts(tpl)
+    if parts is None:
+        return None
+    p = Profile()
+    p._read_dru(_fill("\n".join(t for k, t in parts[1] if k == "rule"), [_PLACEHOLDER]))
+    return p.area(_PLACEHOLDER)
+
+
+def area_values(cfg, tpl=None):
+    """{name: AreaValues} of the board's rule areas in place.toml order: an area's own `width` = [min, max],
+    `via` = [diameter, drill], `clearance` (place.toml [rule_areas] areas, issue 130), the template block's value
+    for a key it leaves out. {} when the template has no rule file or no block. ConfigError on a malformed value."""
+    if tpl is None:
+        src = template(cfg) + ".kicad_dru"
+        if not os.path.isfile(src):
+            return {}
+        tpl = open(src, encoding="utf-8").read()
+    base = template_values(tpl)
+    if base is None:
+        return {}
+    names = cfg.rule_areas()
+    out = {}
+    where = "%s place.toml [rule_areas]" % cfg.dir
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
+    for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []):
+        v = base
+        if "width" in a:
+            w = a["width"]
+            if not (isinstance(w, list) and len(w) == 2 and all(num(x) for x in w) and w[0] <= w[1]):
+                raise config.ConfigError("%s: area %s: width = %r (two widths [min, max] in mm, min <= max)" % (where, a["name"], w))
+            v = v._replace(w=float(w[0]), w_max=float(w[1]))
+        if "via" in a:
+            d = a["via"]
+            if not (isinstance(d, list) and len(d) == 2 and all(num(x) for x in d) and d[0] > d[1]):
+                raise config.ConfigError("%s: area %s: via = %r ([diameter, drill] in mm, diameter > drill)" % (where, a["name"], d))
+            v = v._replace(via=(float(d[0]), float(d[1])))
+        if "clearance" in a:
+            if not num(a["clearance"]):
+                raise config.ConfigError("%s: area %s: clearance = %r (mm, > 0)" % (where, a["name"], a["clearance"]))
+            v = v._replace(clr=float(a["clearance"]))
+        out[a["name"]] = v
+    assert list(out) == names
+    return out
+
+
+def _key(v):
+    return (round(v.w, 6), round(v.w_max, 6), round(v.clr, 6), round(v.via[0], 6), round(v.via[1], 6))
+
+
+def area_groups(cfg, tpl=None):
+    """[(suffix, [names], AreaValues)]: the rule areas with the same in-area values as one group, numbered in the
+    order of their first area in place.toml; suffix "" for the first group (the template's rule names), "_g2",
+    "_g3" ... for the others (issue 130). [] without areas or without a template block."""
+    vals = area_values(cfg, tpl)
+    groups = []
+    for n, v in vals.items():
+        g = next((g for g in groups if _key(g[2]) == _key(v)), None)
+        if g is None:
+            groups.append(("" if not groups else "_g%d" % (len(groups) + 1), [n], v))
+        else:
+            g[1].append(n)
+    return groups
+
+
+def _describe(v):
+    return "track %s-%s, clearance %s, via %s / %s" % (_num(v.w), _num(v.w_max), _num(v.clr), _num(v.via[0]), _num(v.via[1]))
+
+
+def area_block(tpl, areas, groups=None):
+    """The template's rule-area block written for the rule areas `areas` (names, in order): every slot
+    {A.f} becomes (A.f('<area 1>') || A.f('<area 2>') ...); no rule at all when there are no areas. None when the
+    template has no block. groups: area_groups() (issue 130); each rule of the template is written once per group,
+    in group order, the first group's under the template's name and the others' with the suffix _g2, _g3 ...,
+    each naming its group's areas with its values (the template's for every value the areas leave out). Without
+    groups, or with one group of the template's values, the block is the one written before issue 130, byte for byte."""
+    bp = _block_parts(tpl)
+    if bp is None:
+        return None
+    head, parts, end = bp
     if not areas:
+        names = [r[0] for r in drc_probe.parse_rules("\n".join(t for _, t in parts))]
         return "%s\n# No rule areas in place.toml [rule_areas] yet; the template's area rules are written here when there are:\n" \
                "# %s.\n%s\n" % (head, ", ".join(names), end)
-    body = AREA_SLOT.sub(lambda s: "(%s)" % " || ".join("%s.%s('%s')" % (s.group(1), s.group(2), a) for a in areas), body)
-    return "%s\n# Rule areas (place.toml [rule_areas]): %s\n%s\n%s\n" % (head, ", ".join(areas), body, end)
+    base = template_values(tpl)
+    if not groups:
+        groups = [("", list(areas), base)]
+    out = []
+    for kind, text in parts:
+        if kind == "text":
+            out.append(text)
+            continue
+        role = _role(text)
+        for k, (sfx, names, v) in enumerate(groups):
+            t = _fill(text, names)
+            if sfx:
+                t = re.sub(r'^\(rule "([^"]+)"', lambda m: '(rule "%s%s"' % (m.group(1), sfx), t, count=1)
+            out.append(_with_values(t, role, v))
+    lines = ["%s" % head, "# Rule areas (place.toml [rule_areas]): %s" % ", ".join(areas)]
+    if len(groups) > 1 or _key(groups[0][2]) != _key(base):
+        lines.append("# In-area values by group (place.toml [rule_areas] width / via / clearance, the template's where an "
+                     "area gives none; issue 130); the rules of group 1 have the template's names, those of group N the "
+                     "suffix _gN:")
+        lines += ["#   group %d: %s: %s" % (k + 1, ", ".join(n), _describe(v)) for k, (_, n, v) in enumerate(groups)]
+    return "\n".join(lines) + "\n%s\n%s\n" % ("\n".join(out), end)
 
 
 def rule_file(cfg, path):
@@ -191,7 +381,7 @@ def rule_file(cfg, path):
         return "none", [], []
     tpl = open(src, encoding="utf-8").read()
     areas = cfg.rule_areas()
-    block = area_block(tpl, areas)
+    block = area_block(tpl, areas, area_groups(cfg, tpl))
     want = tpl if block is None else AREA_BLOCK.sub(lambda m: block, tpl, count=1)
     notes = []
     if block is not None and not areas:
@@ -271,6 +461,10 @@ def run(argv):
               "between the rule-area markers)" % (NAME, tpl, ", ".join(areas) or "none"))
     elif did == "areas":
         print("rewrote the rule-area block of %s.kicad_dru: rule areas %s" % (NAME, ", ".join(areas) or "none"))
+    groups = area_groups(cfg)
+    if len(groups) > 1 or any(k in a for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []) for k in AREA_KEYS):
+        print("in-area values by group (rule names: group 1 the template's, group N with _gN): %s" % "; ".join(
+            "%d %s: %s" % (k + 1, ", ".join(n), _describe(v)) for k, (_, n, v) in enumerate(groups)))
     for note in notes:
         print(note)
     if miss:

@@ -20,8 +20,9 @@ No value is built in: exit 2 when board.toml lacks one.
   --debug REF.PAD PNG  paint what that pad reaches (per layer, side by side): blocked dark, free grey, reached
                        without a via green, after one via yellow, after two orange
 
-Rules: the board folder's .kicad_pro and .kicad_dru (core.config rules(), busroute's Profile), inside the rule areas
-the rule file names (BGA_MCU, BGA_SDRAM) and outside them the narrowest net class (H743 / profile C values):
+Rules: the board folder's .kicad_pro and .kicad_dru (core.config rules(), busroute's Profile), inside each rule area
+the rule file names its own values (Profile.area(name), issue 130) and outside them the narrowest net class (H743 /
+profile C values):
                        inside area   outside
   track width          0.09          0.1016
   clearance            0.09          0.127
@@ -239,7 +240,10 @@ def run(a):
     for w, refs in groups.items():
         R = Raster(*w, a.grid, a.layers)
         g = a.grid
-        # rule areas
+        # rule areas: each with its own in-area values (issue 130), outside the narrowest net class
+        shape = R.area.shape
+        c, hw = np.full(shape, pr.clr_out()), np.full(shape, pr.w_out() / 2)
+        rv, hv = np.full(shape, via_out[0] / 2), np.full(shape, via_out[1] / 2)
         for z in board.Zones():
             if z.GetIsRuleArea() and z.GetZoneName() in area_names:
                 bb = z.GetBoundingBox()
@@ -248,12 +252,11 @@ def run(a):
                 if wn:
                     i0, i1, j0, j1 = wn
                     X, Y = np.meshgrid(R.xs(i0, i1), R.ys(j0, j1))
-                    R.area[j0:j1, i0:i1] |= (X >= box[0]) & (X <= box[2]) & (Y >= box[1]) & (Y <= box[3])
-        A = R.area
-        c = np.where(A, pr.clr_area, pr.clr_out())
-        hw = np.where(A, pr.w_area / 2, pr.w_out() / 2)
-        rv = np.where(A, pr.via_area[0] / 2, via_out[0] / 2)
-        hv = np.where(A, pr.via_area[1] / 2, via_out[1] / 2)
+                    m = (X >= box[0]) & (X <= box[2]) & (Y >= box[1]) & (Y <= box[3])
+                    R.area[j0:j1, i0:i1] |= m
+                    v = pr.area(z.GetZoneName())
+                    for arr, val in ((c, v.clr), (hw, v.w / 2), (rv, v.via[0] / 2), (hv, v.via[1] / 2)):
+                        arr[j0:j1, i0:i1][m] = val
         HC = pr.hole_clr
         tol = R.tol
         trk_thr = c + hw - tol

@@ -24,7 +24,7 @@ no value is built in (exit 2 when one is missing). Each option below overrides i
                           points (room for their name), the rest headers
   --origin X Y            [board] origin: subtracted from board coordinates in the report
   --rules DIR             the board folder (values above) whose rule files give LAY-4's values (core.config
-                          cfg.rules(): track width, clearance and via inside the rule areas; outside them the
+                          cfg.rules(): track width, clearance and via of each rule area inside it; outside them the
                           narrowest net class and the smallest class via) and whose board.toml [layout] big_cap_min
                           names the big capacitors; the build driver passes it. Without it the spacing check is skipped
   --big-cap-min SIZE      overrides [layout] big_cap_min: an imperial size code ("0805": capacitors of that length
@@ -479,8 +479,11 @@ def spacing(a, board, placed, L):
                  or z.GetDoNotAllowZoneFills())
         if (z.GetZoneName() in names) if names is not None else not flags:
             areas.append((z.GetZoneName(), [poly_pts(z.Outline().Outline(k)) for k in range(z.Outline().OutlineCount())]))
-    need = {False: {"track": pr.w_out() + 2 * pr.clr_out(), "via": pr.via_out_min()[0] + 2 * pr.clr_out()},
-            True: {"track": pr.w_area + 2 * pr.clr_area, "via": pr.via_area[0] + 2 * pr.clr_area}}
+    # outside (None): the narrowest net class; inside each rule area its own values (issue 130)
+    need = {None: {"track": pr.w_out() + 2 * pr.clr_out(), "via": pr.via_out_min()[0] + 2 * pr.clr_out()}}
+    for n, _ in areas:
+        v = pr.area(n)
+        need[n] = {"track": v.w + 2 * v.clr, "via": v.via[0] + 2 * v.clr}
     reach = max(v for d in need.values() for v in d.values())
     area_at = lambda q: next((n for n, ol in areas if any(inside(q, o) for o in ol)), None)
 
@@ -528,7 +531,7 @@ def spacing(a, board, placed, L):
             mid = ((pa[4][0] + qa[4][0]) / 2, (pa[4][1] + qa[4][1]) / 2)
             ar = area_at(mid)
             kind = "via" if (p.ref in bigs or q.ref in bigs) else "track"
-            lim = need[ar is not None][kind]
+            lim = need[ar][kind]
             if d >= lim - 1e-6:
                 continue
             row = {"a": p.ref + "." + pa[0], "b": q.ref + "." + qa[0], "gap": round(d, 3), "need": round(lim, 4), "for": kind,
@@ -539,8 +542,16 @@ def spacing(a, board, placed, L):
                 field.append(row)
             else:
                 counted.append(row)
-    return {"need": {"outside": {k: round(v, 4) for k, v in need[False].items()},
-                     "inside": {k: round(v, 4) for k, v in need[True].items()}},
+    # the report's "inside": one set when the areas agree (as before issue 130: also without areas, from the
+    # in-area values the rule file gives or its floors), else {area: set}
+    rnd = lambda d: {k: round(x, 4) for k, x in d.items()}
+    inside = {n: rnd(d) for n, d in need.items() if n is not None}
+    if len({str(d) for d in inside.values()}) != 1:
+        u = pr.uniform()
+        inside = inside or ({} if u is None else rnd({"track": u.w + 2 * u.clr, "via": u.via[0] + 2 * u.clr}))
+    else:
+        inside = next(iter(inside.values()))
+    return {"need": {"outside": rnd(need[None]), "inside": inside},
             "areas": [n for n, _ in areas], "big_cap_min": big, "big_caps": sorted(bigs), "pairs_checked": n_pairs,
             "count": len(counted), "pairs": counted, "same_net": same_net, "bga_field": field}
 
@@ -631,11 +642,13 @@ def report(R):
         print("[spacing]   LAY-4 not checked (no --rules board folder)")
     else:
         n = S["need"]
-        print("[spacing]   LAY-4: %d pairs with less room than a track (w + 2 x clr: %.4g outside, %.4g in %s) or, beside a "
-              "capacitor >= %s, a via (%.4g / %.4g) (of %d neighbouring pairs); not counted: %d on one net, %d in a BGA "
-              "back-side field" % (S["count"], n["outside"]["track"], n["inside"]["track"], "/".join(S["areas"]) or "rule areas",
+        ins = n["inside"]                                   # one set for every area, else {area: set} (issue 130)
+        per = lambda k: ("%.4g" % ins[k]) if "track" in ins else "/".join("%.4g" % ins[a][k] for a in S["areas"] if a in ins) or "-"
+        print("[spacing]   LAY-4: %d pairs with less room than a track (w + 2 x clr: %.4g outside, %s in %s) or, beside a "
+              "capacitor >= %s, a via (%.4g / %s) (of %d neighbouring pairs); not counted: %d on one net, %d in a BGA "
+              "back-side field" % (S["count"], n["outside"]["track"], per("track"), "/".join(S["areas"]) or "rule areas",
                                    S["big_cap_min"] if S["big_cap_min"] is not None else "(no big_cap_min: off)",
-                                   n["outside"]["via"], n["inside"]["via"], S["pairs_checked"], len(S["same_net"]), len(S["bga_field"])))
+                                   n["outside"]["via"], per("via"), S["pairs_checked"], len(S["same_net"]), len(S["bga_field"])))
         for title, rows in (("", S["pairs"]), ("one net: ", S["same_net"]), ("BGA field: ", S["bga_field"])):
             if rows:
                 print("            %s%s" % (title, " ".join("%s|%s %.3f<%.3g%s" % (r["a"], r["b"], r["gap"], r["need"],

@@ -178,6 +178,14 @@ def main():
             want(condition.objects(cond) == objs, "C %r: objects %r, expected %r" % (cond, condition.objects(cond), objs))
         for cond, prop, value, exp in REQUIRES:
             want(condition.requires(cond, prop, value) == exp, "C requires(%r, %s == %s) is not %s" % (cond, prop, value, exp))
+        # issue 130: the areas a condition names (in order, once each), the properties held to one value
+        for cond, exp in (("A.Type == 'Via' && (A.enclosedByArea('X') || A.enclosedByArea('Y'))", ["X", "Y"]),
+                          ("!A.intersectsArea('Y') && !A.intersectsArea('X') && A.Layer == 'B.Cu'", ["Y", "X"]),
+                          ("A.intersectsArea('X') && !A.enclosedByArea('X')", ["X"]), ("A.Layer == 'B.Cu'", [])):
+            want(condition.area_names(cond) == exp, "C area_names(%r) = %r" % (cond, condition.area_names(cond)))
+        for cond, exp in (("A.Type == 'Track' && A.NetClass == 'DDR' && A.enclosedByArea('X')", {"a.type", "a.netclass"}),
+                          ("A.Type == 'Track' && A.NetClass != 'PWR' && A.enclosedByArea('X')", {"a.type"})):
+            want(condition.required_props(cond) == exp, "C required_props(%r) = %r" % (cond, condition.required_props(cond)))
         # D
         for cond, exp in PROBES:
             got = dru_match.probe_condition(cond)
