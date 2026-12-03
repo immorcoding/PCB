@@ -1,0 +1,29 @@
+# The `type` column of a pin table (schematic.table_symbol: [[schematic.table_symbols]] table) as the vendor writes it
+# -> KiCad's electrical type of the pin and the side of its symbol unit: supply on top, ground at the bottom, signal on
+# the left and right (in table order, first half left). A value missing here (or an empty one) stops the generation
+# with every such ball listed: add the value here, never guess it in a board's data.
+#
+# Values collected so far: the RK3568 pin-out list (Rockchip RK3568_PinOut_V1.1, sheet "05.PinOut List": I/O, I, O,
+# PI, PO, G, AG, API, AI, AO, AI/O, A, CI, CO) and the DDR3 96-ball table of the RK3568 core board (JEDEC ball names:
+# I, IO, O, PI, G, NC, REF). Analog, crystal and reference pins are passive, as on the archived RK3568 library
+# (integration-rk3568:rk3568_minsys/gen_lib.py): they meet passive parts, and an input with nothing driving it would be
+# an ERC error.
+
+[types]
+"I" = { kicad = "input", side = "signal" }              # digital input
+"O" = { kicad = "output", side = "signal" }             # digital output
+"I/O" = { kicad = "bidirectional", side = "signal" }    # digital input / output (RK3568)
+"IO" = { kicad = "bidirectional", side = "signal" }     # the same, written without the slash (DDR3 table)
+"PI" = { kicad = "power_in", side = "supply" }          # power input
+"API" = { kicad = "power_in", side = "supply" }         # analog power input
+"G" = { kicad = "power_in", side = "ground" }           # ground
+"AG" = { kicad = "power_in", side = "ground" }          # analog ground
+"PO" = { kicad = "power_out", side = "signal" }         # power output (RK3568: DDR_VREFOUT)
+"AI" = { kicad = "passive", side = "signal" }           # analog input
+"AO" = { kicad = "passive", side = "signal" }           # analog output
+"AI/O" = { kicad = "passive", side = "signal" }         # analog input / output
+"A" = { kicad = "passive", side = "signal" }            # analog (RK3568: reference resistors DDR_RZQ, HDMI_TX_REXT)
+"CI" = { kicad = "passive", side = "signal" }           # crystal input (RK3568: XIN24M)
+"CO" = { kicad = "passive", side = "signal" }           # crystal output (RK3568: XOUT24M)
+"REF" = { kicad = "passive", side = "signal" }          # reference (DDR3: ZQ)
+"NC" = { kicad = "no_connect", side = "signal" }        # not connected inside the package (DDR3)

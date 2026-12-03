@@ -154,6 +154,62 @@ def box_symbol(name, left=(), right=(), top=(), bottom=(), ref="U", footprint=""
             ["symbol", Q(name + "_1_1")] + pins]
 
 
+CHAR = 1.0          # mm: the estimated width of one character of a 1.27 mm pin name (as box_symbol estimates it)
+NAME_OFFSET = 0.508  # mm: KiCad's default gap between the body and a pin name inside it
+
+
+def _box_unit(left, right, top, bottom):
+    """The geometry of one unit of multi_box_symbol: (rectangle (x0, y0, x1, y1), [(pin, x, y, angle)]), library
+    coordinates (Y up), every pin end and edge on the 2.54 mm grid round the origin."""
+    G = 2.54
+    names = lambda side: max([len(p[1]) for p in side] or [0])
+    band = lambda side: math.ceil((names(side) * CHAR + NAME_OFFSET + 1.27) / G) if side else 1
+    n_side = max(len(left), len(right), 1)
+    tb, bb = band(top), band(bottom)
+    h = tb + (n_side - 1) + bb                                         # grid units, edge to edge
+    w = max(math.ceil(((names(left) + names(right)) * CHAR + 2 * NAME_OFFSET + G) / G), len(top) + 1,
+            len(bottom) + 1, 4)
+    x0, x1 = -(w // 2) * G, (w - w // 2) * G
+    y1, y0 = math.ceil(h / 2) * G, -(h - math.ceil(h / 2)) * G
+    pins = []
+    for k, p in enumerate(left):
+        pins.append((p, x0 - G, y1 - (tb + k) * G, 0))
+    for k, p in enumerate(right):
+        pins.append((p, x1 + G, y1 - (tb + k) * G, 180))
+    for side, y, ang in ((top, y1 + G, 270), (bottom, y0 - G, 90)):
+        off = (w - len(side) - 1) // 2
+        for k, p in enumerate(side):
+            pins.append((p, x0 + (off + k + 1) * G, y, ang))
+    return (x0, y0, x1, y1), pins
+
+
+def multi_box_symbol(name, units, ref="U", footprint="", datasheet="", description=""):
+    """A symbol of several rectangular units that are not interchangeable (a large BGA drawn in parts). units:
+    [(unit name, left, right, top, bottom)], each side a list of (number, pin name, electrical type): left / right from
+    the top down, top / bottom from left to right. Pins 2.54 mm long on the 2.54 mm grid; a unit's box is as large as
+    its pin count and longest pin names need. Reference and Value stand outside the top-left corner (of unit 1; a page
+    places them per unit, see unit_extent)."""
+    G = 2.54
+    font = ["effects", ["font", ["size", "1.27", "1.27"]]]
+    bodies = [_box_unit(*u[1:]) for u in units]
+    (x0, _y0, _x1, y1), _ = bodies[0]
+    prop = lambda k, v, x, y, hide, just=None: ["property", Q(k), Q(v), ["at", fmt(x), fmt(y), "0"],
+                                                font + ([["justify", just]] if just else []) + ([["hide", "yes"]] if hide else [])]
+    sym = ["symbol", Q(name), ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"],
+           prop("Reference", ref, x0 - 1.27, y1 + 3.81, False, "right"), prop("Value", name, x0 - 1.27, y1 + 1.27, False, "right"),
+           prop("Footprint", footprint, 0, 0, True), prop("Datasheet", datasheet, 0, 0, True),
+           prop("Description", description, 0, 0, True), prop("ki_locked", "", 0, 0, True)]
+    for k, (unit, (rect, pins)) in enumerate(zip(units, bodies), 1):
+        body = ["symbol", Q("%s_%d_1" % (name, k)), ["unit_name", Q(unit[0])],
+                ["rectangle", ["start", fmt(rect[0]), fmt(rect[3])], ["end", fmt(rect[2]), fmt(rect[1])],
+                 ["stroke", ["width", "0.254"], ["type", "default"]], ["fill", ["type", "background"]]]]
+        for (num, pname, etype), x, y, ang in pins:
+            body.append(["pin", etype, "line", ["at", fmt(x), fmt(y), str(ang)], ["length", fmt(G)],
+                         ["name", Q(pname), font], ["number", Q(str(num)), font]])
+        sym.append(body)
+    return sym
+
+
 def write_library(path, symbols):
     """Write symbols (box_symbol results) as a .kicad_sym library (KiCad 9 format)."""
     doc = ["kicad_symbol_lib", ["version", "20241209"], ["generator", Q("kisch")], ["generator_version", Q("9.0")]] + list(symbols)
@@ -184,15 +240,42 @@ def load_symbol(lib_id):
     return sym
 
 
-def symbol_pins(sym):
-    """[(number, name, x, y, electrical_type)] in library coordinates (Y up)."""
+def unit_number(body):
+    """The unit a library sub-symbol belongs to: "<name>_<unit>_<body style>" -> unit (0: common to every unit)."""
+    return int(str(body[1]).rsplit("_", 2)[-2])
+
+
+def unit_count(sym):
+    """How many units a library symbol has (1 for a symbol without units)."""
+    return max([unit_number(b) for b in find_all(sym, "symbol")] + [1])
+
+
+def symbol_pins(sym, unit=None):
+    """[(number, name, x, y, electrical_type)] in library coordinates (Y up). unit: only that unit's pins (and the
+    pins common to every unit); None: every pin of the symbol."""
     pins = []
-    for unit in find_all(sym, "symbol"):
-        for p in find_all(unit, "pin"):
+    for body in find_all(sym, "symbol"):
+        if unit is not None and unit_number(body) not in (0, unit):
+            continue
+        for p in find_all(body, "pin"):
             at = find(p, "at")
             pins.append((str(find(p, "number")[1]), str(find(p, "name")[1]),
                          float(at[1]), float(at[2]), p[1]))
     return pins
+
+
+def unit_extent(sym, unit):
+    """(xmin, ymin, xmax, ymax) of a unit's rectangles and pin ends, library coordinates (Y up)."""
+    xs, ys = [], []
+    for body in find_all(sym, "symbol"):
+        if unit_number(body) not in (0, unit):
+            continue
+        for r in find_all(body, "rectangle"):
+            for k in ("start", "end"):
+                xs.append(float(find(r, k)[1])); ys.append(float(find(r, k)[2]))
+    for _num, _name, x, y, _t in symbol_pins(sym, unit):
+        xs.append(x); ys.append(y)
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 # ---------------------------------------------------------------- geometry
@@ -202,9 +285,10 @@ def xform(px, py, rot):
 
 
 class Part:
-    def __init__(self, sch, lib_id, ref, x, y, rot, pins):
+    def __init__(self, sch, lib_id, ref, x, y, rot, pins, unit=None):
         self.sch, self.lib_id, self.ref, self.x, self.y, self.rot = sch, lib_id, ref, x, y, rot
         self._pins = pins
+        self.unit = unit                     # the unit placed (None: a symbol placed whole, as unit 1)
 
     def pin(self, key):
         key = str(key)
@@ -242,16 +326,17 @@ class Sch:
 
     # -- symbols
     def sym(self, lib_id, ref, value, x, y, rot=0, footprint="", fields=None,
-            ref_at=None, val_at=None, hide_value=False, in_bom=True, on_board=True, dnp=False):
+            ref_at=None, val_at=None, hide_value=False, in_bom=True, on_board=True, dnp=False, unit=None):
+        """Place a symbol; unit: one unit of a multi-unit symbol (its pins only), None: the symbol whole as unit 1."""
         if lib_id not in self.libsyms:
             s = load_symbol(lib_id)
             s[1] = Q(lib_id)
             self.libsyms[lib_id] = s
         lsym = self.libsyms[lib_id]
-        part = Part(self, lib_id, ref, x, y, rot, symbol_pins(lsym))
+        part = Part(self, lib_id, ref, x, y, rot, symbol_pins(lsym, unit), unit)
         self.parts.append(part)
         ang = 0 if rot in (0, 180) else 90
-        node = ["symbol", ["lib_id", Q(lib_id)], ["at", fmt(x), fmt(y), str(rot)], ["unit", "1"],
+        node = ["symbol", ["lib_id", Q(lib_id)], ["at", fmt(x), fmt(y), str(rot)], ["unit", str(unit or 1)],
                 ["exclude_from_sim", "no"], ["in_bom", "yes" if in_bom else "no"],
                 ["on_board", "yes" if on_board else "no"], ["dnp", "yes" if dnp else "no"],
                 ["uuid", Q(self._uuid())]]
@@ -287,7 +372,7 @@ class Sch:
         for num in sorted({p[0] for p in part._pins}):
             node.append(["pin", Q(num), ["uuid", Q(self._uuid())]])
         node.append(["instances", ["project", Q(self.project),
-                     ["path", Q(self._inst_path), ["reference", Q(ref)], ["unit", "1"]]]])
+                     ["path", Q(self._inst_path), ["reference", Q(ref)], ["unit", str(unit or 1)]]]])
         self.items.append(node)
         for p in part._pins:
             self.pin_pts.append(part.pin(p[0]))
@@ -458,12 +543,15 @@ class Design:
         return [self.project + ".kicad_sch"] + [p.file for p in self.pages]
 
     def _check_refs(self):
+        """A reference once on the whole design; a multi-unit part once per unit."""
         seen = {}
         for page in self.pages:
             for part in page.parts:
-                if part.ref in seen:
-                    raise ValueError(f"reference {part.ref} used on page {seen[part.ref]} and on page {page.name}")
-                seen[part.ref] = page.name
+                key = (part.ref, part.unit or 1)
+                if key in seen:
+                    raise ValueError(f"reference {part.ref}{' unit %d' % part.unit if part.unit else ''} used on page "
+                                     f"{seen[key]} and on page {page.name}")
+                seen[key] = page.name
 
     def _root_doc(self):
         def uid(tag):
