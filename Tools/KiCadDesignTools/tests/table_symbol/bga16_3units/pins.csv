@@ -1,0 +1,17 @@
+ball,name,unit,unit_name,type,note
+A1,GPIO0,S,signals,I/O,the bench's pin table: 16 balls in three units (signals 8; power 4; ground 4)
+A2,GPIO1,S,signals,IO,
+A3,TXD,S,signals,O,looped back to RXD
+A4,RXD,S,signals,I,
+C1,VDDIO,P,power,PI,
+C2,VDDIO,P,power,PI,
+B1,CLK_OUT,S,signals,O,looped back to CLK_IN
+B2,CLK_IN,S,signals,I,
+B3,SPARE,S,signals,I/O,left open (no net)
+B4,NC,S,signals,NC,left open (no net)
+C3,VDDCORE,P,power,API,
+C4,VDDCORE,P,power,PI,
+D1,VSS,G,ground,G,
+D2,VSS,G,ground,G,
+D3,AVSS,G,ground,AG,
+D4,VSS,G,ground,G,

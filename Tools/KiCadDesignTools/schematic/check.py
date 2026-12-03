@@ -7,9 +7,12 @@ The drawing's intent is collected by generating the pages again into <netlist fo
 1. Intent: every page module records pin -> net while drawing (Sheet.nets). The netlist must contain
    exactly those nets with exactly those pins: a stub that missed its pin, two labels that merged, or a
    net that split shows up here.
-2. Pin table (board.toml [schematic.pin_table]: file with the columns port, ball, group, signal; ref; page): every
-   assigned MCU ball is on the net named by its signal; the balls of group FREE are unconnected; the occupancy
-   (assigned / all rows) is counted here, not typed in. Only when that page is drawn.
+2. Pin table (board.toml [schematic.pin_table], or several as [[schematic.pin_table]]: file, ref, page), only when
+   that page is drawn. A file with the columns port, ball, group, signal (an MCU's IO table): every assigned ball is on
+   the net named by its signal; the balls of group FREE are unconnected; the occupancy (assigned / all rows) is
+   counted here, not typed in. A file with the columns ball, net (a part drawn by Sheet.table_part from such a table,
+   its units on <page>, <page>_2 ...): every ball with a net is on that net, every ball with an empty net is
+   unconnected; each ball that is not is named.
 3. Data-bit swap ([schematic.swap]): each SDRAM byte lane carries the eight data bits of one MCU byte, and its DQM is
    that byte's mask net (DESIGN 9). The page module named there gives ball_map() {ball: DQn, DQMn ...} (one line:
    Tools.KiCadDesignTools.schematic.swap.ball_map of its grid; the page wires [schematic.swap] table through
@@ -34,12 +37,32 @@ def read_netlist(path):
     return out
 
 
+def ball_nets(rows, pin_net, ref):
+    """A ball -> net table (columns ball, net) against the netlist: [text] for each ball not on its net, or not
+    unconnected when its net is empty."""
+    wrong = []
+    for r in rows:
+        ball, want = r["ball"].strip(), (r["net"] or "").strip()
+        got = pin_net.get((ref, ball))
+        if got is None:
+            wrong.append("球 %s：网表里没有这个引脚" % ball)
+        elif not want and not got.startswith("unconnected-"):
+            wrong.append("球 %s 应悬空，实际在 %s" % (ball, got))
+        elif want and got != want:
+            wrong.append("球 %s 应是 %s，实际 %s" % (ball, want, got))
+    return wrong
+
+
 def main(argv):
     cfg = config.load(argv[0])
     net_path = argv[1]
     only = argv[argv.index("--pages") + 1:] if "--pages" in argv else None
     scratch = os.path.join(os.path.dirname(os.path.abspath(net_path)), "_check_regen")
-    sheets = generate.main(cfg, only, scratch)    # regenerate into a scratch folder just to collect the intent
+    try:
+        sheets = generate.main(cfg, only, scratch)    # regenerate into a scratch folder just to collect the intent
+    except config.ConfigError as e:
+        print("schematic.check: %s" % e)
+        return 2
     got = read_netlist(net_path)
     sys.stdout.reconfigure(encoding="utf-8")
     bad = 0
@@ -62,9 +85,19 @@ def main(argv):
 
     pin_net = {pin: net for net, pins in got.items() for pin in pins}
     # 2. pins.csv
-    pt = cfg.get("schematic.pin_table")
-    if pt and any(sh.page.name == pt["page"] for sh in sheets):
-        rows = list(csv.DictReader(open(cfg.path(pt["file"]), encoding="utf-8")))
+    tables = cfg.get("schematic.pin_table") or []
+    for pt in [tables] if isinstance(tables, dict) else tables:
+        if not any(sh.page.name == pt["page"] for sh in sheets):
+            continue
+        rows = list(csv.DictReader(open(cfg.path(pt["file"]), encoding="utf-8-sig")))
+        if rows and "net" in rows[0] and "signal" not in rows[0]:
+            wrong = ball_nets(rows, pin_net, pt["ref"])
+            used = sum(1 for r in rows if (r["net"] or "").strip())
+            print("2. %s 对网表（%s）：%d 个球，%d 个有网络、%d 个空，%d 处不符" % (pt["file"], pt["ref"], len(rows), used,
+                                                                   len(rows) - used, len(wrong)))
+            print("\n".join("   " + w for w in wrong[:40]))
+            bad += len(wrong)
+            continue
         wrong, used = [], 0
         for r in rows:
             net = pin_net.get((pt["ref"], r["ball"]), "")
