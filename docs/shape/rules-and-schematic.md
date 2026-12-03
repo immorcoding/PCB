@@ -51,6 +51,8 @@ Next id: RUL-13
 - 2026-12-01 · friction · RUL-1 · [issue 119](https://github.com/immorcoding/PCB/issues/119)：`board.toml` 的 `[copper] skip_areas`、`[tune_sites] area_prefix`、`[finish.teardrops] skip_boxes` 仍各自重复规则区的信息，这次没动。
 - 2026-12-02 · friction · RUL-1 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：`fan.toml [bga.<ref>]` 的 `wide`、`bone`、`tie` 是规则区内的线宽，放在规则文件之外，规则文件的线宽范围还得容得下它们；和 issue 74、79 的“每个规则区各自的取值”是同一件事。
 - 2026-12-02 · friction · RUL-1 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：没有每个规则区各自的取值，#48 的分区值进不了规则文件；第一次挡住阶段（阶段 4），已开 issue 130。
+- 2026-12-03 · cite · RUL-1、RUL-2 · [issue 132](https://github.com/immorcoding/PCB/issues/132)：读规则文件改成解析条件（`rules/condition.py`），不再按文字猜：RK3568 规则文件的区内间距读回 0.09（原来把区外的 `ddr3_via_clearance` 读成 0.15）；`dru_match` 保留 `'B.Cu'` 的层条件；`via_gap` 写进网络类。
+- 2026-12-03 · friction · RUL-1 · [issue 132](https://github.com/immorcoding/PCB/issues/132)：分不清区内区外的条件现在直接拒读（点名规则）。板子规则文件的写法：区内 `(A.f('X') || ..)`，区外 `!A.f('X') && ..`，`&&` 和 `||` 混用一律加括号（KiCad 里两者的优先级没测）。
 - 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic
