@@ -2,7 +2,7 @@
 
 工程怎么起、设计规则怎么确认生效、原理图怎样算做完。规则的数值、和 AD 的对照、板厂覆盖值在 [design-rules.md](../design-rules.md)；命令和工具的坑在 [tools.md](../tools.md)。
 
-Next id: RUL-13
+Next id: RUL-14
 
 ## Pillars
 
@@ -67,6 +67,7 @@ Next id: RUL-13
 - **RUL-7** · provisional · 排针和连接器的引脚分配对照布局草图定。脚序由对方器件定死的连接器（如面板排线座），在引脚分配阶段就一起算。 _Why:_ 双层板的两排电源脚放在了对角，+5V 绕板一圈；H7 测试板的 LTDC 怎么摆都有 70–110 个飞线交叉，根子在引脚分配。 _Source:_ [连接器票](https://github.com/immorcoding/PCB/issues/17)
 - **RUL-9** · exploring · 原理图的完成标准里还包括：跑 kicad-happy 的 `kicad` skill 做原理图审查（电源树、稳压电路、网络追踪），发现逐条甄别真伪后再报给用户。 _Why:_ 六层废弃板上一次都没用过它，引脚核对是自己写脚本做的；它原来只排在收尾阶段。
 - **RUL-10** · exploring · 方案和原理图阶段，器件的引脚和电气参数对着规格书 PDF 核对，核对不了的才记入板子的 `OPEN.md`：用 `pdftotext` 加渲染图读，结论带页码。KiCad 库的描述不当依据。 _Why:_ 手工读规格书慢，也容易漏；未核对项越少，交付时用户要查的越少；H7 测试板的方案阶段六次都没用上这个 skill（没有工程可挂缓存，它也不管下载），库对 Omron XF2M 的描述和规格书不符；`datasheets` skill 八次都没用上（子任务里调不了），从规则里去掉。
+- **RUL-13** · provisional · 芯片外围阻容（去耦、储能、端接、VREF 分压）的个数、容值、组合和封装先照厂商参考原理图取，每项在 `DESIGN.md` 写出处（页码和位号）；参考设计没有的才自己定，并标明是自己定的。没翻过参考原理图，不写“资料没给”。厂商写明“不得删减”的不删减。 _Why:_ RK3568 核心块板阶段 2 先按“每球一颗、全 100 nF”分了去耦，而官方原理图是几个球共用、大中小容值搭配（CPU 路 100 nF + 4.7 µF + 22 µF），就在手边没有翻；用户 2026-12-03：“你分配电容的时候没有参考官方的典型设计或者 typical layout 之类的吗”。 _Source:_ [阶段 2 票](https://github.com/immorcoding/PCB/issues/97)，[RK3568 的 SoC 去耦](../wiki/rk3568-soc-decoupling.md)
 - **RUL-8** · provisional · 写进原理图的文字不带没转义的换行；符号坐标落在 1.27 mm 网格上。 _Why:_ 带换行的文字会让同一页后面的标签全部连不上；不在网格上每个端点报一条 `endpoint_off_grid`。
 
 ### Signals
@@ -79,3 +80,4 @@ Next id: RUL-13
 - 2026-11-20 · RUL-8 · 起作用：`kisch` 的 `text()` 现在把换行转义；偶数个引脚的符号要放在半格上才对得上网格。
 - 2026-12-03 · cite · RUL-6 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：多单元 BGA 符号按引脚表生成，`schematic.check` 按“球 → 网络”表逐球核对网表（对调两个球的夹具正好点名这两个球）；封装内引线长度写进焊盘的 `die_length`，KiCad 的 `length` 约束和 `core.netlength` 都计入（实测）。
 - 2026-12-03 · friction · RUL-1 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：板子自己手画的封装放哪里没有写明：`make_project`、`net2pcb` 只认 `<板子>/<lib>.pretty`，RK3568 板的 BGA-636 放在 `lib/` 下（`docs/tools.md` K77），阶段 2 挪。
+- 2026-12-03 · cite · RUL-13 · [issue 97](https://github.com/immorcoding/PCB/issues/97)：规则由来。两次独立复核逐颗对 AIoT 原理图（SoC 76 颗、每颗颗粒 9 颗），都没有发现删减；第一次复核时去耦是照决定票的个数画的，检查全过而表本身是错的（AB24 没接地、容值全 100 nF）。
