@@ -1,0 +1,175 @@
+"""Regression benchmark for queueing on the heavy lock (core/heavy.py HeavyLock; regress and the build driver, issue 124).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.lock_wait.check
+
+Never touches the machine-wide lock: every case uses a lock file of its own in a temporary folder (PCB_HEAVY_LOCK for
+the child processes, heavy.LOCK_FILE patched in this process) with a fake holder written into it (this process's pid:
+alive; or the pid of a process that has ended: stale), and limits of a few seconds (PCB_HEAVY_WAIT). No KiCad is
+started: the children are `regress --board nosuch` (it takes the lock, then stops with exit 2 "no whole-board bench")
+and `build <copy of the demo board> project`, which never gets the lock here (the case would run make_project on the
+copy if the lock let it through). The children are started through heavy.run (the real lock, re-entrant under
+regress) with PCB_HEAVY_TOKEN emptied, so that they do not count as children of a holder.
+
+  A  in this process, a live holder, wait 1.6 s, TELL 0.4 s, POLL 0.1 s: SystemExit(BUSY) after 1.6-3 s; at least three
+     "waiting for the heavy lock" lines naming the holder (task, pid, since), the last line "no heavy lock after";
+     the holder's lock file left as it was.
+  B  regress, lock free: exit 2 and its message (the reference output), no waiting line, no lock file left.
+  C  regress, a live holder that lets go after 3 s, limit 60 s: a waiting line naming the holder, then the same exit
+     and output as B, after 3 s or more.
+  D  regress, a live holder that keeps it, limit 2 s: exit 75 (not 1), the last line "no heavy lock after", 2 s or
+     more; the holder's lock file left as it was.
+  E  regress --no-wait (with --board, and without: the default run) and limit 60 s: exit 75 at once, no waiting line.
+  F  regress, a stale lock (its holder's process has ended), limit 60 s: taken over, exit 2 and B's output, no
+     waiting line, well under the limit.
+  G  build: a live holder, limit 2 s: a waiting line, exit 75, the last line "no heavy lock after"; --no-wait: exit
+     75 at once, no waiting line.
+
+Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 30 s (KiCad's python starts about 12 times).
+"""
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, threading, time
+
+from Tools.KiCadDesignTools import build
+from Tools.KiCadDesignTools.core import heavy, paths
+
+PY = sys.executable
+SCRATCH = "out/bench_lock_wait"
+WAITING = "waiting for the heavy lock"
+GAVE_UP = "no heavy lock after"
+
+
+def fake(lock, pid, what="bench fake holder"):
+    with open(lock, "w", encoding="utf-8") as f:
+        json.dump({"pid": pid, "what": what, "since": "12:34:56", "token": "fake:%d" % pid}, f)
+    return open(lock, encoding="utf-8").read()
+
+
+def child(lock, wait, *args):
+    """-> (exit code, lines of stdout + stderr, seconds): a Tools module run by KiCad's python on lock file `lock`."""
+    t = time.time()
+    r = heavy.run([PY, "-m"] + list(args), cwd=paths.REPO, stdout=heavy.PIPE, stderr=heavy.STDOUT, text=True,
+                  encoding="utf-8", errors="replace",
+                  env={"PCB_HEAVY_LOCK": lock, "PCB_HEAVY_WAIT": wait, heavy.TOKEN_VAR: "", "PCB_HEAVY_GAP": "0"})
+    lines = [l for l in r.stdout.splitlines() if l.strip() and "image handler" not in l]
+    return r.returncode, lines, time.time() - t
+
+
+def dead_pid():
+    p = subprocess.Popen(["cmd", "/c", "exit 0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p.wait()
+    return p.pid
+
+
+def main(argv):
+    t0 = time.time()
+    os.environ["PCB_HEAVY_GAP"] = "0"
+    fails = []
+    tmp = tempfile.mkdtemp(prefix="lock_wait_")
+    lock = os.path.join(tmp, "bench.lock")
+    me = os.getpid()
+    REG = "Tools.KiCadDesignTools.regress"
+    scratch = os.path.join(paths.REPO, *SCRATCH.split("/"))
+    try:
+        # A. in this process: the waiting lines at intervals, the give-up
+        real, tell, poll = heavy.LOCK_FILE, heavy.TELL, heavy.POLL
+        held = fake(lock, me)
+        err, code, t = io.StringIO(), None, time.time()
+        heavy.LOCK_FILE, heavy.TELL, heavy.POLL = lock, 0.4, 0.1
+        try:
+            with contextlib.redirect_stderr(err):
+                with heavy.HeavyLock("bench A", wait=1.6):
+                    fails.append("A: the lock was taken from a live holder")
+        except SystemExit as e:
+            code = e.code
+        finally:
+            heavy.LOCK_FILE, heavy.TELL, heavy.POLL = real, tell, poll
+        dt = time.time() - t
+        lines = err.getvalue().strip().splitlines()
+        waits = [l for l in lines if l.startswith(WAITING)]
+        if code != heavy.BUSY or not 1.6 <= dt < 3:
+            fails.append("A: exit %r after %.1f s, expected %d after 1.6-3 s" % (code, dt, heavy.BUSY))
+        if len(waits) < 3 or not all("bench fake holder (pid %d, since 12:34:56)" % me in l for l in waits):
+            fails.append("A: %d waiting lines naming the holder, expected 3 or more: %s" % (len(waits), lines))
+        if not lines or not lines[-1].startswith(GAVE_UP):
+            fails.append("A: last line %r" % (lines[-1:] or [""])[0])
+        if open(lock, encoding="utf-8").read() != held:
+            fails.append("A: the holder's lock file was changed")
+        os.remove(lock)
+
+        # B. the lock free: the reference
+        rc_b, out_b, _ = child(lock, "60", REG, "--board", "nosuch")
+        if rc_b != 2 or not out_b or "no whole-board bench nosuch" not in out_b[-1] or any(WAITING in l for l in out_b):
+            fails.append("B: exit %d %s" % (rc_b, out_b))
+        if os.path.exists(lock):
+            fails.append("B: the lock file was left behind")
+
+        # C. held, then let go after 3 s
+        fake(lock, me)
+        timer = threading.Timer(3.0, lambda: os.path.exists(lock) and os.remove(lock))
+        timer.start()
+        rc, out, dt = child(lock, "60", REG, "--board", "nosuch")
+        timer.join()
+        waits = [l for l in out if WAITING in l]
+        if rc != rc_b or [l for l in out if WAITING not in l] != out_b or dt < 3:
+            fails.append("C: exit %d after %.1f s, output %s; expected B's (exit %d) after 3 s or more" % (rc, dt, out, rc_b))
+        if not waits or "bench fake holder (pid %d, since 12:34:56)" % me not in waits[0]:
+            fails.append("C: no waiting line naming the holder: %s" % out)
+        c_dt = dt
+
+        # D. held for good, limit 2 s
+        held = fake(lock, me)
+        rc, out, dt = child(lock, "2", REG, "--board", "nosuch")
+        if rc != heavy.BUSY or rc == 1 or dt < 2 or not out or not out[-1].startswith(GAVE_UP) or not any(WAITING in l for l in out):
+            fails.append("D: exit %d after %.1f s, output %s" % (rc, dt, out))
+        if not os.path.exists(lock) or open(lock, encoding="utf-8").read() != held:
+            fails.append("D: the holder's lock file was changed")
+        d_dt = dt
+
+        # E. --no-wait: at once
+        for args in (["--no-wait", "--board", "nosuch"], ["--no-wait", "nosuch_bench"]):
+            rc, out, dt = child(lock, "60", REG, *args)
+            if rc != heavy.BUSY or any(WAITING in l for l in out) or not out or not out[-1].startswith(GAVE_UP) or dt > 15:
+                fails.append("E %s: exit %d after %.1f s, output %s" % (" ".join(args), rc, dt, out))
+        os.remove(lock)
+
+        # F. a stale lock: taken over
+        fake(lock, dead_pid(), "bench dead holder")
+        rc, out, dt = child(lock, "60", REG, "--board", "nosuch")
+        if rc != rc_b or out != out_b or dt > 15:
+            fails.append("F: exit %d after %.1f s, output %s; expected B's" % (rc, dt, out))
+        if os.path.exists(lock):
+            fails.append("F: the lock file was left behind")
+
+        # G. the build driver on a copy of the demo board (never gets the lock here)
+        if os.path.exists(scratch):
+            shutil.rmtree(scratch)
+        with contextlib.redirect_stdout(io.StringIO()):
+            if build.init("lockbench", os.path.join(paths.REPO, "templates", "demo_board"), SCRATCH) != 0:
+                fails.append("G: init of the demo board copy refused")
+        rel = SCRATCH + "/lockbench"
+        held = fake(lock, me)
+        rc, out, dt = child(lock, "2", "Tools.KiCadDesignTools.build", rel, "project")
+        if rc != heavy.BUSY or dt < 2 or not out or not out[-1].startswith(GAVE_UP) or not any(WAITING in l for l in out):
+            fails.append("G build: exit %d after %.1f s, output %s" % (rc, dt, out))
+        rc, out, dt = child(lock, "60", "Tools.KiCadDesignTools.build", rel, "project", "--no-wait")
+        if rc != heavy.BUSY or any(WAITING in l for l in out) or not out or not out[-1].startswith(GAVE_UP) or dt > 15:
+            fails.append("G build --no-wait: exit %d after %.1f s, output %s" % (rc, dt, out))
+        if open(lock, encoding="utf-8").read() != held:
+            fails.append("G: the holder's lock file was changed")
+        if os.path.exists(os.path.join(scratch, "lockbench", "lockbench.kicad_pro")):
+            fails.append("G: the project step ran (a project file was written)")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not fails:
+            shutil.rmtree(scratch, ignore_errors=True)
+    if fails:
+        print("FAIL lock_wait (%d)" % len(fails))
+        print("\n".join("  " + f for f in fails))
+        return 1
+    print("OK lock_wait: queued and went on when the holder let go (%.1f s, same result as with the lock free), gave up "
+          "at the limit with exit %d (%.1f s, last line says so), --no-wait at once, stale lock taken over, build the "
+          "same; never the machine-wide lock; %.0f s" % (c_dt, heavy.BUSY, d_dt, time.time() - t0))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

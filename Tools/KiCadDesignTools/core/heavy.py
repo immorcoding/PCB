@@ -10,7 +10,7 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                             - one at a time: the machine-wide lock (HeavyLock) is held while it runs; re-entrant, in
                               one process and across processes (a holder puts its token into the environment
                               variable PCB_HEAVY_TOKEN, so its children find the lock theirs and do not wait for
-                              their own parent); waits up to WAIT seconds for another holder
+                              their own parent); waits up to WAIT seconds for another holder (below)
                             - a gap: it starts no earlier than GAP seconds after the previous heavy command ended
                               (or as long as that one ran, when it ran shorter), in whatever process that ran (the
                               end time is kept in a file next to the lock); PCB_HEAVY_GAP=<seconds> or gap= changes it
@@ -26,8 +26,14 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                             the caller judges them
     low_priority()          this process to below-normal priority on four cores (inherited by its children); the
                             driver and regress call it once at their start
-    HeavyLock(what, wait)   the lock itself, for a driver or regress that holds it around a whole run (wait=0: give up
-                            at once when another run holds it)
+    HeavyLock(what, wait)   the lock itself, for a driver or regress that holds it around a whole run. Another live
+                            holder: wait (queue) up to `wait` seconds (default WAIT, PCB_HEAVY_WAIT=<seconds> changes
+                            it; the driver's and regress's --no-wait: 0), saying at once and then every TELL seconds
+                            who holds it (task, pid, since when); still held at the limit: the last line says so
+                            ("no heavy lock after ...") and the process exits BUSY (75), not 1, so that a run that
+                            never started is not read as a failed or a passed one. A lock whose holder process is gone
+                            (stale) is taken over at once. PCB_HEAVY_LOCK=<file> puts the lock somewhere else (the
+                            benchmark tests/lock_wait; never set it for real work)
     rest(seconds)           a pause between heavy commands (the finish step's 20 s after each refill)
     kicad_lock(folder)      the KiCad lock files (*.lck, hidden ones too) in a board folder: KiCad has the project open,
                             so nothing may write the board or the project file
@@ -41,12 +47,15 @@ from Tools.KiCadDesignTools.core import paths
 
 BELOW_NORMAL = 0x00004000
 CORES = 4
-LOCK_FILE = os.path.join(tempfile.gettempdir(), "pcb_tools_heavy.lock")
-LAST_FILE = os.path.join(tempfile.gettempdir(), "pcb_tools_heavy.last")    # when the last heavy command ended, how long it ran
+LOCK_FILE = os.environ.get("PCB_HEAVY_LOCK") or os.path.join(tempfile.gettempdir(), "pcb_tools_heavy.lock")
+LAST_FILE = os.path.splitext(LOCK_FILE)[0] + ".last"    # when the last heavy command ended, how long it ran
 TOKEN_VAR = "PCB_HEAVY_TOKEN"
 GAP = 2.0             # seconds between the end of one heavy command and the start of the next (PCB_HEAVY_GAP); a
                       # command that ran shorter is followed by a pause as long as it ran
-WAIT = 3600.0         # seconds run() waits for another holder of the lock
+WAIT = 3600.0         # seconds HeavyLock and run() wait for another holder of the lock (PCB_HEAVY_WAIT)
+TELL = 60.0           # seconds between the lines that say who holds the lock while waiting
+POLL = 2.0            # seconds between two looks at the lock file
+BUSY = 75             # exit code: no lock within the wait (EX_TEMPFAIL: nothing ran, try again)
 TIMED_OUT = 124
 VIOLATIONS = 5        # kicad-cli's exit code for "ran, found violations" (only with --exit-code-violations)
 PIPE, STDOUT, DEVNULL = subprocess.PIPE, subprocess.STDOUT, subprocess.DEVNULL
@@ -136,14 +145,30 @@ def _holder():
         return {}
 
 
+def wait_seconds(wait=None):
+    """How long to wait for another holder: `wait` when given, else PCB_HEAVY_WAIT, else WAIT."""
+    if wait is not None:
+        return float(wait)
+    try:
+        return float(os.environ.get("PCB_HEAVY_WAIT", WAIT))
+    except ValueError:
+        return WAIT
+
+
+def _who(h):
+    return "%s (pid %s, since %s)" % (h.get("what", "?"), h.get("pid", "?"), h.get("since", "?"))
+
+
 class HeavyLock:
     """with HeavyLock("build stm32h743_sdram route"): ...   -- one heavy run at a time on this machine.
 
     Re-entrant: inside a with-block of this process, and in a child process of the holder (the holder's token in
-    PCB_HEAVY_TOKEN names the lock file's content). Another holder: wait up to `wait` seconds, then SystemExit."""
+    PCB_HEAVY_TOKEN names the lock file's content). Another live holder: wait up to `wait` seconds (None: wait_seconds(),
+    0: give up at once), printing who holds it at once and every TELL seconds; then a last line "no heavy lock after
+    ..." and SystemExit(BUSY)."""
 
-    def __init__(self, what, wait=0.0):
-        self.what, self.wait = what, wait
+    def __init__(self, what, wait=None):
+        self.what, self.wait = what, wait_seconds(wait)
         self.owner, self.old_token = False, None
 
     def __enter__(self):
@@ -162,7 +187,7 @@ class HeavyLock:
         return self
 
     def _acquire(self):
-        t0, told = time.time(), False
+        t0, told = time.time(), None
         token = "%d:%s" % (os.getpid(), uuid.uuid4().hex[:12])
         while True:
             try:
@@ -181,14 +206,20 @@ class HeavyLock:
                     except OSError:
                         pass
                     continue
-                if time.time() - t0 >= self.wait:
-                    raise SystemExit("another heavy run holds %s: %s (pid %s, since %s)"
-                                     % (LOCK_FILE, other.get("what", "?"), other.get("pid", "?"), other.get("since", "?")))
-                if not told:
-                    print("waiting for the heavy lock: %s (pid %s, since %s)" % (other.get("what", "?"), other.get("pid", "?"),
-                                                                                 other.get("since", "?")), file=sys.stderr, flush=True)
-                    told = True
-                time.sleep(2)
+                waited = time.time() - t0
+                if waited >= self.wait:
+                    try:
+                        sys.stdout.flush()                        # the reason is the last line
+                    except Exception:
+                        pass
+                    print("no heavy lock after %.0f s: another heavy run holds %s: %s; nothing ran (exit %d)"
+                          % (waited, LOCK_FILE, _who(other), BUSY), file=sys.stderr, flush=True)
+                    raise SystemExit(BUSY)
+                if told is None or time.time() - told >= TELL:
+                    print("waiting for the heavy lock (%.0f of %.0f s): %s" % (waited, self.wait, _who(other)),
+                          file=sys.stderr, flush=True)
+                    told = time.time()
+                time.sleep(max(0.05, min(POLL, self.wait - waited)))
 
     def __exit__(self, *exc):
         global _depth
@@ -257,7 +288,7 @@ def _tail(data, n=20):
 
 
 def run(argv, *, check=False, ok=(0,), outputs=(), env=None, cwd=None, timeout=None, stdout=PIPE, stderr=PIPE,
-        input=None, text=False, encoding=None, errors=None, gap=None, wait=WAIT, cores=CORES):
+        input=None, text=False, encoding=None, errors=None, gap=None, wait=None, cores=CORES):
     """One heavy command (see the module text) -> subprocess.CompletedProcess with .timed_out and .missing.
 
     env: variables set on top of this process's environment. stdout / stderr: as for subprocess (PIPE: captured,
