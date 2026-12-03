@@ -284,7 +284,8 @@ def main(argv):
                 shutil.copyfile(os.path.join(da, "core", "fan_geom" + ext), os.path.join(FIX, "core", "fan_geom" + ext))
             print("stored core/fan_assign.json, core/fan_geom.json / .txt (geometry exit %d): run again without --store" % code)
             return 0
-        committed = open(os.path.join(FIX, "core", "fan_geom.json"), "rb").read()
+        # the committed product as written (a checkout may have turned its line ends into CRLF)
+        committed = open(os.path.join(FIX, "core", "fan_geom.json"), "rb").read().replace(b"\r\n", b"\n")
         SA, GA, LA, KA, MA = build(da, os.path.join(tmp, "geo_a"), bad, "A")
         SB, GB, LB, KB, MB = build(db, os.path.join(tmp, "geo_b"), bad, "B")
         # ---- A by hand
