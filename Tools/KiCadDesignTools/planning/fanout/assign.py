@@ -6,8 +6,8 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
     python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
                                                             [--share never|auto|always] [--capacity]
 
-    --fan FILE     another data file than <board dir>/fan.toml
-    --out DIR      where the product goes (default: the board folder)
+    --fan FILE     another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
+    --out DIR      where the product goes (default: the board folder; for the core block's fan.toml its folder)
     --time S       seconds per solve instead of fan.toml [solve] time
     --share MODE   instead of fan.toml [share] mode
     --capacity     count only: the objective is the number of balls out (the survey's question "how many get out")
@@ -62,7 +62,7 @@ def solver_python():
 def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
     """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out`."""
     P = data.load(board_dir, fan)
-    out = out or P.dir
+    out = out or P.home
     os.makedirs(out, exist_ok=True)
     limit = float(time if time is not None else P.solve["time"])
     passes = 1 if (share or P.share["mode"]) != "auto" else 2

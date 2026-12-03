@@ -67,7 +67,7 @@ def setup(cfg):
     POUR_K = [int(L[1:]) - 1 for L in cfg.need("finish.pour_layers")]   # copper layer indexes (L1 = 0)
     PLANE_K = [int(L[1:]) - 1 for L in cfg.plane_layers()]
     PWR_K = int(power_plane(cfg)[1:]) - 1
-    BGA_AREAS = {a["name"] for a in cfg.datafile("place.toml")["rule_areas"]["areas"]}
+    BGA_AREAS = {a["name"] for a in cfg.rule_area_decls()}
     silk.setup(cfg)
 
 

@@ -19,6 +19,11 @@ name = "skeleton"
 # origin = [<x>, <y>]            # board-file mm of the local frame's origin (the board's top-left corner)
 # stackup = "<name>"             # fab stackup Tools/KiCadDesignTools/data/stackups/<name>.toml (real thicknesses)
 
+# Optional: a core block in the folder core/ (place.toml, fan.toml and its products, routes files, length_groups.json
+# in the block's own coordinates; carried to another board unchanged): core.config.
+# [core]
+# origin = [<x>, <y>]            # local mm of the block's (0, 0); translation only (no rotation, no mirror)
+
 [layers]
 # roles = ["signal", ...]        # one role per copper layer, top to bottom: signal, ground, power or mixed (PROC-8)
 # names = ["", ...]              # optional: KiCad user names of the layers, "" keeps KiCad's

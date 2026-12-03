@@ -60,13 +60,16 @@ What it measures (all from the board file; nothing is written to it):
              high, beside its courtyard on at least one side, inside the outline and clear of other courtyards;
              a header or connector (J*, JP*) needs --silk of free space to every other courtyard on its side,
              and to the board edge unless it is an --edge part
-  beside     per part that place.toml (--place) declares beside another, measured on the board: the sides of the
-             other part its body lies wholly beyond (bodies: F.Fab / B.Fab outlines, courtyard when there is none),
-             the body gap and the ball-field gap (pad copper on the part's own outer layer) on the declared side, the
-             offset of the footprint positions along that side, the rotation. Failed: "missing" (either part not on
-             the board or not placed), "side" (the declared side is not among the sides), "rot" (rotation not the
-             declared one), "along" (more than 0.001 mm from the declared offset). The gaps are listed with the
-             declared gap, not judged: place.toml's bodies may be larger than the Fab outline (a keep-out body)
+  beside     per part that place.toml (--place) declares beside another (with a core block, core/place.toml's too),
+             measured on the board: the sides of the other part its body lies wholly beyond (bodies: F.Fab / B.Fab
+             outlines, courtyard when there is none), on the declared side the body gap (those outlines), the
+             ball-field gap of the pad copper and of the pad centres (on the part's own outer layer), the offset of
+             the footprint positions along that side, the rotation. Failed: "missing" (either part not on the board
+             or not placed), "side" (the declared side is not among the sides), "gap" (the gap the declaration names
+             is more than 0.001 mm from its `gap`: with gap_from = "body", place.toml's bodies (they may be larger
+             than the Fab outline, a keep-out body) round the footprint positions; with "balls", the pad centres;
+             since issue 71), "rot" (rotation not the declared one), "along" (more than 0.001 mm from the declared
+             offset)
 Exit code 1 when any of outside, overlap, hole, keepout (pads / footprints), under, beside is not zero (spacing and
 silk are reported only).
 """
@@ -564,17 +567,28 @@ def beside(a, parts, placed):
     if not a.place:
         return None
     from Tools.KiCadDesignTools.core import config
-    from Tools.KiCadDesignTools.placement.place import DATA, beside_of
-    decl = config.load(a.place).datafile(DATA).get("parts", {})
+    from Tools.KiCadDesignTools.placement.place import beside_of, gap_from
+    pl = config.load(a.place).placement()
+    decl, bodies = pl.get("parts", {}), {k: tuple(v) for k, v in pl.get("bodies", {}).items()}
     by, on = {p.ref: p for p in parts}, {p.ref for p in placed}
 
-    def pad_box(p):
+    def pad_box(p, centres=False):
+        """The box of the part's pads on its side: their copper, or (centres) their centres."""
         layer = pcbnew.B_Cu if p.bottom else pcbnew.F_Cu
-        bs = [pd.GetBoundingBox() for pd in p.fp.Pads() if pd.IsOnLayer(layer)]
-        if not bs:
+        pads = [pd for pd in p.fp.Pads() if pd.IsOnLayer(layer)]
+        if not pads:
             return None
+        if centres:
+            ps = [pd.GetPosition() for pd in pads]
+            return (min(ToMM(q.x) for q in ps), min(ToMM(q.y) for q in ps), max(ToMM(q.x) for q in ps), max(ToMM(q.y) for q in ps))
+        bs = [pd.GetBoundingBox() for pd in pads]
         return (min(ToMM(b.GetLeft()) for b in bs), min(ToMM(b.GetTop()) for b in bs),
                 max(ToMM(b.GetRight()) for b in bs), max(ToMM(b.GetBottom()) for b in bs))
+    def body_box(p):
+        """The box of the part's body as place.toml gives it ([bodies], at the part's rotation) round its position."""
+        c = p.fp.GetPosition()
+        w, h = bodies[p.ref] if round(p.fp.GetOrientationDegrees()) % 180 == 0 else bodies[p.ref][::-1]
+        return (ToMM(c.x) - w / 2, ToMM(c.y) - h / 2, ToMM(c.x) + w / 2, ToMM(c.y) + h / 2)
     # room between box u (the part) and box w (the one it stands beside) on each side of w
     gaps = lambda u, w: {"E": u[0] - w[2], "W": w[0] - u[2], "N": w[1] - u[3], "S": u[1] - w[3]}
     rows = []
@@ -583,8 +597,9 @@ def beside(a, parts, placed):
             continue
         of, side = beside_of(ref, v)
         row = {"ref": ref, "of": of, "side": side,
-               "declared": {"gap": v["gap"], "along": v.get("along", 0.0), "rot": v["rot"] % 360},
-               "sides": [], "body_gap": None, "field_gap": None, "along": None, "rot": None, "fail": []}
+               "declared": {"gap": v["gap"], "gap_from": gap_from(ref, v), "along": v.get("along", 0.0), "rot": v["rot"] % 360},
+               "sides": [], "body_gap": None, "field_gap": None, "ball_gap": None, "gap": None, "along": None, "rot": None,
+               "fail": []}
         rows.append(row)
         p, q = by.get(ref), by.get(of)
         if p is None or q is None or ref not in on or of not in on:
@@ -596,6 +611,7 @@ def beside(a, parts, placed):
         fp_, fq = pad_box(p), pad_box(q)
         if fp_ and fq:
             row["field_gap"] = round(gaps(fp_, fq)[side], 4)
+            row["ball_gap"] = round(gaps(pad_box(p, True), pad_box(q, True))[side], 4)
         pp, pq = p.fp.GetPosition(), q.fp.GetPosition()
         along = (pp.y - pq.y) if side in "EW" else (pp.x - pq.x)
         row["along"] = round(ToMM(along), 4)
@@ -603,6 +619,13 @@ def beside(a, parts, placed):
         row["rot"] = int(r) if r == int(r) else r
         if side not in row["sides"]:
             row["fail"].append("side")
+        else:                           # the declared gap, measured as declared (issue 71): bodies or ball fields
+            if row["declared"]["gap_from"] == "balls":
+                row["gap"] = row["ball_gap"]
+            elif ref in bodies and of in bodies:      # place.toml's bodies (may be larger than F.Fab) where they stand
+                row["gap"] = round(gaps(body_box(p), body_box(q))[side], 4)
+            if row["gap"] is None or abs(row["gap"] - row["declared"]["gap"]) > TOL_ALONG:
+                row["fail"].append("gap")
         if abs((row["rot"] - row["declared"]["rot"] + 180) % 360 - 180) > 1e-3:
             row["fail"].append("rot")
         if abs(row["along"] - row["declared"]["along"]) > TOL_ALONG:
@@ -656,15 +679,17 @@ def report(R):
     B = R.get("beside")
     if B is not None:
         bad = [b for b in B if b["fail"]]
-        print("[beside]    %d of %d parts declared beside another off their declaration (side, rotation, along) %s" % (
+        print("[beside]    %d of %d parts declared beside another off their declaration (side, gap, rotation, along) %s" % (
             len(bad), len(B), " ".join("%s(%s)" % (b["ref"], ",".join(b["fail"])) for b in bad)))
+        f3 = lambda x: "%.3f" % x if x is not None else "-"
         for b in B:
             if "missing" in b["fail"]:
                 continue
             dcl = b["declared"]
-            print("            %s %s of %s: body gap %.3f (declared %g), ball field %s, along %+.3f (declared %+g), rot %s%s" % (
-                b["ref"], b["side"], b["of"], b["body_gap"], dcl["gap"],
-                "%.3f" % b["field_gap"] if b["field_gap"] is not None else "-", b["along"], dcl["along"], b["rot"],
+            print("            %s %s of %s: gap %s between the %s (declared %g); Fab body gap %.3f, ball field %s (pad copper), "
+                  "%s (ball centres); along %+.3f (declared %+g), rot %s%s" % (
+                b["ref"], b["side"], b["of"], f3(b["gap"]), "bodies" if dcl["gap_from"] == "body" else "ball centres",
+                dcl["gap"], b["body_gap"], f3(b["field_gap"]), f3(b["ball_gap"]), b["along"], dcl["along"], b["rot"],
                 "" if b["side"] in b["sides"] else " (lies %s)" % ("/".join(b["sides"]) or "across it")))
     flag = [s for s in R["silk"] if s[2]]
     print("[silk]      %d headers / test points; %d without room (test point: no side for its name; header: under %.1f mm "

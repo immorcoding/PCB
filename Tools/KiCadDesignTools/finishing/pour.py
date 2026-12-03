@@ -68,7 +68,7 @@ def setup(cfg):
     ISLAND_MIN = p["island_min"]           # mm2: smaller pieces without a pad are dropped by KiCad
     THERMAL = p["thermal"]                 # gap and spoke of the rule file's tht_thermal
     TUNE_MARGIN = p["tune_margin"]         # serpentine copper -> pour
-    BGA = {a["label"]: a["name"] for a in cfg.datafile("place.toml")["rule_areas"]["areas"]}
+    BGA = {a["label"]: a["name"] for a in cfg.rule_area_decls()}
     POUR_LAYERS = tuple(cfg.need("finish.pour_layers"))
     ALL_LAYERS = tuple(l.L for l in cfg.layers)
     MINW = dict(p["report_min_width"])

@@ -299,7 +299,11 @@ def main(board_dir, out):
     open(stem + ".kicad_dru", "w", encoding="utf-8", newline="\n").write(dru[:i] + len_rules.BEGIN + "\n" + dru[j:])
     if not os.path.isfile(os.path.join(cfg.dir, "length_groups.json")):
         raise config.ConfigError("%s: no length_groups.json (len_rules' data; no length groups yet: empty lists)" % cfg.dir)
-    shutil.copy(os.path.join(cfg.dir, "length_groups.json"), os.path.join(out, "length_groups.json"))
+    if cfg.core is None:
+        shutil.copy(os.path.join(cfg.dir, "length_groups.json"), os.path.join(out, "length_groups.json"))
+    else:                                   # with the core block's groups (issue 71)
+        with open(os.path.join(out, "length_groups.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(cfg.length_groups(), f, indent=1, ensure_ascii=False)
     # fill the pour once and keep it in the board file
     heavy.kicad_cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--format", "json",
                     "-o", os.path.join(out, "fill.json"), stem + ".kicad_pcb", outputs=[os.path.join(out, "fill.json")])

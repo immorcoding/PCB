@@ -15,12 +15,19 @@ A fourth element "B" puts a part on the bottom. A part can instead be placed bes
 any number of parts (several main chips, memories on several sides):
     REF = { west_of = "U1", gap = 7.5, rot = 0, along = -4.0, name = "MEM_W" }
 one of east_of / west_of / north_of / south_of names the part it stands beside (listed before it in [parts]); `gap`
-is the room between the two package bodies ([bodies], at their rotations) on that side; `along` (default 0: centres
-level) moves its centre along that side (y for east / west, x for north / south; board frame, y down); `name` labels
-it in the message. Rotations of parts with a body ([bodies]) are multiples of 90 degrees; a declaration the tool
-cannot place (anchor listed later, no body, two sides, another angle) stops it with exit 2. [shifts] adds a block's
-(dx, dy) to the parts it lists; [fan] names the BGA block plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project
-file next to the board keeps its bytes (SaveBoard rewrites it).
+is the room between the two package bodies ([bodies], at their rotations) on that side, or with gap_from = "balls"
+(issue 71; default "body") between the two ball fields: the outermost pad centres on the sides that face each other
+(read from the parts' pads on the board, LAY-7; the 7.5 mm of decision #34 is such a gap); `along` (default 0:
+centres level) moves its centre along that side (y for east / west, x for north / south; board frame, y down);
+`name` labels it in the message. Rotations of parts placed beside another, and of their anchors, are multiples of 90
+degrees; a declaration the tool cannot place (anchor listed later, no body, two sides, another angle, another
+gap_from) stops it with exit 2. [shifts] adds a block's (dx, dy) to the parts it lists; [fan] names the BGA block
+plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project file next to
+the board keeps its bytes (SaveBoard rewrites it).
+
+A board with a core block (board.toml [core], issue 71) places the block's parts too: core/place.toml in the block's
+coordinates (its [parts], [bodies], [rule_areas] with its own margin, [pads]), moved by [core] origin
+(core.config `cfg.placement()`); the block's parts are placed first, so a board part may stand beside one of them.
 """
 import json, math, os, sys
 
@@ -36,12 +43,14 @@ class Plan:
     """The board's place.toml resolved: parts in placing order, outline, rule areas. Pure Python (no pcbnew), so
     the views can read it too."""
 
-    def __init__(self, cfg, rot=None, fan=True):
-        """rot: trial rotations {ref: angle}; a bare number turns the first part placed beside another."""
-        d = cfg.datafile(DATA)
-        if not d:
+    def __init__(self, cfg, rot=None, fan=True, field=None):
+        """rot: trial rotations {ref: angle}; a bare number turns the first part placed beside another. field(ref,
+        rot, bottom) -> (x0, y0, x1, y1): the box of the part's pad centres relative to its position at that rotation
+        and side, read from the board (main passes it); needed only by a part placed with gap_from = "balls"."""
+        if not cfg.datafile(DATA):
             raise config.ConfigError("%s: no %s" % (cfg.dir, DATA))
-        self.cfg = cfg
+        d = cfg.placement()
+        self.cfg, self.field = cfg, field
         o = d["outline"]
         self.width, self.height, self.corner_r = o["width"], o["height"], o["corner_r"]
         self.holes = list(d.get("holes", {}).get("refs", []))
@@ -69,7 +78,7 @@ class Plan:
                 if of not in place:
                     raise config.ConfigError("%s: %s stands beside %s, which is not listed before %s in [parts]"
                                              % (DATA, ref, of, ref))
-                place[ref] = (*self.beside(place, of, side, ref, v["gap"], r, v.get("along", 0.0)), r)
+                place[ref] = (*self.beside(place, of, side, ref, v["gap"], r, v.get("along", 0.0), gap_from(ref, v)), r)
                 self.beside_parts.append((v.get("name", ref), place[ref][:2], r))
                 continue
             x, y, *rest = v
@@ -84,7 +93,8 @@ class Plan:
         for a in d.get("rule_areas", {}).get("areas", []):
             x, y = place[a["ref"]][:2]
             self.areas.append(dict(name=a["name"], ref=a["ref"], label=a.get("label", a["ref"]), no_pour=a.get("no_pour"),
-                                   centre=(x, y), size=self.size(a["ref"], place[a["ref"]][2])))
+                                   centre=(x, y), size=self.size(a["ref"], place[a["ref"]][2]),
+                                   margin=a.get("margin", self.margin)))
         if fan and d.get("fan", {}).get("file"):
             path = cfg.path(d["fan"]["file"])
             if os.path.isfile(path):
@@ -105,17 +115,31 @@ class Plan:
         b = self.bodies[ref]
         return b if rot % 180 == 0 else (b[1], b[0])
 
-    def beside(self, place, of, side, ref, gap, rot, along=0.0):
+    def beside(self, place, of, side, ref, gap, rot, along=0.0, kind="body"):
         """Centre of ref on side E / W / N / S of part `of` (at its table position and rotation): `gap` between the
-        two bodies, the centre moved `along` that side (0: centres level)."""
+        two bodies (kind "body") or the two ball fields ("balls": the boxes of their pad centres), the centre moved
+        `along` that side (0: centres level)."""
         x, y = place[of][:2]
-        ow, oh = self.size(of, place[of][2])
-        w, h = self.size(ref, rot)
-        if side in "EW":
-            s = 1 if side == "E" else -1
-            return (x + s * (ow / 2 + gap + w / 2), y + along)
-        s = 1 if side == "S" else -1
-        return (x + along, y + s * (oh / 2 + gap + h / 2))
+        if kind == "body":
+            ow, oh = self.size(of, place[of][2])
+            w, h = self.size(ref, rot)
+            if side in "EW":
+                s = 1 if side == "E" else -1
+                return (x + s * (ow / 2 + gap + w / 2), y + along)
+            s = 1 if side == "S" else -1
+            return (x + along, y + s * (oh / 2 + gap + h / 2))
+        for r_, p in ((place[of][2], of), (rot, ref)):
+            if r_ % 90:
+                raise config.ConfigError("%s: %s at rotation %s: a part placed beside another, and its anchor, turn by a "
+                                         "multiple of 90 degrees" % (DATA, p, r_))
+        if self.field is None:
+            raise config.ConfigError("%s: %s: gap_from = \"balls\" needs the parts' pads, read from the board: only "
+                                     "placement.place (KiCad's python) places it" % (DATA, ref))
+        a = self.field(of, place[of][2], len(place[of]) > 3 and place[of][3] == "B")
+        b = self.field(ref, rot, False)
+        c = {"E": (x + a[2] + gap - b[0], y + along), "W": (x + a[0] - gap - b[2], y + along),
+             "S": (x + along, y + a[3] + gap - b[1]), "N": (x + along, y + a[1] - gap - b[3])}[side]
+        return (round(c[0], 6), round(c[1], 6))
 
 
 def beside_of(ref, v):
@@ -125,6 +149,40 @@ def beside_of(ref, v):
         raise config.ConfigError("%s: %s needs exactly one side of the part it stands beside (one of %s), got %s"
                                  % (DATA, ref, " / ".join(SIDES), " and ".join(keys) or "none"))
     return v[keys[0]], SIDES[keys[0]]
+
+
+GAP_FROM = ("body", "balls")
+
+
+def gap_from(ref, v):
+    """What the `gap` of a part placed beside another is measured between: "body" (default) or "balls"."""
+    k = v.get("gap_from", "body")
+    if k not in GAP_FROM:
+        raise config.ConfigError("%s: %s: gap_from = %r (one of %s)" % (DATA, ref, k, " / ".join('"%s"' % g for g in GAP_FROM)))
+    return k
+
+
+def pad_field(fps):
+    """field(ref, rot, bottom) for Plan: the box (x0, y0, x1, y1) of the part's pad centres relative to its position
+    at rotation rot on that side, mm, read from the board's footprint (turned and flipped in place; main sets every
+    placed part afterwards)."""
+    import pcbnew
+    from pcbnew import ToMM
+
+    def field(ref, rot, bottom):
+        fp = fps.get(ref)
+        if fp is None:
+            raise config.ConfigError("%s: %s is not on the board (run net2pcb first)" % (DATA, ref))
+        if (fp.GetLayer() == pcbnew.B_Cu) != bool(bottom):
+            fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        fp.SetOrientationDegrees(rot)
+        c = fp.GetPosition()
+        pts = [(ToMM(p.GetPosition().x - c.x), ToMM(p.GetPosition().y - c.y)) for p in fp.Pads()]
+        if not pts:
+            raise config.ConfigError("%s: %s has no pads: gap_from = \"balls\" measures between pad centres" % (DATA, ref))
+        return tuple(round(v, 6) for v in (min(p[0] for p in pts), min(p[1] for p in pts),
+                                           max(p[0] for p in pts), max(p[1] for p in pts)))
+    return field
 
 
 def outline(board, plan, V):
@@ -151,16 +209,16 @@ def rule_areas(board, plan):
     import pcbnew
     from pcbnew import FromMM as mm
     OX, OY = plan.cfg.origin
-    areas = [(a["name"], (a["centre"], a["size"]), pcbnew.LSET.AllCuMask(), False) for a in plan.areas]
+    areas = [(a["name"], (a["centre"], a["size"]), pcbnew.LSET.AllCuMask(), False, a["margin"]) for a in plan.areas]
     f_cu = pcbnew.LSET(); f_cu.AddLayer(pcbnew.F_Cu)
-    areas += [(a["no_pour"], (a["centre"], a["size"]), f_cu, True) for a in plan.areas if a["no_pour"]]
-    for name, ((cx, cy), (bw, bh)), layers, no_fill in areas:
+    areas += [(a["no_pour"], (a["centre"], a["size"]), f_cu, True, a["margin"]) for a in plan.areas if a["no_pour"]]
+    for name, ((cx, cy), (bw, bh)), layers, no_fill, margin in areas:
         z = pcbnew.ZONE(board); uuids.stamp(z, "place:rule_area:%s" % name)
         z.SetIsRuleArea(True); z.SetZoneName(name); z.SetLayerSet(layers)
         for f in ("SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowFootprints"):
             getattr(z, f)(False)
         z.SetDoNotAllowZoneFills(no_fill)
-        hx, hy = bw / 2 + plan.margin, bh / 2 + plan.margin
+        hx, hy = bw / 2 + margin, bh / 2 + margin
         ch = pcbnew.SHAPE_LINE_CHAIN()
         for x, y in ((cx - hx, cy - hy), (cx + hx, cy - hy), (cx + hx, cy + hy), (cx - hx, cy + hy)):
             ch.Append(mm(OX + x), mm(OY + y))
@@ -206,20 +264,25 @@ def main(argv):
         return 2
     try:
         cfg = config.load(argv[0])
-        plan = Plan(cfg, trial_rotations(argv))
+        rot = trial_rotations(argv)
     except config.ConfigError as e:
         print("place: %s" % e)
         return 2
     PCB = cfg.pcb
     if "--pcb" in argv:
         PCB = os.path.abspath(argv[argv.index("--pcb") + 1])
-    PLACE = plan.place
     import pcbnew
     from pcbnew import VECTOR2I, FromMM as mm
     OX, OY = cfg.origin
     V = lambda x, y: VECTOR2I(mm(OX + x), mm(OY + y))
     board = pcbnew.LoadBoard(PCB)
     fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
+    try:
+        plan = Plan(cfg, rot, field=pad_field(fps))
+    except config.ConfigError as e:
+        print("place: %s" % e)
+        return 2
+    PLACE = plan.place
     missing = sorted(set(PLACE) - set(fps))
     if missing:
         sys.exit("not on the board (run net2pcb first): " + " ".join(missing))

@@ -41,7 +41,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               each key a commented line saying what it is, no part, net or coordinate); --from DIR copies another
               board folder whole, content included (--from templates/demo_board: the demo board, which `regress
               --board demo` builds). No out/, no generated KiCad files (those come from the steps); file names and
-              the text of the data files with the template's board name (and folder path) replaced by NAME. Then the
+              the text of the data files with the template's board name (and folder path) replaced by NAME, except
+              the core block's folder core/, copied byte for byte (issue 71). Then the
               data are filled in and `all` builds it (project, rules, sch, pcb-update, layout, copper, route, finish)
 
 Before a step runs anything (--dry-run too) the driver checks the board's data for what the step needs (NEEDS: keys of
@@ -579,7 +580,7 @@ class Build:
             self.r.copy(BRD, OBST)
             self.r.copy(self.D + "/" + self.N + ".busroute.json", O + "/obstacles.busroute.json")
             self.r.py(BOARDTEXT, self.D, "strip", OBST, obst_group, filt=quiet)
-        fan = os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json"))
+        fan = self.cfg.data_path("fan_geom.json") is not None
         self.r.py(BOARDTEXT, self.D, "strip", BRD, *(names + ([FANOUT_GROUP] if fan else [])), filt=quiet)
         if rt.get("orphans", True):
             rc, data = self.r.py(BOARDTEXT, self.D, "orphans", BRD, filt=quiet, out=O + "/orphans.txt")
@@ -661,10 +662,11 @@ class Build:
         return 0
 
     def fanout_draw(self, O, board):
-        """The BGA fan-out onto `board` (planning.fanout.draw) when the board folder has a fan_geom.json, before the
-        groups: the geometry is first drawn again from fan_assign.json into <O>/fanout and compared with the committed
-        product; a product that differs (edited by hand, out of date) or cannot be drawn stops the step."""
-        if not os.path.isfile(os.path.join(self.cfg.dir, "fan_geom.json")):
+        """The BGA fan-out onto `board` (planning.fanout.draw) when the board folder or its core block has a
+        fan_geom.json, before the groups: the geometry is first drawn again from fan_assign.json into <O>/fanout and
+        compared with the committed product; a product that differs (edited by hand, out of date) or cannot be drawn
+        stops the step."""
+        if self.cfg.data_path("fan_geom.json") is None:
             print("== no fan_geom.json: no BGA fan-out drawn")
             return "-"
         print("== BGA fan-out onto the board (Tools.KiCadDesignTools.planning.fanout.draw)")
@@ -673,10 +675,10 @@ class Build:
         return rc
 
     def fanout_check(self, O, board):
-        """The BGA fan-out check (planning.fanout.check) on `board` when the board folder has a fan.toml: its report
-        to <O>/fanout_check.txt and .json; the exit code is a verdict (0 holds, 1 failures, 2 data), "-" without a
-        fan.toml."""
-        if not os.path.isfile(os.path.join(self.cfg.dir, "fan.toml")):
+        """The BGA fan-out check (planning.fanout.check) on `board` when the board folder or its core block has a
+        fan.toml: its report to <O>/fanout_check.txt and .json; the exit code is a verdict (0 holds, 1 failures, 2
+        data), "-" without a fan.toml."""
+        if self.cfg.data_path("fan.toml") is None:
             print("== no fan.toml: BGA fan-out check not run")
             return "-"
         print("== BGA fan-out (Tools.KiCadDesignTools.planning.fanout.check)")
@@ -827,7 +829,8 @@ def _value(cfg, key):
     f, k = key.partition(":")[::2] if ":" in key else ("board.toml", key)
     if not k:
         return (True if os.path.isfile(cfg.path(f)) else None), f
-    d = cfg.data if f == "board.toml" else cfg.datafile(f) if f.endswith(".toml") else {}
+    # place.toml with the core block's parts and areas (issue 71): a board may leave its own [parts] to the block
+    d = cfg.data if f == "board.toml" else cfg.placement() if f == "place.toml" else cfg.datafile(f) if f.endswith(".toml") else {}
     for part in k.split("."):
         d = d.get(part) if isinstance(d, dict) else None
     sec, _, leaf = k.rpartition(".")
@@ -956,9 +959,11 @@ def init(name, src=None, parent=None, dry=False):
     print("# init %s from %s (template board %s): %d files" % (rel_dst, rel_src, old_name, len(files)))
     renamed = edited = 0
     for f in files:
-        to = f.replace(old_name, name)
+        # the core block (issue 71, decision #60): carried to the new board byte for byte, no name replaced
+        block = f.replace("\\", "/").split("/")[0] == config.CORE
+        to = f if block else f.replace(old_name, name)
         a, b = os.path.join(src, f), os.path.join(dst, to)
-        text = os.path.splitext(f)[1].lower() in TEXT
+        text = os.path.splitext(f)[1].lower() in TEXT and not block
         if dry:
             print("cp %s %s%s" % (_q(a), _q(b), "   # name replaced in the text" if text else ""))
             continue

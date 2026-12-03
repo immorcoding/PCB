@@ -1,0 +1,362 @@
+{
+ "bga": {
+  "U1": {
+   "balls": {
+    "A1": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       0,
+       0
+      ]
+     ],
+     "via": null
+    },
+    "A2": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       1,
+       0
+      ]
+     ],
+     "via": null
+    },
+    "A3": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       2,
+       0
+      ]
+     ],
+     "via": null
+    },
+    "A4": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       3,
+       0
+      ]
+     ],
+     "via": null
+    },
+    "A5": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       4,
+       0
+      ]
+     ],
+     "via": null
+    },
+    "B1": {
+     "exit": {
+      "side": "W"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       0,
+       1
+      ]
+     ],
+     "via": null
+    },
+    "B2": {
+     "exit": {
+      "side": "W"
+     },
+     "layer": "L3",
+     "nodes": [
+      [
+       0,
+       1
+      ],
+      [
+       -1,
+       1
+      ]
+     ],
+     "via": {
+      "site": [
+       1,
+       1
+      ]
+     }
+    },
+    "B3": {
+     "exit": null,
+     "layer": null,
+     "nodes": null,
+     "via": {
+      "site": [
+       3,
+       1
+      ]
+     }
+    },
+    "B4": {
+     "exit": null,
+     "layer": null,
+     "nodes": null,
+     "via": {
+      "site": [
+       4,
+       2
+      ]
+     }
+    },
+    "B5": {
+     "exit": {
+      "side": "E"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       5,
+       1
+      ]
+     ],
+     "via": null
+    },
+    "C1": {
+     "exit": {
+      "side": "W"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       0,
+       2
+      ]
+     ],
+     "via": null
+    },
+    "C2": {
+     "exit": {
+      "side": "W"
+     },
+     "layer": "L3",
+     "nodes": [
+      [
+       0,
+       2
+      ],
+      [
+       -1,
+       2
+      ]
+     ],
+     "via": {
+      "site": [
+       1,
+       3
+      ]
+     }
+    },
+    "C3": {
+     "exit": {
+      "side": "N"
+     },
+     "layer": "L4",
+     "nodes": [
+      [
+       2,
+       1
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       2,
+       -1
+      ]
+     ],
+     "via": {
+      "site": [
+       3,
+       2
+      ]
+     }
+    },
+    "C4": {
+     "exit": null,
+     "layer": null,
+     "nodes": null,
+     "via": {
+      "site": [
+       4,
+       2
+      ]
+     }
+    },
+    "C5": {
+     "exit": {
+      "side": "E"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       5,
+       2
+      ]
+     ],
+     "via": null
+    },
+    "D1": {
+     "exit": {
+      "side": "W"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       0,
+       3
+      ]
+     ],
+     "via": null
+    },
+    "D2": {
+     "exit": null,
+     "layer": null,
+     "nodes": null,
+     "via": {
+      "site": [
+       1,
+       4
+      ]
+     }
+    },
+    "D3": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       2,
+       4
+      ],
+      [
+       2,
+       5
+      ]
+     ],
+     "via": null
+    },
+    "D4": {
+     "exit": null,
+     "layer": null,
+     "nodes": null,
+     "via": {
+      "site": [
+       4,
+       4
+      ]
+     }
+    },
+    "D5": {
+     "exit": {
+      "side": "E"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       5,
+       3
+      ]
+     ],
+     "via": null
+    },
+    "E1": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       0,
+       5
+      ]
+     ],
+     "via": null
+    },
+    "E2": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       1,
+       5
+      ]
+     ],
+     "via": null
+    },
+    "E3": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       2,
+       5
+      ]
+     ],
+     "via": null
+    },
+    "E4": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       3,
+       5
+      ]
+     ],
+     "via": null
+    },
+    "E5": {
+     "exit": {
+      "side": "S"
+     },
+     "layer": "L1",
+     "nodes": [
+      [
+       4,
+       5
+      ]
+     ],
+     "via": null
+    }
+   },
+   "crossings": [],
+   "no_via": []
+  }
+ },
+ "tool": "planning.fanout.assign",
+ "version": 2
+}

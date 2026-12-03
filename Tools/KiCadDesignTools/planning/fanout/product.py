@@ -12,7 +12,7 @@
 The product (coordinates in mm relative to the BGA centre, x to the east, y to the south, the part as placed):
 
     {"tool", "version", "share_mode", "capacity",
-     "bga": {ref: {"pitch", "cols", "rows", "pad_layer", "layers", "rules", "caps", "centre" (in the geometry's frame),
+     "bga": {ref: {"pitch", "cols", "rows", "pad_layer", "layers", "rules", "caps", "centre" (local board mm; for a core block's fan.toml the block's coordinates, issue 71),
                    "solve": {"status", "share", "out", "bound_out", "passes",
                              "kept": "count" | "cost" (which of the two solves the assignment is from)},
                    "balls": {name: {"net", "kind", "pos", "ring", "group", "pin",
@@ -363,7 +363,7 @@ def _build_bga(P, B, R):
     pins = {n: {"pin": B.balls[n].pin, "out": bool(balls[n]["layer"]) or B.balls[n].kind == "plane"} for n in B.pins}
     return {
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
-        "centre": list(B.centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
+        "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
         "solve": {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
                   "share": used["share"], "out": len(movers) - len(left),
                   "bound_out": min(len(movers), used["assign"]["bound_out"]) if "bound_out" in used["assign"] else None,
