@@ -1,6 +1,6 @@
 """Build driver: one board folder, one step; the board's data is <board dir>/board.toml.
 
-    python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--no-render] [--dry-run] [--no-wait]
+    python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--stage N] [--no-render] [--dry-run] [--no-wait]
     python -m Tools.KiCadDesignTools.build <board dir> compare <out A> <out B>
     python -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR] [--dry-run]
 
@@ -16,7 +16,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   pcb-update  the sch step's netlist into the board (schematic.net2pcb, KiCad's "Update PCB from Schematic"): missing
               footprints added, changed ones replaced in place, values and pad nets refreshed, placed positions kept;
               the project file first (the empty board when there is none) and again after the save
-  layout      DESIGN.md's table 本板取值 first (project.spec_check; stops on exit 1), placement (placement.place,
+  layout      DESIGN.md's table 本板取值 first (project.spec_check, with --stage N passed on: the board checked as done
+              up to stage N of its spec, a pending value due by then fails; stops on exit 1), placement (placement.place,
               place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
               measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
               sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
@@ -282,8 +283,9 @@ def echo(lines):
 
 # ---------------------------------------------------------------------------------------------------- the steps
 class Build:
-    def __init__(self, cfg, out_root, dry=False, skip_match=False, upto=None, render=True):
+    def __init__(self, cfg, out_root, dry=False, skip_match=False, upto=None, render=True, stage=None):
         self.cfg, self.dry, self.skip_match, self.upto, self.render = cfg, dry, skip_match, upto, render
+        self.stage = stage                           # --stage: spec_check checks the board as done up to this stage
         self.r = Runner(dry)
         self.D = fw(cfg.dir)
         self.N = cfg.name
@@ -458,7 +460,8 @@ class Build:
     def step_layout(self):
         O, T0 = self.out("layout"), time.time()
         # PROC-8: DESIGN.md's 本板取值 complete and in line with the data files before anything is placed
-        SC, data = self.r.py(SPEC_CHECK, self.D, filt=quiet, out=O + "/spec_check.txt", ok=(0, 1))
+        SC, data = self.r.py(SPEC_CHECK, self.D, *(["--stage", self.stage] if self.stage is not None else []), filt=quiet,
+                             out=O + "/spec_check.txt", ok=(0, 1))
         self.pr(data)
         if SC == 1:
             print("layout step: stopped, DESIGN.md's table 本板取值 is incomplete or disagrees with the data (%s/spec_check.txt)" % O)
@@ -992,14 +995,14 @@ def init(name, src=None, parent=None, dry=False):
 
 def main(argv):
     flags = {"--dry-run": False, "--skip-match": False, "--no-render": False, "--no-wait": False}
-    out = upto = src = parent = None
+    out = upto = src = parent = stage = None
     args = []
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in flags:
             flags[a] = True
-        elif a in ("--out", "--upto", "--from", "--parent"):
+        elif a in ("--out", "--upto", "--from", "--parent", "--stage"):
             if i + 1 >= len(argv):
                 print("%s needs a value" % a)
                 return 2
@@ -1008,6 +1011,8 @@ def main(argv):
                 out = v
             elif a == "--upto":
                 upto = v
+            elif a == "--stage":
+                stage = v                            # passed on to spec_check as it is (spec_check checks it)
             elif a == "--from":
                 src = v
             else:
@@ -1060,7 +1065,7 @@ def main(argv):
               % (step, os.path.basename(cfg.pcb)))
         return 2
     b = Build(cfg, out or os.path.join(cfg.dir, "out"), dry=flags["--dry-run"], skip_match=flags["--skip-match"], upto=upto,
-              render=not flags["--no-render"])
+              render=not flags["--no-render"], stage=stage)
     if flags["--dry-run"]:
         print("# dry run: %s %s (out %s)" % (cfg.name, step, b.out_root))
         try:

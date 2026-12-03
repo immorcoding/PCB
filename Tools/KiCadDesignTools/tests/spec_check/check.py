@@ -12,6 +12,12 @@ its own copy of the profile table) into a temp folder outside the repository, ch
   G  B with [board] spec_table = false -> exit 0 with warnings;  H  a data file not written yet -> exit 0, noted
   K  a row 不适用 -> exit 0
   M  the design file still under its old name SPEC.md -> exit 2, the rename named (issue 95)
+  P  pending cells (issue 131): three of them, "待定：阶段 3" (蛇形起始摆幅, a row with a data source), "待定：阶段 4 / 6"
+     (a row the profile does not have) and one without a stage (蛇形块两头的直线, only a gate's name):
+     P0 no --stage -> exit 1, the stageless one named, the other two listed;  without the stageless one:
+     P1 no --stage -> exit 0, 2 listed;  P2 --stage 2 -> exit 0, 2 listed, "齐全，2 格待定";
+     P3 --stage 3 -> exit 1, only the stage-3 cell named;  P4 --stage 4 -> the same;  P6 --stage 6 -> exit 1, both named;
+     PB a bare "待定" -> exit 1 (no stage);  PX --stage x -> exit 2
   L  the real profile C parses; templates/demo_board/DESIGN.md is complete against it (exit 0), and the template
      carries the split files OPEN.md and TOOLS.md, not SPEC.md / unverified.md (what build init copies)
 Nothing is written into the repository.
@@ -33,14 +39,14 @@ def run(argv):
     return code, buf.getvalue()
 
 
-def case(label, change=None, want_code=0, want=(), not_want=()):
+def case(label, change=None, want_code=0, want=(), not_want=(), args=()):
     tmp = tempfile.mkdtemp(prefix="spec_check_")
     try:
         d = os.path.join(tmp, "board")
         shutil.copytree(FIX, d, ignore=shutil.ignore_patterns("__pycache__"))
         if change:
             change(d)
-        code, out = run([d, "--profile", os.path.join(d, "profile.md")])
+        code, out = run([d, "--profile", os.path.join(d, "profile.md")] + list(args))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     bad = [w for w in want if not re.search(w, out)] + ["(unwanted) " + w for w in not_want if re.search(w, out)]
@@ -90,6 +96,27 @@ case("K 不适用", edit("DESIGN.md", "| 平面上过孔避让连成的槽 | 不
 
 case("M old name SPEC.md", lambda d: os.rename(os.path.join(d, "DESIGN.md"), os.path.join(d, "SPEC.md")), 2,
      [r"no DESIGN\.md in .*SPEC\.md.*rename"])
+
+# P: pending cells (issue 131)
+pend3 = edit("DESIGN.md", "| 蛇形起始摆幅 | 0.5 mm |", "| 蛇形起始摆幅 | 待定：阶段 3（等长的规范化关口） |")
+pend46 = edit("DESIGN.md", "| 平面上过孔避让连成的槽 | 不设长度上限，只报数 | — | |\n",
+              "| 平面上过孔避让连成的槽 | 不设长度上限，只报数 | — | |\n| 本板附加：DQS 对 CK | 待定：阶段 4 / 6；按颗粒分别比 | — | |\n")
+pend_none = edit("DESIGN.md", "| 蛇形块两头的直线 | 0.7 mm |", "| 蛇形块两头的直线 | 待定：等长的规范化关口 |")
+two = both(pend3, pend46)
+LIST3 = r"      蛇形起始摆幅 → 阶段 3\n"
+LIST46 = r"      本板附加：DQS 对 CK → 阶段 4 / 6\n"
+DUE3 = r"FAIL  到期仍待定：蛇形起始摆幅 等阶段 3"
+DUE46 = r"FAIL  到期仍待定：本板附加：DQS 对 CK 等阶段 4 / 6"
+case("P0 three pending, no --stage", both(two, pend_none), 1,
+     [r"FAIL  待定没写阶段：蛇形块两头的直线", LIST3, LIST46, r"待定 2 格", r"结论：1 处不合格.*另有 2 格待定"], [r"FAIL  到期"])
+case("P1 two pending, no --stage", two, 0, [LIST3, LIST46, r"待定 2 格（.*没给 --stage", r"结论：齐全，2 格待定，和数据文件一致"],
+     [r"FAIL", r"routes_bus\.py:TUNING\.amp"])
+case("P2 --stage 2", two, 0, [LIST3, LIST46, r"按阶段 2 做完来查", r"结论：齐全，2 格待定"], [r"FAIL"], args=["--stage", "2"])
+case("P3 --stage 3", two, 1, [DUE3, LIST46, r"结论：1 处不合格.*另有 1 格待定"], [DUE46, LIST3], args=["--stage", "3"])
+case("P4 --stage 4", two, 1, [DUE3, LIST46, r"结论：1 处不合格"], [DUE46], args=["--stage", "4"])
+case("P6 --stage 6", two, 1, [DUE3, DUE46, r"结论：2 处不合格（exit 1）\n"],[r"待定 \d 格"], args=["--stage", "6"])
+case("PB bare 待定", edit("DESIGN.md", "| 蛇形起始摆幅 | 0.5 mm |", "| 蛇形起始摆幅 | 待定 |"), 1, [r"FAIL  待定没写阶段：蛇形起始摆幅"])
+case("PX --stage x", two, 2, [r"--stage x: the stage is an integer"], args=["--stage", "x"])
 
 real = os.path.join(paths.REPO, "docs", "rule-profiles", "C-bga-065.md")
 items = spec_check.profile_items(real)

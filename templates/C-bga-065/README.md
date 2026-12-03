@@ -14,7 +14,7 @@
 
 ## 本板取值和数据源
 
-规格档“布局和走线的取值”表里的每一项，每块板在 `DESIGN.md` 的“本板取值”表里给出值或“不适用”（样板：[templates/demo_board/DESIGN.md](../demo_board/DESIGN.md) 第 8 节）。`python -m Tools.KiCadDesignTools.project.spec_check <板目录>` 检查这张表齐不齐；“数据源”一栏写了文件的，再把 DESIGN.md 的值和文件里的值对一遍，不一致就失败。构建的 layout 一步先跑它，退出 1 就停。`DESIGN.md` 早于这张表的板（H743）在 `board.toml` 写 `[board] spec_table = false`，只警告。
+规格档“布局和走线的取值”表里的每一项，每块板在 `DESIGN.md` 的“本板取值”表里给出值或“不适用”（样板：[templates/demo_board/DESIGN.md](../demo_board/DESIGN.md) 第 8 节）。`python -m Tools.KiCadDesignTools.project.spec_check <板目录>` 检查这张表齐不齐；“数据源”一栏写了文件的，再把 DESIGN.md 的值和文件里的值对一遍，不一致就失败。要后面的阶段才定的值写“待定：阶段 N”：`spec_check` 把它们连同等的阶段列出来，没写阶段号的不通过，`--stage N`（构建入口原样传下去）按阶段 N 做完来查，到期仍待定的不通过。构建的 layout 一步先跑它，退出 1 就停。`DESIGN.md` 早于这张表的板（H743）在 `board.toml` 写 `[board] spec_table = false`，只警告。
 
 同一个数在 DESIGN.md 和数据文件里各有一份，只能有一个为准，另一份由 `spec_check` 对着查。原则：DESIGN.md 为准（PROC-8：文件为准，用户批的是它），数据文件是工具读的副本；规则文件管的数例外，以规则文件为准（RUL-1：规则值写在规则文件里），DESIGN.md 那一行是抄给人看的。逐项：
 

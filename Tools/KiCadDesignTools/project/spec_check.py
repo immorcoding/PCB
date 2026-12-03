@@ -1,6 +1,6 @@
 """A board's DESIGN.md table "本板取值" against its rule profile and its data files (PROC-8).
 
-    python -m Tools.KiCadDesignTools.project.spec_check <board dir> [--profile <profile .md>]
+    python -m Tools.KiCadDesignTools.project.spec_check <board dir> [--profile <profile .md>] [--stage N]
 
 Runs with any Python >= 3.11 (no pcbnew). The driver's layout step runs it first and stops on exit 1.
 
@@ -21,9 +21,16 @@ Runs with any Python >= 3.11 (no pcbnew). The driver's layout step runs it first
    a list of layer roles must equal the cell's slash list (信号 / 地 / 电源 / 混合) and its signal-layer count appear in
    the cell; a text must be part of the cell. A data file that does not exist yet is noted, not a failure (a board's
    DESIGN.md is written before its routes); a missing key in an existing file is a failure.
+3. Pending values (issue 131): a value cell that starts with "待定" is a value a later stage of the board's spec gives.
+   It is written "待定：阶段 N" (N the stage, an integer of the board spec's stages), several stages separated by "/"
+   ("待定：阶段 4 / 6"), any note after it ("待定：阶段 8（等长的规范化关口）；..."). A pending cell without a stage number
+   (a bare "待定", only a gate's name) fails. --stage N checks the board as done up to stage N (the build entry passes
+   its --stage on): a cell whose latest stage is <= N and still pending fails. Every other pending cell is listed with
+   the stage it waits for, and counted in the verdict ("齐全，N 格待定"); its data sources are not compared. The rows of
+   the table that the profile does not have (the board's own values, not checked otherwise) are judged the same way.
 
-Exit 1 when an item is missing or empty, a reference cannot be read or a value disagrees; 0 otherwise; 2 on a usage
-or board.toml error. [board] spec_table = false (a design file written before the table existed): the failures are printed
+Exit 1 when an item is missing or empty, a reference cannot be read, a value disagrees or a pending cell has no stage
+or is due; 0 otherwise; 2 on a usage or board.toml error. [board] spec_table = false (a design file written before the table existed): the failures are printed
 as warnings and the exit is 0. A folder without board.toml (a bare design-file template) needs --profile; only step 1 runs. The design file was
 called SPEC.md until issue 95; a folder that still has only that name stops with exit 2 and says so.
 """
@@ -39,6 +46,9 @@ SPEC_HEADING = "本板取值"
 NA = "不适用"
 EMPTY = {"", "-", "—", "–", "待定", "?", "？", "TBD", "tbd"}
 SEP = re.compile(r"[：:]")
+PENDING = "待定"
+# "待定：阶段 4 / 6": the stage numbers after the colon (a later 阶段 in the list may be repeated: "阶段 4 / 阶段 6")
+STAGED = re.compile(r"待定\s*[：:]\s*阶段\s*(\d+(?:\s*[/、,，]\s*(?:阶段\s*)?\d+)*)")
 # items whose rows must be exactly these parts (the coordinator's list of 2026-11-24: which nets get a via-count cap,
 # and the cap)
 PARTS = {"过孔数上限": ("哪些线", "个数")}
@@ -250,16 +260,41 @@ def agrees(value, cell):
     raise RefError("a %s cannot be compared" % type(value).__name__)
 
 
+# ---------------------------------------------------------------------------------------------------- pending cells
+def pending_stages(cell):
+    """None when the value is not pending; else the stages it waits for ([] when it names none)."""
+    v = plain(cell)
+    if not v.startswith(PENDING):
+        return None
+    m = STAGED.match(v)
+    return [int(x) for x in re.findall(r"\d+", m.group(1))] if m else []
+
+
+def stages_text(stages):
+    return "阶段 " + " / ".join(str(s) for s in stages)
+
+
+def judge_pending(name, cell, stages, stage, fails, pend):
+    """A pending cell: a failure when it names no stage or is due at `stage`, else one entry of `pend`."""
+    if not stages:
+        fails.append("待定没写阶段：%s（“%s”；写成“待定：阶段 N”，N 是定它的阶段）" % (name, plain(cell)))
+    elif stage is not None and max(stages) <= stage:
+        fails.append("到期仍待定：%s 等%s，按阶段 %d 做完来查已到期（“%s”）" % (name, stages_text(stages), stage, plain(cell)))
+    else:
+        pend.append((name, stages))
+
+
 # ---------------------------------------------------------------------------------------------------- the check
-def check(spec_path, items, cfg=None):
-    """-> (lines, failures) for a DESIGN.md against the profile's items; cfg None: completeness only."""
-    lines, fails = [], []
+def check(spec_path, items, cfg=None, stage=None):
+    """-> (lines, failures, pending) for a DESIGN.md against the profile's items; cfg None: completeness only.
+    pending: [(row name, [stages])] of the pending cells that are neither due at `stage` nor without a stage."""
+    lines, fails, pend = [], [], []
     rows = spec_rows(spec_path)
     if rows is None:
         fails.append("DESIGN.md 没有“%s”表" % SPEC_HEADING)
         for it in items:
             fails.append("缺：%s" % it)
-        return lines, fails
+        return lines, fails, pend
     used = set()
     for it in items:
         mine = [(n, v) for n, v in rows.items() if n == it or (n.startswith(it) and SEP.match(n[len(it):len(it) + 1] or "x"))]
@@ -273,6 +308,10 @@ def check(spec_path, items, cfg=None):
                 fails.append("缺：%s 要分成 %s 几行（现在是 %s）" % (it, "、".join("%s：%s" % (it, p) for p in PARTS[it]),
                                                                    "、".join(n for n, _ in mine)))
         for n, (val, refs) in mine:
+            stages = pending_stages(val)
+            if stages is not None:
+                judge_pending(n, val, stages, stage, fails, pend)
+                continue
             if plain(val) in EMPTY:
                 fails.append("空：%s（既没有值也没写“%s”）" % (n, NA))
                 continue
@@ -298,8 +337,12 @@ def check(spec_path, items, cfg=None):
                     fails.append("不一致：%s 写“%s”，数据源 %s 是 %s" % (n, plain(val), ref, said))
     extra = [n for n in rows if n not in used]
     if extra:
-        lines.append("（表里另有 %d 行，规格档没有这几项，不查：%s）" % (len(extra), "、".join(extra)))
-    return lines, fails
+        lines.append("（表里另有 %d 行，规格档没有这几项，只查待定：%s）" % (len(extra), "、".join(extra)))
+    for n in extra:
+        stages = pending_stages(rows[n][0])
+        if stages is not None:
+            judge_pending(n, rows[n][0], stages, stage, fails, pend)
+    return lines, fails, pend
 
 
 def shown(path):
@@ -312,15 +355,29 @@ def shown(path):
 
 
 def main(argv):
-    args =[a for a in argv if not a.startswith("--")]
-    prof = None
-    if "--profile" in argv:
-        i = argv.index("--profile")
-        if i + 1 >= len(argv):
-            print(__doc__)
+    args, prof, stage = [], None, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--profile", "--stage"):
+            if i + 1 >= len(argv):
+                print(__doc__)
+                return 2
+            if a == "--profile":
+                prof = argv[i + 1]
+            else:
+                try:
+                    stage = int(argv[i + 1])
+                except ValueError:
+                    print("--stage %s: the stage is an integer (the board spec's stage number)" % argv[i + 1])
+                    return 2
+            i += 2
+            continue
+        if a.startswith("--"):
+            print("unknown option %s\n" % a + __doc__)
             return 2
-        prof = argv[i + 1]
-        args = [a for a in args if a != prof]
+        args.append(a)
+        i += 1
     if len(args) != 1:
         print(__doc__)
         return 2
@@ -344,7 +401,7 @@ def main(argv):
         return 2
     try:
         items = profile_items(prof)
-        lines, fails = check(spec, items, cfg)
+        lines, fails, pend = check(spec, items, cfg, stage)
     except RefError as e:
         print(e)
         return 2
@@ -355,14 +412,20 @@ def main(argv):
         "和数据文件" if cfg else "（没有 board.toml：只查齐不齐）"))
     for l in lines:
         print(l)
+    if pend:
+        print("待定 %d 格（项目 → 等哪个阶段；%s）：" % (
+            len(pend), "没给 --stage，只列出" if stage is None else "按阶段 %d 做完来查，都还没到期" % stage))
+        for n, stages in pend:
+            print("      %s → %s" % (n, stages_text(stages)))
     tag = "FAIL  " if strict else "warn  "
     for f in fails:
         print(tag + f)
+    more = "，%d 格待定" % len(pend) if pend else ""
     if not fails:
-        print("结论：齐全%s" % ("，和数据文件一致" if cfg else ""))
+        print("结论：齐全%s%s" % (more, "，和数据文件一致" if cfg else ""))
         return 0
     if strict:
-        print("结论：%d 处不合格（exit 1）" % len(fails))
+        print("结论：%d 处不合格（exit 1）%s" % (len(fails), "；另有 %d 格待定" % len(pend) if pend else ""))
         return 1
     print("结论：%d 处不合格，只警告（board.toml [board] spec_table = false：这块板的设计文件早于这张表）" % len(fails))
     return 0
