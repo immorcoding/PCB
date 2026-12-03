@@ -912,7 +912,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "1f187e13-2fb3-5058-9cdf-28ce472cd7a1")
-		(property "Reference" "C41"
+		(property "Reference" "C27"
 			(at 108.712 148.59 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -998,7 +998,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "C41")
+					(reference "C27")
 					(unit 1)
 				)
 			)
@@ -1015,7 +1015,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "204e732e-36ce-559b-a737-95757340821f")
-		(property "Reference" "#PWR054"
+		(property "Reference" "#PWR041"
 			(at 106.68 162.56 0)
 			(hide yes)
 			(show_name no)
@@ -1086,7 +1086,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "#PWR054")
+					(reference "#PWR041")
 					(unit 1)
 				)
 			)
@@ -1206,7 +1206,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "647ac135-cb75-553d-abba-aa6798c0f955")
-		(property "Reference" "C39"
+		(property "Reference" "C25"
 			(at 57.912 49.53 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1292,7 +1292,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "C39")
+					(reference "C25")
 					(unit 1)
 				)
 			)
@@ -1309,7 +1309,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "8151787d-26b2-5138-9a57-4de0b536bbf2")
-		(property "Reference" "C40"
+		(property "Reference" "C26"
 			(at 88.392 49.53 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -1395,7 +1395,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "C40")
+					(reference "C26")
 					(unit 1)
 				)
 			)
@@ -1412,7 +1412,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "8685127e-23c6-5a4f-a722-2993fb53d6f4")
-		(property "Reference" "#PWR052"
+		(property "Reference" "#PWR039"
 			(at 86.36 63.5 0)
 			(hide yes)
 			(show_name no)
@@ -1483,7 +1483,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "#PWR052")
+					(reference "#PWR039")
 					(unit 1)
 				)
 			)
@@ -1500,7 +1500,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "a3abf863-3728-56a5-8e14-e02d73feec5a")
-		(property "Reference" "#PWR053"
+		(property "Reference" "#PWR040"
 			(at 20.32 162.56 0)
 			(hide yes)
 			(show_name no)
@@ -1571,7 +1571,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "#PWR053")
+					(reference "#PWR040")
 					(unit 1)
 				)
 			)
@@ -1691,7 +1691,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "ce7677a7-3de0-5ee9-9a9c-48bd7ccf0287")
-		(property "Reference" "#PWR051"
+		(property "Reference" "#PWR038"
 			(at 20.32 63.5 0)
 			(hide yes)
 			(show_name no)
@@ -1762,7 +1762,7 @@
 		(instances
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e/170900c7-b061-5eb1-998f-66e5e26319ac"
-					(reference "#PWR051")
+					(reference "#PWR038")
 					(unit 1)
 				)
 			)

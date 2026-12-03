@@ -293,3 +293,4 @@ AH23,AVSS_59,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column 
 J8,DDR_AVSS,VSS,GND,GND,,12,image,Ground symbol at the end of the J8 stub on sheet 12; no net name printed; GND by symbol type.
 V20,PMUPLL_AVSS,VSS,GND,GND,,13,image,Ground symbol at the end of the pin stub on sheet 13; no net name printed; GND by symbol type.
 N11,SYSPLL_AVSS,VSS,GND,GND,,13,image,Ground symbol at the end of the pin stub on sheet 13; no net name printed; GND by symbol type.
+AB24,TVSS,TVSS,GND,GND,,13,image,"Test ground ball (JSON type I, ref TVSS, unused: Tie VSS): ground symbol at the end of the AB24 stub on sheet 13 (render 2026-12-03, 110 dpi); GND by symbol type. Added in the stage 2 revision (issue 97 review)."
