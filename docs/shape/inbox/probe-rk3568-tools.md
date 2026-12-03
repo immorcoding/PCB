@@ -9,3 +9,6 @@
 - 2026-12-03 · friction · RUL-2 · `rules.dru_match` 把条件字符串里的 `'B.Cu'` 当成 B 一侧（正则 `\bB\.`），探针丢掉了 `(A.Layer == 'F.Cu' || A.Layer == 'B.Cu')` 一句，两条外层线宽规则报“A side only”：层的那一半没被探针证明，只靠基准板用例证明。
 - 2026-12-03 · friction · RUL-1 · `cfg.rules()`（`busroute.profile._read_dru`）把 `ddr3_via_clearance`（条件里是 `!A.intersectsArea(...)`，区外规则）当成区内间距规则读：RK3568 板的 `clr_area` 读成 0.15，应是 `bga_clearance` 的 0.09；`b63c266` 起就这样，这次加的线宽规则不影响 `w_area`（仍 0.09）。用 `clr_area` 的工具在这块板上会拿错区内间距。
 - 2026-12-03 · friction · PROC-8 · `spec_check` 对“外层铺铜最小铜宽”只能比 `copper.sketch` 铺地区的 `minwidth`：草图在阶段 5 才有区，现在写 `copper.sketch:L1_GND.minwidth` 会失败（no region），写 `copper.sketch:minwidth` 读到的是 `cu_sketch` 代码里的缺省 0.2（文件里没有这一行也不报），会把起点值 0.3 判成不一致。这一行暂不写数据源。
+- 2026-12-03 · cite · RUL-2 · 起作用：RK3568 板复核后补的用例：DDR 线到异网络过孔盘正好 0.150 不报（d06、d07，#47 / #53 批准的排法正压在这个下限上）；四条区外线宽规则各从另一侧再破一次（a13–a15）；一根网络被两个类的模式同时匹配（DDR3 / DDR3_DIFF 加 PWR）时 KiCad 10.0.8 把类叫 `PWR,DDR3`，`A.NetClass == 'DDR3'` 和 `== 'PWR'` 都照样命中，和 `A.hasNetclass('DDR3')` 结果相同（m01–m04，两种写法各跑一次），规则保持 `==`。
+- 2026-12-03 · friction · RUL-2 · 规则基准板的 `f.class_net` 只给一根网络一个类，`class_patterns` 还拦着板子自己的模式把它分进第二个类；要测“两个类”只能往 `f.classes` 里塞一个带 `*` 的模式键（`<net>*` -> PWR），用的是工具的内部字典，不是接口。
+- 2026-12-03 · friction · RUL-1 · `make_project` 只把差分对的线宽、间隙写进网络类，`diff_pair_via_gap` 留着模板的 0.25（本板 0.20，`[project.diff_pairs]` 的 `via_gap` 只进了差分对尺寸表）；工具票 #132。

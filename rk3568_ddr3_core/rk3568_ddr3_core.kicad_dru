@@ -123,6 +123,8 @@
 # DDR lines (net classes DDR3 and DDR3_DIFF) keep 0.15 mm from the pad of another net's via outside the rule areas
 # (issue 48; Rockchip HS p.27 item 9, 6 mil). Inside the ball fields it does not apply (the profile's 0.09 there).
 # The rule-area names are those of place.toml [rule_areas]: rename them here too.
+# A.NetClass == 'DDR3' also matches a net that two patterns put into two classes (KiCad names it 'PWR,DDR3'): measured
+# 2026-12-03 on the rule fixture (cases m01 - m04), the same as A.hasNetclass('DDR3'); so '==' is kept here.
 (rule "ddr3_via_clearance"
   (condition "A.Type == 'Track' && (A.NetClass == 'DDR3' || A.NetClass == 'DDR3_DIFF') && B.Type == 'Via' && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
   (constraint clearance (min 0.15mm)))

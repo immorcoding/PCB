@@ -37,23 +37,23 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 
 | 位号 | 器件 | 型号 | 封装 | KiCad 库 |
 |---|---|---|---|---|
-| 阶段 2 定 | SoC | Rockchip RK3568 | FCBGA-636，19 × 19 mm，0.65 mm 球距（正交 28 × 28 格） | `lib/rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm`（取自分支 `integration-rk3568`），636 个焊盘 0.30 mm（[#48](https://github.com/immorcoding/PCB/issues/48)） |
-| 阶段 2 定 | DDR3L × 2（A、B） | 候选 Micron MT41K256M16TW-107:P（4 Gb x16，1.35 V） | 96 球 FBGA，8 × 14 mm，0.8 mm 球距；摆位禁布按 9 × 14 mm | 焊盘 0.38 mm（#48）；封装阶段 2 定 |
+| 待定：阶段 2 | SoC | Rockchip RK3568 | FCBGA-636，19 × 19 mm，0.65 mm 球距（正交 28 × 28 格） | `lib/rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm`（取自分支 `integration-rk3568`），636 个焊盘 0.30 mm（[#48](https://github.com/immorcoding/PCB/issues/48)） |
+| 待定：阶段 2 | DDR3L × 2（A、B） | 候选 Micron MT41K256M16TW-107:P（4 Gb x16，1.35 V） | 96 球 FBGA，8 × 14 mm，0.8 mm 球距；摆位禁布按 9 × 14 mm | 焊盘 0.38 mm（#48）；封装待定：阶段 2 |
 
-出处：器件 #65、[#29](https://github.com/immorcoding/PCB/issues/29)；颗粒封装 [DDR3 颗粒](../docs/wiki/ddr3-parts.md)（`MT41K p.27`）；禁布 [#34](https://github.com/immorcoding/PCB/issues/34)。
+“待定：阶段 2”的格子（位号、颗粒封装）在 `OPEN.md` #33。出处：器件 #65、[#29](https://github.com/immorcoding/PCB/issues/29)；颗粒封装 [DDR3 颗粒](../docs/wiki/ddr3-parts.md)（`MT41K p.27`）；禁布 [#34](https://github.com/immorcoding/PCB/issues/34)。
 
 ### 2.2 其余器件
 
 | 位号 | 用途 | 取值 | 封装 |
 |---|---|---|---|
-| 阶段 2 定 | CK 端接，在分叉点、背面 | CLKP、CLKN 各串 49.9 Ω 1% 到一颗 100 pF 再接地 | 阶段 2 定 |
-| 阶段 2 定 | ZQ | 每颗颗粒 240 Ω 1% 贴着球；SoC 的 DDR_RZQ 120 Ω 1% 贴着球 | 阶段 2 定 |
-| 阶段 2 定 | VREF | 每个 VREF 球旁 1 nF；VREFCA 分压一份、两颗共用，放在两颗的地址端之间 | 阶段 2 定 |
-| 阶段 2 定 | 颗粒 RESET | 1 nF 靠近颗粒的脚 | 阶段 2 定 |
-| 阶段 2 定 | SoC 背面去耦 | 大电源按参考原理图“芯片背面”的个数：VDD_CPU 3、VDD_LOGIC 4、VDD_GPU 3、VDD_NPU 2、VCC_DDR 5；小电源每个球一颗，放不下的放到核心区外沿 | 0402 / 0201（第 8 节） |
-| 阶段 2 定 | 颗粒去耦 | 全放背面，球区正下方和球区外 1.5 mm 内；个数阶段 2 定 | 阶段 2 定 |
+| 待定：阶段 2 | CK 端接，在分叉点、背面 | CLKP、CLKN 各串 49.9 Ω 1% 到一颗 100 pF 再接地 | 待定：阶段 2 |
+| 待定：阶段 2 | ZQ | 每颗颗粒 240 Ω 1% 贴着球；SoC 的 DDR_RZQ 120 Ω 1% 贴着球 | 待定：阶段 2 |
+| 待定：阶段 2 | VREF | 每个 VREF 球旁 1 nF；VREFCA 分压一份、两颗共用，放在两颗的地址端之间 | 待定：阶段 2 |
+| 待定：阶段 2 | 颗粒 RESET | 1 nF 靠近颗粒的脚 | 待定：阶段 2 |
+| 待定：阶段 2 | SoC 背面去耦 | 大电源按参考原理图“芯片背面”的个数：VDD_CPU 3、VDD_LOGIC 4、VDD_GPU 3、VDD_NPU 2、VCC_DDR 5；小电源每个球一颗，放不下的放到核心区外沿 | 0402 / 0201（第 8 节） |
+| 待定：阶段 2 | 颗粒去耦 | 全放背面，球区正下方和球区外 1.5 mm 内；个数待定：阶段 2（`OPEN.md` #29） | 待定：阶段 2 |
 
-出处：CK 的 RC、ZQ、VREF、RESET 见 if-ddr3 的“拓扑和附属器件”（HDG 第 16–19、178、179 页；CHK 4、13、19–21、43、70–73）；分叉点用过孔、不串 0 Ω（[#55](https://github.com/immorcoding/PCB/issues/55)）；摆在背面和 VREFCA 的位置 #34；SoC 背面去耦 [#52](https://github.com/immorcoding/PCB/issues/52)。
+“待定：阶段 2”的格子（位号、封装）在 `OPEN.md` #33，颗粒去耦的个数在 #29。出处：CK 的 RC、ZQ、VREF、RESET 见 if-ddr3 的“拓扑和附属器件”（HDG 第 16–19、178、179 页；CHK 4、13、19–21、43、70–73）；分叉点用过孔、不串 0 Ω（[#55](https://github.com/immorcoding/PCB/issues/55)）；摆在背面和 VREFCA 的位置 #34；SoC 背面去耦 [#52](https://github.com/immorcoding/PCB/issues/52)。
 
 ### 2.3 引脚分配和换位
 
@@ -180,8 +180,8 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 | 平面上过孔避让连成的槽 | 不设长度上限，只报数 | — | RTE-5（用户 2026-11-23） |
 | 铺地里不带焊盘的小片，面积阈值 | 5 mm²（规格档给新板的起点值，本板未校；收尾阶段可改）；带地焊盘且有过孔的小片保留 | `board.toml:finish.pour.island_min` | 规格档 C；用户 2026-12-02（#96）；`OPEN.md` #23 |
 | 算作大电容的封装门槛（旁边要留一个过孔的位置） | 0805（规格档起点值，本板未校；阶段 3 布局时可改） | `board.toml:layout.big_cap_min` | 规格档 C；用户 2026-12-02（#96）；`OPEN.md` #24 |
-| 区外单端 50 Ω 线宽 | L1、L6 0.15 mm；L4 0.134 mm（DRC 规则 `ddr3_width_outer`、`ddr3_width_l4` 卡成正好等于，报错） | `board.toml:netclasses.DDR3.track_width` | [#46](https://github.com/immorcoding/PCB/issues/46) 答复；#48 |
-| 区外差分 100 Ω（线宽 / 间距） | L1、L6 0.104 / 0.15 mm；L4 0.103 / 0.20 mm（线宽由 DRC 规则 `ddr3_diff_width_outer`、`ddr3_diff_width_l4` 卡成正好等于，报错；对内间距不按层写规则，K61） | `board.toml:project.diff_pairs.ddr3_outer` | #46 答复 |
+| 区外单端 50 Ω 线宽 | L1、L6 0.15 mm；L4 0.134 mm（DRC 规则 `ddr3_width_outer`、`ddr3_width_l4` 卡成正好等于，报错）。数据源只存 L1 / L6 的 0.15；L4 的 0.134 只在规则文件的 `ddr3_width_l4`（L1 / L6 另在 `ddr3_width_outer`） | `board.toml:netclasses.DDR3.track_width` | [#46](https://github.com/immorcoding/PCB/issues/46) 答复；#48 |
+| 区外差分 100 Ω（线宽 / 间距） | L1、L6 0.104 / 0.15 mm；L4 0.103 / 0.20 mm（线宽由 DRC 规则 `ddr3_diff_width_outer`、`ddr3_diff_width_l4` 卡成正好等于，报错；对内间距不按层写规则，K61）。数据源只存 L1 / L6 的 0.104 / 0.15；L4 的 0.103 只在规则文件的 `ddr3_diff_width_l4`（L1 / L6 另在 `ddr3_diff_width_outer`），L4 的间距 0.20 不在任何数据文件里 | `board.toml:project.diff_pairs.ddr3_outer` | #46 答复 |
 | 球区内收窄的线 | 0.09 mm（L1 约 62 Ω、L4 约 59 Ω，外推）；收窄段长度逐根报，不设上限 | — | #46；#33 结论 4 |
 | DQS 对内、CK 对内 | 工作目标 0.15 mm（6 mil），电气上限 12 mil（0.3048 mm） | — | #35 |
 | DQS 对同一颗粒的 CK | 电气上限 ±1500 mil（38.1 mm），不取紧 | — | #35 |
@@ -191,6 +191,7 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 | 表层包地 | 宽地线：一对里两根 DQ 边到边 0.30 mm，隔着地的两根 0.70 mm（地铜 0.40），DQS 对两侧 0.70，DM 单独一格；铺铜到信号 0.15；地过孔间隔 ≤ 2.54 mm（上限 5.08） | — | [#47](https://github.com/immorcoding/PCB/issues/47)；if-ddr3 |
 | 差分对：同一对换层过孔中心距 | 0.60–0.80 mm，默认 0.60（0.40 的过孔盘边到盘边 0.20，即 `board.toml [project.diff_pairs]` 的 `via_gap`） | — | #37；if-ddr3 |
 | 差分对：对内补偿（小耳朵） | 画在短的那根上、向外凸；高度上限 0.20 mm，同一对等高；腿之间边到边 ≥ 0.312 mm | — | #37 |
+| 差分对：非耦合长度预算 | 待定：阶段 4 / 6（阶段 4 扇出后量出各对的预测值，取最大值加 10%；拦变差，不是电气上限） | — | if-ddr3 差分对一节；`OPEN.md` #34 |
 | 字节组换层的过孔阵 | 排法 D：每排 ≤ 2 个信号过孔，DQS 对自己一排（并排 0.60），排距 0.70 mm；第一排过孔盘边离 SoC 规则区边 0.15 mm；回流地过孔在来线一侧、离信号过孔中心 0.60 mm（上限 0.635）；过孔盘到同格另一根线 ≥ 0.15 mm | — | #53 |
 | 换层地过孔 | 离信号过孔中心 ≤ 0.635 mm（25 mil），分叉过孔同样 | — | if-ddr3（HS 第 23 页；CHK 67） |
 | 离参考面边缘 | ≥ 1.0 mm（40 mil） | — | if-ddr3（HDG 第 177 页；CHK 64） |

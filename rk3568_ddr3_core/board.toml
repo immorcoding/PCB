@@ -24,10 +24,20 @@ stackup = "JLC06161H-3313E"      # JLC six layers, 1.6 mm (issue 33; DESIGN 3)
 roles = ["signal", "ground", "power", "signal", "ground", "signal"]
 names = ["", "L2_GND", "L3_PWR", "L4_SIG", "L5_GND", ""]   # optional: KiCad user names of the layers, "" keeps KiCad's
 
-# Net classes after the template's Default, PWR and XTAL (DESIGN 8: the widths of issues 46 and 48). Their members
-# (net-class patterns) come with the schematic's net names (stage 2, OPEN.md); the rule file's ddr3_via_clearance
-# names both classes.
+[project]
+# The via list of the .kicad_pro (KiCad's via sizes; the first, 0 / 0, is "the net class's via"): issue 48, DESIGN 7 --
+# 0.30 / 0.15 inside the rule areas only, signal vias outside them 0.40 / 0.20, supply vias 0.50 / 0.30 (the template's
+# 0.45 / 0.20 and 0.60 / 0.30 are not this board's)
+via_dimensions = [{ diameter = 0.0, drill = 0.0 }, { diameter = 0.3, drill = 0.15 }, { diameter = 0.4, drill = 0.2 },
+                  { diameter = 0.5, drill = 0.3 }]
+
+# Net classes: the template's Default and PWR get this board's vias (issue 48: signal 0.40 / 0.20, supply 0.50 / 0.30;
+# the template has 0.45 / 0.20 and 0.60 / 0.30), XTAL is the template's; then the DDR classes (DESIGN 8: the widths of
+# issues 46 and 48). Their members (net-class patterns) come with the schematic's net names (stage 2, OPEN.md); the
+# rule file's ddr3_via_clearance names both classes.
 [netclasses]
+Default = { via_diameter = 0.4, via_drill = 0.2 }
+PWR = { via_diameter = 0.5, via_drill = 0.3 }
 DDR3 = { track_width = 0.15, via_diameter = 0.4, via_drill = 0.2, priority = 10, clearance = 0.127 }   # single-ended 50 ohm on L1 / L6 (L4: 0.134, DESIGN 8)
 DDR3_DIFF = { diff_pair = "ddr3_outer", via_diameter = 0.4, via_drill = 0.2, priority = 11, clearance = 0.127 }   # DQS and CK pairs, 100 ohm on L1 / L6 (L4: 0.103 / 0.20)
 
@@ -35,7 +45,7 @@ DDR3_DIFF = { diff_pair = "ddr3_outer", via_diameter = 0.4, via_drill = 0.2, pri
 ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (issue 46); via pitch 0.60 (if-ddr3, issue 37)
 
 # Optional, by stage: [project] via_heights (layer pairs printed by make_project), [project.floors] / track_widths /
-# via_dimensions / [project.diff_pairs] (where the board differs from its template), [netclasses] (bus and pair
+# [project.diff_pairs] (where the board differs from its template), [netclasses] (bus and pair
 # classes), [netclass_patterns] (pins = "pins.csv", nets, [netclass_patterns.groups]), [[footprints.derived]] (a
 # stock footprint with other pad sizes): Tools/KiCadDesignTools/project/make_project.py.
 
