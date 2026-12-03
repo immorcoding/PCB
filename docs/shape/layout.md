@@ -82,3 +82,5 @@ Next id: LAY-12
 - 2026-11-21 · LAY-10 · 用户选了 `try/eth-west`（“暂定就这样，后续有问题再调”），已合回 `integration-h743`。
 - 2026-11-28 · friction · LAY-10 · RK3568 验证板不送打样，板框只是设计边界。用户同意板框按余量定（西、北为 DDR 规则区外 2 mm，东、南为 SoC 规则区外 6.5 mm），摆位或分叉过孔带变了就按余量重算、不再单独问，不开 `try/` 分支。规则没有区分“要送厂的板框”和“只当设计边界的板框”；用户 2026-11-28 定暂不改规则，复查时再看。[决定票](https://github.com/immorcoding/PCB/issues/60)
 - 2026-11-28 · cite · LAY-10 · [#59](https://github.com/immorcoding/PCB/issues/59)：试过把两颗颗粒各挪开 2 mm 打开口子，有 2 到 5 根分支超过 15.24 mm，不挪。
+- 2026-12-03 · cite · LAY-7 · [issue 71](https://github.com/immorcoding/PCB/issues/71)：核心块的数据放在板子目录的 `core/`（以 SoC 中心为原点），`board.toml [core] origin` 定它在板上的位置，只支持平移；同一个块换原点，产物只差一个平移（夹具到 1 nm）。“贴着另一个器件摆”可以写 `gap_from = "balls"`：按最外圈球心到球心量（#34 的 7.5 mm 按这个口径算得通），球位从封装读。
+- 2026-12-03 · friction · LAY-7 · [issue 71](https://github.com/immorcoding/PCB/issues/71)：`views.sketch_view` 没有 pcbnew，摆不了按球区间距声明的器件；扇出的画图一步现在要求 BGA 站在数据算出的位置上，器件挪了要先重跑摆位或扇出。
