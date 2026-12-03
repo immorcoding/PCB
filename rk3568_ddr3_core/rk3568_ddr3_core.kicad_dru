@@ -6,6 +6,11 @@
 # the user 2026-11-26 in issue 48, RUL-5):
 #   via_size              smallest via outside the rule areas 0.40 / 0.20 (the profile's 0.45 / 0.20)
 #   ddr3_via_clearance    DDR lines 0.15 mm from another net's via pad outside the rule areas
+#   ddr3_width_outer      net class DDR3 outside the rule areas on F.Cu / B.Cu: exactly 0.15 (user 2026-12-02, issue 96)
+#   ddr3_width_l4         net class DDR3 outside the rule areas on In3.Cu (L4): exactly 0.134
+#   ddr3_diff_width_outer net class DDR3_DIFF outside the rule areas on F.Cu / B.Cu: exactly 0.104
+#   ddr3_diff_width_l4    net class DDR3_DIFF outside the rule areas on In3.Cu (L4): exactly 0.103
+# DDR line spacing (2W / 3W) is not a DRC rule: the routing table reports it (issue 87).
 # The per-area values of issue 48 (SoC area tracks 0.09 - 0.1016; DDR3 areas 0.1016, via 0.4 / 0.2, clearance 0.127)
 # are NOT written yet: the generated area rules give every area the profile's values (OPEN.md item 4). The block at
 # the end is the length windows of rules.len_rules (empty until the net names exist, stage 2).
@@ -121,6 +126,32 @@
 (rule "ddr3_via_clearance"
   (condition "A.Type == 'Track' && (A.NetClass == 'DDR3' || A.NetClass == 'DDR3_DIFF') && B.Type == 'Via' && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
   (constraint clearance (min 0.15mm)))
+
+# DDR track widths outside the rule areas, per layer: the impedance widths (issue 46; DESIGN 8, user 2026-12-02 in
+# issue 96). Single-ended 50 ohm (net class DDR3) 0.15 on F.Cu / B.Cu, 0.134 on In3.Cu (L4, user name L4_SIG);
+# differential 100 ohm (DDR3_DIFF) 0.104 on F.Cu / B.Cu, 0.103 on In3.Cu. A track that touches a rule area (also one
+# that crosses its edge) is left to the area rules above (intersectsArea, not enclosedByArea, as ddr3_via_clearance);
+# these come after them and after signal_width, so outside the areas they win. Line spacing (2W / 3W) is not a rule:
+# it is a metric of the routing table (issue 87).
+(rule "ddr3_width_outer"
+  (condition "A.Type == 'Track' && A.NetClass == 'DDR3' && (A.Layer == 'F.Cu' || A.Layer == 'B.Cu') && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
+  (severity error)
+  (constraint track_width (min 0.15mm) (opt 0.15mm) (max 0.15mm)))
+
+(rule "ddr3_width_l4"
+  (condition "A.Type == 'Track' && A.NetClass == 'DDR3' && A.Layer == 'In3.Cu' && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
+  (severity error)
+  (constraint track_width (min 0.134mm) (opt 0.134mm) (max 0.134mm)))
+
+(rule "ddr3_diff_width_outer"
+  (condition "A.Type == 'Track' && A.NetClass == 'DDR3_DIFF' && (A.Layer == 'F.Cu' || A.Layer == 'B.Cu') && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
+  (severity error)
+  (constraint track_width (min 0.104mm) (opt 0.104mm) (max 0.104mm)))
+
+(rule "ddr3_diff_width_l4"
+  (condition "A.Type == 'Track' && A.NetClass == 'DDR3_DIFF' && A.Layer == 'In3.Cu' && !A.intersectsArea('BGA_SOC') && !A.intersectsArea('BGA_DDR_A') && !A.intersectsArea('BGA_DDR_B')")
+  (severity error)
+  (constraint track_width (min 0.103mm) (opt 0.103mm) (max 0.103mm)))
 
 # The board's own rules (buses, lengths, via counts) go above this line; the block below is the length windows that
 # Tools.KiCadDesignTools.rules.len_rules writes from length_groups.json (it must stay last in the file).

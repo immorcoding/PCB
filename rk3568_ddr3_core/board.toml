@@ -54,7 +54,8 @@ ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (
 # table): Tools/KiCadDesignTools/schematic/sheet.py, check.py, swap.py.
 
 [layout]
-# decap_limit = <mm>             # a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值)
+decap_limit = 2.5                # mm, a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值:
+                                 # the rule profile's starting value, not calibrated for this board; user 2026-12-02, issue 96)
 # hole_keepout = <mm>            # around a mounting hole's centre, kept free of courtyards (LAY-6)
 # hole_refs = "<regex>"          # references of mounting holes
 # hole_drill_min = <mm>          # ... with a hole at least this big
@@ -66,7 +67,8 @@ ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (
 # silk_refs = "<regex>"          # parts that need that room
 # tp_refs = "<regex>"            # of them the test points (room for their net name)
 # sketch = { routes = "<routes file>", out = "out/sketch" }   # the line-order sketch: a routes file built on a copy of the placed board (RTE-13); the copper step needs it
-# big_cap_min = "<size code>"    # optional: capacitors of this size and up want room for a via beside them (LAY-4)
+big_cap_min = "0805"             # capacitors of this size and up want room for a via beside them (LAY-4; DESIGN.md 本板取值:
+                                 # the rule profile's starting value, not calibrated for this board; user 2026-12-02, issue 96)
 # allow_under = ["<ref>", ...]   # optional: parts with bottom parts under them (place_check)
 
 [layout.edges]                   # optional: connector -> board edge it faces, L / R / T / B (LAY-6)
@@ -184,7 +186,8 @@ ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (
 # layers = ["<L>", ...]          # the inner signal layers poured with ground
 # clearance = <mm>               # pour to other nets
 # min_width = <mm>               # narrowest pour copper
-# island_min = <mm2>             # smaller pieces without a pad are dropped (DESIGN.md 本板取值)
+island_min = 5.0                 # mm2: smaller pieces without a pad are dropped (DESIGN.md 本板取值: the rule profile's
+                                 # starting value for a new board, not calibrated for this board; user 2026-12-02, issue 96)
 # thermal = <mm>                 # gap and spoke of the rule file's tht_thermal
 # tune_margin = <mm>             # serpentine copper to pour
 # sliver_w = <mm>                # narrow ground copper: narrower than this ...

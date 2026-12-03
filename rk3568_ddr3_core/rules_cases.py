@@ -10,6 +10,11 @@ The board's rules (DESIGN 7, issue 48):
                          profile's 0.45 / 0.20); the profile's cases v01, v02, v04 still hold
     ddr3_via_clearance   a DDR line (net classes DDR3, DDR3_DIFF) keeps 0.15 mm from another net's via pad outside
                          the rule areas; inside them it does not apply
+    ddr3_width_outer     net class DDR3 outside the rule areas on F.Cu / B.Cu (L1 / L6): exactly 0.15
+    ddr3_width_l4        net class DDR3 outside the rule areas on In3.Cu (L4): exactly 0.134
+    ddr3_diff_width_outer  net class DDR3_DIFF outside the rule areas on F.Cu / B.Cu: exactly 0.104
+    ddr3_diff_width_l4   net class DDR3_DIFF outside the rule areas on In3.Cu: exactly 0.103
+                         (user 2026-12-02, issue 96; a track that touches a rule area keeps the area rules)
 
 cases(f, cfg, X) places the objects on the fixture board f (layers by L name, mm; X: the x of the cases outside the
 rule areas; the rule areas are the board's, in the profile's AREAS boxes and order); a case's expected violations
@@ -51,3 +56,38 @@ def cases(f, cfg, X):
         via = (0.30, 0.15) if i == 0 else (0.40, 0.20)
         near_via("d1%d" % i, "DDR3 类 0.09 的线到别的网络的过孔盘 0.13，在规则区 %s 内：不适用" % name, "DDR3", 0.09, 0.13, x, y,
                  via=via)
+
+    # ---- DDR track widths outside the rule areas, per layer (ddr3_width_outer / _l4, ddr3_diff_width_outer / _l4):
+    # rows y 72 (L1), 76 (L4), 78 (L6) at x = X, X + 6, ...; each a 3 mm track of a class net
+    W = "track_width"
+    rows = [
+        ("L1", 72, [("a01", "DDR3", 0.15, None), ("a02", "DDR3", 0.1016, "ddr3_width_outer"),
+                    ("a03", "DDR3_DIFF", 0.104, None), ("a04", "DDR3_DIFF", 0.15, "ddr3_diff_width_outer")]),
+        ("L4", 76, [("a05", "DDR3", 0.134, None), ("a06", "DDR3", 0.15, "ddr3_width_l4"),
+                    ("a07", "DDR3_DIFF", 0.103, None), ("a08", "DDR3_DIFF", 0.104, "ddr3_diff_width_l4")]),
+        ("L6", 78, [("a09", "DDR3", 0.15, None), ("a10", "DDR3", 0.134, "ddr3_width_outer"),
+                    ("a11", "DDR3_DIFF", 0.104, None), ("a12", "DDR3_DIFF", 0.103, "ddr3_diff_width_outer")]),
+    ]
+    want = {("DDR3", "L1"): 0.15, ("DDR3", "L6"): 0.15, ("DDR3", "L4"): 0.134,
+            ("DDR3_DIFF", "L1"): 0.104, ("DDR3_DIFF", "L6"): 0.104, ("DDR3_DIFF", "L4"): 0.103}
+    for layer, y, row in rows:
+        for k, (cid, cls, w, rule) in enumerate(row):
+            if rule:
+                what = "%s 类 %g 在 %s 区外：%s 上只能 %g" % (cls, w, layer, layer, want[cls, layer])
+            else:
+                what = "%s 类 %g 在 %s 区外" % (cls, w, layer)
+            f.case(cid, what, {(W, rule)} if rule else ())
+            f.trk(f.class_net(cls), (X + 6 * k, y), (X + 6 * k + 3, y), w, layer)
+
+    # ---- inside the rule areas the outside widths do not apply: the area rules stay in force
+    for i, (name, (x1, y1)) in enumerate(zip(names, [(12, 17), (32, 15), (88, 10)])):
+        f.case("a2%d" % i, "DDR3 类 0.09 整段在规则区 %s 内（L1）：区外线宽规则不适用" % name)
+        f.trk(f.class_net("DDR3"), (x1, y1), (x1 + 4, y1), 0.09)
+    first = names[0]
+    f.case("a23", "DDR3_DIFF 类 0.09 整段在规则区 %s 内（L4）：区外线宽规则不适用" % first)
+    f.trk(f.class_net("DDR3_DIFF"), (12, 18), (16, 18), 0.09, "L4")
+    f.case("a24", "DDR3 类 0.09 出规则区 %s 0.3 mm 后换成 0.15（脚本的换宽做法）" % first)
+    net = f.class_net("DDR3")
+    f.trk(net, (19, 13), (22.3, 13), 0.09); f.trk(net, (22.3, 13), (26, 13), 0.15)
+    f.case("a25", "DDR3 类 0.15 整段在规则区 %s 内：报的是区内规则，不是区外线宽" % names[1], {(W, "bga_width_inside")})
+    f.trk(f.class_net("DDR3"), (32, 16), (36, 16), 0.15)

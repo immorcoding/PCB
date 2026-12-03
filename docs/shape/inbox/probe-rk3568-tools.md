@@ -5,3 +5,7 @@
 - 2026-11-26 · friction · RTE-13 · `planning.bga_fan` 写死了 H743 的结构（必须有 `[block] sdram`、每颗封装一个电源网络、电源球不共用过孔、不收不打孔的 L1 出法、`bus_prefix` 的网络不扇出）；只用数据绕过能在 636 球上跑（27089 变量，求解 14.9 s）。
 - 2026-11-26 · friction · RUL-1 · 模板 C 的网络类匹配 `*/-*` 把 12 个带 `/-/` 的 RK 引脚全名分进了 PWR 类；正式起板用短网络名。
 - 2026-11-26 · cite · PROC-14 · 起作用：#42 的“球阵斜 45°”对着数据手册封装图（第 21、22 页）和官方 PADS 封装逐球核对，球阵是正交 0.65 mm，636 / 636 一致；45° 是官方板上的摆放角度。
+- 2026-12-03 · cite · RUL-2 · 起作用：RK3568 验证板区外 DDR 线宽按层写成四条规则（`ddr3_width_outer` / `_l4`、`ddr3_diff_width_outer` / `_l4`，正好等于，报错；#96 用户 2026-12-02），基准板每类在 L1、L4、L6 各一个合规和一个违规用例，区内和出区换宽另有 6 个；77 个用例 0 项不符，20 条规则都匹配到对象。L4 写 `In3.Cu`，条件里 `A.Layer == ...` 对 `track_width` 生效（K61 只说 `diff_pair_gap` 不行）。
+- 2026-12-03 · friction · RUL-2 · `rules.dru_match` 把条件字符串里的 `'B.Cu'` 当成 B 一侧（正则 `\bB\.`），探针丢掉了 `(A.Layer == 'F.Cu' || A.Layer == 'B.Cu')` 一句，两条外层线宽规则报“A side only”：层的那一半没被探针证明，只靠基准板用例证明。
+- 2026-12-03 · friction · RUL-1 · `cfg.rules()`（`busroute.profile._read_dru`）把 `ddr3_via_clearance`（条件里是 `!A.intersectsArea(...)`，区外规则）当成区内间距规则读：RK3568 板的 `clr_area` 读成 0.15，应是 `bga_clearance` 的 0.09；`b63c266` 起就这样，这次加的线宽规则不影响 `w_area`（仍 0.09）。用 `clr_area` 的工具在这块板上会拿错区内间距。
+- 2026-12-03 · friction · PROC-8 · `spec_check` 对“外层铺铜最小铜宽”只能比 `copper.sketch` 铺地区的 `minwidth`：草图在阶段 5 才有区，现在写 `copper.sketch:L1_GND.minwidth` 会失败（no region），写 `copper.sketch:minwidth` 读到的是 `cu_sketch` 代码里的缺省 0.2（文件里没有这一行也不报），会把起点值 0.3 判成不一致。这一行暂不写数据源。
