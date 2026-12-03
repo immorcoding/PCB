@@ -100,7 +100,9 @@ class Board:
                     xs, ys = [p[0] for p in polys[0]], [p[1] for p in polys[0]]
                     R = (min(xs), min(ys), max(xs), max(ys))
                     rect = len(polys) == 1 and all(p[0] in (R[0], R[2]) and p[1] in (R[1], R[3]) for p in polys[0])
-                    self.areas[z.GetZoneName()] = {"rect": R, "is_rect": rect, "layers": lays}
+                    # no_fill: a pour keep-out (finishing's FIN_*, place's no_pour), not an area the rules work in
+                    self.areas[z.GetZoneName()] = {"rect": R, "is_rect": rect, "layers": lays, "polys": polys,
+                                                   "no_fill": bool(z.GetDoNotAllowZoneFills())}
             else:
                 self.zones += [{"net": z.GetNetname(), "name": z.GetZoneName(), "layers": lays, "poly": pl} for pl in polys]
                 if fills:
