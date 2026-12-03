@@ -1,6 +1,107 @@
 {
-  "_": "Length groups (DESIGN.md section 6; the numbers in section 8, 本板取值), read by Tools.KiCadDesignTools.rules.len_rules, which writes them as rules into the generated block at the end of the rule file. groups: {rule, members (a rule condition), ref or ref_pair, lo, hi (mm relative to the reference), cap, limit, source, why, same_layer, by_path, branch}; fixed: {rule, members, constraint, why}; sums: {name, nets, max}. Every field: rules/len_rules.py. None yet: empty lists.",
-  "groups": [],
+  "_": "DESIGN.md section 6 (等长分组; numbers in section 8, 本板取值; decision #35). Read by Tools.KiCadDesignTools.rules.len_rules. Members are rule conditions; lo / hi the working target, mm relative to the reference (ref_pair: the average of <base>_P and _N); limit the electrical limit. The byte lanes are point to point and become KiCad length rules; the by_path groups (the T: address, control, and CK as the reference of DQS) get no KiCad rule and are judged per chip path by the path-length tool. The DQS and CK intra-pair rules are board.toml [[pairs.group]]. Stage 2: only what #35 decided; serpentine parameters wait for the gate before stage 9.",
+  "groups": [
+    {
+      "rule": "ddr3_lane0",
+      "members": "A.NetName == 'DDR_DQ0' || A.NetName == 'DDR_DQ1' || A.NetName == 'DDR_DQ2' || A.NetName == 'DDR_DQ3' || A.NetName == 'DDR_DQ4' || A.NetName == 'DDR_DQ5' || A.NetName == 'DDR_DQ6' || A.NetName == 'DDR_DQ7' || A.NetName == 'DDR_DM0'",
+      "ref_pair": "DDR_DQS0",
+      "lo": -1.27,
+      "hi": 1.27,
+      "limit": 15.24,
+      "same_layer": false,
+      "source": "#35: DQ / DM against the average of the byte's DQS pair, working target +-50 mil, electrical +-600 mil (HS p.32-34, HDG p.179-181)",
+      "why": "DESIGN.md 6, 8: byte lane 0 (chip A), point to point"
+    },
+    {
+      "rule": "ddr3_lane1",
+      "members": "A.NetName == 'DDR_DQ8' || A.NetName == 'DDR_DQ9' || A.NetName == 'DDR_DQ10' || A.NetName == 'DDR_DQ11' || A.NetName == 'DDR_DQ12' || A.NetName == 'DDR_DQ13' || A.NetName == 'DDR_DQ14' || A.NetName == 'DDR_DQ15' || A.NetName == 'DDR_DM1'",
+      "ref_pair": "DDR_DQS1",
+      "lo": -1.27,
+      "hi": 1.27,
+      "limit": 15.24,
+      "same_layer": false,
+      "source": "#35: DQ / DM against the average of the byte's DQS pair, working target +-50 mil, electrical +-600 mil (HS p.32-34, HDG p.179-181)",
+      "why": "DESIGN.md 6, 8: byte lane 1 (chip A), point to point"
+    },
+    {
+      "rule": "ddr3_lane2",
+      "members": "A.NetName == 'DDR_DQ16' || A.NetName == 'DDR_DQ17' || A.NetName == 'DDR_DQ18' || A.NetName == 'DDR_DQ19' || A.NetName == 'DDR_DQ20' || A.NetName == 'DDR_DQ21' || A.NetName == 'DDR_DQ22' || A.NetName == 'DDR_DQ23' || A.NetName == 'DDR_DM2'",
+      "ref_pair": "DDR_DQS2",
+      "lo": -1.27,
+      "hi": 1.27,
+      "limit": 15.24,
+      "same_layer": false,
+      "source": "#35: DQ / DM against the average of the byte's DQS pair, working target +-50 mil, electrical +-600 mil (HS p.32-34, HDG p.179-181)",
+      "why": "DESIGN.md 6, 8: byte lane 2 (chip B), point to point"
+    },
+    {
+      "rule": "ddr3_lane3",
+      "members": "A.NetName == 'DDR_DQ24' || A.NetName == 'DDR_DQ25' || A.NetName == 'DDR_DQ26' || A.NetName == 'DDR_DQ27' || A.NetName == 'DDR_DQ28' || A.NetName == 'DDR_DQ29' || A.NetName == 'DDR_DQ30' || A.NetName == 'DDR_DQ31' || A.NetName == 'DDR_DM3'",
+      "ref_pair": "DDR_DQS3",
+      "lo": -1.27,
+      "hi": 1.27,
+      "limit": 15.24,
+      "same_layer": false,
+      "source": "#35: DQ / DM against the average of the byte's DQS pair, working target +-50 mil, electrical +-600 mil (HS p.32-34, HDG p.179-181)",
+      "why": "DESIGN.md 6, 8: byte lane 3 (chip B), point to point"
+    },
+    {
+      "rule": "ddr3_ctl_ck",
+      "members": "A.NetName == 'DDR_CS0N' || A.NetName == 'DDR_CKE' || A.NetName == 'DDR_ODT0'",
+      "ref_pair": "DDR_CK",
+      "lo": -0.5,
+      "hi": 0.5,
+      "limit": 0.762,
+      "same_layer": true,
+      "by_path": true,
+      "branch": {
+        "max": 15.24,
+        "diff": 0.254
+      },
+      "source": "#35: CSn, CKE, ODT against CK per chip path, working target +-20 mil (0.5 mm), electrical +-30 mil; T branches <= 600 mil each, two branches within 10 mil (limit 20 mil)",
+      "why": "DESIGN.md 6, 8: measured per path (SoC ball to chip A, to chip B), same layers as CK"
+    },
+    {
+      "rule": "ddr3_addr_ck",
+      "members": "A.NetName == 'DDR_A0' || A.NetName == 'DDR_A1' || A.NetName == 'DDR_A2' || A.NetName == 'DDR_A3' || A.NetName == 'DDR_A4' || A.NetName == 'DDR_A5' || A.NetName == 'DDR_A6' || A.NetName == 'DDR_A7' || A.NetName == 'DDR_A8' || A.NetName == 'DDR_A9' || A.NetName == 'DDR_A10' || A.NetName == 'DDR_A11' || A.NetName == 'DDR_A12' || A.NetName == 'DDR_A13' || A.NetName == 'DDR_A14' || A.NetName == 'DDR_BA0' || A.NetName == 'DDR_BA1' || A.NetName == 'DDR_BA2' || A.NetName == 'DDR_RASN' || A.NetName == 'DDR_CASN' || A.NetName == 'DDR_WEN'",
+      "ref_pair": "DDR_CK",
+      "lo": -5.08,
+      "hi": 5.08,
+      "limit": 15.24,
+      "same_layer": false,
+      "by_path": true,
+      "branch": {
+        "max": 15.24,
+        "diff": 0.254
+      },
+      "source": "#35: the other address / command lines against CK per chip path, working target +-200 mil, electrical +-600 mil; T branches as ddr3_ctl_ck",
+      "why": "DESIGN.md 6, 8: measured per path. DDR_RESETN is in no group (asynchronous; #35 names no window for it)"
+    },
+    {
+      "rule": "ddr3_dqs_ck_a",
+      "members": "A.NetName == 'DDR_DQS0_P' || A.NetName == 'DDR_DQS0_N' || A.NetName == 'DDR_DQS1_P' || A.NetName == 'DDR_DQS1_N'",
+      "ref_pair": "DDR_CK",
+      "lo": -38.1,
+      "hi": 38.1,
+      "limit": 38.1,
+      "same_layer": false,
+      "by_path": true,
+      "source": "#35: DQS against CK of the same chip, electrical +-1500 mil, no tighter working target",
+      "why": "DESIGN.md 6, 8: chip A's DQS pairs against the CK path to chip A"
+    },
+    {
+      "rule": "ddr3_dqs_ck_b",
+      "members": "A.NetName == 'DDR_DQS2_P' || A.NetName == 'DDR_DQS2_N' || A.NetName == 'DDR_DQS3_P' || A.NetName == 'DDR_DQS3_N'",
+      "ref_pair": "DDR_CK",
+      "lo": -38.1,
+      "hi": 38.1,
+      "limit": 38.1,
+      "same_layer": false,
+      "by_path": true,
+      "source": "#35: DQS against CK of the same chip, electrical +-1500 mil, no tighter working target",
+      "why": "DESIGN.md 6, 8: chip B's DQS pairs against the CK path to chip B"
+    }
+  ],
   "fixed": [],
   "sums": []
 }

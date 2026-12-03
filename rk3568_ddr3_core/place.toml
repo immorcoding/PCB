@@ -21,13 +21,13 @@ margin = 1.0                     # package outline + 1 mm on every side (issue 4
 # The SoC and the two DDR3 parts (A west of the SoC, B north of it: issue 34). ref and no_pour are filled in with the
 # references of the schematic (stage 2) and the placement (stage 3); the names are the rule file's.
 areas = [
-    { name = "BGA_SOC", label = "RK3568" },
-    { name = "BGA_DDR_A", label = "DDR3 A" },
-    { name = "BGA_DDR_B", label = "DDR3 B" },
+    { name = "BGA_SOC", ref = "U1", label = "RK3568" },
+    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A" },
+    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B" },
 ]
 
 [pads]
-# mask_margin_zero = ["<ref>", ...]   # pads with a solder-mask opening equal to the pad (a profile exception)
+mask_margin_zero = ["U1", "U2", "U3"]   # the BGA pads: solder-mask opening equal to the pad (profile C, DESIGN 7)
 
 [park]
 # skip = ["<reference prefix>", ...]  # parts not parked (the fiducials are the finish step's)

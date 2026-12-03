@@ -41,8 +41,39 @@ PWR = { via_diameter = 0.5, via_drill = 0.3 }
 DDR3 = { track_width = 0.15, via_diameter = 0.4, via_drill = 0.2, priority = 10, clearance = 0.127 }   # single-ended 50 ohm on L1 / L6 (L4: 0.134, DESIGN 8)
 DDR3_DIFF = { diff_pair = "ddr3_outer", via_diameter = 0.4, via_drill = 0.2, priority = 11, clearance = 0.127 }   # DQS and CK pairs, 100 ohm on L1 / L6 (L4: 0.103 / 0.20)
 
+# Net-class membership by net name (stage 2, OPEN.md #25 / #30). KiCad patterns know only '*': DDR_DQ* would also take
+# DDR_DQS*, DDR_CK* also DDR_CKE and DDR_CK_TERM, so those are spelled out. DDR3 = the 50 ohm single-ended DDR nets
+# (data, masks, address, bank, command, CKE, CS0N, ODT0 and RESETN, the 27th net of the T: DESIGN 1); DDR3_DIFF = the
+# DQS and CK pairs. Not in a DDR class: DDR_VREFOUT, DDR_VREFCA (VREF lines >= 0.381, DESIGN 8), DDR_RZQ, DDR_ZQ_A / _B,
+# DDR_CK_TERM (Default); VDD_CPU_COM stays in PWR (the template's VDD*). The four MIPI / USB analog rails are
+# not caught by the template's PWR patterns (prefix): added (DESIGN 4: the small rails are PWR).
+[netclass_patterns]
+nets = [
+    ["DDR3", "DDR_DQ0"], ["DDR3", "DDR_DQ1"], ["DDR3", "DDR_DQ2"], ["DDR3", "DDR_DQ3"], ["DDR3", "DDR_DQ4"],
+    ["DDR3", "DDR_DQ5"], ["DDR3", "DDR_DQ6"], ["DDR3", "DDR_DQ7"], ["DDR3", "DDR_DQ8"], ["DDR3", "DDR_DQ9"],
+    ["DDR3", "DDR_DQ10"], ["DDR3", "DDR_DQ11"], ["DDR3", "DDR_DQ12"], ["DDR3", "DDR_DQ13"], ["DDR3", "DDR_DQ14"],
+    ["DDR3", "DDR_DQ15"], ["DDR3", "DDR_DQ16"], ["DDR3", "DDR_DQ17"], ["DDR3", "DDR_DQ18"], ["DDR3", "DDR_DQ19"],
+    ["DDR3", "DDR_DQ20"], ["DDR3", "DDR_DQ21"], ["DDR3", "DDR_DQ22"], ["DDR3", "DDR_DQ23"], ["DDR3", "DDR_DQ24"],
+    ["DDR3", "DDR_DQ25"], ["DDR3", "DDR_DQ26"], ["DDR3", "DDR_DQ27"], ["DDR3", "DDR_DQ28"], ["DDR3", "DDR_DQ29"],
+    ["DDR3", "DDR_DQ30"], ["DDR3", "DDR_DQ31"],
+    ["DDR3", "DDR_DM*"], ["DDR3", "DDR_A*"], ["DDR3", "DDR_BA*"], ["DDR3", "DDR_RASN"], ["DDR3", "DDR_CASN"],
+    ["DDR3", "DDR_WEN"], ["DDR3", "DDR_CKE"], ["DDR3", "DDR_CS0N"], ["DDR3", "DDR_ODT0"], ["DDR3", "DDR_RESETN"],
+    ["DDR3_DIFF", "DDR_DQS*"], ["DDR3_DIFF", "DDR_CK_P"], ["DDR3_DIFF", "DDR_CK_N"],
+    ["PWR", "MIPI_AVDD_*"], ["PWR", "USB_AVDD_*"],
+]
+
 [project.diff_pairs]             # the board's differential-pair dimensions (KiCad's diff pair list)
 ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (issue 46); via pitch 0.60 (if-ddr3, issue 37)
+
+# The DDR3L parts' footprint: KiCad's FBGA-96 8 x 14 mm (0.8 mm, 9 x 16, A1 top left; its ball grid compared ball by
+# ball with lib/ddr3_96ball_package.md, Micron Rev. P p.27) with this board's 0.38 mm pads (issue 48; stock 0.36). The
+# stock file sets no solder-mask margin; the BGA rule (mask expansion 0) comes with the placement (place.toml [pads]).
+[[footprints.derived]]
+lib = "Package_BGA"
+footprint = "FBGA-96_8x14mm_Layout9x16_P0.8mm"
+name = "FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
+pad_size = [0.36, 0.38]
+pads = 96
 
 # Optional, by stage: [project] via_heights (layer pairs printed by make_project), [project.floors] / track_widths /
 # [project.diff_pairs] (where the board differs from its template), [netclasses] (bus and pair
@@ -50,18 +81,72 @@ ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (
 # stock footprint with other pad sizes): Tools/KiCadDesignTools/project/make_project.py.
 
 [schematic]
-# pages = [{ name = "<module>", number = <n>, title = "<text>" }]   # pages in order: sch/<module>.py with build(sh); number = the references' hundreds digit
-# date = "<yyyy-mm-dd>"          # the title block's date
-# power_symbols = ["<net>", ...] # nets drawn as power symbols (the ground net among them)
-# review = <true | false>        # kicad-happy's schematic analyzer in the sch step (RUL-9)
-# cap_sizes = [[<uF>, "<short name>"], ...]   # a capacitor's footprint by value when a page gives none (largest: inf)
+# Stage 2 (issue 97): every ball of the SoC from the official pin table, the two DDR3L parts, the DDR passives of
+# DESIGN 2.2 and the SoC's back-side decoupling. References are numbered across the pages (number 0: no page digit),
+# U1 the SoC, U2 DRAM A (SoC bytes 0, 1), U3 DRAM B (bytes 2, 3) (DESIGN 2.1). The SoC's 23 units go two to a page
+# (soc, soc_2 ... soc_12: Sheet.table_part).
+pages = [
+    { name = "soc", number = 0, title = "RK3568 (U1): all 636 balls" },
+    { name = "ddr_a", number = 0, title = "DDR3L A (U2): SoC bytes 0, 1" },
+    { name = "ddr_b", number = 0, title = "DDR3L B (U3): SoC bytes 2, 3" },
+    { name = "ddr_soc", number = 0, title = "DDR parts at the SoC and the T" },
+    { name = "decoupling", number = 0, title = "SoC decoupling, power flags" },
+]
+date = "2026-12-03"
+power_symbols = ["GND"]          # every other rail is a global label with the AIoT schematic's ball-side name (#52)
+review = true                    # kicad-happy's schematic analyzer in the sch step (RUL-9)
+cap_sizes = [[0.1, "C0201"], [4.7, "C0402"], [inf, "C0603"]]   # by value when a page gives none (the pages name each)
 
 [schematic.footprints]           # short name -> library footprint, for the pages (sheet.FP) and cap_sizes
-# <short name> = "<library>:<footprint>"
+C0201 = "Capacitor_SMD:C_0201_0603Metric"
+C0402 = "Capacitor_SMD:C_0402_1005Metric"
+C0603 = "Capacitor_SMD:C_0603_1608Metric"
+R0402 = "Resistor_SMD:R_0402_1005Metric"
+BGA636 = "rk3568_ddr3_core:BGA-636_19x19mm_Layout28x28_P0.65mm"
+FBGA96 = "rk3568_ddr3_core:FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
 
-# Optional: [schematic.defaults] (resistor, test_point, link), [schematic.link_ratings], [schematic.pin_table] (file,
-# ref, page: a large part's pins against its pin table, RUL-6), [schematic.swap] (a memory's byte lanes and swap
-# table): Tools/KiCadDesignTools/schematic/sheet.py, check.py, swap.py.
+[schematic.defaults]
+resistor = "R0402"
+
+# The two large parts as multi-unit symbols from their pin tables (schematic.table_symbol, issue 136)
+[[schematic.table_symbols]]
+name = "RK3568"
+table = "lib/rk3568_pins.csv"    # from lib/rk3568_pins.json (official PinOut V1.1): unit = its part A..W; the five
+                                 # empty types (V11, U9, V18, R21, U20) are supply balls, PI (AIoT schematic, #52)
+footprint = "rk3568_ddr3_core:BGA-636_19x19mm_Layout28x28_P0.65mm"
+ref = "U"
+description = "Rockchip RK3568, FCBGA-636 19 x 19 mm, 0.65 mm pitch"
+
+[[schematic.table_symbols]]
+name = "MT41K256M16TW-107"
+table = "lib/ddr3_96ball_pins.csv"   # Micron 4Gb DDR3L datasheet Rev. P, ball map p.17 (x16)
+footprint = "rk3568_ddr3_core:FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
+ref = "U"
+description = "Micron MT41K256M16TW-107:P, 4 Gb DDR3L x16, 96-ball FBGA 8 x 14 mm, 0.8 mm pitch"
+
+# Netlist check 2: every ball of the three parts on the net of its ball -> net table, every empty one unconnected (the
+# tables are the conventions of issue 97: DDR_ prefix, _P / _N, supply nets from lib/rk3568_power_balls.csv)
+[[schematic.pin_table]]
+file = "nets_u1.csv"
+ref = "U1"
+page = "soc"
+
+[[schematic.pin_table]]
+file = "nets_u2.csv"
+ref = "U2"
+page = "ddr_a"
+
+[[schematic.pin_table]]
+file = "nets_u3.csv"
+ref = "U3"
+page = "ddr_b"
+
+[schematic.pad_to_die]           # the SoC's in-package lengths into the board's copy of its footprint (RTE-19, #35)
+footprint = "rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm.kicad_mod"
+table = "lib/rk3568_pin_length_mm.json"   # RK3568_Package_PinLength_V1.0 (Draft), 293 balls, mil x 0.0254
+
+# [schematic.swap] is not used: it models one memory part with DQMn names (schematic.swap, check 3); the two DDR3L
+# parts' data bits are in swap.csv (columns ref, sdram, net; straight now, #51) and in nets_u2.csv / nets_u3.csv.
 
 [layout]
 decap_limit = 2.5                # mm, a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值:
@@ -94,7 +179,7 @@ big_cap_min = "0805"             # capacitors of this size and up want room for 
 # plane_nets = "<regex>"         # nets that end in a plane or pour besides the ground net
 
 [power]
-# ground = "<net>"               # the ground net: never routed, a via at each pad (PWR-5)
+ground = "GND"                   # the ground net: never routed, a via at each pad (PWR-5)
 # bus_prefix = "<prefix>"        # optional: nets of the bus group, obstacles of the BGA power group
 # nets = ["<net or pattern>", ...]   # optional: the supply nets (the BGA fan-out's supply balls, planning.fanout)
 
@@ -103,6 +188,14 @@ big_cap_min = "0805"             # capacitors of this size and up want room for 
 # (fan_assign.json, fan_geom.json: planning.fanout.assign, then planning.fanout.geometry; committed, never edited by
 # hand) the route step draws the fan-out on the board before the groups (planning.fanout.draw). The fan-out's pairs
 # are the [[pairs.group]] below.
+
+[[pairs.group]]                  # the DQS and CK pairs (DESIGN 6, 8; issues 35, 37, 46)
+name = "ddr3_pair"               # rules ddr3_pair_skew, ddr3_pair_gap
+bases = ["DDR_DQS*", "DDR_CK"]   # DDR_DQS0 .. DDR_DQS3 (_P / _N), DDR_CK
+skew = 0.15                      # mm, intra-pair working target (6 mil, #35)
+limit = 0.3048                   # mm, electrical limit (12 mil, #35)
+gap = { L1 = 0.15, L4 = 0.20, L6 = 0.15 }   # mm, the pair gap per layer (#46; DESIGN 8)
+source = "#35 (intra-pair 6 / 12 mil); #46 (gaps L1 / L6 0.15, L4 0.20); uncoupled budget pending stage 4 / 6 (OPEN.md #34)"
 
 # [[pairs.group]]                # optional: differential pairs (len_rules' rules, busroute.pair_check; RTE-16)
 # name = "<group>"               # rule names <name>_skew, <name>_gap

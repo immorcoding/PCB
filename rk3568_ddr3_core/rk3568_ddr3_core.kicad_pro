@@ -870,6 +870,194 @@
       {
         "netclass": "XTAL",
         "pattern": "*-XOUT"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ0"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ1"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ2"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ3"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ4"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ5"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ6"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ7"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ8"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ9"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ10"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ11"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ12"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ13"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ14"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ15"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ16"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ17"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ18"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ19"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ20"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ21"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ22"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ23"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ24"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ25"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ26"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ27"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ28"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ29"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ30"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DQ31"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_DM*"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_A*"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_BA*"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_RASN"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_CASN"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_WEN"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_CKE"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_CS0N"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_ODT0"
+      },
+      {
+        "netclass": "DDR3",
+        "pattern": "DDR_RESETN"
+      },
+      {
+        "netclass": "DDR3_DIFF",
+        "pattern": "DDR_DQS*"
+      },
+      {
+        "netclass": "DDR3_DIFF",
+        "pattern": "DDR_CK_P"
+      },
+      {
+        "netclass": "DDR3_DIFF",
+        "pattern": "DDR_CK_N"
+      },
+      {
+        "netclass": "PWR",
+        "pattern": "MIPI_AVDD_*"
+      },
+      {
+        "netclass": "PWR",
+        "pattern": "USB_AVDD_*"
       }
     ]
   },
