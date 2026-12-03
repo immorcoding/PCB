@@ -5,7 +5,8 @@ external(board file, nets)   what KiCad says about the written board: DRC (uncon
                              them (a probe rule), analysis/track_shape.py, rules/dru_canary.py. The four
                              run one after the other (core.heavy: one heavy command at a time).
 collect(...)                 the dict that is saved as metrics.json
-table(m)                     the same as text
+table(m)                     the same as text; "bands" (busroute.band_metrics, put in by job.run: gap variation, width
+                             consistency, area ratio per bundle and layer) as section [线带], listed only (RTE-20)
 """
 import collections, os, re
 
@@ -223,6 +224,11 @@ def table(m):
         v["target"], len(v["above_target"]), "（" + " ".join(v["above_target"]) + "）" if v["above_target"] else ""))
     A("[线序] 同层交叉 %d 处，线束顺序问题 %d 处；各线最短路径相差：%s" % (
         od["crossings"], od["order_problems"], "，".join("%s %.3f" % kv for kv in od["direct_spread"].items()) or "—"))
+    if m.get("bands"):                                      # busroute.band_metrics: one row per band per layer
+        from . import band_metrics
+        A("[线带] 每个线束每层一行（试行，只列出，不判失败，RTE-20）")
+        for l in band_metrics.table(m["bands"]):
+            A("       " + l)
     cl = m["clearance"]
     A("[间距] " + "，".join("%s %d" % (k, n) for k, n in cl.items()))
     sl = m.get("slots")

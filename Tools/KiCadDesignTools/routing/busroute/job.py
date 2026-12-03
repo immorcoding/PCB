@@ -53,7 +53,7 @@ from .routes import F, resolve, expand, lengths
 from .checks import geometry, length_findings, is_hard, SHAPE_KINDS
 from .bundle import Bus, SEQ
 from .fanout import Fanout
-from . import metrics, tune
+from . import metrics, tune, band_metrics
 
 
 class Job:
@@ -267,7 +267,8 @@ def run(routes_file, fast=False, sketch=False, out=None, write_board=False, refi
             "via_target": getattr(mod, "VIA_TARGET", None),
             "len_max": getattr(mod, "LEN_MAX", None), "not_routed": c["missing"], "profile": profile.describe()}
     extra = {"round": getattr(mod, "ROUND", None), "notes": c["job"].notes, "tuning_sites": [s for b in c["job"].buses for s in b.tuning()],
-             "slots": {"limit": profile.slot_max, "chains": [x for b in c["job"].buses for x in b.slots]}}
+             "slots": {"limit": profile.slot_max, "chains": [x for b in c["job"].buses for x in b.slots]},
+             "bands": band_metrics.rows(band_metrics.bands_of(c["job"]), segs, arcs, board)}    # RTE-20 trial, listed only
     if c["tuning"] is not None:
         info["built"]["arcs"] = len(arcs)
         extra["tuning"] = c["tuning"]
