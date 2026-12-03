@@ -328,8 +328,8 @@ class Sheet:
                 self.more.append(sh)
             sh.page.paper = size
             for k, room, (ox, oy) in zip(group, rooms, spots):
-                ux0, _uy0, _ux1, uy1 = room["box"]
-                at = dict(ref_at=(ox + ux0 - 1.27, oy - uy1 - 3.81, "right"), val_at=(ox + ux0 - 1.27, oy - uy1 - 1.27, "right"))
+                ux0 = room["box"][0]                   # Reference and Value above all the unit draws, from its left end
+                at = dict(ref_at=(ox + ux0, oy - room["t"] + 1.27, "left"), val_at=(ox + ux0, oy - room["t"] + 3.81, "left"))
                 part = sh.page.sym(lib_id, ref, value or name, ox, oy, 0, "", fields=fields, unit=k, **at)
                 sh.attach(part, {b: (nets[b] or NC) for b in balls[k]}, stub)
             done.append((sh.page.name, size, group))
@@ -352,6 +352,7 @@ EDGE = 12.7          # mm kept free inside the page edge (KiCad's frame and its 
 TITLE = 40.64        # mm kept free above the bottom edge for the title block
 GAP = 2 * U          # mm between two units
 CHAR = kisch.CHAR    # mm per character of a 1.27 mm text (estimated)
+LABEL_CHAR = 1.25    # mm per character of a global label (its text is drawn wider: measured on a PDF of the RK3568 trial)
 
 
 def _reach(net, across):
@@ -361,7 +362,7 @@ def _reach(net, across):
         return 0.0
     if net in POWER or net in COPIES:
         return 2.4 * U + len(net) * CHAR + 1.27 if across else 3 * U
-    return len(net) * CHAR + 1.5 * U
+    return len(net) * LABEL_CHAR + 1.5 * U
 
 
 def _unit_room(lsym, unit, nets, stub):
@@ -376,7 +377,7 @@ def _unit_room(lsym, unit, nets, stub):
     for k, edge, across in (("l", -x0, True), ("r", x1, True), ("t", y1, False), ("b", -y0, False)):
         out = [_reach(n, across) for n in side[k]]
         room[k] = edge + (stub * U + max(out) if out else 0.0)
-    room["t"] = max(room["t"], y1 + 5.08)           # Reference and Value above the top-left corner
+    room["t"] += 2 * U                               # Reference and Value above everything else of the unit
     return room
 
 
