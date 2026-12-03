@@ -49,6 +49,7 @@ KiCad 规则文件的行为（写错时整份静默失效、名字拼错匹配�
 - 带 45° 旋转器件的工程把 `corner_angle` 写成 `(min 134)`。
 - 规则区的间距规则前面加 `A.Type != 'Zone' && B.Type != 'Zone'`，写法见 [规格档 C](rule-profiles/C-bga-065.md)；金丝雀查不出这种作用范围的错，要量一处铺铜到别的铜的实际距离。
 - `corner_angle` 报出的 90° T 型分叉逐条判断；每处违规报两次，计数时按处算。
+- `corner_angle` 只有一个例外：两个同网络的球共用一个过孔时两条狗骨在过孔上成 90°，规格档 C 的 `corner_shared_via` 放行，条件是两条线都在 `planning.fanout.draw` 建的 `fanout_shared_via*` 组里（写法和为什么要靠组见 [规格档 C](rule-profiles/C-bga-065.md) 的“共用过孔处的拐角”）。别的例外不按线的属性写：拐角规则看不到交点上有什么（`docs/tools.md` K73）。
 - `min_segment` 只挡 0.1 mm 以下的线段，0.1–0.35 mm 的小倒角由 `analysis.track_shape` 的 `sharp` 项查。不在 DRC 里提高这个下限：0.2 mm 时四层板多报 5 条正常的焊盘出线，0.3 mm 时多报 20 条。
 
 ## 走线形状（DRC 不查，用 `python -m Tools.KiCadDesignTools.analysis.track_shape <板>` 查）

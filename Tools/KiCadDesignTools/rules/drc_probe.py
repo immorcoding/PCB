@@ -50,6 +50,29 @@ def net_of(item):
     return m.group(1) if m else None
 
 
+def corners(report, board_path):
+    """The corners of a DRC report's track_angle violations: Counter {(net, KiCad layer, (x, y) file mm, rule, the two
+    tracks' uuids sorted): reports}. The JSON gives no marker position, only the two tracks (A and B); the corner is
+    the end they share, found by their uuids in the board file. DRC reports each corner twice (from either track), so
+    a count is 2 per corner; two corners at one point (three tracks) are two keys."""
+    import collections
+    text = open(board_path, encoding="utf-8").read()
+    seg = {}
+    for m in re.finditer(r'\n\t\(segment\n\t\t\(start ([-\d.]+) ([-\d.]+)\)\n\t\t\(end ([-\d.]+) ([-\d.]+)\)\n.*?'
+                         r'\(layer "([^"]+)"\)\n\t\t\(net "((?:[^"\\]|\\.)*)"\)\n\t\t\(uuid "([^"]+)"\)', text.replace("\r\n", "\n"), re.S):
+        x0, y0, x1, y1, lay, net, u = m.groups()
+        seg[u] = (net, lay, {(round(float(x0), 4), round(float(y0), 4)), (round(float(x1), 4), round(float(y1), 4))})
+    out = collections.Counter()
+    for v in report["violations"]:
+        if v["type"] != "track_angle":
+            continue
+        ids = tuple(sorted(i.get("uuid") for i in v["items"][:2]))
+        a, b = (seg.get(u) for u in ids)
+        at = sorted(a[2] & b[2]) if a and b else []
+        out[(a[0] if a else None, a[1] if a else None, at[0] if at else None, rule_of(v), ids)] += 1
+    return out
+
+
 def strip_comments(dru_text):
     return "\n".join(l for l in dru_text.splitlines() if not l.lstrip().startswith("#"))
 

@@ -48,9 +48,12 @@ the repository. Two small solves (system Python, scipy) and one DRC, each throug
 2. The RK3568 package (fixtures of tests/fanout: the four stored assignments of the survey's cases): each is drawn
    with the values decided for it (wide 0.1016, bone and tie 0.254), the product has no finding, and the board passes
    the fan-out check with all 342 signal balls out, the layers and the via count of the assignment, as many shared
-   vias as the assignment shares. One DRC (case 4, the pairs) must be free of clearance, hole clearance, short,
-   crossing and short-segment findings; its track_angle findings are the 90 degrees of two dog-bones on one shared via
-   (docs/tools.md K68) and nothing else.
+   vias as the assignment shares, each with its dog-bones in a KiCad group (issue 128). A DRC of case 4 (the pairs)
+   with the profile's rule file (the frozen copy below plus the template's corner_shared_via) must be free of
+   clearance, hole clearance, short, crossing, short-segment and track_angle findings. A second DRC without the
+   exception (the frozen copy as it is) reports track_angle exactly at the shared vias of fan_geom.json whose two
+   dog-bones meet at 90 degrees (net, layer, position; one corner, two reports each; docs/tools.md K68) and nowhere
+   else.
 
 3. A 96-ball DDR3 memory, 0.8 mm pitch (fixture bga080_96ball_6layer/: KiCad's footprint and the JEDEC ball-out of its
    symbol; rule values 0.1016 / 0.127, via 0.4 / 0.2 by fan.toml's overrides; the lower byte lane pinned to L6, the
@@ -65,10 +68,11 @@ the repository. Two small solves (system Python, scipy) and one DRC, each throug
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
-import collections, contextlib, copy, io, json, os, shutil, sys, tempfile
+import collections, contextlib, copy, io, json, math, os, re, shutil, sys, tempfile
 
-from Tools.KiCadDesignTools.core import config, heavy
+from Tools.KiCadDesignTools.core import config, heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, check, data, draw, geometry, product, read
+from Tools.KiCadDesignTools.rules import drc_probe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.path.join(HERE, "..", "busroute", "bga065_bga080_6layer")
@@ -230,10 +234,22 @@ def make_board(path, geo, n_layers=6):
     pcbnew.SaveBoard(path, b)
 
 
+def frozen_dru():
+    return open(os.path.join(RULES, "bench.kicad_dru"), encoding="utf-8").read()
+
+
+def profile_dru():
+    """The busroute bench's frozen profile-C rule file with the template's exception corner_shared_via (issue 128)
+    added at its end, as a board's rule file has it after corner_angle."""
+    tpl = open(os.path.join(paths.TEMPLATES, "C-bga-065", "C-bga-065.kicad_dru"), encoding="utf-8").read()
+    rule = re.search(r'\n\(rule "corner_shared_via"\n.*?\)\)\)\n', tpl, re.S).group(0)
+    return frozen_dru() + rule
+
+
 def rule_files(folder):
     """The profile-C rule files next to the board folder's own board name (SaveBoard writes a default project file)."""
     cfg = config.load(folder)
-    shutil.copyfile(os.path.join(RULES, "bench.kicad_dru"), cfg.dru)
+    open(cfg.dru, "w", encoding="utf-8", newline="\n").write(profile_dru())
     shutil.copyfile(os.path.join(RULES, "bench.kicad_pro"), cfg.pro)
     return cfg
 
@@ -431,8 +447,8 @@ def on_board(root, name, folder, fan, assignment, geo):
     board = os.path.join(d, "board.kicad_pcb")
     make_board(board, geo)
     rule_files(folder)
-    for ext in (".kicad_dru", ".kicad_pro"):                 # next to the board too: a DRC of it reads them there
-        shutil.copyfile(os.path.join(RULES, "bench" + ext), os.path.join(d, "board" + ext))
+    open(os.path.join(d, "board.kicad_dru"), "w", encoding="utf-8", newline="\n").write(profile_dru())   # next to the
+    shutil.copyfile(os.path.join(RULES, "bench.kicad_pro"), os.path.join(d, "board.kicad_pro"))      # board too: DRC
     rc, said = quiet_draw(folder, board, "--geom", os.path.join(d, "fan_geom.json"))
     if rc != 0:
         return code, prod["bga"]["U1"], "draw %s: %s" % (rc, said), None, board
@@ -461,22 +477,41 @@ def rk3568(root, bad):
         got = (C["balls_out"], {L: n for L, n in C["by_layer"].items() if L in A["totals"]["by_layer"]}, C["vias"], C["vias_on_sites"], len(C["shared"]), C["off_site"])
         if got != want:
             bad.append("RK3568 case %d: the board has (out, layers, vias, on sites, shared, off site) %r, the assignment %r" % (k, got, want))
+        if C["shared_grouped"] != len(C["shared"]) or C["shared_ungrouped"]:
+            bad.append("RK3568 case %d: %d of %d shared vias with their dog-bones grouped" % (k, C["shared_grouped"], len(C["shared"])))
         if k == 4 and (T["pairs"] != 49 or T["pairs_split"] or len(C["pairs"]) != 49):
             bad.append("RK3568 case 4: pairs %r, on the board %d" % ((T["pairs"], T["pairs_split"]), len(C["pairs"])))
         if not T["lead_mm"]["wide"] > T["lead_mm"]["narrow"] > 0:
             bad.append("RK3568 case %d: lead length narrow / wide %r" % (k, T["lead_mm"]))
         said.append("%d: %d vias, ties %d + %d out" % (k, T["vias"], T["ties"], T["ties_skipped"]))
         if k == 4:
-            # one DRC of the drawn board: the rule files' clearances, hole clearance, shortest segment and corner rule
-            js = os.path.join(root, "rk4", "drc.json")
-            heavy.kicad_cli("pcb", "drc", "--severity-all", "--units", "mm", "--format", "json", "-o", js, board, outputs=[js])
-            vio = json.load(open(js, encoding="utf-8"))["violations"]
+            # DRC of the drawn board with the profile's rule file: clearances, hole clearance, shortest segment and
+            # corner rule, none reported (the corners of the shared vias' dog-bones are corner_shared_via's, issue 128)
+            vio = drc_probe.run_drc(board)["violations"]
             by = collections.Counter(v["type"] for v in vio)
-            hit = {t: by[t] for t in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length") if by[t]}
-            other = [v for v in vio if v["type"] == "track_angle" and not all("0.4596 mm" in i["description"] for i in v["items"])]
-            if hit or other or not by["track_angle"]:
-                bad.append("RK3568 case 4 DRC: %r; track_angle %d, not at a shared via %d" % (hit, by["track_angle"], len(other)))
-            said.append("DRC of case 4: no clearance / hole / short / crossing / short segment, track_angle %d (shared vias only)" % by["track_angle"])
+            hit = {t: by[t] for t in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t]}
+            if hit:
+                bad.append("RK3568 case 4 DRC: %r" % hit)
+            # the same without the exception (the frozen rule file): the corners DRC reports then are exactly the shared
+            # vias of fan_geom.json whose two dog-bones are not in line, by net, layer and position, one corner each
+            before = drc_probe.corners(drc_probe.run_drc(board, frozen_dru()), board)
+            cx, cy = C["centre"]
+            ends = {t["ball"]: t["pts"] for t in D["tracks"] if t["role"] == "bone"}
+            bent = set()
+            for v in D["vias"]:
+                if len(v["balls"]) == 2:
+                    (a, b) = [[q for q in ends[x] if q != v["pos"]][0] for x in v["balls"]]
+                    u = (a[0] - v["pos"][0], a[1] - v["pos"][1]); w = (b[0] - v["pos"][0], b[1] - v["pos"][1])
+                    ang = math.degrees(math.acos(max(-1.0, min(1.0, (u[0] * w[0] + u[1] * w[1]) / math.hypot(*u) / math.hypot(*w)))))
+                    if ang < 134:
+                        bent.add((v["net"], "F.Cu", (round(cx + v["pos"][0], 4), round(cy + v["pos"][1], 4))))
+            got = sorted(c[:3] for c in before)
+            if got != sorted(bent) or set(before.values()) != {2} or any(c[3] != "corner_angle" for c in before):
+                bad.append("RK3568 case 4 without the exception: %d corners (%d reports), %d shared vias with bent dog-bones; "
+                           "not at one: %r" % (len(before), sum(before.values()), len(bent), sorted(set(got) - bent)[:3]))
+            said.append("DRC of case 4: no clearance / hole / short / crossing / short segment / track_angle; without the "
+                        "exception %d track_angle at %d corners = the %d of %d shared vias whose dog-bones meet at 90 degrees" % (
+                            sum(before.values()), len(before), len(bent), A["totals"]["shared"]))
     return "RK3568 four cases drawn, 342 / 342 on the board each, check passes (%s)" % "; ".join(said)
 
 

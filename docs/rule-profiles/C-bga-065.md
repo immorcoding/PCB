@@ -2,7 +2,7 @@
 
 适用：带 0.65 mm 球距 BGA（UFBGA、FCBGA 一类的应用处理器）的板子，六层起。0.5 mm 及以下球距没有做过，用之前先按同样的方法重算。
 
-状态：**规则在一块板上验证过生效（金丝雀通过），但那块板没有做完**（六层 RK3568 板，已废弃，留档在分支 `integration-rk3568`）。2026-11-16 为 STM32H7 测试板按规格书焊盘重算并补了例外（[决定票](https://github.com/immorcoding/PCB/issues/10)），这块板 2026-11-20 起了工程，当时本档还没有模板，工程文件从 `templates/common/` 加本档的数值生成。2026-11-24 起本档有自己的模板 `templates/C-bga-065/`（工程文件带本档的板级下限、线宽表、过孔表和 Default / PWR / XTAL 三个网络类，规则文件是不分板的 15 条，六层空板带 JLC06161H-3313E 叠层；逐个文件的说明见那里的 `README.md`）：新板在 `board.toml` 写 `[board] template = "C-bga-065"`，`python -m Tools.KiCadDesignTools.project.make_project <板目录>`（构建驱动的 `project` 一步）从模板加 `board.toml` 生成工程文件，H743 板也改成从它生成（结果逐字节不变）。H743 板的规则文件 `stm32h743_sdram/stm32h743_sdram.kicad_dru` 是本档第一个完整的实例，演示板 `templates/demo_board/` 是第二个；每条规则的行为由规则基准板验证（`python -m Tools.KiCadDesignTools.rules.fixture <板目录> <输出目录>`，本档 15 条规则的用例在模板的 `templates/C-bga-065/rules_cases.py`，各板自己规则的用例在板目录的 `rules_cases.py`；H743 板共 92 个用例，演示板 59 个，2026-11-24）。H743 板的层序 2026-11-23 起是信号 / 地 / 信号 / 信号 / 电源 / 信号（L2 唯一的整层地，L5 电源分块，L3 走线），叠层不变；规则文件里没有按层写的规则，L3 上的线和 L4 上的一样查（基准板用例 w17–w19、c05、h08、l0h）。
+状态：**规则在一块板上验证过生效（金丝雀通过），但那块板没有做完**（六层 RK3568 板，已废弃，留档在分支 `integration-rk3568`）。2026-11-16 为 STM32H7 测试板按规格书焊盘重算并补了例外（[决定票](https://github.com/immorcoding/PCB/issues/10)），这块板 2026-11-20 起了工程，当时本档还没有模板，工程文件从 `templates/common/` 加本档的数值生成。2026-11-24 起本档有自己的模板 `templates/C-bga-065/`（工程文件带本档的板级下限、线宽表、过孔表和 Default / PWR / XTAL 三个网络类，规则文件是不分板的 15 条（2026-12-03 起 16 条，加了共用过孔处拐角的例外，见“共用过孔处的拐角”），六层空板带 JLC06161H-3313E 叠层；逐个文件的说明见那里的 `README.md`）：新板在 `board.toml` 写 `[board] template = "C-bga-065"`，`python -m Tools.KiCadDesignTools.project.make_project <板目录>`（构建驱动的 `project` 一步）从模板加 `board.toml` 生成工程文件，H743 板也改成从它生成（结果逐字节不变）。H743 板的规则文件 `stm32h743_sdram/stm32h743_sdram.kicad_dru` 是本档第一个完整的实例，演示板 `templates/demo_board/` 是第二个；每条规则的行为由规则基准板验证（`python -m Tools.KiCadDesignTools.rules.fixture <板目录> <输出目录>`，本档规则的用例在模板的 `templates/C-bga-065/rules_cases.py`，各板自己规则的用例在板目录的 `rules_cases.py`；H743 板共 92 个用例，演示板 59 个，2026-11-24）。H743 板的层序 2026-11-23 起是信号 / 地 / 信号 / 信号 / 电源 / 信号（L2 唯一的整层地，L5 电源分块，L3 走线），叠层不变；规则文件里没有按层写的规则，L3 上的线和 L4 上的一样查（基准板用例 w17–w19、c05、h08、l0h）。
 
 ## 球距计算表
 
@@ -140,6 +140,18 @@ RK3568 验证板的取值：
 - 完全在区内（`A.enclosedByArea`）：最小、最大都是 0.09。
 
 DRC 逐段判线宽，换宽点要在区边外至少半个线宽。过孔由脚本按过孔坐标是否在区内选：区内用批准的例外值，区外用本档的常规过孔。
+
+## 共用过孔处的拐角（例外，用户 2026-12-02 定）
+
+两个同网络的球共用一个过孔时，两条狗骨在过孔上成 90°（正交相邻的两个球；对角相邻的成 180°）。这不算违例：本档规则文件在 `corner_angle` 之后有一条例外，只放过“同一网络的两条扇出狗骨在共用过孔处的夹角”（[issue 128](https://github.com/immorcoding/PCB/issues/128)）：
+
+```
+(rule "corner_shared_via"
+  (condition "A.memberOfGroup('fanout_shared_via*') && B.memberOfGroup('fanout_shared_via*')")
+  (constraint track_angle (min 89)))
+```
+
+KiCad 的拐角检查只看拐角上的两条线，看不到交点上有没有过孔，按线的属性（网络类、线宽、方向、在规则区里）写的条件会把和狗骨一样、只是没有过孔的直角也放过（`docs/tools.md` K68、K73）。所以哪两条是共用过孔的狗骨由画扇出的工具标出来：`planning.fanout.draw` 把每个共用过孔的狗骨放进一个 KiCad 组 `fanout_shared_via_<位号>_<球>_<球>`，两条线都在这种组里才放过，最低到 89°（和 134 同理）。`planning.fanout.check` 查每个这种组正好是一个共用过孔的狗骨，不是就失败。线上的直角、不共用的过孔上的直角、共用过孔上别的线和狗骨成的直角照报（`corner_angle`）。手画或走线文件重画的狗骨不在组里，也照报。规则文件写在这条之前的板子（H743 板、演示板）没有这条规则。
 
 ## 各板批准的例外
 
