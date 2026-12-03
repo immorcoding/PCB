@@ -160,6 +160,14 @@ class Fixture:
         self.own(fp); self.own(p)
         return p
 
+    def group(self, name, items):
+        """A KiCad group (PCB_GROUP) of the items, for rules on A.memberOfGroup()."""
+        g = pcbnew.PCB_GROUP(self.b)
+        g.SetName(name); self.b.Add(g)
+        for i in items:
+            g.AddItem(i)
+        return g
+
     def area(self, name, box):
         z = pcbnew.ZONE(self.b)
         z.SetIsRuleArea(True); z.SetZoneName(name); z.SetLayerSet(pcbnew.LSET.AllCuMask())

@@ -33,7 +33,12 @@ Failures (each listed with its place; exit 1 when there is one):
               counts it
   hole_track  a via in the rule area whose hole edge is closer to a track of another net (any layer) than the rule's
               hole to copper
+  exception   a KiCad group named fanout_shared_via* (planning.fanout.draw's, issue 128) in the rule area that is not
+              exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
+              via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
+              such groups meet at 90 degrees; a group anywhere else would hide a real corner from DRC
 Listed, not judged: the shared vias (one via that the own copper of two or more balls reaches) with their positions,
+how many of them have their dog-bones grouped and which do not (DRC reports their corner, docs/tools.md K68),
 the vias in the ball field that stand off the via sites (not counted as obstacles), strips at their capacity.
 Counts: balls by kind, signal balls out, per layer (a ball counts on every layer it leaves the rule area on), vias in
 the rule area. Positions in local mm (board.toml [board] origin); ball names as on the footprint.
@@ -48,13 +53,14 @@ import argparse, collections, json, math, os, sys, tomllib
 
 from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data
+from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
 
 EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's edge
 TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
-KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track")
+KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception")
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
-         "capacity": "通道占用超容量", "hole_track": "孔到线不足"}
+         "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -350,6 +356,36 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
             fail["no_exit"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
     # shared vias: one via that the own copper of two or more balls reaches
     shared = [{"pos": pt(cu.vias[k][1]), "net": cu.vias[k][0], "balls": sorted(n)} for k, n in sorted(own_vias.items()) if len(n) > 1]
+    # the exception groups of the shared vias (issue 128): the rule file lets two tracks of such a group meet at 90
+    # degrees, so each must be exactly the dog-bones of one shared via: tracks of its net from the via's centre to
+    # the pads of the balls that share it
+    vias_shared = [(cu.vias[k], sorted(n)) for k, n in sorted(own_vias.items()) if len(n) > 1]
+    grouped = []
+    for g in b.kgroups:
+        if not g["name"].startswith(SHARED) or not any(not outside(p, rect) for t in g["tracks"] for p in t[2:]):
+            continue
+        T, why, hit = g["tracks"], None, None
+        for (n, p, _, _), vb in vias_shared:
+            if T and all(t[0] == n and min(math.hypot(e[0] - p[0], e[1] - p[1]) for e in t[2:]) <= TOUCH for t in T):
+                hit = ((n, p), vb)
+                break
+        if g["other"]:
+            why = "%d members are not tracks" % g["other"]
+        elif len(T) < 2:
+            why = "%d track(s): the exception is for two dog-bones meeting" % len(T)
+        elif hit is None:
+            why = "its tracks do not all end on one shared via of their net"
+        else:
+            (n, p), vb = hit
+            far = [max(t[2:], key=lambda e: math.hypot(e[0] - p[0], e[1] - p[1])) for t in T]
+            if not all(any((pads[x].layers is None or t[1] in pads[x].layers) and in_pad(e, pads[x]) for x in vb)
+                       for t, e in zip(T, far)):
+                why = "a track does not go from the via to a ball that shares it"
+        if why:
+            fail["exception"].append({"group": g["name"], "net": T[0][0] if T else None, "pos": pt(T[0][2]) if T else None, "why": why})
+        else:
+            grouped.append(pt(hit[0][1]))
+    ungrouped = [v for v in shared if v["pos"] not in grouped]
     # pairs: both nets on signal balls of this BGA
     net_balls = collections.defaultdict(list)
     for name, x in B.balls.items():
@@ -449,6 +485,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
             "balls_by_kind": {k: kinds.get(k, 0) for k in ("signal", "track", "plane", "nc")},
             "movers": len(movers), "balls_out": len(out), "by_layer": by_layer,
             "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
+            "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
             "pairs": pairs, "strips_used": dict(used), "strips_full": full,
             "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
 
@@ -482,6 +519,10 @@ def report(res):
                                                        "：" if D["shared"] else ""))
         for v in D["shared"]:
             w("  %s：%s 共用（%.4f, %.4f）" % (v["net"], " + ".join(v["balls"]), v["pos"][0], v["pos"][1]))
+        if D["shared"]:
+            w("共用过孔的狗骨成组（%s*，规则 corner_shared_via 放行组内两条线的夹角）：%d / %d%s" % (
+                SHARED, D["shared_grouped"], len(D["shared"]), "；没成组的（DRC 照报夹角）：" + "，".join(
+                    "%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["shared_ungrouped"]) if D["shared_ungrouped"] else ""))
         if D["off_site"]:
             w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
         w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
@@ -503,6 +544,8 @@ def report(res):
                 elif k == "capacity":
                     w("  %s %s（%.4f, %.4f）：%d 根，容得下 %d（两侧障碍 %d）：%s" % (
                         f["layer"], f["between"], f["pos"][0], f["pos"][1], f["tracks"], f["room"], f["obstacles"], " ".join(f["nets"])))
+                elif k == "exception":
+                    w("  组 %s（%s，%s）：%s" % (f["group"], f["net"], "（%.4f, %.4f）" % tuple(f["pos"]) if f["pos"] else "-", f["why"]))
                 else:
                     w("  过孔 %s（%.4f, %.4f）孔 %g 到 %s 上 %s 的线 %.4f，要 %g" % (
                         f["net"], f["via"][0], f["via"][1], f["hole"], f["layer"], f["track_net"], f["gap"], f["need"]))
