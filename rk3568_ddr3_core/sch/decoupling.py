@@ -9,7 +9,8 @@ the AIoT sheet and reference it copies. Large rails, sheet 11 (VDD_CPU, VDD_LOGI
 1 uF / 4.7 uF), for the rails of this board (lib/rk3568_power_balls.csv, ball-side names); parts of things this board
 does not have (regulators, beads, the crystal, signal capacitors such as C1200 NPOR, C1400 VBUSDET, C1712 HPD) are out.
 Packages are the sheet's (C0201 / C0402 / C0603): the stage 2 revision's feasibility study found that each fits on
-the back as on Rockchip's own boards (DESIGN 2.2; land-pattern condition in OPEN.md). Which balls share which capacitor
+the back as on Rockchip's own boards (DESIGN 2.2); the short names map to the board's footprints with Rockchip's land
+(board.toml [[footprints.made]] RK_0201 / RK_0402 / RK_0603; OPEN.md #42). Which balls share which capacitor
 is stage 3. References from C28 on (DESIGN 2.2 has the ranges).
 
 Every rail is a global label driven by nothing on this board (no PMIC, DESIGN 1), so each gets a PWR_FLAG here, on a

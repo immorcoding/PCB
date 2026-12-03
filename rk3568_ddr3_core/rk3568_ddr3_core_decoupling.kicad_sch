@@ -4676,7 +4676,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 107.6452 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -5241,7 +5241,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 127.9652 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -5542,7 +5542,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 234.6452 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -5755,7 +5755,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 31.4452 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -5880,7 +5880,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 346.4052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -6181,7 +6181,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 234.6452 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -6306,7 +6306,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 46.6852 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -6431,7 +6431,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 21.2852 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -6644,7 +6644,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 321.0052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -6769,7 +6769,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 194.0052 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -6894,7 +6894,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 326.0852 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -7019,7 +7019,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 346.4052 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -7144,7 +7144,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 153.3652 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -7445,7 +7445,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 56.8452 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -7570,7 +7570,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 199.0852 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -7783,7 +7783,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 224.4852 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -8172,7 +8172,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 21.2852 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -8737,7 +8737,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 56.8452 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -8950,7 +8950,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 163.5252 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -9075,7 +9075,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 138.1252 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -9376,7 +9376,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 244.8052 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -9589,7 +9589,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 183.8452 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -9802,7 +9802,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 67.0052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -10015,7 +10015,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 270.2052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -10140,7 +10140,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 92.4052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -10353,7 +10353,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 77.1652 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -11094,7 +11094,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 280.3652 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -11219,7 +11219,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 102.5652 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -11432,7 +11432,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 127.9652 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -11557,7 +11557,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 295.6052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -11770,7 +11770,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 31.4452 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -11895,7 +11895,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 300.6852 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -12108,7 +12108,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 21.2852 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -12233,7 +12233,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 224.4852 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -12446,7 +12446,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 133.0452 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -12659,7 +12659,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 163.5252 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -13048,7 +13048,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 254.9652 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -13437,7 +13437,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 56.8452 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -13562,7 +13562,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 97.4852 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -13775,7 +13775,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 143.2052 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -14252,7 +14252,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 295.6052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -14377,7 +14377,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 31.4452 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -14502,7 +14502,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 102.5652 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -14715,7 +14715,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 270.2052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -14928,7 +14928,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 214.3252 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -15141,7 +15141,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 209.2452 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -15266,7 +15266,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 214.3252 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -15391,7 +15391,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 67.0052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -15692,7 +15692,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 112.7252 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -15817,7 +15817,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 158.4452 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -16030,7 +16030,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 188.9252 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -16155,7 +16155,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 178.7652 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -16280,7 +16280,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 122.8852 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -16405,7 +16405,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 290.5252 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -16794,7 +16794,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 219.4052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -17095,7 +17095,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 224.4852 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -17572,7 +17572,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 87.3252 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -17697,7 +17697,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 356.5652 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -17822,7 +17822,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 41.6052 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -17947,7 +17947,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 77.1652 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -18248,7 +18248,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 244.8052 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -18461,7 +18461,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 188.9252 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -18674,7 +18674,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 148.2852 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -18799,7 +18799,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 244.8052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -19012,7 +19012,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 138.1252 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -19401,7 +19401,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 67.0052 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -19702,7 +19702,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 199.0852 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -20091,7 +20091,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0603"
 			(at 92.4052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -20304,7 +20304,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 204.1652 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -20869,7 +20869,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 173.6852 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -21346,7 +21346,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 321.0052 204.47 0)
 			(hide yes)
 			(show_name no)
@@ -21559,7 +21559,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 102.5652 102.87 0)
 			(hide yes)
 			(show_name no)
@@ -21948,7 +21948,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 67.0052 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -22073,7 +22073,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0201_0603Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 336.2452 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -22374,7 +22374,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 21.2852 57.15 0)
 			(hide yes)
 			(show_name no)
@@ -22499,7 +22499,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+		(property "Footprint" "rk3568_ddr3_core:RK_0402"
 			(at 331.1652 204.47 0)
 			(hide yes)
 			(show_name no)

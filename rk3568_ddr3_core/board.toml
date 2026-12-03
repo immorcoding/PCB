@@ -75,6 +75,44 @@ name = "FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
 pad_size = [0.36, 0.38]
 pads = 96
 
+# The passives' land patterns: Rockchip's, measured on the two official boards (issue 97, stage 2 revision; the user
+# 2026-12-03: board-library footprints with Rockchip's land, tool ticket 143; OPEN.md #42). Named by size, not "C_":
+# the same land serves the 0402 resistors R1-R7. 3D model: the stock capacitor of the same size (resistors show a
+# capacitor body in the 3D view). The hand-drawn BGA-636 stays hand-drawn (docs/tools.md K81: its die_length lines).
+[[footprints.made]]
+name = "RK_0603"
+kind = "chip2"
+pad = [0.80, 0.90]
+pitch = 1.40
+body = [1.6, 0.8]
+courtyard = 0.15
+silk = "sides"
+silk_clearance = 0.2
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+source = "Rockchip RK3568_Template_LP4XD200P132SD6_43x28_1600MHz .brd and RK_EVB1_RK3568_DDR4P216SD6_V10_20200908GXL.brd, 0603 land measured (issue 97, 2026-12-03)"
+
+[[footprints.made]]
+name = "RK_0402"
+kind = "chip2"
+pad = [0.55, 0.55]
+pitch = 0.90
+body = [1.0, 0.5]
+courtyard = 0.15
+silk = "sides"
+silk_clearance = 0.1
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402_1005Metric.step"
+source = "Rockchip RK3568_Template_LP4XD200P132SD6_43x28_1600MHz .brd and RK_EVB1_RK3568_DDR4P216SD6_V10_20200908GXL.brd, 0402 land measured (issue 97, 2026-12-03)"
+
+[[footprints.made]]
+name = "RK_0201"
+kind = "chip2"
+pad = [0.25, 0.30]
+pitch = 0.55
+body = [0.6, 0.3]
+courtyard = 0.15
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0201_0603Metric.step"
+source = "Rockchip RK3568_Template_LP4XD200P132SD6_43x28_1600MHz .brd and RK_EVB1_RK3568_DDR4P216SD6_V10_20200908GXL.brd, 0201 land measured (issue 97, 2026-12-03)"
+
 # Optional, by stage: [project] via_heights (layer pairs printed by make_project), [project.floors] / track_widths /
 # [project.diff_pairs] (where the board differs from its template), [netclasses] (bus and pair
 # classes), [netclass_patterns] (pins = "pins.csv", nets, [netclass_patterns.groups]), [[footprints.derived]] (a
@@ -98,10 +136,10 @@ review = true                    # kicad-happy's schematic analyzer in the sch s
 cap_sizes = [[0.1, "C0201"], [4.7, "C0402"], [inf, "C0603"]]   # by value when a page gives none (the pages name each)
 
 [schematic.footprints]           # short name -> library footprint, for the pages (sheet.FP) and cap_sizes
-C0201 = "Capacitor_SMD:C_0201_0603Metric"
-C0402 = "Capacitor_SMD:C_0402_1005Metric"
-C0603 = "Capacitor_SMD:C_0603_1608Metric"
-R0402 = "Resistor_SMD:R_0402_1005Metric"
+C0201 = "rk3568_ddr3_core:RK_0201"   # Rockchip's lands ([[footprints.made]] above; OPEN.md #42)
+C0402 = "rk3568_ddr3_core:RK_0402"
+C0603 = "rk3568_ddr3_core:RK_0603"
+R0402 = "rk3568_ddr3_core:RK_0402"
 BGA636 = "rk3568_ddr3_core:BGA-636_19x19mm_Layout28x28_P0.65mm"
 FBGA96 = "rk3568_ddr3_core:FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
 
