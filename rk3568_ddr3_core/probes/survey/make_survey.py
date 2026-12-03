@@ -18,7 +18,7 @@ import pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "..", "lib")
-FP_LIB = os.path.join(LIB, "rk3568_ddr3_core.pretty")
+FP_LIB = os.path.join(HERE, "..", "..", "rk3568_ddr3_core.pretty")   # the board's own library (moved there at stage 2, K77)
 FP_NAME = "BGA-636_19x19mm_Layout28x28_P0.65mm"
 PCB = os.path.join(HERE, "rk3568_survey.kicad_pcb")
 

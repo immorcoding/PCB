@@ -6,7 +6,7 @@ three signal layers (top, one inner, bottom) can take out of the ball field.
 System python (numpy, scipy). One process, one solve at a time. A probe, not a tool (PROC-15): numbers for the
 layer-count decision only.
 
-Inputs: lib/rk3568_ddr3_core.pretty/BGA-636_*.kicad_mod (pad positions and diameter), lib/rk3568_pins.json.
+Inputs: rk3568_ddr3_core.pretty/BGA-636_*.kicad_mod (pad positions and diameter), lib/rk3568_pins.json.
 
 Capacity model (a count on the ball lattice, not a routed board):
   * top layer: tracks run on the cell-centre lattice, between the pads. A strip of one pitch between two
@@ -33,7 +33,7 @@ from scipy.sparse import coo_matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "..", "lib")
-FP = os.path.join(LIB, "rk3568_ddr3_core.pretty", "BGA-636_19x19mm_Layout28x28_P0.65mm.kicad_mod")
+FP = os.path.join(HERE, "..", "..", "rk3568_ddr3_core.pretty", "BGA-636_19x19mm_Layout28x28_P0.65mm.kicad_mod")   # moved at stage 2 (K77)
 PINS = os.path.join(LIB, "rk3568_pins.json")
 N = 28
 PITCH = 0.65
