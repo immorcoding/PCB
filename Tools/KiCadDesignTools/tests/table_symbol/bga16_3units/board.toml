@@ -1,0 +1,39 @@
+# Fixture of tests/table_symbol and tests/pad_to_die: a 4 x 4 ball BGA (bench.pretty, saved by KiCad 10.0.8) drawn as a
+# three-unit symbol from its pin table (pins.csv) and placed by Sheet.table_part from its ball -> net table (nets.csv),
+# two units on the page `main`, the third on `main_2`; ten of its sixteen balls have a package length (lengths.json).
+
+[board]
+name = "bench"
+title = "table symbol bench"
+rev = "A"
+lib = "bench"
+
+[layers]
+roles = ["signal", "signal"]
+
+[power]
+ground = "GND"
+
+[schematic]
+pages = [{ name = "main", number = 1, title = "BGA-16 in three units" }]
+date = "2026-12-03"
+power_symbols = ["GND", "+3V3", "+1V8"]
+
+[schematic.footprints]
+BGA16 = "bench:BGA-16_4x4mm_Layout4x4_P0.8mm"
+TP = "TestPoint:TestPoint_Pad_D1.0mm"
+
+[[schematic.table_symbols]]
+name = "BGA16"
+table = "pins.csv"
+footprint = "bench:BGA-16_4x4mm_Layout4x4_P0.8mm"
+ref = "U"
+
+[schematic.pin_table]            # check 2: every ball on its net of nets.csv, the two empty ones unconnected
+file = "nets.csv"
+ref = "U1"
+page = "main"
+
+[schematic.pad_to_die]
+footprint = "bench.pretty/BGA-16_4x4mm_Layout4x4_P0.8mm.kicad_mod"
+table = "lengths.json"

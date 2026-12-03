@@ -92,12 +92,15 @@ class Sheet:
         self.page, self.number = page, number
         self.nets = {}                       # net -> [(ref, pin number)] as intended by this page (for self-checks)
         self.rails = {}                      # supply renaming in force, e.g. {"+3V3": "+3V3_SD"}; see link()
+        self.more = []                       # the Sheets of the pages <page>_2, _3 ... this page's table_part made
 
     # ---- low level
     def pin_dirs(self, part):
         """{pin number: unit vector pointing away from the body}, schematic coordinates, rotation applied."""
         out = {}
         for unit in find_all(self.page.libsyms[part.lib_id], "symbol"):
+            if part.unit is not None and kisch.unit_number(unit) not in (0, part.unit):
+                continue
             for p in find_all(unit, "pin"):
                 a = math.radians(float(find(p, "at")[3]))
                 out[str(find(p, "number")[1])] = xform(-round(math.cos(a)), -round(math.sin(a)), part.rot)
@@ -277,6 +280,61 @@ class Sheet:
         else:
             self.page.glabel(net, end, 270)
 
+    def table_part(self, name, ref, nets, i, j, per_page, value=None, stub=2, fields=None, paper=None):
+        """Every unit of a table symbol ([[schematic.table_symbols]] `name`, schematic.table_symbol) placed and wired:
+        each pin a stub to a power symbol or a global label as attach() draws it, a ball whose net is empty a
+        no-connect mark. nets: {ball: net} or a csv file of the board folder with the columns ball and net; every ball
+        of the symbol must be there (an empty net is the no-connect), none other.
+        per_page units on a page, in unit order: the first per_page on this page from grid (i, j) on, the next on a
+        new page <this page>_2, then _3 ... (same title with " (2)" ...; its Sheet in self.more, drawn with this page's
+        rails). The units of a page are set in rows left to right from (i, j) (the extra pages from the same corner),
+        each unit's room = its box and pins, the stubs and the estimated label or power-symbol length; the page is
+        made as large as they need (paper: its least size; default this page's; A4 .. A0; ValueError beyond A0).
+        A rail's flag (flag()) goes on a page where the rail has pins: self.more[k] for a unit on an extra page (ERC
+        calls a PWR_FLAG whose net has no other pin on its page "pin not connected", docs/tools.md K78).
+        -> [(page name, paper, [unit numbers])]."""
+        lib_id = "%s:%s" % (LIB, name)
+        if lib_id not in SYMBOLS or kisch.unit_count(SYMBOLS[lib_id]) < 1:
+            raise KeyError("table_part: no table symbol %s ([[schematic.table_symbols]] name = %r)" % (lib_id, name))
+        lsym = SYMBOLS[lib_id]
+        if isinstance(nets, str):
+            import csv
+            with open(CFG.path(nets), encoding="utf-8-sig", newline="") as f:
+                nets = {r["ball"].strip(): (r["net"] or "").strip() for r in csv.DictReader(f)}
+        nunits = kisch.unit_count(lsym)
+        balls = {k: [p[0] for p in kisch.symbol_pins(lsym, k)] for k in range(1, nunits + 1)}
+        every = {b for bs in balls.values() for b in bs}
+        miss = sorted(every - set(nets))
+        extra = sorted(set(nets) - every)
+        if miss or extra:
+            raise KeyError("table_part %s %s: %s%s" % (ref, name, "balls without an entry in nets: %s" % " ".join(miss) if miss else "",
+                           ("; " if miss else "") + "balls not in the symbol: %s" % " ".join(extra) if extra else ""))
+        per_page = int(per_page)
+        if per_page < 1:
+            raise ValueError("table_part: per_page must be at least 1")
+        order = list(range(1, nunits + 1))
+        groups = [order[k:k + per_page] for k in range(0, nunits, per_page)]
+        x0, y0 = P(i, j)
+        least, done = paper or self.page.paper, []
+        for n, group in enumerate(groups, 1):
+            rooms = [_unit_room(lsym, k, {b: nets[b] for b in balls[k]}, stub) for k in group]
+            size, spots = _fit(rooms, x0, y0, least)
+            if n == 1:
+                sh = self
+            else:
+                page = self.page.design.page("%s_%d" % (self.page.name, n), "%s (%d)" % (self.page.title, n), size)
+                sh = Sheet(page, self.number)
+                sh.rails = dict(self.rails)
+                self.more.append(sh)
+            sh.page.paper = size
+            for k, room, (ox, oy) in zip(group, rooms, spots):
+                ux0, _uy0, _ux1, uy1 = room["box"]
+                at = dict(ref_at=(ox + ux0 - 1.27, oy - uy1 - 3.81, "right"), val_at=(ox + ux0 - 1.27, oy - uy1 - 1.27, "right"))
+                part = sh.page.sym(lib_id, ref, value or name, ox, oy, 0, "", fields=fields, unit=k, **at)
+                sh.attach(part, {b: (nets[b] or NC) for b in balls[k]}, stub)
+            done.append((sh.page.name, size, group))
+        return done
+
     # ---- annotation
     def title(self, text, i, j):
         self.page.text(text, P(i, j), size=1.8, bold=True)
@@ -286,6 +344,64 @@ class Sheet:
 
     def box(self, i1, j1, i2, j2):
         self.page.box(*P(i1, j1), *P(i2, j2))
+
+
+# ---- room of a table symbol's units on a page (Sheet.table_part)
+PAPERS = (("A4", 297.0, 210.0), ("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0))
+EDGE = 12.7          # mm kept free inside the page edge (KiCad's frame and its rulers)
+TITLE = 40.64        # mm kept free above the bottom edge for the title block
+GAP = 2 * U          # mm between two units
+CHAR = kisch.CHAR    # mm per character of a 1.27 mm text (estimated)
+
+
+def _reach(net, across):
+    """How far a stub's end item reaches from the stub end, mm: a no-connect nothing, a power symbol (across: the
+    symbol on a horizontal stub, its value beside it) or a global label (its text and arrow)."""
+    if net is NC or net == "":
+        return 0.0
+    if net in POWER or net in COPIES:
+        return 2.4 * U + len(net) * CHAR + 1.27 if across else 3 * U
+    return len(net) * CHAR + 1.5 * U
+
+
+def _unit_room(lsym, unit, nets, stub):
+    """{"box": (x0, y0, x1, y1) library mm, "l", "r", "t", "b": mm from the symbol's origin to the edge of what is
+    drawn round it (schematic directions)} of one unit with its stubs and their labels."""
+    x0, y0, x1, y1 = kisch.unit_extent(lsym, unit)
+    side = {"l": [], "r": [], "t": [], "b": []}
+    for num, _name, x, y, _t in kisch.symbol_pins(lsym, unit):
+        k = "l" if x <= x0 + 1e-6 else "r" if x >= x1 - 1e-6 else "t" if y >= y1 - 1e-6 else "b"
+        side[k].append(nets[num])
+    room = {"box": (x0, y0, x1, y1)}
+    for k, edge, across in (("l", -x0, True), ("r", x1, True), ("t", y1, False), ("b", -y0, False)):
+        out = [_reach(n, across) for n in side[k]]
+        room[k] = edge + (stub * U + max(out) if out else 0.0)
+    room["t"] = max(room["t"], y1 + 5.08)           # Reference and Value above the top-left corner
+    return room
+
+
+def _fit(rooms, x0, y0, least):
+    """(paper, [(x, y) symbol origin, mm on the 2.54 grid]) for units in rows from (x0, y0): the least paper from
+    `least` up that holds them all."""
+    snap = lambda v: math.ceil(round(v / U, 6)) * U
+    names = [p[0] for p in PAPERS]
+    if least not in names:
+        raise ValueError("table_part: paper %r is not one of %s" % (least, ", ".join(names)))
+    for size, w, h in PAPERS[names.index(least):]:
+        xmax, ymax = w - EDGE, h - EDGE - TITLE
+        spots, x, y, row = [], x0, y0, 0.0
+        for r in rooms:
+            if x > x0 and x + r["l"] + r["r"] > xmax:
+                x, y, row = x0, y + row + GAP, 0.0
+            ox, oy = snap(x + r["l"]), snap(y + r["t"])
+            spots.append((round(ox, 4), round(oy, 4)))
+            x = ox + r["r"] + GAP
+            row = max(row, oy - y + r["b"])
+            if x - GAP > xmax or y + row > ymax:
+                break
+        else:
+            return size, spots
+    raise ValueError("table_part: %d units do not fit on an A0 page from (%g, %g) mm: fewer per page" % (len(rooms), x0, y0))
 
 
 # ---- project symbols (parts that are not in the stock libraries)

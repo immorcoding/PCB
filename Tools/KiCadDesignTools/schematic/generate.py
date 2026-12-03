@@ -4,7 +4,8 @@
     python -m Tools.KiCadDesignTools.schematic.build <board dir> <out>       (generate, upgrade, ERC, netlist, PDF)
 
 Writes <name>.kicad_sch (root, one sheet symbol per page) and one file per page, the project symbol library
-<lib>.kicad_sym and sym-lib-table, into the board folder; with pages named and --out DIR, a scratch build of those
+<lib>.kicad_sym (with the multi-unit symbols of [[schematic.table_symbols]], schematic.table_symbol) and
+sym-lib-table, into the board folder; with pages named and --out DIR, a scratch build of those
 pages away from the project files. The pages are board.toml [schematic] pages in order, each a module
 <board dir>/sch/<page>.py with build(sh); the drawing helpers and conventions are in
 Tools.KiCadDesignTools.schematic.sheet. Nets cross pages through global labels and power symbols; a net has the same
@@ -15,7 +16,7 @@ Once the schematic is edited by hand in KiCad the files are the truth: ask befor
 import os, sys
 
 from Tools.KiCadDesignTools.core import config
-from Tools.KiCadDesignTools.schematic import kisch, sheet
+from Tools.KiCadDesignTools.schematic import kisch, sheet, table_symbol
 
 
 def pages(cfg):
@@ -24,9 +25,12 @@ def pages(cfg):
 
 
 def main(cfg, only=None, out=None):
-    """Draw the pages (only: those names) and write the files into `out` (default the board folder) -> the Sheets."""
+    """Draw the pages (only: those names) and write the files into `out` (default the board folder) -> the Sheets (a
+    page's extra pages <page>_2 ... of Sheet.table_part after it). A table symbol that cannot be made stops it
+    (config.ConfigError listing every problem)."""
     out = out or cfg.dir
     sheet.configure(cfg)
+    table_symbol.register(cfg)
     lib = sheet.LIB
     d = kisch.Design(cfg.name, cfg.get("schematic.title") or cfg.need("board.title"), rev=cfg.need("board.rev"),
                      date=cfg.need("schematic.date"))
@@ -44,6 +48,7 @@ def main(cfg, only=None, out=None):
         sh = sheet.Sheet(d.page(mod, title), num)
         m.build(sh)
         sheets.append(sh)
+        sheets += sh.more
     os.makedirs(out, exist_ok=True)
     kisch.write_library(os.path.join(out, lib + ".kicad_sym"), [sheet.SYMBOLS[k] for k in sorted(sheet.SYMBOLS)])
     open(os.path.join(out, "sym-lib-table"), "w", encoding="utf-8", newline="\n").write(
@@ -62,4 +67,7 @@ if __name__ == "__main__":
     o = None
     if "--out" in a:                       # a scratch build of some pages, away from the project files
         k = a.index("--out"); o = os.path.abspath(a[k + 1]); a = a[:k] + a[k + 2:]
-    main(config.load(a[0]), a[1:] or None, o)
+    try:
+        main(config.load(a[0]), a[1:] or None, o)
+    except config.ConfigError as e:
+        sys.exit("generate: %s" % e)
