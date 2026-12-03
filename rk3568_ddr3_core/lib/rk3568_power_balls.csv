@@ -1,0 +1,295 @@
+ball,name,official_ref,net,rail,via,page,how_read,note
+J15,VDD_CPU_1,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+K15,VDD_CPU_2,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+K16,VDD_CPU_3,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+K17,VDD_CPU_4,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+K18,VDD_CPU_5,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+L15,VDD_CPU_6,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+L16,VDD_CPU_7,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+L17,VDD_CPU_8,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+L18,VDD_CPU_9,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+M17,VDD_CPU_10,VDD_CPU,VDD_CPU,VDD_CPU,,11,image,
+M15,VDD_CPU_COM,VDD_CPU_COM,VDD_CPU_COM,VDD_CPU_COM,,11,image,"Sense/feedback pin, not a supply: off-sheet connector on sheet 11; on sheet 23 it is the feedback sense (purple arrow) at the VDD_CPU output. Not one of the 85 supply balls in #52."
+L12,VDD_LOGIC_1,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+M12,VDD_LOGIC_2,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+N13,VDD_LOGIC_3,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+N16,VDD_LOGIC_4,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+P13,VDD_LOGIC_5,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+P16,VDD_LOGIC_6,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+R12,VDD_LOGIC_7,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+R16,VDD_LOGIC_8,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+T12,VDD_LOGIC_9,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+T16,VDD_LOGIC_10,VDD_LOGIC/GPU,VDD_LOGIC,VDD_LOGIC,,11,image,
+R13,VDD_GPU_1,VDD_LOGIC/GPU,VDD_GPU,VDD_GPU,,11,image,
+T13,VDD_GPU_2,VDD_LOGIC/GPU,VDD_GPU,VDD_GPU,,11,image,
+U11,VDD_GPU_3,VDD_LOGIC/GPU,VDD_GPU,VDD_GPU,,11,image,
+U12,VDD_GPU_4,VDD_LOGIC/GPU,VDD_GPU,VDD_GPU,,11,image,
+U13,VDD_GPU_5,VDD_LOGIC/GPU,VDD_GPU,VDD_GPU,,11,image,
+M19,VDD_NPU_1,VDD_NPU,VDD_NPU,VDD_NPU,,11,image,
+N19,VDD_NPU_2,VDD_NPU,VDD_NPU,VDD_NPU,,11,image,
+P18,VDD_NPU_3,VDD_NPU,VDD_NPU,VDD_NPU,,11,image,
+P19,VDD_NPU_4,VDD_NPU,VDD_NPU,VDD_NPU,,11,image,
+P20,VDD_NPU_5,VDD_NPU,VDD_NPU,VDD_NPU,,11,image,
+H9,DDRPHY_VDDQ_1,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+H11,DDRPHY_VDDQ_2,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+H12,DDRPHY_VDDQ_3,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+H14,DDRPHY_VDDQ_4,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+H15,DDRPHY_VDDQ_5,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+J9,DDRPHY_VDDQ_6,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+L9,DDRPHY_VDDQ_7,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+M9,DDRPHY_VDDQ_8,VCC_DDR,VCC_DDR,VCC_DDR,,12,image,
+J11,DDRPHY_VDDQL_1,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+J12,DDRPHY_VDDQL_2,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+J14,DDRPHY_VDDQL_3,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+K10,DDRPHY_VDDQL_4,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+L10,DDRPHY_VDDQL_5,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+M10,DDRPHY_VDDQL_6,VCC_DDR,VCC_DDR,VCC_DDR,,12,decision,"AIoT sheet 12 draws no net here (LPDDR4x option to VCC0V6_DDR); DDR3L: VDDQL = VDDQ (HDG p.22, docs/wiki/ddr3-power.md; issue 52)"
+V21,PMUPLL_AVDD_0V9,VDDA_0V9,VDDA0V9_PMU,VDDA0V9_PMU,,13,image,
+Y21,PMUPLL_AVDD_1V8,VCCA_1V8,VCCA1V8_PMU,VCCA1V8_PMU,,13,image,
+P11,SYSPLL_AVDD_0V9,VDDA_0V9,VDDA_0V9,VDDA_0V9,,13,image,
+N10,SYSPLL_AVDD_1V8,VCCA_1V8,VCCA_1V8,VCCA_1V8,,13,image,
+Y20,PMUIO1,VCC3V3_PMUIO,VCC3V3_PMU,VCC3V3_PMU,,13,image,
+W19,PMUIO2,VCC3V3_PMUIO,VCC3V3_PMU,VCC3V3_PMU,,13,image,
+V19,PMU_VDD_LOGIC_0V9,VDDA_0V9,VDDA0V9_PMU,VDDA0V9_PMU,,13,image,
+H18,VCCIO2,VCCIO_FLASH,VCCIO_FLASH,VCC_1V8,R2302 0R,14,image,R2302 is on sheet 24 and is mounted. Alt: R2300 0R (DNP) from VCC_3V3. LDO U2300 (PT5108E23E-18) is DNP on sheet 24.
+L22,VCCIO3,VCCIO_SD,VCCIO_SD,VCCIO_SD,,14,image,
+J21,VCCIO4,VCC_1V8,VCCIO4,VCC_1V8,R1509 0R,16,image,"R1509 mounted (default 1.8 V). R1511 0R is DNP and would tie VCCIO4 to VCC_3V3; sheet says select one, not both."
+V12,VCCIO7,VCC_3V3,VCC_3V3,VCC_3V3,,16,image,
+H22,SARADC_AVDD_1V8,VCCA_1V8,VCCA_1V8,VCCA_1V8,,16,image,
+H20,OTP_VCC18,VCC_1V8,VCC_1V8,VCC_1V8,,16,image,
+R9,VCCIO6_1,VCC_1V8,VCCIO6,VCC_1V8,R1610 0R,17,image,R1610 mounted (default 1.8 V). R1611 0R is DNP and would tie VCCIO6 to VCC_3V3.
+U9,VCCIO6_2,VCC_1V8,VCCIO6,VCC_1V8,R1610 0R,17,image,"Empty type in JSON; PinOut Direction PI (sheet 05), I (sheet 06). See report."
+V10,VCCIO5_1,VCC_3V3,VCC_3V3,VCC_3V3,,19,image,
+V11,VCCIO5_2,VCC_3V3,VCC_3V3,VCC_3V3,,19,image,"Empty type in JSON; PinOut Direction PI (sheet 05), I (sheet 06). See report."
+H17,VCCIO1,VCCIO_ACODEC,VCCIO_ACODEC,VCCIO_ACODEC,,20,image,LDO4 on sheet 22 is printed OFF by default (grey label).
+W14,MIPI_CSI_RX_AVDD_0V9,MIPI_CSI_RX_AVDD_0V9,MIPI_AVDD_0V9,VDDA0V9_IMAGE,FB2102 120R-100MHz,17,image,Bead FB2102 on sheet 22 between VDDA0V9_IMAGE (rail) and MIPI_AVDD_0V9 (net).
+Y14,MIPI_CSI_RX_AVDD_1V8,MIPI_CSI_RX_AVDD_1V8,MIPI_AVDD_1V8,VCCA1V8_IMAGE,FB2103 120R-100MHz,17,image,Bead FB2103 on sheet 22 between VCCA1V8_IMAGE (rail) and MIPI_AVDD_1V8 (net).
+W16,MIPI_DSI_TX0/LVDS_TX0_AVDD_0V9,MIPI_DSI_TX0/LVDS_TX0_AVDD_0V9,MIPI_AVDD_0V9,VDDA0V9_IMAGE,FB2102 120R-100MHz,18,image,Bead FB2102 on sheet 22.
+Y17,MIPI_DSI_TX0/LVDS_TX0_AVDD_1V8,MIPI_DSI_TX0/LVDS_TX0_AVDD_1V8,MIPI_AVDD_1V8,VCCA1V8_IMAGE,FB2103 120R-100MHz,18,image,Bead FB2103 on sheet 22.
+W15,MIPI_DSI_TX1_AVDD_0V9,MIPI_DSI_TX1_AVDD_0V9,MIPI_AVDD_0V9,VDDA0V9_IMAGE,FB2102 120R-100MHz,18,image,Bead FB2102 on sheet 22.
+Y15,MIPI_DSI_TX1_AVDD_1V8,MIPI_DSI_TX1_AVDD_1V8,MIPI_AVDD_1V8,VCCA1V8_IMAGE,FB2103 120R-100MHz,18,image,Bead FB2103 on sheet 22.
+M20,EDP_TX_AVDD_0V9,EDP_TX_AVDD_0V9,VDDA0V9_IMAGE,VDDA0V9_IMAGE,,18,image,Sheet 18 prints the pin as eDP_TX_AVDD_0V9 (lower-case e). LDO1 on sheet 22 is printed OFF by default.
+M22,EDP_TX_AVDD_1V8,EDP_TX_AVDD_1V8,VCCA1V8_IMAGE,VCCA1V8_IMAGE,,18,image,Sheet 18 prints the pin as eDP_TX_AVDD_1V8 (lower-case e). LDO9 on sheet 22 is printed OFF by default.
+V17,HDMI_TX_AVDD_0V9_1,VDDA_0V9,VDDA0V9_IMAGE,VDDA0V9_IMAGE,,18,image,
+V18,HDMI_TX_AVDD_0V9_2,VDDA_0V9,VDDA0V9_IMAGE,VDDA0V9_IMAGE,,18,image,"Empty type in JSON; PinOut Direction API (sheet 05), I (sheet 06). PinOut signal name is VDDA_0V9, but the v1.0 schematic draws VDDA0V9_IMAGE."
+W18,HDMI_TX_AVDD_1V8,VCCA_1V8,VCCA1V8_IMAGE,VCCA1V8_IMAGE,,18,image,
+P22,USB3_AVDD_0V9,VDDA_0V9,USB_AVDD_0V9,VDDA_0V9,FB2100 120R-100MHz,15,image,Bead FB2100 on sheet 22 between VDDA_0V9 (rail) and USB_AVDD_0V9 (net).
+P23,USB3_AVDD_1V8,VCCA_1V8,USB_AVDD_1V8,VCCA_1V8,FB2101 120R-100MHz,15,image,Bead FB2101 on sheet 22 between VCCA_1V8 (rail) and USB_AVDD_1V8 (net).
+M23,USB3_AVDD_3V3,VCC_3V3,VCC_3V3,VCC_3V3,,15,image,
+R8,USB2_AVDD_0V9,VDDA_0V9,USB_AVDD_0V9,VDDA_0V9,FB2100 120R-100MHz,15,image,Bead FB2100 on sheet 22.
+P9,USB2_AVDD_1V8,VCCA_1V8,USB_AVDD_1V8,VCCA_1V8,FB2101 120R-100MHz,15,image,Bead FB2101 on sheet 22.
+P10,USB2_AVDD_3V3,VCC_3V3,VCC_3V3,VCC_3V3,,15,image,
+R20,MULTI_PHY_AVDD_0V9_1,VDDA_0V9,VDDA_0V9,VDDA_0V9,,15,image,
+R21,MULTI_PHY_AVDD_0V9_2,VDDA_0V9,VDDA_0V9,VDDA_0V9,,15,image,"Empty type in JSON; PinOut Direction API (sheet 05), I (sheet 06). See report."
+R22,MULTI_PHY_AVDD_1V8,VCCA_1V8,VCCA_1V8,VCCA_1V8,,15,image,
+U21,PCIE30_AVDD_0V9_1,VDDA_0V9,VDDA_0V9,VDDA_0V9,,15,image,
+U20,PCIE30_AVDD_0V9_2,VDDA_0V9,VDDA_0V9,VDDA_0V9,,15,image,"Empty type in JSON; PinOut Direction API (sheet 05), I (sheet 06). See report."
+U22,PCIE30_AVDD_1V8,VCCA_1V8,VCCA_1V8,VCCA_1V8,,15,image,
+A1,VSS_1,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A3,VSS_2,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A6,VSS_3,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A10,VSS_4,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A14,VSS_5,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A18,VSS_6,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+A28,VSS_7,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B5,VSS_8,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B9,VSS_9,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B12,VSS_10,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B16,VSS_11,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B23,VSS_12,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+B26,VSS_13,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C3,VSS_14,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C6,VSS_15,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C8,VSS_16,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C9,VSS_17,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C11,VSS_18,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C12,VSS_19,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C14,VSS_20,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C15,VSS_21,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C17,VSS_22,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C18,VSS_23,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+C25,VSS_24,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+D2,VSS_25,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+D3,VSS_26,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+D11,VSS_27,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+D28,VSS_28,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+E3,VSS_29,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+E7,VSS_30,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F1,VSS_31,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F3,VSS_32,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F9,VSS_33,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F12,VSS_34,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F14,VSS_35,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F15,VSS_36,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+F17,VSS_37,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G5,VSS_38,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G6,VSS_39,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G8,VSS_40,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G9,VSS_41,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G11,VSS_42,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G12,VSS_43,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G14,VSS_44,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G15,VSS_45,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G17,VSS_46,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G18,VSS_47,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+G24,VSS_48,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+H2,VSS_49,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+H3,VSS_50,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+H6,VSS_51,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J3,VSS_52,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J5,VSS_53,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J17,VSS_54,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J18,VSS_55,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J20,VSS_56,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J22,VSS_57,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J26,VSS_58,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K1,VSS_59,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K11,VSS_60,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K12,VSS_61,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K13,VSS_62,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K14,VSS_63,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+K19,VSS_64,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L3,VSS_65,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L5,VSS_66,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L8,VSS_67,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L11,VSS_68,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L13,VSS_69,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L14,VSS_70,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L19,VSS_71,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L20,VSS_72,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L21,VSS_73,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M2,VSS_74,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M3,VSS_75,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M6,VSS_76,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M8,VSS_77,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M11,VSS_78,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M13,VSS_79,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M14,VSS_80,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M16,VSS_81,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M18,VSS_82,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N1,VSS_83,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N12,VSS_84,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N14,VSS_85,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N15,VSS_86,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N17,VSS_87,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N18,VSS_88,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P3,VSS_89,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P6,VSS_90,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P12,VSS_91,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P14,VSS_92,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P15,VSS_93,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P17,VSS_94,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R3,VSS_95,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R6,VSS_96,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R10,VSS_97,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R11,VSS_98,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R14,VSS_99,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R15,VSS_100,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R17,VSS_101,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R18,VSS_102,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R19,VSS_103,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T10,VSS_104,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T11,VSS_105,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T14,VSS_106,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T15,VSS_107,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T17,VSS_108,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T18,VSS_109,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+T19,VSS_110,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U1,VSS_111,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U6,VSS_112,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U7,VSS_113,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U8,VSS_114,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U10,VSS_115,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U14,VSS_116,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U15,VSS_117,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U16,VSS_118,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U17,VSS_119,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U18,VSS_120,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V3,VSS_121,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V8,VSS_122,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V9,VSS_123,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V13,VSS_124,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+W10,VSS_125,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+W11,VSS_126,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+W12,VSS_127,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+W13,VSS_128,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y8,VSS_129,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y9,VSS_130,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y11,VSS_131,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y12,VSS_132,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA4,VSS_133,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA9,VSS_134,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA23,VSS_135,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB2,VSS_136,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB6,VSS_137,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AD3,VSS_138,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE6,VSS_139,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE21,VSS_140,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF3,VSS_141,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF26,VSS_142,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AG5,VSS_143,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AH1,VSS_144,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AH8,VSS_145,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AH28,VSS_146,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J27,AVSS_1,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L24,AVSS_2,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+L26,AVSS_3,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M21,AVSS_4,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+M26,AVSS_5,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+N28,AVSS_6,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P21,AVSS_7,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+P26,AVSS_8,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R23,AVSS_9,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+R26,AVSS_10,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U23,AVSS_11,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+U26,AVSS_12,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V14,AVSS_13,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V15,AVSS_14,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V16,AVSS_15,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V22,AVSS_16,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V23,AVSS_17,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+V26,AVSS_18,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+W17,AVSS_19,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y18,AVSS_20,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y23,AVSS_21,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y24,AVSS_22,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+Y26,AVSS_23,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA12,AVSS_24,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA14,AVSS_25,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA15,AVSS_26,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA17,AVSS_27,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA24,AVSS_28,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AA26,AVSS_29,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB11,AVSS_30,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB12,AVSS_31,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB14,AVSS_32,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB15,AVSS_33,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AB17,AVSS_34,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC9,AVSS_35,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC11,AVSS_36,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC12,AVSS_37,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC15,AVSS_38,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC18,AVSS_39,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC25,AVSS_40,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AC26,AVSS_41,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AD26,AVSS_42,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE14,AVSS_43,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE17,AVSS_44,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE20,AVSS_45,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE27,AVSS_46,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AE28,AVSS_47,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF9,AVSS_48,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF11,AVSS_49,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF12,AVSS_50,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF14,AVSS_51,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF15,AVSS_52,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF17,AVSS_53,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF18,AVSS_54,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF20,AVSS_55,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AF21,AVSS_56,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AG18,AVSS_57,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AH18,AVSS_58,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+AH23,AVSS_59,VSS,GND,GND,,11,image,"Ground symbol at the foot of the pin column on sheet 11; no net name is printed on the sheet, GND by symbol type."
+J8,DDR_AVSS,VSS,GND,GND,,12,image,Ground symbol at the end of the J8 stub on sheet 12; no net name printed; GND by symbol type.
+V20,PMUPLL_AVSS,VSS,GND,GND,,13,image,Ground symbol at the end of the pin stub on sheet 13; no net name printed; GND by symbol type.
+N11,SYSPLL_AVSS,VSS,GND,GND,,13,image,Ground symbol at the end of the pin stub on sheet 13; no net name printed; GND by symbol type.
