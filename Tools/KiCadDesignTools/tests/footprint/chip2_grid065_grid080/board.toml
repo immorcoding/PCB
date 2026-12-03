@@ -1,0 +1,95 @@
+# Fixture of tests/footprint (issue 143): footprints made from data ([[footprints.made]], project.footprint).
+# Three two-pad chips with the land patterns measured on Rockchip's boards (issue 97), a 636-ball 0.65 mm grid whose
+# empty positions are those of the hand-drawn footprint in ref/ (a copy of the RK3568 board branch's
+# rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm.kicad_mod, branch probe/rk3568-tools, read only), and a
+# 96-ball 0.8 mm memory grid (KiCad's FBGA-96_8x14mm_Layout9x16_P0.8mm with 0.38 mm pads).
+
+[board]
+name = "fpbench"
+template = "C-bga-065"
+stackup = "JLC06161H-3313E"
+lib = "fpbench"
+
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+
+[[footprints.made]]
+name = "C_0603_RK"
+kind = "chip2"
+pad = [0.80, 0.90]
+pitch = 1.40
+body = [1.6, 0.8]
+courtyard = 0.15
+silk = "sides"                       # two lines between the pads, ends 0.2 from the pads
+silk_clearance = 0.2
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0603_1608Metric.step"
+source = "LP4X template .brd and EVB1 board, measured (issue 97, 2026-12-03)"
+
+[[footprints.made]]
+name = "C_0402_RK"
+kind = "chip2"
+pad = [0.55, 0.55]
+pitch = 0.90
+body = [1.0, 0.5]
+courtyard = 0.15
+silk = "sides"                       # too short at 0.2 from the pads: left out, a note
+silk_clearance = 0.2
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402_1005Metric.step"
+source = "LP4X template .brd and EVB1 board, measured (issue 97, 2026-12-03)"
+
+[[footprints.made]]
+name = "C_0201_RK"
+kind = "chip2"
+pad = [0.25, 0.30]
+pitch = 0.55
+body = [0.6, 0.3]
+courtyard = 0.15
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0201_0603Metric.step"
+source = "LP4X template .brd and EVB1 board, measured (issue 97, 2026-12-03)"
+
+[[footprints.made]]
+name = "BGA-636_19x19mm_Layout28x28_P0.65mm"
+kind = "grid"
+pad = 0.30
+pitch = [0.65, 0.65]
+rows = ["A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "R", "T", "U", "V", "W", "Y",
+        "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH"]
+cols = 28
+body = [19.0, 19.0]
+courtyard = 0.5
+source = "the hand-drawn footprint in ref/ (RK3568 FCBGA636L, 0.30 mm NSMD land); empty positions read from it"
+
+[footprints.made.skip]
+balls = [
+    "C7", "C10", "C13", "C16", "C19", "C22",
+    "D4", "D7", "D10", "D13", "D16", "D19", "D22", "D25",
+    "E5", "E10", "E13", "E16", "E19", "E24",
+    "F6", "F10", "F13", "F16", "F19", "F23",
+    "G3", "G4", "G7", "G10", "G13", "G16", "G19", "G22", "G25", "G26",
+    "H8", "H10", "H13", "H16", "H19", "H21",
+    "J10", "J13", "J16", "J19",
+    "K3", "K4", "K5", "K6", "K7", "K8", "K9", "K20", "K21", "K22", "K23", "K24", "K25", "K26",
+    "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N20", "N21", "N22", "N23", "N24", "N25", "N26",
+    "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T20", "T21", "T22", "T23", "T24", "T25", "T26",
+    "W3", "W4", "W5", "W6", "W7", "W8", "W9", "W20", "W21", "W22", "W23", "W24", "W25", "W26",
+    "Y10", "Y13", "Y16", "Y19",
+    "AA8", "AA10", "AA13", "AA16", "AA19", "AA21",
+    "AB3", "AB4", "AB7", "AB10", "AB13", "AB16", "AB19", "AB22", "AB25", "AB26",
+    "AC6", "AC10", "AC13", "AC16", "AC19", "AC23",
+    "AD5", "AD10", "AD13", "AD16", "AD19", "AD24",
+    "AE4", "AE7", "AE10", "AE13", "AE16", "AE19", "AE22", "AE25",
+    "AF7", "AF10", "AF13", "AF16", "AF19", "AF22",
+]
+
+[[footprints.made]]
+name = "BGA-96_8x14_P0.8"
+kind = "grid"
+pad = 0.38
+pitch = [0.8, 0.8]
+rows = "ABCDEFGHJKLMNPRT"
+cols = 9
+skip = { cols = [4, 5, 6] }
+body = [8.0, 14.0]
+courtyard = 0.5
+model = "${KICAD10_3DMODEL_DIR}/Package_BGA.3dshapes/FBGA-96_8x14mm_Layout9x16_P0.8mm.step"
+source = "Micron DDR3L data sheet, FBGA-96 package drawing (KiCad's FBGA-96_8x14mm_Layout9x16_P0.8mm); 0.38 mm pads"
