@@ -9,7 +9,8 @@ equal; a DRC type count, a net length beyond --tol, a fixture FAIL line, the two
 file on one side only are reported, the bookkeeping files are not; empty trees give exit 2. Directions (PROC-4): a tree "worse" that moves one item of each kind the wrong way (lower is better: DRC by
 type, unconnected, track_shape, geometry findings, vias of a net in a group with a via limit, a lane's spread, tuning
 shortfall, decoupling over the limit, a pour piece without a via in pieces_*.json and pour_islands.txt, a rule that
-matches nothing; higher is better: nets built, the verdict ok, balls with a way out) and one of each the right way
+matches nothing; higher is better: nets built, the verdict ok, balls with a way out; on trial, listed apart and never
+worse: the three band metrics of a busroute build, issue 88) and one of each the right way
 (better), plus plain measurements (a net length, the reference group's span, a via count in a group without a limit, a
 slot length): exactly the wrong-way items are listed under "变差 / worse", before the file list, exit 1; --report-only
 exits 0; better and plain differences alone exit 0. Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL);
@@ -20,9 +21,9 @@ import contextlib, io, json, os, shutil, sys, tempfile
 from Tools.KiCadDesignTools.analysis import compare_runs
 
 
-def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x/out", extra_file=False, k=0, plain=False):
+def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x/out", extra_file=False, k=0, plain=False, bk=0):
     """k = 0: the base values; k = +1: every directional item of the direction cases one step worse; k = -1: one step
-    better. plain: only plain measurements changed."""
+    better. plain: only plain measurements changed. bk: the same for the band metrics (on trial, listed only)."""
     def w(rel, data):
         p = os.path.join(root, *rel.split("/"))
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -54,7 +55,9 @@ def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x
         "tuning": {"groups": {"lane0": {}, "addr": {"kind": "ref"}}, "missing": {"FMC_D0": 0.05 + 0.05 * k} if k >= 0 else {}},
         "connectivity": {"drc_unconnected_group": 1 + k, "drc_by_type_group": {"clearance": 1 + k}},
         "shape": {"track_shape": {"sharp": 1 + k, "segments": 100 + (5 if plain else 0)}, "geometry": {"CORNER": 1 + k}},
-        "built": {"nets": 10 - k}, "vias": {"limit": 3}, "findings": [{}] * (1 + k), "hard_findings": 1 + k, "ok": k <= 0})
+        "built": {"nets": 10 - k}, "vias": {"limit": 3}, "findings": [{}] * (1 + k), "hard_findings": 1 + k, "ok": k <= 0,
+        "bands": [{"band": "trunk", "layer": "L1", "gap_variation": round(0.2 + 0.1 * bk, 3), "width_consistency": round(0.1 + 0.05 * bk, 3),
+                   "area_ratio": round(1.2 + 0.1 * bk, 3), "gap": {"median": 0.3 + (0.1 if plain else 0.0)}}]})
     w("route/free/metrics.json", {"length": {"nets": {"X": {"vias": 4 + (3 if plain else 0), "length": 5.0}}}, "vias": {"limit": None}})
     w("layout/place_check.json", {"parts": {"placed": 20 - k, "parked": []},
                                   "decoupling": {"per_ic": {"U1": {"over": [["C1", 3.1]] * (1 + k), "worst": 3.1}}}})
@@ -85,7 +88,9 @@ def main():
         tree(p("same"), seconds=99, path="D:/elsewhere/out")      # times, paths, *_seconds left out
         tree(p("b"), length=24.5002, drc_extra=1, fail_line=True, extra_file=True)
         os.makedirs(p("empty1")); os.makedirs(p("empty2"))
-        tree(p("worse"), k=1)
+        tree(p("worse"), k=1, bk=1)
+        tree(p("trial"), bk=1)
+        tree(p("better_band"), bk=-1)
         tree(p("better"), k=-1)
         tree(p("plain"), plain=True)
 
@@ -129,11 +134,24 @@ def main():
         lines = out.splitlines()
         head = next((i for i, l in enumerate(lines) if l.startswith("变差 / worse: ")), None)
         first_file = next((i for i, l in enumerate(lines) if "values," in l), None)
-        n_listed = len([l for l in lines[head + 1:first_file] if l.startswith("  ")]) if head is not None and first_file else -1
+        end = next((i for i, l in enumerate(lines) if l.startswith("试行指标变差")), first_file)     # the trial items follow apart
+        n_listed = len([l for l in lines[head + 1:end] if l.startswith("  ")]) if head is not None and first_file else -1
         if rc != 1 or got != want_worse or head is None or first_file is None or head > first_file or n_listed != 21 \
                 or "变差 / worse: 21" not in out or "  ! built.nets: 10 -> 9" not in out:
             bad.append("worse: exit %d, worse %s, section at line %s before the files at %s, %d listed; expected %s\n%s"
                        % (rc, got, head, first_file, n_listed, want_worse, out))
+        band = {"band.trunk.L1.gap_variation", "band.trunk.L1.width_consistency", "band.trunk.L1.area_ratio"}
+        got_t = {k for k, _, _ in j[J("route", "bus", "metrics.json")].get("worse_listed_only", [])}
+        if got_t != band or "worse on trial, listed only: 3" not in out or "  ~ band.trunk.L1.area_ratio: 1.2 -> 1.3" not in out:
+            bad.append("band metrics on trial: listed %s, expected %s apart from the worse items\n%s" % (got_t, band, out))
+        rc, out = run(p("a"), p("trial"), "--json", p("trial.json"))
+        j = json.load(open(p("trial.json"), encoding="utf-8"))
+        if rc != 0 or "变差 / worse: 0" not in out or "worse on trial, listed only: 3" not in out \
+                or {k for k, _, _ in j[J("route", "bus", "metrics.json")].get("worse_listed_only", [])} != band:
+            bad.append("band metrics alone worse: exit %d, expected 0 with the three listed on trial\n%s" % (rc, out))
+        rc, out = run(p("a"), p("better_band"))
+        if rc != 0 or "worse on trial" in out or "band.trunk.L1.gap_variation: 0.2 -> 0.1" not in out:
+            bad.append("band metrics better: exit %d, expected 0, listed as differences only\n%s" % (rc, out))
         rc, out = run(p("a"), p("worse"), "--report-only")
         if rc != 0 or "变差 / worse: 21" not in out:
             bad.append("--report-only: exit %d, expected 0 with the 21 items listed\n%s" % (rc, out[:600]))
@@ -152,11 +170,12 @@ def main():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if bad:
-        print("FAIL compare_runs: %d of 8 checks" % len(bad))
+        print("FAIL compare_runs: %d of 11 checks" % len(bad))
         print("\n".join(bad))
         return 1
     print("OK compare_runs: times / paths / timing keys left out; DRC count, length over --tol, fixture FAIL, one-sided file found; empty trees; "
-          "21 wrong-way items of 21 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0")
+          "21 wrong-way items of 21 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0; "
+          "the three band metrics on trial: listed apart, never worse")
     return 0
 
 

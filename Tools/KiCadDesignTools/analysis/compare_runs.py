@@ -30,6 +30,9 @@ Higher is better: nets built (busroute built.nets), a group's verdict ok, balls 
 status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out). Everything else
 (lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
 missing on one side counts as 0.
+On trial (listed_only(), RTE-20): lower is better, but a value that moved the wrong way is listed apart ("试行指标变差",
+marked "~") and does not count as worse: the band metrics of a busroute build (metrics.json "bands", per band and
+layer: gap_variation, width_consistency, area_ratio; busroute.band_metrics).
 
 Exit code 1 = something got worse (0 with --report-only), 0 = nothing worse (differences are listed), 2 = nothing to
 compare.
@@ -95,6 +98,9 @@ def metrics_probe(m):
     for g, t in sorted((L.get("groups") or {}).items()):  # a reference group's spread is its window to the clock
         if isinstance(t, dict) and t.get("spread") is not None:
             r[("span." if g in refs else "spread.") + g] = t["spread"]
+    for b in m.get("bands") or []:                        # busroute.band_metrics, per band and layer (listed only)
+        for k in BAND_KEYS:
+            r["band.%s.%s.%s" % (b.get("band"), b.get("layer"), k)] = b.get(k)
     r["findings"] = len(m.get("findings") or [])
     r["hard_findings"] = m.get("hard_findings")
     r["ok"] = m.get("ok")
@@ -171,6 +177,13 @@ TS_DEFECTS = {"off-grid", "staircase", "sharp", "crowded", "tiny", "arc-joint"}
 PLACE_LISTS = {"outside", "overlap", "no_courtyard", "hole", "keepout", "under"}
 COUNT_HEADS = {"conn", "drc_group", "drc_board", "geometry", "track_shape", "tuning_missing", "violations", "parity",
                "without_via", "findings", "hard_findings", "unconnected", "empty_rules"}
+BAND_KEYS = ("gap_variation", "width_consistency", "area_ratio")    # busroute.band_metrics (issue 88)
+
+
+def listed_only(f, key):
+    """True for an item with a direction that is on trial: moved the wrong way it is listed apart and does not count
+    as worse (the band metrics of a busroute build, RTE-20)."""
+    return os.path.basename(f) == "metrics.json" and key.split(".", 1)[0] == "band" and key.rsplit(".", 1)[-1] in BAND_KEYS
 
 
 def direction(f, key, x, y):
@@ -180,6 +193,8 @@ def direction(f, key, x, y):
     head = key.split(".", 1)[0]
     if name == "metrics.json":
         if head in ("conn", "drc_group", "drc_board", "geometry", "tuning_missing", "spread") or key in ("findings", "hard_findings"):
+            return LOWER
+        if listed_only(f, key):
             return LOWER
         if head == "track_shape":
             return LOWER if key.split(".", 1)[1] in TS_DEFECTS else None
@@ -251,7 +266,7 @@ def main(argv):
     if not A and not B:
         print("nothing to compare in %s / %s" % (a.a, a.b))
         return 2
-    report, ndiff, bad, body = {}, 0, [], []
+    report, ndiff, bad, trial, body = {}, 0, [], [], []
     for f in sorted(set(A) | set(B)):
         if f not in A or f not in B:
             body.append("%-48s only in %s" % (f, "A" if f in A else "B"))
@@ -260,12 +275,18 @@ def main(argv):
         x, y = A[f], B[f]
         rows = [(k, x.get(k), y.get(k)) for k in sorted(set(x) | set(y)) if not same(x.get(k), y.get(k), a.tol)]
         wr = [(k, p, q) for k, p, q in rows if worse(f, k, p, q, x, y, a.tol)]
+        tr = [r for r in wr if listed_only(f, r[0])]      # on trial: listed apart, not counted
+        wr = [r for r in wr if not listed_only(f, r[0])]
         bad += [(f, k, p, q, direction(f, k, x, y)) for k, p, q in wr]
-        wk = {k for k, _, _ in wr}
+        trial += [(f, k, p, q, direction(f, k, x, y)) for k, p, q in tr]
+        wk, tk = {k for k, _, _ in wr}, {k for k, _, _ in tr}
         report[f] = {"keys": len(set(x) | set(y)), "differences": [[k, p, q] for k, p, q in rows], "worse": [[k, p, q] for k, p, q in wr]}
-        body.append("%-48s %5d values, %d different%s" % (f, len(set(x) | set(y)), len(rows), ", %d worse" % len(wr) if wr else ""))
+        if tr:
+            report[f]["worse_listed_only"] = [[k, p, q] for k, p, q in tr]
+        body.append("%-48s %5d values, %d different%s%s" % (f, len(set(x) | set(y)), len(rows), ", %d worse" % len(wr) if wr else "",
+                                                          ", %d worse on trial (listed only)" % len(tr) if tr else ""))
         for k, p, q in rows[:a.show]:
-            body.append("  %s %s: %r -> %r" % ("!" if k in wk else " ", k, p, q))
+            body.append("  %s %s: %r -> %r" % ("!" if k in wk else "~" if k in tk else " ", k, p, q))
         if len(rows) > a.show:
             body.append("    ... %d more" % (len(rows) - a.show))
         ndiff += len(rows)
@@ -273,6 +294,10 @@ def main(argv):
     print("变差 / worse: %d" % len(bad))
     for f, k, p, q, d in bad:
         print("  %s  %s: %r -> %r  (%s is better)" % (f, k, p, q, d))
+    if trial:
+        print("试行指标变差（只列出，不判失败）/ worse on trial, listed only: %d" % len(trial))
+        for f, k, p, q, d in trial:
+            print("  %s  %s: %r -> %r  (%s is better)" % (f, k, p, q, d))
     print("\n".join(body))
     if a.json:
         json.dump(report, open(a.json, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
