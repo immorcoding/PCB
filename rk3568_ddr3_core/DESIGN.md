@@ -5,7 +5,7 @@
 TOOLS.md，未核对项和风险在 OPEN.md；引脚表、摆位、等长分组这类数据文件只写要点并指过去；第 8 节的表必填，由
 project.spec_check 拿它和数据文件互相核对；全文约 200 行以内。 -->
 
-状态：**阶段 1 起草，待用户批准**（2026-12-02，[阶段票 #96](https://github.com/immorcoding/PCB/issues/96)）。板子 spec 是 [#65](https://github.com/immorcoding/PCB/issues/65)；出处里的 `#n` 都是 `immorcoding/PCB` 的 issue，HDG、HS、CHK 是瑞芯微的硬件设计指南、高速设计指南、审查清单（见 [if-ddr3.md](../docs/rule-profiles/if-ddr3.md) 开头）。“待定”的项在 `OPEN.md` 里有一行。
+状态：**阶段 2（原理图）完成待审**（2026-12-03，[阶段票 #97](https://github.com/immorcoding/PCB/issues/97)；阶段 1 见 [#96](https://github.com/immorcoding/PCB/issues/96)）。板子 spec 是 [#65](https://github.com/immorcoding/PCB/issues/65)；出处里的 `#n` 都是 `immorcoding/PCB` 的 issue，HDG、HS、CHK 是瑞芯微的硬件设计指南、高速设计指南、审查清单（见 [if-ddr3.md](../docs/rule-profiles/if-ddr3.md) 开头）。“待定”的项在 `OPEN.md` 里有一行。
 
 ## 1. 范围
 
@@ -37,33 +37,34 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 
 | 位号 | 器件 | 型号 | 封装 | KiCad 库 |
 |---|---|---|---|---|
-| 待定：阶段 2 | SoC | Rockchip RK3568 | FCBGA-636，19 × 19 mm，0.65 mm 球距（正交 28 × 28 格） | `lib/rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm`（取自分支 `integration-rk3568`），636 个焊盘 0.30 mm（[#48](https://github.com/immorcoding/PCB/issues/48)） |
-| 待定：阶段 2 | DDR3L × 2（A、B） | 候选 Micron MT41K256M16TW-107:P（4 Gb x16，1.35 V） | 96 球 FBGA，8 × 14 mm，0.8 mm 球距；摆位禁布按 9 × 14 mm | 焊盘 0.38 mm（#48）；封装待定：阶段 2 |
+| U1 | SoC | Rockchip RK3568 | FCBGA-636，19 × 19 mm，0.65 mm 球距（正交 28 × 28 格） | `rk3568_ddr3_core:BGA-636_19x19mm_Layout28x28_P0.65mm`（板目录 `rk3568_ddr3_core.pretty/`，取自分支 `integration-rk3568`），636 个焊盘 0.30 mm（[#48](https://github.com/immorcoding/PCB/issues/48)）；焊盘带封装内引线长度（第 6 节） |
+| U2（A）、U3（B） | DDR3L × 2 | Micron MT41K256M16TW-107:P（4 Gb x16，1.35 V） | 96 球 FBGA，8 × 14 mm，0.8 mm 球距（规格书 Rev. P 第 27 页）；摆位禁布 9 × 14 还是 8 × 14 在阶段 3 定（`OPEN.md` #32） | `rk3568_ddr3_core:FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm`：KiCad 自带 `Package_BGA:FBGA-96_8x14mm_Layout9x16_P0.8mm` 的焊盘 0.36 改 0.38（#48；`board.toml [[footprints.derived]]`），球位逐球对过规格书 |
 
-“待定：阶段 2”的格子（位号、颗粒封装）在 `OPEN.md` #33。出处：器件 #65、[#29](https://github.com/immorcoding/PCB/issues/29)；颗粒封装 [DDR3 颗粒](../docs/wiki/ddr3-parts.md)（`MT41K p.27`）；禁布 [#34](https://github.com/immorcoding/PCB/issues/34)。
+出处：器件 #65、[#29](https://github.com/immorcoding/PCB/issues/29)，颗粒型号用户 2026-12-03 定（[#97](https://github.com/immorcoding/PCB/issues/97)）；颗粒封装 [DDR3 颗粒](../docs/wiki/ddr3-parts.md)（`MT41K p.27`）、`lib/ddr3_96ball_package.md`；禁布 [#34](https://github.com/immorcoding/PCB/issues/34)。符号由引脚表生成（`board.toml [[schematic.table_symbols]]`）：U1 23 个单元（官方引脚表的 A–W 组），颗粒 3 个单元。
 
 ### 2.2 其余器件
 
 | 位号 | 用途 | 取值 | 封装 |
 |---|---|---|---|
-| 待定：阶段 2 | CK 端接，在分叉点、背面 | CLKP、CLKN 各串 49.9 Ω 1% 到一颗 100 pF 再接地 | 待定：阶段 2 |
-| 待定：阶段 2 | ZQ | 每颗颗粒 240 Ω 1% 贴着球；SoC 的 DDR_RZQ 120 Ω 1% 贴着球 | 待定：阶段 2 |
-| 待定：阶段 2 | VREF | 每个 VREF 球旁 1 nF；VREFCA 分压一份、两颗共用，放在两颗的地址端之间 | 待定：阶段 2 |
-| 待定：阶段 2 | 颗粒 RESET | 1 nF 靠近颗粒的脚 | 待定：阶段 2 |
-| 待定：阶段 2 | SoC 背面去耦 | 大电源按参考原理图“芯片背面”的个数：VDD_CPU 3、VDD_LOGIC 4、VDD_GPU 3、VDD_NPU 2、VCC_DDR 5；小电源每个球一颗，放不下的放到核心区外沿 | 0402 / 0201（第 8 节） |
-| 待定：阶段 2 | 颗粒去耦 | 全放背面，球区正下方和球区外 1.5 mm 内；个数待定：阶段 2（`OPEN.md` #29） | 待定：阶段 2 |
+| R6、R7、C41 | CK 端接，在分叉点、背面 | `DDR_CK_P`、`DDR_CK_N` 各串 49.9 Ω 1%（R6、R7）到网络 `DDR_CK_TERM`，一颗 100 pF C0G（C41）再接地 | 0402 |
+| R1、R2、R3 | ZQ | 颗粒 A、B 各 240 Ω 1%（R1 `DDR_ZQ_A`、R2 `DDR_ZQ_B`）贴着球；SoC 的 `DDR_RZQ`（H7）120 Ω 1%（R3）贴着球 | 0402 |
+| R4、R5；C1、C2、C20、C21；C39、C40 | VREF | VREFCA：2 × 1 kΩ 1% 从 VCC_DDR 分压（R4、R5，网络 `DDR_VREFCA`），一份、两颗共用，放在两颗的地址端之间；VREFDQ 接 SoC 的 `DDR_VREFOUT`（P8）（#28）。每个 VREF 球旁 1 nF（A：C1 VREFCA、C2 VREFDQ；B：C20、C21）；`DDR_VREFOUT` 在 SoC 旁对 VCC_DDR、对地各 1 nF（C39、C40；HDG 第 16 页图 2-15，CHK 10） | 0402 |
+| C3、C22 | 颗粒 RESET | 每颗 1 nF 靠近颗粒的脚（`DDR_RESETN`） | 0402 |
+| C42–C99 | SoC 背面去耦 | 大电源按参考原理图“芯片背面”的个数：VDD_CPU 3、VDD_LOGIC 4、VDD_GPU 3、VDD_NPU 2（都是 100 nF），VCC_DDR 5（100 nF × 2、4.7 µF × 2、10 µF × 1，HDG 第 44 页图 2-50）；小电源每个球一颗 100 nF，41 颗，放不下的放到核心区外沿 | 100 nF 0201，4.7 µF 0402，10 µF 0603 |
+| C4–C19、C23–C38 | 颗粒去耦 | 每颗 16 颗 100 nF，每个电源球旁一颗（照 EVB1，用户 2026-12-03，#97）；全放背面，球区正下方和球区外 1.5 mm 内 | 0402 |
 
-“待定：阶段 2”的格子（位号、封装）在 `OPEN.md` #33，颗粒去耦的个数在 #29。出处：CK 的 RC、ZQ、VREF、RESET 见 if-ddr3 的“拓扑和附属器件”（HDG 第 16–19、178、179 页；CHK 4、13、19–21、43、70–73）；分叉点用过孔、不串 0 Ω（[#55](https://github.com/immorcoding/PCB/issues/55)）；摆在背面和 VREFCA 的位置 #34；SoC 背面去耦 [#52](https://github.com/immorcoding/PCB/issues/52)。
+出处：CK 的 RC、ZQ、VREF、RESET 见 if-ddr3 的“拓扑和附属器件”（HDG 第 16–19、178、179 页；CHK 4、13、19–21、43、70–73）和 [DDR3 的电源](../docs/wiki/ddr3-power.md) 的 VREF 一节；VREFDQ 来自 VREFOUT、VREFCA 2 × 1 kΩ 见 [#28](https://github.com/immorcoding/PCB/issues/28)；分叉点用过孔、不串 0 Ω（[#55](https://github.com/immorcoding/PCB/issues/55)）；摆在背面和 VREFCA 的位置 #34；SoC 背面去耦 [#52](https://github.com/immorcoding/PCB/issues/52)。CK 阻容值、背面去耦中 HDG 没给的容值、封装尺寸的取法见 `OPEN.md` #28、#35。原理图页面在 `sch/`（`board.toml [schematic] pages`）。
 
 ### 2.3 引脚分配和换位
 
-636 个球全部按官方引脚表画进原理图（阶段 2）。引脚表现存 `lib/rk3568_pins.json`（取自分支 `integration-rk3568`；`ref` 列按 #52 更正后再用，阶段 2 转成 `pins.csv`），封装内引线 `lib/rk3568_pin_length_mm.json`（`RK3568_Package_PinLength_V1.0`，Draft）。
+636 个球全部按官方引脚表画进原理图（阶段 2）。引脚表 `lib/rk3568_pins.json`（官方 PinOut V1.1，取自分支 `integration-rk3568`），符号用的 `lib/rk3568_pins.csv` 由它转出（5 个类型为空的电源球 V11、U9、V18、R21、U20 按 AIoT 原理图记 `PI`）；球到网络 `nets_u1.csv`（电源球照 `lib/rk3568_power_balls.csv` 的 `net` 列，不用 JSON 的 `ref` 列）、颗粒 `nets_u2.csv`、`nets_u3.csv`（`lib/ddr3_96ball_pins.csv`）。封装内引线 `lib/rk3568_pin_length_mm.json`（`RK3568_Package_PinLength_V1.0`，Draft）写进 U1 封装的焊盘（`board.toml [schematic.pad_to_die]`）。
 
 | 项 | 取值 | 出处 |
 |---|---|---|
 | 字节组对应 | SoC 字节组 0、1 → 颗粒 A；2、3 → 颗粒 B | #34 |
 | 换位 | 只做字节组内 DQ 对调（写进 `swap.csv`）；DM、DQS 随字节组整体换、两颗之间换字节组不做；地址命令不换 | [#51](https://github.com/immorcoding/PCB/issues/51)；if-ddr3 |
-| 网络名 | 电源照官方 AIoT 参考原理图（球上 22 路）；差分对 `_P` / `_N` | #65；#52 |
+| 网络名 | DDR：SoC 引脚名里的 DDR3 别名、前缀 `DDR_`（`DDR_DQ0`…`DDR_DQ31`、`DDR_DM0`…`3`、`DDR_DQS0_P` / `_N`…、`DDR_A0`…`DDR_A14`、`DDR_BA0`…`2`、`DDR_RASN`、`DDR_CASN`、`DDR_WEN`、`DDR_CKE`、`DDR_CS0N`、`DDR_ODT0`、`DDR_RESETN`、`DDR_CK_P` / `_N`）；不连：`DDR3_A15`、`DDR3_CS1n`、`DDR3_ODT1`、ECC 11 球。电源照官方 AIoT 参考原理图球侧的名字（23 个供电网络加 `VDD_CPU_COM`、`GND`；#52 写的 22 路见 `OPEN.md` #36）；6 个 `DDRPHY_VDDQL` 接 `VCC_DDR`，`AB24 TVSS` 接 `GND`；颗粒 VDD、VDDQ 接 `VCC_DDR`，VSS、VSSQ 接 `GND` | #65；#52；#97 网络名口径 |
+| 数据位对应 | 颗粒的 DQ0–7、LDM、LDQS 接本颗的低字节组，DQ8–15、UDM、UDQS 接高字节组，组内先按直连（`swap.csv`，列 `ref,sdram,net`）；扇出后组内对调同时改 `swap.csv` 和 `nets_u2.csv` / `nets_u3.csv` | #34；#51；#97 |
 
 ### 2.4 连接器
 
@@ -117,7 +118,7 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 
 ## 6. 等长分组
 
-拓扑：数据、DM、DQS 点对点；地址、控制、CK 走 T 型，分叉点是过孔，不要 VTT（if-ddr3；#55）。长度窗口在 `length_groups.json`、差分对在 `board.toml [[pairs.group]]`，由 `len_rules` 写成规则；两者要网络名，在阶段 2 原理图定名后写（`OPEN.md`）。容差的数值在第 8 节，出处 [#35](https://github.com/immorcoding/PCB/issues/35)。
+拓扑：数据、DM、DQS 点对点；地址、控制、CK 走 T 型，分叉点是过孔，不要 VTT（if-ddr3；#55）。长度窗口在 `length_groups.json`（字节组 4 组按差分对平均作基准；地址命令、控制和 DQS 对 CK 按路径量，`by_path`）、差分对在 `board.toml [[pairs.group]]`（`ddr3_pair`），由 `len_rules` 写成规则；网络类 `DDR3`、`DDR3_DIFF` 的成员在 `board.toml [netclass_patterns]`。`DDR_RESETN` 走 T 型（第 1 节 27 根之一）、进 `DDR3` 类，不在任何等长组（#35 没给它窗口）。容差的数值在第 8 节，出处 [#35](https://github.com/immorcoding/PCB/issues/35)。
 
 | 总线 | 分组和基准 | 最大长度 | 蛇形 | 层 |
 |---|---|---|---|---|
@@ -147,7 +148,7 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 | DDR 线到异网络过孔盘 | 规则区外 ≥ 0.15 mm；球区内不适用 | `ddr3_via_clearance` |
 | 区外 DDR 线宽（按层，正好等于，报错） | 规则区外：`DDR3` 类 L1、L6 0.15，L4 0.134；`DDR3_DIFF` 类 L1、L6 0.104，L4 0.103；碰到规则区的线（含跨边的）按区内规则 | `ddr3_width_outer`、`ddr3_width_l4`、`ddr3_diff_width_outer`、`ddr3_diff_width_l4`（L4 在规则文件里写 `In3.Cu`） |
 | DDR 线距（2 倍 / 3 倍线宽） | 不写成 DRC 规则：走线指标查，见第 8 节“DDR 线距”一行 | 无（硬下限是区外网络类的 0.127） |
-| BGA 焊盘阻焊扩展 | 0 | 阶段 3（`place.toml [pads]`） |
+| BGA 焊盘阻焊扩展 | 0（U1、U2、U3） | `place.toml [pads] mask_margin_zero`（阶段 2 填，布局一步施加） |
 | 盘中孔 | 只有背面去耦电容的焊盘压在球的过孔上 | 不需要规则 |
 | 分叉过孔带 | 设成规则区，豁免线距 | 阶段 8 |
 
