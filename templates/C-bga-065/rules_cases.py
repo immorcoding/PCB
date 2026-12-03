@@ -29,7 +29,10 @@ apart pass and - 0.01 fail. An area whose widest width is above its narrowest al
 the first area of each further group gets the cases that prove its group's four rules and that the rules after the
 block still win there (q02 .. q08: 0.05 across its edge, the two clearances, PWR 0.3 inside, XTAL 0.2 inside, the
 two small vias). With the template's values in every area (no area values) the cases, their numbers and expectations
-are those of before issue 130.
+are those of before issue 130. Places in a further area (x1, y1, x2 of AREAS): rows y1 + 2, + 3, + 4 from x1 + 2 to
+x1 + 6; the q cases: row y1 + 5 across the east edge (x2 - 2 .. x2 + 1), pairs on rows y1 + 8 and y1 + 9 (x1 + 2 ..
+x1 + 5), vias on row y1 + 10 at x1 + 2, + 4, + 6, row y1 + 11 from x1 + 2 to x1 + 9; a board's own cases inside an
+area keep clear of these.
 
 A case's expected violations per phase are {(violation type, rule name or None)}: static = the hand-written rules
 only, window = after len_rules. Layers by L name, mm.
@@ -155,13 +158,13 @@ def build(f, cfg, board):
         f.case("q02" + q, "0.05 跨过规则区 %s 的边：碰到规则区也不能低于 %s" % (name, g(b.w)), {(W, R("bga_width", name))})
         f.trk("Q02" + n, (x2 - 2, y1 + 5), (x2 + 1, y1 + 5), 0.05)
         f.case("q03" + q, "规则区 %s 内两根 %s 的线，间距 %s" % (name, g(b.w), g(b.clr + 0.01)))
-        f.pair("Q03A" + n, "Q03B" + n, x1 + 2, y1 + 6, b.w, round(b.clr + 0.01, 4), 3)
+        f.pair("Q03A" + n, "Q03B" + n, x1 + 2, y1 + 8, b.w, round(b.clr + 0.01, 4), 3)
         f.case("q04" + q, "规则区 %s 内间距 %s：低于 %s" % (name, g(b.clr - 0.01), g(b.clr)), {(C, R("bga_clearance", name))})
-        f.pair("Q04A" + n, "Q04B" + n, x1 + 2, y1 + 7, b.w, round(b.clr - 0.01, 4), 3)
+        f.pair("Q04A" + n, "Q04B" + n, x1 + 2, y1 + 9, b.w, round(b.clr - 0.01, 4), 3)
         f.case("q05" + q, "PWR 类 0.3 整段在规则区 %s 内（电源线在区内不受区内线宽限制）" % name)
-        f.trk(f.class_net("PWR"), (x1 + 2, y1 + 8), (x1 + 6, y1 + 8), 0.3)
+        f.trk(f.class_net("PWR"), (x1 + 2, y1 + 11), (x1 + 5, y1 + 11), 0.3)
         f.case("q06" + q, "晶振线 0.2 在规则区 %s 内：晶振线固定 0.254，规则区的规则之后仍然是它" % name, {(W, "xtal_width")})
-        f.trk(f.class_net("XTAL"), (x1 + 2, y1 + 9), (x1 + 6, y1 + 9), 0.2)
+        f.trk(f.class_net("XTAL"), (x1 + 6, y1 + 11), (x1 + 9, y1 + 11), 0.2)
         (d2, h2) = b.via
         f.case("q07" + q, "%s / %s 在规则区 %s 内：小于批准的 %s" % (g(d2 - SMALLER), g(h2), name, g(d2)),
                {(D, R("bga_via", name)), (A, R("bga_via", name))})

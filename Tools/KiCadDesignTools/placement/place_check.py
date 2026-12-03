@@ -545,13 +545,13 @@ def spacing(a, board, placed, L):
     # the report's "inside": one set when the areas agree (as before issue 130: also without areas, from the
     # in-area values the rule file gives or its floors), else {area: set}
     rnd = lambda d: {k: round(x, 4) for k, x in d.items()}
-    inside = {n: rnd(d) for n, d in need.items() if n is not None}
-    if len({str(d) for d in inside.values()}) != 1:
+    ins = {n: rnd(d) for n, d in need.items() if n is not None}
+    if len({str(d) for d in ins.values()}) != 1:
         u = pr.uniform()
-        inside = inside or ({} if u is None else rnd({"track": u.w + 2 * u.clr, "via": u.via[0] + 2 * u.clr}))
+        ins = ins or ({} if u is None else rnd({"track": u.w + 2 * u.clr, "via": u.via[0] + 2 * u.clr}))
     else:
-        inside = next(iter(inside.values()))
-    return {"need": {"outside": rnd(need[None]), "inside": inside},
+        ins = next(iter(ins.values()))
+    return {"need": {"outside": rnd(need[None]), "inside": ins},
             "areas": [n for n, _ in areas], "big_cap_min": big, "big_caps": sorted(bigs), "pairs_checked": n_pairs,
             "count": len(counted), "pairs": counted, "same_net": same_net, "bga_field": field}
 

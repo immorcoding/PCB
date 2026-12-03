@@ -13,7 +13,7 @@ rule areas, every object wholly inside the area, with the expectation written by
 
 The two tracks of t6 / t7 are each area's narrowest width (0.09, 0.09, 0.1016). Case ids t<k>.<area letter>; places:
 in AREA_A the free corner x 17.2 .. 20.5, y 19.2 .. 21.7 of the profile's first area, in the others the south-east
-corner (x2 - 5, y2 - 4).
+corner (from x2 - 5, y2 - 3 in AREA_B, y2 - 4.5 in AREA_C: clear of the profile's cases there).
 """
 
 W, C = "track_width", "clearance"
@@ -36,7 +36,7 @@ def cases(f, cfg, X):
     names = cfg.rule_areas()
     for i, name in enumerate(names):
         x1, y1, x2, y2 = f.areas[name]
-        x0, y0 = (17.2, 19.2) if i == 0 else (x2 - 5, y2 - 4)
+        x0, y0 = [(17.2, 19.2), (x2 - 5, y2 - 3), (x2 - 5, y2 - 4.5)][min(i, 2)]
         w, exp = TABLE[name]
         tag = "." + name[-1]
 
