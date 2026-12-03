@@ -3,14 +3,22 @@
     Profile.from_project(board.kicad_pcb)   reads <board>.kicad_pro and <board>.kicad_dru next to the board
 
 Where each number comes from:
-  inside a rule area   track width, clearance, via        the .kicad_dru rules that test enclosedByArea /
-                                                           intersectsArea (fallback: the board-level floors
-                                                           of the .kicad_pro, which are the in-area values)
+  inside a rule area   track width, clearance, via        the .kicad_dru rules whose condition holds only inside a
+                                                           rule area (rules.condition.area_scope "in"): track width
+                                                           exactly (min = max) when an enclosedByArea term must hold,
+                                                           clearance when an intersectsArea term must hold, via when
+                                                           also A.Type == 'Via' must; a rule with negated area terms
+                                                           (`!A.intersectsArea(..) && ..`, "out") is an outside-area
+                                                           rule and not read here; a rule whose condition is neither
+                                                           and that sets one of these constraints stops the reading
+                                                           (ConfigError naming the rule; issue 132). Fallback: the
+                                                           board-level floors of the .kicad_pro, the in-area values
   outside              track width, clearance, via        the net class of the net (.kicad_pro); for a tool that
                                                            does not know the net: the narrowest of the classes
                                                            (w_out(), clr_out(), via_out_min())
   everywhere           hole to copper, hole to hole, copper to board edge (.kicad_pro), shortest segment,
-                       plated part holes (hole to copper, hole to hole), via-count, length and skew limits per net
+                       plated part holes (hole to copper, hole to hole: rules that require A.Pad_Type ==
+                       'Through-hole'), via-count, length and skew limits per net
                        (.kicad_dru: rules whose condition only names nets, `A.NetClass == 'X'`, `A.hasNetclass('X')` or
                        `A.NetName == 'pattern'` with * and ?, joined by ||; class and net names compared without regard
                        to case (an assumption, not measured against KiCad);
@@ -22,6 +30,9 @@ A routes file may override any attribute with PROFILE = {"extend": 0.3, ...}.
 """
 import fnmatch, json, os, re
 
+from Tools.KiCadDesignTools.rules import condition
+
+AREA_VALUES = {"track_width", "clearance", "via_diameter", "hole_size"}    # constraints whose in-area value is read here
 _TERM = re.compile(r"\(*\s*(?:A\.NetClass\s*==\s*'([^']*)'|A\.hasNetclass\(\s*'([^']*)'\s*\)|A\.NetName\s*==\s*'([^']*)')\s*\)*", re.I)     # property names: any case (docs/wiki/kicad-rules-drc.md)
 
 
@@ -67,6 +78,7 @@ class Profile:
         self.area_names = None                              # None = every named rule area without a keep-out flag
         self.limits = {}                                    # class -> {"length_max": mm, "via_max": n} (rules on one class)
         self.net_rules = []                                 # (rule name, [("class" | "name", value)], {key: limit}) in file order
+        self.area_rules = []                                # (rule name, "none" | "in" | "out" | "unclear"), rules.condition
         self.sources = {}
         self._cls = {}
 
@@ -150,20 +162,31 @@ class Profile:
             cons = {}
             for k in re.finditer(r"\(constraint\s+(\w+)((?:\s*\(\w+\s+[-\d.]+(?:mm)?\))*)", body):
                 cons[k.group(1)] = {a: float(b) for a, b in re.findall(r"\((\w+)\s+([-\d.]+)", k.group(2))}
-            names += re.findall(r"(?:intersectsArea|enclosedByArea)\('([^']+)'\)", cond)
-            inside, touch = "enclosedByArea" in cond, "intersectsArea" in cond
+            names += re.findall(r"(?:intersectsArea|enclosedByArea)\('([^']+)'\)", cond)     # in or out: the board's areas
+            # what the condition says about rule areas, from its structure (issue 132): a negated area term
+            # (`!A.intersectsArea(...)`, an outside-area rule) is not an in-area rule; a condition that is neither is
+            # refused when the rule sets a value read here, never guessed
+            sc = condition.area_scope(cond)
+            self.area_rules.append((m.group(1), sc.kind))
+            if sc.kind == "unclear" and AREA_VALUES & set(cons):
+                from Tools.KiCadDesignTools.core.config import ConfigError
+                raise ConfigError("rule %r: cannot tell whether it is a rule-area rule (%s): %s; write its area terms as "
+                                  "`(A.f('X') || ...)` for inside or `!A.f('X') && ...` for outside"
+                                  % (m.group(1), sc.why, cond))
+            inside, touch = sc.kind == "in" and sc.enclosed, sc.kind == "in" and sc.touch
             tw = cons.get("track_width", {})
             if inside and "min" in tw and tw.get("min") == tw.get("max"):
                 self.w_area = tw["min"]
             if touch and "min" in cons.get("clearance", {}):
                 self.clr_area = cons["clearance"]["min"]
-            if inside and "Via" in cond and "min" in cons.get("via_diameter", {}) and "min" in cons.get("hole_size", {}):
+            if inside and condition.requires(cond, "A.Type", "Via") and "min" in cons.get("via_diameter", {}) and "min" in cons.get("hole_size", {}):
                 self.via_area = (cons["via_diameter"]["min"], cons["hole_size"]["min"])
             if "min" in cons.get("track_segment_length", {}):
                 self.min_seg = cons["track_segment_length"]["min"]
-            if "Through-hole" in cond and "min" in cons.get("hole_clearance", {}):
+            th = condition.requires(cond, "A.Pad_Type", "Through-hole")
+            if th and "min" in cons.get("hole_clearance", {}):
                 self.pth_hole_clr = cons["hole_clearance"]["min"]
-            if "Through-hole" in cond and "min" in cons.get("hole_to_hole", {}):
+            if th and "min" in cons.get("hole_to_hole", {}):
                 self.pth_hole_hole = cons["hole_to_hole"]["min"]
             terms = _net_terms(cond)
             lim = {}
@@ -187,5 +210,6 @@ class Profile:
                 "plane_web": self.plane_web, "slot_max": self.slot_max, "tracks_per_channel": self.tracks_per_channel,
                 "area_free_classes": list(self.area_free_classes),
                 "area_names": self.area_names, "limits": self.limits,
+                "area_rules": {r: k for r, k in self.area_rules if k != "none"},
                 "net_rules": [{"rule": r, "nets": ["%s %s" % t for t in terms], "limits": lim} for r, terms, lim in self.net_rules],
                 "sources": self.sources}

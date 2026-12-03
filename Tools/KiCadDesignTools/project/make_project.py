@@ -9,8 +9,10 @@ widths, via sizes and net classes Default / PWR / XTAL are the profile's values,
 
   .kicad_pro   the template's, plus: board-level floors that differ from the profile ([project.floors], optional),
                track widths and via sizes when the board sets its own ([project], optional), differential pairs
-               ([project.diff_pairs]), net classes ([netclasses]: a class of the template is changed in place, a new
-               one is added after them) and the net-class membership ([netclass_patterns], partly from pins.csv)
+               ([project.diff_pairs]: width, gap, via_gap), net classes ([netclasses]: a class of the template is
+               changed in place, a new one is added after them; a class with diff_pair = "<pair>" takes that pair's
+               width as its track and pair width, its gap and its via_gap as diff_pair_gap / diff_pair_via_gap) and
+               the net-class membership ([netclass_patterns], partly from pins.csv)
   .kicad_pcb   empty board from the template's, with the copper layers of [layers] and the fab stackup [board]
                stackup (Tools/KiCadDesignTools/data/stackups/; true thicknesses: KiCad's length rules add the height of
                every via, so a default stackup gives wrong lengths); on an existing board only the copper rows of the
@@ -130,7 +132,7 @@ def make_pro(cfg, path):
                 c[k] = nc[k]
         if nc.get("diff_pair"):
             p = pairs[nc["diff_pair"]]
-            c.update(track_width=p["width"], diff_pair_width=p["width"], diff_pair_gap=p["gap"])
+            c.update(track_width=p["width"], diff_pair_width=p["width"], diff_pair_gap=p["gap"], diff_pair_via_gap=p["via_gap"])
         elif "track_width" in nc:
             c["track_width"] = nc["track_width"]
         if i is None:
