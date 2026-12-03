@@ -1,6 +1,6 @@
 # 接口档：DDR3 / DDR3L
 
-跟着接口走的起点值，和球距无关；规格档（A / B / C）管球距和工艺。做法在 `docs/shape/`（主要是 [走线 · high-speed](../shape/routing.high-speed.md)、RTE-5、RTE-11、RTE-19、LAY-11、PWR-5），每块板的取值写进它的 `DESIGN.md` 第 7.2 节。
+跟着接口走的起点值，和球距无关；规格档（A / B / C）管球距和工艺。做法在 `docs/shape/`（主要是 [走线 · high-speed](../shape/routing.high-speed.md)、RTE-5、RTE-11、RTE-19、LAY-11、PWR-5），每块板的取值写进它的 `DESIGN.md` 第 8 节。
 
 状态：**还没有在板上验证**。数值 2026-11-26 在[高速规则票](https://github.com/immorcoding/PCB/issues/43)上定，等长窗口在[时序预算票](https://github.com/immorcoding/PCB/issues/35)上定，对象是 RK3568 + 两颗 16 位 DDR3L（T 型，DDR3L-1600）。2026-11-27 补了包地的画法（[包地原型票](https://github.com/immorcoding/PCB/issues/47)）、差分对的起点值（[差分对原型票](https://github.com/immorcoding/PCB/issues/37)、[差分对工具票](https://github.com/immorcoding/PCB/issues/36)）和位交换的口径（[换位规则调研](https://github.com/immorcoding/PCB/issues/51)）。2026-11-28 补了字节组换层的过孔阵（[过孔阵原型票](https://github.com/immorcoding/PCB/issues/53)）、T 型分叉点用过孔（[分叉过孔位分配票](https://github.com/immorcoding/PCB/issues/55)）和 T 型主干、分支的层与分叉过孔带（[分叉过孔阵原型票](https://github.com/immorcoding/PCB/issues/59)）。
 
@@ -34,7 +34,7 @@
 | 蛇形腿间距 | 数据、地址边到边 2 倍线宽；CLK、DQS 3 倍 | 用户 2026-11-26 定，沿用上面的倍数；瑞芯微没有单独给 |
 | BGA 规则区内 | 豁免，每根线报收窄段的长度 | 各家都允许出线区放松 |
 | 表层包地 | DQS、CLK 全程包地；DQ / DM 走 G-S-S-G（S-S ≥ 2 倍线宽，G-S 1 倍线宽）；地线每 200 mil（5.08 mm）内有地过孔。默认照做 | HDG 第 179、180 页；CHK 项 41、45 |
-| 表层包地的画法 | 默认宽地线：一对里两根 DQ 相距 0.30 mm，隔着地的两根信号相距 0.70 mm（地铜 0.40 mm，放 0.4 / 0.2 过孔，线到过孔盘 0.15）；DQS 对两侧都是 0.70 的间隙，DM 单独一格（G-S-G）。地铜优先由 L1 / L6 的 GND 铺铜形成（铺铜到信号 0.15 mm），铺铜到不了的地方画同样宽度的 GND 走线。地过孔由脚本打在每条铜条上，间隔 ≤ 2.54 mm（上限 5.08 mm），在铺铜之前打。从相邻两根信号展开到 0.70 的位置开始包，可以在规则区内，球区内不铺；两头不包地的一段逐根报长度。窄地线（0.15 mm、间隙 0.45 mm、中间不打孔）不是走线时自选的画法：先修订 DESIGN.md、用户同意后再用。本板取值写进 DESIGN.md 第 7.2 节 | 用户 2026-11-27 定（[包地原型票](https://github.com/immorcoding/PCB/issues/47)）；官方板是 4 mil 的 GND 走线、过孔间隔中位 2.45 mm |
+| 表层包地的画法 | 默认宽地线：一对里两根 DQ 相距 0.30 mm，隔着地的两根信号相距 0.70 mm（地铜 0.40 mm，放 0.4 / 0.2 过孔，线到过孔盘 0.15）；DQS 对两侧都是 0.70 的间隙，DM 单独一格（G-S-G）。地铜优先由 L1 / L6 的 GND 铺铜形成（铺铜到信号 0.15 mm），铺铜到不了的地方画同样宽度的 GND 走线。地过孔由脚本打在每条铜条上，间隔 ≤ 2.54 mm（上限 5.08 mm），在铺铜之前打。从相邻两根信号展开到 0.70 的位置开始包，可以在规则区内，球区内不铺；两头不包地的一段逐根报长度。窄地线（0.15 mm、间隙 0.45 mm、中间不打孔）不是走线时自选的画法：先修订 DESIGN.md、用户同意后再用。本板取值写进 DESIGN.md 第 8 节 | 用户 2026-11-27 定（[包地原型票](https://github.com/immorcoding/PCB/issues/47)）；官方板是 4 mil 的 GND 走线、过孔间隔中位 2.45 mm |
 
 ## 差分对
 
