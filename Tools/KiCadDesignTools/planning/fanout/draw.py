@@ -21,6 +21,13 @@ which starts with the fan-out's lead (planning.fanout.read `lead`). Each BGA is 
 as it stands on the board; the part must be the one the fan-out was made for (same array, same net on every ball
 that carries copper), else nothing is written (exit 2).
 
+Shared vias (issue 128): the dog-bones of the balls that share one via (of the via's net, ending on it) go into a KiCad
+group of their own, fanout_shared_via_<ref>_<ball>_<ball> (written with the copper, removed with it on the next run).
+The profile-C rule file's corner_shared_via lets two tracks meet at 90 degrees when both are members of such a group:
+DRC's corner check compares the two tracks of a corner (A and B), and nothing else on a track tells a dog-bone at a
+shared via from the same two tracks without the via (docs/tools.md K68). A routes file that later owns the via's net
+replaces those dog-bones with its own tracks, outside the group: their corner is reported again.
+
 Exit code: 0 written; 2 data (no product, another part, KiCad's lock); 3 --check: the product is not what the
 geometry step gives.
 """
@@ -30,15 +37,33 @@ from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data, read
 
 GROUP = "fanout"
+# The KiCad groups of the dog-bones of each shared via: "<SHARED>_<ref>_<ball>_<ball>...". The profile-C rule file's
+# exception corner_shared_via (issue 128) lets two tracks that are both in such a group meet at 90 degrees.
+SHARED = "fanout_shared_via"
+
+
+def shared_name(ref, balls):
+    return "%s_%s_%s" % (SHARED, ref, "_".join(balls))
 
 
 def copper(fan, board):
-    """The product as busroute's writer takes it: ([(net, layer, a, b, width)], [(net, pos, diameter, drill, False)])."""
-    segs, vias = [], []
+    """The product as busroute's writer takes it: ([(net, layer, a, b, width)], [(net, pos, diameter, drill, False)],
+    KiCad groups [(name, [index into the segments])]: one per shared via (two or more balls), its balls' dog-bones of
+    the via's net that end on it."""
+    segs, vias, kgroups = [], [], []
     for ref in fan.refs:
         D = fan.prod["bga"][ref]
         pads = {p.num: p for p in board.by_ref[ref]}
+        shared = {}                                             # ball -> its shared via, (net, pos), group index
+        for v in D["vias"]:
+            if len(v["balls"]) > 1:
+                kgroups.append((shared_name(ref, v["balls"]), []))
+                for name in v["balls"]:
+                    shared[name] = (v["net"], tuple(v["pos"]), len(kgroups) - 1)
         for t in D["tracks"]:
+            sv = shared.get(t["ball"]) if t["role"] == "bone" else None
+            if sv and sv[0] == t["net"] and sv[1] in (tuple(t["pts"][0]), tuple(t["pts"][-1])):
+                kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
             for name in t["ball"].split("-"):
                 if name not in pads or (pads[name].net or None) != t["net"]:
                     raise read.ReadError("%s.%s carries %s on the board, the fan-out was made for %s: run assign and geometry again" % (
@@ -50,7 +75,7 @@ def copper(fan, board):
                 segs.append((t["net"], t["layer"], a, b, w))
         for v in D["vias"]:
             vias.append((v["net"], fan.at(ref, v["pos"]), v["size"], v["drill"], False))
-    return segs, vias
+    return segs, vias, [g for g in kgroups if len(g[1]) > 1]
 
 
 def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, log=print):
@@ -83,10 +108,11 @@ def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, lo
     if b.locked() and not ignore_lock:
         raise read.ReadError("KiCad has this project open (~*.lck next to the board): nothing was written")
     fan = read.load(cfg.dir, board=b, geom=path)
-    segs, vias = copper(fan, b)
-    w = write(board_path, board_path, GROUP, segs, vias, [], cfg.origin, b.cu, shared=True)
-    log("fanout draw: %s: %d segments, %d vias written (group %s; %d old items removed); BGAs %s" % (
-        os.path.basename(board_path), w["segments"], w["vias"], GROUP, w["removed"],
+    segs, vias, kgroups = copper(fan, b)
+    w = write(board_path, board_path, GROUP, segs, vias, [], cfg.origin, b.cu, shared=True, kgroups=kgroups)
+    log("fanout draw: %s: %d segments, %d vias written (group %s; %d old items removed); %d shared vias' dog-bones "
+        "grouped (%s*); BGAs %s" % (
+        os.path.basename(board_path), w["segments"], w["vias"], GROUP, w["removed"], len(kgroups), SHARED,
         ", ".join("%s at (%.4f, %.4f)" % (r, fan.centre[r][0], fan.centre[r][1]) for r in fan.refs)))
     return 0
 

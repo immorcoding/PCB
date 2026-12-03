@@ -24,7 +24,7 @@ inside it), deleted afterwards unless a check fails.
      bga_width_inside / bga_via with enclosedByArea; the board's rule and every byte outside the block kept); a second
      run writes nothing; the board's rule taken out again before F.
   F  rules.fixture on that board (KiCad DRC, about a minute): 0 mismatches; the third area's cases w12.3, w13.3,
-     v06.3 placed; the class-net cases (w07 ... w10) by their own nets (PWR_W07 ...), not a board's.
+     v06.3 placed; the shared-via exception's cases k03 ... k07 (issue 128) placed and as expected; the class-net cases (w07 ... w10) by their own nets (PWR_W07 ...), not a board's.
      --full also: the fixture on the board without rule areas (no area case; the crystal cases outside), 0 mismatches.
   G  `init --from templates/demo_board`: the demo board's data files, its name replaced, pins.csv byte for byte.
 
@@ -222,7 +222,7 @@ def main(full=False):
         first = text.splitlines()[0] if text else ""
         want(code == 0 and "0 项不符" in first, "F fixture, three areas: exit %s\n%s" % (code, "\n".join(
             l for l in text.splitlines() if l.startswith(("规则基准板", "FAIL", "规则区"))) or text[-800:]))
-        for cid in ("w12.3", "w13.3", "v06.3", "w12 ", "v06 "):
+        for cid in ("w12.3", "w13.3", "v06.3", "w12 ", "v06 ", "k03 ", "k04 ", "k05 ", "k06 ", "k07 "):
             want(("ok   %s" % cid) in text, "F case %s not placed or not ok" % cid.strip())
         want("规则区（place.toml [rule_areas]）：%s" % "、".join(AREAS) in text, "F the fixture's rule areas line")
         nets = set(re.findall(r"\b(PWR_W0[78]|XTAL_W(?:09|10))\b", open(os.path.join(d, "out", "fixture3", "fixture.kicad_pcb"),

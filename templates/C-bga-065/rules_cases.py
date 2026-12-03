@@ -1,6 +1,9 @@
 """The rule fixture cases of rule profile C (Tools.KiCadDesignTools.rules.fixture, RUL-2): for each of the template's
-15 rules (C-bga-065.kicad_dru) and the Default class's clearance a case that breaks it and one that obeys it, and
-what is measured instead of DRC (the pour's distance to tracks, the pour connection of pads).
+16 rules (C-bga-065.kicad_dru) and the Default class's clearance a case that breaks it and one that obeys it, and
+what is measured instead of DRC (the pour's distance to tracks, the pour connection of pads). The exception
+corner_shared_via (issue 128) has its case that it lets pass (k03), one that breaks it (k04) and three that it must
+not let pass (k05 a right angle between two tracks like k03's without the via, k06 at a via no balls share, k07 a
+third track at a shared via).
 
 rules.fixture runs build(f, cfg, board) for every board whose board.toml has [board] template = "C-bga-065"; `board`
 is the board's own rules_cases.py, which adds the cases of its own rules through two hooks, called in this order
@@ -22,6 +25,7 @@ A case's expected violations per phase are {(violation type, rule name or None)}
 only, window = after len_rules. Layers by L name, mm.
 """
 
+from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
 from Tools.KiCadDesignTools.rules import drc_probe
 
 # rule areas x1 y1 x2 y2, the board's areas in order: the first two where the cases have always been, the others in a
@@ -112,6 +116,38 @@ def build(f, cfg, board):
     f.trk("N30", (X, 48), (X + 3, 48), 0.2); f.trk("N30", (X + 3, 48), (X + 3, 50), 0.2)
     f.case("k02", "45° 拐角")
     f.trk("N31", (X + 6, 48), (X + 9, 48), 0.2); f.trk("N31", (X + 9, 48), (X + 11, 50), 0.2)
+    # the exception corner_shared_via (issue 128, docs/tools.md K68): two dog-bones of one net that meet on the via
+    # their two balls share, both in a fanout_shared_via* group (planning.fanout.draw groups them so). A board's rule
+    # file without the rule (written before it) reports them as corner_angle.
+    ex = any(r[0] == "corner_shared_via" for r in drc_probe.parse_rules(open(cfg.dru, encoding="utf-8").read()))
+    K, H = ("track_angle", "corner_angle"), 0.325           # half the 0.65 pitch: a dog-bone 0.4596 long
+    x, y = X + 14, 47.5
+    f.case("k03", "两个球共用一个过孔，两条狗骨（同网络，在 %s* 组里）在过孔上成 90°：例外放行" % SHARED, set() if ex else {K})
+    n = f.class_net("PWR")
+    f.pad("K03A", n, x, y, 0.3); f.pad("K03B", n, x, y + 0.65, 0.3); f.via(n, x + H, y + H)
+    f.group(SHARED + "_K03", [f.trk(n, (x, y), (x + H, y + H), 0.254), f.trk(n, (x, y + 0.65), (x + H, y + H), 0.254)])
+    x = X + 17
+    f.case("k04", "同上，两条狗骨成 45°：例外只放到 90°", {("track_angle", "corner_shared_via") if ex else K})
+    n = f.class_net("PWR")
+    f.pad("K04A", n, x, y, 0.3); f.pad("K04B", n, x - 0.1346, y + H, 0.3); f.via(n, x + H, y + H)
+    f.group(SHARED + "_K04", [f.trk(n, (x, y), (x + H, y + H), 0.254), f.trk(n, (x - 0.1346, y + H), (x + H, y + H), 0.254)])
+    x = X + 20
+    f.case("k06", "另一网络的过孔（一个球，不共用）：狗骨和从过孔出去的线成 90°", {K})
+    f.pad("K06", "N75", x, y, 0.3); f.via("N75", x + H, y + H)
+    f.trk("N75", (x, y), (x + H, y + H), 0.2); f.trk("N75", (x + H, y + H), (x + H + 1, y + H - 1), 0.2)
+    x = X + 23
+    f.case("k07", "共用过孔（狗骨成组）上第三条线和一条狗骨成 90°", {K})
+    n = f.class_net("PWR")
+    f.pad("K07A", n, x, y, 0.3); f.pad("K07B", n, x, y + 0.65, 0.3); f.via(n, x + H, y + H)
+    f.group(SHARED + "_K07", [f.trk(n, (x, y), (x + H, y + H), 0.254), f.trk(n, (x, y + 0.65), (x + H, y + H), 0.254)])
+    f.trk(n, (x + H, y + H), (x + H + 1, y + H - 1), 0.254)
+    # as k03 in every property of the two tracks (net class, width, length, direction, pads at the far ends, inside
+    # the rule area), but no via where they meet and no group: a right angle along a track
+    x, y = (17.6, 17.6) if first else (X + 26, y)
+    f.case("k05", "两条和 k03 一样的狗骨在%s相交成 90°，交点没有过孔、不在组里" % ("规则区 %s 内" % first if first else "区外"), {K})
+    n = f.class_net("PWR")
+    f.pad("K05A", n, x, y, 0.3); f.pad("K05B", n, x, y + 0.65, 0.3)
+    f.trk(n, (x, y), (x + H, y + H), 0.254); f.trk(n, (x, y + 0.65), (x + H, y + H), 0.254)
     f.case("s01", "0.05 mm 的短线段", {("track_segment_length", "min_segment")})
     f.trk("N32", (X, 52), (X + 3, 52), 0.2); f.trk("N32", (X + 3, 52), (X + 3.05, 52), 0.2); f.trk("N32", (X + 3.05, 52), (X + 6, 52), 0.2)
 
