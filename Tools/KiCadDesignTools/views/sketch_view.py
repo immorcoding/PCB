@@ -37,15 +37,14 @@ def main(cfg, out):
     plan = Plan(cfg, fan=False)
     W, H = plan.width, plan.height
     hole_r = cfg.datafile("place.toml")["holes"]["r"] if plan.holes else None    # place.toml [holes] r: drawn radius
-    bodies = [(a["label"], a["centre"], a["size"]) for a in plan.areas]
+    bodies = [(a["label"], a["centre"], a["size"], a["margin"]) for a in plan.areas]
     colours = {}
     palette = plt.get_cmap("tab20")
     for layer in sorted({r["layer"] for r in regions if not r["whole"]}):
         fig, ax = plt.subplots(figsize=(12, 12 * H / W))
         ax.add_patch(Rectangle((0, 0), W, H, fill=False, lw=1.5))
-        for name, (cx, cy), (bw, bh) in bodies:
+        for name, (cx, cy), (bw, bh), m in bodies:
             ax.add_patch(Rectangle((cx - bw / 2, cy - bh / 2), bw, bh, fill=False, lw=1, ls="-", ec="0.3"))
-            m = plan.margin
             ax.add_patch(Rectangle((cx - bw / 2 - m, cy - bh / 2 - m), bw + 2 * m, bh + 2 * m, fill=False, lw=0.6, ls="--", ec="0.5"))
             ax.text(cx, cy, name, ha="center", va="center", fontsize=8, color="0.3")
         for hx, hy in (plan.place[ref][:2] for ref in plan.holes):

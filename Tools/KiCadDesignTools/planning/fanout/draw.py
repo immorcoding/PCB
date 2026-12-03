@@ -17,9 +17,11 @@ board writer, so everything else in the file stays byte for byte and a re-run wr
 The copper is one busroute group, GROUP ("fanout"), of the kind that owns no net: a re-run replaces only what the
 group wrote last time (found by position, recorded in <board>.busroute.json), so the copper of other groups on the
 same nets stays, and a routes file that owns a net replaces the fan-out's copper of that net with its own route,
-which starts with the fan-out's lead (planning.fanout.read `lead`). Each BGA is drawn round the centre of the part
-as it stands on the board; the part must be the one the fan-out was made for (same array, same net on every ball
-that carries copper), else nothing is written (exit 2).
+which starts with the fan-out's lead (planning.fanout.read `lead`). Each BGA is drawn round the centre the data give
+it (the product's centre; a core block's product in the block's coordinates, moved by board.toml [core] origin, issue
+71); the part on the board must stand there and be the one the fan-out was made for (same array centred on that
+point, same net on every ball that carries copper), else nothing is written (exit 2). The board folder's own
+fan_geom.json, or its core block's (core/).
 
 Shared vias (issue 128): the dog-bones of the balls that share one via (of the via's net, ending on it) go into a KiCad
 group of their own, fanout_shared_via_<ref>_<ball>_<ball> (written with the copper, removed with it on the next run).
@@ -83,7 +85,7 @@ def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, lo
     cfg = config.load(board_dir)
     if GROUP in [g["name"] for g in cfg.groups]:
         raise read.ReadError("%s: a [[route.group]] named %s: that name is the fan-out's own group" % (cfg.toml, GROUP))
-    path = geom or os.path.join(cfg.dir, "fan_geom.json")
+    path = geom or cfg.data_path("fan_geom.json") or os.path.join(cfg.dir, "fan_geom.json")   # or the core block's
     if check:
         from Tools.KiCadDesignTools.planning.fanout import geometry
         try:

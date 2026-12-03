@@ -28,8 +28,16 @@ copies the busroute bench's profile-C rule files next to it. Expected values, by
   G  place.toml with U2 before its anchor U1 -> place exit 2, says U1 is not listed before U2
   H  a part beside another at rotation 45 -> place exit 2 (multiples of 90 only)
   I  a part with two sides (west_of and north_of) -> place exit 2
+  gap_from = "balls" (issue 71: the gap between the outermost pad centres, as decision #34 gives 7.5 mm):
+  J  U2 and U3 declared 7.5 from U1 with gap_from = "balls" (U1's balls +-6.5; U3 at rotation 90, its balls +-6.0 x
+     +-3.2): U2 x = 25 - 6.5 - 7.5 - 3.2 = 7.8, y = 21; U3 y = 25 - 6.5 - 7.5 - 3.2 = 7.8, x = 21; place_check with
+     J's place.toml: gap 7.5 judged on the ball centres, no failure (exit 0); listed for U2: Fab body gap
+     (25 - 7.5) - (7.8 + 4.5) = 5.2, pad copper 7.5 - 0.2 - 0.2 = 7.1
+  K  must fail: J's board judged by the fixture's place.toml (gap 7.5 between the bodies): U2 and U3 failed "gap"
+     (5.2 between place.toml's bodies), exit 1
+  L  gap_from = "pads" -> place exit 2 (body or balls)
 
-Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 30 s.
+Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 40 s.
 """
 import json, os, re, shutil, sys, tempfile
 import pcbnew
@@ -185,12 +193,37 @@ def main():
             want("%s message" % k, bool(re.search(pat, out)), True)
             if not re.search(pat, out):
                 fails.append("%s output: %s" % (k, " | ".join(out.strip().splitlines()[-3:])))
+
+        # J, K, L: gap_from = "balls"
+        balls = (text.replace('U2 = { west_of = "U1", gap = 7.5,', 'U2 = { west_of = "U1", gap = 7.5, gap_from = "balls",')
+                 .replace('U3 = { north_of = "U1", gap = 7.5,', 'U3 = { north_of = "U1", gap = 7.5, gap_from = "balls",'))
+        want("J place.toml edited", balls.count('gap_from = "balls"'), 2)
+        dj = folder(tmp, "j", balls)
+        rc, out = run("Tools.KiCadDesignTools.placement.place", dj)
+        want("J exit", rc, 0)
+        pj = os.path.join(dj, "bench.kicad_pcb")
+        P, _ = positions(pj)
+        want("J U2 by the ball fields", P.get("U2"), (7.8, 21.0, 0))
+        want("J U3 by the ball fields, turned", P.get("U3"), (21.0, 7.8, 90))
+        rc, B, out = place_check(dj, pj, os.path.join(tmp, "j.json"))
+        want("J place_check exit", rc, 0)
+        want("J U2 gaps", {k: B.get("U2", {}).get(k) for k in ("gap", "ball_gap", "body_gap", "field_gap", "fail")},
+             {"gap": 7.5, "ball_gap": 7.5, "body_gap": 5.2, "field_gap": 7.1, "fail": []})
+        want("J U3 gaps", {k: B.get("U3", {}).get(k) for k in ("gap", "ball_gap", "fail")}, {"gap": 7.5, "ball_gap": 7.5, "fail": []})
+        rc, B, out = place_check(d, pj, os.path.join(tmp, "k.json"))
+        want("K exit", rc, 1)
+        want("K failed", {r: (B.get(r, {}).get("gap"), B.get(r, {}).get("fail")) for r in ("U2", "U3", "R1")},
+             {"U2": (5.2, ["gap"]), "U3": (5.2, ["gap"]), "R1": (2.0, [])})
+        dl = folder(tmp, "l", text.replace('U2 = { west_of = "U1", gap = 7.5,', 'U2 = { west_of = "U1", gap = 7.5, gap_from = "pads",'))
+        rc, out = run("Tools.KiCadDesignTools.placement.place", dl)
+        want("L exit", (rc, bool(re.search(r'gap_from = .pads.*body.*balls', out))), (2, True))
         if fails:
             print("FAIL " + "; ".join(fails))
             return 1
         print("OK place: memories west (5.5, 21) and north (21, 5.5, rot 90) of the main chip, R1 east (35.025, 25); "
               "beside gaps 7.5 / 7.5 / 2.0, ball fields 9.4 / 9.4; layout step without sketch, copper sketch or probe; "
-              "--rot REF=ANGLE and bare angle; must fail: rot, side, along (place_check), order, 45 deg, two sides (place)")
+              "--rot REF=ANGLE and bare angle; gap_from balls: (7.8, 21) and (21, 7.8), judged 7.5 between ball centres; "
+              "must fail: rot, side, along, gap (place_check), order, 45 deg, two sides, gap_from (place)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

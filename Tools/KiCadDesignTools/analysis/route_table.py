@@ -277,7 +277,7 @@ def bus_table(cfg, board_path, odir):
     # straights >= <straight> mm outside the BGA rule areas (place.toml [rule_areas]) on data / mask nets (serpentine
     # candidates). Only these areas are read: the others (the finish step's FIN_ keep-outs, not axis-parallel
     # rectangles) are not the table's and busroute's rule_areas() would refuse them.
-    own = [a["name"] for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", [])]
+    own = [a["name"] for a in cfg.rule_area_decls()]
     areas = b.rule_areas(own)
     data = [n for n in nets if re.match(r"(%s\d+|%s\d)$" % (re.escape(DN), re.escape(MN)), n)]
     st = straights(b, data, areas, STRAIGHT)

@@ -31,7 +31,10 @@ widths, via sizes and net classes Default / PWR / XTAL are the profile's values,
                written before issue 130, byte for byte. Every rule name of the template's rule file (its block
                as written for the board) is looked for in it: missing ones are listed (a warning, the board may have
                dropped a rule on purpose)
-  <lib>.pretty, fp-lib-table   footprints derived from KiCad's stock ones ([[footprints.derived]])
+  <lib>.pretty, fp-lib-table   footprints derived from KiCad's stock ones ([[footprints.derived]]) and made from data
+               ([[footprints.made]]: kinds chip2 and grid, project.footprint, issue 143; checked before anything is
+               written: a fault stops the step, exit 2, naming it; a made footprint no table declares any more is
+               removed; a file this tool did not write is never overwritten)
 
 The .kicad_pro is always regenerated (edit board.toml, not the file; KiCad also rewrites the file when the user closes
 the project, RUL-4). The board is never overwritten without --new-pcb (PROC-13).
@@ -39,6 +42,7 @@ the project, RUL-4). The board is never overwritten without --new-pcb (PROC-13).
 import csv, json, os, re, sys
 
 from Tools.KiCadDesignTools.core import boardtext, config, paths, stackup
+from Tools.KiCadDesignTools.project import footprint
 from Tools.KiCadDesignTools.rules import condition, drc_probe
 
 
@@ -287,7 +291,7 @@ def area_values(cfg, tpl=None):
     out = {}
     where = "%s place.toml [rule_areas]" % cfg.dir
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
-    for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []):
+    for a in cfg.rule_area_decls():
         v = base
         if "width" in a:
             w = a["width"]
@@ -405,26 +409,82 @@ def rule_file(cfg, path):
     return did, [r[0] for r in drc_probe.parse_rules(want) if r[0] not in have], notes
 
 
-def make_footprints(cfg):
-    """The board's footprint library <lib>.pretty: footprints derived from KiCad's stock ones ([[footprints.derived]]),
-    and fp-lib-table naming it. -> the new footprint names."""
-    name = cfg.need("board.lib")
-    lib = os.path.join(cfg.dir, name + ".pretty")
-    os.makedirs(lib, exist_ok=True)
-    made = []
-    for fp in cfg.get("footprints.derived", []):
+def min_clearance(cfg):
+    """(the board's minimum clearance in mm, where it is written): the template's floor min_clearance, or the board's
+    own in [project.floors] (what make_pro writes into the .kicad_pro)."""
+    floors = cfg.get("project.floors", {})
+    if "min_clearance" in floors:
+        return float(floors["min_clearance"]), "%s [project.floors] min_clearance" % cfg.toml
+    d = json.load(open(template(cfg) + ".kicad_pro", encoding="utf-8"))
+    return float(d["board"]["design_settings"]["rules"]["min_clearance"]), "templates/%s min_clearance" % cfg.need("board.template")
+
+
+def plan_footprints(cfg):
+    """Every footprint of the board's library <lib>.pretty, checked before anything is written: ([(name, text, what)],
+    [notes], [names of files this tool wrote earlier that no table declares any more]). The derived ones
+    ([[footprints.derived]]: a stock footprint with other pad sizes) and the made ones ([[footprints.made]]: from
+    data, project.footprint, issue 143). FootprintError (a ConfigError) names every fault: a table's own (no source,
+    pads overlapping or closer than the board's minimum clearance, an unsupported kind ...), a name made twice, a made
+    name that is also a derived one, or that a file of the library holds which this tool did not write (drawn by hand,
+    or edited and saved in KiCad: never overwritten)."""
+    lib = os.path.join(cfg.dir, cfg.need("board.lib") + ".pretty")
+    out, notes, errs = [], [], []
+    derived = list(cfg.get("footprints.derived", []))
+    for fp in derived:
         s = open(os.path.join(paths.KICAD_FP, fp["lib"] + ".pretty", fp["footprint"] + ".kicad_mod"), encoding="utf-8").read()
         a, b = fp["pad_size"]
         old, new = "(size %g %g)" % (a, a), "(size %g %g)" % (b, b)
         assert s.count(old) == fp["pads"], "stock footprint changed"
         s = s.replace(old, new).replace('(footprint "%s"' % fp["footprint"], '(footprint "%s"' % fp["name"], 1)
         assert '(footprint "%s"' % fp["name"] in s
-        open(os.path.join(lib, fp["name"] + ".kicad_mod"), "w", encoding="utf-8", newline="\n").write(s)
-        made.append(fp["name"])
+        out.append((fp["name"], s, "derived"))
+    made = cfg.get("footprints.made", [])
+    if not isinstance(made, list):
+        raise footprint.FootprintError("%s: footprints.made must be [[footprints.made]] tables" % cfg.toml)
+    dnames = {fp["name"] for fp in derived}
+    have = footprint.lib_footprints(lib)
+    clr, clr_where = min_clearance(cfg) if made else (None, "")
+    seen = set()
+    for k, e in enumerate(made):
+        try:
+            m = footprint.Made(e, "%s [[footprints.made]] #%d" % (cfg.toml, k + 1))
+            text, n = footprint.make(m, clr)
+        except footprint.FootprintError as x:
+            errs.append(str(x) + (" (minimum clearance: %s)" % clr_where if "minimum clearance" in str(x) else ""))
+            continue
+        if m.name in seen:
+            errs.append("%s: name made twice" % m.where)
+        seen.add(m.name)
+        if m.name in dnames:
+            errs.append("%s: the name of a derived footprint ([[footprints.derived]]) too" % m.where)
+        elif m.name in have and footprint.generator(have[m.name]) != footprint.GENERATOR:
+            errs.append("%s: %s holds a footprint of that name not written by this tool (generator %s: drawn by hand, or "
+                        "edited and saved in KiCad); rename the table, or delete or rename the file" % (
+                            m.where, os.path.relpath(have[m.name], cfg.dir), footprint.generator(have[m.name])))
+        out.append((m.name, text, "made: %s, %d pads" % (m.kind, len(m.pads))))
+        notes += n
+    if errs:
+        raise footprint.FootprintError("\n".join(errs))
+    stale = [n for n, p in have.items() if n not in seen and footprint.generator(p) == footprint.GENERATOR]
+    return out, notes, stale
+
+
+def make_footprints(cfg, plan=None):
+    """The board's footprint library <lib>.pretty (plan_footprints: derived and made footprints; the made ones no
+    table declares any more removed, hand-made files left alone), and fp-lib-table naming it. -> (the footprints
+    written [(name, what)], the notes, the stale ones removed)."""
+    name = cfg.need("board.lib")
+    lib = os.path.join(cfg.dir, name + ".pretty")
+    fps, notes, stale = plan if plan is not None else plan_footprints(cfg)
+    os.makedirs(lib, exist_ok=True)
+    for n, text, _ in fps:
+        open(os.path.join(lib, n + ".kicad_mod"), "w", encoding="utf-8", newline="\n").write(text)
+    for n in stale:
+        os.remove(os.path.join(lib, n + ".kicad_mod"))
     open(os.path.join(cfg.dir, "fp-lib-table"), "w", encoding="utf-8", newline="\n").write(
         '(fp_lib_table\n\t(version 7)\n\t(lib (name "%s") (type "KiCad") (uri "${KIPRJMOD}/%s.pretty") '
         '(options "") (descr "Project footprints"))\n)\n' % (name, name))
-    return made
+    return [(n, what) for n, _, what in fps], notes, stale
 
 
 def main(argv):
@@ -445,6 +505,7 @@ def run(argv):
     if any(f.endswith(".lck") for f in os.listdir(cfg.dir)):
         sys.exit("KiCad has this project open (lock file present): close it first, it would overwrite the .kicad_pro")
     st = stackup.for_board(cfg)
+    fps = plan_footprints(cfg)                  # the footprints checked first: a fault stops before anything is written
     nc, n = make_pro(cfg, stem + ".kicad_pro")
     print("wrote %s.kicad_pro: %d net classes, %d patterns" % (NAME, nc, n))
     if "--new-pcb" in argv[1:] or not os.path.exists(stem + ".kicad_pcb"):
@@ -462,7 +523,7 @@ def run(argv):
     elif did == "areas":
         print("rewrote the rule-area block of %s.kicad_dru: rule areas %s" % (NAME, ", ".join(areas) or "none"))
     groups = area_groups(cfg)
-    if len(groups) > 1 or any(k in a for a in cfg.datafile("place.toml").get("rule_areas", {}).get("areas", []) for k in AREA_KEYS):
+    if len(groups) > 1 or any(k in a for a in cfg.rule_area_decls() for k in AREA_KEYS):
         print("in-area values by group (rule names: group 1 the template's, group N with _gN): %s" % "; ".join(
             "%d %s: %s" % (k + 1, ", ".join(n), _describe(v)) for k, (_, n, v) in enumerate(groups)))
     for note in notes:
@@ -471,11 +532,15 @@ def run(argv):
         print("warning: %s.kicad_dru has no rule %s of the template's rule file (templates/%s)" % (NAME, ", ".join(miss), tpl))
     elif did in ("kept", "areas"):
         print("%s.kicad_dru holds every rule name of the template's rule file (templates/%s)" % (NAME, tpl))
-    made = make_footprints(cfg)
+    made, fp_notes, stale = make_footprints(cfg, fps)
     if made:
-        print("wrote %s.pretty/%s.kicad_mod and fp-lib-table" % (cfg.need("board.lib"), ", ".join(made)))
+        print("wrote %s.pretty: %s; and fp-lib-table" % (cfg.need("board.lib"), ", ".join("%s (%s)" % m for m in made)))
     else:
-        print("wrote %s.pretty (no derived footprint: [[footprints.derived]]) and fp-lib-table" % cfg.need("board.lib"))
+        print("wrote %s.pretty (no footprint: [[footprints.derived]], [[footprints.made]]) and fp-lib-table" % cfg.need("board.lib"))
+    for n in stale:
+        print("removed %s.pretty/%s.kicad_mod: made earlier, no [[footprints.made]] table names it now" % (cfg.need("board.lib"), n))
+    for note in fp_notes:
+        print(note)
     vh = cfg.get("project.via_heights", [])
     if vh:
         print("via heights counted in net lengths: %s mm" % ", ".join(

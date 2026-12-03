@@ -1,0 +1,26 @@
+# Fixture of tests/core_block (issue 71): a board with a core block in core/ (a 5 x 5 BGA, a three-pad memory east of
+# it, a back-side capacitor, the BGA's rule area, its fan-out, a routes file, a length group), placed by [core] origin.
+# The bench builds the board file and its rule files in a temp folder, and a second board with another origin.
+
+[board]
+name = "bench"
+origin = [100.0, 100.0]
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+
+[power]
+ground = "GND"
+nets = ["VA"]
+
+[[pairs.group]]
+name = "clk"
+bases = ["CK"]
+skew = 0.1
+
+[core]
+origin = [12.0, 15.0]            # local mm of the block's (0, 0), the BGA's centre
+
+[[route.group]]
+name = "mem"
+file = "core/routes_mem.py"

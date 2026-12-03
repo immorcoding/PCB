@@ -14,7 +14,8 @@ Board.net_length: what KiCad's DRC measures - track, the height of the layers ea
 pads, a bend inside a pad folded; tests/len_rules holds it against DRC). The reference moves when it is rerouted, so
 this runs on every build; --check tells whether the block in the rule file is still current.
 
-Input: length_groups.json next to the board (lengths mm; missing file = no groups):
+Input: length_groups.json next to the board (lengths mm; missing file = no groups), with a core block (board.toml
+[core], issue 71) the block's core/length_groups.json added before it (core.config `cfg.length_groups()`):
   groups: [{rule, members (a rule condition),
             ref: [nets, summed: a series resistor splits a net]  or  ref_pair: "<base>" (the average of <base>_P and
                  <base>_N; one of the two missing on the board is an error, both missing = not routed yet),
@@ -200,11 +201,16 @@ def build(board_path):
     here = os.path.dirname(os.path.abspath(board_path))
     lg = os.path.join(here, "length_groups.json")
     spec = json.load(open(lg, encoding="utf-8")) if os.path.isfile(lg) else {}
-    check_groups(spec)
     decls = []
     if os.path.isfile(os.path.join(here, "board.toml")):
         from Tools.KiCadDesignTools.core import config
-        decls = config.load(here).get("pairs.group", [])
+        try:
+            cfg = config.load(here)
+            decls = cfg.get("pairs.group", [])
+            spec = cfg.length_groups()          # with the core block's groups first (issue 71)
+        except config.ConfigError as e:
+            raise DataError(str(e))
+    check_groups(spec)
     board = Board(board_path)
     check_pairs(decls, board.layers)
     pairs = [(d, find_pairs(d, board.nets)) for d in decls]

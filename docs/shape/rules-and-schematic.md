@@ -77,3 +77,5 @@ Next id: RUL-13
 - 2026-11-20 · RUL-10 · 起作用：读规格书推翻或收紧了方案里的五处说法（PHY 的上拉接哪条轨、Rocktech 排线是 0.8 mm、AIC3104 没有地址脚、上电顺序只是推荐、VCAP 两球在 AN4938 里是连在一起的），都记进了未核对项和 SPEC 变更记录，正文等用户定。
 - 2026-11-20 · RUL-7 · 起作用：LCD 座按“座的第 k 号焊盘接面板第 41 − k 脚”画，符号上两个号都有，页上贴了 40 行的表。
 - 2026-11-20 · RUL-8 · 起作用：`kisch` 的 `text()` 现在把换行转义；偶数个引脚的符号要放在半格上才对得上网格。
+- 2026-12-03 · cite · RUL-6 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：多单元 BGA 符号按引脚表生成，`schematic.check` 按“球 → 网络”表逐球核对网表（对调两个球的夹具正好点名这两个球）；封装内引线长度写进焊盘的 `die_length`，KiCad 的 `length` 约束和 `core.netlength` 都计入（实测）。
+- 2026-12-03 · friction · RUL-1 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：板子自己手画的封装放哪里没有写明：`make_project`、`net2pcb` 只认 `<板子>/<lib>.pretty`，RK3568 板的 BGA-636 放在 `lib/` 下（`docs/tools.md` K77），阶段 2 挪。

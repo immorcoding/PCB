@@ -209,7 +209,7 @@ def part_b_text(cfg, b, odir):
     cl = clusters(b, list(T["clusters"]))
     L.append("  %s 连通块: %s" % (" / ".join(T["clusters"]), "  ".join("%s %d（%s）" % (n, len(g), " | ".join(" ".join(x) for x in g)[:110]) for n, g in cl.items())))
     areas = tuple(T["bga_areas"])
-    no_pour = [a["no_pour"] for a in cfg.datafile(place.DATA).get("rule_areas", {}).get("areas", []) if a.get("no_pour") and a["name"] in areas]
+    no_pour = [a["no_pour"] for a in cfg.rule_area_decls() if a.get("no_pour") and a["name"] in areas]
     top, bottom = cfg.layers[0], cfg.layers[-1]
     L += pours_in_areas(b, RB.POWER, areas, "%s [rule_areas] 的 %s 禁铺区 %s" % (place.DATA, top.kicad, " ".join(no_pour) or "-"), (top.L, bottom.L))
     sd = os.path.join(odir, "sketch_drc.json")
