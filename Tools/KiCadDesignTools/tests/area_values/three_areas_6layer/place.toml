@@ -1,0 +1,12 @@
+# Three rule areas with their own in-area values (issue 130), in the order the rule fixture places them:
+#   AREA_A  none: the template's (track exactly 0.09, via 0.30 / 0.15, clearance 0.09)        group 1, bga_*
+#   AREA_B  track 0.09 to 0.1016 (an RK3568-like SoC area, issue 48)                           group 2, bga_*_g2
+#   AREA_C  track exactly 0.1016, via 0.40 / 0.20, clearance 0.127 (a DDR3 part's area, #48)    group 3, bga_*_g3
+# No part is placed: the rule fixture draws the areas itself.
+[rule_areas]
+margin = 1.0
+areas = [
+    { name = "AREA_A" },
+    { name = "AREA_B", width = [0.09, 0.1016] },
+    { name = "AREA_C", width = [0.1016, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
+]

@@ -43,8 +43,9 @@ room, a cell whose bends cannot be spread. The strip count of the assignment doe
 lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives way): what cannot be drawn
 clean is listed here, to be pinned in fan.toml.
 
-Values, all from data: track width, clearance, via, hole to copper as the assignment has them (rule values of the
-geometry file, fan.toml overrides); `wide`, `bone`, `tie`, `stub` of fan.toml [bga.<ref>] (stub: default the rule
+Values, all from data: track width, clearance, via, hole to copper as the assignment has them (the rule values of
+the BGA's rule area in the geometry file, issue 130); `wide`, `bone`, `tie`, `stub` of fan.toml [bga.<ref>] (wide
+within the area's width range, bone and tie not below its narrowest width; stub: default the rule
 values' `extend`); the shortest segment `min_seg` of the rule values; the rule area: the named area of the geometry
 file's `areas` that holds every ball (the smallest), as the fan-out check takes it from the board.
 

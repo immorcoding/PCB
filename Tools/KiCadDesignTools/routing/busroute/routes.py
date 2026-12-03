@@ -37,9 +37,10 @@ a net of a class in Profile.area_free_classes (PROFILE = {"area_free_classes": [
 the rule areas too.
 
 Track width and via size are NOT written (profile C): inside a rule area, and for `extend` (0.3 mm) of
-straight beyond its edge, a track is `w_area` (0.09); elsewhere it has its net class width. The cut is on
+straight beyond its edge, a track is the area's in-area width (Profile.area(name).w, the narrowest of the area's
+range: profile C 0.09; each rule area its own since issue 130); elsewhere it has its net class width. The cut is on
 the straight, never at a bend, and a thin piece always touches the area itself (a 0.09 piece that does not
-is a DRC width error). A via is small (0.30 / 0.15) only when all of it is inside a rule area.
+is a DRC width error). A via is the area's (0.30 / 0.15 in profile C) only when all of it is inside a rule area.
 """
 import math
 from Tools.KiCadDesignTools.core import netlength
@@ -257,22 +258,35 @@ def _chain(board, profile, net, pieces, finds):
     return res
 
 
+def area_widths(profile, areas):
+    """{area name: its in-area track width} of the rule areas `areas` (issue 130: each area its own, Profile.area)."""
+    return {n: profile.area(n).w for n in areas}
+
+
 def split_widths(pts, areas, w_in, w_out, extend, min_seg):
-    """[(a, c, width)] for one layer piece: thin inside the rule areas and `extend` of track beyond them."""
+    """[(a, c, width)] for one layer piece: thin inside the rule areas and `extend` of track beyond them. w_in: the
+    in-area width, one for every area or {area name: width} (issue 130); an area whose width is not below w_out
+    leaves the track at w_out. Two areas of different widths whose thin stretches meet on one segment: RouteError."""
     out = []
-    if w_in >= w_out - 1e-9:
+    win = w_in if isinstance(w_in, dict) else {n: w_in for n in areas}
+    if all(win[n] >= w_out - 1e-9 for n in areas):
         return [(a, c, w_out) for a, c in zip(pts, pts[1:])]
     for a, c in zip(pts, pts[1:]):
         L = math.dist(a, c)
         thin = []
-        for R in areas.values():
+        for n, R in areas.items():
+            if win[n] >= w_out - 1e-9:
+                continue
             iv = clip(a, c, R)
             if iv:
-                thin.append([max(0.0, iv[0] * L - extend), min(L, iv[1] * L + extend)])
+                thin.append([max(0.0, iv[0] * L - extend), min(L, iv[1] * L + extend), win[n], n])
         thin.sort()
         merged = []
         for iv in thin:
             if merged and iv[0] <= merged[-1][1] + min_seg + 1e-9:   # a wide gap under min_seg is not worth two width changes
+                if abs(iv[2] - merged[-1][2]) > 1e-9:
+                    raise RouteError("a track from %s to %s runs from rule area %s (width %g) into %s (width %g) within %g "
+                                     "mm: no room to change width between them" % (a, c, merged[-1][3], merged[-1][2], iv[3], iv[2], extend))
                 merged[-1][1] = max(merged[-1][1], iv[1])
             else:
                 merged.append(iv)
@@ -280,7 +294,7 @@ def split_widths(pts, areas, w_in, w_out, extend, min_seg):
         for iv in merged:                                   # a cut closer than min_seg to a route point moves onto it
             s0 = 0.0 if iv[0] < min_seg + 1e-6 else iv[0]
             s1 = L if L - iv[1] < min_seg + 1e-6 else iv[1]
-            cuts.append((s0, s1))
+            cuts.append((s0, s1, iv[2]))
         ux, uy = (c[0] - a[0]) / L, (c[1] - a[1]) / L
         k = R2 if abs(ux) > 1e-9 and abs(uy) > 1e-9 else 1.0
 
@@ -294,10 +308,10 @@ def split_widths(pts, areas, w_in, w_out, extend, min_seg):
             sy = (uy > 1e-9) - (uy < -1e-9)
             return (round(a[0] + sx * st, 6), round(a[1] + sy * st, 6))
         pos = 0.0
-        for s0, s1 in cuts:
+        for s0, s1, w in cuts:
             if s0 > pos:
                 out.append((at(pos), at(s0), w_out))
-            out.append((at(s0), at(s1), w_in))
+            out.append((at(s0), at(s1), w))
             pos = s1
         if pos < L:
             out.append((at(pos), c, w_out))
@@ -305,10 +319,19 @@ def split_widths(pts, areas, w_in, w_out, extend, min_seg):
 
 
 def via_size(profile, areas, net, p):
-    r = profile.via_area[0] / 2
-    if any(in_rect(p, R, -r) for R in areas.values()):
-        return tuple(profile.via_area)
+    """(diameter, drill) of a via at p: the rule area's own (Profile.area, issue 130) when all of the via is inside
+    one, else the net class's."""
+    for n, R in areas.items():
+        v = profile.area(n).via
+        if in_rect(p, R, -v[0] / 2):
+            return tuple(v)
     return tuple(profile.via_out(net))
+
+
+def area_of(areas, p, grow=0.0):
+    """The name of the rule area (of {name: rect}) that holds p, each rectangle grown by `grow` (geom.in_rect); None
+    when none does."""
+    return next((n for n, R in areas.items() if in_rect(p, R, grow)), None)
 
 
 def expand(board, profile, resolved, extras=()):
@@ -323,7 +346,8 @@ def expand(board, profile, resolved, extras=()):
             else:
                 given = pc[2] if len(pc) > 2 and pc[2] else None
                 w_out = given or profile.width(net)
-                w_in = w_out if given and profile.net_class(net) in profile.area_free_classes else min(profile.w_area, w_out)
+                free = given and profile.net_class(net) in profile.area_free_classes
+                w_in = {n: w_out if free else min(w, w_out) for n, w in area_widths(profile, areas).items()}
                 segs += [(net, pc[0], a, c, w) for a, c, w in split_widths(pc[1], areas, w_in, w_out, profile.extend, profile.min_seg)]
     for net, p in extras:
         d, h = via_size(profile, areas, net, p)

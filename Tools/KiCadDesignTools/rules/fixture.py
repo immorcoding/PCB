@@ -51,7 +51,11 @@ class Cases:
 
     def __init__(self, profile, board):
         self.profile, self.board = profile, board
-        mods = [m for m in (profile, board) if m is not None]
+        self._collect()
+        self.WHAT = dict(getattr(board, "WHAT", {}))
+
+    def _collect(self):
+        mods = [m for m in (self.profile, self.board) if m is not None]
         for k in LISTS:
             setattr(self, k, [x for m in mods for x in getattr(m, k, [])])
         self.MEASURED_RULES = set().union(*(getattr(m, "MEASURED_RULES", set()) for m in mods))
@@ -59,13 +63,13 @@ class Cases:
             for m in mods:
                 if hasattr(m, k):
                     setattr(self, k, getattr(m, k))
-        self.WHAT = dict(getattr(board, "WHAT", {}))
 
     def build(self, f, cfg):
         if self.profile is not None:
             self.profile.build(f, cfg, self.board)
         else:
             self.board.build(f, cfg)
+        self._collect()             # the lists again: a build may set them from the board's values (issue 130)
 
 
 def profile_cases(cfg):
@@ -96,6 +100,7 @@ class Fixture:
         self.reword = dict(what or {})          # the board's wording of a profile case (WHAT)
         self.cur = None
         self.classes = {}                       # net -> net class, for the nets of class_net()
+        self.areas = {}                         # rule area name -> (x1, y1, x2, y2) as area() placed it
 
     def class_net(self, cls):
         """A net of the current case in net class `cls`, named after the class and the case (<cls>_<case>): the
@@ -174,6 +179,7 @@ class Fixture:
         for f in ("SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowZoneFills", "SetDoNotAllowFootprints"):
             getattr(z, f)(False)
         self._outline(z, box); self.b.Add(z)
+        self.areas[name] = tuple(box)
 
     def pour(self, net, layer, box, clearance):
         z = pcbnew.ZONE(self.b)

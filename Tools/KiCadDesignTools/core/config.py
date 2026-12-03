@@ -7,7 +7,8 @@
     cfg.kicad("L5") -> "In4.Cu";  cfg.L("In4.Cu") -> "L5";  cfg.signal_layers() -> ["L1", "L3", "L4", "L6"]
     cfg.groups                                    # [[route.group]] in build order (dicts)
     cfg.get("layout.edges", {})                   # any value by dotted path
-    cfg.rules()                                   # the rule values of the board's .kicad_pro / .kicad_dru (busroute Profile)
+    cfg.rules()                                   # the rule values of the board's .kicad_pro / .kicad_dru (busroute Profile;
+                                                  # .area(name), .area_at(x, y): each rule area's own, issue 130)
     cfg.rule_areas()                              # the rule areas' names (place.toml [rule_areas] areas)
     cfg.copper_sketch(), cfg.copper_plane()       # the copper sketch; its plane clearance and minimum width (mm)
     config.find("stm32h743_sdram/out/route/x.kicad_pcb")   # the board folder holding a board file (or None)
@@ -174,8 +175,37 @@ class Board:
         of the rule profile's numbers for a tool (RUL-1; make_project writes them from templates/<[board] template>)."""
         if "_rules" not in self.__dict__:
             from Tools.KiCadDesignTools.routing.busroute.profile import Profile
-            self._rules = Profile.from_project(self.pcb)
+            pr = Profile.from_project(self.pcb)
+            pr.origin = self.origin                     # area_at(x, y) in the board's local mm
+            self._check_area_values(pr)
+            self._rules = pr
         return self._rules
+
+    def _check_area_values(self, pr):
+        """The rule file's in-area values of each rule area against place.toml [rule_areas] (issue 130: an area's own
+        width / via / clearance, the template's where it gives none, project.make_project.area_values): a value the
+        rule file says otherwise, or an area with values of its own that no rule names, means the rule file was not
+        written again since place.toml changed (ConfigError). Boards without a template block: nothing to compare."""
+        if not self.get("board.template") or not os.path.isfile(self.dru):
+            return
+        from Tools.KiCadDesignTools.project import make_project
+        want = make_project.area_values(self)
+        own = {a["name"] for a in self.datafile("place.toml").get("rule_areas", {}).get("areas", [])
+               if any(k in a for k in make_project.AREA_KEYS)}
+        bad = []
+        for name, v in want.items():
+            got = pr.area_values.get(name)
+            if got is None:
+                if name in own:
+                    bad.append("%s: no in-area rule of the rule file names it" % name)
+                continue
+            for k, x in (("w", v.w), ("w_max", v.w_max), ("clr", v.clr), ("via", v.via)):
+                have, need = (tuple(got[k]), tuple(x)) if k == "via" else ((got[k],), (x,)) if k in got else ((), ())
+                if any(abs(p - q) > 1e-6 for p, q in zip(have, need)):
+                    bad.append("%s: %s %s in the rule file, %s from place.toml" % (name, k, got[k], x))
+        if bad:
+            raise ConfigError("%s: the rule file's in-area values are not place.toml [rule_areas]'s (%s): the rule file "
+                              "was not written again; run make_project (the project step)" % (self.dru, "; ".join(bad)))
 
     def copper_sketch(self):
         """The board's copper sketch ([copper] sketch) parsed by copper.cu_sketch, read once (its parameters in nm:

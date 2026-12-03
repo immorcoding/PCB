@@ -43,8 +43,11 @@ def dump(board_path, out_path, origin):
                          "poly": [[r4(x), r4(y)] for x, y in k["poly"]]} for k in b.keepouts],
            "edges": [[[r4(a[0]), r4(a[1])], [r4(c[0]), r4(c[1])]] for a, c in b.edges],
            "stack": b.stack, "layers": b.layers,
-           "rules": {k: getattr(pr, k) for k in sorted(vars(pr)) if isinstance(getattr(pr, k), (int, float, str, list, tuple, dict))},
+           "rules": {k: getattr(pr, k) for k in sorted(vars(pr)) if isinstance(getattr(pr, k), (int, float, str, list, tuple, dict))
+                     and k not in ("floor", "area_values", "rects", "origin", "pcb")},
            "classes": {}}
+    # in-area values per rule area (issue 130); the one set w_area / clr_area / via_area only when the areas agree
+    geo["rules"].update(pr.geo_rules())
     nets = sorted(n for n in b.nets if n)
     geo["classes"] = {n: pr.net_class(n) for n in nets}
     geo["width"] = {n: pr.width(n) for n in nets}

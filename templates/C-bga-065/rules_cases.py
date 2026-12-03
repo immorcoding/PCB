@@ -21,17 +21,37 @@ by a pattern of its own. The first area gets every area case; each further one t
 name it (w12, w13, v06; ids with ".<area number>" from the third area on). A board without rule areas gets no area
 case (its rule file has no area rule: make_project leaves them out).
 
+Each area's cases take that area's own values and rule names (issue 130: place.toml [rule_areas] width / via /
+clearance, the template's where an area gives none, grouped by project.make_project.area_groups: the rules of group 1
+keep the template's names, group N's end in _gN): a track at the area's narrowest width passes, one 0.0116 wider than
+its widest fails, its via passes and one 0.05 smaller in diameter or drill fails, two tracks its clearance + 0.01
+apart pass and - 0.01 fail. An area whose widest width is above its narrowest also gets a track at the widest (q01);
+the first area of each further group gets the cases that prove its group's four rules and that the rules after the
+block still win there (q02 .. q08: 0.05 across its edge, the two clearances, PWR 0.3 inside, XTAL 0.2 inside, the
+two small vias). With the template's values in every area (no area values) the cases, their numbers and expectations
+are those of before issue 130. Places in a further area (x1, y1, x2 of AREAS): rows y1 + 2, + 3, + 4 from x1 + 2 to
+x1 + 6; the q cases: row y1 + 5 across the east edge (x2 - 2 .. x2 + 1), pairs on rows y1 + 8 and y1 + 9 (x1 + 2 ..
+x1 + 5), vias on row y1 + 10 at x1 + 2, + 4, + 6, row y1 + 11 from x1 + 2 to x1 + 9; a board's own cases inside an
+area keep clear of these.
+
 A case's expected violations per phase are {(violation type, rule name or None)}: static = the hand-written rules
 only, window = after len_rules. Layers by L name, mm.
 """
 
 from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
+from Tools.KiCadDesignTools.project import make_project
 from Tools.KiCadDesignTools.rules import drc_probe
 
 # rule areas x1 y1 x2 y2, the board's areas in order: the first two where the cases have always been, the others in a
 # column east of every other case
 AREAS = [(10, 10, 22, 22), (30, 10, 40, 25)] + [(86, 5 + 14 * k, 98, 17 + 14 * k) for k in range(5)]
 X = 50.0                      # x of the cases outside the rule areas
+WIDER = 0.0116                # a track this much wider than an area's widest fails (0.09 -> 0.1016: as before issue 130)
+SMALLER = 0.05                # a via this much smaller in diameter or drill than an area's fails (0.30 / 0.15 -> 0.25, 0.10)
+
+
+def g(v):
+    return "%g" % round(v, 4)
 
 
 def build(f, cfg, board):
@@ -44,16 +64,28 @@ def build(f, cfg, board):
         f.area(name, box)
     first = names[0] if names else None
     W, C = "track_width", "clearance"
+    # each area's values and rule-name suffix (issue 130); the first area of each group after the first
+    groups = make_project.area_groups(cfg)
+    grp = {n: (sfx, v) for sfx, ns, v in groups for n in ns}
+    lead = {ns[0] for sfx, ns, v in groups if sfx}
+    R = lambda rule, n: rule + grp[n][0]
+    if first:
+        a = grp[first][1]
+        over = round(a.w_max + WIDER, 4)
+        POUR_GAPS[:] = [("z01", (75, 20, 0.2)), ("z02", (15, 21, a.w))]
 
     # ---- track width
     f.case("w01", "默认类 0.2032 在区外"); f.trk("N1", (X, 30), (X + 8, 30), 0.2032)
     f.case("w02", "默认类 0.09 在区外：低于 0.1016", {(W, "signal_width")}); f.trk("N2", (X, 31), (X + 8, 31), 0.09)
     if first:
-        f.case("w03", "0.09 整段在规则区 %s 内" % first); f.trk("N3", (12, 12), (16, 12), 0.09)
-        f.case("w04", "0.1016 整段在规则区 %s 内：区内只能 0.09" % first, {(W, "bga_width_inside")}); f.trk("N4", (12, 13), (16, 13), 0.1016)
-        f.case("w05", "0.09 跨过规则区 %s 的边" % first); f.trk("N5", (20, 14), (23, 14), 0.09)
-        f.case("w06", "0.09 出区 0.3 mm 后换成 0.1016（脚本的换宽做法）")
-        f.trk("N6", (19, 15), (22.3, 15), 0.09); f.trk("N6", (22.3, 15), (26, 15), 0.1016)
+        f.case("w03", "%s 整段在规则区 %s 内" % (g(a.w), first)); f.trk("N3", (12, 12), (16, 12), a.w)
+        f.case("w04", "%s 整段在规则区 %s 内：区内最宽 %s" % (g(over), first, g(a.w_max)), {(W, R("bga_width_inside", first))})
+        f.trk("N4", (12, 13), (16, 13), over)
+        f.case("w05", "%s 跨过规则区 %s 的边" % (g(a.w), first)); f.trk("N5", (20, 14), (23, 14), a.w)
+        f.case("w06", "%s 出区 0.3 mm 后换成 0.1016（脚本的换宽做法）" % g(a.w))
+        f.trk("N6", (19, 15), (22.3, 15), a.w); f.trk("N6", (22.3, 15), (26, 15), 0.1016)
+        if a.w_max > a.w + 1e-9:
+            f.case("q01.1", "%s（区内最宽）整段在规则区 %s 内" % (g(a.w_max), first)); f.trk("Q01_1", (12, 11), (16, 11), a.w_max)
     f.case("w07", "PWR 类 0.127 在区外：低于 0.1524", {(W, "pwr_width")}); f.trk(f.class_net("PWR"), (X, 32), (X + 8, 32), 0.127)
     if first:
         f.case("w08", "PWR 类 0.3 整段在规则区 %s 内（电源线在区内不限 0.09）" % first)
@@ -68,42 +100,77 @@ def build(f, cfg, board):
         f.trk(f.class_net("XTAL"), (X + 12, 31.5), (X + 20, 31.5), 0.2)
     f.case("w11", "默认类 1.0 在区外：超过 0.8128", {(W, "signal_width")}); f.trk("N7", (X, 33.5), (X + 8, 33.5), 1.0)
     for i, name in enumerate(names[1:], 1):
-        # each further area: the area rules name it (an inside track and a small via are allowed, a wide track is not)
+        # each further area: the area rules name it (an inside track and its via are allowed, a wide track is not)
         x1, y1 = AREAS[i][:2]
         tag = "" if i == 1 else ".%d" % (i + 1)
         n = "" if i == 1 else "_%d" % (i + 1)
-        f.case("w12" + tag, "0.09 整段在规则区 %s 内" % name); f.trk("N8" + n, (x1 + 2, y1 + 2), (x1 + 6, y1 + 2), 0.09)
-        f.case("w13" + tag, "0.1016 整段在规则区 %s 内" % name, {(W, "bga_width_inside")})
-        f.trk("N9" + n, (x1 + 2, y1 + 3), (x1 + 6, y1 + 3), 0.1016)
+        b, q = grp[name][1], ".%d" % (i + 1)
+        f.case("w12" + tag, "%s 整段在规则区 %s 内" % (g(b.w), name)); f.trk("N8" + n, (x1 + 2, y1 + 2), (x1 + 6, y1 + 2), b.w)
+        f.case("w13" + tag, "%s 整段在规则区 %s 内：区内最宽 %s" % (g(b.w_max + WIDER), name, g(b.w_max)), {(W, R("bga_width_inside", name))})
+        f.trk("N9" + n, (x1 + 2, y1 + 3), (x1 + 6, y1 + 3), round(b.w_max + WIDER, 4))
+        if b.w_max > b.w + 1e-9:
+            f.case("q01" + q, "%s（区内最宽）整段在规则区 %s 内" % (g(b.w_max), name))
+            f.trk("Q01" + q.replace(".", "_"), (x1 + 2, y1 + 4), (x1 + 6, y1 + 4), b.w_max)
     if hasattr(board, "widths"):
         board.widths(f, cfg, X)
     if first:
-        f.case("w16", "0.05 跨过规则区 %s 的边：碰到规则区也不能低于 0.09" % first, {(W, "bga_width")}); f.trk("N17", (20, 17), (23, 17), 0.05)
+        f.case("w16", "0.05 跨过规则区 %s 的边：碰到规则区也不能低于 %s" % (first, g(a.w)), {(W, R("bga_width", first))})
+        f.trk("N17", (20, 17), (23, 17), 0.05)
     # L3 is a signal layer in profile C: no rule names a layer, so a track there is checked as on L4
     f.case("w17", "默认类 0.09 在 L3 区外：低于 0.1016", {(W, "signal_width")}); f.trk("N18", (X, 37), (X + 8, 37), 0.09, "L3")
     f.case("w18", "默认类 0.09 在 L4 区外：低于 0.1016", {(W, "signal_width")}); f.trk("N19", (X, 38), (X + 8, 38), 0.09, "L4")
     if first:
-        f.case("w19", "0.1016 整段在规则区 %s 内、L3 上：区内只能 0.09" % first, {(W, "bga_width_inside")}); f.trk("N70", (12, 14), (16, 14), 0.1016, "L3")
+        f.case("w19", "%s 整段在规则区 %s 内、L3 上：区内最宽 %s" % (g(over), first, g(a.w_max)), {(W, R("bga_width_inside", first))})
+        f.trk("N70", (12, 14), (16, 14), over, "L3")
 
     # ---- vias
     D, H, A = "via_diameter", "drill_out_of_range", "annular_width"
     f.case("v01", "过孔 0.45 / 0.2 在区外"); f.via("N10", X, 40)
     f.case("v02", "小过孔 0.30 / 0.15 在区外", {(D, "via_size"), (H, "via_size"), (A, "via_size")}); f.via("N11", X + 2, 40, 0.30, 0.15)
     if first:
-        f.case("v03", "小过孔 0.30 / 0.15 整个在规则区 %s 内" % first); f.via("N12", 12, 20, 0.30, 0.15)
-        f.case("v04", "小过孔压在规则区 %s 的边上：不算区内" % first, {(D, "via_size"), (H, "via_size"), (A, "via_size")}); f.via("N13", 22.0, 20, 0.30, 0.15)
-        f.case("v05", "0.25 / 0.15 在区内：小于批准的 0.30", {(D, "bga_via"), (A, "bga_via")}); f.via("N14", 14, 20, 0.25, 0.15)
+        (d, h) = a.via
+        f.case("v03", "区内过孔 %s / %s 整个在规则区 %s 内" % (g(d), g(h), first)); f.via("N12", 12, 20, d, h)
+        f.case("v04", "小过孔 0.30 / 0.15 压在规则区 %s 的边上：不算区内" % first, {(D, "via_size"), (H, "via_size"), (A, "via_size")}); f.via("N13", 22.0, 20, 0.30, 0.15)
+        f.case("v05", "%s / %s 在区内：小于批准的 %s" % (g(d - SMALLER), g(h), g(d)), {(D, R("bga_via", first)), (A, R("bga_via", first))})
+        f.via("N14", 14, 20, round(d - SMALLER, 4), h)
     for i, name in enumerate(names[1:], 1):
         x1, y1 = AREAS[i][:2]
         tag = "" if i == 1 else ".%d" % (i + 1)
-        f.case("v06" + tag, "小过孔整个在规则区 %s 内" % name); f.via("N15" + ("" if i == 1 else "_%d" % (i + 1)), x1 + 2, y1 + 10, 0.30, 0.15)
+        b = grp[name][1]
+        f.case("v06" + tag, "区内过孔 %s / %s 整个在规则区 %s 内" % (g(b.via[0]), g(b.via[1]), name))
+        f.via("N15" + ("" if i == 1 else "_%d" % (i + 1)), x1 + 2, y1 + 10, *b.via)
     if first:
-        f.case("v07", "0.30 / 0.10 在区内：孔小于 0.15", {(H, "bga_via")}); f.via("N16", 16, 20, 0.30, 0.10)
+        f.case("v07", "%s / %s 在区内：孔小于 %s" % (g(d), g(h - SMALLER), g(h)), {(H, R("bga_via", first))}); f.via("N16", 16, 20, d, round(h - SMALLER, 4))
 
     # ---- clearance (edge to edge)
     if first:
-        f.case("c01", "区内两根 0.09 的线，间距 0.10"); f.pair("N20", "N21", 17, 11, 0.09, 0.10, 3)
-        f.case("c02", "区内间距 0.08：低于 0.09", {(C, "bga_clearance")}); f.pair("N22", "N23", 17, 12, 0.09, 0.08, 3)
+        f.case("c01", "区内两根 %s 的线，间距 %s" % (g(a.w), g(a.clr + 0.01))); f.pair("N20", "N21", 17, 11, a.w, round(a.clr + 0.01, 4), 3)
+        f.case("c02", "区内间距 %s：低于 %s" % (g(a.clr - 0.01), g(a.clr)), {(C, R("bga_clearance", first))})
+        f.pair("N22", "N23", 17, 12, a.w, round(a.clr - 0.01, 4), 3)
+
+    # ---- the first area of each further group (issue 130): its group's four rules, and the rules after the block
+    # (xtal_width) still win in it, PWR still free of the in-area width
+    for i, name in enumerate(names[1:], 1):
+        if name not in lead:
+            continue
+        x1, y1, x2, _ = AREAS[i]
+        b, q, n = grp[name][1], ".%d" % (i + 1), "_%d" % (i + 1)
+        f.case("q02" + q, "0.05 跨过规则区 %s 的边：碰到规则区也不能低于 %s" % (name, g(b.w)), {(W, R("bga_width", name))})
+        f.trk("Q02" + n, (x2 - 2, y1 + 5), (x2 + 1, y1 + 5), 0.05)
+        f.case("q03" + q, "规则区 %s 内两根 %s 的线，间距 %s" % (name, g(b.w), g(b.clr + 0.01)))
+        f.pair("Q03A" + n, "Q03B" + n, x1 + 2, y1 + 8, b.w, round(b.clr + 0.01, 4), 3)
+        f.case("q04" + q, "规则区 %s 内间距 %s：低于 %s" % (name, g(b.clr - 0.01), g(b.clr)), {(C, R("bga_clearance", name))})
+        f.pair("Q04A" + n, "Q04B" + n, x1 + 2, y1 + 9, b.w, round(b.clr - 0.01, 4), 3)
+        f.case("q05" + q, "PWR 类 0.3 整段在规则区 %s 内（电源线在区内不受区内线宽限制）" % name)
+        f.trk(f.class_net("PWR"), (x1 + 2, y1 + 11), (x1 + 5, y1 + 11), 0.3)
+        f.case("q06" + q, "晶振线 0.2 在规则区 %s 内：晶振线固定 0.254，规则区的规则之后仍然是它" % name, {(W, "xtal_width")})
+        f.trk(f.class_net("XTAL"), (x1 + 6, y1 + 11), (x1 + 9, y1 + 11), 0.2)
+        (d2, h2) = b.via
+        f.case("q07" + q, "%s / %s 在规则区 %s 内：小于批准的 %s" % (g(d2 - SMALLER), g(h2), name, g(d2)),
+               {(D, R("bga_via", name)), (A, R("bga_via", name))})
+        f.via("Q07" + n, x1 + 4, y1 + 10, round(d2 - SMALLER, 4), h2)
+        f.case("q08" + q, "%s / %s 在规则区 %s 内：孔小于 %s" % (g(d2), g(h2 - SMALLER), name, g(h2)), {(H, R("bga_via", name))})
+        f.via("Q08" + n, x1 + 6, y1 + 10, d2, round(h2 - SMALLER, 4))
     # KiCad names the net class in a clearance violation ("netclass 'Default'") only when the rule file has a clearance
     # rule of its own; without one (no rule area, so no bga_clearance) it names no source (docs/tools.md K67)
     cls = "Default" if any("clearance" in r[2] for r in drc_probe.parse_rules(open(cfg.dru, encoding="utf-8").read())) else None
@@ -178,7 +245,7 @@ def build(f, cfg, board):
     f.pour("GND", "L6", (1, 1, 109, 149), 0.2)
     f.case("z01", "区外的走线到铺地"); f.trk("N60", (70, 20), (80, 20), 0.2, "L6")
     if first:
-        f.case("z02", "规则区 %s 内的走线到铺地" % first); f.trk("N61", (12, 21), (18, 21), 0.09, "L6")
+        f.case("z02", "规则区 %s 内的走线到铺地" % first); f.trk("N61", (12, 21), (18, 21), a.w, "L6")
     f.case("z03", "接地的插件焊盘：花焊盘"); f.pad("Z3", "GND", 70, 26, 1.7, 1.0)
     f.case("z04", "接地的贴片焊盘（L6）：全连接"); f.pad("Z4", "GND", 78, 26, 1.5, layer="L6")
 
@@ -186,7 +253,7 @@ def build(f, cfg, board):
 # ---- what DRC cannot report, measured on the filled fixture board (a case not placed is not measured)
 POUR_LAYER = "L6"                                    # the layer of the pour above (z00)
 # first copper beyond a track's edge: (case, (x, y, track width) on the track), accepted range mm, note
-POUR_GAPS = [("z01", (75, 20, 0.2)), ("z02", (15, 21, 0.09))]
+POUR_GAPS = [("z01", (75, 20, 0.2)), ("z02", (15, 21, 0.09))]     # z02: the first rule area's width (build() sets it)
 POUR_GAP_RANGE = (0.19, 0.22)
 POUR_GAP_NOTE = "铺铜区设 0.2；规则区的 0.09 不该用到铺铜上"
 # pour connection of a pad: (case, (x, y, pad radius), "thermal" | "solid")

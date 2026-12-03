@@ -53,6 +53,8 @@ Next id: RUL-13
 - 2026-12-02 · friction · RUL-1 · [issue 96](https://github.com/immorcoding/PCB/issues/96)：没有每个规则区各自的取值，#48 的分区值进不了规则文件；第一次挡住阶段（阶段 4），已开 issue 130。
 - 2026-12-03 · cite · RUL-1、RUL-2 · [issue 132](https://github.com/immorcoding/PCB/issues/132)：读规则文件改成解析条件（`rules/condition.py`），不再按文字猜：RK3568 规则文件的区内间距读回 0.09（原来把区外的 `ddr3_via_clearance` 读成 0.15）；`dru_match` 保留 `'B.Cu'` 的层条件；`via_gap` 写进网络类。
 - 2026-12-03 · friction · RUL-1 · [issue 132](https://github.com/immorcoding/PCB/issues/132)：分不清区内区外的条件现在直接拒读（点名规则）。板子规则文件的写法：区内 `(A.f('X') || ..)`，区外 `!A.f('X') && ..`，`&&` 和 `||` 混用一律加括号（KiCad 里两者的优先级没测）。
+- 2026-12-03 · cite · RUL-1、RUL-5 · [issue 130](https://github.com/immorcoding/PCB/issues/130)：区内取值可以按规则区给（`place.toml [rule_areas]` 每个区的 `width`、`via`、`clearance`，不写用规格档的值），`make_project` 按取值分组生成规则（`_g2`、`_g3`），`fan.toml` 里重复的键去掉了；12-01、12-02 三条“每个区各自的取值”的碍事信号由此解决。RK3568 试生成：SoC 区 0.09–0.1016，两个 DDR3 区 0.1016、0.4 / 0.2、0.127，0.1016 的线在三个区都不报。
+- 2026-12-03 · friction · RUL-2 · [issue 130](https://github.com/immorcoding/PCB/issues/130)：规格档的规则用例在每个规则区里占了固定的几行位置，板子自己的区内用例要避开（占用的行写在规格档用例的说明里）；冻结的 H743 工具在各区取值不同的板子上直接报错不跑。
 - 2026-11-30 · cite · RUL-3 · 阻抗工具改成读叠层文件和层用途后和嘉立创计算器对比（[issue 68](https://github.com/immorcoding/PCB/issues/68)）：外层线宽偏宽 4–5 %、内层偏窄 4–5 %，和 2026-11-20 那次方向相同；没有调模型，以计算器为准。
 
 ## schematic

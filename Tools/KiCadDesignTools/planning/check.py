@@ -22,7 +22,7 @@ Library (planning/plan.py uses it):
 Geometry is exact for segments and circles (a segment of half width hw, a via = a zero-length segment); a pad is its
 polygon (edges of zero width) or its circle; a zone fill is its polygon edges. Requirements: hole to hole
 `hole_hole`; via hole to copper `hole_clr`, plated pad hole to copper `pth_hole_clr`; copper to copper the larger net
-class clearance, `clr_area` when either item touches a rule area, the zone's own clearance against a pour, at least
+class clearance, the rule area's own clearance when either item touches a rule area (the largest of the areas touched; issue 130), the zone's own clearance against a pour, at least
 the serpentine clearance when either item is a serpentine hump.
 """
 import json, math, os, sys
@@ -120,17 +120,26 @@ class Rules:
         return r
 
     def in_area(self, p, m=0.0):
-        return any(in_box(p, b, m) for b in self.areas.values())
+        """The names of the rule areas that hold p (empty: none)."""
+        return [n for n, b in self.areas.items() if in_box(p, b, m)]
 
     def hits_area(self, a, b, grow=0.0):
-        return any(seg_hits_box(a, b, (x0 - grow, y0 - grow, x1 + grow, y1 + grow)) for x0, y0, x1, y1 in self.areas.values())
+        """The names of the rule areas the segment a-b touches, each grown by `grow` (empty: none)."""
+        return [n for n, (x0, y0, x1, y1) in self.areas.items() if seg_hits_box(a, b, (x0 - grow, y0 - grow, x1 + grow, y1 + grow))]
 
     def width_for(self, net, a, b):
-        """Track width of a planned piece: the in-area width when it comes within `extend` of a rule area."""
-        return self.profile.w_area if self.hits_area(a, b, self.profile.extend) else self.profile.width(net)
+        """Track width of a planned piece: the in-area width of the area it comes within `extend` of (each area its
+        own, issue 130; the narrowest when several), else the net class width."""
+        hit = self.hits_area(a, b, self.profile.extend)
+        return min(self.profile.area(n).w for n in hit) if hit else self.profile.width(net)
 
     def via_size(self, net, p):
-        return tuple(self.profile.via_area) if self.in_area(p) else tuple(self.profile.via_out(net))
+        hit = self.in_area(p)
+        return tuple(self.profile.area(hit[0]).via) if hit else tuple(self.profile.via_out(net))
+
+    def area_clr(self, names):
+        """The clearance when an item touches the rule areas `names`: the largest of their own (issue 130)."""
+        return max(self.profile.area(n).clr for n in names)
 
     def clr(self, na, nb):
         return max(self.profile.clr(na), self.profile.clr(nb))
@@ -260,7 +269,7 @@ def required(rules, A, B):
     if A["kind"] == "hole" or B["kind"] == "hole":
         h = A if A["kind"] == "hole" else B
         return prof.pth_hole_clr if h["pth"] else prof.hole_clr
-    req = prof.clr_area if (A["area"] or B["area"]) else rules.clr(A["net"], B["net"])
+    req = rules.area_clr(A["area"] + B["area"]) if (A["area"] or B["area"]) else rules.clr(A["net"], B["net"])
     z = [x["zone"] for x in (A, B) if x["zone"] is not None]
     if z:
         req = max(z)
