@@ -10,14 +10,15 @@ board once per rule, and counts the objects each probe reports.
 Limits, stated in the output:
   - A rule without a condition applies to everything; it is listed as "unconditional", not probed.
   - An assertion sees one object, so clauses that mention B are dropped from the probe when the condition
-    is a plain chain of &&; the A side is proven, the pairing is not. Other uses of B are "not probed".
+    is a plain chain of &&; the A side is proven, the pairing is not. Other uses of B are "not probed". B means
+    the object B (`B.Type`), not a string such as the layer name 'B.Cu' (rules.condition.objects).
   - Matching objects is not the same as measuring something: a length rule also needs routed tracks
     (the length table reports that).
 Exit code: 0 = no empty rule, 1 = at least one rule matches nothing, 2 = the board has no objects (nothing can match).
 A condition with a syntax error disables its own probe file and so shows up as EMPTY.
 """
-import json, os, re, sys
-from Tools.KiCadDesignTools.rules import drc_probe
+import json, os, sys
+from Tools.KiCadDesignTools.rules import condition, drc_probe
 
 
 def split_and(cond):
@@ -42,13 +43,14 @@ def split_and(cond):
 
 
 def probe_condition(cond):
-    """(condition to probe or None, note)"""
-    if not re.search(r"\bB\.", cond):
+    """(condition to probe or None, note). A clause mentions B when it names B.<property> outside quoted strings:
+    `A.Layer == 'B.Cu'` is an A clause (issue 132: it was read as B and dropped)."""
+    if "B" not in condition.objects(cond):
         return cond, ""
     parts = split_and(cond)
     if parts is None:
         return None, "not probed (B inside ||)"
-    keep = [p for p in parts if not re.search(r"\bB\.", p)]
+    keep = [p for p in parts if "B" not in condition.objects(p)]
     if not keep:
         return None, "not probed (only B clauses)"
     return " && ".join(keep), "A side only"
