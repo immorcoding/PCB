@@ -8,7 +8,7 @@ Run it from the repository root, with KiCad's python (D:\\KiCad\\bin\\python.exe
 it starts runs under KiCad's python (Tools.KiCadDesignTools.core.paths.KICAD_PY), the Tools modules as `python -m Tools.KiCadDesignTools.<...>` from the
 repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unless --out is given.
 
-  project     the project file, the derived footprints, the board's layer table (project.make_project)
+  project     the project file, the derived and made footprints, the board's layer table (project.make_project)
   rules       project, rule fixture board, canary, rule matching on the board (--skip-match: left out, run `checks`
               once at the end), length-window rules
   sch         schematic: generate, upgrade, ERC, netlist, PDF (schematic.build); netlist checks (schematic.check);

@@ -33,6 +33,24 @@ name = "skeleton"
 # classes), [netclass_patterns] (pins = "pins.csv", nets, [netclass_patterns.groups]), [[footprints.derived]] (a
 # stock footprint with other pad sizes): Tools/KiCadDesignTools/project/make_project.py.
 
+# [[footprints.made]]            # optional: a footprint made from data into <lib>.pretty by the project step (issue 143;
+#                                # look first: python -m Tools.KiCadDesignTools.project.fp_find <board dir> <name>;
+#                                # pictures: project.fp_view); kinds chip2 and grid only (Tools/KiCadDesignTools/project/footprint.py)
+# name = "<footprint>"           # its name in <lib>.pretty; not a derived one's, not a hand-drawn file's there
+# kind = "chip2"                 # chip2: a two-terminal chip; grid: a ball / land grid
+# pad = [<along>, <across>]      # mm (grid: pad = <round pad diameter>)
+# pitch = <mm>                   # centre to centre of the pads (grid: [<between columns>, <between rows>])
+# rows = "ABCDEFGHJKLMNPRT"      # grid: row names in order (a list for names such as "AA"); cols = <count>
+# skip = { cols = [], rows = [], balls = [] }   # grid, optional: empty columns, rows, single balls
+# body = [<x>, <y>]              # the body on Fab, mm
+# courtyard = <mm>               # beyond the box around pads and body, each side
+# silk = "sides"                 # chip2, optional: "none" (default) or "sides" (two lines between the pads)
+# silk_clearance = 0.2           # with silk = "sides": the lines' clearance to the pads (KiCad's stock chips: 0.2)
+# mask_margin = <mm>             # optional: each pad's own mask margin (left out: the board's setting)
+# paste = <true | false>         # optional, default true
+# model = "<3D model path>"      # optional
+# source = "<where the numbers come from>"   # required: a data-sheet page, a measured board
+
 [schematic]
 # pages = [{ name = "<module>", number = <n>, title = "<text>" }]   # pages in order: sch/<module>.py with build(sh); number = the references' hundreds digit
 # date = "<yyyy-mm-dd>"          # the title block's date
