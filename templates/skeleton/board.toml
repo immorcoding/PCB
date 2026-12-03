@@ -33,6 +33,8 @@ name = "skeleton"
 # classes), [netclass_patterns] (pins = "pins.csv", nets, [netclass_patterns.groups]), [[footprints.derived]] (a
 # stock footprint with other pad sizes): Tools/KiCadDesignTools/project/make_project.py.
 
+# known defect (docs/tools.md K81, issue 145): do not make a `grid` footprint for a part that gets [schematic.pad_to_die]
+# lengths: the project step rewrites it and the lengths are lost. BGA footprints normally come from the vendor.
 # [[footprints.made]]            # optional: a footprint made from data into <lib>.pretty by the project step (issue 143;
 #                                # look first: python -m Tools.KiCadDesignTools.project.fp_find <board dir> <name>;
 #                                # pictures: project.fp_view); kinds chip2 and grid only (Tools/KiCadDesignTools/project/footprint.py)
