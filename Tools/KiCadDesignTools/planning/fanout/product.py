@@ -586,9 +586,10 @@ def report(P, prod, problems=()):
         w("== %s：%d × %d 位，球距 %g × %g，%d 个球（信号 %d，平面 %d，走线的电源 %d，无网络 %d），差分对 %d 对" % (
             ref, B.ncol, B.nrow, B.px, B.py, T["balls"], T["signal"], T["plane"], T["track"], T["nc"], T["pairs"]))
         r = D["rules"]
-        w("规则值：线 %g，间距 %g，过孔 %g / %g，孔到铜 %g，焊盘 %g%s" % (
-            r["track"], r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"],
-            "（fan.toml 覆盖了 %s）" % "、".join(r["override"]) if r["override"] else ""))
+        w("规则值（%s）：线 %g%s，间距 %g，过孔 %g / %g，孔到铜 %g，焊盘 %g" % (
+            "规则区 %s 的" % r["area"] if r.get("area") else "各规则区相同的一套", r["track"],
+            "（最宽 %g）" % r["track_max"] if r.get("track_max", r["track"]) != r["track"] else "",
+            r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"]))
         w("通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 %s 焊盘之间 %s，其余层过孔之间 %s" % (
             B.pad_layer, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]))
         w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (

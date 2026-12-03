@@ -39,8 +39,20 @@ name = "skeleton"
 # <short name> = "<library>:<footprint>"
 
 # Optional: [schematic.defaults] (resistor, test_point, link), [schematic.link_ratings], [schematic.pin_table] (file,
-# ref, page: a large part's pins against its pin table, RUL-6), [schematic.swap] (a memory's byte lanes and swap
+# ref, page: a large part's pins against its pin table, RUL-6; several as [[schematic.pin_table]]; a file with the
+# columns ball, net checks a part drawn by Sheet.table_part), [schematic.swap] (a memory's byte lanes and swap
 # table): Tools/KiCadDesignTools/schematic/sheet.py, check.py, swap.py.
+
+# [[schematic.table_symbols]]    # optional: a large BGA as a multi-unit symbol from its pin table (schematic.table_symbol)
+# name = "<symbol>"              # the symbol in this board's library (<[board] lib>:<symbol>); a page places it with
+#                                # sh.table_part("<symbol>", "<ref>", "<ball -> net csv>", i, j, per_page=<units a page>)
+# table = "<file>.csv"           # columns ball, name, unit, unit_name, type (type: Tools/KiCadDesignTools/data/pin_types.toml)
+# footprint = "<library>:<footprint>"   # its pads are the balls (the library as the board's fp-lib-table names it)
+# ref = "<U>"                    # the reference prefix
+
+# [schematic.pad_to_die]         # optional: package lengths into the footprint's pads (schematic.pad_to_die; RTE-19)
+# footprint = "<lib>.pretty/<footprint>.kicad_mod"   # the board's own copy (the folder fp-lib-table names, or KiCad will not load it)
+# table = "<file>.json"          # {"<ball>": <length mm>, ...}
 
 [layout]
 # decap_limit = <mm>             # a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值)

@@ -3,16 +3,25 @@
     Profile.from_project(board.kicad_pcb)   reads <board>.kicad_pro and <board>.kicad_dru next to the board
 
 Where each number comes from:
-  inside a rule area   track width, clearance, via        the .kicad_dru rules whose condition holds only inside a
-                                                           rule area (rules.condition.area_scope "in"): track width
-                                                           exactly (min = max) when an enclosedByArea term must hold,
-                                                           clearance when an intersectsArea term must hold, via when
-                                                           also A.Type == 'Via' must; a rule with negated area terms
+  inside a rule area   track width (min and max),         the .kicad_dru rules whose condition holds only inside a
+                       clearance, via, per rule area      rule area (rules.condition.area_scope "in"), grouped by the
+                       (issue 130)                        areas the condition names (rules.condition.area_names): track
+                                                           width (w = min, w_max = max) when an enclosedByArea term
+                                                           must hold and the rule does not hold for one net class or
+                                                           net only; clearance when an intersectsArea term must hold;
+                                                           via when also A.Type == 'Via' must; a later rule overrides
+                                                           an earlier one for the areas it names (KiCad: later rules
+                                                           win). A rule with negated area terms
                                                            (`!A.intersectsArea(..) && ..`, "out") is an outside-area
                                                            rule and not read here; a rule whose condition is neither
                                                            and that sets one of these constraints stops the reading
-                                                           (ConfigError naming the rule; issue 132). Fallback: the
-                                                           board-level floors of the .kicad_pro, the in-area values
+                                                           (ConfigError naming the rule; issue 132). Fallback for a
+                                                           value no rule gives: the board-level floors of the
+                                                           .kicad_pro. area(name) -> AreaValues(w, w_max, clr, via);
+                                                           area_at(x, y) -> the area's name (or None). The scalars
+                                                           w_area, clr_area, via_area: the one set of values when
+                                                           every area has the same; ConfigError (pointing to
+                                                           area(name)) when they differ
   outside              track width, clearance, via        the net class of the net (.kicad_pro); for a tool that
                                                            does not know the net: the narrowest of the classes
                                                            (w_out(), clr_out(), via_out_min())
@@ -28,9 +37,14 @@ Where each number comes from:
                        no limit unless a routes file sets one, RTE-5)
 A routes file may override any attribute with PROFILE = {"extend": 0.3, ...}.
 """
-import fnmatch, json, os, re
+import collections, fnmatch, json, os, re
 
 from Tools.KiCadDesignTools.rules import condition
+
+# the in-area values of one rule area (issue 130): track width w (the narrowest, busroute's in-area width) up to w_max,
+# clearance clr, via (diameter, drill)
+AreaValues = collections.namedtuple("AreaValues", "w w_max clr via")
+SCALARS = ("w_area", "clr_area", "via_area")      # one value for every area: only when the areas agree
 
 AREA_VALUES = {"track_width", "clearance", "via_diameter", "hole_size"}    # constraints whose in-area value is read here
 _TERM = re.compile(r"\(*\s*(?:A\.NetClass\s*==\s*'([^']*)'|A\.hasNetclass\(\s*'([^']*)'\s*\)|A\.NetName\s*==\s*'([^']*)')\s*\)*", re.I)     # property names: any case (docs/wiki/kicad-rules-drc.md)
@@ -50,11 +64,30 @@ def _net_terms(cond):
     return out
 
 
+def _config_error(text):
+    from Tools.KiCadDesignTools.core.config import ConfigError
+    return ConfigError(text)
+
+
+def area_rects(pcb_text):
+    """{name: (x0, y0, x1, y1)} board-file mm of the named rule areas in a board file's text that allow tracks and
+    vias (KiCad 10: `(zone ... (name "X") ... (keepout (tracks allowed) (vias allowed) ...) ... (polygon (pts ...)))`
+    at the top level; footprint zones are not read): the bounding box of the outline."""
+    out = {}
+    for m in re.finditer(r"\n\t\(zone\n(.*?)\n\t\)(?=\n)", pcb_text, re.S):      # the end not taken: zones follow zones
+        z = m.group(1)
+        name = re.search(r'^\t\t\(name "([^"]*)"\)', z, re.M)
+        if not name or "(keepout" not in z or re.search(r"\((?:tracks|vias) not_allowed\)", z):
+            continue
+        pts = re.search(r"\(polygon\s*\(pts(.*?)\)\s*\)", z, re.S)
+        xy = [(float(a), float(b)) for a, b in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", pts.group(1))] if pts else []
+        if xy:
+            out[name.group(1)] = (min(x for x, _ in xy), min(y for _, y in xy), max(x for x, _ in xy), max(y for _, y in xy))
+    return out
+
+
 class Profile:
-    w_area = 0.09             # track width inside a rule area
-    clr_area = 0.09           # clearance when either object touches a rule area
-    via_area = (0.30, 0.15)   # via (diameter, drill) when the whole via is inside a rule area
-    extend = 0.3              # the track stays thin for this much straight beyond the area edge
+    extend = 0.3             # the track stays thin for this much straight beyond the area edge
     hole_clr = 0.2            # via hole edge to copper of another net
     pth_hole_clr = 0.3        # plated pad hole edge to copper of another net
     hole_hole = 0.254         # hole edge to hole edge
@@ -70,9 +103,14 @@ class Profile:
                               # the chains are only reported); a routes file may set one with PROFILE = {"slot_max": ..}
     tracks_per_channel = 1    # tracks between two neighbouring pads / two neighbouring vias
     area_free_classes = ()    # net classes whose pieces with a given width keep it inside rule areas (the .kicad_dru
-                              # lets them be wider there, e.g. PWR); every other track is w_area inside an area
+                              # lets them be wider there, e.g. PWR); every other track is its area's width inside an area
 
     def __init__(self):
+        self.floor = AreaValues(0.09, 0.09, 0.09, (0.30, 0.15))     # a value no area rule gives: the .kicad_pro floors
+        self.area_values = {}                               # name -> {"w", "w_max", "clr", "via"}: what the rules say
+        self.rects = None                                   # name -> rectangle for area_at(); None: from the board file
+        self.origin = (0.0, 0.0)                            # subtracted from the board file's coordinates (area_at)
+        self.pcb = None
         self.classes = {"Default": {"width": 0.2, "clearance": 0.2, "via": (0.6, 0.3), "priority": 1 << 31}}
         self.patterns = []                                  # (pattern, class)
         self.area_names = None                              # None = every named rule area without a keep-out flag
@@ -112,6 +150,73 @@ class Profile:
             return self.net_class(net).lower() == v.lower()
         return fnmatch.fnmatchcase((net or "").lower(), v.lower())
 
+    # ---- inside the rule areas (issue 130)
+    def area(self, name):
+        """AreaValues(w, w_max, clr, via) of a rule area: the rule file's values for that area, the .kicad_pro floors
+        for a value no rule gives (also for an area no rule names)."""
+        d, f = self.area_values.get(name, {}), self.floor
+        w = d.get("w", f.w)
+        return AreaValues(w, d.get("w_max", max(w, f.w_max)), d.get("clr", f.clr), tuple(d.get("via", f.via)))
+
+    def area_rects(self):
+        """{name: rectangle}, the rule areas of area_at(): the ones a caller set (self.rects, in its coordinates), else
+        the board file's named rule areas less self.origin (local mm: core.config rules() sets the board's origin),
+        only those the rule file names when it names any."""
+        if self.rects is None:
+            text = open(self.pcb, encoding="utf-8").read() if self.pcb and os.path.isfile(self.pcb) else ""
+            ox, oy = self.origin
+            self.rects = {n: (r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy) for n, r in area_rects(text).items()
+                          if self.area_names is None or n in self.area_names}
+        return self.rects
+
+    def area_at(self, x, y, margin=0.0):
+        """The name of the rule area that holds the point (x, y) at least `margin` inside its edge (the smallest when
+        several), None outside every one. Coordinates: those of area_rects()."""
+        hit = [((r[2] - r[0]) * (r[3] - r[1]), n) for n, r in self.area_rects().items()
+               if r[0] + margin - 1e-9 <= x <= r[2] - margin + 1e-9 and r[1] + margin - 1e-9 <= y <= r[3] - margin + 1e-9]
+        return min(hit)[1] if hit else None
+
+    def _uniform(self, what):
+        vals = {n: self.area(n) for n in self.area_values}
+        if len(set(vals.values())) > 1:
+            raise _config_error("%s: the rule areas have different in-area values (%s): ask Profile.area(name) for the "
+                                "area's own (issue 130)" % (what, "; ".join(
+                                    "%s track %g-%g, clearance %g, via %g / %g" % (n, v.w, v.w_max, v.clr, *v.via)
+                                    for n, v in sorted(vals.items()))))
+        return next(iter(vals.values())) if vals else self.floor
+
+    @property
+    def w_area(self):
+        """The in-area track width when every rule area has the same values; ConfigError when they differ (the
+        tools take area(name)'s)."""
+        return self._uniform("w_area").w
+
+    @property
+    def clr_area(self):
+        return self._uniform("clr_area").clr
+
+    @property
+    def via_area(self):
+        return self._uniform("via_area").via
+
+    def uniform(self):
+        """The one set of in-area values (AreaValues), or None when the rule areas differ."""
+        try:
+            return self._uniform("")
+        except ValueError:
+            return None
+
+    def geo_rules(self):
+        """The in-area values as the fan-out's geometry files hold them (`rules` of geo.json, issue 130):
+        area_values {name: {"w", "w_max", "clr", "via"}} of every area the rule file gives values for, and w_area /
+        clr_area / via_area only when the areas agree."""
+        out = {"area_values": {n: {"w": v.w, "w_max": v.w_max, "clr": v.clr, "via": list(v.via)}
+                               for n, v in ((n, self.area(n)) for n in sorted(self.area_values))}}
+        u = self.uniform()
+        if u is not None:
+            out.update(w_area=u.w, clr_area=u.clr, via_area=list(u.via))
+        return out
+
     # ---- outside the rule areas, any net: the narrowest net class (escape and site checks that do not know the net)
     def w_out(self):
         return min(c["width"] for c in self.classes.values())
@@ -127,13 +232,15 @@ class Profile:
     @classmethod
     def from_project(cls, pcb_path, override=None):
         p = cls()
+        p.pcb = pcb_path
         stem = os.path.splitext(pcb_path)[0]
         if os.path.isfile(stem + ".kicad_pro"):
             d = json.load(open(stem + ".kicad_pro", encoding="utf-8"))
             r = d.get("board", {}).get("design_settings", {}).get("rules", {})
-            p.w_area = r.get("min_track_width", p.w_area)
-            p.clr_area = r.get("min_clearance", p.clr_area)
-            p.via_area = (r.get("min_via_diameter", p.via_area[0]), r.get("min_through_hole_diameter", p.via_area[1]))
+            f = p.floor
+            w = r.get("min_track_width", f.w)
+            p.floor = AreaValues(w, w, r.get("min_clearance", f.clr),
+                                 (r.get("min_via_diameter", f.via[0]), r.get("min_through_hole_diameter", f.via[1])))
             p.hole_clr = p.pth_hole_clr = r.get("min_hole_clearance", p.hole_clr)
             p.hole_hole = p.pth_hole_hole = r.get("min_hole_to_hole", p.hole_hole)
             p.edge_clr = r.get("min_copper_edge_clearance", p.edge_clr)
@@ -147,6 +254,9 @@ class Profile:
             p._read_dru(open(stem + ".kicad_dru", encoding="utf-8").read())
             p.sources["kicad_dru"] = os.path.basename(stem + ".kicad_dru")
         for k, v in (override or {}).items():
+            if k in SCALARS or k in ("floor", "area_values"):
+                raise ValueError("PROFILE: %r comes from the rule file (place.toml [rule_areas] and make_project, issue "
+                                 "130), not from a routes file" % k)
             if not hasattr(p, k):
                 raise ValueError("PROFILE: unknown key %r" % k)
             setattr(p, k, v)
@@ -174,13 +284,18 @@ class Profile:
                                   "`(A.f('X') || ...)` for inside or `!A.f('X') && ...` for outside"
                                   % (m.group(1), sc.why, cond))
             inside, touch = sc.kind == "in" and sc.enclosed, sc.kind == "in" and sc.touch
+            # the values of the areas the rule names (issue 130); a later rule overrides an earlier one for its areas
+            put = {}
             tw = cons.get("track_width", {})
-            if inside and "min" in tw and tw.get("min") == tw.get("max"):
-                self.w_area = tw["min"]
+            if inside and "min" in tw and "max" in tw and not ({"a.netclass", "a.netname"} & condition.required_props(cond)):
+                put.update(w=tw["min"], w_max=tw["max"])
             if touch and "min" in cons.get("clearance", {}):
-                self.clr_area = cons["clearance"]["min"]
+                put["clr"] = cons["clearance"]["min"]
             if inside and condition.requires(cond, "A.Type", "Via") and "min" in cons.get("via_diameter", {}) and "min" in cons.get("hole_size", {}):
-                self.via_area = (cons["via_diameter"]["min"], cons["hole_size"]["min"])
+                put["via"] = (cons["via_diameter"]["min"], cons["hole_size"]["min"])
+            if put:
+                for n in condition.area_names(cond):
+                    self.area_values.setdefault(n, {}).update(put)
             if "min" in cons.get("track_segment_length", {}):
                 self.min_seg = cons["track_segment_length"]["min"]
             th = condition.requires(cond, "A.Pad_Type", "Through-hole")
@@ -204,7 +319,12 @@ class Profile:
             self.area_names = sorted(set(names))
 
     def describe(self):
-        return {"w_area": self.w_area, "clr_area": self.clr_area, "via_area": list(self.via_area), "extend": self.extend,
+        u = self.uniform()
+        return {"w_area": u.w if u else "per area", "clr_area": u.clr if u else "per area",
+                "via_area": list(u.via) if u else "per area",
+                "areas": {n: {"w": v.w, "w_max": v.w_max, "clr": v.clr, "via": list(v.via)}
+                          for n, v in ((n, self.area(n)) for n in sorted(self.area_values))},
+                "extend": self.extend,
                 "hole_clr": self.hole_clr, "pth_hole_clr": self.pth_hole_clr, "hole_hole": self.hole_hole, "edge_clr": self.edge_clr,
                 "min_seg": self.min_seg, "lane_min_seg": self.lane_min_seg, "chamfer": self.chamfer, "plane_clr": self.plane_clr,
                 "plane_web": self.plane_web, "slot_max": self.slot_max, "tracks_per_channel": self.tracks_per_channel,

@@ -1,0 +1,12 @@
+# Fixture of the benchmark tests/area_values (issue 130): a profile-C board with three rule areas whose in-area values
+# differ (place.toml), and nothing else. tests.area_values.check copies this folder into out/bench_area_values/,
+# writes its project files there with make_project and runs the rule fixture on it.
+[board]
+name = "three_areas_6layer"
+profile = "C"
+template = "C-bga-065"
+lib = "three_areas"
+stackup = "JLC06161H-3313E"
+
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]

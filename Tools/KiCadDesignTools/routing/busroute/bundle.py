@@ -32,7 +32,7 @@ track width + clearance of the place; bus.vias() when a lane cannot pass its nei
 import itertools, math
 from .geom import (G, R2, NAME, RouteError, sgn, dot, right, diag, unit, ipt, fpt, dir_of, turn, Line, through, meet, at_uv,
                    clean, ilen, shape_errors, sharp_errors, in_rect, pt_seg)
-from .routes import F, split_widths, via_size
+from .routes import F, area_of, area_widths, split_widths, via_size
 from .checks import Scene
 
 BIG = 10 ** 12
@@ -339,13 +339,16 @@ class Bus:
 
     # ---- the clearance of a place
     def _thin(self, p):
-        return any(in_rect(p, R, self.profile.extend) for R in self.areas.values())
+        """The rule area within `extend` of p (where tracks are thin), or None."""
+        return area_of(self.areas, p, self.profile.extend)
 
     def _lane_need(self, p, na, nb):
         """(needed centre distance of two parallel tracks at point p, the text of the sum)."""
         pr = self.profile
-        if self._thin(p):
-            return pr.w_area + pr.clr_area, "track %g + clearance %g inside a rule area" % (pr.w_area, pr.clr_area)
+        n = self._thin(p)
+        if n is not None:
+            v = pr.area(n)
+            return v.w + v.clr, "track %g + clearance %g inside rule area %s" % (v.w, v.clr, n)
         w, c = (pr.width(na) + pr.width(nb)) / 2, max(pr.clr(na), pr.clr(nb))
         return w + c, "track %g + clearance %g outside the rule areas" % (w, c)
 
@@ -396,9 +399,10 @@ class Bus:
         V = {i: L["V"][i] + bundle.shift(k, i, U0) for i in lanes}
         p0 = fpt(at_uv(L["D"], U0 + ((U0 - V[lanes[0]]) % 2 if diag(L["D"]) else 0), V[lanes[0]]))
         d, h = max(via_size(pr, self.areas, bundle.nets[i], p0) for i in lanes)    # the largest via of the lanes' nets
-        inside = d == pr.via_area[0] and any(in_rect(p0, R) for R in self.areas.values())
-        w = pr.w_area if inside else max(pr.width(bundle.nets[i]) for i in lanes)
-        clr = pr.clr_area if inside else max(pr.clr(bundle.nets[i]) for i in lanes)
+        an = area_of(self.areas, p0)
+        inside = an is not None and d == pr.area(an).via[0]
+        w = pr.area(an).w if inside else max(pr.width(bundle.nets[i]) for i in lanes)
+        clr = pr.area(an).clr if inside else max(pr.clr(bundle.nets[i]) for i in lanes)
         pass_need = max(d / 2 + w / 2 + clr, h / 2 + w / 2 + pr.hole_clr)
         via_need = max(d + clr, h / 2 + d / 2 + pr.hole_clr, h + pr.hole_hole)     # via beside via: copper, hole to copper, hole to hole
         gaps = [(V[j] - V[i]) / G / L["sc"] for i, j in zip(lanes, lanes[1:])]
@@ -480,7 +484,7 @@ class Bus:
     # ---- obstacles
     def _items(self, sc, net, layer, pts):
         return [sc.seg(net, layer, a, c, w) for a, c, w in
-                split_widths(pts, self.areas, self.profile.w_area, self.profile.width(net), self.profile.extend, self.profile.min_seg)]
+                split_widths(pts, self.areas, area_widths(self.profile, self.areas), self.profile.width(net), self.profile.extend, self.profile.min_seg)]
 
     def _put(self, sc, net, layer, ipts):
         pts = [fpt(p) for p in clean(ipts)]

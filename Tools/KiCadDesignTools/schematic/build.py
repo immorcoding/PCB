@@ -121,7 +121,11 @@ def main(argv):
         sys.exit(__doc__)
     sys.stdout.reconfigure(encoding="utf-8")
     heavy.low_priority()
-    return build(argv[0], argv[1], pages)
+    try:
+        return build(argv[0], argv[1], pages)
+    except config.ConfigError as e:          # a table symbol that cannot be made (schematic.table_symbol), a key missing
+        print("schematic.build: %s" % e)
+        return 2
 
 
 if __name__ == "__main__":

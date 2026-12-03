@@ -49,14 +49,14 @@ the repository. Two small solves (system Python, scipy) and one DRC, each throug
    with the values decided for it (wide 0.1016, bone and tie 0.254), the product has no finding, and the board passes
    the fan-out check with all 342 signal balls out, the layers and the via count of the assignment, as many shared
    vias as the assignment shares, each with its dog-bones in a KiCad group (issue 128). A DRC of case 4 (the pairs)
-   with the profile's rule file (the frozen copy below plus the template's corner_shared_via) must be free of
+   with the profile's rule file (the frozen copy below, its area rules written per area (issue 130), plus the template's corner_shared_via) must be free of
    clearance, hole clearance, short, crossing, short-segment and track_angle findings. A second DRC without the
    exception (the frozen copy as it is) reports track_angle exactly at the shared vias of fan_geom.json whose two
    dog-bones meet at 90 degrees (net, layer, position; one corner, two reports each; docs/tools.md K68) and nowhere
    else.
 
 3. A 96-ball DDR3 memory, 0.8 mm pitch (fixture bga080_96ball_6layer/: KiCad's footprint and the JEDEC ball-out of its
-   symbol; rule values 0.1016 / 0.127, via 0.4 / 0.2 by fan.toml's overrides; the lower byte lane pinned to L6, the
+   symbol; rule values 0.1016 / 0.127, via 0.4 / 0.2, its rule area BGA_SDRAM's own (issue 130); the lower byte lane pinned to L6, the
    address lines to L4): solved here (a few seconds), drawn, on the board: 52 / 52 out, L4 18, L6 11, the three pairs
    each by one side. This fixture is where a pair first left by two sides (DDR_CK round a corner of the block): the
    assignment now gives such a pair a flow of its own.
@@ -72,6 +72,8 @@ import collections, contextlib, copy, io, json, math, os, re, shutil, sys, tempf
 
 from Tools.KiCadDesignTools.core import config, heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, check, data, draw, geometry, product, read
+from Tools.KiCadDesignTools.project import make_project
+from Tools.KiCadDesignTools.routing.busroute.profile import AreaValues
 from Tools.KiCadDesignTools.rules import drc_probe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,7 +129,9 @@ def synthetic_geo():
     grid = [l.split() for l in MAP.strip().splitlines()]
     pads = [{"ref": "U1", "num": "%s%d" % (grid[r][0], c + 1), "net": grid[r][c + 1], "layers": ["L1"], "r": 0.15,
              "pos": [round(20 + ball(c, r)[0], 4), round(20 + ball(c, r)[1], 4)]} for r in range(5) for c in range(5)]
-    return {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+    # the rule area's values: an RK3568-like SoC area, tracks 0.09 to 0.1016 (issue 48; per area since issue 130)
+    return {"pads": pads, "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": 0.1016, "clr": 0.09, "via": [0.30, 0.15]}},
+                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
             "areas": {"BGA_MCU": {"rect": [17.4, 17.4, 22.6, 22.6]}}}
 
 
@@ -238,12 +242,36 @@ def frozen_dru():
     return open(os.path.join(RULES, "bench.kicad_dru"), encoding="utf-8").read()
 
 
+# the in-area values of the two rule areas of the fixtures (issue 48), one group each (issue 130): the SoC's tracks
+# 0.09 to 0.1016 (the RK3568 cases draw `wide` 0.1016), the memory's 0.1016 with clearance 0.127 and via 0.4 / 0.2
+AREA_GROUPS = [("", ["BGA_MCU"], AreaValues(0.09, 0.1016, 0.09, (0.30, 0.15))),
+               ("_g2", ["BGA_SDRAM"], AreaValues(0.1016, 0.1016, 0.127, (0.4, 0.2)))]
+
+
+def _cut_rule(text, name):
+    """The rule file text without the rule `name` (its parentheses matched)."""
+    i = text.index('(rule "%s"' % name)
+    depth, j = 0, i
+    while True:
+        depth += {"(": 1, ")": -1}.get(text[j], 0)
+        j += 1
+        if depth == 0:
+            break
+    return text[:i] + text[j:].lstrip("\n")
+
+
 def profile_dru():
-    """The busroute bench's frozen profile-C rule file with the template's exception corner_shared_via (issue 128)
-    added at its end, as a board's rule file has it after corner_angle."""
+    """The busroute bench's frozen profile-C rule file with its four rule-area rules written per area by make_project
+    (AREA_GROUPS, issue 130; before xtal_width, which still wins) and the template's exception corner_shared_via
+    (issue 128) added at its end, as a board's rule file has it after corner_angle."""
     tpl = open(os.path.join(paths.TEMPLATES, "C-bga-065", "C-bga-065.kicad_dru"), encoding="utf-8").read()
     rule = re.search(r'\n\(rule "corner_shared_via"\n.*?\)\)\)\n', tpl, re.S).group(0)
-    return frozen_dru() + rule
+    text = frozen_dru()
+    for name in ("bga_width", "bga_width_inside", "bga_via", "bga_clearance"):
+        text = _cut_rule(text, name)
+    block = make_project.area_block(tpl, [n for _, ns, _ in AREA_GROUPS for n in ns], AREA_GROUPS)
+    i = text.index('(rule "xtal_width"')
+    return text[:i] + block + "\n" + text[i:] + rule
 
 
 def rule_files(folder):

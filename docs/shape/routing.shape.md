@@ -25,3 +25,5 @@
 - 2026-12-03 · cite · RTE-11 · [issue 128](https://github.com/immorcoding/PCB/issues/128)：例外做完，规则文字已改。条件只能看到两条线、看不到过孔，按线的属性写的条件都会放过真拐角；最后由扇出工具把共用过孔的狗骨成组、规则认组（A、B 都在组里，K73）。RK3568 情形 4：83 个共用过孔，其中 66 个成 90°（原来的 132 条报告是 66 处各报两次），现在 0 条。
 - 2026-12-03 · friction · RUL-2 · [issue 128](https://github.com/immorcoding/PCB/issues/128)：真板上没有成组的狗骨时（扇出之前，或不共用过孔），`dru_match` 会把 `corner_shared_via` 列成空匹配，`compare_runs` 里算一条空规则；模板里规则区块以外的新规则到不了已有板子的规则文件（演示板、RK3568 板要手工补）。
 - 2026-12-02 · friction · RTE-8 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：`track_shape` 的 `chamfer` 0.35 在 0.65 mm 球阵里做不到（绕焊盘的切角最多 0.347 mm）；这次没在扇出产物上跑 `track_shape`。
+- 2026-12-03 · cite · RTE-20 · [issue 88](https://github.com/immorcoding/PCB/issues/88)：线距波动、线带宽度一致性、占地面积比三项指标做完，算式和 H743 的参考数在票上；`compare_runs` 里归“试行”，变差单列、不算变差。
+- 2026-12-03 · friction · RTE-20 · [issue 88](https://github.com/immorcoding/PCB/issues/88)：手写路径（没有线束）的走线没有线带行，H743 的线带是人工划的；首尾线在一层上分成几段时（BGA 扇出引线常这样）面积比不出数；线带分叉、合并处线距波动是毫米级，要看中位数。

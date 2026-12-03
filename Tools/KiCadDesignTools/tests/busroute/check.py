@@ -12,7 +12,10 @@ bench_routes.py and expects:
 
   full build        no finding, DRC clean for the group, the rule canary OK, every net connected pad to pad
                     (pcbnew), the board file equal to the model, geometry length = DRC length within 0.002 mm,
-                    the pinned length and via count of every net, the pinned lanes of the fan-out
+                    the pinned length and via count of every net, the pinned lanes of the fan-out; a band row per
+                    bundle (south, trunk, under, top; busroute.band_metrics, issue 88), the model's numbers equal to
+                    the board file's and pinned (BANDS); top lies wholly in the rule area BGA_SDRAM: no sample, no
+                    number
   again             a second build is byte-identical
   two groups        the ten bundle nets and the two hand nets built as separate groups on one board give
                     the same copper as the single build (a group build does not disturb other nets)
@@ -76,6 +79,8 @@ PADS = {"FMC_D0": ("N15", "J1"), "FMC_D1": ("N14", "J2"), "FMC_D2": ("P15", "K1"
 # net: (length mm by geometry, vias). Via heights on this stackup: L1-L4 1.3932, L1-L6 1.6504.
 EXPECT = {'FMC_D0': (6.8506, 0), 'FMC_D1': (8.632, 0), 'FMC_D2': (6.9127, 0), 'FMC_D3': (8.6941, 0), 'FMC_D4': (9.7485, 0), 'FMC_D5': (11.3395, 0),
           'FMC_D6': (11.6699, 2), 'FMC_D7': (12.532, 2), 'FMC_D8': (10.8127, 2), 'FMC_D9': (11.6749, 2), 'FMC_D10': (6.9542, 0), 'FMC_D11': (10.5786, 2)}
+# gap variation, width consistency, area ratio of the bundles south, trunk, under, top (busroute.band_metrics, issue 88)
+BANDS = [(0.318, 0.318, 1.425), (1.722, 0.386, 1.298), (0.367, 0.792, 1.356), (None, None, None)]
 LANES = """fan-out of U1: 10 leads drawn, 0 refused
   side E on L1, left to right going out (4): FMC_D0[N15 straight]  FMC_D1[N14 channel]  FMC_D2[P15 straight]  FMC_D3[P14 channel]
   side E on L4, left to right going out (4): FMC_D6[L12 via]  FMC_D7[M12 via]  FMC_D8[L13 via]  FMC_D9[M13 via]
@@ -472,6 +477,13 @@ def main(argv):
         want(m.get("slots") == {"limit": None, "chains": []} and m["profile"]["slot_max"] is None, "slots: %r, profile slot_max %r" % (
             m.get("slots"), m["profile"].get("slot_max")))
         want(code == 0 and m["ok"], "the full build did not pass (exit %d)" % code)
+        from Tools.KiCadDesignTools.routing.busroute import band_metrics          # issue 88: a row per bundle and layer
+        bands = [(b["band"], b["layer"]) for b in m.get("bands", [])]
+        tri = lambda r: (r["gap_variation"], r["width_consistency"], r["area_ratio"])
+        on_file = [tri(band_metrics.band_metrics(m["written"]["file"], b["layer"], b["nets"])) for b in m.get("bands", [])]
+        want(bands == [("south", "L1"), ("trunk", "L1"), ("under", "L4"), ("top", "L1")]
+             and [tri(r) for r in m["bands"]] == BANDS == on_file and m["bands"][3]["gap"]["samples"] == 0,
+             "band rows: %r; from the model %r, from the board file %r, expected %r" % (bands, [tri(r) for r in m.get("bands", [])], on_file, BANDS))
         want(len(m.get("pictures", [])) == 4 and all(os.path.getsize(os.path.join(o1, p)) > 20000 for p in m["pictures"]), "pictures: %r" % (m.get("pictures"),))
 
         m2, code2, _ = run(tmp, "ok", o2)

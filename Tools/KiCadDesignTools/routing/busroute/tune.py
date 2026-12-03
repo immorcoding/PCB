@@ -62,7 +62,7 @@ lengths, a report for the metrics table and the findings (TUNE, ARC). Points are
 """
 import math
 from .geom import RouteError, pt_seg, seg_poly_dist
-from .checks import Scene, Item
+from .checks import Scene, Item, area_clr
 from .routes import F
 
 Q = math.pi / 2
@@ -452,7 +452,7 @@ class Tuning:
 
     def _need(self, net, o):
         pr = self.profile
-        drc = pr.clr_area if o.area else max(pr.clr(net), pr.clr(o.net))
+        drc = area_clr(pr, o.area) if o.area else max(pr.clr(net), pr.clr(o.net))
         return max(self.S.clr, drc)
 
     def _limits(self, site, hw, net, layer):
@@ -509,7 +509,8 @@ class Tuning:
                     return "closer than %.3f to the hole of the %s" % (pr.hole_clr, o.desc), None
             return None
         test.obs, test.zones = obs, zones
-        test.reach = hw + max([S.clr, pr.clr_area, pr.hole_clr] + [pr.clr(o.net) for o in obs if o.net]) + 0.01
+        test.reach = hw + max([S.clr, pr.hole_clr] + [area_clr(pr, o.area) for o in obs if o.area]
+                              + [pr.clr(o.net) for o in obs if o.net]) + 0.01
         return test
 
     def _fits(self, site, el, u0, sd, hw, test):

@@ -1,8 +1,9 @@
 """Checks without KiCad: the fast loop. DRC in the full build stays the authority.
 
 Scene     every piece of copper as an item (track segment, round pad or via, polygon pad) in a grid index,
-          with the clearance of the place: `clr_area` when either object touches a rule area (as the
-          project's bga_clearance rule: intersectsArea on either side), else the larger net-class clearance.
+          with the clearance of the place: the rule area's own clearance when either object touches a rule area
+          (as the project's bga_clearance rules: intersectsArea on either side; areas of different values: the
+          largest, issue 130), else the larger net-class clearance.
 geometry  the group's new copper against everything else and against itself.
 
 Finding kinds (HARD ones fail a build; SHAPE_KINDS are only reported in sketch mode):
@@ -36,7 +37,7 @@ class Item:
 
     def __init__(self, kind, net, layer, a, b, r, desc, hole=0.0, pth=False, poly=None, new=False, pad=None):
         self.kind, self.net, self.layer, self.a, self.b, self.r, self.desc = kind, net or None, layer, a, b, r, desc
-        self.hole, self.pth, self.poly, self.new, self.pad, self.area = hole, pth, poly, new, pad, False
+        self.hole, self.pth, self.poly, self.new, self.pad, self.area = hole, pth, poly, new, pad, []
         if poly:
             xs, ys = [p[0] for p in poly], [p[1] for p in poly]
             self.box = (min(xs), min(ys), max(xs), max(ys))
@@ -61,6 +62,13 @@ def _dist(a, b):
     if b.kind == "round":
         return pt_seg(b.a, a.a, a.b)
     return seg_dist(a.a, a.b, b.a, b.b)
+
+
+def area_clr(profile, names):
+    """The clearance between two items when either touches the rule areas `names`: each area its own
+    (Profile.area(name).clr, issue 130); items that touch areas of different values take the largest (KiCad takes the
+    later group's rule: never smaller than that)."""
+    return max(profile.area(n).clr for n in names)
 
 
 class Scene:
@@ -91,12 +99,13 @@ class Scene:
         return Item("round", net, None, p, p, d / 2, "via of %s" % net, hole=h / 2, new=new)
 
     def add(self, it):
+        # the rule areas the item touches (their names; empty: none)
         if it.kind == "seg":
-            it.area = any(seg_rect_dist(it.a, it.b, R) <= it.r + 1e-9 for R in self.areas.values())
+            it.area = [n for n, R in self.areas.items() if seg_rect_dist(it.a, it.b, R) <= it.r + 1e-9]
         elif it.kind == "round":
-            it.area = any(seg_rect_dist(it.a, it.a, R) <= it.r + 1e-9 for R in self.areas.values())
+            it.area = [n for n, R in self.areas.items() if seg_rect_dist(it.a, it.a, R) <= it.r + 1e-9]
         else:
-            it.area = any(it.box[0] <= R[2] and R[0] <= it.box[2] and it.box[1] <= R[3] and R[1] <= it.box[3] for R in self.areas.values())
+            it.area = [n for n, R in self.areas.items() if it.box[0] <= R[2] and R[0] <= it.box[2] and it.box[1] <= R[3] and R[1] <= it.box[3]]
         k = len(self.items)
         self.items.append(it)
         for cx in range(int(math.floor(it.box[0] / CELL)), int(math.floor(it.box[2] / CELL)) + 1):
@@ -118,7 +127,7 @@ class Scene:
 
     def need(self, a, b):
         if a.area or b.area:
-            return self.profile.clr_area
+            return area_clr(self.profile, list(a.area or []) + list(b.area or []))
         return max(self.profile.clr(a.net), self.profile.clr(b.net))
 
     def pair(self, a, b):

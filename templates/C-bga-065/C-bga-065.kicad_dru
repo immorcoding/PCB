@@ -19,7 +19,8 @@
 # Outside the BGA rule areas: track >= 0.1016, clearance 0.127 (net classes), via >= 0.45 / 0.2.
 # Inside the rule areas (package outline + 1 mm, all layers): signal track exactly 0.09, clearance >= 0.09,
 # via >= 0.30 / 0.15 (annular ring 0.075). These are exceptions the user approves per board (RUL-5). The areas are
-# the board's: their names are those of place.toml [rule_areas] areas, which make_project writes into the block below.
+# the board's: their names are those of place.toml [rule_areas] areas, which make_project writes into the block below;
+# an area there may give its own values (width = [min, max], via, clearance; issue 130), written as rules of its own.
 
 # --- Track width (AD Width rules, min / preferred / max) ---
 (rule "signal_width"
@@ -55,6 +56,11 @@
 #: Template notes (lines starting with "#:" are not written into a board's file): {A.intersectsArea} and
 #: {A.enclosedByArea} stand for the board's rule areas; make_project writes (A.intersectsArea('<area>') || ...) with
 #: every name of place.toml [rule_areas] areas, in that order. A board without rule areas gets none of these rules.
+#: The numbers below are the profile's in-area values. An area of place.toml may give its own (issue 130): width =
+#: [min, max] (bga_width_inside min / opt and max, bga_width min / opt), via = [diameter, drill] (bga_via
+#: via_diameter and hole_size min, annular_width min = (diameter - drill) / 2), clearance (bga_clearance min).
+#: make_project writes each rule once per group of areas with the same values: group 1 under these names, group N
+#: with the suffix _gN. Comments below speak of the profile's values (0.09, 0.30 / 0.15).
 # The rules of the BGA rule areas, after the general width and via rules (they override them inside the areas) and
 # before xtal_width (which overrides them).
 #
