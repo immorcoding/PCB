@@ -81,7 +81,8 @@ RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，以及笔�
 ### 球图和封装尺寸
 
 - x16 96 球：9 列（1–3、7–9 有球，4–6 空）× 16 行（A–T，没有 I、O、Q、S）。`MT41K p.17` · 原文
-- Micron 和 Nanya 的 A–T 行球名逐位一致，例如 A 行都是 VDDQ、DQU5/DQ13、DQU7/DQ15、DQU4/DQ12、VDDQ、VSS。`MT41K p.17` `NT5C p.5` · 原文
+- ~~Micron 和 Nanya 的 A–T 行球名逐位一致，例如 A 行都是 VDDQ、DQU5/DQ13、DQU7/DQ15、DQU4/DQ12、VDDQ、VSS。`MT41K p.17` `NT5C p.5` · 原文~~ 已被取代（2026-12-03）：Micron 规格书 p.17（图 7，x16 俯视）打印的 A 行球名是 VDDQ、DQ13、DQ15（第 1–3 列）和 DQ12、VDDQ、VSS（第 7–9 列），没有 “DQU5/DQ13” 这种写法；整份 Micron 规格书（217 页）的文字层里也找不到 “DQU” 这个词，上半字节的选通和屏蔽叫 UDQS、UDQS#、UDM。“DQU” 命名只是笔记的转写，Nanya p.5 上怎么写这次没有再看（本地没有 Nanya 规格书）。`MT41K p.17` · 原文
+- Micron 的 x16 球图（p.17）：9 列（1–3、7–9 有球）× 16 行（A–T，没有 I、O、Q、S），A 行从左到右 VDDQ、DQ13、DQ15、（4–6 列空）、DQ12、VDDQ、VSS。Nanya 的球名是否与它逐位一致：待对 Nanya 规格书。`MT41K p.17` · 原文
 - Micron 和 Nanya 的 96 球封装球距都是 0.8 mm、球阵范围相同，只有本体尺寸不同：Micron TW 8 × 14，Micron LY 7.5 × 13.5，Micron HA 9 × 14，Nanya 8 × 13 mm。`MT41K p.1` `MT41K p.25–27` `NT5C p.1`（算：对照各家尺寸）· 原文
 - Alliance AS4C256M16D3LC 的本体是 7.5 × 13.5 mm，与 Micron LY 相同。`LCSC 页 C1012881` · 他厂
 
@@ -112,6 +113,7 @@ jlcsearch 没写币种，只能比相对大小；单价是 1 件起 → 大量�
 
 - 上面这些型号是否在瑞芯微支持列表上：全部没核对。`颗粒§2`
 - Alliance AS4C256M16D3LC-12BCN 的频率：笔记-颗粒另记 800 MHz，写“别处”，没记出处。`颗粒§3`
+- Nanya 的 96 球球名是否和 Micron 一致：Nanya 规格书 p.5 待核（2026-12-03 没有这份文件）。`颗粒§3`
 - Samsung、Hynix、Alliance 的球图是否和 Micron、Nanya 一致（笔记按 JEDEC 惯例推它们一致）。`颗粒§3`
 - LCSC 实时价格、库存和币种：官网页面抓不到。`颗粒§6`
 - MT41K 的页码对的是 Rev. P 5/17 的托管副本；官网最新版的页码可能不同。Nanya 规格书没对官网版本。`颗粒§4` `颗粒§3`
