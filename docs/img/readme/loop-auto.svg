@@ -1,30 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" width="960" height="318" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b45309"/></marker></defs>
-<rect x="1" y="1" width="958" height="316" rx="12" fill="#ffffff" stroke="#d1d5db"/>
-<rect x="1" y="1" width="8" height="316" rx="4" fill="#b45309"/>
+<rect x="1" y="1" width="958" height="398" rx="12" fill="#ffffff" stroke="#d1d5db"/>
+<rect x="1" y="1" width="8" height="398" rx="4" fill="#b45309"/>
 <text x="30" y="40" font-size="21" font-weight="700" fill="#111827">自动布局 / 自动布线：把一批交给黑盒</text>
-<text x="30" y="66" font-size="14" fill="#4b5563">一批可以是一组网络、一个区域；批越大，回路越粗</text>
-<rect x="30" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
-<text x="120" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">意图写成约束</text>
-<text x="120" y="148" font-size="13" fill="#374151" text-anchor="middle">间距、长度</text>
-<text x="120" y="168" font-size="13" fill="#374151" text-anchor="middle">层和代价的权重</text>
-<rect x="270" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
-<text x="360" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">黑盒算这一批</text>
-<text x="360" y="148" font-size="13" fill="#374151" text-anchor="middle">一组网络或一个区域</text>
-<text x="360" y="168" font-size="13" fill="#374151" text-anchor="middle">中间过程看不到</text>
-<rect x="510" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
-<text x="600" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">拿到这一批的结果</text>
-<text x="600" y="148" font-size="13" fill="#374151" text-anchor="middle">DRC 通过</text>
-<text x="600" y="168" font-size="13" fill="#374151" text-anchor="middle">按它的代价函数最优</text>
-<rect x="750" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
-<text x="840" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">事后检查、手改</text>
-<text x="840" y="148" font-size="13" fill="#374151" text-anchor="middle">批越大，要找的越多</text>
-<text x="840" y="168" font-size="13" fill="#374151" text-anchor="middle">越难说清错在哪</text>
-<line x1="214" y1="140" x2="266" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
-<line x1="454" y1="140" x2="506" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
-<line x1="694" y1="140" x2="746" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
-<text x="720" y="130" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">然后</text>
-<path d="M600 190 V228 H120 V194" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
-<text x="360" y="248" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">不满意：调参数重跑这一批，好的部分也跟着变</text>
-<text x="30" y="296" font-size="14" fill="#111827">批小时能拉通，但拉通不等于拉好；规模越大，找问题和返工的代价越高。它优的是自己的代价函数，不一定是你的意图。</text>
+<text x="30" y="66" font-size="14" fill="#4b5563">一圈是一批：一组网络或一个区域；批越大，一圈越粗</text>
+<rect x="30" y="128" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="120" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">意图写成约束</text>
+<text x="120" y="184" font-size="13" fill="#374151" text-anchor="middle">间距、长度</text>
+<text x="120" y="204" font-size="13" fill="#374151" text-anchor="middle">层和代价的权重</text>
+<rect x="250" y="128" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="340" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">黑盒算这一批</text>
+<text x="340" y="184" font-size="13" fill="#374151" text-anchor="middle">按它的代价函数求解</text>
+<text x="340" y="204" font-size="13" fill="#374151" text-anchor="middle">中间过程看不到</text>
+<rect x="470" y="128" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="560" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">检查这一批的结果</text>
+<text x="560" y="184" font-size="13" fill="#374151" text-anchor="middle">批越大，要看的越多</text>
+<text x="560" y="204" font-size="13" fill="#374151" text-anchor="middle">越难说清错在哪</text>
+<polygon points="705,176 800,116 895,176 800,236" fill="#ffffff" stroke="#b45309" stroke-width="1.8"/>
+<text x="800" y="171" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">这一批</text>
+<text x="800" y="191" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">合格吗？</text>
+<line x1="214" y1="176" x2="246" y2="176" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="434" y1="176" x2="466" y2="176" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="654" y1="176" x2="701" y2="176" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M800 114 V102 H120 V123" fill="none" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<text x="460" y="95" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">是：交下一批</text>
+<path d="M800 238 V268 H120 V230" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="460" y="288" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">不合格：调约束或参数，重跑这一批（原来好的部分也跟着变）</text>
+<line x1="800" y1="268" x2="800" y2="298" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<rect x="665" y="302" width="270" height="54" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="800" y="325" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">或者手改：逐处找、逐处改</text>
+<text x="800" y="345" font-size="13" fill="#374151" text-anchor="middle">（这就回到了上面的小步闭环）</text>
+<text x="30" y="378" font-size="14" fill="#111827">批小时能拉通，但拉通不等于拉好；规模越大，找问题和返工的代价越高。它优的是自己的代价函数，不一定是你的意图。</text>
 </svg>
