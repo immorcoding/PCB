@@ -96,8 +96,10 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    back to 0.18), a pair unit's pitch with pair_gap (0.24) and without (0.18), a [[track]] width (0.2 alone, 0.09
    beside another track). Since issue 161 the default [cost] edge_site changes parts 3, 4 and 6: the 96-ball memory
    keeps its numbers; the H743 BGA solves to L1 104 / L3 12 / L4 6 / L6 7 with 84 vias (before 101 / 8 / 11 / 9, 87);
-   part 6's far pair keeps issue 160's via placement with [cost] edge_site = 0, and with the default its unit crosses
-   a track when laid out and leaves as two tracks ("cross", docs/tools.md K110, K111; issue 164), held as such.
+   part 6's far pair, with the default edge_site, crossed a track when laid out and left as two tracks until issue 164
+   (K110, K111); since then it is a unit with the default costs (K116). Issue 164 stored case 4 again with its pairs
+   (tests/fanout): its outward vias are no via sites on the board (part 2), and the mesh pass's dog-bones to a
+   neighbour's via (prefs.py, per_via 4: four of them).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """

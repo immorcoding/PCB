@@ -117,6 +117,10 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    products (expect_*.json) are checked against the problem as before (the outward sites are new choices they do
    not use); --full solves them again with issue 161's model.
 
+6. Issue 164: case 4 (49 pairs, count only) stored again with its pairs: at least PAIRS_UNIT (42) as units, every other
+   pair with a reason of PAIR_REASONS (no "cross"): 2026-12-04 DDR3_DQS2, DDR3_DQS3, EDP_TX_D2 "ball" (F7, F8, J23),
+   EDP_TX_D0, EDP_TX_D1, MULTI_PHY1_REFCLK, PCIE20_REFCLK "far" (docs/tools.md K116, K117).
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile

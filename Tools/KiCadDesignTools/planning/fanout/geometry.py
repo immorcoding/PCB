@@ -62,6 +62,12 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              diagonal neighbours of its nets joined through an empty via site where clear ("tie" tracks, like the
              orthogonal ones), and "mesh": {net: {"balls", "pieces", "largest", "diagonals", "ties"}} on the pad layer
              (ties, and dog-bones on a shared via). Without these keys the product is as before.
+  issue 164  the mesh pass also joins a ball to a via of its net at one of its own corners (a neighbour's; the
+             diagonal one's first; role "mesh", the via's "mesh" lists the balls, at most the entry's per_via on a via)
+             and "mesh" counts why the balls outside the largest piece stay apart ("walled": only other nets between,
+             "track", "via", "pad", "per_via"); a pair unit takes its pitch in every strip of its way or in none; a
+             track straight through a cell keeps its line where the two strips differ by less than a 45 degree piece
+             of the shortest segment.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -989,11 +995,7 @@ def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
     moved = lambda c: (sum(abs(v - strips[k]["mid"]) for k, v in c), [keys.index(k) for k, _ in c])
     combos = sorted(([(k, v)] for k in keys for v in opts[k]), key=moved)
     combos += sorted(([(k1, v1), (k2, v2)] for x, k1 in enumerate(keys) for k2 in keys[x + 1:] for v1 in opts[k1] for v2 in opts[k2]),
-                     key=moved)
-    # issue 164: then three strips (a pair unit turning into a strip that two more tracks share, K115)
-    combos += sorted(([(k1, v1), (k2, v2), (k3, v3)] for x, k1 in enumerate(keys) for y, k2 in enumerate(keys[x + 1:], x + 1)
-                      for k3 in keys[y + 1:] for v1 in opts[k1] for v2 in opts[k2] for v3 in opts[k3]), key=moved)
-    # what a move can change: the cells at the ends of these strips and the tracks through them; held against the
+                     key=moved)    # what a move can change: the cells at the ends of these strips and the tracks through them; held against the
     # copper near those cells that stays where it is
     near = sorted({q for k in keys for q in k})
     names = sorted({c[0] for q in near for c in cells[q]})
