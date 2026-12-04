@@ -813,7 +813,7 @@ def route(P, B, raw, ties=(), coupled=()):
             B.balls[n]._site = tuple(r["site"])
     blocked = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in ties}
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
-    why = {}
+    reasons = {}
     hard = {tuple(pq) for pq in coupled}
     for L in B.layers:
         movers = [n for n, r in raw.items() if r["layer"] == L]
@@ -873,9 +873,9 @@ def route(P, B, raw, ties=(), coupled=()):
         made = {tuple(u["pair"]) for u in (un or {}).values()}
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
             if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
-                why[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
+                reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
                                        block, ban, pq, gone)
-    route.why = why
+    route.why = reasons
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
@@ -883,7 +883,8 @@ def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban
     """Issue 164: why the pair pq leaves layer L as two tracks: the layer solved again with the pair forced to one unit
     (the via sites and layers as they are). -> {"why": "join" (no node within join that both reach), "room" (no way
     for the unit to the rule area's edge with these vias), "ball" (the unit would cost the balls named: "balls"),
-    "time" (the path model stopped at its time limit), "layout" (a way exists but laid out it still crosses or turns
+    "time" (the path model stopped at its time limit), "far" (as a unit a track would run alone longer than [pairs]
+    uncoupled: "alone" the estimates), "layout" (a way exists but laid out it still crosses or turns
     back)}."""
     got = _route_layer(P, B, L, movers, vias, w, apart, blocked, set(hard) | {pq}, nounit, block, ban, force=pq)
     if got == "join":
@@ -896,6 +897,11 @@ def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban
         return {"why": "ball", "balls": more}
     if info["status"] == 1:
         return {"why": "time"}
+    u = got[7].get(pq[0]) if got[7] else None
+    if u:                                                    # the tracks alone longer than [pairs] uncoupled
+        est = [round(lone_mm(B, L, n, None, [tuple(q) for q in u["ways"][n]]), 3) for n in pq]
+        if max(est) > P.pairs["uncoupled"] + 1e-9:
+            return {"why": "far", "alone": est}
     return {"why": "layout"}
 
 

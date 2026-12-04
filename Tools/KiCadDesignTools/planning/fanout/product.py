@@ -417,7 +417,8 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
 
 WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
        "room": "这些过孔位下没有成对出到规则区边的路（几何上不可能）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出",
-       "ball": "成对出就有别的球出不来", "time": "路径求解到时间上限", "layout": "成对的路有，排出来仍交叉或掉头（缺陷）"}
+       "ball": "成对出就有别的球出不来", "time": "路径求解到时间上限", "layout": "成对的路有，排出来仍交叉或掉头（缺陷）",
+       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）"}
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
