@@ -17,8 +17,8 @@ a power plane L3: the case of the RK3568 core board, DESIGN 4), ground net VSS, 
     vias    0.6 / 0.3 through: VA (5, 5), (5, 25) feeds, (14.5, 13), (14.5, 17) in the east lobe ("balls");
             VB (25, 5), (25, 25), (18.5, 15); VSS (14, 4) in the remainder's top bay and a row of six at y 15,
             x 4.0 .. 8.0 every 0.8, in VA's west lobe
-    pads    J1 through-hole 1.6 / 0.8: 1 VA (4, 20), 2 VB (26, 20), 3 VSS (14, 26); TP1 an SMD pad of VA at (25, 10)
-            on L1 with nothing joining it
+    pads    J1 through-hole 1.6 / 0.8: 1 VA (4, 20), 2 VB (26, 20), 3 VSS (14, 26), 4 VA (4, 23); TP1 an SMD pad of
+            VA at (25, 10) on L1 with nothing joining it (VA's main piece holds J1.1 and J1.4: the larger one)
     tracks  L4, 0.15: SIG (16.3, 13)-(16.3, 17) in the 1 mm gap between VA's east lobe and VB (0.3 from VA);
             SIG2 (6, 14)-(6, 16) across the VSS via row
 
@@ -205,7 +205,7 @@ def board(path):
             else:
                 p.SetAttribute(pcbnew.PAD_ATTRIB_SMD); p.SetShape(pcbnew.F_Cu, pcbnew.PAD_SHAPE_RECT); p.SetLayerSet(pcbnew.PAD.SMDMask())
             p.SetNet(nets[net]); fp.Add(p)
-    footprint("J1", [("1", "VA", 4, 20, 1.6, 0.8), ("2", "VB", 26, 20, 1.6, 0.8), ("3", "VSS", 14, 26, 1.6, 0.8)])
+    footprint("J1", [("1", "VA", 4, 20, 1.6, 0.8), ("2", "VB", 26, 20, 1.6, 0.8), ("3", "VSS", 14, 26, 1.6, 0.8), ("4", "VA", 4, 23, 1.6, 0.8)])
     footprint("TP1", [("1", "VA", 25, 10, 1.0, 0)])
     for net, x1, y1, x2, y2 in (("SIG", 16.3, 13, 16.3, 17), ("SIG2", 6, 14, 6, 16)):
         t = pcbnew.PCB_TRACK(b); t.SetStart(P(x1, y1)); t.SetEnd(P(x2, y2)); t.SetWidth(mm(0.15))

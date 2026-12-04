@@ -98,6 +98,7 @@ def general(cfg, b, odir, RP=None):
     for net, groups in cl.items():
         if len(groups) < 2:
             continue
+        groups = sorted(groups)                    # the same main piece whatever order pcbnew gives the pads in
         main = max(groups, key=lambda g: (not all(part_b(x) for x in g), len(g)))
         for g in groups:
             if g is main:
