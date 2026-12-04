@@ -86,7 +86,7 @@ strips), counting the placeholders alone, no cost (`placeholders`). What the sec
 with the bound it proved; it never goes back to the real balls. In the paths (route) a placeholder without a path
 costs less than a real ball over all placeholders together.
 """
-import collections, json, math, os, sys, time, warnings
+import collections, json, math, os, re, sys, time, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -820,9 +820,10 @@ def route(P, B, raw, ties=(), coupled=()):
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
-        apart, nounit, block, ban = [], set(), set(), set()
-        for _ in range(4 * len(pairs) + 4):
-            fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban)
+        apart, nounit, block, ban, jam = [], set(), set(), set(), {}
+        for _ in range(4 * len(pairs) + 4 + JAM_ROUNDS):
+            fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
+                                                              jam=jam)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
                 got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
                 paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
@@ -851,6 +852,12 @@ def route(P, B, raw, ties=(), coupled=()):
                                        "paths": {n: paths.get(n) for n in sorted(near)},
                                        "at": [c["node"] for c in cross if set(c["balls"]) & set(un[p]["pair"])]})
                     continue
+            # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost
+            more = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
+            more = {n: k for n, k in more.items() if n not in jam}
+            if more and len(jam) < JAM_ROUNDS * 4:
+                jam.update(more)
+                continue
             ends = {}
             for k in fl:
                 if k.startswith("unit:"):                    # a unit's two tracks end together
@@ -875,20 +882,20 @@ def route(P, B, raw, ties=(), coupled=()):
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
             if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
                 reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
-                                       block, ban, pq, gone)
+                                       block, ban, pq, gone, jam)
                 reasons[pq[0]]["delta"] = None if free is None or reasons[pq[0]].get("obj") is None else round(free - reasons[pq[0]].pop("obj"), 3)
     route.why = reasons
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
-def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, pq, gone):
+def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, pq, gone, jam=None):
     """Issue 164: why the pair pq leaves layer L as two tracks: the layer solved again with the pair forced to one unit
     (the via sites and layers as they are). -> {"why": "join" (no node within join that both reach), "room" (no way
     for the unit to the rule area's edge with these vias), "ball" (the unit would cost the balls named: "balls"),
     "time" (the path model stopped at its time limit), "far" (as a unit a track would run alone longer than [pairs]
     uncoupled: "alone" the estimates), "layout" (a way exists but laid out it still crosses or turns
     back)}."""
-    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, force=pq)
+    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, force=pq, jam=jam)
     if got == "join":
         return {"why": "join"}
     if got is None:
@@ -908,15 +915,56 @@ def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban
     return res({"why": "layout"})
 
 
+def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
+    """Issue 164 (K115): layer L as the solver left it, drawn by the geometry step on its own (this layer's tracks, every
+    via): the cells whose bends cannot be drawn. -> {node: the tracks through it less one (units count two)}."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry, product
+    here = lambda n: raw.get(n, {}).get("layer") == L
+    got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, here)
+    if not got:
+        return {}
+    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [],
+         "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
+    for n, b in B.balls.items():
+        r = raw.get(n, {})
+        path = got.get(n)
+        side = None
+        if path:
+            side = need.get(n) or next((sd for sd in B.rim_sides(L, tuple(path[-1])) if sd in B.classes[b.cls]["sides"]), None)
+        D["balls"][n] = {"net": b.net, "via": {"site": list(r["site"])} if r.get("site") else None,
+                         "layer": L if path else None, "nodes": [list(q) for q in path] if path else None,
+                         "exit": {"side": side} if path else None}
+    try:
+        G = geometry.draw_bga(P, B, D)
+    except data.FanError:
+        return {}
+    out = {}
+    for pr in G["problems"]:
+        if pr["kind"] != "cell" or pr["layer"] != L:
+            continue
+        k = re.search(r"cell \[(-?\d+), (-?\d+)\]", pr["text"])
+        if not k:
+            continue
+        n = (int(k.group(1)), int(k.group(2)))
+        through = sum(1 for path in got.values() if n in [tuple(q) for q in path])
+        out[n] = max(0, through - 1)
+    return out
+
+
+JAM_ROUNDS = 4          # issue 164: at most so many rounds of cells that do not draw, per layer
+JAM_COST = 5000.0       # per track more through such a cell than it had less one: far below a ball, above a split
+
+
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset(), force=None):
+                 ban=frozenset(), force=None, jam=None):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
     theirs crossed another track or did not stay side by side when laid out); `block` (issue 164): {(P ball, node)} a
     node no other track may pass when that pair leaves as a unit (it crossed one there when laid out); `ban`:
     {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there); `force`: a pair
-    that must leave as a unit (the check of why it did not, why_split): no meeting node -> "join", no solution -> None."""
+    that must leave as a unit (the check of why it did not, why_split): no meeting node -> "join", no solution -> None;
+    `jam` {node: tracks}: a cell the geometry step could not draw (cell_jams), each track more through it costs JAM_COST."""
     M = Lp()
     key_of = {}
     specs = {}
@@ -985,6 +1033,19 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
+    for n_, lim in sorted((jam or {}).items()):              # issue 164: fewer tracks through a cell that did not draw
+        terms = []
+        for k_, edges in f.items():
+            wt = 2.0 if k_ in ukeys else 1.0
+            for (a_, b_), (f1, f2) in edges.items():
+                if b_ == n_:
+                    terms.append((f1, wt))
+                elif a_ == n_:
+                    terms.append((f2, wt))
+        terms += [(var, 1.0) for (n, q), var in entry.items() if q == n_]
+        if terms:
+            ex = M.var(ub=INF, gain=-JAM_COST)
+            M.con(terms + [(ex, -1.0)], -INF, float(lim))
     for p_, e_ in sorted(ban):                               # issue 164: a strip where the unit turned back
         k_ = unit_key(B.balls[p_].cls, p_)
         if k_ in f and e_ in f[k_]:

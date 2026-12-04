@@ -964,6 +964,9 @@ def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
     combos = sorted(([(k, v)] for k in keys for v in opts[k]), key=moved)
     combos += sorted(([(k1, v1), (k2, v2)] for x, k1 in enumerate(keys) for k2 in keys[x + 1:] for v1 in opts[k1] for v2 in opts[k2]),
                      key=moved)
+    # issue 164: then three strips (a pair unit turning into a strip that two more tracks share, K115)
+    combos += sorted(([(k1, v1), (k2, v2), (k3, v3)] for x, k1 in enumerate(keys) for y, k2 in enumerate(keys[x + 1:], x + 1)
+                      for k3 in keys[y + 1:] for v1 in opts[k1] for v2 in opts[k2] for v3 in opts[k3]), key=moved)
     # what a move can change: the cells at the ends of these strips and the tracks through them; held against the
     # copper near those cells that stays where it is
     near = sorted({q for k in keys for q in k})
