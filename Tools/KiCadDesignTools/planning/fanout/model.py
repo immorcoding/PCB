@@ -55,17 +55,23 @@ the solve with the costs each pair of board.toml [[pairs.group]] (two signal bal
 unit. Each of its two tracks runs alone at most B.join steps (fan.toml [pairs] join / pitch, at least one) from its
 pad (pad layer) or a feed node of its via, along one of the monotone lattice ways (a variable per way, integral,
 taking one track of every strip it crosses and closing the sites it passes on the pad layer) to a node where the
-other one arrives too (mm[pair, node]); from there the unit is one path of its class's pair flow, an integral flow
+other one arrives too (mm[pair, node]); from there the unit is one path of its own pair flow (issue 164: one flow per
+pair, unit_key; before, the pairs of a class shared one), an integral flow
 whose every unit takes two tracks of each strip (a continuous one would pass a row of one-track strips as two halves).
 A strip between two vias that holds one track holds no unit, so the model moves vias off the unit's way by itself.
 A pair that leaves otherwise costs [cost] split (the two tracks then leave as before: one layer, one side); a way
 whose estimated lone length (pad or via to its first node, then a pitch a step) exceeds [pairs] uncoupled costs half
 of it, every lone step its length. The counting solve has no units (they change no count). The paths (route) keep
 the units of the assignment far above the placeholders and make the other pairs units where that costs less than a
-split; the placeholders' level (issue 156) keeps the first level's units as hard ones. The pair flow of a class is
-one commodity, which knows nothing of the other flows' order: a layer whose units, laid out (product.embed), cross
-another track, change sides or turn back within one cell (no room for a pair's inner and outer track) is solved again
-with those pairs as two tracks ("cross" in the product; docs/tools.md K110).
+split; the placeholders' level (issue 156) keeps the first level's units as hard ones. A pair's flow knows nothing of
+the other flows' order (docs/tools.md K110): a layer whose units, laid out (product.embed), cross another track is
+solved again with that node kept free of every other track while the pair is a unit (`block`); a unit that turns
+back within one cell (no room for a pair's inner and outer track) may not take that strip again (`ban`); only what
+is still wrong after that leaves as two tracks. Issue 164 also draws each layer as the geometry step would
+(cell_jams): a cell whose bends do not fit costs JAM_COST per track through it beyond one less than it had, and the
+layer is solved again (K115). Every pair that is not a unit at the end has its reason from the layer solved once more
+with the pair forced to a unit (why_split): "join", "room", "far" (geometric), "ball" (the balls it would cost),
+"time"; "layout" would be a defect.
 
 Issue 161, the official boards' ring 1: a ground or supply ball of ring 1 may also take its via on an outward site,
 one pitch straight beyond its pad (data.py `outward`, offered inside the rule area only): a site of its own, no site
