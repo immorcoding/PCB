@@ -123,6 +123,19 @@ def ilen(a, c):
     return math.hypot(c[0] - a[0], c[1] - a[1]) / G
 
 
+def seg_cross(a, b, c, d):
+    """Do the integer segments ab and cd meet (touching and overlapping included)?"""
+    def o(p, q, r):
+        return sgn((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))
+
+    def on(p, q, r):                                        # r on segment pq, the three collinear
+        return min(p[0], q[0]) <= r[0] <= max(p[0], q[0]) and min(p[1], q[1]) <= r[1] <= max(p[1], q[1])
+    o1, o2, o3, o4 = o(a, b, c), o(a, b, d), o(c, d, a), o(c, d, b)
+    if o1 != o2 and o3 != o4 and o1 * o2 <= 0 and o3 * o4 <= 0:
+        return True
+    return (o1 == 0 and on(a, b, c)) or (o2 == 0 and on(a, b, d)) or (o3 == 0 and on(c, d, a)) or (o4 == 0 and on(c, d, b))
+
+
 def shape_errors(pts, min_seg, free_first=False, free_last=False):
     """What is wrong with a polyline of integer points: [(kind, text, point mm)], kinds SHAPE and CORNER."""
     err, ds = [], []
