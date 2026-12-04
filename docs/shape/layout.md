@@ -85,3 +85,4 @@ Next id: LAY-12
 - 2026-11-28 · cite · LAY-10 · [#59](https://github.com/immorcoding/PCB/issues/59)：试过把两颗颗粒各挪开 2 mm 打开口子，有 2 到 5 根分支超过 15.24 mm，不挪。
 - 2026-12-03 · cite · LAY-7 · [issue 71](https://github.com/immorcoding/PCB/issues/71)：核心块的数据放在板子目录的 `core/`（以 SoC 中心为原点），`board.toml [core] origin` 定它在板上的位置，只支持平移；同一个块换原点，产物只差一个平移（夹具到 1 nm）。“贴着另一个器件摆”可以写 `gap_from = "balls"`：按最外圈球心到球心量（#34 的 7.5 mm 按这个口径算得通），球位从封装读。
 - 2026-12-03 · friction · LAY-7 · [issue 71](https://github.com/immorcoding/PCB/issues/71)：`views.sketch_view` 没有 pcbnew，摆不了按球区间距声明的器件；扇出的画图一步现在要求 BGA 站在数据算出的位置上，器件挪了要先重跑摆位或扇出。
+- 2026-12-03 · cite · LAY-7 · [issue 141](https://github.com/immorcoding/PCB/issues/141)：上一条的前半已解决：`views.sketch_view` 不带 pcbnew 时从板文件点名的封装文件读球位（`placement.ball_field`），和摆位一步共用同一个旋转、翻面函数，位置相差不超过 0.001 mm。球位的来源多了一个“板文件点名的封装文件”，规则句没改。
