@@ -38,7 +38,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
-                                     # everywhere (as before)
+                                     # everywhere (as before); a BGA whose rule area's clearance is this or more: no
+                                     # effect
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
@@ -725,8 +726,8 @@ def _bga(P, ref, spec, geo, fan):
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
     B.pair_pitch = round((B.draw["wide"] or w) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(w + s, 4)
     B.space = P.geometry["space"]
-    if B.space is not None and B.space < s - 1e-9:
-        raise FanError("%s: [geometry] space = %g: below the clearance of rule area %s, %g" % (where, B.space, hit[0] if hit else "(the one set)", s))
+    if B.space is not None and B.space <= s + 1e-9:
+        B.space = None                                       # the rule area's clearance is that already: nothing to prefer
     # issue 161: the BGA's rule area relative to its centre (the geometry step's choice: the smallest named area that
     # holds every ball), for the outward via sites
     ra = rule_area(P.areas, centres)
