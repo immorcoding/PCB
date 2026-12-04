@@ -25,9 +25,13 @@ AREA_C with track exactly 0.1016, via 0.40 / 0.20, clearance 0.127.
   D  The rule fixture on the board (KiCad DRC, about a minute): 0 mismatches, every rule matched, no rule untriggered;
      the table of the ticket, cases t1 .. t7 in each area (three_areas_6layer/rules_cases.py), read back from the
      fixture's report and printed; area_at() on the fixture board's own rule areas.
+  E  The board has a core block (board.toml [core], core/length_groups.json with one group, core_window; issue 147:
+     the fixture crashed on such a board, its `with open(...) as f` rebinding the fixture f): D passes on it; the
+     fixture's own length_groups.json is cfg.length_groups() (the block's group carried over) and its report has
+     len_rules' line "core_window: 没有生成" (no rule: the group's reference net is on no fixture board).
 Prints `OK ...` (then the measured table) or `FAIL ...`; exit code 0 = pass.
 """
-import contextlib, io, os, re, shutil, sys
+import contextlib, io, json, os, re, shutil, sys
 
 from Tools.KiCadDesignTools.core import config, heavy, paths
 from Tools.KiCadDesignTools.project import make_project
@@ -195,6 +199,12 @@ def fixture(d, out, fails):
             cells.append(cell + ("" if ok else " <-- 预期 %s" % ("过" if e == "ok" else "报 " + e)))
         rows.append("%s %-14s | %s" % (cid, what, " | ".join(cells)))
     want(not bad, "D table: %d cells not as expected" % bad)
+    # E: the core block's length group carried into the fixture
+    lg = os.path.join(out, "length_groups.json")
+    got = json.load(open(lg, encoding="utf-8")) if os.path.isfile(lg) else None
+    want(got is not None and got == config.load(d).length_groups() and [g["rule"] for g in got.get("groups", [])] == ["core_window"],
+         "E the fixture's length_groups.json: %r, expected the board's with the core block's group core_window" % (got,))
+    want("core_window: 没有生成" in text, "E len_rules' line of the core block's group missing in the fixture's report")
     m = re.search(r"规则基准板：(\d+) 个用例", first)
     return rows, int(m.group(1)) if m else None, text
 
@@ -224,7 +234,7 @@ def main():
     except Exception as e:                       # noqa: reported as a failure with its type
         import traceback
         fails.append("exception %s: %s\n%s" % (type(e).__name__, e, traceback.format_exc()))
-    head = "%s area_values: three rule areas in three groups (%s), %s fixture cases" % (
+    head = "%s area_values: three rule areas in three groups (%s), %s fixture cases on a board with a core block" % (
         "FAIL" if fails else "OK", "; ".join("%s %g-%g / %g / %g %g" % (a, v.w, v.w_max, v.clr, *v.via) for a, v in WANT.items()), n)
     print(head)
     print("  case                  | AREA_A | AREA_B | AREA_C")

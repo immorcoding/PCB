@@ -1,0 +1,6 @@
+{
+  "_": "The core block's length group (issue 147): its reference net is on no fixture board, so len_rules writes no rule for it, only the line 'core_window: 没有生成'; the rule fixture must carry it into its own length_groups.json (core.config cfg.length_groups()).",
+  "groups": [
+    {"rule": "core_window", "members": "A.NetName == 'CORE_S1'", "ref": ["CORE_REF"], "lo": -1, "hi": 1}
+  ]
+}
