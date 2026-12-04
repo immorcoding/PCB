@@ -1,13 +1,16 @@
 """BGA fan-out, the geometry step (spec #64 C, issue 75): what the assignment step decided, drawn. Pure Python, no
-solver, no search: every point follows from the assignment (each ball's via site, layer and path over the lattice)
-and the rule values; a re-run writes the same bytes.
+solver: every point follows from the assignment (each ball's via site, layer and path over the lattice) and the rule
+values (the one search, issue 156, tries lane positions in a fixed order); a re-run writes the same bytes.
 
     python -m Tools.KiCadDesignTools.planning.fanout.geometry <board dir> [--fan FILE] [--assign FILE] [--out DIR]
 
     --fan FILE      another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
     --assign FILE   another assignment than fan_assign.json next to the products
-    --out DIR       where the product goes (default: the board folder; for the core block's fan.toml its folder,
-                    each BGA's centre then recorded in the block's coordinates)
+    --out DIR       where the product goes (default: the board folder; for the core block's fan.toml its folder)
+
+Each BGA's centre is recorded in the block's coordinates when the BGA is a part of the core block (core/place.toml
+[parts]) or the fan.toml lies in core/, else in local board mm (issues 71, 156): a trial fan.toml outside core/ gives
+the bytes core/ would.
 
 Product: fan_geom.json and the report fan_geom.txt, to be committed and never edited by hand (a human intervention is
 a `[[pin]]` in fan.toml, then assign and geometry again; the route step of the build redraws the geometry and stops on
@@ -25,7 +28,11 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              two strips it goes straight, or over one 45 degree piece (a turn round a pad or via, a change of lane, the
              way from its pad or via into the first strip). Where several tracks bend in one cell the 45 degree pieces
              are spread so that they keep the clearance; a track that starts on a pad or via may first run up to that
-             pad's or via's radius along the cell's edge to make room.
+             pad's or via's radius along the cell's edge to make room. Issue 156: where that is not enough (three bends
+             in one 0.8 mm cell: a lead from its pad, a change of lane and a turn), the tracks of one strip at the
+             cell's sides, then of two, move within their strip's room, the smallest move first, until every cell at
+             the ends of the moved strips fits and the tracks through them keep the clearance to the copper near them
+             with no segment below the shortest; only such a cell is drawn otherwise than before.
   widths     `width` (the rule area's track width) everywhere; with fan.toml `wide`, the wider width wherever a piece
              is clear of pads, vias and other tracks at that width (rule profile C, RK3568: 0.1016, and 0.09 only
              where a track passes between two vias), in pieces not shorter than three widths.
@@ -44,9 +51,10 @@ and counted as a failure (the fan-out check fails it too).
 The product's own check (every finding listed with its place; any of them is exit 1): clearance between copper of
 different nets (track, pad, via; the rule area's clearance), via hole to track of another net (hole to copper),
 segments shorter than the rule files' shortest segment, corners other than 45 degrees, a strip with more tracks than
-room, a cell whose bends cannot be spread. The strip count of the assignment does not see everything (a turn and a
-lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives way): what cannot be drawn
-clean is listed here, to be pinned in fan.toml.
+room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing). Each finding of
+copper names the nets and balls on both sides, the place and the distance. The strip count of the assignment does not
+see everything (a turn and a lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives
+way): what cannot be drawn clean is listed here, to be pinned in fan.toml, never left for the DRC to find.
 
 Values, all from data: track width, clearance, via, hole to copper as the assignment has them (the rule values of
 the BGA's rule area in the geometry file, issue 130); `wide`, `bone`, `tie`, `stub` of fan.toml [bga.<ref>] (wide
@@ -65,6 +73,7 @@ VERSION = 1
 G = 10000                     # grid units per mm (0.1 um, busroute's grid)
 MARGIN = 10                   # 1 um: 45 degree pieces keep this much more than the clearance (rounding on the grid)
 WIDE_MIN = 3                  # a wide piece is at least this many wide widths long (else it stays narrow)
+RESPREAD = True               # issue 156: a cell whose bends do not fit moves the tracks of its strips (a test switches it off)
 SQ2 = math.sqrt(2.0)
 SIDE_DIR = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 CORNER = {1: "ne", 3: "se", 5: "sw", 7: "nw"}
@@ -89,7 +98,8 @@ def _solve(items, sep):
     """Intercepts of the 45 degree pieces of one run of a cell, in order from the north-west corner: each within its
     lo .. hi, `sep` apart, as near its preferred value as that allows. A lead from a pad or via stands on its corner's
     line (intercept 0) and gives way only when the others do not fit: down (to lo .. -tmin) for a piece behind it,
-    up (to tmin .. hi) when it is the one pushed. -> ok; sets item["c"]."""
+    up (to tmin .. hi) when it is the one pushed. -> 0 when they fit, else how much of the intercept is missing (grid
+    units; across the pieces that is this / sqrt 2); sets item["c"]."""
     def bounds(it):
         if it["kind"] != "lead":
             return it["lo"], it["hi"]
@@ -122,7 +132,7 @@ def _solve(items, sep):
             v = max(v, prev + sep)
         v = min(v, up[k]) if fail is None else min(max(v, lo), max(hi, lo))
         it["c"] = prev = v
-    return fail is None
+    return 0 if fail is None else low[fail] - bounds(items[fail])[1]
 
 
 def _cell(h, conns, present, V):
@@ -199,8 +209,10 @@ def _cell(h, conns, present, V):
                 run.append(it)
                 continue
             if run:
-                if not _solve(run, V["sep"]):
-                    bad.append("the bends of %s do not fit" % ", ".join(sorted(conns[x["k"]]["ball"] for x in run)))
+                short = _solve(run, V["sep"])
+                if short > 0:
+                    bad.append("the bends of %s do not fit (short by %.4f mm)" % (", ".join(sorted(conns[x["k"]]["ball"] for x in run)),
+                                                                                short / SQ2 / G))
                 for x in run:
                     pts = x["pts"](x["c"])
                     if x["rev"]:
@@ -414,77 +426,102 @@ def draw_bga(P, B, D):
         keep_edge = rpad + s if pad else via_keep            # to a track's edge
         keep_mid = keep_edge + (w + 1) // 2                  # to a track's centre
 
-        def lane_pos(n_tracks, a_there, b_there):
-            span = (n_tracks - 1) * p_lane
-            open_ = (s + 1) // 2 + (w + 1) // 2
-            lo = (keep_mid if a_there else open_) + (span + 1) // 2
-            hi = 2 * h - (keep_mid if b_there else open_) - (span + 1) // 2
-            # in the middle; with a pad or via at one end only, the track next to it on the strip's centre line (a
-            # track that goes on through strips with one track each then keeps its line) when the room allows
-            want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
-            mid = min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2
-            return [mid - span // 2 + k * p_lane for k in range(n_tracks)], lo <= hi
+        # the strips: the tracks through each side by side, a track's centre to the next track + clearance; the room
+        # (lo .. hi: where the middle of the tracks may stand) and where they stand (mid)
+        open_ = (s + 1) // 2 + (w + 1) // 2
+        strips, member = {}, {}
+        rc = lambda n: (B.balls[n].r, B.balls[n].c)
 
-        gates = {}                                           # (ball, step) -> the point where it crosses the strip
-        seen_strip = set()
-        for name in sorted(paths, key=lambda n: (B.balls[n].r, B.balls[n].c)):
+        def gate(name, i):
+            """The point where the ball's track crosses the strip of its step i."""
+            key, m = member[name, i]
+            S = strips[key]
+            cx, cy = centre(key[0])
+            p = S["mid"] - S["span"] // 2 + m * p_lane
+            return (cx + h, cy - h + p) if S["ew"] else (cx - h + p, cy + h)    # east-west: from the north-east corner south
+        for name in sorted(paths, key=rc):
             nodes = paths[name]
             for i in range(len(nodes) - 1):
                 a, b2 = nodes[i], nodes[i + 1]
-                first = min(a, b2)
-                cx, cy = centre(first)
-                cn = corners(first)
+                key = (min(a, b2), max(a, b2))
                 m, n_tracks = lanes[name][i]
-                if a[0] != b2[0]:                            # a step east or west: the gate from the north-east corner south
-                    pos, ok = lane_pos(n_tracks, there(cn["ne"]), there(cn["se"]))
-                    gates[name, i] = (cx + h, cy - h + pos[m])
-                else:
-                    pos, ok = lane_pos(n_tracks, there(cn["sw"]), there(cn["se"]))
-                    gates[name, i] = (cx - h + pos[m], cy + h)
-                if not ok and (a, b2) not in seen_strip and (b2, a) not in seen_strip:
+                member[name, i] = (key, m)
+                if key in strips:
+                    continue
+                cn = corners(key[0])
+                ew = a[0] != b2[0]
+                a_there, b_there = (there(cn["ne"]), there(cn["se"])) if ew else (there(cn["sw"]), there(cn["se"]))
+                span = (n_tracks - 1) * p_lane
+                lo = (keep_mid if a_there else open_) + (span + 1) // 2
+                hi = 2 * h - (keep_mid if b_there else open_) - (span + 1) // 2
+                # in the middle; with a pad or via at one end only, the track next to it on the strip's centre line (a
+                # track that goes on through strips with one track each then keeps its line) when the room allows
+                want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
+                strips[key] = {"ew": ew, "span": span, "lo": lo, "hi": hi,
+                               "mid": min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2}
+                if lo > hi:
                     problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
-                            L, gates[name, i])
-                seen_strip.add((a, b2))
+                            L, gate(name, i))
         # the connections of every cell
         cells = collections.defaultdict(list)
         side_of = {0: "N", 2: "E", 4: "S", 6: "W"}
         for name, nodes in paths.items():
             tr = product.trace(B, L, name, nodes, sites.get(name))
             for i, (n, came, to) in enumerate(tr):
-                cx, cy = centre(n)
-                loc = lambda g, sd: (sd, g[0] - cx if sd in "NS" else g[1] - cy)
-                a = ("src", CORNER[came]) if i == 0 else loc(gates[name, i - 1], side_of[came])
-                b = ("sink", D["balls"][name]["exit"]["side"]) if i == len(tr) - 1 else loc(gates[name, i], side_of[to])
-                cells[n].append({"ball": name, "i": i, "a": a, "b": b})
-        inner = {}
-        for n in sorted(cells):
-            conns = sorted(cells[n], key=lambda c: (B.balls[c["ball"]].r, B.balls[c["ball"]].c))
+                cells[n].append((name, i, came, to, i == len(tr) - 1))
+        for n in cells:
+            cells[n].sort(key=lambda c: rc(c[0]))
+        Vc = dict(V, tmax=rpad if pad else rvia)
+
+        def solve(n):
+            """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit])."""
             cx, cy = centre(n)
+            loc = lambda g, sd: (sd, g[0] - cx if sd in "NS" else g[1] - cy)
+            conns = [{"ball": name, "i": i,
+                      "a": ("src", CORNER[came]) if i == 0 else loc(gate(name, i - 1), side_of[came]),
+                      "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to])}
+                     for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
-            pts, bad = _cell(h, conns, present, dict(V, tmax=rpad if pad else rvia))
-            for c, p in zip(conns, pts):
-                inner[c["ball"], c["i"]] = [(cx + u, cy + v) for u, v in p]
-            for t in bad:
-                problem("cell", "%s cell %s: %s" % (L, list(n), t), L, (cx, cy), [c["ball"] for c in conns])
-        # the tracks
-        for name in sorted(paths, key=lambda n: (B.balls[n].r, B.balls[n].c)):
+            pts, bad = _cell(h, conns, present, Vc)
+            return {(c["ball"], c["i"]): [(cx + u, cy + v) for u, v in p] for c, p in zip(conns, pts)}, bad
+
+        def track(name):
+            """The ball's track as it stands: its points from the pad or via to the track end, and its last inner point."""
             b = B.balls[name]
             nodes = paths[name]
-            start = ball_xy(b.c, b.r) if pad else site_xy(*sites[name])
-            pts = [start]
+            pts = [ball_xy(b.c, b.r) if pad else site_xy(*sites[name])]
             for i in range(len(nodes)):
                 pts += inner[name, i]
                 if i < len(nodes) - 1:
-                    pts.append(gates[name, i])
-            side = D["balls"][name]["exit"]["side"]
-            dx, dy = SIDE_DIR[side]
+                    pts.append(gate(name, i))
+            dx, dy = SIDE_DIR[D["balls"][name]["exit"]["side"]]
             last = pts[-1]
             end = (rect[0] - stub if dx < 0 else rect[2] + stub if dx > 0 else last[0],
                    rect[1] - stub if dy < 0 else rect[3] + stub if dy > 0 else last[1])
+            return pts + [end], last, end
+        inner, bad_at = {}, {}
+        for n in sorted(cells):
+            got, bad_at[n] = solve(n)
+            inner.update(got)
+        # a cell whose bends do not fit (issue 156): the tracks of the strips at its sides move within their room
+        for n in sorted(cells):
+            if bad_at[n] and RESPREAD:
+                _respread(n, cells, member, strips, solve, track, inner, bad_at, dict(
+                    pitch=pitch, step=max(1, p_lane // 4), w=w, s=s, min_seg=min_seg, pad=pad, rpad=rpad, rvia=rvia, rhole=rhole, h2c=h2c,
+                    centre=centre, pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
+                    vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())],
+                    bones=[x for x in bones if pad], net=lambda nm_: B.balls[nm_].net))
+        for n in sorted(cells):
+            for t in bad_at[n]:
+                problem("cell", "%s cell %s: %s" % (L, list(n), t), L, centre(n), [c[0] for c in cells[n]])
+        # the tracks
+        for name in sorted(paths, key=rc):
+            pts, last, end = track(name)
+            side = D["balls"][name]["exit"]["side"]
+            dx, dy = SIDE_DIR[side]
             if (end[0] - last[0]) * dx + (end[1] - last[1]) * dy <= 0:
                 problem("exit", "ball %s: its track end would lie inside the rule area" % name, L, last, [name])
-            pts = _clean(pts + [end])
-            leads[name] = (L, pts)
+            leads[name] = (L, _clean(pts))
             exits[name] = (L, side, end)
     # ---- shape: 0 / 45 / 90 degree segments, 45 degree corners
     for name, (L, pts) in leads.items():
@@ -501,6 +538,7 @@ def draw_bga(P, B, D):
     # ---- widths: the wide width where a piece is clear at that width
     pads = [(ball_xy(b.c, b.r), rpad, b.net, name) for name, b in B.balls.items()]
     via_list = [(v["pos"], v["net"]) for _, v in sorted(via_at.items())]
+    via_balls = {v["pos"]: v["balls"] for v in via_at.values()}
     raw = collections.defaultdict(list)                      # layer -> [(net, a, b, ball)] the leads' segments
     for name, (L, pts) in leads.items():
         for a, b2 in zip(pts, pts[1:]):
@@ -628,25 +666,27 @@ def draw_bga(P, B, D):
                 seen.add((id(x), id(y)))
                 gap = _seg_seg(x.a, x.b, y.a, y.b) - x.w / 2.0 - y.w / 2.0
                 if gap < s - 0.5:
-                    problem("clearance", "%s: tracks of %s and %s %.4f mm apart (clearance %.4f)" % (x.layer, x.net, y.net, gap / G, s / G),
-                            x.layer, x.a, [q for q in (x.ball, y.ball) if "-" not in q])
+                    problem("clearance", "%s: tracks of %s (%s) and %s (%s) %.4f mm apart (clearance %.4f)" % (
+                        x.layer, x.net, x.ball, y.net, y.ball, gap / G, s / G), x.layer, x.a, [q for q in (x.ball, y.ball) if "-" not in q])
             elif o[0] == "pad":
                 if o[3] == x.net or x.layer != pad_layer:
                     continue
                 gap = _pt_seg(o[1], x.a, x.b) - o[2] - x.w / 2.0
                 if gap < s - 0.5:
-                    problem("clearance", "%s: track of %s %.4f mm from the pad of %s (clearance %.4f)" % (x.layer, x.net, gap / G, o[4], s / G),
-                            x.layer, o[1], [x.ball] if "-" not in x.ball else [])
+                    problem("clearance", "%s: track of %s (%s) %.4f mm from the pad of %s (clearance %.4f)" % (
+                        x.layer, x.net, x.ball, gap / G, o[4], s / G), x.layer, o[1], [x.ball] if "-" not in x.ball else [])
             else:
                 if o[2] == x.net:
                     continue
                 dist = _pt_seg(o[1], x.a, x.b) - x.w / 2.0
                 if dist - rvia < s - 0.5:
-                    problem("clearance", "%s: track of %s %.4f mm from the via of %s (clearance %.4f)" % (
-                        x.layer, x.net, (dist - rvia) / G, o[2], s / G), x.layer, o[1], [x.ball] if "-" not in x.ball else [])
+                    problem("clearance", "%s: track of %s (%s) %.4f mm from the via of %s (%s) (clearance %.4f)" % (
+                        x.layer, x.net, x.ball, (dist - rvia) / G, o[2], ", ".join(via_balls[o[1]]), s / G), x.layer, o[1],
+                        [x.ball] if "-" not in x.ball else [])
                 elif dist - rhole < h2c - 0.5:
-                    problem("hole", "%s: track of %s %.4f mm from the hole of the via of %s (hole to copper %.4f)" % (
-                        x.layer, x.net, (dist - rhole) / G, o[2], h2c / G), x.layer, o[1], [x.ball] if "-" not in x.ball else [])
+                    problem("hole", "%s: track of %s (%s) %.4f mm from the hole of the via of %s (%s) (hole to copper %.4f)" % (
+                        x.layer, x.net, x.ball, (dist - rhole) / G, o[2], ", ".join(via_balls[o[1]]), h2c / G), x.layer, o[1],
+                        [x.ball] if "-" not in x.ball else [])
     # ---- track ends, in order along each side; pairs
     stubs = {}
     by_side = collections.defaultdict(list)
@@ -720,6 +760,92 @@ def draw_bga(P, B, D):
                    "pairs": len(pairs), "pairs_beside": sum(1 for p in pairs if p["beside"]),
                    "pairs_split": sum(1 for p in pairs if p["side"] and not p["ok"]),
                    "problems": {k: kinds[k] for k in sorted(kinds)}, **more}}
+
+
+def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
+    """Issue 156: cell n's bends do not fit with the tracks where the strips put them (three bends in one 0.8 mm cell:
+    a lead from its pad, a lane change and a turn). Move the tracks of one strip at its sides within that strip's room,
+    then of two, the smallest move first (on steps of a quarter lane and the room's two ends), until every cell at the
+    ends of the moved strips fits and the tracks through those cells keep the clearance to every other copper near
+    them (other tracks, pads, vias, dog-bones) with no segment below the shortest. -> True when moved (strips, inner
+    and bad_at updated); else nothing changes and the cell is listed."""
+    keys = sorted({member[name, j][0] for name, i, _, _, _ in cells[n] for j in (i - 1, i) if (name, j) in member})
+    keys = [k for k in keys if strips[k]["lo"] <= strips[k]["hi"]]
+    if not keys:
+        return False
+    opts = {}
+    for k in keys:
+        S = strips[k]
+        m0, vals, d = S["mid"], {S["lo"], S["hi"]}, K["step"]
+        while m0 - d >= S["lo"] or m0 + d <= S["hi"]:
+            vals |= {v for v in (m0 - d, m0 + d) if S["lo"] <= v <= S["hi"]}
+            d += K["step"]
+        vals.discard(m0)
+        opts[k] = sorted(vals, key=lambda v: (abs(v - m0), v))
+    moved = lambda c: (sum(abs(v - strips[k]["mid"]) for k, v in c), [keys.index(k) for k, _ in c])
+    combos = sorted(([(k, v)] for k in keys for v in opts[k]), key=moved)
+    combos += sorted(([(k1, v1), (k2, v2)] for x, k1 in enumerate(keys) for k2 in keys[x + 1:] for v1 in opts[k1] for v2 in opts[k2]),
+                     key=moved)
+    # what a move can change: the cells at the ends of these strips and the tracks through them; held against the
+    # copper near those cells that stays where it is
+    near = sorted({q for k in keys for q in k})
+    names = sorted({c[0] for q in near for c in cells[q]})
+    xs = [K["centre"](q)[0] for q in near]
+    ys = [K["centre"](q)[1] for q in near]
+    g = K["pitch"]
+    region = (min(xs) - g, min(ys) - g, max(xs) + g, max(ys) + g)
+    hit = lambda bx: bx[0] <= region[2] and bx[2] >= region[0] and bx[1] <= region[3] and bx[3] >= region[1]
+    w, s = K["w"], K["s"]
+    others = []
+    for o in sorted({c[0] for cc in cells.values() for c in cc} - set(names)):
+        pts = _clean(track(o)[0])
+        others += [(K["net"](o), a, b, w) for a, b in zip(pts, pts[1:]) if hit(_box(a, b))]
+    others += [(x.net, x.a, x.b, x.w) for x in K["bones"] if hit(_box(x.a, x.b))]
+    pads = [(p, net) for p, net in K["pads"] if hit(_box(p, p, K["rpad"]))]
+    vias = [(p, net) for p, net in K["vias"] if hit(_box(p, p, K["rvia"]))]
+
+    def clean():
+        segs = []
+        for nm_ in names:
+            pts = _clean(track(nm_)[0])
+            segs += [(K["net"](nm_), a, b) for a, b in zip(pts, pts[1:]) if hit(_box(a, b))]
+        for x, (net, a, b) in enumerate(segs):
+            if K["min_seg"] and math.hypot(b[0] - a[0], b[1] - a[1]) < K["min_seg"] - 0.5:
+                return False
+            for onet, c, d, ow in others + [(y[0], y[1], y[2], w) for y in segs[x + 1:]]:
+                if onet != net and _seg_seg(a, b, c, d) - w / 2.0 - ow / 2.0 < s - 0.5:
+                    return False
+            for p, onet in pads:
+                if onet != net and _pt_seg(p, a, b) - K["rpad"] - w / 2.0 < s - 0.5:
+                    return False
+            for p, onet in vias:
+                dist = _pt_seg(p, a, b) - w / 2.0
+                if onet != net and (dist - K["rvia"] < s - 0.5 or dist - K["rhole"] < K["h2c"] - 0.5):
+                    return False
+        return True
+    for combo in combos:
+        old = {k: strips[k]["mid"] for k, _ in combo}
+        for k, v in combo:
+            strips[k]["mid"] = v
+        touched = sorted({q for k, _ in combo for q in k})
+        got, fine = {}, True
+        for q in touched:
+            got_q, bad = solve(q)
+            if bad:
+                fine = False
+                break
+            got.update(got_q)
+        if fine:
+            keep = {key: inner[key] for key in got}
+            inner.update(got)
+            if clean():
+                for q in touched:
+                    bad_at[q] = []
+                return True
+            inner.update(keep)
+        for k, v in old.items():
+            strips[k]["mid"] = v
+    return False
 
 
 def _ball_key(B, name):
