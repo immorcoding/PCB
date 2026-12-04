@@ -737,7 +737,12 @@ def draw_bga(P, B, D):
     mesh_nets = sorted({b.net for b in B.balls.values() if b.kind == "plane" and b.policy is not None and B.planes[b.policy]["mesh"]})
     if mesh_nets:
         ix = copper()
-        diag = collections.Counter()
+        diag, onvia = collections.Counter(), collections.Counter()
+        why = collections.defaultdict(list)                  # ball -> what kept a link of it from being drawn
+        kind = lambda t: "via" if "via" in t else "pad" if "pad" in t else "track"
+        for x in ties_skipped:                               # the orthogonal ties left out above
+            for n_ in x["balls"]:
+                why[n_].append(kind(x["why"]))
         for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             b = B.balls[name]
             if b.kind != "plane" or b.net not in mesh_nets:
@@ -747,11 +752,40 @@ def draw_bga(P, B, D):
                 if other is None or B.balls[other].kind != "plane" or B.balls[other].net != b.net or mid in via_at:
                     continue
                 sg = Seg(b.net, pad_layer, ball_xy(c, r), ball_xy(c + dc, r + 1), tie, "tie", name + "-" + other)
-                if clear(sg, tie, ix, b.net):
+                bad = clear(sg, tie, ix, b.net)
+                if bad:
+                    why[name].append(kind(bad)), why[other].append(kind(bad))
                     continue
                 segs.append(sg)
                 ix.add(("seg", sg), _box(sg.a, sg.b))
                 diag[b.net] += 1
+        # issue 164: a ball to a via of its net at one of its own corners (a neighbour's: the diagonal one's first,
+        # pad, via and neighbour then in one line; an orthogonal one's meets that dog-bone at 90 degrees, so the via's
+        # dog-bones are grouped as a shared via's are, planning.fanout.draw); not beyond the entry's per_via
+        for diagonal in (True, False):
+            for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+                b = B.balls[name]
+                if b.kind != "plane" or b.net not in mesh_nets:
+                    continue
+                for q in b.corners():
+                    v = via_at.get(q)
+                    if v is None or v["net"] != b.net or name in v["balls"] or name in v.get("mesh", []):
+                        continue
+                    opp = (2 * q[0] - 1 - c, 2 * q[1] - 1 - r)
+                    if all((B.balls[o].c, B.balls[o].r) == opp for o in v["balls"]) != diagonal:
+                        continue
+                    if len(v["balls"]) + len(v.get("mesh", [])) + 1 > B.planes[b.policy]["per_via"]:
+                        why[name].append("per_via")
+                        continue
+                    sg = Seg(b.net, pad_layer, ball_xy(c, r), v["pos"], tie, "tie", name + "-" + v["balls"][0])
+                    bad = clear(sg, tie, ix, b.net)
+                    if bad:
+                        why[name].append(kind(bad))
+                        continue
+                    segs.append(sg)
+                    ix.add(("seg", sg), _box(sg.a, sg.b))
+                    v.setdefault("mesh", []).append(name)
+                    onvia[b.net] += 1
         parent = {}
 
         def find(x):
@@ -770,8 +804,11 @@ def draw_bga(P, B, D):
         for net in mesh_nets:
             mine = [n for n, b in B.balls.items() if b.kind == "plane" and b.net == net]
             sizes = collections.Counter(find(n) for n in mine)
+            big = max(sizes, key=lambda k: (sizes[k], k))
+            apart = [n for n in mine if find(n) != big]
             mesh[net] = {"balls": len(mine), "pieces": len(sizes), "largest": max(sizes.values()), "diagonals": diag[net],
-                         "ties": sum(1 for x in segs if x.role == "tie" and x.net == net)}
+                         "ties": sum(1 for x in segs if x.role == "tie" and x.net == net), "to_via": onvia[net],
+                         "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"no link left"})).items()))}
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -885,8 +922,9 @@ def draw_bga(P, B, D):
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
         "values": {"track": mm(w), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
                    "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg)},
-        "vias": [{"site": list(k), "pos": [mm(v["pos"][0]), mm(v["pos"][1])], "net": v["net"], "balls": v["balls"], "role": v["role"],
-                  "size": mm(2 * rvia), "drill": mm(2 * rhole)} for k, v in sorted(via_at.items())],
+        "vias": [dict({"site": list(k), "pos": [mm(v["pos"][0]), mm(v["pos"][1])], "net": v["net"], "balls": v["balls"], "role": v["role"],
+                       "size": mm(2 * rvia), "drill": mm(2 * rhole)}, **({"mesh": v["mesh"]} if v.get("mesh") else {}))
+                 for k, v in sorted(via_at.items())],
         "tracks": tracks, "stubs": {n: stubs[n] for n in sorted(stubs, key=lambda n: _ball_key(B, n))},
         "pairs": pairs, "ties": {"drawn": ties_drawn, "skipped": ties_skipped}, "bones_narrowed": narrowed,
         "not_drawn": [{"ball": n, "net": B.balls[n].net, "why": why} for n, why in sorted(not_drawn.items(), key=lambda kv: _ball_key(B, kv[0]))],
