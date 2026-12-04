@@ -40,6 +40,10 @@ Failures (each listed with its place; exit 1 when there is one):
               counts it
   hole_track  a via in the rule area whose hole edge is closer to a track of another net (any layer) than the rule's
               hole to copper
+  corner      (issue 167) two tracks of one plane net (ground, supply: its ties and dog-bones) in the rule area, on one
+              layer, that cross or meet at 90 degrees or less at a point outside every pad and via of their net (two ties through one empty via site, #68 of
+              the RK3568 board; DRC's track_angle); a tie meeting a dog-bone inside a pad, or a shared via's dog-bones
+              at its centre (the exception below), is not such a point
   exception   a KiCad group named fanout_shared_via* (planning.fanout.draw's, issue 128) in the rule area that is not
               exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
               via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
@@ -83,10 +87,11 @@ from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
 EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's edge
 TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
-KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception")
+KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner")
 MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
+         "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）",
          "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突"}
 
@@ -699,6 +704,18 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 fail["hole_track"].append({"via": pt(p), "net": n, "hole": r4(h), "track_net": tn, "layer": lay,
                                            "gap": r4(gap), "need": r4(h2c)})
     fail["hole_track"].sort(key=lambda f: (f["via"], f["layer"], f["track_net"]))
+    # issue 167 (#68): tracks of a plane net (its ties and dog-bones) in the rule area that cross or meet at 90 degrees or
+    # less outside the pads and vias of their net (two ties through one empty via site; DRC's track_angle)
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    plane_nets = {x.net for x in B.balls.values() if x.kind == "plane"}
+    mine = [k for k, (n, lay, a, c, _) in enumerate(cu.segs) if n in plane_nets and not (outside(a, rect) and outside(c, rect))]
+
+    def on_own(net, lay, p):
+        if any((cu.pads[k].layers is None or lay in cu.pads[k].layers) and in_pad(p, cu.pads[k]) for k in cu.by_net[net]["p"]):
+            return True
+        return any(math.hypot(p[0] - cu.vias[k][1][0], p[1] - cu.vias[k][1][1]) <= cu.vias[k][2] / 2 + EPS for k in cu.by_net[net]["v"])
+    for c in geometry.net_corners([cu.segs[k][:4] for k in mine], TOUCH, on_own, CELL):
+        fail["corner"].append({"net": c["net"], "layer": c["layer"], "pos": pt(c["pos"]), "angle": c["angle"], "crossing": c["crossing"]})
     movers = [n for n, x in B.balls.items() if x.kind in ("signal", "track")]
     out = [n for n in movers if balls[n]["layers"]]
     by_layer = {L: sum(1 for n in out if L in balls[n]["layers"]) for L in cfg.signal_layers()}
@@ -930,6 +947,9 @@ def report(res):
                         f["layer"], f["between"], f["pos"][0], f["pos"][1], f["tracks"], f["room"], f["obstacles"], " ".join(f["nets"])))
                 elif k == "exception":
                     w("  组 %s（%s，%s）：%s" % (f["group"], f["net"], "（%.4f, %.4f）" % tuple(f["pos"]) if f["pos"] else "-", f["why"]))
+                elif k == "corner":                           # issue 167
+                    w("  %s %s（%.4f, %.4f）：%s %.0f°" % (f["net"], f["layer"], f["pos"][0], f["pos"][1],
+                                                     "两条线交叉，夹角" if f["crossing"] else "两条线相接，夹角", f["angle"]))
                 else:
                     w("  过孔 %s（%.4f, %.4f）孔 %g 到 %s 上 %s 的线 %.4f，要 %g" % (
                         f["net"], f["via"][0], f["via"][1], f["hole"], f["layer"], f["track_net"], f["gap"], f["need"]))
