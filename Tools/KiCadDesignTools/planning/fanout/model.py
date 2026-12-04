@@ -813,6 +813,7 @@ def route(P, B, raw, ties=(), coupled=()):
             B.balls[n]._site = tuple(r["site"])
     blocked = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in ties}
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
+    why = {}
     hard = {tuple(pq) for pq in coupled}
     for L in B.layers:
         movers = [n for n, r in raw.items() if r["layer"] == L]
@@ -869,17 +870,44 @@ def route(P, B, raw, ties=(), coupled=()):
             units[L] = un
         crossed.update(nounit)
         lost += gone
+        made = {tuple(u["pair"]) for u in (un or {}).values()}
+        for pq in pairs:                                     # issue 164: why each pair that is not a unit
+            if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
+                why[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
+                                       block, ban, pq, gone)
+    route.why = why
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
+def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, pq, gone):
+    """Issue 164: why the pair pq leaves layer L as two tracks: the layer solved again with the pair forced to one unit
+    (the via sites and layers as they are). -> {"why": "join" (no node within join that both reach), "room" (no way
+    for the unit to the rule area's edge with these vias), "ball" (the unit would cost the balls named: "balls"),
+    "time" (the path model stopped at its time limit), "layout" (a way exists but laid out it still crosses or turns
+    back)}."""
+    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, set(hard) | {pq}, nounit, block, ban, force=pq)
+    if got == "join":
+        return {"why": "join"}
+    if got is None:
+        return {"why": "room"}
+    lost, info = got[0], got[1]
+    more = sorted(set(lost) - set(gone))
+    if more:
+        return {"why": "ball", "balls": more}
+    if info["status"] == 1:
+        return {"why": "time"}
+    return {"why": "layout"}
+
+
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset()):
+                 ban=frozenset(), force=None):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
     theirs crossed another track or did not stay side by side when laid out); `block` (issue 164): {(P ball, node)} a
     node no other track may pass when that pair leaves as a unit (it crossed one there when laid out); `ban`:
-    {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there)."""
+    {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there); `force`: a pair
+    that must leave as a unit (the check of why it did not, why_split): no meeting node -> "join", no solution -> None."""
     M = Lp()
     key_of = {}
     specs = {}
@@ -907,6 +935,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
                         {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
                         lone=w["length"] * min(B.px, B.py), limit=P.pairs["uncoupled"], long={pq: w["split"] / 2 for pq in pl})
+    if force is not None:
+        if not U or force not in U["mm"]:
+            return "join"
+        M.con([(v, 1.0) for v in U["mm"][force].values()], 1.0, 1.0)
     for n in movers:
         b = B.balls[n]
         slack[n] = M.var(integer=True, gain=-(ghost if b.kind == "placeholder" else 1e6))
@@ -975,6 +1007,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     x, info = M.solve(max(30.0, P.solve["time"]), P.solve["seed"], P.solve["threads"], 1e-6)
     ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
+        if force is not None:
+            return None
         raise RuntimeError("%s %s: the path model gave no result (%s)" % (B.ref, L, info["message"]))
     flows, sinks, start, lost = {}, {}, {}, []
     for k in classes + ukeys:
@@ -1008,6 +1042,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for n in (p, q):
             ways[n] = next([list(nd) for nd in path] for v, path in U["ap"][n, None] if x[v] > 0.5)
         un[p] = {"pair": [p, q], "meet": list(m), "flow": unit_name(unit_key(B.balls[p].cls, p)), "ways": ways}
+    if force is not None:
+        return lost, info, flows, sinks, start, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
     return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
 
 
@@ -1044,6 +1080,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         out["ties"] = ties
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
+        out["split_why"] = getattr(route, "why", {})          # issue 164
     if level2 is not None:
         out["placeholders"] = level2
     return out
