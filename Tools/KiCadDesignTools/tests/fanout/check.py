@@ -76,11 +76,28 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    bga065_636ball_6layer/, case 4 the fixture bga065_636ball_6layer_pairs/ (the same geometry file, its board.toml
    with the 49 pairs; the 98 balls carry the nets <base>_P / <base>_N).
 
-Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
-"""
-import json, os, shutil, sys, tempfile
+3. Issue 153 (planes.py has the cases and the enumeration): fourteen small arrays (at most 5 x 4) solved by the
+   assignment step and by an exhaustive enumeration written in planes.py, compared by balls out, balls on ties, balls
+   reached by nothing, extra balls on shared vias, soft channel sites used and vias per plane net; beside the
+   comparison, by hand: a tie takes its strip (no track through it), reach 0 / 1 / 2 give 5 / 4 / 3 balls out on a
+   chain whose sites are mostly reserved (K94), ratio 1 there is short by 2 (exit 1, listed), per_via 2 / 1 share or
+   list, a soft channel used once and not at all, a reserved rectangle that gets its net's via, a via-only ball out
+   with its via, a placeholder counted (plan) or not (skip). Must fail: a tie the assignment chose next to another
+   net's via (tests/fanout_geom's 5 x 5 assignment) is a `tie` finding of the geometry step. The RK3568 package with
+   GND under ratio 1.5, per_via 4, reach 1 and every other supply one via per ball (fan_plane.toml, stored product
+   expect_plane.json, solved with the costs, 300 s per solve; --full solves it again, --full --store rewrites it): all
+   342 signal balls out, at least 140 GND vias (the issue's ceil(209 / 1.5); this fixture has 208 GND balls, its TVSS
+   ball is a signal here, so the tool asks for 139), every GND ball without a dog-bone one tie from one with; the
+   per-ring numbers are printed after the OK line beside the LP4X board's ground balls per ring (not asserted). The
+   stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
+   one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K95).
 
-from Tools.KiCadDesignTools.planning.fanout import assign, data, product
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
+"""
+import collections, json, os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry, product
+from Tools.KiCadDesignTools.tests.fanout import planes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RK = os.path.join(HERE, "bga065_636ball_6layer")
@@ -459,18 +476,149 @@ def rk3568(root, bad, full, store):
         len(left))
 
 
+# ---------------------------------------------------------------------------------------------------- issue 153
+PLANE_CASE = (RK, "fan_plane.toml", "expect_plane.json")
+# Rockchip's LP4X template board (docs/wiki/bga-fanout.md, 官方§8.4): its ground balls per ring (11 = rings 11 to 14);
+# the same package, so the same counts as here. Beside them, from the issue's text (the official board as a
+# comparison only, never asserted): of ring 1's 19 ground balls 4 have a ground via right beside them; the ground
+# vias beside 2 / 3 / 4 ground balls: 55 / 21 / 14; ground vias in the ball field (and half a pitch beyond) 179 of
+# 209 balls (官方§8.5)
+LP4X_GND = {1: 19, 2: 14, 3: 44, 4: 8, 5: 9, 6: 22, 7: 16, 8: 14, 9: 10, 10: 16, 11: 37}
+
+
+def slim_plane(prod):
+    """slim() and what the product check reads of the plane nets: the vias, the ties, the balls' steps, the numbers."""
+    s = slim(prod)
+    D, S = prod["bga"]["U1"], s["bga"]["U1"]
+    S["vias"] = [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["vias"]]
+    S["planes"], S["ties"], S["reserves"] = D["planes"], D["ties"], D["reserves"]
+    S["solve"].update(out=D["solve"]["out"], bound_out=D["solve"]["bound_out"], kept=D["solve"]["kept"])
+    for n, d in D["balls"].items():
+        if "steps" in d:
+            S["balls"][n]["steps"] = d["steps"]
+    return s
+
+
+def rings_table(G):
+    """The per-ring lines of a plane net's numbers, beside the LP4X board's ground balls per ring."""
+    rows = collections.OrderedDict()
+    for k, n, boned, tied, vias in G["rings"]:
+        key = min(k, 11)
+        r = rows.setdefault(key, [0, 0, 0, 0])
+        for i, v in enumerate((n, boned, tied, vias)):
+            r[i] += v
+    out = ["    ring  balls  own via  on a tie  vias   | LP4X ground balls"]
+    for k, (n, boned, tied, vias) in rows.items():
+        out.append("    %-5s %5d  %7d  %8d  %4d   | %d" % ("11-14" if k == 11 else k, n, boned, tied, vias, LP4X_GND[k]))
+    out.append("    all   %5d  %7d  %8d  %4d   | LP4X: 209 balls, 179 ground vias; ring 1: 4 of 19 with a via beside them;"
+               " vias beside 2 / 3 / 4 balls 55 / 21 / 14" % (G["balls"], G["boned"], len(G["tied"]), G["vias"]))
+    out.append("    balls per via here: %s" % ", ".join("%s: %d" % kv for kv in G["per_via"].items()))
+    return out
+
+
+def issue153(root, bad, full, store):
+    got, said = planes.run(root, bad)
+    def need(name, cond, what):
+        if not cond:
+            bad.append("planes %s: %s" % (name, what))
+    code, D, n, _ = got["b"]
+    tie = D["ties"][0]["balls"] if D["ties"] else None
+    need("b", (tie, n["tied"], D["totals"]["left"]) == (["A2", "A3"], 1, 3), "tie %r, tied %d, left %d" % (tie, n["tied"], D["totals"]["left"]))
+    used = {(min(map(tuple, (p, q))), max(map(tuple, (p, q)))) for d in D["balls"].values() if d["layer"] == "L1" and d["nodes"]
+            for p, q in zip(d["nodes"], d["nodes"][1:])}
+    need("b", ((2, 0), (2, 1)) not in used, "a track through the tie's strip")
+    for name, want in (("c_reach0", (5, 0, 2, 1)), ("c_reach1", (4, 1, 1, 1)), ("c_reach2", (3, 2, 0, 1)), ("c_ratio1", (4, 1, 1, 1)),
+                       ("c_pervia2", (5, 0, 1, 1)), ("c_pervia1", (5, 0, 2, 1))):
+        code, D, n, _ = got[name]
+        need(name, (n["out"], n["tied"], n["none"], n["vias"]["GND"]) == want, "out, tied, none, vias %r, by hand %r" % (
+            (n["out"], n["tied"], n["none"], n["vias"]["GND"]), want))
+    need("c_reach2", sorted(d.get("steps") for d in got["c_reach2"][1]["balls"].values() if d["kind"] == "plane") == [0, 1, 2], "steps")
+    code, D, n, _ = got["c_ratio1"]
+    need("c_ratio1", (code, D["planes"]["GND"]["need"], D["planes"]["GND"]["short"]) == (1, 3, 2), "exit %d, %r" % (code, D["planes"]["GND"]))
+    need("c_pervia2", got["c_pervia2"][2]["extra"] == 1 and got["c_pervia1"][2]["extra"] == 0, "shared")
+    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"]) == (1, 1, 6), "%r" % (got["d_used"][2],))
+    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (0, []), "%r" % (got["d_unused"][2],))
+    code, D, n, _ = got["e_reserve"]
+    need("e_reserve", [r["vias"] for r in D["reserves"]] == [[D["balls"]["B1"]["via"]["site"]]] and
+         tuple(D["balls"]["B2"]["via"]["site"]) not in planes.E_SITES, "reserves %r" % D["reserves"])
+    code, D, n, _ = got["e_via"]
+    need("e_via", (D["balls"]["A2"]["via"] is not None, D["balls"]["A2"]["layer"], D["totals"]["via"], D["totals"]["via_out"]) == (True, None, 1, 1),
+         "RZQ %r" % D["balls"]["A2"])
+    need("e_plan", (got["e_plan"][1]["totals"]["placeholder"], got["e_plan"][2]["out"], got["e_plan"][1]["totals"]["left"],
+                    got["e_skip"][2]["out"], got["e_skip"][1]["totals"]["left"]) == (1, 5, 1, 5, 0), "plan / skip")
+    # the geometry step draws them: every chosen tie, the via-only ball's via, nothing of the placeholder; no finding
+    for name in ("a", "b", "c_reach2", "e_via", "e_plan"):
+        D = got[name][1]
+        gcode, gprod, _ = geometry.run(got[name][3], quiet=True)
+        Gb = gprod["bga"]["U1"]
+        drawn = {tuple(t["ball"].split("-")) for t in Gb["tracks"] if t["role"] == "tie"}
+        ghost = [t for t in Gb["tracks"] if name == "e_plan" and t["ball"] == "B2"]
+        need(name + " drawn", not Gb["problems"] and all(tuple(t["balls"]) in drawn for t in D["ties"]) and not ghost,
+             "geometry findings %r, ties %r, drawn %r, placeholder %r" % (Gb["problems"][:3], D["ties"], sorted(drawn), ghost))
+    # a tie the assignment chose that cannot be drawn is a finding of the geometry step: tests/fanout_geom's 5 x 5
+    # assignment with VA under an entry with reach, C4 without its via, joined to B4 by a tie beside S7's via
+    from Tools.KiCadDesignTools.tests.fanout_geom import check as G
+    d = os.path.join(root, "tie_blocked")
+    os.makedirs(d)
+    json.dump(G.synthetic_geo(), open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(G.BOARD_TOML)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(G.FAN_TOML % planes.plane("VA", 3, 2, 1))
+    A = G.hand_assignment()
+    A["bga"]["U1"]["balls"]["C4"]["via"] = None
+    A["bga"]["U1"]["ties"] = [{"balls": ["B4", "C4"], "net": "VA"}]
+    json.dump(A, open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
+    gcode, gprod, _ = geometry.run(d, quiet=True)
+    found = [(p["kind"], p["balls"]) for p in gprod["bga"]["U1"]["problems"]]
+    need("tie not clear", (gcode, found) == (1, [("tie", ["B4", "C4"])]), "geometry exit %d, findings %r" % (gcode, found))
+    # the 636-ball package with GND under ratio 1.5, per_via 4, reach 1
+    folder_, fan, exp = PLANE_CASE[0], os.path.join(PLANE_CASE[0], PLANE_CASE[1]), os.path.join(PLANE_CASE[0], PLANE_CASE[2])
+    P = data.load(folder_, fan)
+    secs = None
+    if full:
+        import time
+        t = time.time()
+        code, prod, problems = assign.run(folder_, fan=fan, out=os.path.join(root, "rk_plane"), quiet=True)
+        secs = time.time() - t
+        if store:
+            with open(exp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(product.dumps(slim_plane(prod)))
+    else:
+        prod = json.load(open(exp, encoding="utf-8"))
+        problems = product.verify(P, prod)
+    D = prod["bga"]["U1"]
+    Gd = D["planes"]["GND"]
+    steps = [D["balls"][x]["steps"] for x in Gd["tied"]]
+    others = [x for x, b in P.bgas["U1"].balls.items() if b.kind == "plane" and b.net != "GND" and not D["balls"][x]["via"]]
+    ok = (not problems and D["totals"]["out"] == 342 and D["totals"]["left"] == 0 and Gd["balls"] == 208 and Gd["need"] == 139
+          and Gd["vias"] >= 140 and not Gd["none"] and all(k == 1 for k in steps) and not others and not D["no_via"])
+    if not ok:
+        bad.append("RK3568 GND ratio 1.5: problems %r, out %d, left %d, GND %r, other supplies without a via %r" % (
+            problems[:3], D["totals"]["out"], D["totals"]["left"], {k: Gd[k] for k in ("balls", "need", "vias", "boned", "none")}, others[:5]))
+    lines = ["  RK3568, GND ratio 1.5 / per_via 4 / reach 1 (%s): %d / 342 out, GND %d vias (>= %d), %d balls with a dog-bone, %d on "
+             "ties, other supplies a via each; per ring:" % ("solved in %.0f s" % secs if secs else "stored product checked",
+                                                            D["totals"]["out"], Gd["vias"], Gd["need"], Gd["boned"], len(Gd["tied"]))]
+    lines += rings_table(Gd)
+    return "small arrays: solver = enumeration in %d cases (%s); a chosen tie that is not clear fails the geometry step; " \
+           "RK3568 GND by ratio: %d / 342 out, %d GND vias, %d on ties" % (len(planes.CASES), ", ".join(said), D["totals"]["out"],
+                                                                            Gd["vias"], len(Gd["tied"])), lines
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
-    bad, said = [], []
+    bad, said, lines = [], [], []
     try:
         said.append(synthetic(root, bad))
         said.append(rk3568(root, bad, full, "--store" in argv))
+        s, lines = issue153(root, bad, full, "--store" in argv)
+        said.append(s)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))
     for b in bad:
         print("    " + b)
+    for l in lines:
+        print(l)
     return 1 if bad else 0
 
 
