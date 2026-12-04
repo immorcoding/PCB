@@ -34,7 +34,7 @@ flip. Expected values by hand (mm):
      E5 no board file: names the board file
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. Two placement runs through core.heavy, one at a time:
-about 15 s.
+about 4 s.
 """
 import os, re, shutil, sys, tempfile
 import pcbnew
