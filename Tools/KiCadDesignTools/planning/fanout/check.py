@@ -384,7 +384,7 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
     assignment did not leave as one unit (fan_assign.json, when there) fails with the assignment's reason. Appends
     to `fails`; -> the pair's numbers."""
     from Tools.KiCadDesignTools.planning.fanout import geometry, product
-    pitch = B.rules["track"] + B.rules["clearance"]
+    pitch = B.pair_pitch                                     # issue 161: track + pair_gap, else track + clearance
     rec = {"pair": base, "balls": [p, n], "layer": layer, "pitch": None, "between": [], "uncoupled": None, "join": None, "unit": None}
     why = []
     lp, ln = _lead(cu, B.balls[p].net, layer, pad_item[p], rect), _lead(cu, B.balls[n].net, layer, pad_item[n], rect)
@@ -718,7 +718,98 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                   "vias": len({k for k, names in own_vias.items() if B.balls[names[0]].net == net}),
                                   "boned": sum(1 for n in mine if balls[n]["steps"] == 0),
                                   "tied": sorted((n for n in mine if balls[n]["steps"]), key=lambda n: (B.balls[n].r, B.balls[n].c))}
+    res["practice"] = practice(P, B, cu, balls, pad_item, site_via, in_area, rect)                  # issue 161
+    if B.ref in P.reference:
+        res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
+
+
+def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
+    """Issue 161, numbers to set beside a reference board's (listed, never failed): the vias on the outermost row of
+    via sites, ring 1's slots with a via in front of them (on that row), the signal balls per ring that leave on the pad
+    layer straight from their pad (no via in their own copper), each plane net's vias in the rule area and its balls'
+    pieces on the pad layer (pad-layer tracks and vias join them), and the least gap between a signal track and
+    another net's track on one layer inside the rule area with the share of the signal tracks' length at the rule
+    area's clearance (within 1 um of it)."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    edge = sorted(q for q in site_via if B.is_edge(q))
+    slots = B.slots()
+    rings = collections.defaultdict(lambda: [0, 0])
+    for n, x in B.balls.items():
+        if x.kind == "signal":
+            k = str(B.ring(x.c, x.r))
+            rings[k][1] += 1
+            rings[k][0] += 1 if B.pad_layer in balls[n].get("layers", []) and not balls[n].get("vias") else 0
+    pad = B.pad_layer
+    planes = {}
+    for net in sorted({x.net for x in B.balls.values() if x.kind == "plane"}):
+        mine = [n for n, x in B.balls.items() if x.kind == "plane" and x.net == net]
+        item_ball = {pad_item[n]: n for n in mine}
+        piece, sizes = {}, []
+        for n in mine:
+            if n in piece:
+                continue
+            got = cu.reach(net, pad_item[n], lambda it: it[0] != "s" or cu.segs[it[1]][1] == pad)
+            members = sorted({item_ball[it] for it in got if it in item_ball} | {n})
+            for m in members:
+                piece[m] = len(sizes)
+            sizes.append(len(members))
+        planes[net] = {"balls": len(mine), "vias": sum(1 for k in in_area if cu.vias[k][0] == net), "pieces": len(sizes),
+                       "largest": max(sizes) if sizes else 0}
+    # signal tracks against other nets' tracks, one layer, inside the rule area
+    plane_nets = {x.net for x in B.balls.values() if x.kind == "plane"} | {P.ground}
+    s = B.rules["clearance"]
+    g = Grid()
+    inside = [k for k, (n, lay, a, c, w) in enumerate(cu.segs) if not (outside(a, rect) and outside(c, rect))]
+    for k in inside:
+        g.add(k, _box(cu.segs[k][2], cu.segs[k][3]))
+    least, tot, at_min = None, 0.0, 0.0
+    for k in inside:
+        n, lay, a, c, w = cu.segs[k]
+        if not n or n in plane_nets:
+            continue
+        ln = math.hypot(c[0] - a[0], c[1] - a[1])
+        ivs = []
+        for o in g.near(_box(a, c, w + 4 * s)):
+            n2, lay2, a2, c2, w2 = cu.segs[o]
+            if n2 == n or lay2 != lay:
+                continue
+            gap = geometry._seg_seg(a, c, a2, c2) - w / 2 - w2 / 2
+            least = gap if least is None else min(least, gap)
+            iv = geometry._near_seg(a, c, a2, c2, w / 2 + w2 / 2 + s + 0.001)
+            if iv:
+                ivs.append(iv)
+        tot += ln
+        at_min += ln * geometry._covered(ivs)
+    return {"edge_vias": len(edge), "edge_list": [{"site": list(q), "net": cu.vias[site_via[q][0]][0]} for q in edge],
+            "ring1_slots": len(slots), "ring1_blocked": sum(1 for _, r in slots if r in site_via),
+            "rings": {k: rings[k] for k in sorted(rings, key=int)}, "planes": planes,
+            "track_gap": r4(least) if least is not None else None, "signal_mm": r4(tot), "at_min": round(at_min / tot, 4) if tot else 0.0}
+
+
+def compare(got, ref):
+    """Issue 161: the board's numbers beside a reference board's ([reference.<ref>]): a row per number given there, the
+    references' values and whether the board's differs much (outside the references' range widened by tol, relative,
+    and for counts by more than 2)."""
+    rows = []
+
+    def row(what, ours, refs, count=True):
+        lo, hi = min(refs) * (1 - ref["tol"]), max(refs) * (1 + ref["tol"])
+        far = ours is None or ((ours < lo or ours > hi) and (not count or min(abs(ours - x) for x in refs) > 2))
+        rows.append({"what": what, "ours": ours, "ref": refs, "far": far})
+    for k, name in (("edge_vias", "最外一排过孔位上的过孔"), ("ring1_blocked", "正前方有过孔的第 1 圈缝")):
+        if k in ref:
+            row(name, got[k], ref[k])
+    for k, refs in ref["rings"].items():
+        row("第 %s 圈从焊盘层直出的信号球" % k, got["rings"].get(k, [0, 0])[0], refs)
+    for net, d in ref["planes"].items():
+        mine = got["planes"].get(net)
+        for k, name in (("vias", "过孔"), ("pieces", "焊盘层上的块数"), ("largest", "最大一块的球数")):
+            if k in d:
+                row("%s %s" % (net, name), mine[k] if mine else None, d[k])
+    if "track_gap" in ref:
+        row("信号线到线的最小间距", got["track_gap"], ref["track_gap"], count=False)
+    return {"boards": ref["boards"], "tol": ref["tol"], "rows": rows, "far": sum(1 for r in rows if r["far"])}
 
 
 def run(board_dir, board_path=None, fan=None, assignment=None):
@@ -780,6 +871,22 @@ def report(res):
         for net, s in D.get("planes", {}).items():
             w("平面网络 %s：球 %d，过孔 %d（要 >= %d），有自己狗骨 %d，经连线到过孔 %d%s" % (
                 net, s["balls"], s["vias"], s["need"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))
+        X = D.get("practice")
+        if X:                                                # issue 161: listed, not judged
+            w("最外一排过孔位上的过孔 %d 个%s；第 1 圈的缝 %d 条，正前方有过孔 %d 条" % (
+                X["edge_vias"], "（%s）" % "，".join("%s %s" % (e["net"], e["site"]) for e in X["edge_list"]) if X["edge_list"] else "",
+                X["ring1_slots"], X["ring1_blocked"]))
+            w("从焊盘层直出的信号球（每圈 直出 / 信号球）：" + "，".join("第 %s 圈 %d / %d" % (k, v[0], v[1]) for k, v in X["rings"].items()))
+            w("平面网络在焊盘层：" + "；".join("%s 球 %d、区内过孔 %d、连成 %d 块、最大 %d 球" % (
+                net, p["balls"], p["vias"], p["pieces"], p["largest"]) for net, p in X["planes"].items()))
+            w("信号线到别的网络的线（同层、区内）：最小 %s mm；信号线 %.3f mm 里贴着规则间距 %g 的占 %.1f%%" % (
+                X["track_gap"], X["signal_mm"], r["clearance"], 100 * X["at_min"]))
+        Rf = D.get("reference")
+        if Rf:
+            w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
+            for row in Rf["rows"]:
+                w("  %s %s：本板 %s，参考 %s" % ("≠" if row["far"] else " ", row["what"], row["ours"],
+                                            " / ".join("%g" % v for v in row["ref"])))
         F = D["fail"]
         for k in KINDS + tuple(x for x in MORE if x in F):
             items = F[k]
