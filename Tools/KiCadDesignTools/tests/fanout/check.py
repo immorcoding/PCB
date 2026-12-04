@@ -92,6 +92,20 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
    one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K97).
 
+4. Issue 156, placeholders in two levels (planes.TWO, planes.two_level): four small arrays with balls without a net,
+   each solved with unconnected = "plan" and without it. The real balls' via sites and layers are the same in both
+   runs (the first level is the run without placeholders), the run without them equals the enumeration's best for the
+   real balls, and the placeholders out equal the enumeration's maximum for the very real level the solver chose
+   (planes.enumerate_two_level: the maximum flow of real balls and placeholders with those vias and ties, less the
+   real balls; every real ball is out in these cases), the bound proven, the placeholders left listed: t_none 5 + 0 / 1,
+   t_room 7 + 3 / 6, t_gnd 5 + (1 .. 3) / 5 (the real level's two GND vias, equally good for the real balls, decide it;
+   the solver's choice gives 3), t_tie 4 + 0 / 2. The 636-ball package as in fan_plane.toml, every signal ball whose
+   net does not name DDR without a net (geo_plan.json, written by plan_folder: 87 real signal balls, 255
+   placeholders; fan_plan.toml; stored product expect_plan.json, --full solves it again in two levels, --full --store
+   rewrites it): all 87 real balls out, the placeholders out, their bound and whether it is proven printed. The stored
+   solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
+   proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile
@@ -603,6 +617,72 @@ def issue153(root, bad, full, store):
                                                                             Gd["vias"], len(Gd["tied"])), lines
 
 
+# ---------------------------------------------------------------------------------------------------- issue 156
+PLAN_CASE = (RK, "fan_plan.toml", "expect_plan.json")
+
+
+def plan_folder(root):
+    """The 636-ball fixture copied into root with geo_plan.json beside it: every signal ball whose net does not name
+    DDR without a net (KiCad's name for an unconnected pin), as on the RK3568 core board. -> the copy's folder."""
+    d = os.path.join(root, "rk_plan_fixture")
+    shutil.copytree(RK, d)
+    B = data.load(d, os.path.join(d, "fan_plane.toml")).bgas["U1"]
+    cut = {n for n, b in B.balls.items() if b.kind == "signal" and "DDR" not in b.net}
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    for p in geo["pads"]:
+        if p["ref"] == "U1" and p["num"] in cut:
+            p["net"] = "unconnected-(U1-%s-Pad%s)" % (p["num"], p["num"])
+    with open(os.path.join(d, "geo_plan.json"), "w", encoding="utf-8") as f:
+        json.dump(geo, f)
+    return d
+
+
+def slim_plan(prod):
+    """slim_plane() and the two levels' numbers."""
+    s = slim_plane(prod)
+    S = prod["bga"]["U1"]["solve"]
+    s["bga"]["U1"]["solve"].update(real=S["real"], placeholders=S["placeholders"])
+    return s
+
+
+def issue156(root, bad, full, store):
+    """Issue 156, the placeholders in two levels: the small arrays of planes.TWO against the enumeration, and the
+    636-ball package with GND by ratio and 255 placeholders (fan_plan.toml; stored product expect_plan.json, --full
+    solves it again, --full --store rewrites it)."""
+    got, said = planes.two_level(root, bad)
+    d = plan_folder(root)
+    fan, exp = os.path.join(d, PLAN_CASE[1]), os.path.join(PLAN_CASE[0], PLAN_CASE[2])
+    P = data.load(d, fan)
+    secs = None
+    if full:
+        import time
+        t = time.time()
+        code, prod, problems = assign.run(d, fan=fan, out=os.path.join(root, "rk_plan"), quiet=True)
+        secs = time.time() - t
+        if store:
+            with open(exp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(product.dumps(slim_plan(prod)))
+    else:
+        prod = json.load(open(exp, encoding="utf-8"))
+        problems = product.verify(P, prod)
+    D = prod["bga"]["U1"]
+    S, B = D["solve"], P.bgas["U1"]
+    ghosts = sorted(n for n, b in B.balls.items() if b.kind == "placeholder")
+    reals = [n for n, b in B.balls.items() if b.kind == "signal"]
+    Rr, Ph = S["real"], S["placeholders"]
+    left = sorted(n for n in ghosts if not D["balls"][n]["layer"])
+    ok = (not problems and len(ghosts) == 255 and len(reals) == 87 and Rr["out"] == 87 and Ph["of"] == 255
+          and Ph["out"] == 255 - len(left) and sorted(Ph["left"]) == left and Ph["bound"] is not None and Ph["bound"] >= Ph["out"]
+          and Ph["proven"] == (Ph["bound"] == Ph["out"]) and not D["no_via"] and not D["planes"]["GND"]["none"])
+    if not ok:
+        bad.append("RK3568 with placeholders: problems %r, real %r, placeholders %r (%d left)" % (problems[:3], Rr, {
+            k: Ph[k] for k in ("out", "of", "bound", "proven", "status", "seconds")}, len(left)))
+    line = "RK3568 with 255 placeholders (%s): real %d / %d, placeholders %d / %d, bound %s (%s), level 2 %s in %.1f s" % (
+        "solved in %.0f s" % secs if secs else "stored product checked", Rr["out"], Rr["of"], Ph["out"], Ph["of"], Ph["bound"],
+        "proven" if Ph["proven"] else "not proven", Ph["status"], Ph["seconds"])
+    return "two levels: small arrays real = without placeholders, placeholders = enumeration (%s); %s" % (", ".join(said), line)
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -612,6 +692,7 @@ def main(argv):
         said.append(rk3568(root, bad, full, "--store" in argv))
         s, lines = issue153(root, bad, full, "--store" in argv)
         said.append(s)
+        said.append(issue156(root, bad, full, "--store" in argv))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))

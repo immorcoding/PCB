@@ -85,6 +85,24 @@ def _kernel32():
     return k
 
 
+def affinity_mask(cores=CORES):
+    """The logical processors a heavy command runs on, as a mask. PCB_HEAVY_MASK (hex or decimal) overrides it.
+    Otherwise `cores` processors, one of each pair, leaving out the first pair: 2, 4, 6, 8 for four, so that with two
+    threads per core the load is on four different physical cores and never on core 0 (K98: a load held on logical
+    processors 0 to 3 is two physical cores at their highest boost, core 0 among them, and this PC reset under it);
+    on a machine with too few processors for that, the first `cores` of them."""
+    env = os.environ.get("PCB_HEAVY_MASK", "").strip()
+    n = os.cpu_count() or cores
+    if env:
+        mask = int(env, 0) & ((1 << n) - 1)
+        if mask:
+            return mask
+    picks = list(range(2, n, 2))[:cores]
+    if len(picks) < cores:
+        picks = list(range(min(cores, n)))
+    return sum(1 << i for i in picks)
+
+
 def low_priority(cores=CORES):
     """Below-normal priority and an affinity of `cores` logical processors for this process (inherited by children).
     Returns a short description of what was set."""
@@ -98,7 +116,7 @@ def low_priority(cores=CORES):
     k = _kernel32()
     h = k.GetCurrentProcess()
     pr = k.SetPriorityClass(h, BELOW_NORMAL)
-    mask = (1 << cores) - 1
+    mask = affinity_mask(cores)
     ok = k.SetProcessAffinityMask(h, mask)
     return "below-normal priority%s, affinity 0x%X%s" % ("" if pr else " (refused)", mask,
                                                          "" if ok else " (refused, error %d)" % ctypes.get_last_error())
@@ -111,7 +129,7 @@ def _limit_child(proc, cores):
     k = _kernel32()
     h = int(proc._handle)
     k.SetPriorityClass(h, BELOW_NORMAL)
-    k.SetProcessAffinityMask(h, (1 << cores) - 1)
+    k.SetProcessAffinityMask(h, affinity_mask(cores))
 
 
 def _alive(pid):

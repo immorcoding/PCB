@@ -36,6 +36,8 @@ ratio, balls per via, ties within reach), a power channel may be soft (`mode = "
 a back-side pad's net (`[[bga.<ref>.reserve]]`), signal balls may only need a via (`[[bga.<ref>.via_only]]`), and the
 balls without a net may be planned like signals (`unconnected = "plan"`); data.py has the format, model.py the
 model, product.py what the product then carries. A fan.toml without those keys gives the same products as before.
+Placeholders are a second level since issue 156: the real balls are solved as without them, then the placeholders
+alone with the real balls' via sites and layers fixed; the product and the report give the two apart.
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
@@ -83,7 +85,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         # the worker's own time limits end it; this timeout only catches a worker that hangs
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                       timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
-                      + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0)
+                      + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
+                      + (limit + 60.0) * sum(1 for B in P.bgas.values() if any(b.kind == "placeholder" for b in B.balls.values())))
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:
             if r.returncode == 2:
@@ -101,7 +104,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({ref: {"passes": R["passes"], "used": R["used"]} for ref, R in raw["bga"].items()}, f, indent=1)
+        json.dump({ref: dict({"passes": R["passes"], "used": R["used"]}, **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
+                   for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
     left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values()) for D in prod["bga"].values())
     code = 3 if problems else 1 if left else 0
@@ -109,10 +113,15 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         for ref, D in prod["bga"].items():
             T = D["totals"]
             secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] + (p["count"] or {}).get("seconds", 0.0)
-                       for p in raw["bga"][ref]["passes"])
+                       for p in raw["bga"][ref]["passes"]) + raw["bga"][ref].get("placeholders", {}).get("seconds", 0.0)
             print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
                 ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
                 T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
+            if "real" in D["solve"]:                         # issue 156: the two levels
+                Rr, Ph = D["solve"]["real"], D["solve"]["placeholders"]
+                print("  real balls %d / %d (bound %s); placeholders %d / %d (bound %s, %s; %s, %.1f s)" % (
+                    Rr["out"], Rr["of"], Rr["bound"], Ph["out"], Ph["of"], Ph["bound"], "proven" if Ph["proven"] else "not proven",
+                    Ph["status"], Ph["seconds"]))
             for net, s in D.get("planes", {}).items():
                 print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
                     net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))
