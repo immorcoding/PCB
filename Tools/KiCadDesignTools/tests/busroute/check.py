@@ -40,6 +40,18 @@ Nets with three pads (bench_multipad.py; each on its own copy of the board with 
   limits by name    Profile.limit reads rules on net names (the bench's sdram_via_max FMC_D* 3, sdram_lane1 skew 1.27)
                     after class rules; a rule limiting FMC_D11 to 1 via: VIAS on FMC_D11 only, metrics over_limit [FMC_D11]
 
+Mid-leg spans and mixed widths (issue 150; bench_midleg.py, its own board of single pads, midleg_board):
+  full build        an outer lane joining inside a straight leg by JOIN where the lanes beside it step aside (widen),
+                    an outer lane joining inside leg 0 from a pad and leaving inside leg 2 to a pad, a bundle of two
+                    track widths (SDRAM 0.1016, PWR 0.3048) with gaps per leg and pair (0.24 between two signals, 0.34
+                    beside the power net, 0.2 in the rule area): no finding, DRC clean, connected, geometry = DRC
+                    lengths, the pinned lengths (two by hand), track_shape clean, every corner of the eight nets 45
+                    degrees and no segment under 0.1 (read back from the board file)
+  must fail         the JOIN meeting its lane 0.6 mm before its span starts; a span written backwards; a station past
+                    the leg's end; an inner lane leaving across a present lane (names it); the JOIN without the widen
+                    (PitchError 0.1286 missing); a 0.32 gap beside the power net (PitchError 0.0102 missing, only
+                    that pair)
+
 Length tuning (tune.py), on the same board with other balls on the nets (TUNE_PADS) and bench_tune.py:
   plain             the routes without TUNING: DRC reports the lane's skew (the bench's rule bench_lane1, 5 mm, which
                     wins over the project's sdram_lane1, 1.27 mm since 2026-11-24) -- the rule is live
@@ -352,6 +364,143 @@ def tuning(tmp, want):
     return time.time() - t0, budget_s
 
 
+def midleg_board(tmp):
+    """The board of bench_midleg.py in `tmp`: the empty six-layer board, outline 40 x 30, ground pours on L2 and L5, the
+    rule area AREA, one round 0.5 mm L1 pad per PADS entry (footprint TPn, pad 1)."""
+    from Tools.KiCadDesignTools.tests.busroute import bench_midleg as bm
+    pcb = os.path.join(tmp, "bench.kicad_pcb")
+    shutil.copyfile(os.path.join(FIXTURE, "six_layer.kicad_pcb"), pcb)
+    b = pcbnew.LoadBoard(pcb)
+    mm = pcbnew.FromMM
+    V = lambda x, y: pcbnew.VECTOR2I(mm(OX + x), mm(OY + y))
+    nets = {}
+
+    def net(name):
+        if name not in nets:
+            nets[name] = pcbnew.NETINFO_ITEM(b, name); b.Add(nets[name])
+        return nets[name]
+    for a, c in (((0, 0), (40, 0)), ((40, 0), (40, 30)), ((40, 30), (0, 30)), ((0, 30), (0, 0))):
+        s = pcbnew.PCB_SHAPE(b); s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(V(*a)); s.SetEnd(V(*c))
+        s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(0.1)); b.Add(s)
+    name, (x0, y0, x1, y1) = bm.AREA
+    z = pcbnew.ZONE(b); z.SetIsRuleArea(True); z.SetZoneName(name); z.SetLayerSet(pcbnew.LSET.AllCuMask())
+    for f in ("SetDoNotAllowTracks", "SetDoNotAllowVias", "SetDoNotAllowPads", "SetDoNotAllowZoneFills", "SetDoNotAllowFootprints"):
+        getattr(z, f)(False)
+    ch = pcbnew.SHAPE_LINE_CHAIN()
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        ch.Append(mm(OX + x), mm(OY + y))
+    ch.SetClosed(True); z.Outline().AddOutline(ch); b.Add(z)
+    for ref, (n, x, y) in bm.PADS.items():
+        fp = pcbnew.FOOTPRINT(b); fp.SetReference(ref); fp.SetPosition(V(x, y))
+        p = pcbnew.PAD(fp); p.SetNumber("1"); p.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        p.SetShape(pcbnew.PADSTACK.ALL_LAYERS, pcbnew.PAD_SHAPE_CIRCLE)
+        p.SetSize(pcbnew.PADSTACK.ALL_LAYERS, pcbnew.VECTOR2I(mm(0.5), mm(0.5)))
+        p.SetLayerSet(pcbnew.PAD.SMDMask()); p.SetPosition(V(x, y)); p.SetNet(net(n)); fp.Add(p); b.Add(fp)
+    for layer in (pcbnew.In1_Cu, pcbnew.In4_Cu):
+        z = pcbnew.ZONE(b); z.SetZoneName("GND_%d" % layer); z.SetLayer(layer); z.SetNet(net("GND"))
+        z.SetLocalClearance(mm(0.2)); z.SetMinThickness(mm(0.2)); z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        ch = pcbnew.SHAPE_LINE_CHAIN()
+        for x, y in ((0.5, 0.5), (39.5, 0.5), (39.5, 29.5), (0.5, 29.5)):
+            ch.Append(mm(OX + x), mm(OY + y))
+        ch.SetClosed(True); z.Outline().AddOutline(ch); b.Add(z)
+    pcbnew.SaveBoard(pcb, b)
+    for ext in (".kicad_pro", ".kicad_dru"):
+        shutil.copyfile(os.path.join(FIXTURE, "bench" + ext), os.path.join(tmp, "bench" + ext))
+    shutil.copy(os.path.join(HERE, "bench_midleg.py"), os.path.join(tmp, "bench_midleg.py"))
+    return pcb
+
+
+def corners(pcb, nets):
+    """{net: (corners that are not 45 degrees [(deg, (x, y))], segments shorter than min_seg [(mm, (x, y))], corners)} of the
+    nets' L1 tracks on a built board: the tracks chained end to end (collinear pieces of two widths merged)."""
+    import math
+    b = Board(pcb, (OX, OY))
+    out = {}
+    for n in nets:
+        segs = [(tuple(round(v, 4) for v in a), tuple(round(v, 4) for v in c)) for t in b.tracks if t[0] == n and t[1] == "L1" for a, c in [(t[2], t[3])]]
+        deg = {}
+        for a, c in segs:
+            deg[a] = deg.get(a, 0) + 1; deg[c] = deg.get(c, 0) + 1
+        p = min(q for q, k in deg.items() if k == 1)
+        chain, left = [p], list(segs)
+        while left:
+            s = next(s for s in left if p in s)
+            left.remove(s); p = s[1] if s[0] == p else s[0]; chain.append(p)
+        pts = [chain[0]]
+        for q in chain[1:]:                                 # merge collinear pieces
+            if len(pts) > 1 and abs((pts[-1][0] - pts[-2][0]) * (q[1] - pts[-1][1]) - (pts[-1][1] - pts[-2][1]) * (q[0] - pts[-1][0])) < 1e-6:
+                pts[-1] = q
+            else:
+                pts.append(q)
+        bad, short = [], []
+        for a, c, d in zip(pts, pts[1:], pts[2:]):
+            ang = math.degrees(math.atan2(d[1] - c[1], d[0] - c[0]) - math.atan2(c[1] - a[1], c[0] - a[0])) % 360
+            ang = min(ang, 360 - ang)
+            if abs(ang - 45) > 0.01:
+                bad.append((round(ang, 2), c))
+        for a, c in zip(pts, pts[1:]):
+            if math.dist(a, c) < 0.1 - 1e-6:
+                short.append((round(math.dist(a, c), 4), a))
+        out[n] = (bad, short, len(pts) - 2)
+    return out
+
+
+# Mid-leg spans (bench_midleg.py): the nets and their lengths (geometry, pinned), the must-fail variants with their text.
+# By hand: D0 = 4 (TP1 east) + 5.4 sqrt2 (south-east to its lane at (22.4, 9.9)) + 11.2 + 0.9 sqrt2 (up to TP4) = 24.1095;
+# D3 = 2 + sqrt2 (TP7 onto its lane at (10, 12.6)) + 4.2486 + 2 sqrt2 (leg 1 at x + y = 26.8486) + 5.3026 + 0.2 sqrt2 (its widen
+# jog from x 21.5512: 0.2 + 0.6 (sqrt2 - 1) + 2 units before 22.0) + 4.2488 + sqrt2 + 2 (off its lane at (26, 10.8) to TP8) = 23.7397
+MID_NETS = ["FMC_D0", "FMC_D1", "FMC_D2", "FMC_D3", "FMC_D4", "FMC_D5", "VDD_X", "FMC_D6"]
+MID_LEN = {'FMC_D0': 24.1095, 'FMC_D1': 31.5355, 'FMC_D2': 31.7841, 'FMC_D3': 23.7397, 'FMC_D4': 33.9054, 'FMC_D5': 33.3255, 'VDD_X': 32.8284,
+           'FMC_D6': 33.3503}
+MID_FAIL = {"early": "join: FMC_D0 meets its lane in main on leg 2 at station 6.4000, 0.6000 mm before its span starts (station 7.0000)",
+            "reversed": "main: span of FMC_D0 runs backwards",
+            "beyond": "main: span of FMC_D3: station 20 on leg 2 is outside the leg (0 .. 16.0000 mm)",
+            "cross": "main: FMC_D2 leaves inside a leg across the present lane FMC_D3 on L1",
+            "nowiden": "PITCH main leg 2 (E): lanes FMC_D0 | FMC_D1 are 0.1000 mm centre to centre, 0.2286 needed",
+            "mix_pitch": "PITCH mix leg 0 (E): lanes FMC_D5 | VDD_X are 0.3200 mm centre to centre, 0.3302 needed (track 0.2032 + clearance 0.127 "
+                         "outside the rule areas): 0.0102 mm missing"}
+
+
+def mid_leg(tmp, want):
+    """The mid-leg spans and the mixed widths (bench_midleg.py; see the module text). -> seconds."""
+    t0 = time.time()
+    d = os.path.join(tmp, "midleg")
+    os.makedirs(d)
+    pcb = midleg_board(d)
+    rf = os.path.join(d, "bench_midleg.py")
+    log = []
+    os.environ["BUSROUTE_BENCH"] = "ok"
+    m, code = job.run(rf, out=os.path.join(d, "out"), pictures=False, log=log.append)
+    if "error" in m:
+        want(False, "midleg: could not be built: %s" % m["error"])
+        return time.time() - t0
+    hard = [f for f in m["findings"] if f["hard"]]
+    c, L = m["connectivity"], m["length"]
+    other = {k: v for k, v in c["drc_by_type_board"].items() if k not in IGNORE and k != "missing_courtyard"}   # TP*: made without one
+    want(code == 0 and m["ok"] and not hard, "midleg: exit %d, hard findings %r" % (code, [f["text"] for f in hard]))
+    want(not other and c["drc_unconnected_board"] == 0 and c["pcbnew"]["fully_connected"] == len(MID_NETS) and m["written"]["matches_model"],
+         "midleg: DRC %r, unconnected %d, connected %r" % (other, c["drc_unconnected_board"], c["pcbnew"]))
+    dd = L["max_abs_geometry_minus_drc"]
+    want(dd is not None and dd <= 0.002, "midleg: geometry against DRC lengths: max %r" % dd)
+    got = {n: v["length"] for n, v in L["nets"].items()}
+    want(got == MID_LEN, "midleg: lengths changed:\nMID_LEN = %r" % (got,))
+    ts = m["shape"]["track_shape"]
+    want(all(ts[k] == 0 for k in ("off-grid", "staircase", "sharp", "tiny")), "midleg: track_shape %r" % (ts,))
+    cs = corners(os.path.join(d, "out", "bench.kicad_pcb"), MID_NETS)
+    want(all(not b and not s for b, s, _ in cs.values()) and cs["FMC_D3"][2] == 8, "midleg: corners other than 45 degrees or short segments %r "
+         "(FMC_D3: 8 corners, two at each end and at each leg corner, two in its jog)" % ({n: v for n, v in cs.items() if v[0] or v[1] or n == "FMC_D3"},))
+    for v, text in MID_FAIL.items():
+        os.environ["BUSROUTE_BENCH"] = v
+        lv = []
+        mv, cv = job.run(rf, fast=True, log=lv.append)
+        e = (mv.get("error") or "") + "\n".join(lv)
+        want(cv == 2 and text in e and (v not in ("nowiden", "mix_pitch") or mv.get("error_type") == "PitchError"),
+             "midleg %s: exit %d, %r" % (v, cv, e[-800:]))
+        if v == "mix_pitch":                                # the signal pair beside it at 0.24 (< 0.3302) is not reported
+            want("FMC_D4 | FMC_D5" not in e and "VDD_X | FMC_D6" not in e, "midleg mix_pitch: other pairs reported %r" % e[-800:])
+    return time.time() - t0
+
+
 # Nets with three pads (bench_multipad.py): net -> (pads (U1 ball, U2 ball), the third pad, length by hand (mm)).
 MULTI = {"TEE": (("F15", "A1"), ("U2", "A3"), 13.5542), "DAISY": (("F15", "A1"), ("U2", "B1"), 8.0299)}
 BOARD_TOML = ('[board]\nname = "bench"\norigin = [100.0, 100.0]\n\n[layers]\nroles = ["signal", "ground", "signal", "signal", "power", "signal"]\n\n'
@@ -596,6 +745,7 @@ def main(argv):
             want(False, "a track on the routing layer L3 was refused: %s" % e)
 
         times["multi"] = multi_pad(tmp, want)
+        times["midleg"] = mid_leg(tmp, want)
         times["tune"], times["budget"] = tuning(tmp, want)
     except StopIteration:
         pass
@@ -608,6 +758,7 @@ def main(argv):
             print("OK busroute: 12 nets (ring 0-3 fan-out, bundle with corner and per-leg gaps, join, via field), DRC clean, "
                   "geometry = DRC lengths, 2 builds identical, 2 groups = 1 build, 4 negative cases, plane slots (no limit; PROFILE limit), obstacles (shield tab, footprint keep-out), "
                   "length verdict, fan-out @layer and keep, a shared group of ties, 3-pad nets (tee at a via, daisy chain, 3 must-fail; origin from board.toml; limits by net name) %.0f s; " % times.get("multi", 0) +
+                  "mid-leg spans (JOIN with widen, pad in / out, mixed widths per pair, 6 must-fail) %.0f s; " % times.get("midleg", 0) +
                   "tuning (bundle slots, bump, free site both-sided, raised amp, missing, humps=n, summed reference group, obstacle board, budget %.1f s) %.0f s; %.0f s%s" % (
                       times.get("budget", 0), times.get("tune", 0), time.time() - t0, "; kept " + tmp if keep else ""))
         if not keep:
