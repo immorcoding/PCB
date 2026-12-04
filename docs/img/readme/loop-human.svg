@@ -24,6 +24,8 @@
 <path d="M800 114 V102 H120 V123" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah)"/>
 <text x="460" y="95" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">是：进入下一小步</text>
 <path d="M800 238 V268 H340 V230" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
-<text x="570" y="288" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">不是：就地拖动、删掉重画（是意图错了，就回到第一格）</text>
+<text x="570" y="288" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">不是，做得不对：就地拖动、删掉重画</text>
+<path d="M340 268 H120 V230" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="230" y="288" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">不是，意图错了：重新定</text>
 <text x="30" y="322" font-size="14" fill="#111827">一圈很小、很快：每一步都知道想要什么，做出来对不对，错了错在哪。</text>
 </svg>
