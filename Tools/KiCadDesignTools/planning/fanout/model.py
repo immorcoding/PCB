@@ -819,24 +819,28 @@ def route(P, B, raw, ties=(), coupled=()):
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
-        apart, nounit, block = [], set(), set()
+        apart, nounit, block, ban = [], set(), set(), set()
         for _ in range(4 * len(pairs) + 4):
-            fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block)
+            fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
-                for _swap in range(4 * len(un) + 1):
-                    got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
-                    paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
-                                                           need=need, keep=keep)
-                    bad = product.unit_faults(B, L, paths, lanes, un, cross)
-                    # issue 164: a unit that crosses a single track changes tails with it where the strips have
-                    # the room (the flows are changed, so that the product lays them out the same way)
-                    if not bad or not swap_tails(B, L, fl, sk, un, bad, paths, cross, mine, need,
-                                                 lambda a, b2: strip_cap(B, L, a, b2, vias, blocked)):
-                        break
+                got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
+                paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
+                                                       need=need, keep=keep)
+                bad = product.unit_faults(B, L, paths, lanes, un, cross)
                 new = {(p, tuple(c["node"])) for p, why in bad.items() if why.startswith("crosses ")
                        for c in cross if set(c["balls"]) & set(un[p]["pair"])} - block
+                turn = set()
+                for p, why in bad.items():                   # issue 164: the strip of a U-turn barred to the unit
+                    if why == "turns back":
+                        pa = [tuple(q) for q in paths[un[p]["pair"][0]]]
+                        i0 = pa.index(tuple(un[p]["meet"]))
+                        d = [(y[0] - x[0], y[1] - x[1]) for x, y in zip(pa[i0:], pa[i0 + 1:])]
+                        turn |= {(p, (min(pa[i0 + i + 1], pa[i0 + i + 2]), max(pa[i0 + i + 1], pa[i0 + i + 2])))
+                                 for i in range(len(d) - 2) if d[i] == (-d[i + 2][0], -d[i + 2][1])}
+                new |= turn - ban
                 if new:                                      # issue 164: keep other tracks off where it crossed
-                    block |= new
+                    block |= {x for x in new if len(x[1]) == 2 and not isinstance(x[1][0], tuple)}
+                    ban |= {x for x in new if isinstance(x[1][0], tuple)}
                     continue
                 if bad:
                     nounit |= {tuple(un[p]["pair"]) for p in bad}
@@ -868,101 +872,14 @@ def route(P, B, raw, ties=(), coupled=()):
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
-def strip_cap(B, L, p, q, vias, blocked=frozenset()):
-    """The tracks the strip of the edge p-q takes in the path model (route): pads or vias beside it, a via on the pad
-    layer's node, a chosen tie's strip, outward vias (issue 161)."""
-    fl, width = B.flank(L, p, q)
-    caps = B.caps(L, width)
-    if L == B.pad_layer:
-        if p in vias or q in vias or (p, q) in blocked:
-            return 0
-        c = caps[sum(1 for k in fl if k in B.at)]
-        near = [k for n in (p, q) for k in B.rim_out(n) if k in vias]
-        return min(c, out_caps(B, width)[len(near)]) if near else c
-    if (p[0], p[1], 0) in vias or (q[0], q[1], 0) in vias:
-        return 0
-    return caps[sum(1 for k in fl if k in vias)]
-
-
-def swap_tails(B, L, fl, sk, un, bad, paths, cross, mine, need, cap):
-    """Issue 164: a pair unit that crosses a single track (product.unit_faults "crosses ...") at a node after its
-    meeting node changes tails with it: both of the unit's tracks go on along the single's way from there, the single
-    along the unit's, when every strip then holds no more than it takes, both leave by a side they may, and no path
-    passes a node twice. The layer's flows (fl, sk: {flow: [[a, b, n]]}, {flow: [[node, n]]}) are changed. -> True
-    when a swap was made."""
-    flow_of = {}
-    for p, u in un.items():
-        for n in u["pair"]:
-            flow_of[n] = u["flow"]
-    use = collections.Counter()
-    for k, items in fl.items():
-        wt = 2 if k.startswith("unit:") else 1
-        for a, b2, n in items:
-            use[min(tuple(a), tuple(b2)), max(tuple(a), tuple(b2))] += wt * n
-    for p, why in sorted(bad.items()):
-        if not why.startswith("crosses "):
-            continue
-        a, b = un[p]["pair"]
-        m = tuple(un[p]["meet"])
-        pa = [tuple(x) for x in paths[a]]
-        if m not in pa:
-            continue
-        for c in cross:
-            if not set(c["balls"]) & {a, b}:
-                continue
-            r = next(n for n in c["balls"] if n not in (a, b))
-            if r in flow_of:
-                continue                                     # two units: not here
-            x = tuple(c["node"])
-            pr = [tuple(q) for q in paths[r]]
-            if x not in pa or x not in pr or pa.index(x) < pa.index(m):
-                continue
-            i, j = pa.index(x), pr.index(x)
-            new_u, new_r = pa[:i] + pr[j:], pr[:j] + pa[i:]
-            if len(set(new_u)) != len(new_u) or len(set(new_r)) != len(new_r):
-                continue
-            side_u = [sd for sd in B.rim_sides(L, new_u[-1]) if sd in B.classes[B.balls[a].cls]["sides"]]
-            side_r = [sd for sd in B.rim_sides(L, new_r[-1]) if sd in B.classes[B.balls[r].cls]["sides"]]
-            if not side_u or not side_r or (a in need and need[a] not in side_u) or (r in need and need[r] not in side_r):
-                continue
-            tu = [(min(e), max(e)) for e in zip(pa[i:], pa[i + 1:])]
-            tr = [(min(e), max(e)) for e in zip(pr[j:], pr[j + 1:])]
-            new = collections.Counter(use)
-            for e in tu:
-                new[e] -= 1
-            for e in tr:
-                new[e] += 1
-            if any(new[e] > cap(*e) for e in set(tr)):
-                continue
-            fu, frn = flow_of[a], mine.get(r, str(B.balls[r].cls))
-
-            def move(k, path, dn):
-                d = collections.Counter()
-                for q1, q2 in ((tuple(x1), tuple(x2)) for x1, x2, n in fl[k] for _ in range(n)):
-                    d[q1, q2] += 1
-                for q1, q2 in zip(path, path[1:]):
-                    if d[q2, q1] and dn > 0:
-                        d[q2, q1] -= 1
-                    elif dn > 0:
-                        d[q1, q2] += 1
-                    else:
-                        d[q1, q2] -= 1
-                fl[k] = [[list(q1), list(q2), n] for (q1, q2), n in sorted(d.items()) if n > 0]
-                s_ = collections.Counter({tuple(nd): n for nd, n in sk[k]})
-                s_[path[-1]] += dn
-                sk[k] = [[list(nd), n] for nd, n in sorted(s_.items()) if n > 0]
-            move(fu, pa[i:], -1), move(fu, pr[j:], 1)
-            move(frn, pr[j:], -1), move(frn, pa[i:], 1)
-            return True
-    return False
-
-
-def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset()):
+def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
+                 ban=frozenset()):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
     theirs crossed another track or did not stay side by side when laid out); `block` (issue 164): {(P ball, node)} a
-    node no other track may pass when that pair leaves as a unit (it crossed one there when laid out)."""
+    node no other track may pass when that pair leaves as a unit (it crossed one there when laid out); `ban`:
+    {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there)."""
     M = Lp()
     key_of = {}
     specs = {}
@@ -1027,6 +944,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
+    for p_, e_ in sorted(ban):                               # issue 164: a strip where the unit turned back
+        k_ = unit_key(B.balls[p_].cls, p_)
+        if k_ in f and e_ in f[k_]:
+            for var in f[k_][e_]:
+                M.ub[var] = 0.0
     for p_, x_ in sorted(block):                             # issue 164: no other track through a node of the unit
         pq = next((pq for pq in pl if pq[0] == p_), None)
         if pq is None or not U or pq not in U["mm"]:
