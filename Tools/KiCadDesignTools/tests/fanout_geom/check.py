@@ -717,10 +717,15 @@ def pairs160(root, bad):
     return pairs.run(root, bad, on_board)
 
 
+def prefs161(root, bad):
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    return prefs.run(root, bad)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
