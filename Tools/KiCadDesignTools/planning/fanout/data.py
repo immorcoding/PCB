@@ -35,11 +35,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # net): on by default; above every other cost, far below a ball out, so that
                                      # this row holds a via only where a ball would not get out without it (the
                                      # report lists each one and what holds the ball's other sites)
+    plane_via = 30.0                 # (issue 167) per via of a [[bga.<ref>.plane]] net; written (0 too) the ties of such
+                                     # a net with reach may also be diagonal, through the empty via site between the two
+                                     # balls (one diagonal per site; it closes the site's pad-layer node). Above `tied`
+                                     # the vias go down to the entry's ratio and the rest hang on ties. Absent: neither
+    layer = { L4 = 1 }               # (issue 167) the placeholders' second solve: with their count proven, the same
+                                     # count with the fewest placeholder vias, then the fewest placeholders on the layers
+                                     # named (cost each); {} = the vias alone. Absent: no second solve. The real balls
+                                     # never change; at the time limit the counted assignment stays (the product says so)
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
                                      # everywhere (as before); a BGA whose rule area's clearance is this or more: no
-                                     # effect
+                                     # effect. Issue 167: a cell that does not fit with it (or holds a segment below the
+                                     # shortest) gives it up with the strips at its sides, else the layer does: any value
+                                     # draws what the layer draws without it, or better
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
@@ -91,6 +101,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the pair's pitch is the track (`wide`, else the narrowest) plus this, where the
                                      # strips have the room (geometry step), and what the check holds the two ends
                                      # to. Absent: track + clearance (as before)
+    pair_width = 0.0965              # (issue 167) a pair unit's two tracks at this width where they run together (from
+                                     # the point before the first strip they share; the geometry step); the pitch is
+                                     # then pair_width + pair_gap (else + the clearance). Not held to the rule area's
+                                     # width range: below its narrowest the rule file must allow it (the report says so)
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
                                      # the ball), counted among the balls out and in the strips' capacity; the product

@@ -70,6 +70,12 @@ the vias on the outermost row of via sites, each with its balls' other sites and
 point beyond its ball) and the corner N, E, S or W. The report lists them; the product check holds the outward vias
 in the strips (model.py).
 
+Issue 167, only with the new keys: with [cost] plane_via each [[plane]] net of "planes" also has "pieces", "largest"
+(its balls joined on the pad layer by the chosen ties and shared vias) and "diagonal" (its diagonal ties); a diagonal
+tie of "ties" has "site" (the via site it passes; the product check holds that site free of vias and pad-layer tracks,
+one diagonal per site). With [cost] layer "solve.placeholders" has "least": {"before", "after" ({"vias", "layers"}),
+"status", "seconds", "kept": "least" | "count"} (the second solve with the count fixed).
+
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"

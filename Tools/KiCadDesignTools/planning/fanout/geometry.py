@@ -68,6 +68,14 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              "track", "via", "pad", "per_via"); a pair unit takes its pitch in every strip of its way or in none; a
              track straight through a cell keeps its line where the two strips differ by less than a 45 degree piece
              of the shortest segment.
+  issue 167  [geometry] space is a preference that gives way (#69): a layer drawn with it whose cells do not fit or
+             hold a segment below the shortest, where the layer drawn without it does not, is drawn again with those
+             cells and the strips at their sides at the clearance, else without the preference at all; a layer without
+             such a cell is drawn as before. The diagonal ties the assignment chose ([cost] plane_via) are drawn with the
+             orthogonal ones (a finding when not clear); the mesh pass draws one diagonal through a via site, never two
+             (#68). [bga.<ref>] pair_width: a pair unit's two tracks at that width from the point before the first
+             strip they share, at pair_width + pair_gap apart; per pair "field" (width, gap, fell back to track +
+             clearance or not, how long, where); the report notes a width below the rule area's narrowest.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -75,7 +83,8 @@ and counted as a failure (the fan-out check fails it too).
 The product's own check (every finding listed with its place; any of them is exit 1): clearance between copper of
 different nets (track, pad, via; the rule area's clearance), via hole to track of another net (hole to copper),
 segments shorter than the rule files' shortest segment, corners other than 45 degrees, a strip with more tracks than
-room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing). Each finding of
+room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing), and (issue 167,
+`corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias. Each finding of
 copper names the nets and balls on both sides, the place and the distance. The strip count of the assignment does not
 see everything (a turn and a lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives
 way): what cannot be drawn clean is listed here, to be pinned in fan.toml, never left for the DRC to find.

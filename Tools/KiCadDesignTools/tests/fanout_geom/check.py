@@ -100,6 +100,11 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (K110, K111); since then it is a unit with the default costs (K116). Issue 164 stored case 4 again with its pairs
    (tests/fanout): its outward vias are no via sites on the board (part 2), and the mesh pass's dog-bones to a
    neighbour's via (prefs.py, per_via 4: four of them).
+8. Issue 167: the far pair of part 6 redrawn from its assignment with pair_width 0.0965 and pair_gap 0.152 (the
+   official DRAM boards'): 0.2485 apart all the way, no strip falls back, its tracks 0.0965 (pair_gap alone: 0.2536);
+   prefs.py: #69 of the RK3568 board cut down to a 4 x 3 array (two L4 supplies into one strip beside two GND vias,
+   [geometry] space none .. 0.2: no finding at any value; before issue 167 0.12, 0.127, 0.15, 0.2 had a cell or a
+   short segment), and #68 (a 2 x 2 GND block under mesh = true: one diagonal through the middle site, not two).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """

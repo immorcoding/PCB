@@ -91,6 +91,21 @@ more with every real ball's via site, layer and ties fixed (a ball it left stays
 strips), counting the placeholders alone, no cost (`placeholders`). What the second level cannot place is listed
 with the bound it proved; it never goes back to the real balls. In the paths (route) a placeholder without a path
 costs less than a real ball over all placeholders together.
+
+Issue 167, only with the new keys (without them the model is as before, byte for byte):
+  [cost] plane_via  the plane nets' ties and vias in one model. A ball of a [[plane]] net with reach may also be tied to
+              a diagonal neighbour of its net (data.py B.diag_cands): the tie passes the via site s between the two balls,
+              so x_d + v[s] <= 1 and at most one diagonal per site (_diagonals), and it closes s on the pad layer as a via
+              does (the flows' terms at s; route: the four strips at s); it feeds like an orthogonal tie (reach). Each
+              u[s, net] of such a net costs plane_via: with plane_via above [cost] tied the vias go down to the entry's
+              ratio (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
+              gives the assignment's pieces, the geometry step's mesh pass joins what it still can. Written as 0 the
+              diagonals are offered without a cost per via (K123: that alone moves equal-cost choices).
+  [cost] layer  the placeholders' level, once its count is proven: the same model with the count fixed (a constraint)
+              and an objective of its own, each placeholder via 1 + (the largest layer cost x placeholders), each
+              placeholder on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
+              At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
+              which and the before / after numbers.
 """
 import collections, json, math, os, re, sys, time, warnings
 
