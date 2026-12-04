@@ -440,6 +440,46 @@ def mesh(root, bad):
     return said
 
 
+# Issue 169, ties worth something ([cost] tie_gain): MESH_ROWS with plane_via 30 and tie_gain 1: every tie that can
+# be drawn is chosen, 24 orthogonal and one diagonal in each of the 9 sites between the GND balls (the 4 vias stand on
+# the block's rim of sites), one piece. GAIN_ROWS: SX in the block's middle (C3), its way out north across the block:
+# the signal leaves as without tie_gain (layer, side) and the ties give way to it.
+GAIN_ROWS = ["S1 S2 S3 S4 S5 S6", "S7 GND GND GND GND S8", "S9 GND SX GND GND S10", "S11 GND GND GND GND S12",
+             "S13 GND GND GND GND S14", "S15 S16 S17 S18 S19 S20"]
+# rows, tie_gain -> (ties, of them diagonal, the assignment's pieces of GND)
+GAIN_WANT = {("mesh", "0"): None, ("mesh", "1"): (33, 9, 1), ("sx", "0"): None, ("sx", "0.05"): (27, 8, 1), ("sx", "1"): (27, 8, 1)}
+
+
+def tie_gain(root, bad):
+    """Issue 169: GND ties with and without [cost] tie_gain; the signals' layers and sides the same either way."""
+    said, got = [], {}
+    for (name, tg), want in GAIN_WANT.items():
+        rows = MESH_ROWS if name == "mesh" else GAIN_ROWS
+        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
+                   layers=("L1", "L4"), top="[cost]\nplane_via = 30\ntie_gain = %s\n" % tg)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        S = D["planes"]["GND"]
+        ties = D.get("ties", [])
+        sig = {n: (b["layer"], b["exit"] and b["exit"]["side"]) for n, b in D["balls"].items() if b["kind"] == "signal"}
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        got[name, tg] = (len(ties), sum(1 for t in ties if "site" in t), S["pieces"])
+        if (code, problems, D["totals"]["left"], gcode, G["problems"]) != (0, [], 0, 0, []) or (want is not None and got[name, tg] != want):
+            bad.append("tie_gain %s %s: exit %d %r, left %d, geometry %d %r; %r, by hand %r" % (
+                name, tg, code, problems[:2], D["totals"]["left"], gcode, G["problems"][:2], got[name, tg], want))
+        got[name, tg, "sig"] = sig
+        said.append("%s tie_gain %s: %d ties (%d diagonal), %d assigned piece(s), drawn %d" % (
+            name, tg, got[name, tg][0], got[name, tg][1], S["pieces"], G["mesh"]["GND"]["pieces"]))
+    for name, tg in (("mesh", "1"), ("sx", "0.05"), ("sx", "1")):          # every signal out on the layer it had
+        lay = lambda k: {n: v[0] for n, v in got[k].items()}
+        if lay((name, "0", "sig")) != lay((name, tg, "sig")):
+            bad.append("tie_gain %s %s: a signal changed layer: %r" % (name, tg, sorted(set(lay((name, "0", "sig")).items()) ^ set(lay((name, tg, "sig")).items()))))
+    said.append("SX on %s by side %s without tie_gain, by side %s with it (N and W are as far)" % (
+        got["sx", "0", "sig"]["C3"][0], got["sx", "0", "sig"]["C3"][1], got["sx", "1", "sig"]["C3"][1]))
+    return said
+
+
 def run(root, bad):
     said, got_all = [], {}
     for name, rows, bga, kw, res in CASES:

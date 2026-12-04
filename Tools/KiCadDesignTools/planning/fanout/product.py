@@ -559,7 +559,7 @@ def plane_stats(B, balls, vias, ties):
                     "none": [n for n in mine if steps[n] is None],
                     "per_via": {str(k): dist[k] for k in sorted(dist)},
                     "rings": [[k] + rings[k] for k in sorted(rings)]}
-        if B.diag:                                           # issue 167: its balls' pieces on the pad layer as assigned
+        if B.pieces:                                         # issue 167: its balls' pieces on the pad layer as assigned
             parent = {n: n for n in mine}
 
             def find(n):
@@ -1056,7 +1056,7 @@ def _report_more(w, P, B, D):
         w("  每孔接的球数：" + "，".join("%s 球 %d 孔" % kv for kv in s["per_via"].items()))
         if "pieces" in s:                                    # issue 167
             w("  焊盘层（分配步的连线和共用过孔）：%d 块，最大一块 %d 球；斜连线 %d 条（[cost] plane_via %g）" % (
-                s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"]))
+                s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
     if D.get("ties"):
@@ -1097,9 +1097,12 @@ def report(P, prod, problems=()):
                             "（已证到上界）" if Ph["proven"] else "（未证到上界）"))
             Lq = Ph.get("least")
             if Lq:                                           # issue 167
-                fmt = lambda t: "过孔 %d，各层 %s" % (t["vias"], "，".join("%s %d" % kv for kv in t["layers"].items()) or "无")
-                w("  个数固定后再解一遍（先少打孔，再按 [cost] layer %s 少用贵的层）：%s%s；之前 %s，之后 %s%s" % (
-                    " ".join("%s=%g" % kv for kv in sorted(P.cost["layer"].items())) or "（空）", Lq.get("status", "-"),
+                fmt = lambda t: "过孔 %d，各层 %s%s" % (t["vias"], "，".join("%s %d" % kv for kv in t["layers"].items()) or "无",
+                                                     "，打孔的按圈 %s" % ("，".join("第 %s 圈 %d" % kv for kv in t["rings"].items()) or "无")
+                                                     if "rings" in t else "")
+                w("  个数固定后再解一遍（先少打孔%s，再按 [cost] layer %s 少用贵的层）：%s%s；之前 %s，之后 %s%s" % (
+                    "（每孔按圈加权 [cost] ring %s）" % P.cost["ring"] if P.cost["ring"] is not None else "",
+                    " ".join("%s=%g" % kv for kv in sorted((P.cost["layer"] or {}).items())) or "（空）", Lq.get("status", "-"),
                     "，%.1f s" % Lq["seconds"] if "seconds" in Lq else "", fmt(Lq["before"]), fmt(Lq["after"]),
                     "" if Lq["kept"] == "least" else "（保留只数个数的解）"))
         else:

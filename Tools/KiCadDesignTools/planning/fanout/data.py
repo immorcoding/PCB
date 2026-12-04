@@ -185,7 +185,8 @@ SIDES = ("N", "E", "S", "W")
 CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
-        "plane_via": None, "layer": None}          # issue 167: absent (None) = the model as before
+        "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
+        "tie_gain": 0.0, "piece": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
 GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
 REF_PLANE = ("vias", "pieces", "largest")
@@ -591,6 +592,18 @@ def load(board_dir, fan_path=None, geo=None):
                 any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in lay.values()):
             raise FanError("%s: [cost] layer = %r ({signal layer = cost >= 0}, signal layers %s)" % (fan_path, lay, " ".join(P.signal_layers)))
         P.cost["layer"] = {L: float(v) for L, v in lay.items()}
+    # issue 169: [cost] tie_gain, piece (numbers >= 0), ring ([weight >= 0 per ring, the first ring first])
+    for k in ("tie_gain", "piece"):
+        if isinstance(P.cost[k], bool) or not isinstance(P.cost[k], (int, float)) or P.cost[k] < 0:
+            raise FanError("%s: [cost] %s = %r (a number >= 0)" % (fan_path, k, P.cost[k]))
+        P.cost[k] = float(P.cost[k])
+    if P.cost["ring"] is not None:
+        rg = P.cost["ring"]
+        if not isinstance(rg, list) or not rg or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in rg):
+            raise FanError("%s: [cost] ring = %r (a list of weights >= 0, ring 1 first)" % (fan_path, rg))
+        P.cost["ring"] = [float(v) for v in rg]
+    if P.cost["piece"] and not P.cost["tie_gain"]:
+        raise FanError("%s: [cost] piece needs tie_gain > 0 (ties that need not feed a ball)" % fan_path)
     if P.solve["prove"] not in ("count", "all"):
         raise FanError("%s: solve.prove is %r (count or all)" % (fan_path, P.solve["prove"]))
     if P.share["mode"] not in ("never", "auto", "always"):
@@ -1031,6 +1044,7 @@ def _bga(P, ref, spec, geo, fan):
     # than the clearance to the other two pads of the cell. A chosen diagonal keeps vias of other nets off the other
     # corners of its two balls when it would come too near them (diag_keep; at 0.65 / 0.8 mm it does not)
     B.diag = P.cost["plane_via"] is not None
+    B.pieces = B.diag or P.cost["tie_gain"] > 0               # issue 169: the product gives the pieces too
     B.diag_cands = []
     half_d = math.hypot(B.px, B.py) / 2
     B.diag_keep = half_d < keep + tw / 2 - 1e-9
