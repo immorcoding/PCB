@@ -54,7 +54,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
                                      # the ball), counted among the balls out and in the strips' capacity; the product
                                      # records its layer, via site and path; nothing of it is drawn, and the fan-out
-                                     # check only holds the board's copper against those placeholders
+                                     # check only holds the board's copper against those placeholders. Solved after
+                                     # the real balls (issue 156): those first as with "skip", then the placeholders
+                                     # alone, counted, with every real ball's via site and layer fixed
     [[bga.U1.channel]]              # a power channel: an empty row or column; no via on either side of it (hard):
     from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
@@ -400,9 +402,11 @@ def load(board_dir, fan_path=None, geo=None):
         blk = cfg.core
         P = Problem()
         # a core block's fan-out (issue 71): its products go next to its fan.toml and record each BGA's centre in the
-        # block's coordinates (the same bytes on every board the block stands on)
+        # block's coordinates (the same bytes on every board the block stands on); a BGA of the block is recorded so
+        # from a fan.toml outside core/ too (a trial file, issue 156)
         P.home = blk.dir if blk and blk.holds(fan_path) else cfg.dir
         P.frame = cfg.frame(fan_path)
+        P.part_frame = lambda ref, _p=fan_path: cfg.part_frame(ref, _p)
     except config.ConfigError as e:
         raise FanError(str(e))
     try:
@@ -484,8 +488,13 @@ def _bga(P, ref, spec, geo, fan):
     B.px, B.py, x0, y0, at = _lattice(ref, pads)
     B.ncol, B.nrow = max(c for c, _ in at) + 1, max(r for _, r in at) + 1
     B.centre = (round(x0 + (B.ncol - 1) / 2 * B.px, 4), round(y0 + (B.nrow - 1) / 2 * B.py, 4))      # in the geometry's frame
-    # ... and in the frame of the fan.toml's folder (a core block's: the block's coordinates), as the products record it
-    B.data_centre = (round(B.centre[0] - P.frame[0], 4), round(B.centre[1] - P.frame[1], 4))
+    # ... and as the products record it: in the block's coordinates for a part of the core block or a fan.toml of
+    # core/ (issues 71, 156), else in the geometry's
+    try:
+        fr = P.part_frame(ref)
+    except config.ConfigError as e:
+        raise FanError(str(e))
+    B.data_centre = (round(B.centre[0] - fr[0], 4), round(B.centre[1] - fr[1], 4))
     _labels(B, at)
     pl = {tuple(p.get("layers") or ["L1"]) for p in pads}
     if len(pl) != 1 or len(next(iter(pl))) != 1:

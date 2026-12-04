@@ -1,0 +1,26 @@
+# Issue 156: fan_plane.toml's case with placeholders, as on the RK3568 core board (only the DDR side connected):
+# every signal ball whose net does not name DDR loses its net (tests/fanout/check.py writes geo_plan.json from
+# geo.json so: 87 real signal balls, 255 without a net) and they are planned as placeholders. Solved in two levels:
+# the real balls with the costs as fan_plane.toml (the placeholders pads, nothing more), then the placeholders alone,
+# counted, with every real ball's via site, layer and tie fixed.
+geo = "geo_plan.json"
+
+[solve]
+time = 300
+prove = "all"
+
+[share]
+mode = "never"
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+wide = 0.1016
+bone = 0.254
+tie = 0.254
+unconnected = "plan"
+
+[[bga.U1.plane]]
+nets = ["GND"]
+ratio = 1.5
+per_via = 4
+reach = 1

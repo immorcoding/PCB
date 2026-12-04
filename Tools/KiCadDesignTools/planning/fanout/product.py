@@ -52,6 +52,12 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
+
+Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
+"bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
+placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"
+[the placeholders not out]}; "out" and "bound_out" are then the sums of the two. The report gives the two levels
+apart and lists the placeholders left on a line of their own.
 """
 import collections, functools, math
 
@@ -455,6 +461,28 @@ def _build_bga(P, B, R):
         if c.get("mode") == "avoid":                         # a soft channel (issue 153): the sites that got a via
             rec.update(mode="avoid", used=[list(s) for s in c["sites"] if s in by_site and s not in B.closed])
         channels.append(rec)
+    S = {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
+         "share": used["share"], "out": len(movers) - len(left),
+         "bound_out": min(len(movers), used["assign"]["bound_out"]) if "bound_out" in used["assign"] else None,
+         "kept": used.get("kept"),
+         "passes": [{"share": p["share"], "left": p["left"], "no_via": len(p["no_via"]),
+                     "status": p["assign"]["status"], "vars": p["assign"]["vars"], "cons": p["assign"]["cons"],
+                     "kept": p.get("kept"),
+                     "count": {"out": p["count"]["out"], "status": p["count"]["status"]} if p.get("count") else None}
+                    for p in R["passes"]]}
+    if R.get("placeholders"):                                # issue 156: the real balls first, then the placeholders
+        L2 = R["placeholders"]
+        ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
+        reals = [n for n in movers if B.balls[n].kind != "placeholder"]
+        r_out = sum(1 for n in reals if is_out(B.balls[n].kind, balls[n]))
+        g_left = [n for n in left if B.balls[n].kind == "placeholder"]
+        r_bound = S["bound_out"] if S["bound_out"] is None else min(len(reals), S["bound_out"])
+        S["real"] = {"out": r_out, "of": len(reals), "bound": r_bound}
+        S["placeholders"] = {"out": len(ghosts) - len(g_left), "of": len(ghosts), "bound": L2["bound"],
+                             "proven": L2["bound"] is not None and L2["bound"] <= len(ghosts) - len(g_left),
+                             "status": "optimal" if L2["status"] == 0 else "time limit" if L2["status"] == 1 else L2["message"],
+                             "seconds": L2["seconds"], "left": g_left}
+        S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {}
     if more:
         for kind in ("via", "placeholder"):
@@ -469,15 +497,7 @@ def _build_bga(P, B, R):
     return dict(D, **{
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
         "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
-        "solve": {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
-                  "share": used["share"], "out": len(movers) - len(left),
-                  "bound_out": min(len(movers), used["assign"]["bound_out"]) if "bound_out" in used["assign"] else None,
-                  "kept": used.get("kept"),
-                  "passes": [{"share": p["share"], "left": p["left"], "no_via": len(p["no_via"]),
-                              "status": p["assign"]["status"], "vars": p["assign"]["vars"], "cons": p["assign"]["cons"],
-                              "kept": p.get("kept"),
-                              "count": {"out": p["count"]["out"], "status": p["count"]["status"]} if p.get("count") else None}
-                             for p in R["passes"]]},
+        "solve": S,
         "balls": balls, "vias": vias,
         "shared": [v for v in vias if len(v["balls"]) > 1],
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
@@ -758,9 +778,19 @@ def report(P, prod, problems=()):
             r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"]))
         w("通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 %s 焊盘之间 %s，其余层过孔之间 %s" % (
             B.pad_layer, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]))
-        w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
-            {"optimal": "到停止条件", "time limit": "到时限"}.get(S["status"], S["status"]), T["out"], T["out"] + T["left"],
-            "（上界 %s）" % S["bound_out"] if S["bound_out"] is not None else "", T["vias"], T["shared"], S["share"]))
+        stat = lambda st: {"optimal": "到停止条件", "time limit": "到时限"}.get(st, st)
+        if "real" in S:                                      # issue 156: two levels, the real balls first
+            Rr, Ph = S["real"], S["placeholders"]
+            w("求解（两级）：第一级真实球 %s；出得去 %d / %d%s；过孔 %d 个（含占位的），共用 %d 处（每孔至多 %d 球）" % (
+                stat(S["status"]), Rr["out"], Rr["of"], "（上界 %s）" % Rr["bound"] if Rr["bound"] is not None else "", T["vias"],
+                T["shared"], S["share"]))
+            w("  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：%s，%.1f s；出得去 %d / %d，"
+              "上界 %s%s" % (stat(Ph["status"]), Ph["seconds"], Ph["out"], Ph["of"], Ph["bound"] if Ph["bound"] is not None else "无",
+                            "（已证到上界）" if Ph["proven"] else "（未证到上界）"))
+        else:
+            w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
+                stat(S["status"]), T["out"], T["out"] + T["left"],
+                "（上界 %s）" % S["bound_out"] if S["bound_out"] is not None else "", T["vias"], T["shared"], S["share"]))
         cnt = next((p["count"] for p in S["passes"] if p["share"] == S["share"] and p.get("count")), None)
         if cnt:
             w("  先数个数：出得去 %d 个（%s）；带代价的一遍%s" % (
@@ -777,9 +807,12 @@ def report(P, prod, problems=()):
         for k in sorted(rings):
             w("  第 %d 圈：%s%s" % (k, "，".join("%s %d" % (L, rings[k][L]) for L in B.layers if rings[k][L]),
                                  "；没出去 %d" % rings[k]["left"] if rings[k]["left"] else ""))
-        w("没出去的球（%d）：%s" % (len(D["left"]), "，".join("%s %s（第 %d 圈%s）" % (
+        real_left = [n for n in D["left"] if D["balls"][n]["kind"] != "placeholder"] if "real" in S else D["left"]
+        w("没出去的球（%d）：%s" % (len(real_left), "，".join("%s %s（第 %d 圈%s）" % (
             n, D["balls"][n]["net"], D["balls"][n]["ring"], "，钉住 %s" % D["balls"][n]["pin"] if D["balls"][n]["pin"] else "")
-            for n in D["left"]) or "无"))
+            for n in real_left) or "无"))
+        if "real" in S:
+            w("没出去的占位球（%d）：%s" % (len(S["placeholders"]["left"]), "，".join(S["placeholders"]["left"]) or "无"))
         if D["no_via"]:
             w("没有过孔的电源或地球（%d）：%s" % (len(D["no_via"]), "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in D["no_via"])))
         if D["lost"]:
