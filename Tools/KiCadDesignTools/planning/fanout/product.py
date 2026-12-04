@@ -6,7 +6,10 @@
                             no more balls on it than sharing allows; pinned items as pinned; every path from its ball
                             or via, step by step to a rim node of an allowed side; no strip over its capacity; no
                             pad-layer track over a via; pairs on one layer and out by one side; the lists and totals
-                            as counted
+                            as counted. Issue 153: per_via on the vias of a [[plane]] net, each of its balls with a
+                            via or within reach over the chosen ties (else listed), the ties between orthogonal
+                            neighbours of such a net, no pad-layer track through a tie's strip, no via of another net
+                            at a tie's sides, the plane numbers, the soft channels' and reserved rectangles' lists
     report(P, product)   -> the text report (fan_assign.txt)
 
 The product (coordinates in mm relative to the BGA centre, x to the east, y to the south, the part as placed):
@@ -34,6 +37,21 @@ The product (coordinates in mm relative to the BGA centre, x to the east, y to t
                    "groups": {name: {"stubs": [{"ball", "net", "layer", "side", "pos"}] clockwise round the BGA,
                                      "order", "wanted", "inversions", "swaps": [{"ball", "net", "takes"}],
                                      "inversions_after"}}}}}
+
+Issue 153, only for a BGA whose fan.toml uses any of it (else the product is as before, byte for byte): a ball's kind
+may be "via" (via-only: out when it has its via, no layer) or "placeholder" (no net, unconnected = "plan": planned
+like a signal, never drawn); a ball of a [[bga.<ref>.plane]] net has "steps" (0: its own dog-bone; 1, 2: ties to one
+with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or "placeholder"; a soft channel has
+"mode": "avoid" and "used" (its sites with a via); and
+
+    "planes": {net: {"balls", "need" (ceil(balls / ratio)), "vias", "short" (need - vias when positive: listed, exit 1),
+                     "ratio" (balls per via), "every" / "per_via_max" / "reach" (the entry), "boned", "tied" [balls],
+                     "none" [balls], "per_via": {"1": vias with one ball, ...},
+                     "rings": [[ring, balls, boned, tied, vias]] (1 = outermost; a via in the ring of the outermost
+                              ball on it)}},
+    "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
+    "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
+    "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 """
 import collections, functools, math
 
@@ -301,6 +319,65 @@ def build(P, raw):
     return prod
 
 
+def is_out(kind, d):
+    """A ball counts as out: it leaves on a layer, or (a via-only ball, issue 153) it has its via."""
+    return bool(d.get("layer")) or (kind == "via" and bool(d.get("via")))
+
+
+def extras(B):
+    """Does the BGA use anything of issue 153 (plane nets' entries, soft channels, reserved rectangles, via-only balls,
+    placeholders)? Only then the product carries the keys that go with them (without, it is as before)."""
+    return bool(B.planes or B.avoid or B.reserves or any(b.kind in ("via", "placeholder") for b in B.balls.values()))
+
+
+def steps_of(B, vias, ties):
+    """{ball: the ties from it to a ball of its net with a dog-bone of its own (0: its own; None: none)} for the balls
+    of [[bga.<ref>.plane]] nets. vias: {ball: site or None}; ties: [[ball, ball]]."""
+    pol = [n for n, b in B.balls.items() if b.kind == "plane" and b.policy is not None]
+    nb = collections.defaultdict(list)
+    for p, q in ties:
+        nb[p].append(q), nb[q].append(p)
+    steps = {n: (0 if vias.get(n) else None) for n in pol}
+    todo = [n for n in pol if steps[n] == 0]
+    while todo:
+        nxt = []
+        for n in todo:
+            for m in nb[n]:
+                if m in steps and steps[m] is None:
+                    steps[m] = steps[n] + 1
+                    nxt.append(m)
+        todo = nxt
+    return steps
+
+
+def plane_stats(B, balls, vias, ties):
+    """The [[bga.<ref>.plane]] nets of the product (issue 153): per net its balls, the vias asked for and had, the balls
+    with a dog-bone of their own and those on ties, the balls per via, and the same per ring (1 = outermost; a via
+    counts in the ring of the outermost ball on it)."""
+    steps = steps_of(B, {n: d["via"] for n, d in balls.items()}, ties)
+    out = {}
+    for net, (n_balls, want) in data.need_vias(B).items():
+        mine = sorted((n for n in steps if B.balls[n].net == net), key=lambda n: (B.balls[n].r, B.balls[n].c))
+        pl = B.planes[B.balls[mine[0]].policy]
+        on = [v for v in vias if v["net"] == net]
+        dist = collections.Counter(len(v["balls"]) for v in on)
+        rings = collections.defaultdict(lambda: [0, 0, 0, 0])
+        for n in mine:
+            k = B.ring(B.balls[n].c, B.balls[n].r)
+            rings[k][0] += 1
+            rings[k][1 if steps[n] == 0 else 2] += 1 if steps[n] is not None else 0
+        for v in on:
+            rings[min(B.ring(B.balls[n].c, B.balls[n].r) for n in v["balls"])][3] += 1
+        out[net] = {"balls": n_balls, "need": want, "vias": len(on), "short": max(0, want - len(on)),
+                    "ratio": round(n_balls / len(on), 3) if on else None, "every": pl["ratio"], "reach": pl["reach"],
+                    "per_via_max": pl["per_via"],
+                    "boned": sum(1 for n in mine if steps[n] == 0), "tied": [n for n in mine if steps[n]],
+                    "none": [n for n in mine if steps[n] is None],
+                    "per_via": {str(k): dist[k] for k in sorted(dist)},
+                    "rings": [[k] + rings[k] for k in sorted(rings)]}
+    return out, steps
+
+
 def _build_bga(P, B, R):
     step = B.rules["track"] + B.rules["clearance"]
     balls, by_site = {}, collections.defaultdict(list)
@@ -354,14 +431,42 @@ def _build_bga(P, B, R):
         names = sorted(by_site[s])
         kinds = {B.balls[n].kind for n in names}
         vias.append({"site": list(s), "pos": list(B.site_xy(*s)), "net": B.balls[names[0]].net, "balls": names,
-                     "role": "plane" if kinds == {"plane"} else "track" if kinds == {"track"} else "signal"})
-    movers = [n for n, b in B.balls.items() if b.kind in ("signal", "track")]
-    left = sorted((n for n in movers if not balls[n]["layer"]), key=lambda n: (B.balls[n].r, B.balls[n].c))
-    no_via = sorted(n for n, b in B.balls.items() if b.kind in ("plane", "track") and not balls[n]["via"])
+                     "role": "plane" if kinds == {"plane"} else "track" if kinds == {"track"} else
+                     "via" if kinds == {"via"} else "placeholder" if kinds == {"placeholder"} else "signal"})
+    movers = [n for n, b in B.balls.items() if b.kind in data.MOVERS]
+    left = sorted((n for n in movers if not is_out(B.balls[n].kind, balls[n])), key=lambda n: (B.balls[n].r, B.balls[n].c))
+    more = extras(B)
+    ties = [list(t) for t in R.get("ties", [])]
+    planes, steps = plane_stats(B, balls, vias, ties) if B.planes else ({}, {})
+    for n, k in steps.items():
+        balls[n]["steps"] = k
+    no_via = sorted(n for n, b in B.balls.items() if b.kind in ("plane", "track") and not balls[n]["via"] and not steps.get(n))
     used = R["passes"][R["used"]]
     by_layer = collections.Counter(balls[n]["layer"] for n in movers if balls[n]["layer"])
-    pins = {n: {"pin": B.balls[n].pin, "out": bool(balls[n]["layer"]) or B.balls[n].kind == "plane"} for n in B.pins}
-    return {
+    pins = {n: {"pin": B.balls[n].pin, "out": is_out(B.balls[n].kind, balls[n]) or B.balls[n].kind == "plane"} for n in B.pins}
+    totals = {"balls": len(B.balls), "signal": sum(b.kind == "signal" for b in B.balls.values()),
+              "plane": sum(b.kind == "plane" for b in B.balls.values()), "track": sum(b.kind == "track" for b in B.balls.values()),
+              "nc": sum(b.kind == "nc" for b in B.balls.values()), "out": len(movers) - len(left), "left": len(left),
+              "by_layer": {L: by_layer.get(L, 0) for L in B.layers}, "vias": len(vias),
+              "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}
+    channels = []
+    for c in B.channels:
+        rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
+        if c.get("mode") == "avoid":                         # a soft channel (issue 153): the sites that got a via
+            rec.update(mode="avoid", used=[list(s) for s in c["sites"] if s in by_site and s not in B.closed])
+        channels.append(rec)
+    D = {}
+    if more:
+        for kind in ("via", "placeholder"):
+            k = [n for n, b in B.balls.items() if b.kind == kind]
+            totals[kind] = len(k)
+            totals[kind + "_out"] = sum(1 for n in k if is_out(kind, balls[n]))
+        D["planes"] = planes
+        D["ties"] = [{"balls": t, "net": B.balls[t[0]].net} for t in ties]
+        D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
+                          "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
+                         for r in B.reserves]
+    return dict(D, **{
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
         "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
         "solve": {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
@@ -377,13 +482,7 @@ def _build_bga(P, B, R):
         "shared": [v for v in vias if len(v["balls"]) > 1],
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
-        "channels": [{"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]} for c in B.channels],
-        "pins": pins, "groups": {},
-        "totals": {"balls": len(B.balls), "signal": sum(b.kind == "signal" for b in B.balls.values()),
-                   "plane": sum(b.kind == "plane" for b in B.balls.values()), "track": sum(b.kind == "track" for b in B.balls.values()),
-                   "nc": sum(b.kind == "nc" for b in B.balls.values()), "out": len(movers) - len(left), "left": len(left),
-                   "by_layer": {L: by_layer.get(L, 0) for L in B.layers}, "vias": len(vias),
-                   "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}}
+        "channels": channels, "pins": pins, "groups": {}, "totals": totals})
 
 
 def dumps(prod):
@@ -479,6 +578,9 @@ def verify(P, prod):
             say("the balls differ from the geometry")
             continue
         share = D["solve"]["share"]
+        ties = [t["balls"] for t in D.get("ties", [])]
+        steps = steps_of(B, {n: d["via"] for n, d in D["balls"].items()}, ties) if B.planes else {}
+        policy = lambda n: B.planes[B.balls[n].policy] if B.balls[n].kind == "plane" and B.balls[n].policy is not None else None
         at_site = collections.defaultdict(list)
         for n, d in D["balls"].items():
             b = B.balls[n]
@@ -490,32 +592,62 @@ def verify(P, prod):
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
                 if s not in b.sites:
-                    say("ball %s: via at %s, allowed %s (block, pin or channel)" % (n, s, b.sites))
+                    say("ball %s: via at %s, allowed %s (block, pin, channel or reserved rectangle)" % (n, s, b.sites))
             if b.kind == "nc" and (d["via"] or d["layer"]):
                 say("ball %s has no net but a via or a layer" % n)
-            if b.kind in ("plane", "track") and not d["via"] and n not in D["no_via"]:
+            if b.kind in ("plane", "track") and not d["via"] and not steps.get(n) and n not in D["no_via"]:
                 say("supply ball %s has no via and is not listed" % n)
-            if b.kind == "plane" and d["layer"]:
-                say("plane ball %s leaves on a layer" % n)
+            if steps.get(n) and steps[n] > policy(n)["reach"]:
+                say("plane ball %s: %d ties to a ball with a via of its own, reach %d" % (n, steps[n], policy(n)["reach"]))
+            if b.kind in ("plane", "via") and d["layer"]:
+                say("%s ball %s leaves on a layer" % (b.kind, n))
             if d["layer"]:
                 if d["layer"] not in b.layers:
                     say("ball %s leaves on %s, allowed %s" % (n, d["layer"], b.layers))
                 if (d["layer"] == B.pad_layer) != (d["via"] is None):
                     say("ball %s: layer %s %s a via" % (n, d["layer"], "with" if d["via"] else "without"))
                 bad += ["%s: %s" % (ref, m) for m in _check_path(B, n, b, d)]
-            elif b.kind == "signal" and d["via"]:
+            elif b.kind in ("signal", "placeholder") and d["via"]:
                 say("ball %s is left but has a via" % n)
         for s, names in at_site.items():
             nets = {B.balls[n].net for n in names}
             if len(nets) > 1:
                 say("site %s holds vias of %s" % (s, sorted(nets)))
-            if len(names) > 1 and (any(B.balls[n].kind != "plane" for n in names) or len(names) > share):
+            pl = policy(names[0])
+            if pl is not None:
+                if len(names) > pl["per_via"]:
+                    say("site %s: %d balls of %s on one via, per_via %d" % (s, len(names), B.balls[names[0]].net, pl["per_via"]))
+            elif len(names) > 1 and (any(B.balls[n].kind != "plane" for n in names) or len(names) > share):
                 say("site %s is shared by %s (%d ball(s) per via allowed, plane balls only)" % (s, names, share))
         shared = sorted(tuple(v["site"]) for v in D["shared"])
         if shared != sorted(s for s, names in at_site.items() if len(names) > 1):
             say("the list of shared vias does not match the vias")
-        if P.share["max"] is not None and len(shared) > P.share["max"]:
-            say("%d shared vias, share.max is %s" % (len(shared), P.share["max"]))
+        capped = [s for s in shared if policy(at_site[s][0]) is None]
+        if P.share["max"] is not None and len(capped) > P.share["max"]:
+            say("%d shared vias, share.max is %s" % (len(capped), P.share["max"]))
+        # issue 153: the ties, the plane nets' numbers, the soft channels, the reserved rectangles
+        tie_strips = set()
+        for p, q in ties:
+            bp, bq = B.balls.get(p), B.balls.get(q)
+            if bp is None or bq is None or abs(bp.c - bq.c) + abs(bp.r - bq.r) != 1 or bp.net != bq.net or policy(p) is None \
+                    or not policy(p)["reach"]:
+                say("tie %s-%s: not two orthogonal neighbours of a plane net with reach" % (p, q))
+                continue
+            e = B.tie_strip((bp.c, bp.r), (bq.c, bq.r))
+            tie_strips.add(e)
+            for s in e if B.tie_keep else ():
+                if s in at_site and B.balls[at_site[s][0]].net != bp.net:
+                    say("tie %s-%s: a via of %s at %s beside it" % (p, q, B.balls[at_site[s][0]].net, list(s)))
+        if B.planes:
+            planes, _ = plane_stats(B, D["balls"], D["vias"], ties)
+            if planes != D.get("planes"):
+                say("the plane nets' numbers do not match the vias and ties")
+        for c, rec in zip(B.channels, D.get("channels", [])):
+            if c.get("mode") == "avoid" and sorted(rec.get("used", [])) != sorted(list(s) for s in c["sites"] if s in at_site):
+                say("soft channel %s-%s: the list of its sites with a via does not match the vias" % (c["from"], c["to"]))
+        for r, rec in zip(B.reserves, D.get("reserves", [])):
+            if sorted(rec["vias"]) != sorted(list(s) for s in r["sites"] if s in at_site and B.balls[at_site[s][0]].net == r["net"]):
+                say("reserved rectangle of %s: its list of vias does not match the vias" % r["net"])
         # strips: tracks through each against its capacity; no pad-layer track over a via
         vias = set(at_site)
         use = collections.Counter()
@@ -531,20 +663,26 @@ def verify(P, prod):
         for (L, a, b2), k in sorted(use.items()):
             fl, width = B.flank(L, a, b2)
             cap = B.caps(L, width)[sum(1 for q in fl if (q in B.at if L == B.pad_layer else q in vias))]
-            if k > cap:
+            if L == B.pad_layer and (a, b2) in tie_strips:
+                say("%s strip %s-%s: %d track(s) through the strip of a tie" % (L, a, b2, k))
+            elif k > cap:
                 say("%s strip %s-%s: %d tracks, room for %d" % (L, a, b2, k, cap))
         for p, q in B.pairs:
             if D["balls"][p]["layer"] != D["balls"][q]["layer"]:
                 say("pair %s / %s: layers %s / %s" % (p, q, D["balls"][p]["layer"], D["balls"][q]["layer"]))
             elif D["balls"][p]["exit"] and D["balls"][q]["exit"] and D["balls"][p]["exit"]["side"] != D["balls"][q]["exit"]["side"]:
                 say("pair %s / %s: sides %s / %s" % (p, q, D["balls"][p]["exit"]["side"], D["balls"][q]["exit"]["side"]))
-        movers = [n for n, b in B.balls.items() if b.kind in ("signal", "track")]
-        left = sorted(n for n in movers if not D["balls"][n]["layer"])
+        movers = [n for n, b in B.balls.items() if b.kind in data.MOVERS]
+        left = sorted(n for n in movers if not is_out(B.balls[n].kind, D["balls"][n]))
         if sorted(D["left"]) != left:
             say("the list of balls left does not match the balls")
         T = D["totals"]
         if T["out"] != len(movers) - len(left) or T["left"] != len(left) or T["vias"] != len(vias) or T["shared"] != len(shared):
             say("the totals do not match the balls")
+        for kind in ("via", "placeholder"):
+            if kind in T and (T[kind], T[kind + "_out"]) != (sum(1 for b in B.balls.values() if b.kind == kind),
+                                                            sum(1 for n, b in B.balls.items() if b.kind == kind and is_out(kind, D["balls"][n]))):
+                say("the %s totals do not match the balls" % kind)
         if any(sum(1 for n in movers if D["balls"][n]["layer"] == L) != k for L, k in T["by_layer"].items()):
             say("the per-layer totals do not match the balls")
     return bad
@@ -573,6 +711,34 @@ def _check_path(B, n, b, d):
 
 
 # ---------------------------------------------------------------------------------------------------- the report
+def _report_more(w, P, B, D):
+    """The lines of issue 153 (only for a BGA that uses any of it)."""
+    T = D["totals"]
+    if T.get("via"):
+        miss = [n for n, d in D["balls"].items() if d["kind"] == "via" and not d["via"]]
+        w("只要过孔的球（via_only）：%d 个，有过孔 %d 个%s" % (T["via"], T["via_out"], "；没有：" + "，".join(miss) if miss else ""))
+    if T.get("placeholder"):
+        w("占位引出 %d / %d（没有网络的球，按信号球占层、过孔位和通道；几何步和画板不画）：%s" % (
+            T["placeholder_out"], T["placeholder"], "，".join("%s %s" % (n, d["layer"] or "没出去") for n, d in D["balls"].items()
+                                                            if d["kind"] == "placeholder")))
+    for net, s in D.get("planes", {}).items():
+        w("平面网络 %s（每 %g 球至少 1 孔，一孔至多 %d 球，“井”字连线至多 %d 步）：球 %d，要过孔 >= %d，有 %d%s，比例 %s 球 / 孔" % (
+            net, s["every"], s["per_via_max"], s["reach"], s["balls"], s["need"], s["vias"],
+            "（差 %d，做不到，列出）" % s["short"] if s["short"] else "", s["ratio"]))
+        w("  有自己狗骨的球 %d，靠连线的球 %d%s%s" % (s["boned"], len(s["tied"]), "：" + "，".join(
+            "%s（%d 步）" % (n, D["balls"][n]["steps"]) for n in s["tied"]) if s["tied"] else "",
+            "；既没狗骨也没连线 %d：%s" % (len(s["none"]), "，".join(s["none"])) if s["none"] else ""))
+        w("  每孔接的球数：" + "，".join("%s 球 %d 孔" % kv for kv in s["per_via"].items()))
+        w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
+            "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+    if D.get("ties"):
+        w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
+            "%s-%s" % tuple(t["balls"]) for t in D["ties"])))
+    for r in D.get("reserves", []):
+        w("给背面焊盘留的过孔位 %s %s：%d 个位，%s" % (r["net"], r["rect"], len(r["sites"]),
+                                         "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))
+
+
 def report(P, prod, problems=()):
     o = []
     w = o.append
@@ -624,8 +790,15 @@ def report(P, prod, problems=()):
         w("共用过孔（%d 处，逐处）：%s" % (len(D["shared"]), "" if D["shared"] else "无"))
         for v in D["shared"]:
             w("  %s：%s 共用位 %s（%.4f, %.4f）" % (v["net"], " + ".join(v["balls"]), v["site"], v["pos"][0], v["pos"][1]))
-        if D["channels"]:
-            w("电源通道（两侧过孔背离通道，硬约束）：" + "；".join("%s–%s 关掉 %d 个过孔位" % (c["from"], c["to"], len(c["sites"])) for c in D["channels"]))
+        hard = [c for c in D["channels"] if c.get("mode") != "avoid"]
+        if hard:
+            w("电源通道（两侧过孔背离通道，硬约束）：" + "；".join("%s–%s 关掉 %d 个过孔位" % (c["from"], c["to"], len(c["sites"])) for c in hard))
+        for c in D["channels"]:
+            if c.get("mode") == "avoid":
+                w("软通道 %s–%s（过孔尽量不落在两侧，每用一个位代价 %g）：%d 个位里用了 %d 个%s" % (
+                    c["from"], c["to"], P.cost["channel"], len(c["sites"]), len(c["used"]),
+                    "：" + " ".join(str(s) for s in c["used"]) if c["used"] else ""))
+        _report_more(w, P, B, D)
         if D["boundary"]:
             w("自己的铜皮块里没有过孔位的电源球（贴着块的边界，放开到任意位）：" + "，".join(D["boundary"]))
         if D["pins"]:

@@ -31,8 +31,15 @@ line groups that cross change tails where both groups may leave by the other's s
 relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
 intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit.
 
-Exit code: 0 every signal ball out and every supply ball with a via; 1 something is left (the product is written);
-2 data the tool cannot work with; 3 the product failed its own check (a defect of the tool).
+Since issue 153 the plane nets may follow Rockchip's guide instead of one via per ball (`[[bga.<ref>.plane]]`:
+ratio, balls per via, ties within reach), a power channel may be soft (`mode = "avoid"`), sites may be reserved for
+a back-side pad's net (`[[bga.<ref>.reserve]]`), signal balls may only need a via (`[[bga.<ref>.via_only]]`), and the
+balls without a net may be planned like signals (`unconnected = "plan"`); data.py has the format, model.py the
+model, product.py what the product then carries. A fan.toml without those keys gives the same products as before.
+
+Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
+(a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
+cannot work with; 3 the product failed its own check (a defect of the tool).
 """
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -96,7 +103,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({ref: {"passes": R["passes"], "used": R["used"]} for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
-    left = sum(len(D["left"]) + len(D["no_via"]) for D in prod["bga"].values())
+    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values()) for D in prod["bga"].values())
     code = 3 if problems else 1 if left else 0
     if not quiet:
         for ref, D in prod["bga"].items():
@@ -106,6 +113,9 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
             print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
                 ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
                 T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
+            for net, s in D.get("planes", {}).items():
+                print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
+                    net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))
             if D["left"]:
                 print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
         for p in problems:

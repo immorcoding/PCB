@@ -3,7 +3,9 @@
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.planning.bga_dump <board dir> [board] [--out geo.json]
 
 Writes geo.json: every pad (ball) of the two BGAs, every other pad, via, track, zone outline, rule area and
-keep-out of the board, the stack heights and the rule values of the profile. Coordinates are local mm
+keep-out of the board, the stack heights and the rule values of the profile (with `extend`, the distance beyond a
+rule area where busroute changes to the net class width: the fan-out's track ends without fan.toml `stub`, issue
+153). Coordinates are local mm
 (board-file mm - the origin of board.toml [board]). The planners and the checker read only this file.
 Defaults: the board folder's own board, <board dir>/out/plan/geo.json.
 """
@@ -48,6 +50,9 @@ def dump(board_path, out_path, origin):
            "classes": {}}
     # in-area values per rule area (issue 130); the one set w_area / clr_area / via_area only when the areas agree
     geo["rules"].update(pr.geo_rules())
+    # where busroute changes to the net class width beyond a rule area: the fan-out's geometry step stands its track
+    # ends that far out when fan.toml gives no `stub` (issue 153; a class attribute, so not among vars(pr) above)
+    geo["rules"]["extend"] = pr.extend
     nets = sorted(n for n in b.nets if n)
     geo["classes"] = {n: pr.net_class(n) for n in nets}
     geo["width"] = {n: pr.width(n) for n in nets}
