@@ -1,6 +1,6 @@
 # DDR3 走线
 
-DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与附属器件的位置、阻抗、线距、包地、DQS 和 CLK 差分对、等长、封装内引线、参考面和过孔、数据线换位。不跟着 DDR3 走的差分对通则（对内补偿放哪、什么形状）在[差分对](diff-pair.md)；电源、VTT、VREF 的产生和去耦在 [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md)；器件选型、整套叠层、扇出另页。整理于 2026-11-30。
+DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与附属器件的位置、阻抗、线距、包地、DQS 和 CLK 差分对、等长、封装内引线、参考面和过孔、数据线换位。不跟着 DDR3 走的差分对通则（对内补偿放哪、什么形状）在[差分对](diff-pair.md)；电源、VTT、VREF 的产生和去耦在 [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md)；器件选型、整套叠层、扇出另页（颗粒一头的扇出在 [96 球 DDR 颗粒的扇出](dram-96ball-fanout.md)）。整理于 2026-11-30；2026-12-04 补入 EVB1 地址 T 型和颗粒到 SoC 总线的实测，以及 TI、NXP、Microchip、AMD、嘉立创对拓扑、字节组、换位、回流过孔、残桩的说法。
 
 ## 资料
 
@@ -31,6 +31,14 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 | 笔记-换位 | `research/rk3568-ddr3-dq-swap-rules@af839a8:docs/research/rk3568-ddr3-dq-swap-rules.md` | 2026-11-27 | 小节号 | 逐字 |
 | 笔记-坑单 | `research/highspeed-pcb-pitfalls@81ec0cc:docs/research/highspeed-pcb-pitfalls.md` | 2026-11-26 | 条目号 | 逐字 |
 | #37 | GitHub issue #37（差分对原型票），评论“第二到四轮” | 2026-11-27 | 评论小标题 | 逐字；票里的板上数字是子任务从 `.brd` 量的，临时数据没有提交，主会话没有抽查 |
+| 笔记-颗粒实测 | `research/rk3568-official-fanout-measured@41fbc7c:docs/research/rk3568-evb1-dram-fanout-and-bus.md`；脚本在同分支 `docs/research/scripts/rk3568-evb1-dram-fanout-and-bus/` | 2026-12-04 | 发现表条号（如 5.3）；节号 | 逐字（只收 EVB1 的数）；数是子任务用脚本从导出的 JSON 量的，主会话没有抽查；编页时核了几个数，见未核对 |
+| 笔记-通用 | `research/bga-ddr-fanout-general-practice@7914b9f:docs/research/bga-ddr-fanout-general-practice.md` | 2026-12-04 | 小节号 | 逐字 |
+| SPRACU1A | TI SPRACU1A《AM64x/AM243x DDR Board Design and Layout Guidelines》（主体 DDR4，另有 LPDDR4 一章） | A 版，2021-06 | PDF 页、章节号 | 笔记-通用读 PDF 文字层 |
+| AN5097 | NXP AN5097《Hardware and Layout Design Considerations for DDR4 SDRAM Memory Interfaces》 | Rev. 1，2016-07 | PDF 页 | 笔记-通用读 PDF 文字层 |
+| Microchip | Microchip 在线文档：PolarFire 的 6.1.1（DDR3）、7.4.2.3（LPDDR4）；SAM9X75 的 4.1（位和字节交换） | 页面未写版本 | 小节号 | 网页文字（笔记-通用） |
+| UG863 | AMD UG863《Versal PCB Design》的 “Required Memory Routing Guidelines for All Interfaces”、“Physical Design Rules for DDR4 Signals” | 页面未写版本 | 网页小节名 | **网页摘要**（WebFetch 的小模型按提问摘出，引文没和原文逐字核对） |
+| Olney | Barry Olney，Design007 专栏《Beyond Design: DDR3/4 Fly-by vs. T-topology Routing》 | 2016-06 | — | **网页摘要**，只读到开头 |
+| JLC 博客 | 嘉立创博客《Effective Escape Routing Strategies for High-Density BGA Success》《DDR5 PCB Layout Guidelines》 | 无日期 | 文章名 | 网页文字（笔记-通用）；板厂文章，没引文献 |
 
 ## 拓扑
 
@@ -49,6 +57,9 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - EVB1 的 CLK：SoC 到分叉过孔 8.4–8.8 mm 在 TOP，之后 L4 上 10.8–11.7 mm，到 DRAM 前 1.9–3.9 mm 回 TOP。`笔记-包地 §0` · 官方板
 - EVB1 分叉后的分支段合计约 13–16 mm（约 500–610 mil）（算：L4 段与回 TOP 段两个范围的端点相加，不是逐网络量值）。`笔记-fly-by §5.3` · 官方板
 - EVB1 原理图：每个分支起点一颗 0 Ω（CLKP、CLKN、CKE、CS0n、ODT0 各 A、B 一颗，共 10 颗）；干线 CLK 上 49.9 Ω 两颗加 100 pF；其余地址线没有这类电阻。`EVB1 原理图 p.25` · 官方板
+- EVB1 的地址命令量下来是平衡 T：每根地址网络只接 SoC 和两颗颗粒三个点，没有接 VTT 的电阻；分叉点都在两颗颗粒之间（SoC 封装坐标约 (−25…−12, −27…−14) mm，坐标定义见 [96 球 DDR 颗粒的扇出](dram-96ball-fanout.md) 的朝向一节）；两条分支都在 L4，各长 10.2–12.4 mm，同一网络两支之差 ≤ 0.31 mm。`笔记-颗粒实测 二` `笔记-颗粒实测 7.4` · 官方板
+- EVB1 两颗颗粒的地址区隔着一条 11.9 mm 宽的走廊面对面；地址主干走 L1 或 L6，分支走 L4。`笔记-颗粒实测 7.4` `笔记-颗粒实测 5.1` · 官方板
+- EVB1 的 CK、CKE、CS0N、ODT0 在分叉处每支各串一颗 0 Ω；CK 的 R3302、R3303 一颗在顶面、一颗在底面，叠在同一个坐标上。`笔记-颗粒实测 二` · 官方板
 - 点对点 DDR3 “do not have to be implemented using a fly-by architecture”；树形 “minimal timing skew concerns”，CA “likely do not require termination”；fly-by 时钟与数据之间偏斜大、要端接。`TN41-13 p.4` · 原文
 - 点对点里即使用了 fly-by，“generally better to hard code the skews rather than use the write-leveling feature”。`TN41-13 p.4` · 原文
 - 写均衡只在同面四颗以上、时钟菊花链时才有用；时钟链四颗时每颗相差 150–200 ps。`TN41-13 p.9 或 p.13`（页码待对，见“未核对”） · 原文
@@ -62,6 +73,17 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - 两颗 x8 组成 16 位时用 A1/A2/A3 链加末端 Vtt，不是 T；“Source termination (series resistor at driver) is specifically not allowed.” `AM335x §7.7.2.3`（表 7-68 脚注 13） · 他厂
 - 双 fly-by（中途分叉）多一个不连续点，两分支要等长，分叉前主干要长于分支；第一颗到最后一颗飞行时间差 < 0.69 tCK。`EMIF §2.6.5.1` · 他厂
 - DDR3 章节只有 fly-by，T 分支只出现在 QDR II+ 章节。`UG583`（出处未写页码） · 他厂
+- DDR3 不用平衡 T 的说法：“The general concept of a balanced line topology is not used in DDR3 implementations in favor of fly-by topology”。`SPRABI1 §3.1`（笔记-通用读作 p.3） · 他厂
+- DDR4 要求 fly-by，“Balanced-T routing, previously used for DDR2 layouts, is not supported”；每颗颗粒处有一小段支线，要短、长度相近。`SPRACU1A p.13 §2.13` · 他厂
+- LPDDR4 的分支尽量短，分支等长信号更好；主干和分支一般同阻抗。`Microchip 7.4.2.3` · 他厂
+- T 型难布，四颗背靠背的双 T 尤其难；分支长度等数字没读到。`Olney` · 他厂
+- 单 rank 时所有 SDRAM 和 SoC 一起放顶面。`SPRABI1 §6.3.1.3`（p.16） · 他厂
+- DDR4 的颗粒全放同一面，最好和处理器同面。`SPRACU1A p.13 §2.13` · 他厂
+
+### 不一致
+
+- DDR3 的地址命令：两颗、四颗 DDR3 用 T 或双 T `HDG p.18` `HS p.33` `HS p.34` · DDR3 不用平衡 T，用 fly-by `SPRABI1 §3.1`（TI 讲自己的 KeyStone，但句子写的是 DDR3 一般做法）
+- DDR4 两颗的 CA：用 T `HDG p.19`，EVB1（DDR4）实测平衡 T `笔记-颗粒实测 二` · DDR4 不支持平衡 T `SPRACU1A p.13 §2.13`（TI 讲自己的 AM64x）
 
 ## 端接和附属器件的位置
 
@@ -102,6 +124,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - 地址命令之间 ≥ 2 倍线宽。`HS p.33` `HS p.34` `HDG p.180` `HDG p.181` · 原文
 - 同层走线与 GND 铺铜保持 3 倍线宽；这条针对高速差分，没有专指 DDR。`HS p.9` · 原文
 - 两块官方板上一对 DQ 两根之间边到边 0.254 mm（10 mil，2.5 倍线宽）；DQS、CLK 对内 0.152 mm（6 mil）。`笔记-包地 §1 summary.py` · 官方板
+- EVB1 颗粒到 SoC 的总线（两个球区框外 ≥ 0.5 mm 的线，每 0.25 mm 取一点）：同组线之间边到边中位 0.254 mm（2.5 倍线宽），10% 分位 0.15–0.25，最小 0.152（1.5 倍）；到任何别的铜中位 0.11–0.23，主要是隔一倍线宽的包地线。球区外 DDR 线宽 0.1016 mm。`笔记-颗粒实测 5.4` `笔记-颗粒实测 二` `笔记-颗粒实测 五` · 官方板
 - 各家的线距写法（都是他厂）：
 
 | 来源 | 写法 | 口径 |
@@ -136,6 +159,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - EVB1 低字节 DM 球区外：两侧有地 39.9%，单侧 35.0%，两侧都没有 25.1%。`笔记-包地 §7 contradictions.py` · 官方板
 - LP4X 板 DQS1P_A 那处蛇形旁的包地线不跟着绕，仍是直线；这一段线到包地 0.20–0.35 mm，其余地方 0.10 mm。`笔记-包地 §4 serp.py` · 官方板
 - 两块官方板的对内补偿凸起处包地线不跟着绕，凸起处地线离信号 0.19–0.20 mm。`#37` · 官方板
+- EVB1 颗粒一头：L1、L6 上 0.25–0.41 mm 宽的地线伸进颗粒框的空白边带，带缝合过孔。`笔记-颗粒实测 7.2` · 官方板
 
 ### 不一致
 
@@ -172,6 +196,9 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 | Intel | P 对 N ±2 ps，对与对 ±5 ps `EMIF`（出处未写页码） | |
 
 - 字节组的数据线和 DQS 走同一层。`UG583 General Memory Routing Guidelines 第 9 条` · 他厂
+- DQS 对点对点，按差分对走，板上不端接，任何残桩都不允许；本字节组的 DQ、DM 沿同一条路走，以便和 DQS 对等长。`SPRACU1A p.16 §2.14` · 他厂
+- EVB1 颗粒一头 DQS、CK 对的出球、并行距离和一对过孔的间距，见 [96 球 DDR 颗粒的扇出](dram-96ball-fanout.md) 的差分对一节。
+- EVB1 的 CK 分支在颗粒框边有整对的蛇形（U3301 那一支，离框 0–2.9 mm）；DQSU_P（U3300）上有对内补偿的小凸起。`笔记-颗粒实测 5.6` · 官方板
 
 ## 等长
 
@@ -182,6 +209,10 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - fly-by（ECC）：CSn/CKE/ODT 对 CLK < 60 mil，其他地址命令 < 600 mil，CLK 对内 < 12 mil，CLK 对 DQS < 1500 mil。`HS p.36` `HS p.37` `HDG p.182–184` · 原文
 - “Compensate the PCB delay through software”。`HDG p.12` · 原文
 - EVB1 同一字节组 TOP 长度从 12.3 mm（DQL0_A）到 22.7 mm（DQL7_A），靠走廊绕路拉长。`笔记-包地 §4` · 官方板
+- EVB1 每组板上长度（平面长度，颗粒焊盘到 SoC 焊盘）：U3300 低字节 12.6–23.0 mm、高字节 12.4–23.7；U3301 低字节 20.0–26.8、高字节 11.1–19.1。加上 SoC 封装内引线（PKG，Draft 表），同组仍差 5.4–10.2 mm；DQ 对本组 DQS 的平均差 −2.5 至 +8.9 mm。`笔记-颗粒实测 5.5` · 官方板
+- EVB1 的数据线上没有蛇形。`笔记-颗粒实测 5.6` · 官方板
+- 字节组之间不要求、也不推荐等长，只在字节内等长。`SPRACU1A p.19 §2.16` · 他厂
+- 跨所有字节组的等长也重要，要满足 JEDEC 的 tDQSS。`AN5097 p.11` · 他厂
 - 数据位周期的 1%（±0.5%），数值是任意取的，有不确定因素时取更紧的。`TN41-13 p.10` · 原文
 - 按字节组（DQ[7:0]、DM、DQS 对）分组，地址命令控制和时钟另成一组。`SPRABI1 表 6-1` `AN5122 §6.1` `AN5122 §6.2` · 他厂
 - 两颗 16 位 fly-by：不对所有字节用同一个等长，每颗的两个字节各自一起配；两颗的字节组之间差 ≤ 1300 mil，地址命令、CK 两颗之间同样 ≤ 1300 mil。`AN5122 §6.1` `AN5122 §6.3` · 他厂
@@ -196,6 +227,10 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 | DQS 与 CK 的方向 | — | DQS 比 CK 短 0–590 mil，CK 最长 `AN5122 §6.1` | — | 每颗 CK − DQS > 0（写均衡需要）`EMIF`（出处未写页码） |
 | 总长 | — | CK ≤ 4.72 in `AN5122 §6.3` | 地址命令控制 6.15 in（1 个负载）至 12.15 in（9 个负载），数据 7.0 in `UG583 DDR3 SDRAM Routing Constraints` | 到第一颗：地址命令控制时钟 7 in，DQ/DQS 5 in `EMIF`（出处未写页码） |
 | 蛇形 | 线距 5W 含蛇形 `SPRABI1 §6.3.1.3` | 不推荐 serpentine `AN5122 §5.2` | — | — |
+
+### 不一致
+
+- 字节组之间要不要等长（都是 DDR4）：不要求也不推荐 `SPRACU1A p.19 §2.16` · 也重要，要满足 tDQSS `AN5097 p.11`
 
 ## 封装内引线和长度的计法
 
@@ -235,6 +270,21 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - 4 层板信号从顶层换到底层时，过孔旁放 100 nF 接 L2 GND 与 L3 VDD_DDR，“absolutely necessary”；放不下时一组过孔共用一颗。`AN5122 §5.6` · 他厂
 - 4 层板底层地址/控制线以 L3 的 VDD_DDR 整面为参考，该面要盖住底层所有 DDR 线。`AN5122 §5.5` `AN5122 §6.5.1` · 他厂
 - “If anything is overlooked, it will be the current return path”；二维板级仿真假设理想回流，要靠目检。`TN41-13 p.10` · 原文
+- EVB1 颗粒到 SoC 每根网络的过孔：数据 0 或 2 个，地址 2–3 个，CK 2 个（另有 0 Ω）。`笔记-颗粒实测 5.2` · 官方板
+- EVB1 数据线的层：留在 L1 的那组 11 根里 9 根全程 L1，DM、DQ1 走 L1→L6→L1；打孔下 L6 的那组在颗粒上 L1 狗骨头→L6→L1，第二个过孔在 SoC 自己的扇出里（6–7 根），或在两颗芯片之间（4–5 根，离颗粒框 1.2–4.9 mm、离 SoC 框 0.6–4.0 mm）。`笔记-颗粒实测 5.1` · 官方板
+- EVB1 中途过孔的排法：DQS 对的两个孔相距 0.55 mm，同组其余的孔彼此 ≥ 1.29 mm；每个孔离最近的地过孔 0.51–0.69 mm；没有成排的过孔阵，一根一个、错开放。`笔记-颗粒实测 5.3` · 官方板
+- DDR3 至少用四层布线层：两层给地址命令控制，两层给数据组。`SPRABI1 §6.3.1.2`（p.16） · 他厂
+- DDR3 的地址命令全放在一层信号层，以控制组内偏斜。`Microchip 6.1.1` · 他厂
+- 同一数据组全走一层，过孔数相同、过孔筒长相同。`SPRACU1A p.16` · 他厂
+- 同一字节组走同一关键层、过孔数相同；相邻字节组可以交替放在不同的关键层，便于从控制器出线；字节组的顺序不是要求。`AN5097 p.4` `AN5097 p.12` · 他厂
+- 一个字节的数据、选通不要走在超过一层内层上；过孔数：数据和选通 2 个，地址命令控制和时钟 (2 × 颗粒数) + 2 个。`UG863`（笔记没分开记是两个小节里的哪一个） · 他厂
+- 过孔之间的耦合可能是板级串扰的主要部分，相邻信号过孔之间可能要插地过孔；过孔反焊盘在参考面上留下的空洞也会打断回流；DDR 走线区内不许有线跨参考面的割缝。`SPRACU1A p.2` `SPRACU1A p.3` · 他厂
+- 回流过孔要靠近换层处；每次参考面切换都要有缝合过孔或电容；回流旁路电容尽量多，最多每个信号过孔一颗。`SPRACU1A p.3` `SPRACU1A p.15` `SPRACU1A p.5 §1.4.3` · 他厂
+- 每个换层过孔 50 mil 半径内要有一个地过孔；所有走线离地过孔都在 50 mil 半径内。`UG863 Required Memory Routing Guidelines for All Interfaces` · 他厂
+- LPDDR4 换层时在信号过孔旁边放地过孔，没给距离。`Microchip 7.4.2.3` · 他厂
+- 回流（缝合）过孔放在信号过孔附近；约 20–30 mil 内是常见的起点值。`JLC 博客`（两篇） · 原文
+- DDR4：过孔残桩影响信号完整性，有时可能要背钻。`SPRACU1A p.2` · 他厂
+- 残桩短的办法：高速线从靠顶的层出，厚板上背钻；或背钻，简单的板用盲埋微孔。`JLC 博客`（两篇） · 原文
 
 ### 不一致
 
@@ -258,10 +308,18 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - `ddrbin_param.txt` 有 `ddr3_bytes_map`（“The bytes remap in PHY”），没有 DDR3 的位级映射键；用户指南说换位值必须和硬件设计一致。`rkbin`（文件名，无页码） · 原文
 - 地址线不能交换，同字节组内数据位可交换。`SPRABI1`（出处未写页码） · 他厂
 - 四个字节可互换，字节内的位可互换。`AN5122`（出处未写页码） · 他厂
+- DDR3、DDR2 支持同一字节组内的位交换，也支持字节组整组互换；换字节组时对应的 DQM、DQS 要一起换。`Microchip 4.1`（SAM9X75） · 他厂
+- PCB 上支持 DDR3 字节内的 DQ 位交换。`Microchip 6.1.1`（PolarFire） · 他厂
+- DDR4：不用 CRC 时同一字节组内可以位交换，但每个字节最低位（DQ0、DQ8）不交换，DM、DQS 不交换；地址、控制不交换。`SPRACU1A p.20 §2.17` · 他厂
+- LPDDR4：通道之间、通道之内都不许字节交换，字节之间、字节之内都不许位交换。`SPRACU1A p.28 §3.15` · 他厂
+- DDR4 只许在 nibble（4 位）内交换，跨 nibble、跨字节组都不许。`AN5097 p.5` `AN5097 p.7` · 他厂
+- EVB1 没有做 DQ 对调，直接用 SoC 的 DDR4 球名；两颗颗粒的低字节、高字节分别接 SoC 上按 DDR3 命名的 DQ0–7、DQ8–15（颗粒 A）和 DQ24–31、DQ16–23（颗粒 B）那些球。`笔记-颗粒实测 二` · 官方板
+- EVB1 每组的线序颠倒数（SoC 一端顺时针、颗粒一端逆时针排，数颠倒的对数；SoC 的字节组 0、1、2、3）：0、2、10、5；剩下的交叉靠总线中途打孔换层（打孔下 L6 的那组 4–5 根，留在 L1 的那组 2 根）。`笔记-颗粒实测 4.1` `笔记-颗粒实测 4.2` · 官方板
 
 ### 不一致
 
 - DDR3 字节组整组互换：允许 `HDG p.14` · “DDR3支持重新调整顺序，但是只限Byte内” `CHK 6`
+- DDR4 位交换的范围（都是他厂对 DDR4）：整个字节内（最低位、DM、DQS 除外）`SPRACU1A p.20 §2.17` · 只限 nibble 内 `AN5097 p.5`
 
 ## 未核对
 
@@ -269,23 +327,27 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 
 - 两颗 16 位单片选的 DDR3：HDG、HS、CHK 没有单独条目。
 - 瑞芯微的 DDR3 模板或 DDR3 参考板：CHK 44 提到模板，本地和网上都没找到；官方包只有 LPDDR4X 模板。
-- T 型主干 L1 的长度上限、分叉点位置、分叉用过孔还是线上分叉、主干和支线走哪层：瑞芯微文件没写。
+- T 型主干 L1 的长度上限、分叉点位置、分叉用过孔还是线上分叉、主干和支线走哪层：瑞芯微文件没写。通用资料里两颗 DDR3、无 VTT 的 T 型分叉点和支线、残桩长度上限也没找到（TI 的 80 mil 是 fly-by 的数）；搜过 “DDR3 T topology two DRAM branch point length no VTT termination application note”、“DDR3 double-T topology branch length stub limit two DRAM”；Intel AN 520 的 PDF 是 404。`通用§5.3`
 - RK3568 对 DDR3 的写均衡：HDG、数据手册、HS 里搜 “leveling” 没有结果。
 - 字节组之间的等长、DDR3 的最大总长、CLK 与 DQS 哪根该长：瑞芯微没写。
 - 封装内长度怎么计入（按 mil 还是换算成延时、用什么介电常数）：瑞芯微没写。
 - HDG、HS 的“倍线宽”没写是中心距还是边到边。
 - 蛇形段的包地：瑞芯微文字没写。
 - 盘中孔、盲埋孔、HDI 和信号过孔的规格：见 [BGA 扇出](bga-fanout.md) 的未核对一节。
+- DDR3 换层处回流地过孔的距离：通用资料没找到 DDR3 的数（找到的 50 mil 是 AMD 的，20–30 mil 是板厂的起点值）；搜过 “ground via next to signal layer change via distance mil high speed memory guideline”。`通用§7.3`
+- DDR3（1066 MT/s 级）标准通孔板的过孔残桩上限：没找到；搜过 “DDR3 via stub length limit 1066 MHz back drill guideline PCB layout”，结果是高速串行的 15 mil 等，不是 DDR3。`通用§8.2`
+- 一个字节内最多换几位：没找到。DDR3 整字节互换的一手说明，除 Microchip 外没找到。`通用§6.5`
+- 没取到：Intel AN 520、AN 958、EMIF 各页（404、403 或重定向），NXP P5020 的 DDR3 布线指南（403），Micron TN-40-40（404），AMD UG583（门户页、TLS 失败）。`通用 资料表`
 
 ### 还没核对
 
 - 信号过孔到最近 GND 过孔那组统计的范围：笔记总述里说 EVB1 因外设多只统计了 DDR 相关网络，没写是否也适用于这组过孔统计，待对脚本。`笔记-官方叠层 §6`
-- EVB1 有没有对内补偿凸起：`笔记-包地 §4` 说 EVB1 的 DQ、DM、DQS、CLK 上没有蛇形（梯形候选判为整束 45° 阶梯拐弯）；`#37` 说 EVB1 有凸起（一处高 0.210，DQSU_A 的加在长的那根上）。待对板文件。
+- EVB1 有没有对内补偿凸起：`笔记-包地 §4` 说 EVB1 的 DQ、DM、DQS、CLK 上没有蛇形（梯形候选判为整束 45° 阶梯拐弯）；`#37` 说 EVB1 有凸起（一处高 0.210，DQSU_A 的加在长的那根上）。2026-12-04 补：`笔记-颗粒实测 5.6` 也量到 DQSU_P（U3300）上有小凸起，CK 的 U3301 分支有整对蛇形，和 `#37` 一致；三份都是子任务量的，仍待对板文件。
 - `#37` 的官方板数字是子任务量的，临时数据没有提交，主会话没有抽查。
 - Micron 写均衡那句的页码：`笔记-fly-by §2` 写 p.9，`笔记-坑单 H-07` 写 p.13。待对原文。
 - Micron 外层快约 10% 的页码：`笔记-坑单 H-06` 写 p.11，`笔记-fly-by §2` 写 p.10。待对原文。
 - Micron 的 1% 在 800 MHz 下换成长度：`笔记-坑单 H-06` 写 ±0.5 mm，`笔记-fly-by §2` 写约 ±1 mm。待对原文。
-- EVB1 分叉处的过孔排法、间距、旁边的回流地过孔：没量。
+- EVB1 分叉处的过孔排法、间距、旁边的回流地过孔：没量。2026-12-04 补：分叉点的位置（两颗颗粒之间）、分支的层和长度已量（见拓扑一节，`笔记-颗粒实测 二`），过孔排法和回流地过孔仍没量。
 - RK3568 的 PHY 是否做写均衡，rkbin 里有没有拓扑或均衡的配置项；写均衡和 MPR 训练时 PHY 看哪一位；RK3568 的 DDR3 是否支持 `ddr3_bytes_map`、取值怎么编：没拿到 TRM 和 rkbin 的原文。
 - HDG 图 2-19、3-42 的 “signal terminal” 指分支点还是 SoC 端。
 - SPRABI1 的 ±1 mil 是对内还是对间。
@@ -293,3 +355,9 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - 官方板按网络名用正则归类，可能漏掉个别网络。
 - 过孔残桩：HS p.10 要求残桩超过 12 mil 时仿真评估；本页的资料都没有给出 DDR3 过孔残桩的仿真结果。
 - JEDEC JESD79-3 原文没拿到；TN41-13 是转存，没有对照 micron.com。
+- “UG583 第 11 条” 那句 50 mil：本页按 UG583 记，措辞 “perimeter range”；笔记-通用经网页摘要在 UG863 里读到同一条规则，措辞 “radius”。UG583 原文没取到，出处和措辞待对原文。`通用§7.2`
+- UG863、Olney 是网页摘要，引文没逐字核对。`通用 没找到 / 没核对`
+- 笔记-颗粒实测的数是子任务量的，主会话没有抽查。编页时对着笔记的导出数据（没有提交）核了：地址分支 10.21–12.37 mm、两支最大差 0.31 mm（A5）；U3300 两组长度 12.56–22.96、12.38–23.74 mm；颠倒数 0、2、5、10 和四个字节组的对应。都和笔记相符。导出数据里 RESETN 的两支在 L1、各约 13.8–13.9 mm，笔记“分支都在 L4、10.2–12.4 mm”没把它算进去。
+- 数据线的中途过孔：`笔记-官方叠层 §2.2` 说两块板数据线的过孔是从 SoC 球下到 BOTTOM、再到颗粒球上来，不是中途换层；`笔记-颗粒实测 5.1` 说 EVB1 打孔下 L6 那组有 4–5 根的第二个过孔在两颗芯片之间，留在 L1 那组的 DM、DQ1 走 L1→L6→L1。待对板文件。
+- EVB1 CK 分支末端的整对蛇形是为了两支等长：笔记按两支差 ≤ 0.31 mm 推的。`笔记-颗粒实测 五`
+- EVB1 加封装长度的同组差用的是 PKG 的 Draft 表。`笔记-颗粒实测 五`

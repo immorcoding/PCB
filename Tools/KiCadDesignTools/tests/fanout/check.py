@@ -54,7 +54,9 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
    channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
    on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check;
-   the far end given as a second BGA (peer) instead of a written order; other rule values through the geometry's
+   the far end given as a second BGA (peer) instead of a written order; issue 160: the pair CK leaves as one unit
+   (its two tracks meet at the node (4, 1), which both vias feed: no step alone; the stubs as above); other
+   rule values through the geometry's
    rule values (0.8 mm pitch with the values outside a rule area: 3 / 2 / 0 tracks between vias; a 0.6 / 0.3 via:
    3 / 1 / 0), their expected numbers worked out beside each case below; issue 130: the values of the BGA's own
    rule area when the geometry gives values per area (two areas with different values, the BGA in one of them),
@@ -105,6 +107,19 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    rewrites it): all 87 real balls out, the placeholders out, their bound and whether it is proven printed. The stored
    solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
    proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
+
+5. Issue 161 (issue161 below): a 5 x 2 array whose two ground balls of row A stand between the four north slots of
+   row B's five signals, solved without the outward site (outward = false: 2 of row B on L1, 3 down a via, 3 vias on
+   the outermost row, none avoidable) and with it (the ground vias one pitch north, corner N; 4 on L1, 1 via). Since
+   issue 161 the enumeration of planes.py counts [cost] edge_site 300 per via on the outermost row of sites (any
+   net) as the solver does; d_used / d_unused changed by it: VB's two balls of the south row now take their one site
+   off the rim, beside the soft channel (10 each), so the channel holds 3 / 2 vias instead of 1 / 0. The stored
+   products (expect_*.json) are checked against the problem as before (the outward sites are new choices they do
+   not use); --full solves them again with issue 161's model.
+
+6. Issue 164: case 4 (49 pairs, count only) stored again with its pairs: at least PAIRS_UNIT (42) as units, every other
+   pair with a reason of PAIR_REASONS (no "cross"): 2026-12-04 DDR3_DQS2, DDR3_DQS3, EDP_TX_D2 "ball" (F7, F8, J23),
+   EDP_TX_D0, EDP_TX_D1, MULTI_PHY1_REFCLK, PCIE20_REFCLK "far" (docs/tools.md K116, K117).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
@@ -259,6 +274,9 @@ def synthetic(root, bad):
     expect("clk stubs", [B["C4"]["exit"], B["C5"]["exit"]],
            [{"side": "N", "pos": [1.535, -2.925]}, {"side": "N", "pos": [1.715, -2.925]}])
     expect("clk paths end", [B["C4"]["nodes"][-1], B["C5"]["nodes"][-1]], [[6, -1], [6, -1]])
+    # issue 160: the pair leaves as one unit, met at (4, 1), which both vias feed (no step alone)
+    expect("clk as one unit", [D["pairs"][0][k] for k in ("unit", "layer", "side", "meet", "alone", "pitch", "between", "why")] + [T["pairs_unit"]],
+           [True, "L4", "N", [4, 1], [0, 0], 0.18, [], None, 1])
     # supplies: the four sites between rows E and F, one shared via per net
     sup = sorted((v["net"], v["site"], v["balls"]) for v in D["vias"] if v["net"] in ("VA", "VB"))
     one = [("VA", [3, 5], ["E3", "E4"]), ("VA", [5, 5], ["E5"]), ("VB", [2, 5], ["F3"]), ("VB", [4, 5], ["F4", "F5"])]
@@ -413,19 +431,27 @@ def synthetic(root, bad):
 
 SURVEY = [341, 342, 342, 342]        # ring_capacity.md of the survey (issue 32); case 1 there: "time limit reached", bound 342
 WANT = [342, 342, 342, 342]          # what the benchmark holds (case 1: the proven number, issue 75's hand-over)
+# issue 164: case 4's pairs as units at least (the count of 2026-12-04 with each pair a flow of its own, a node where
+# a unit crossed a single kept free of others; with the class's pairs one flow and nothing kept free: 38), and the
+# reasons a pair that is no unit may have
+PAIRS_UNIT = 42
+PAIR_REASONS = ("left", "group", "join", "room", "far", "ball", "time")
 KEEP = ("via", "layer", "nodes", "exit")
 
 
 def slim(prod):
     """What the product check reads, for the stored expect_<case>.json (positions and paths as points left out)."""
     D = prod["bga"]["U1"]
-    return {"tool": prod["tool"], "version": prod["version"], "capacity": prod["capacity"], "share_mode": prod["share_mode"],
-            "bga": {"U1": {"solve": {"share": D["solve"]["share"], "status": D["solve"]["status"]},
-                           "totals": D["totals"], "left": D["left"], "no_via": D["no_via"],
-                           "shared": [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["shared"]],
-                           "balls": {n: {k: (({"site": d["via"]["site"]} if d["via"] else None) if k == "via" else
-                                             ({"side": d["exit"]["side"]} if d["exit"] else None) if k == "exit" else d[k])
-                                         for k in KEEP} for n, d in D["balls"].items()}}}}
+    out = {"tool": prod["tool"], "version": prod["version"], "capacity": prod["capacity"], "share_mode": prod["share_mode"],
+           "bga": {"U1": {"solve": {"share": D["solve"]["share"], "status": D["solve"]["status"]},
+                          "totals": D["totals"], "left": D["left"], "no_via": D["no_via"],
+                          "shared": [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["shared"]],
+                          "balls": {n: {k: (({"site": d["via"]["site"]} if d["via"] else None) if k == "via" else
+                                            ({"side": d["exit"]["side"]} if d["exit"] else None) if k == "exit" else d[k])
+                                        for k in KEEP} for n, d in D["balls"].items()}}}}
+    if D.get("pairs"):                                       # issue 164: the pairs, units and reasons
+        out["bga"]["U1"]["pairs"] = D["pairs"]
+    return out
 
 
 def judge(case, out, bad):
@@ -436,7 +462,7 @@ def judge(case, out, bad):
 
 
 def rk3568(root, bad, full, store):
-    outs, secs = [], []
+    outs, secs, pair_line = [], [], ""
     for k in (1, 2, 3, 4):
         folder_, fan, exp = CASES[k][0], os.path.join(CASES[k][0], CASES[k][1]), os.path.join(CASES[k][0], CASES[k][2])
         P = data.load(folder_, fan)
@@ -471,6 +497,14 @@ def rk3568(root, bad, full, store):
                 bad.append("RK3568 case %d: DDR3 data balls not on an outer layer: %r" % (k, inner))
         if k == 4 and len(P.bgas["U1"].pairs) != 49:
             bad.append("RK3568 case 4: %d pairs, the survey 49" % len(P.bgas["U1"].pairs))
+        if k == 4:                                           # issue 164: units, and a reason for every other pair
+            prs = D.get("pairs", [])
+            units = sum(1 for r in prs if r["unit"])
+            odd = [(r["pair"], r["why"]) for r in prs if not r["unit"] and r["why"] not in PAIR_REASONS]
+            if len(prs) != 49 or units < PAIRS_UNIT or odd:
+                bad.append("RK3568 case 4: %d pairs, %d units (at least %d), without a reason %r" % (len(prs), units, PAIRS_UNIT, odd))
+            pair_line = "case 4: %d of 49 pairs as units, the others %s" % (units, ", ".join(
+                "%s %s%s" % (r["pair"], r["why"], " (%s)" % " ".join(r["for"]) if r.get("for") else "") for r in prs if not r["unit"]))
     # cut off by the time limit: the product is written all the same, passes its check, lists the balls left
     d = os.path.join(root, "cut")
     code, prod, problems = assign.run(RK, fan=os.path.join(RK, "fan_1.toml"), out=d, time=3, capacity=True, quiet=True)
@@ -484,10 +518,10 @@ def rk3568(root, bad, full, store):
     txt = open(os.path.join(d, "fan_assign.txt"), encoding="utf-8").read()
     if "到时限" not in txt or "没出去的球（%d）" % len(left) not in txt:
         bad.append("RK3568 cut off at 3 s: the report does not say so")
-    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342, here proven)%s; cut off at 3 s: %d left, listed" % (
+    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342, here proven)%s; cut off at 3 s: %d left, listed; %s" % (
         " / ".join(str(o) for o in outs), " / ".join(str(s) for s in SURVEY),
         ", solved in %s s" % " / ".join("%.0f" % s for s in secs) if full else ", stored products checked (--full solves them)",
-        len(left))
+        len(left), pair_line)
 
 
 # ---------------------------------------------------------------------------------------------------- issue 153
@@ -550,8 +584,11 @@ def issue153(root, bad, full, store):
     code, D, n, _ = got["c_ratio1"]
     need("c_ratio1", (code, D["planes"]["GND"]["need"], D["planes"]["GND"]["short"]) == (1, 3, 2), "exit %d, %r" % (code, D["planes"]["GND"]))
     need("c_pervia2", got["c_pervia2"][2]["extra"] == 1 and got["c_pervia1"][2]["extra"] == 0, "shared")
-    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"]) == (1, 1, 6), "%r" % (got["d_used"][2],))
-    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (0, []), "%r" % (got["d_unused"][2],))
+    # issue 161: VB's two balls of row D (the south rim) have one site each off the outermost row, (1, 3) and (3, 3),
+    # both beside the soft channel: 10 each there against [cost] edge_site 300 on the rim (before issue 161: on the rim)
+    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"], got["d_used"][2]["edge"])
+         == (3, 3, 6, 0), "%r" % (got["d_used"][2],))
+    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (2, [[1, 3], [3, 3]]), "%r" % (got["d_unused"][2],))
     code, D, n, _ = got["e_reserve"]
     need("e_reserve", [r["vias"] for r in D["reserves"]] == [[D["balls"]["B1"]["via"]["site"]]] and
          tuple(D["balls"]["B2"]["via"]["site"]) not in planes.E_SITES, "reserves %r" % D["reserves"])
@@ -683,6 +720,42 @@ def issue156(root, bad, full, store):
     return "two levels: small arrays real = without placeholders, placeholders = enumeration (%s); %s" % (", ".join(said), line)
 
 
+# ---------------------------------------------------------------------------------------------------- issue 161
+OUT_ROWS = ["S1 GND S2 GND S3", "S4 S5 S6 S7 S8"]
+
+
+def issue161(root, bad):
+    """Issue 161, the outward via site of a ring-1 plane ball: OUT_ROWS (5 x 2, north only, L1 and L4, the rule area
+    two pitches beyond the balls so that a via one pitch out keeps 0.24 from its edge). Each ground ball of row A has
+    four corner sites, each in front of or behind one of the four north slots of ring 1; the five balls of row B have
+    those four slots on L1 (one track each). Without the outward site (outward = false) each ground via closes one
+    slot: two balls of row B leave on L1, three take a via; five vias, and of the field's sites off the outermost row
+    only (1, 1) .. (4, 1) are left, two of them under the L1 tracks: three vias on the outermost row ([cost] edge_site,
+    no way round it). With it the ground vias stand one pitch north of their balls (corner "N"), all four slots are
+    open: four balls of row B leave on L1, one takes a via, and as (1, 1) .. (4, 1) carry the four tracks it stands on
+    the outermost row. Drawn by the geometry step without a finding. (In a two-row array every ball is in ring 1.)"""
+    said = []
+    got = {}
+    for name, extra in (("off", "outward = false\n"), ("on", "")):
+        d = planes.folder(root, "out_" + name, OUT_ROWS, extra, layers=("L1", "L4"), beyond=2.0)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        E = D["edge"]
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        row_b = collections.Counter(D["balls"][n]["layer"] for n in ("B1", "B2", "B3", "B4", "B5"))
+        gnd = [D["balls"][n]["via"]["corner"] for n in ("A2", "A4")]
+        got[name] = (code, problems, D["totals"]["out"], dict(sorted(row_b.items())), len(E["outward"]), len(E["vias"]),
+                     gnd if name == "on" else None, gcode, G["problems"][:3])
+        said.append("%s: row B L1 %d / L4 %d, outward %d, on the outermost row %d" % (
+            name, row_b["L1"], row_b["L4"], len(E["outward"]), len(E["vias"])))
+    want = {"off": (0, [], 8, {"L1": 2, "L4": 3}, 0, 3, None, 0, []), "on": (0, [], 8, {"L1": 4, "L4": 1}, 2, 1, ["N", "N"], 0, [])}
+    for name, w_ in want.items():
+        if got[name] != w_:
+            bad.append("issue 161 outward %s: %r, by hand %r" % (name, got[name], w_))
+    return "outward via sites: " + "; ".join(said)
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -693,6 +766,7 @@ def main(argv):
         s, lines = issue153(root, bad, full, "--store" in argv)
         said.append(s)
         said.append(issue156(root, bad, full, "--store" in argv))
+        said.append(issue161(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))

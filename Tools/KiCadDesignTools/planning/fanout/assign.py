@@ -38,6 +38,12 @@ balls without a net may be planned like signals (`unconnected = "plan"`); data.p
 model, product.py what the product then carries. A fan.toml without those keys gives the same products as before.
 Placeholders are a second level since issue 156: the real balls are solved as without them, then the placeholders
 alone with the real balls' via sites and layers fixed; the product and the report give the two apart.
+Since issue 160 a differential pair leaves as one unit where it can (its two tracks meet within fan.toml [pairs]
+join, then side by side to the rule area's edge; one that does not costs [cost] split, never a ball): model.py has
+the model, product.py the product's `pairs`; a BGA without pairs gives the same bytes as before.
+Since issue 161 a ground or supply ball of ring 1 may take an outward via site (one pitch beyond its pad, inside the
+rule area) and every via on the outermost row of via sites costs [cost] edge_site (on by default): the report lists
+each such via with what holds its ball's other sites, and ring 1's slots with a via before or behind them.
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
@@ -104,7 +110,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({ref: dict({"passes": R["passes"], "used": R["used"]}, **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
+        json.dump({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", []), "split_why": R.get("split_why", {})},
+                             **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
                    for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
     left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values()) for D in prod["bga"].values())

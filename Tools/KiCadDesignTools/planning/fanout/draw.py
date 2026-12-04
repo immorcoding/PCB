@@ -58,12 +58,14 @@ def copper(fan, board):
         pads = {p.num: p for p in board.by_ref[ref]}
         shared = {}                                             # ball -> its shared via, (net, pos), group index
         for v in D["vias"]:
-            if len(v["balls"]) > 1:
-                kgroups.append((shared_name(ref, v["balls"]), []))
+            if len(v["balls"]) + len(v.get("mesh", [])) > 1:      # issue 164: the mesh pass's dog-bones to the via too
+                kgroups.append((shared_name(ref, v["balls"] + v.get("mesh", [])), []))
                 for name in v["balls"]:
                     shared[name] = (v["net"], tuple(v["pos"]), len(kgroups) - 1)
+                for name in v.get("mesh", []):
+                    shared["%s-%s" % (name, v["balls"][0])] = (v["net"], tuple(v["pos"]), len(kgroups) - 1)
         for t in D["tracks"]:
-            sv = shared.get(t["ball"]) if t["role"] == "bone" else None
+            sv = shared.get(t["ball"]) if t["role"] in ("bone", "mesh") else None
             if sv and sv[0] == t["net"] and sv[1] in (tuple(t["pts"][0]), tuple(t["pts"][-1])):
                 kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
             for name in t["ball"].split("-"):
