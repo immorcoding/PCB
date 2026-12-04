@@ -470,48 +470,60 @@ def draw_bga(P, B, D):
         for r in D.get("pairs", []):
             if r.get("unit") and r["layer"] == L:
                 partner[r["balls"][0]], partner[r["balls"][1]] = r["balls"][1], r["balls"][0]
-        for name in sorted(paths, key=rc):
-            nodes = paths[name]
-            for i in range(len(nodes) - 1):
-                a, b2 = nodes[i], nodes[i + 1]
-                key = (min(a, b2), max(a, b2))
-                m, n_tracks = lanes[name][i]
-                member[name, i] = (key, m)
-                if key in strips:
-                    continue
-                cn = corners(key[0])
-                ew = a[0] != b2[0]
-                a_there, b_there = (there(cn["ne"]), there(cn["se"])) if ew else (there(cn["sw"]), there(cn["se"]))
-                # issue 161: the lanes' distances, preferred (a pair unit's two tracks at its pitch, other tracks at
-                # [geometry] space) where the strip has the room, else the pairs alone, else track + clearance
-                who = in_lane[key]
-                pairs_here = [partner.get(who.get(k)) == who.get(k + 1) and who.get(k + 1) is not None for k in range(n_tracks - 1)]
-                tries = [[lane_pair if pr else lane_pref for pr in pairs_here], [lane_pair if pr else p_lane for pr in pairs_here],
-                         [p_lane] * (n_tracks - 1)]
-                ka = kb = keep_mid
-                rim = [q for q in key if B.rim_sides(L, q)] if pad else []
-                if rim:                                      # issue 161: a track that leaves between outward vias
-                    oa, ob = (B.rim_out(rim[0]) + [None, None])[:2]
-                    ka = max(ka, via_keep + (w + 1) // 2) if oa in via_at else ka
-                    kb = max(kb, via_keep + (w + 1) // 2) if ob in via_at else kb
-                    a_there, b_there = a_there or oa in via_at, b_there or ob in via_at
-                for gaps in tries:
-                    span = sum(gaps)
-                    lo = (ka if a_there else open_) + (span + 1) // 2
-                    hi = 2 * h - (kb if b_there else open_) - (span + 1) // 2
-                    if lo <= hi:
-                        break
-                offs = [0]
-                for g_ in gaps:
-                    offs.append(offs[-1] + g_)
-                # in the middle; with a pad or via at one end only, the track next to it on the strip's centre line (a
-                # track that goes on through strips with one track each then keeps its line) when the room allows
-                want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
-                strips[key] = {"ew": ew, "span": span, "lo": lo, "hi": hi, "offs": offs,
-                               "mid": min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2}
-                if lo > hi:
-                    problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
-                            L, gate(name, i))
+        full = []
+        for _pass in range(2):                               # issue 164: a pair unit at its pitch in every strip or in none
+            strips.clear(), member.clear()
+            full, narrow = [], set()
+            for name in sorted(paths, key=rc):
+                nodes = paths[name]
+                for i in range(len(nodes) - 1):
+                    a, b2 = nodes[i], nodes[i + 1]
+                    key = (min(a, b2), max(a, b2))
+                    m, n_tracks = lanes[name][i]
+                    member[name, i] = (key, m)
+                    if key in strips:
+                        continue
+                    cn = corners(key[0])
+                    ew = a[0] != b2[0]
+                    a_there, b_there = (there(cn["ne"]), there(cn["se"])) if ew else (there(cn["sw"]), there(cn["se"]))
+                    # issue 161: the lanes' distances, preferred (a pair unit's two tracks at its pitch, other tracks at
+                    # [geometry] space) where the strip has the room, else the pairs alone, else track + clearance
+                    who = in_lane[key]
+                    pairs_here = [partner.get(who.get(k)) == who.get(k + 1) and who.get(k + 1) is not None for k in range(n_tracks - 1)]
+                    tries = [[lane_pair if pr else lane_pref for pr in pairs_here], [lane_pair if pr else p_lane for pr in pairs_here],
+                             [p_lane] * (n_tracks - 1)]
+                    ka = kb = keep_mid
+                    rim = [q for q in key if B.rim_sides(L, q)] if pad else []
+                    if rim:                                      # issue 161: a track that leaves between outward vias
+                        oa, ob = (B.rim_out(rim[0]) + [None, None])[:2]
+                        ka = max(ka, via_keep + (w + 1) // 2) if oa in via_at else ka
+                        kb = max(kb, via_keep + (w + 1) // 2) if ob in via_at else kb
+                        a_there, b_there = a_there or oa in via_at, b_there or ob in via_at
+                    for gaps in tries:
+                        span = sum(gaps)
+                        lo = (ka if a_there else open_) + (span + 1) // 2
+                        hi = 2 * h - (kb if b_there else open_) - (span + 1) // 2
+                        if lo <= hi:
+                            break
+                    if any(pr and g_ != lane_pair for pr, g_ in zip(pairs_here, gaps)):
+                        narrow |= {who.get(k) for k, pr in enumerate(pairs_here) if pr}
+                    offs = [0]
+                    for g_ in gaps:
+                        offs.append(offs[-1] + g_)
+                    # in the middle; with a pad or via at one end only, the track next to it on the strip's centre line (a
+                    # track that goes on through strips with one track each then keeps its line) when the room allows
+                    want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
+                    strips[key] = {"ew": ew, "span": span, "lo": lo, "hi": hi, "offs": offs,
+                                   "mid": min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2}
+                    if lo > hi:
+                        full.append((n_tracks, a, b2, name, i))
+            if not narrow:
+                break
+            for n_ in narrow:                                # those pairs at track + clearance everywhere
+                partner.pop(partner.pop(n_, None), None)
+        for n_tracks, a, b2, name, i in full:
+            problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
+                    L, gate(name, i))
         # the connections of every cell
         cells = collections.defaultdict(list)
         side_of = {0: "N", 2: "E", 4: "S", 6: "W"}
