@@ -115,7 +115,8 @@ def general(cfg, b, odir, RP=None):
         L.append("铜皮类未连接（pcbnew 连通块，填充后的板）: %d（%d 个网络）" % (n_mine, len(cl)))
         L.append("  " + "  ".join("%s %d 块" % (net, len(gs)) for net, gs in cl.items()))
         for net, gs in sorted(mine.items()):
-            L.append("  未连上 %-11s %s" % (net, "  ".join("[%s]" % " ".join(g[:6] + (["…"] if len(g) > 6 else [])) for g in gs)))
+            L.append("  未连上 %-11s %d 块: %s%s" % (net, len(gs), "  ".join("[%s]" % " ".join(g[:6] + (["…"] if len(g) > 6 else [])) for g in gs[:12]),
+                                                "  …另 %d 块" % (len(gs) - 12) if len(gs) > 12 else ""))
     # ---- the plane layers: which nets, how many filled pieces (from the measure)
     roles = {l.L: l.role for l in cfg.layers}
     planes = cfg.plane_layers()
