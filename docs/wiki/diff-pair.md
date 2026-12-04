@@ -26,6 +26,9 @@
 | IEEE EMC | IEEE EMC 学会通讯 Winter 2011 “Design Tips” | 2011 | 网页 | 网页摘要 |
 | 笔记-差分工具 | `research/diff-pair-tooling@ce31cbe:docs/research/diff-pair-tooling.md` | 2026-11-26 | 小节号 | 逐字 |
 | 笔记-坑单 | `research/highspeed-pcb-pitfalls@81ec0cc:docs/research/highspeed-pcb-pitfalls.md` | 2026-11-26 | 条目号 | 逐字 |
+| 笔记-通用 | `research/bga-ddr-fanout-general-practice@7914b9f:docs/research/bga-ddr-fanout-general-practice.md` | 2026-12-04 | 小节号 | 逐字 |
+| Mentor | Mentor Graphics（Charles Pfeil）《BGA Breakout Challenges》，IPC APEX 2007 | 2007 | 节名 | 笔记-通用读 PDF 文字层 |
+| JLC 博客 | 嘉立创博客《Effective Escape Routing Strategies for High-Density BGA Success》 | 无日期 | 节名 | 网页文字（笔记-通用） |
 
 ## 补不补、补在哪
 
@@ -68,6 +71,9 @@
 - 出 BGA 后保持线宽不变。`SPRAAR7 §3.2` · 他厂
 - 差分对尽量走顶层或底层、旁边有地层；不建议高速差分走带状线。`SPRAAR7 §3.2` · 他厂
 - 差分对出 BGA 在离封装 0.25 in（6.35 mm）内完成，偏离对称的段尽量短。`SPRAAR7 §3.3` · 他厂
+- 出封装后、到连接器之前，一对差分线离别的差分对不要近于 30 mil（多种高速接口之间的串扰要求）；有条件时尽量拉开对与对的间距。`SPRAAR7 §3.4` `SPRAAR7`（拉开对间距那句笔记-通用读作 p.9） · 他厂
+- 1 mm 球距的差分规则例：线宽 0.1、对内 0.15、对间 0.3 mm。对齐或错开排的微孔、埋孔会破坏球焊盘处原有的对称；为加大不同差分对埋孔之间的距离把扇出过孔错开排，信号层从 4 层变成 6 层。`Mentor 节 Stackup and Via Models` `Mentor 节 Fanout Via Patterns` `Mentor 节 Signal Integrity` · 他厂
+- 一对的两根走相邻、对称的过孔以保持耦合；过孔放得不对称会造成对内偏差。`JLC 博客` · 他厂
 - 弯角 > 135°；图上标了 1.5 × 和 5 × 线宽，含义从文本里读不出来。`SPRAAR7 §3.11` · 他厂
 - 两条线下面的玻纤和树脂比例不同会产生对内偏差；办法有把图形旋转 10°–35°、走之字形、选 1080 / 2116 这类更密的玻纤布。TI 的例子是 USB3 速率。`SPRAAR7 §2.1` · 他厂
 
