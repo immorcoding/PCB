@@ -27,3 +27,4 @@
 - 2026-12-02 · friction · RTE-8 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：`track_shape` 的 `chamfer` 0.35 在 0.65 mm 球阵里做不到（绕焊盘的切角最多 0.347 mm）；这次没在扇出产物上跑 `track_shape`。
 - 2026-12-03 · cite · RTE-20 · [issue 88](https://github.com/immorcoding/PCB/issues/88)：线距波动、线带宽度一致性、占地面积比三项指标做完，算式和 H743 的参考数在票上；`compare_runs` 里归“试行”，变差单列、不算变差。
 - 2026-12-03 · friction · RTE-20 · [issue 88](https://github.com/immorcoding/PCB/issues/88)：手写路径（没有线束）的走线没有线带行，H743 的线带是人工划的；首尾线在一层上分成几段时（BGA 扇出引线常这样）面积比不出数；线带分叉、合并处线距波动是毫米级，要看中位数。
+- 2026-12-04 · friction · RTE-20 · [issue 150](https://github.com/immorcoding/PCB/issues/150)：线带现在能在直腿中间合入、拉出（`span` 的端点带 station）。外侧的线在腿中间进出的线带上，线带指标（线距波动等）的数没有意义（`docs/tools.md` K96），自查时这类线带的这几行不能当依据。

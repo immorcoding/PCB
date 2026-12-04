@@ -90,7 +90,7 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    ball is a signal here, so the tool asks for 139), every GND ball without a dog-bone one tie from one with; the
    per-ring numbers are printed after the OK line beside the LP4X board's ground balls per ring (not asserted). The
    stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
-   one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K95).
+   one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K97).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
