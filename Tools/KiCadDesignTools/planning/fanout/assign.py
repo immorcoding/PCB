@@ -92,7 +92,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                       timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
                       + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
-                      + (limit + 60.0) * (1 if P.cost["layer"] is None and P.cost["ring"] is None else 2)     # issue 167: the placeholders' second solve
+                      + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the placeholders' second solve
                       * sum(1 for B in P.bgas.values() if any(b.kind == "placeholder" for b in B.balls.values())))
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:

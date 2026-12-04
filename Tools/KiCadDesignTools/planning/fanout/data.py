@@ -143,6 +143,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones through an empty via site (HDG p.172, p.175: the "井" pattern); nothing
                                      # assigned moves. The products and reports give each such net's pieces on the
                                      # pad layer. Needs `tie` (their width)
+    link = true                      # (issue 169, needs mesh) then links join the net's pieces through the positions
+                                     # without a ball and the empty via sites (the official boards' way, K129): 45
+                                     # degree and straight pieces, turns of 45 at most, no branch, clear of all other
+                                     # copper and of the placeholders' planned paths; `tie` wide, else the track
     [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net

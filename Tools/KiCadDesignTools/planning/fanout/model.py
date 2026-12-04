@@ -860,9 +860,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for var, c in ghost_z:
             M.obj[var] = VW * rw(var) + c
         M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
-        if P.cost["tie_gain"] > 0 and tx:                    # issue 169: then as many ties as that leaves (one each)
-            K = float(len(tx) + 1)
-            M.obj = [c * K for c in M.obj]
+        if least.get("fix") is not None:                     # issue 169: the placeholders as the second solve left them,
+            F2 = least["fix"]                                # then as many ties as they leave (one each)
+            for n, var in t.items():
+                if B.balls[n].kind == "placeholder":
+                    M.lb[var] = M.ub[var] = 1.0 if F2.get(n, {}).get("layer") == pad else 0.0
+            for (n, s_, L), var in z.items():
+                if B.balls[n].kind == "placeholder":
+                    on = F2.get(n, {}).get("layer") == L and tuple(F2[n].get("site") or ()) == s_
+                    M.lb[var] = M.ub[var] = 1.0 if on else 0.0
+            M.obj = [0.0] * len(M.obj)
             for var in tx.values():
                 M.obj[var] = -1.0
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
@@ -1332,8 +1339,13 @@ def placeholders(P, B, raw, rec, kept, limit):
                     else:
                         out.pop(n, None)
                 least["kept"] = "least"
-                if gain:
-                    res["ties"] = info3.get("ties", res["ties"])
+                if gain:                                     # issue 169: then the ties those placeholders leave
+                    raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
+                                         least={"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"], "fix": raw3})
+                    least["ties_status"] = "optimal" if info4["status"] == 0 else "time limit" if info4["status"] == 1 else info4["message"]
+                    least["ties_seconds"] = info4["seconds"]
+                    if raw4 is not None:
+                        res["ties"] = info4.get("ties", res["ties"])
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
