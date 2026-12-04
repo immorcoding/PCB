@@ -157,6 +157,11 @@ name = "skeleton"
 
 # [[copper.views]]               # optional: pictures of the filled copper (views.copper_view; needs [copper_view])
 
+# [supply_check]                 # optional: the core-area supply check (copper.supply_check), run by the route step after
+#                                # its refill: each supply ball's independent ways to the board edge (listed only)
+# refs = ["<ref>", ...]          # the parts whose supply balls are checked
+# nets = ["<net or pattern>", ...]   # the nets checked: those that should reach the board edge
+
 [route]
 # orphans = <true | false>       # copper no group claims is removed and listed
 

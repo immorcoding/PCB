@@ -26,8 +26,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               fan_geom.json: planning.fanout.draw, after the geometry is drawn again and compared with it), the groups
               rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
-              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), canary,
-              pictures, placement check, table
+              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), core-area
+              supply check (when board.toml has [supply_check]), canary, pictures, placement check, table
   finish      after every route: fiducials, inner pours and clean-up, stitching, silkscreen, teardrops, final DRC with
               schematic parity, canary, pictures (FINISH_BOARD=<copy> runs it on a copy, as build.sh did)
   checks      every rule of the rule file matches something (one DRC per rule, one at a time: about 30 minutes)
@@ -68,7 +68,7 @@ A step stops at the first child that fails and returns its exit code ("step <nam
 (a timeout: 124) or an expected output missing (a refill's DRC report: 3). A child whose exit code is a verdict
 (findings) does not stop the step; its code is reported in the step's last line, as build.sh did: the rule fixture,
 the canary, rule matching, len_rules, the schematic checks and kicad-happy, the line-order sketch builds, the groups'
-builds (their findings go to the tables), place_check, escape_check, the fan-out check, the layout step's sketch check, the tables, the
+builds (their findings go to the tables), place_check, escape_check, the fan-out check, the supply check, the layout step's sketch check, the tables, the
 finish step's clean-up (exit 10: keep-outs added, refill and run again) and the 3D renders.
 """
 import json, os, re, shutil, sys, time, collections
@@ -90,6 +90,7 @@ ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's 
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
 FANOUT_CHECK = "Tools.KiCadDesignTools.planning.fanout.check" # the BGA fan-out read from the board (fan.toml)
 FANOUT_DRAW = "Tools.KiCadDesignTools.planning.fanout.draw"   # the fan-out's geometry (fan_geom.json) onto the board
+SUPPLY_CHECK = "Tools.KiCadDesignTools.copper.supply_check"  # each supply ball's ways to the board edge ([supply_check])
 FANOUT_GROUP = "fanout"                                      # planning.fanout.draw's group in <board>.busroute.json
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
 INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
@@ -637,6 +638,7 @@ class Build:
                       out=O + "/escape.txt", append=not first, ok=KEEP)
             first = False
         FC = self.fanout_check(O, BRD)
+        SC = self.supply_check(O, BRD)
         self.r.py("Tools.KiCadDesignTools.rules.dru_canary", BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         if self.skip_match:
             self.match_skipped(O, tee=False)
@@ -657,8 +659,8 @@ class Build:
             print(l)
             if l == part:
                 break
-        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, table exit %s" % (
-            time.time() - T0, codes, PC, FC, RT))
+        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, supply_check exit %s, table exit %s" % (
+            time.time() - T0, codes, PC, FC, SC, RT))
         return 0
 
     def fanout_draw(self, O, board):
@@ -685,6 +687,19 @@ class Build:
         rc, data = self.r.py(FANOUT_CHECK, self.D, board, "--json", O + "/fanout_check.json", filt=quiet,
                              out=O + "/fanout_check.txt", ok=KEEP)
         echo(grep(data, r"^== |^出到规则区外|^过孔|^\[\w+\] .*处$|^结论|^fanout check"))
+        return rc
+
+    def supply_check(self, O, board):
+        """The core-area supply check (copper.supply_check, issue 78) on the refilled `board` when board.toml has
+        [supply_check]: its report to <O>/supply_check.txt and .json; exit 0 (listed only: the failure lines are not
+        decided), 2 data, 3 the worker failed; "-" without [supply_check]."""
+        if not self.cfg.get("supply_check"):
+            print("== no [supply_check]: core-area supply check not run")
+            return "-"
+        print("== core-area supply (Tools.KiCadDesignTools.copper.supply_check)")
+        rc, data = self.r.py(SUPPLY_CHECK, self.D, board, "--json", O + "/supply_check.json", filt=quiet,
+                             out=O + "/supply_check.txt", ok=KEEP)
+        echo(grep(data, r"^== |^合计|^supply check"))
         return rc
 
     def step_finish(self):
