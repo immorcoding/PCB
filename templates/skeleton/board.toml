@@ -91,7 +91,7 @@ name = "skeleton"
 # silk_height = <mm>             # text height for the room beside headers and test points (LAY-8; the fab's minimum)
 # silk_refs = "<regex>"          # parts that need that room
 # tp_refs = "<regex>"            # of them the test points (room for their net name)
-# sketch = { routes = "<routes file>", out = "out/sketch" }   # the line-order sketch: a routes file built on a copy of the placed board (RTE-13); the copper step needs it
+# sketch = { routes = "<routes file>", out = "out/sketch" }   # optional: the line-order sketch, a routes file built on a copy of the placed board (RTE-13); the copper step needs it with power groups ([[copper.group]])
 # big_cap_min = "<size code>"    # optional: capacitors of this size and up want room for a via beside them (LAY-4)
 # allow_under = ["<ref>", ...]   # optional: parts with bottom parts under them (place_check)
 
@@ -128,7 +128,7 @@ name = "skeleton"
 # source = "<where the numbers come from>"
 # (the pairs' geometry limits are the routes file's TUNING["pair"]: ear_max, ear_legs, amp_max, via_pitch, gnd_via, guard)
 
-[power.bga]                      # copper.bga_power's choices; copper_table reads gnd_via_max
+[power.bga]                      # copper.bga_power's choices; copper_table's power-group part reads gnd_via_max
 # gnd_via_max = <mm>             # a capacitor's own ground via: pad edge to via centre (LAY-5)
 # via_pitch = <mm>               # least centre distance between two vias, any nets
 # stub_max = <mm>                # bottom stub, capacitor pad edge to via centre
@@ -147,13 +147,25 @@ name = "skeleton"
 
 [copper.slots]                   # plane slots (copper.plane_slots, RTE-5: listed, no limit)
 # ref_layers = { <plane L> = ["<signal L>", ...] }   # plane -> signal layers whose return current runs on it
-# windows = { <NAME> = [<x0>, <y0>, <x1>, <y1>] }      # regions measured
+# windows = { <NAME> = [<x0>, <y0>, <x1>, <y1>] }      # optional: regions measured (default: the whole board)
 # report = <mm>                  # slots longer than this are listed
-# blocks = {}                    # BGA blocks of their own on the power plane
+# blocks = {}                    # optional: BGA blocks of their own on a plane layer { <net> = "<rule area>" }
 # part_b = "<file>.json"         # the BGA power group's vias (out folder), optional
 
 [copper.table]
 # nets = ["<net>", ...]          # the copper-class nets (PWR-1): their connectivity in the table
+
+# The copper table's power-group part, only on a board whose supply ties and vias are written by power groups
+# ([[copper.group]]: name, file, out, env, after = "refill_board"); without part_a the table has its general part alone:
+# part_a = "<routes module>"   # the power group's routes module (PART_B, PLANE_NETS)
+# part_b = "<routes module>"   # the BGA power group's routes module (POWER)
+# rails = [["<label>", ["<pad>", ...], <vias>], ...]   # feed vias required per rail
+# no_vias = "<text>"            # the line for the rails without supply vias
+# loops = ["<pad>", ...]        # ground pads of the switcher loops
+# crystal_ground = ["<pad>", ...]   # crystal case ground pads
+# decap_skip = ["<net>", ...]   # balls left out of the decoupling distance
+# clusters = ["<net>", ...]     # nets listed piece by piece
+# bga_areas = ["<rule area>", ...]   # the BGA rule areas
 
 # [[copper.views]]               # optional: pictures of the filled copper (views.copper_view; needs [copper_view])
 

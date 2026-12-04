@@ -35,14 +35,15 @@ ground pads in it, whether a ground pad is in it), the local power regions' piec
 the parts of the fill that an opening with a disc of the layer's minimum width removes and that reach more than
 DEPTH beyond the opened fill (a corner rounded by the disc is not narrow copper), with a ring round every
 through-hole pad left out (its thermal spokes come from the rule file). A narrow part that touches the wide copper
-in one place only is a spike, in two or more a neck, in none a sliver piece. For tracks on the power plane's
-neighbouring signal layers ([copper.slots] ref_layers) that run in a gap between the power plane's sketch blocks
-(the route report's [跨缝] run) it gives the length with ground copper within gap_reach beside it on its own layer.
+in one place only is a spike, in two or more a neck, in none a sliver piece. For every plane layer with drawn blocks
+in the copper sketch (any number, either role; issue 77: was the one power layer), for tracks on its neighbouring
+signal layers ([copper.slots] ref_layers) that run in a gap between its blocks (the route report's [跨缝] run) it
+gives the length with ground copper within gap_reach beside it on its own layer (pours_<name>.json gap_runs, by plane).
 
 board.toml [finish.pour]: layers (the inner layers poured here), clearance, min_width, island_min, thermal, tune_margin,
 sliver_w, sliver_len, neck_len, gap_reach, report_min_width ({layer: minimum width}); [finish] pour_layers (every layer
 with ground pours: pieces and narrow copper); [power] ground; the BGA rule areas from place.toml [rule_areas]; the
-power plane from the layer roles; the copper sketch from [copper] sketch. setup(cfg) first.
+plane layers from the layer roles; the copper sketch from [copper] sketch. setup(cfg) first.
 """
 import json, math, os, sys, uuid
 
@@ -57,9 +58,8 @@ UUID_NS = uuid.UUID("0c9d8a52-7a43-4f0e-9b8e-5f2d1c7e4a11")
 
 def setup(cfg):
     """The board's values (board.toml, place.toml) as this module's globals."""
-    from Tools.KiCadDesignTools.copper.power_ties import power_plane
     global CFG, OX, OY, INNER, CLEARANCE, MIN_WIDTH, ISLAND_MIN, THERMAL, TUNE_MARGIN, BGA, POUR_LAYERS, ALL_LAYERS, MINW
-    global SLIVER_W, SLIVER_LEN, NECK_LEN, GAP_REACH, GND, PLANE, GAP_LAYERS
+    global SLIVER_W, SLIVER_LEN, NECK_LEN, GAP_REACH, GND, GAP_PLANES
     p = cfg.need("finish.pour")
     CFG = cfg
     OX, OY = cfg.origin
@@ -68,7 +68,7 @@ def setup(cfg):
     ISLAND_MIN = p["island_min"]           # mm2: smaller pieces without a pad are dropped by KiCad
     THERMAL = p["thermal"]                 # gap and spoke of the rule file's tht_thermal
     TUNE_MARGIN = p["tune_margin"]         # serpentine copper -> pour
-    BGA = {a["label"]: a["name"] for a in cfg.rule_area_decls()}
+    BGA = {a.get("label", a["name"]): a["name"] for a in cfg.rule_area_decls()}
     POUR_LAYERS = tuple(cfg.need("finish.pour_layers"))
     ALL_LAYERS = tuple(l.L for l in cfg.layers)
     MINW = dict(p["report_min_width"])
@@ -76,8 +76,10 @@ def setup(cfg):
     SLIVER_LEN, NECK_LEN = p["sliver_len"], p["neck_len"]   # ... a spike / sliver this long, or a neck this long
     GAP_REACH = p["gap_reach"]             # return path: ground copper this close to the track edge
     GND = cfg.need("power.ground")
-    PLANE = power_plane(cfg)
-    GAP_LAYERS = tuple(cfg.need("copper.slots.ref_layers")[PLANE])
+    # the return-path report: per plane layer (any role, any number; issue 77: was the one power layer) the signal
+    # layers whose return current runs on it ([copper.slots] ref_layers); only planes with drawn sketch blocks have gaps
+    refs = cfg.need("copper.slots.ref_layers")
+    GAP_PLANES = [(P, tuple(refs[P])) for P in cfg.plane_layers() if refs.get(P)]
 
 
 def _p():
@@ -619,17 +621,23 @@ def narrow(fill, w, skip, R, pixels=False):
     return out
 
 
-def gap_runs(b, R, gnd_masks):
-    """L4 / L6 track length inside a gap between the L5 blocks of copper.sketch, and how much of it has ground copper of
-    its own layer within GAP_REACH of its edge."""
-    pcbnew = _p()
+def plane_blocks(plane):
+    """The drawn regions of the copper sketch on the plane layer `plane` ("L3"), local mm outlines."""
     from Tools.KiCadDesignTools.copper import cu_sketch
+    sk = cu_sketch.load_sketch(CFG.path(CFG.need("copper.sketch")), len(ALL_LAYERS))
+    ox, oy = sk.origin[0] / 1e6 - OX, sk.origin[1] / 1e6 - OY
+    return [[(x / 1e6 + ox, y / 1e6 + oy) for x, y in r.pts] for r in sk.regions if not r.whole and r.layer == int(plane[1:])], sk.p["gap"] / 1e6
+
+
+def gap_runs(b, R, gnd_masks, plane, gap_layers):
+    """Track length on the signal layers `gap_layers` (those whose return current runs on the plane layer `plane`)
+    inside a gap between that plane's drawn blocks of copper.sketch, and how much of it has ground copper of its own
+    layer within GAP_REACH of its edge. {net: {layer: [length, covered]}}"""
+    pcbnew = _p()
     from Tools.KiCadDesignTools.routing.busroute.geom import in_poly, pt_seg
     mm = pcbnew.ToMM
-    sk = cu_sketch.load_sketch(CFG.path(CFG.need("copper.sketch")), len(ALL_LAYERS))
-    gap = sk.p["gap"] / 1e6
-    ox, oy = sk.origin[0] / 1e6 - OX, sk.origin[1] / 1e6 - OY
-    blocks = [[(x / 1e6 + ox, y / 1e6 + oy) for x, y in r.pts] for r in sk.regions if not r.whole and r.layer == int(PLANE[1:])]
+    GAP_LAYERS = gap_layers
+    blocks, gap = plane_blocks(plane)
     boxes = [(min(q[0] for q in p) - gap, min(q[1] for q in p) - gap, max(q[0] for q in p) + gap, max(q[1] for q in p) + gap) for p in blocks]
 
     def in_gap(p):
@@ -764,17 +772,22 @@ def report(path, out, name):
     rep["tune_gap"] = tune_gap
     lines.append("serpentine copper to the ground fill of its layer (nearest; - = none within 1.5 mm): %s" % (
         ", ".join("%s %s" % (L, "-" if v is None else "%.3f mm (%s at %.2f, %.2f)" % v) for L, v in sorted(tune_gap.items()))))
-    runs = gap_runs(b, R, gnd_masks)
-    ga, gb = GAP_LAYERS
-    tot = {L: [sum(r[L][0] for r in runs.values()), sum(r[L][1] for r in runs.values())] for L in GAP_LAYERS}
-    rep["gap_runs"] = {"total": tot, "nets": {n: r for n, r in runs.items()}}
-    lines.append("tracks in a gap between the %s blocks: %s %.2f mm (%.2f with ground within %.1f mm beside), %s %.2f mm (%.2f); total %.2f mm, %.2f covered" % (
-        PLANE, ga, tot[ga][0], tot[ga][1], GAP_REACH, gb, tot[gb][0], tot[gb][1], tot[ga][0] + tot[gb][0], tot[ga][1] + tot[gb][1]))
-    for n in sorted(runs, key=lambda n: -(runs[n][ga][0] + runs[n][gb][0])):
-        r = runs[n]
-        for L in GAP_LAYERS:
-            if r[L][0] > 0.05:
-                lines.append("      %-14s %s %.2f mm in a gap, %.2f with ground beside" % (n, L, r[L][0], r[L][1]))
+    # return paths over the gaps between the drawn blocks of each plane layer that has some (issue 77: every plane)
+    rep["gap_runs"] = {}
+    for P, GL in GAP_PLANES:
+        if not plane_blocks(P)[0]:
+            continue
+        runs = gap_runs(b, R, gnd_masks, P, GL)
+        tot = {L: [sum(r[L][0] for r in runs.values()), sum(r[L][1] for r in runs.values())] for L in GL}
+        rep["gap_runs"][P] = {"total": tot, "nets": {n: r for n, r in runs.items()}}
+        lines.append("tracks in a gap between the %s blocks: %s; total %.2f mm, %.2f covered" % (
+            P, ", ".join("%s %.2f mm (%.2f%s)" % (L, tot[L][0], tot[L][1], " with ground within %.1f mm beside" % GAP_REACH if k == 0 else "")
+                         for k, L in enumerate(GL)), sum(v[0] for v in tot.values()), sum(v[1] for v in tot.values())))
+        for n in sorted(runs, key=lambda n: -sum(runs[n][L][0] for L in GL)):
+            r = runs[n]
+            for L in GL:
+                if r[L][0] > 0.05:
+                    lines.append("      %-14s %s %.2f mm in a gap, %.2f with ground beside" % (n, L, r[L][0], r[L][1]))
     os.makedirs(out, exist_ok=True)
     json.dump(rep, open(os.path.join(out, "pours_%s.json" % name), "w", encoding="utf-8"), indent=1)
     open(os.path.join(out, "pours_%s.txt" % name), "w", encoding="utf-8").write("\n".join(lines) + "\n")

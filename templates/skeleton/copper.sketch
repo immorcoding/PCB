@@ -5,11 +5,13 @@
 #
 # The parameters, then one region per pour (uncomment and fill in when the copper plan is drawn):
 # origin <x> <y>              # = board.toml [board] origin
-# planes <L> ...              # the plane layers (the ground and power roles of board.toml [layers])
+# planes <L> ...              # optional: the plane layers; must be the ground and power roles of board.toml [layers]
 # gap <mm>                    # plane layers: between regions of different nets (PWR-8; DESIGN.md 本板取值)
 # clearance <mm>              # outer layers: local pour to anything else
 # plane_clearance <mm>        # zone clearance written on plane layers
 # minwidth <mm>               # narrowest drawn part (DESIGN.md 本板取值)
+# area <rule area> minwidth=<mm> [layers=<L>,...] <x0>,<y0> <x1>,<y1>   # optional: a narrower minimum inside a rule area
+#                             # (its rectangle; default layers: the planes); the board's rule area must be that rectangle
 #
 # region <name> <net> <layer> [whole] [priority=N] [clearance=mm] [minwidth=mm] [islands=keep|remove]
 #   x,y  x,y  x,y ...
