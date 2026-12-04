@@ -51,6 +51,8 @@ via, placeholders of a hand-written assignment against the board (a strip over i
 issue 158: a placeholder walking north counted on the strips it crosses).
 Issue 161 (issue161() below, by hand): the numbers set beside a reference board on the positive, and the rows of a
 [reference.U1] with one far.
+Issue 167 (issue167() below): two GND tracks crossing in the rule area, and two meeting at 45 degrees outside every
+pad and via, each one `corner` failure.
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).
@@ -328,6 +330,28 @@ def issue161(root, base, expect):
         R["far"], len(R["rows"]), 100 * X["at_min"])
 
 
+def issue167(root, base, expect):
+    """Issue 167 (#68 of the RK3568 board: two ground ties crossing in one empty via site): two GND tracks on L1 that
+    cross at (2.15, 2.15) (an X of two diagonals, 90 degrees), and two that meet at (2.2, 2.4) outside every pad and
+    via at 45 degrees, both in the rule area clear of the fan-out: one corner failure each (the crossing's angle the
+    smaller one between the two). A tie and a dog-bone meeting inside a pad (issue 153's cases) and a shared via's
+    dog-bones at its centre (the positive) pass."""
+    out = []
+    for name, extra, want in (
+            ("cross", [("GND", "L1", [(1.95, 1.95), (2.35, 2.35)]), ("GND", "L1", [(2.35, 1.95), (1.95, 2.35)])],
+             [{"net": "GND", "layer": "L1", "pos": [22.15, 22.15], "angle": 90.0, "crossing": True}]),
+            ("sharp", [("GND", "L1", [(1.8, 2.4), (2.2, 2.4)]), ("GND", "L1", [(2.2, 2.4), (1.9, 2.1)])],
+             [{"net": "GND", "layer": "L1", "pos": [22.2, 22.4], "angle": 45.0, "crossing": False}])):
+        dd = dict(base, tracks=base["tracks"] + extra)
+        rc, D, text = run(write(os.path.join(root, "corner_" + name), dd))
+        F = {k: v for k, v in D["fail"].items() if v}
+        expect("issue 167 %s" % name, (rc, F), (1, {"corner": want}))
+        if check.TITLE["corner"] not in text:
+            expect("issue 167 %s report" % name, text[-800:], "the corner line")
+        out.append("%s %g°" % (name, want[0]["angle"]))
+    return "issue 167: same-net tracks crossing / meeting sharply outside pads and vias fail (%s)" % ", ".join(out)
+
+
 def run(folder):
     """The check as a command: (exit code, its --json, its text)."""
     js = os.path.join(folder, "fanout_check.json")
@@ -419,6 +443,7 @@ def main():
         expect("no rule area: exit 2 naming U1", (rc, D is None, "U1: no rule area" in text), (2, True, True))
         said.append(issue153(root, bad, expect))
         said.append(issue161(root, base, expect))
+        said.append(issue167(root, base, expect))
 
         # ---- escape_check on the BGA says the capacity is not judged there
         r = heavy.kicad_py("Tools.KiCadDesignTools.placement.escape_check", d, os.path.join(d, "bench.kicad_pcb"), "--ref", "U1",

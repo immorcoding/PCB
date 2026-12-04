@@ -139,4 +139,50 @@ def run(root, bad):
         w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B3" for x in t["w"]})
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
-    return "issue 161: " + "; ".join(said)
+    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad)
+
+
+# Issue 167, #69 of the RK3568 core board (U1 L4 cell [25, 11] at [geometry] space 0.127, cut down): TM (B1) leaves its
+# via at site (0, 1) east along lattice row 1, TR (C2) its via at site (2, 3) north through (1, 2) and turns east into
+# the same row at the lattice point (1, 1), whose cell has GND vias at its two northern corners (sites (1, 1), (2, 1):
+# A2's and A3's); the strip east of it holds the two tracks. Before issue 167 the strips put them at space where they
+# had the room and the cell then could not fit TR's bend: 0.12 short by 0.0041, 0.127 by 0.0091, 0.15 by 0.0218 and a
+# 0.0071 segment, 0.2 a 0.0495 segment (none without space or up to 0.11).
+SPACE69 = ["GND GND GND GND", "TM GND GND GND", "GND TR GND GND"]
+SPACE69_TRACK = '[[bga.U1.track]]\nnets = ["TM", "TR"]\nlayers = ["L4"]\nwidth = 0.2\n'
+# Now the cell gives the preference up with the strips at its sides (here the one east of it), the strips beyond keep
+# it: the two track ends' distance (east side) is track + space up to 0.127; at 0.15 and 0.2 the strips round the cell
+# are not enough and the layer is drawn without the preference (track + clearance, 0.18)
+SPACE69_ENDS = {"none": 0.18, "0.1016": 0.1916, "0.11": 0.2, "0.12": 0.21, "0.127": 0.217, "0.15": 0.18, "0.2": 0.18}
+# #68: a 2 x 2 block of GND under mesh = true, no via in the middle site: one diagonal through it, never two
+DIAG68 = ["GND GND S1", "GND GND S2"]
+
+
+def issue167(root, bad):
+    said = []
+
+    def need(what, got, want):
+        if got != want:
+            bad.append("issue 167 %s: %r, by hand %r" % (what, got, want))
+    board = BOARD.replace('nets = ["VA"]', 'nets = ["VA", "TM", "TR"]')
+    balls = {"A2": {"via": {"site": [1, 1]}}, "A3": {"via": {"site": [2, 1]}},
+             "B1": lead("L4", [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1]], "E", [0, 1]),
+             "C2": lead("L4", [[1, 2], [1, 1], [2, 1], [3, 1], [4, 1]], "E", [2, 3])}
+    got = {}
+    for sp, want in SPACE69_ENDS.items():
+        top = "" if sp == "none" else "[geometry]\nspace = %s\n" % sp
+        d = folder(root, "space69_" + sp, SPACE69, top=top, bga="wide = 0.1016\n" + SPACE69_TRACK, balls=balls, board=board)
+        code, prod, _ = geometry.run(d, quiet=True)
+        G = prod["bga"]["U1"]
+        got[sp] = round(abs(G["stubs"]["B1"]["pos"][1] - G["stubs"]["C2"]["pos"][1]), 4)
+        need("space %s (#69)" % sp, (code, [p["text"] for p in G["problems"]], got[sp]), (0, [], want))
+    said.append("#69: no finding at any space, the ends %s" % ", ".join("%s %.4f" % kv for kv in got.items()))
+    d = folder(root, "diag68", DIAG68, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n',
+               balls={"A3": lead("L1", [[2, 0]], "N"), "B3": lead("L1", [[3, 1]], "E")})
+    code, prod, _ = geometry.run(d, quiet=True)
+    G = prod["bga"]["U1"]
+    diag = sorted(t["ball"] for t in G["tracks"] if t["role"] == "tie" and t["pts"][0][0] != t["pts"][-1][0] and t["pts"][0][1] != t["pts"][-1][1])
+    need("one diagonal per site (#68)", (code, G["problems"], diag, G["mesh"]["GND"]),
+         (0, [], ["A1-B2"], {"balls": 4, "pieces": 1, "largest": 4, "diagonals": 1, "ties": 5, "to_via": 0, "apart": {}}))
+    said.append("#68: one diagonal through the middle site of a 2 x 2 GND block (%s)" % ", ".join(diag))
+    return "issue 167: " + "; ".join(said)
