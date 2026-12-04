@@ -834,7 +834,7 @@ def draw_bga(P, B, D):
             apart = [n for n in mine if find(n) != big]
             mesh[net] = {"balls": len(mine), "pieces": len(sizes), "largest": max(sizes.values()), "diagonals": diag[net],
                          "ties": sum(1 for x in segs if x.role == "tie" and x.net == net), "to_via": onvia[net],
-                         "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"no link left"})).items()))}
+                         "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"walled"})).items()))}
     # ---- the product's own check
     ix = copper()
     seen = set()

@@ -88,9 +88,20 @@ def run(root, bad):
     ties = sorted(t["ball"] for t in G["tracks"] if t["role"] == "tie")
     need("mesh", (code, G["problems"], ties, [x["balls"] for x in G["ties"]["skipped"]], G["mesh"]),
          (0, [], sorted(["B2-B3", "B3-C3", "C3-D3", "D2-D3", "D1-D2", "C1-D1", "B1-C1", "B2-C3", "C1-D2", "C3-D2"]), [["B1", "B2"]],
-          {"GND": {"balls": 8, "pieces": 1, "largest": 8, "diagonals": 3, "ties": 10}}))
+          {"GND": {"balls": 8, "pieces": 1, "largest": 8, "diagonals": 3, "ties": 10, "to_via": 0, "apart": {}}}))
     said.append("mesh: %d ties (%d diagonal), %d piece of %d" % (G["mesh"]["GND"]["ties"], G["mesh"]["GND"]["diagonals"],
                                                                 G["mesh"]["GND"]["pieces"], G["mesh"]["GND"]["largest"]))
+    # issue 164: with per_via 4 a ball also joins a via of its net at one of its own corners: B3 the vias of B2 (2, 1)
+    # and of C3 (3, 2), D1 those of C1 (0, 3) and of D2 (1, 4) (each an orthogonal neighbour's, so the via's two
+    # dog-bones meet at 90 degrees and are grouped as a shared via's, planning.fanout.draw); no via has its diagonal
+    # neighbour's ball of GND beside it (the vias' opposite corners hold SX, a signal, or nothing)
+    d = folder(root, "mesh_via", MESH, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nper_via = 4\n', balls=balls)
+    code, prod, _ = geometry.run(d, quiet=True)
+    G = prod["bga"]["U1"]
+    need("mesh to vias", (code, G["problems"], G["mesh"]["GND"], sorted((tuple(v["site"]), tuple(v["mesh"])) for v in G["vias"] if v.get("mesh"))),
+         (0, [], {"balls": 8, "pieces": 1, "largest": 8, "diagonals": 3, "ties": 14, "to_via": 4, "apart": {}},
+          [((0, 3), ("D1",)), ((1, 4), ("D1",)), ((2, 1), ("B3",)), ((3, 2), ("B3",))]))
+    said.append("mesh with per_via 4: %d dog-bones to a neighbour's via" % G["mesh"]["GND"]["to_via"])
     # 2. the track-to-track preference
     balls = {"A1": lead("L1", [[0, 0]], "N"), "A3": lead("L1", [[2, 0]], "N"), "C1": lead("L1", [[1, 2], [1, 1], [1, 0]], "N"),
              "C2": lead("L1", [[2, 2], [2, 1], [1, 1], [1, 0]], "N"), "C3": lead("L1", [[2, 3]], "S"),
