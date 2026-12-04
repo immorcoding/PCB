@@ -480,6 +480,32 @@ def tie_gain(root, bad):
     return said
 
 
+# Issue 169, [cost] ring: the placeholders B3 (ring 2) and C3 (ring 3) can both reach the one slot of row A the real
+# balls leave free (A3-A4, north only, L1 / L4); one leaves there on L1, the other down a via to L4: one via either
+# way. ring = [1, 10] keeps ring 2 off a via (B3 on L1, C3 on L4); ring = [1, 1, 10] the other way round.
+RING_ROWS = ["S1 S2 S3 S4 S5", "S6 S7 - . S9", ". . - . .", ". . . . .", "S10 . . . ."]
+RING_WANT = {"[1, 10]": {"B3": "L1", "C3": "L4"}, "[1, 1, 10]": {"B3": "L4", "C3": "L1"}}
+PIN_E1 = '[[pin]]\nbga = "U1"\nballs = ["E1"]\nlayer = "L4"\n'      # S10 down a via, not up the empty columns on L1
+
+
+def ring(root, bad):
+    """Issue 169: RING_ROWS with unconnected = "plan" and [cost] ring, the real balls as without the key."""
+    said, real = [], None
+    for rg, want in RING_WANT.items():
+        d = folder(root, "ring169_%d" % len(rg), RING_ROWS, 'unconnected = "plan"\n' + PIN_E1, layers=("L1", "L4"), top="[cost]\nring = %s\n" % rg)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        got = {n: D["balls"][n]["layer"] for n in want}
+        r = {n: (b["layer"], b["via"] and b["via"]["site"]) for n, b in D["balls"].items() if b["kind"] == "signal"}
+        Lq = D["solve"]["placeholders"].get("least") or {}
+        if (code, problems, got, Lq.get("kept")) != (0, [], want, "least") or (real is not None and r != real):
+            bad.append("ring %s: exit %d %r, placeholders %r (by hand %r), least %r, real balls %s" % (
+                rg, code, problems[:2], got, want, Lq, "the same" if real is None or r == real else "changed"))
+        real = r
+        said.append("ring %s: B3 %s, C3 %s, placeholder vias by ring %s" % (rg, got["B3"], got["C3"], Lq.get("after", {}).get("rings")))
+    return said
+
+
 def run(root, bad):
     said, got_all = [], {}
     for name, rows, bga, kw, res in CASES:

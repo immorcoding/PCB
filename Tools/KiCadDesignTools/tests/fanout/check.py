@@ -771,6 +771,11 @@ def issue167(root, bad):
     return "issue 167: %s; placeholders' second solve: %s" % ("; ".join(planes.mesh(root, bad)), "; ".join(planes.least(root, bad)))
 
 
+def issue169(root, bad):
+    """Issue 169: [cost] tie_gain (planes.GAIN_ROWS / MESH_ROWS) and [cost] ring (planes.RING_ROWS)."""
+    return "issue 169: %s; %s" % ("; ".join(planes.tie_gain(root, bad)), "; ".join(planes.ring(root, bad)))
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -783,6 +788,7 @@ def main(argv):
         said.append(issue156(root, bad, full, "--store" in argv))
         said.append(issue161(root, bad))
         said.append(issue167(root, bad))
+        said.append(issue169(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))
