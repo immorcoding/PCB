@@ -1,0 +1,67 @@
+BGA 扇出：几何步（planning.fanout.geometry）
+数据 fan.toml；几何 geo.json
+
+== U1：28 × 28 位，球距 0.65；规则区 BGA_SOC [-10.5, -10.5, 10.5, 10.5]（相对 BGA 中心）
+取值：线 0.09（空处 0.1016），间距 0.09，过孔 0.3 / 0.15，孔到铜 0.2；狗骨（电源和地）0.254，“井”字 0.254；线头伸出规则区 0.5，最短线段 0.1
+线头：110 / 115；各层 L1 40，L4 41，L6 29；各边 N 44，E 19，S 10，W 37
+过孔 307 个（全部在过孔位上），狗骨 321 条；“井”字连线画了 124 条，没画 55 条
+出线长度：窄线 296.347 mm，宽线 250.543 mm；线段 1037 段
+没有线头的球（5）：D15，E11，E12，L7，R22
+没有过孔的电源或地球（分配步列出的，3）：P21，R22，V22
+差分对 5 对：线头相邻 5 对，同层同边但不相邻 0 对，不同层或不同出 0 对
+没画的“井”字连线按原因：异网络过孔 11 条，走线 44 条
+自查：通过（异网络铜的间距、孔到线、最短线段、45° 拐角、通道容量）
+
+== U2：9 × 16 位，球距 0.8；规则区 BGA_DDR_A [-5.0, -8.0, 5.0, 8.0]（相对 BGA 中心）
+取值：线 0.1016，间距 0.127，过孔 0.4 / 0.2，孔到铜 0.2；狗骨（电源和地）0.254，“井”字 0.254；线头伸出规则区 0.5，最短线段 0.1
+线头：52 / 52；各层 L1 11，L4 27，L6 14；各边 N 15，E 28，S 7，W 2
+过孔 80 个（全部在过孔位上），狗骨 80 条；“井”字连线画了 8 条，没画 0 条
+出线长度：窄线 245.251 mm，宽线 0.000 mm；线段 260 段
+差分对 3 对：线头相邻 1 对，同层同边但不相邻 2 对，不同层或不同出 0 对
+  不相邻：DDR_CK（J7，K7）L4 E，两线头相距 2.8572
+  不相邻：DDR_DQS1（C7，B7）L6 E，两线头相距 1.0286
+自查：14 处（格内的折线排不开 2，间距不足 12）
+  [cell] L6 cell [8, 14]: the bends of A7, B8, C3 do not fit（3.2000, 5.2000）
+  [cell] L6 cell [8, 15]: the bends of A2, A3, A7 do not fit（3.2000, 6.0000）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 0.1205 mm apart (clearance 0.1270)（2.4054, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 0.0211 mm apart (clearance 0.1270)（2.4054, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 -0.0030 mm apart (clearance 0.1270)（2.4054, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 0.0379 mm apart (clearance 0.1270)（2.4054, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 0.1205 mm apart (clearance 0.1270)（3.1819, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 0.0211 mm apart (clearance 0.1270)（3.1819, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 -0.0030 mm apart (clearance 0.1270)（3.1819, 5.4286）
+  [clearance] L6: tracks of DDR_DQ14 and DDR_DQ12 -0.0030 mm apart (clearance 0.1270)（3.1819, 5.4286）
+  [clearance] L6: tracks of DDR_DQ15 and DDR_DQ13 0.0576 mm apart (clearance 0.1270)（2.6000, 6.0000）
+  [clearance] L6: tracks of DDR_DQ15 and DDR_DQ13 0.1236 mm apart (clearance 0.1270)（2.6000, 6.0000）
+  [clearance] L6: tracks of DDR_DQ15 and DDR_DQ13 0.0576 mm apart (clearance 0.1270)（3.1748, 6.0000）
+  [clearance] L6: tracks of DDR_DQ15 and DDR_DQ13 0.0576 mm apart (clearance 0.1270)（3.1748, 6.0000）
+
+== U3：16 × 9 位，球距 0.8；规则区 BGA_DDR_B [-8.0, -5.0, 8.0, 5.0]（相对 BGA 中心）
+取值：线 0.1016，间距 0.127，过孔 0.4 / 0.2，孔到铜 0.2；狗骨（电源和地）0.254，“井”字 0.254；线头伸出规则区 0.5，最短线段 0.1
+线头：52 / 52；各层 L1 11，L4 27，L6 14；各边 N 1，E 9，S 24，W 18
+过孔 80 个（全部在过孔位上），狗骨 80 条；“井”字连线画了 5 条，没画 3 条
+出线长度：窄线 218.330 mm，宽线 0.000 mm；线段 242 段
+差分对 3 对：线头相邻 2 对，同层同边但不相邻 1 对，不同层或不同出 0 对
+  不相邻：DDR_DQS2（F3，G3）L6 S，两线头相距 1.0286
+没画的“井”字连线按原因：异网络过孔 1 条，走线 2 条
+自查：18 处（格内的折线排不开 2，间距不足 16）
+  [cell] L4 cell [0, 3]: the bends of N3, P3, R3 do not fit（-6.0000, -0.8000）
+  [cell] L4 cell [1, 3]: the bends of M3, N3, P3 do not fit（-5.2000, -0.8000）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 -0.0119 mm apart (clearance 0.1270)（-5.7768, -0.8000）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 -0.0119 mm apart (clearance 0.1270)（-5.7768, -0.8000）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 0.0199 mm apart (clearance 0.1270)（-5.7768, -0.8000）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 0.1199 mm apart (clearance 0.1270)（-5.7768, -0.8000）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 0.0252 mm apart (clearance 0.1270)（-6.0054, -0.5714）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 -0.0119 mm apart (clearance 0.1270)（-6.0054, -0.5714）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 0.0199 mm apart (clearance 0.1270)（-6.0054, -0.5714）
+  [clearance] L4: tracks of DDR_A2 and DDR_A0 0.1199 mm apart (clearance 0.1270)（-6.0054, -0.5714）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 -0.0119 mm apart (clearance 0.1270)（-4.9768, -0.8000）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 -0.0119 mm apart (clearance 0.1270)（-4.9768, -0.8000）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 0.0199 mm apart (clearance 0.1270)（-4.9768, -0.8000）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 0.1199 mm apart (clearance 0.1270)（-4.9768, -0.8000）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 0.0252 mm apart (clearance 0.1270)（-5.2054, -0.5714）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 -0.0119 mm apart (clearance 0.1270)（-5.2054, -0.5714）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 0.0199 mm apart (clearance 0.1270)（-5.2054, -0.5714）
+  [clearance] L4: tracks of DDR_A0 and DDR_BA2 0.1199 mm apart (clearance 0.1270)（-5.2054, -0.5714）
+
+口径：坐标相对 BGA 中心、0.1 µm 网格；线头的位置和顺序以本文件为准（分配步的 exit 是模型的估计）。板子上的结论由扇出检查读板子给。

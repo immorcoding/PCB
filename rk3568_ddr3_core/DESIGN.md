@@ -5,7 +5,7 @@
 TOOLS.md，未核对项和风险在 OPEN.md；引脚表、摆位、等长分组这类数据文件只写要点并指过去；第 8 节的表必填，由
 project.spec_check 拿它和数据文件互相核对；全文约 200 行以内。 -->
 
-状态：**阶段 3（摆位和板框）做完，独立复核通过、按复核意见修订（2026-12-04），待用户审查**（2026-12-03，[阶段票 #98](https://github.com/immorcoding/PCB/issues/98)；阶段 2 见 [#97](https://github.com/immorcoding/PCB/issues/97)，阶段 1 见 [#96](https://github.com/immorcoding/PCB/issues/96)）。板子 spec 是 [#65](https://github.com/immorcoding/PCB/issues/65)；出处里的 `#n` 都是 `immorcoding/PCB` 的 issue，HDG、HS、CHK 是瑞芯微的硬件设计指南、高速设计指南、审查清单（见 [if-ddr3.md](../docs/rule-profiles/if-ddr3.md) 开头）。“待定”的项在 `OPEN.md` 里有一行。
+状态：**阶段 4（全板扇出）停在用户决定上**（2026-12-04，[阶段票 #99](https://github.com/immorcoding/PCB/issues/99)）：已定的约束放在一起时 SoC 解不全（`OPEN.md` #54），产物 `core/fan_*.json` 是“全部钉住”那一次的、未定稿；阶段 3（摆位和板框，[#98](https://github.com/immorcoding/PCB/issues/98)）待用户审查。板子 spec 是 [#65](https://github.com/immorcoding/PCB/issues/65)；出处里的 `#n` 都是 `immorcoding/PCB` 的 issue，HDG、HS、CHK 是瑞芯微的硬件设计指南、高速设计指南、审查清单（见 [if-ddr3.md](../docs/rule-profiles/if-ddr3.md) 开头）。“待定”的项在 `OPEN.md` 里有一行。
 
 ## 1. 范围
 
@@ -90,6 +90,8 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 | L5 | 整层地 | — |
 | L6 | 信号：字节组 1、2 的数据（整组）；地址、控制、CK 的主干；背面去耦 | L5 地 |
 
+扇出的数据在 `core/fan.toml`（三颗 BGA 一起解；产物 `core/fan_assign.json`、`fan_geom.json` 不手改）：SoC 第 1、2 圈的 DDR 球 L1 直出，第 3 圈以内的下到 L6（#53、#59）；字节组 0、1 向西、2、3 向北，T 型 27 根向北和西；颗粒上 L1 的字节组向 SoC 一侧和 A 端（U2 东、南，U3 南、东），L6 的字节组向 SoC 一侧，T 型分支在 L4（U2 北、东，U3 西、南）；ZQ、VREF 球钉到 L6（背面器件要过孔）；线头伸出规则区 0.5 mm（#60 决议 3）；球区内 SoC 线 0.1016、窄处 0.09，狗骨和“井”字 0.254。
+
 数据线只走 L1 或 L6，字节组整组同层（#33 结论 3；哪组哪层 [#53](https://github.com/immorcoding/PCB/issues/53)）；T 型主干走 L1 / L6 到分叉过孔，两条分支走 L4（[#59](https://github.com/immorcoding/PCB/issues/59)）。双面贴：背面放去耦、ZQ、VREF、CK 的 RC（#34）。
 
 ## 4. 网络分类和电源铜皮
@@ -107,7 +109,7 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 | `VDD_CPU_COM`（M15）、`DDR_VREFOUT`（P8） | 走线类 | 反馈脚、走线 |
 | DDR 信号 | 走线类：网络类 `DDR3`（单端）、`DDR3_DIFF`（DQS、CK） | 第 6、7、8 节 |
 
-出处：#52 结论（方案 1 就近出边；网络名照 AIoT 原理图第 5、11–18、22 页）。封装第 3–7 圈的空行空列（K、N、T、W 行，第 10、13、16、19 列）留给 L3 的电源铜皮：通道两侧的球把过孔打到背离通道的一侧（#52）。铜皮外形在 `copper.sketch`（阶段 5；PWR-3、PWR-7，不跑自动分割，PWR-4），起点是分支 `prototype/power-regions` 的 `out/near.sketch`，外围按 43.475 × 43.475 mm 板框（第 5 节）重画。
+出处：#52 结论（方案 1 就近出边；网络名照 AIoT 原理图第 5、11–18、22 页）。封装第 3–7 圈的空行空列（K、N、T、W 行，第 10、13、16、19 列）留给 L3 的电源铜皮：通道两侧的球把过孔打到背离通道的一侧（#52）。电源通道写成扇出的硬约束（`core/fan.toml [[bga.U1.channel]]`，16 段）；18 路小电源每球一个过孔、L4 出线（`[[bga.U1.track]]`）；23 个供电网络在 `board.toml [power] nets`。铜皮外形在 `copper.sketch`（阶段 5；PWR-3、PWR-7，不跑自动分割，PWR-4），起点是分支 `prototype/power-regions` 的 `out/near.sketch`，外围按 43.475 × 43.475 mm 板框（第 5 节）重画。
 
 ## 5. 摆位和板框
 
@@ -159,13 +161,13 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 
 | 例外 | 取值 | 规则文件里 |
 |---|---|---|
-| 规则区 | `BGA_SOC`、`BGA_DDR_A`、`BGA_DDR_B`：封装外形每边外扩 1 mm，所有层；扩大要再问用户 | 区内 4 条规则（`make_project` 生成） |
-| SoC 球区内线宽 | 默认 0.1016；只有穿过两个过孔之间用 0.09；区内规则最小 0.09、最大 0.1016 | 还是模板的“整段在区内只能 0.09”（`OPEN.md` #4） |
+| 规则区 | `BGA_SOC`、`BGA_DDR_A`、`BGA_DDR_B`：封装外形每边外扩 1 mm，所有层；扩大要再问用户 | 区内 4 条规则 × 2 组（`make_project` 按各区的取值生成：SoC 一组、两颗颗粒一组） |
+| SoC 球区内线宽 | 默认 0.1016；只有穿过两个过孔之间用 0.09；区内规则最小 0.09、最大 0.1016 | `core/place.toml [rule_areas]` 的 `BGA_SOC` `width = [0.09, 0.1016]` → `bga_width`、`bga_width_inside`（#130，阶段 4） |
 | SoC 球区内间距 | 0.09 | `bga_clearance` |
 | SoC 球区内过孔 | 信号、电源、地一律 0.30 / 0.15（#52 改：原定电源和地核心区 0.4 / 0.2）；孔到铜 0.2 兜底 | `bga_via`；板级孔到铜 0.2 |
 | 电源和地的球 | 狗骨和“井”字连线 0.254；每球一个过孔（有空格子时）；旁边格子是异网络过孔时那一条连线不画 | PWR 类不受区内 0.09 限制 |
 | L3 在 SoC 规则区内的最小铜宽 | 0.10 mm（区外 0.2） | 阶段 5 的铜皮草图 |
-| DDR3 颗粒球区 | 焊盘 0.38；过孔 0.4 / 0.2；线 0.1016；间距 0.127；不用 0.09 的线和 0.15 的孔 | 还是模板的区内值（`OPEN.md` #4） |
+| DDR3 颗粒球区 | 焊盘 0.38；过孔 0.4 / 0.2；线 0.1016；间距 0.127；不用 0.09 的线和 0.15 的孔 | `BGA_DDR_A`、`BGA_DDR_B` 的 `width = [0.1016, 0.1016]`、`via = [0.40, 0.20]`、`clearance = 0.127` → `bga_width_g2`、`bga_width_inside_g2`、`bga_via_g2`、`bga_clearance_g2`（#130，阶段 4） |
 | 球区外过孔 | 信号换层 0.4 / 0.2，电源 0.5 / 0.3；删掉内层不用的过孔盘；换层过孔中心距 ≥ 0.8 mm（同一对差分过孔 0.60–0.80 例外） | `via_size` 改成最小 0.40 / 0.20（模板 0.45 / 0.20）；中心距由走线工具查 |
 | DDR 线到异网络过孔盘 | 规则区外 ≥ 0.15 mm；球区内不适用 | `ddr3_via_clearance` |
 | 区外 DDR 线宽（按层，正好等于，报错） | 规则区外：`DDR3` 类 L1、L6 0.15，L4 0.134；`DDR3_DIFF` 类 L1、L6 0.104，L4 0.103；碰到规则区的线（含跨边的）按区内规则 | `ddr3_width_outer`、`ddr3_width_l4`、`ddr3_diff_width_outer`、`ddr3_diff_width_l4`（L4 在规则文件里写 `In3.Cu`） |

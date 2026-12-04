@@ -16,10 +16,13 @@ U3 = [8.0, 14.0]
 # file's: make_project writes the profile's area rules for exactly these names.
 [rule_areas]
 margin = 1.0
+# Each area's in-area values (issue 130; decision #48, DESIGN 7; OPEN.md #4): the SoC area takes tracks 0.09 to
+# 0.1016 (0.1016 by default, 0.09 only between two vias) and the profile's via 0.30 / 0.15 and clearance 0.09; the DDR3
+# areas tracks 0.1016 only, vias 0.40 / 0.20, clearance 0.127 (no 0.09 track, no 0.15 hole).
 areas = [
-    { name = "BGA_SOC", ref = "U1", label = "RK3568" },
-    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A" },
-    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B" },
+    { name = "BGA_SOC", ref = "U1", label = "RK3568", width = [0.09, 0.1016] },
+    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A", width = [0.1016, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
+    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B", width = [0.1016, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
 ]
 
 [pads]

@@ -228,7 +228,13 @@ allow_under = ["U1", "U2", "U3"] # bottom parts under these: the agreed back-sid
 [power]
 ground = "GND"                   # the ground net: never routed, a via at each pad (PWR-5)
 # bus_prefix = "<prefix>"        # optional: nets of the bus group, obstacles of the BGA power group
-# nets = ["<net or pattern>", ...]   # optional: the supply nets (the BGA fan-out's supply balls, planning.fanout)
+# The 23 supply nets of the balls (DESIGN 4, #52; OPEN.md #36): the five large ones (L3 blocks) and the 18 small ones
+# (core/fan.toml [[bga.U1.track]] makes those leave as L4 tracks from a via). VDD_CPU_COM (M15) is a feedback line,
+# not a supply: a signal ball of the fan-out.
+nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU",
+        "MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_IMAGE", "VCCA1V8_PMU",
+        "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VCC_3V3", "VDDA0V9_IMAGE",
+        "VDDA0V9_PMU", "VDDA_0V9"]
 
 # Optional: fan.toml in this folder, the BGA fan-out's data (format: planning/fanout/data.py); with it the route step
 # also runs the fan-out check (planning.fanout.check), without it the check is left out. With the fan-out's products

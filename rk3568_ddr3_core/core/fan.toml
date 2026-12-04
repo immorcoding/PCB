@@ -1,0 +1,544 @@
+# The core block's BGA fan-out (stage 4, issue 99): the SoC (U1) and the two DDR3L parts (U2 = A, U3 = B) solved
+# together by planning.fanout (assign -> geometry -> draw -> check; format: Tools/KiCadDesignTools/planning/fanout/data.py).
+# Block coordinates (the SoC centre at (0, 0), x east, y south); a target is BGA-centre mm in board axes. The in-area
+# values (track, clearance, via) are each rule area's own (core/place.toml [rule_areas], issue 130). The products
+# fan_assign.json / fan_geom.json beside this file are never edited by hand: a human intervention is a [[pin]].
+#
+# Layers (DESIGN 3, #33, #53, #59): data only on L1 / L6, a byte lane on one outer layer (bytes 0, 3 on L1, bytes 1, 2
+# on L6); balls of rings 1, 2 leave on L1 from the pad, balls of ring 3 and in go down to L6 inside the ball field
+# (bytes 0, 3: DQ7, DM0, DQ30, DM3 come back to L1 outside the rule area, #53); address, command, control and CK:
+# trunk on L1 (rings 1, 2) or L6 (rings 3 to 6), branches on L4 into the DRAMs (#59); the 18 small supplies leave on
+# L4 from a via (#52); the five large supplies and ground: a via at every ball (#52, PWR-5).
+geo = "out/plan/geo.json"            # planning.bga_dump of the placed board (board folder relative)
+
+[solve]
+seed = 1
+threads = 4
+time = 300
+prove = "count"
+
+[share]
+mode = "auto"                        # one via per ball; two balls of a net on one via only where a pass without left
+balls = 2                            # something (#45 4, PWR-5), each listed
+
+# ---------------------------------------------------------------------------------------------------- the SoC
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+wide = 0.1016                        # 0.1016 wherever the room allows, 0.09 through the narrow places (#48)
+bone = 0.254                         # dog-bones and ties of the supply and ground balls (#48, #52)
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+
+# Power channels (#52): the empty rows K, N, T, W and columns 10, 13, 16, 19 of rings 3 to 7, four on each side,
+# kept for the L3 supply copper: the balls beside them put their vias on the far side.
+[[bga.U1.channel]]
+from = "C10"
+to = "G10"
+[[bga.U1.channel]]
+from = "C13"
+to = "G13"
+[[bga.U1.channel]]
+from = "C16"
+to = "G16"
+[[bga.U1.channel]]
+from = "C19"
+to = "G19"
+[[bga.U1.channel]]
+from = "AB10"
+to = "AF10"
+[[bga.U1.channel]]
+from = "AB13"
+to = "AF13"
+[[bga.U1.channel]]
+from = "AB16"
+to = "AF16"
+[[bga.U1.channel]]
+from = "AB19"
+to = "AF19"
+[[bga.U1.channel]]
+from = "K3"
+to = "K7"
+[[bga.U1.channel]]
+from = "N3"
+to = "N7"
+[[bga.U1.channel]]
+from = "T3"
+to = "T7"
+[[bga.U1.channel]]
+from = "W3"
+to = "W7"
+[[bga.U1.channel]]
+from = "K22"
+to = "K26"
+[[bga.U1.channel]]
+from = "N22"
+to = "N26"
+[[bga.U1.channel]]
+from = "T22"
+to = "T26"
+[[bga.U1.channel]]
+from = "W22"
+to = "W26"
+
+# The 18 small supplies (41 balls, DESIGN 4, #52): a via per ball (to the back-side capacitor), out of the ball
+# field on L4
+[[bga.U1.track]]
+nets = ["MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_IMAGE", "VCCA1V8_PMU",
+        "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VCC_3V3", "VDDA0V9_IMAGE",
+        "VDDA0V9_PMU", "VDDA_0V9"]
+layers = ["L4"]
+
+# Line groups of the SoC: bytes 0, 1 to DRAM A (west), bytes 2, 3 to DRAM B (north) (#34); the 27 nets of the T to the
+# tee via band beyond the A1 corner (#59: north between the two DRAMs' corners, then 45 degrees towards the
+# equal-length centre (-17.79, -21.16)), by the sides N and W. The far end's order is the DRAM's stubs (peer): the
+# report counts inversions. No targets: with a target at the band's start (-12, -12) for the T (and on the DRAMs'
+# T groups) the stubs crowd into the corner and the geometry step found 130 / 135 / 195 places that do not fit
+# (out/stage4, self-check round 1); without, U1 passes its geometry check.
+[[group]]
+name = "u1_byte0"
+bga = "U1"
+nets = ["DDR_DQ[0-7]", "DDR_DM0", "DDR_DQS0_[PN]"]
+layers = ["L1", "L6"]
+sides = ["W"]
+peer = "U2"
+swap = ["DDR_DQ[0-7]"]
+
+[[group]]
+name = "u1_byte1"
+bga = "U1"
+nets = ["DDR_DQ[89]", "DDR_DQ1[0-5]", "DDR_DM1", "DDR_DQS1_[PN]"]
+layers = ["L1", "L6"]
+sides = ["W"]
+peer = "U2"
+swap = ["DDR_DQ[89]", "DDR_DQ1[0-5]"]
+
+[[group]]
+name = "u1_byte2"
+bga = "U1"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N"]
+peer = "U3"
+swap = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]"]
+
+[[group]]
+name = "u1_byte3"
+bga = "U1"
+nets = ["DDR_DQ2[4-9]", "DDR_DQ3[01]", "DDR_DM3", "DDR_DQS3_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N"]
+peer = "U3"
+swap = ["DDR_DQ2[4-9]", "DDR_DQ3[01]"]
+
+[[group]]
+name = "u1_tee"
+bga = "U1"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N", "W"]
+
+# Rings 1, 2 of every DDR ball leave on L1 from the pad; ring 3 and in go down to L6 (#53, #59). DDR_RZQ (H7, to R3 on
+# the back under the package) and DDR_VREFOUT (P8, C25 / C26 on the back) are in the second pin: a via for their
+# back-side parts.
+[[pin]]
+bga = "U1"
+nets = ["DDR_*"]
+rings = [1, 2]
+layer = "L1"
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_*"]
+rings = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- DRAM A (U2)
+# Turned 180: rows J-T (address) north, column 1 east towards the SoC; its rule area 0.1016 / 0.127 / 0.40 / 0.20.
+[bga.U2]
+layers = ["L1", "L4", "L6"]
+bone = 0.254
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+
+[[group]]
+name = "u2_byte0"                    # SoC byte 0 on L1 all the way (0 vias at the DRAM)
+bga = "U2"
+nets = ["DDR_DQ[0-7]", "DDR_DM0", "DDR_DQS0_[PN]"]
+layers = ["L1"]
+sides = ["E", "S"]
+peer = "U1"
+
+[[group]]
+name = "u2_byte1"                    # SoC byte 1 on L6 (the via under the DRAM)
+bga = "U2"
+nets = ["DDR_DQ[89]", "DDR_DQ1[0-5]", "DDR_DM1", "DDR_DQS1_[PN]"]
+layers = ["L6"]
+sides = ["E"]
+peer = "U1"
+
+[[group]]
+name = "u2_tee"                      # the branches from the tee via band, on L4 (#59)
+bga = "U2"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L4"]
+sides = ["N", "E"]
+
+# ZQ (R1 on the back beside the ball), VREFCA and VREFDQ (their 1 nF on the back): a via
+[[pin]]
+bga = "U2"
+nets = ["DDR_ZQ_A", "DDR_VREFCA", "DDR_VREFOUT"]
+layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- DRAM B (U3)
+# Turned 270: rows J-T (address) west, column 9 south towards the SoC.
+[bga.U3]
+layers = ["L1", "L4", "L6"]
+bone = 0.254
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+
+[[group]]
+name = "u3_byte2"                    # SoC byte 2 on L6
+bga = "U3"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layers = ["L6"]
+sides = ["S"]
+peer = "U1"
+
+[[group]]
+name = "u3_byte3"                    # SoC byte 3 on L1
+bga = "U3"
+nets = ["DDR_DQ2[4-9]", "DDR_DQ3[01]", "DDR_DM3", "DDR_DQS3_[PN]"]
+layers = ["L1"]
+sides = ["S", "E"]
+peer = "U1"
+
+[[group]]
+name = "u3_tee"
+bga = "U3"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L4"]
+sides = ["W", "S"]
+
+[[pin]]
+bga = "U3"
+nets = ["DDR_ZQ_B", "DDR_VREFCA", "DDR_VREFOUT"]
+layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- official vias
+# The SoC supply and ground vias the 57 back-side capacitors need, at the official sites (OPEN.md #42; LP4X template
+# board, lib/soc_decap_official.csv, lib/soc_vias_official.csv), made by probes/stage4/official_pins.py: the vias on
+# the site lattice, not on a power-channel site (#52), one ball each.
+# >>> official via pins (probes/stage4/official_pins.py --mode all): 77 of the 95 vias the 57 capacitors need
+[[pin]]
+bga = "U1"
+balls = ["H9"]
+site = "SW"            # VCC_DDR via (-3.900, -3.900) of C53
+[[pin]]
+bga = "U1"
+balls = ["H20"]
+site = "NE"            # VCC_1V8 via (3.900, -4.550) of C85
+[[pin]]
+bga = "U1"
+balls = ["H22"]
+site = "NE"            # VCCA_1V8 via (5.200, -4.550) of C73
+[[pin]]
+bga = "U1"
+balls = ["J9"]
+site = "SW"            # VCC_DDR via (-3.900, -3.250) of C53
+[[pin]]
+bga = "U1"
+balls = ["J15"]
+site = "SE"            # VDD_CPU via (0.650, -3.250) of C30
+[[pin]]
+bga = "U1"
+balls = ["K13"]
+site = "NE"            # GND via (-0.650, -3.250) of C30
+[[pin]]
+bga = "U1"
+balls = ["K14"]
+site = "NE"            # GND via (0.000, -3.250) of C30
+[[pin]]
+bga = "U1"
+balls = ["K15"]
+site = "SE"            # VDD_CPU via (0.650, -2.600) of C30
+[[pin]]
+bga = "U1"
+balls = ["K16"]
+site = "NE"            # VDD_CPU via (1.300, -3.250) of C30
+[[pin]]
+bga = "U1"
+balls = ["K17"]
+site = "NE"            # VDD_CPU via (1.950, -3.250) of C28
+[[pin]]
+bga = "U1"
+balls = ["K18"]
+site = "NE"            # VDD_CPU via (2.600, -3.250) of C28
+[[pin]]
+bga = "U1"
+balls = ["K19"]
+site = "SE"            # GND via (3.246, -2.596) of C29
+[[pin]]
+bga = "U1"
+balls = ["L8"]
+site = "SW"            # GND via (-4.550, -1.950) of C51
+[[pin]]
+bga = "U1"
+balls = ["L9"]
+site = "SW"            # VCC_DDR via (-3.900, -1.950) of C51
+[[pin]]
+bga = "U1"
+balls = ["L11"]
+site = "SE"            # GND via (-1.950, -1.950) of C36
+[[pin]]
+bga = "U1"
+balls = ["L12"]
+site = "SE"            # VDD_LOGIC via (-1.300, -1.950) of C36
+[[pin]]
+bga = "U1"
+balls = ["L13"]
+site = "NE"            # GND via (-0.650, -2.600) of C30
+[[pin]]
+bga = "U1"
+balls = ["L14"]
+site = "NE"            # GND via (0.000, -2.600) of C30
+[[pin]]
+bga = "U1"
+balls = ["L16"]
+site = "NE"            # VDD_CPU via (1.300, -2.600) of C30
+[[pin]]
+bga = "U1"
+balls = ["L17"]
+site = "NE"            # VDD_CPU via (1.950, -2.600) of C29
+[[pin]]
+bga = "U1"
+balls = ["L18"]
+site = "NE"            # VDD_CPU via (2.600, -2.600) of C29
+[[pin]]
+bga = "U1"
+balls = ["L19"]
+site = "SE"            # GND via (3.250, -1.950) of C29
+[[pin]]
+bga = "U1"
+balls = ["M11"]
+site = "NW"            # GND via (-2.600, -1.950) of C36
+[[pin]]
+bga = "U1"
+balls = ["M16"]
+site = "SE"            # GND via (1.300, -1.300) of C46
+[[pin]]
+bga = "U1"
+balls = ["M17"]
+site = "NE"            # VDD_CPU via (1.950, -1.950) of C29
+[[pin]]
+bga = "U1"
+balls = ["M18"]
+site = "SW"            # GND via (1.950, -1.300) of C46
+[[pin]]
+bga = "U1"
+balls = ["M19"]
+site = "SE"            # VDD_NPU via (3.250, -1.300) of C46
+[[pin]]
+bga = "U1"
+balls = ["N16"]
+site = "SW"            # VDD_LOGIC via (0.650, -0.650) of C35
+[[pin]]
+bga = "U1"
+balls = ["N17"]
+site = "SW"            # GND via (1.300, -0.650) of C46
+[[pin]]
+bga = "U1"
+balls = ["N18"]
+site = "SW"            # GND via (1.950, -0.650) of C46
+[[pin]]
+bga = "U1"
+balls = ["N19"]
+site = "NW"            # VDD_NPU via (2.600, -1.300) of C46
+[[pin]]
+bga = "U1"
+balls = ["P9"]
+site = "NW"            # USB_AVDD_1V8 via (-3.900, -0.650) of C63
+[[pin]]
+bga = "U1"
+balls = ["P11"]
+site = "NW"            # VDDA_0V9 via (-2.600, -0.650) of C98
+[[pin]]
+bga = "U1"
+balls = ["P13"]
+site = "SW"            # VDD_LOGIC via (-1.300, 0.000) of C37
+[[pin]]
+bga = "U1"
+balls = ["P16"]
+site = "SW"            # VDD_LOGIC via (0.650, 0.000) of C33
+[[pin]]
+bga = "U1"
+balls = ["P17"]
+site = "SW"            # GND via (1.300, 0.000) of C33
+[[pin]]
+bga = "U1"
+balls = ["P18"]
+site = "NE"            # VDD_NPU via (2.600, -0.650) of C46
+[[pin]]
+bga = "U1"
+balls = ["P19"]
+site = "NE"            # VDD_NPU via (3.250, -0.650) of C46
+[[pin]]
+bga = "U1"
+balls = ["P20"]
+site = "NE"            # VDD_NPU via (3.900, -0.650) of C45
+[[pin]]
+bga = "U1"
+balls = ["P23"]
+site = "SE"            # USB_AVDD_1V8 via (5.850, 0.000) of C62
+[[pin]]
+bga = "U1"
+balls = ["R10"]
+site = "NW"            # GND via (-3.250, 0.000) of C37
+[[pin]]
+bga = "U1"
+balls = ["R11"]
+site = "NW"            # GND via (-2.600, 0.000) of C37
+[[pin]]
+bga = "U1"
+balls = ["R12"]
+site = "SE"            # VDD_LOGIC via (-1.300, 0.650) of C37
+[[pin]]
+bga = "U1"
+balls = ["R13"]
+site = "SE"            # VDD_GPU via (-0.650, 0.650) of C40
+[[pin]]
+bga = "U1"
+balls = ["R14"]
+site = "SE"            # GND via (0.000, 0.650) of C40
+[[pin]]
+bga = "U1"
+balls = ["R16"]
+site = "SW"            # VDD_LOGIC via (0.650, 0.650) of C34
+[[pin]]
+bga = "U1"
+balls = ["R17"]
+site = "SW"            # GND via (1.300, 0.650) of C34
+[[pin]]
+bga = "U1"
+balls = ["R18"]
+site = "SW"            # GND via (1.950, 0.650) of C34
+[[pin]]
+bga = "U1"
+balls = ["R20"]
+site = "SE"            # VDDA_0V9 via (3.900, 0.650) of C101
+[[pin]]
+bga = "U1"
+balls = ["T12"]
+site = "NW"            # VDD_LOGIC via (-1.950, 0.650) of C37
+[[pin]]
+bga = "U1"
+balls = ["T13"]
+site = "SE"            # VDD_GPU via (-0.650, 1.300) of C40
+[[pin]]
+bga = "U1"
+balls = ["T14"]
+site = "SE"            # GND via (0.000, 1.300) of C40
+[[pin]]
+bga = "U1"
+balls = ["T16"]
+site = "SW"            # VDD_LOGIC via (0.650, 1.300) of C34
+[[pin]]
+bga = "U1"
+balls = ["T17"]
+site = "SE"            # GND via (1.950, 1.300) of C34
+[[pin]]
+bga = "U1"
+balls = ["U6"]
+site = "SE"            # GND via (-5.200, 1.950) of C61
+[[pin]]
+bga = "U1"
+balls = ["U7"]
+site = "SE"            # GND via (-4.550, 1.950) of C61 C80
+[[pin]]
+bga = "U1"
+balls = ["U11"]
+site = "SE"            # VDD_GPU via (-1.950, 1.950) of C42
+[[pin]]
+bga = "U1"
+balls = ["U12"]
+site = "NE"            # VDD_GPU via (-1.300, 1.300) of C42
+[[pin]]
+bga = "U1"
+balls = ["U13"]
+site = "SW"            # VDD_GPU via (-1.300, 1.950) of C42
+[[pin]]
+bga = "U1"
+balls = ["U14"]
+site = "SE"            # GND via (0.000, 1.950) of C41
+[[pin]]
+bga = "U1"
+balls = ["U15"]
+site = "SE"            # GND via (0.650, 1.950) of C41
+[[pin]]
+bga = "U1"
+balls = ["U16"]
+site = "NE"            # GND via (1.300, 1.300) of C34
+[[pin]]
+bga = "U1"
+balls = ["U17"]
+site = "SW"            # GND via (1.300, 1.950) of C90
+[[pin]]
+bga = "U1"
+balls = ["U20"]
+site = "SE"            # VDDA_0V9 via (3.900, 1.950) of C102
+[[pin]]
+bga = "U1"
+balls = ["U21"]
+site = "SE"            # VDDA_0V9 via (4.550, 1.950) of C102
+[[pin]]
+bga = "U1"
+balls = ["U22"]
+site = "SE"            # VCCA_1V8 via (5.200, 1.950) of C75
+[[pin]]
+bga = "U1"
+balls = ["U23"]
+site = "SE"            # GND via (5.850, 1.950) of C75
+[[pin]]
+bga = "U1"
+balls = ["V14"]
+site = "SE"            # GND via (0.000, 2.600) of C56
+[[pin]]
+bga = "U1"
+balls = ["V15"]
+site = "SE"            # GND via (0.650, 2.600) of C55
+[[pin]]
+bga = "U1"
+balls = ["V17"]
+site = "NE"            # VDDA0V9_IMAGE via (1.950, 1.950) of C90
+[[pin]]
+bga = "U1"
+balls = ["V19"]
+site = "NE"            # VDDA0V9_PMU via (3.250, 1.950) of C95
+[[pin]]
+bga = "U1"
+balls = ["W14"]
+site = "SE"            # MIPI_AVDD_0V9 via (0.000, 3.250) of C56
+[[pin]]
+bga = "U1"
+balls = ["W18"]
+site = "SW"            # VCCA1V8_IMAGE via (1.950, 3.250) of C66
+[[pin]]
+bga = "U1"
+balls = ["Y14"]
+site = "SE"            # MIPI_AVDD_1V8 via (0.000, 3.900) of C59
+[[pin]]
+bga = "U1"
+balls = ["Y18"]
+site = "NE"            # GND via (2.600, 3.250) of C92
+[[pin]]
+bga = "U1"
+balls = ["Y20"]
+site = "SE"            # VCC3V3_PMU via (3.900, 3.900) of C64
+[[pin]]
+bga = "U1"
+balls = ["AA14"]
+site = "SE"            # GND via (0.000, 4.550) of C59
+# <<< official via pins

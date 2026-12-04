@@ -29,6 +29,8 @@ per phase are {(violation type, rule name or None)}: static = the hand-written r
 (the same here: no length groups yet).
 """
 
+from Tools.KiCadDesignTools.project import make_project
+
 # the profile's rule-area boxes (templates/C-bga-065/rules_cases.py AREAS): BGA_SOC, BGA_DDR_A, BGA_DDR_B in that order
 AREA_SPOTS = [(19.0, 20.0), (37.0, 17.0), (94.0, 12.0)]     # a free spot in each, clear of the profile's cases
 
@@ -59,13 +61,16 @@ def cases(f, cfg, X):
     f.pad("P85", "N85", X, 74, 0.5)
     f.trk(f.class_net("DDR3"), (X - 1.5, 74 + 0.25 + 0.14 + 0.075), (X + 1.5, 74 + 0.25 + 0.14 + 0.075), 0.15)
 
-    # ---- inside each rule area the rule does not apply: a 0.09 DDR line 0.13 from another net's via pad (the hole
-    # still 0.2 or more from the line). The SoC area with its small via, the DDR3 areas with 0.40 / 0.20.
+    # ---- inside each rule area the rule does not apply: a DDR line at the area's narrowest width 0.13 from another
+    # net's via of the area's size (0.13 is at least each area's clearance; the hole still 0.2 or more from the line).
+    # Each area's own values (issue 130, place.toml [rule_areas]): the SoC area 0.09 with 0.30 / 0.15, the DDR3 areas
+    # 0.1016 with 0.40 / 0.20 (OPEN.md #4).
     names = cfg.rule_areas()
+    grp = {n: (sfx, v) for sfx, ns, v in make_project.area_groups(cfg) for n in ns}
     for i, (name, (x, y)) in enumerate(zip(names, AREA_SPOTS)):
-        via = (0.30, 0.15) if i == 0 else (0.40, 0.20)
-        near_via("d1%d" % i, "DDR3 类 0.09 的线到别的网络的过孔盘 0.13，在规则区 %s 内：不适用" % name, "DDR3", 0.09, 0.13, x, y,
-                 via=via)
+        a = grp[name][1]
+        near_via("d1%d" % i, "DDR3 类 %g 的线到别的网络的过孔盘 0.13，在规则区 %s 内：不适用" % (a.w, name), "DDR3", a.w, 0.13,
+                 x, y, via=tuple(a.via))
 
     # ---- DDR track widths outside the rule areas, per layer (ddr3_width_outer / _l4, ddr3_diff_width_outer / _l4):
     # rows y 72 (L1), 76 (L4), 78 (L6) at x = X, X + 6, ...; each a 3 mm track of a class net
@@ -94,15 +99,17 @@ def cases(f, cfg, X):
 
     # ---- inside the rule areas the outside widths do not apply: the area rules stay in force
     for i, (name, (x1, y1)) in enumerate(zip(names, [(12, 17), (32, 15), (88, 10)])):
-        f.case("a2%d" % i, "DDR3 类 0.09 整段在规则区 %s 内（L1）：区外线宽规则不适用" % name)
-        f.trk(f.class_net("DDR3"), (x1, y1), (x1 + 4, y1), 0.09)
+        w = grp[name][1].w                                   # the area's narrowest width (issue 130)
+        f.case("a2%d" % i, "DDR3 类 %g 整段在规则区 %s 内（L1）：区外线宽规则不适用" % (w, name))
+        f.trk(f.class_net("DDR3"), (x1, y1), (x1 + 4, y1), w)
     first = names[0]
     f.case("a23", "DDR3_DIFF 类 0.09 整段在规则区 %s 内（L4）：区外线宽规则不适用" % first)
     f.trk(f.class_net("DDR3_DIFF"), (12, 18), (16, 18), 0.09, "L4")
     f.case("a24", "DDR3 类 0.09 出规则区 %s 0.3 mm 后换成 0.15（脚本的换宽做法）" % first)
     net = f.class_net("DDR3")
     f.trk(net, (19, 13), (22.3, 13), 0.09); f.trk(net, (22.3, 13), (26, 13), 0.15)
-    f.case("a25", "DDR3 类 0.15 整段在规则区 %s 内：报的是区内规则，不是区外线宽" % names[1], {(W, "bga_width_inside")})
+    f.case("a25", "DDR3 类 0.15 整段在规则区 %s 内：报的是区内规则，不是区外线宽" % names[1],
+           {(W, "bga_width_inside" + grp[names[1]][0])})
     f.trk(f.class_net("DDR3"), (32, 16), (36, 16), 0.15)
 
     # ---- a net in two net classes (a DDR class and PWR, as VDD_CPU_COM would be by PWR's pattern VDD*): the DDR
