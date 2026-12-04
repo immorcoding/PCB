@@ -9,8 +9,9 @@ placed beside another.
 
 Local frame (mm): origin at [board] origin of board.toml, x right, y down. Rotations are KiCad footprint orientations
 in degrees (counter-clockwise seen from the top). Re-running moves every part listed in [parts] back to its table
-position, redraws Edge.Cuts (a rectangle with rounded corners, [outline]), the rule areas ([rule_areas]: package
-body + margin) and their F.Cu no-pour keep-outs, and parks every part that is not listed in rows below the board.
+position, redraws Edge.Cuts (a rectangle, [outline]: corners rounded by corner_r, square with corner_r = 0: four
+lines, no arc), the rule areas ([rule_areas]: package body + margin) and their F.Cu no-pour keep-outs, and parks every
+part that is not listed in rows below the board.
 A fourth element "B" puts a part on the bottom. A part can instead be placed beside another one, on any side and for
 any number of parts (several main chips, memories on several sides):
     REF = { west_of = "U1", gap = 7.5, rot = 0, along = -4.0, name = "MEM_W" }
@@ -56,6 +57,10 @@ class Plan:
         self.cfg, self.field = cfg, field
         o = d["outline"]
         self.width, self.height, self.corner_r = o["width"], o["height"], o["corner_r"]
+        half = min(self.width, self.height) / 2
+        if not 0 <= self.corner_r < half:
+            raise config.ConfigError("%s: [outline] corner_r = %g: from 0 (square corners) to below half the shorter "
+                                     "side (%g)" % (DATA, self.corner_r, half))
         self.holes = list(d.get("holes", {}).get("refs", []))
         self.bodies = {k: tuple(v) for k, v in d.get("bodies", {}).items()}
         self.margin = d.get("rule_areas", {}).get("margin", 0.0)
@@ -189,6 +194,9 @@ def pad_field(fps):
 
 
 def outline(board, plan, V):
+    """Edge.Cuts: four lines and, with [outline] corner_r > 0, four quarter arcs at the corners. corner_r = 0 (a
+    square-cornered board) draws the four lines only: an arc of radius 0 is an invalid outline to KiCad's DRC (issue
+    147, docs/tools.md K84)."""
     import pcbnew
     from pcbnew import FromMM as mm
     w, h, r = plan.width, plan.height, plan.corner_r
@@ -205,7 +213,8 @@ def outline(board, plan, V):
         s.SetArcGeometry(V(*pt(a0)), V(*pt(a0 + 45)), V(*pt(a0 + 90)))
         s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(EDGE_WIDTH)); board.Add(s)
     seg((r, 0), (w - r, 0)); seg((w, r), (w, h - r)); seg((w - r, h), (r, h)); seg((0, h - r), (0, r))
-    arc((r, r), 180); arc((w - r, r), 270); arc((w - r, h - r), 0); arc((r, h - r), 90)
+    if r > 0:
+        arc((r, r), 180); arc((w - r, r), 270); arc((w - r, h - r), 0); arc((r, h - r), 90)
 
 
 def rule_areas(board, plan):

@@ -25,6 +25,17 @@ flip. Expected values by hand (mm):
      derived table's stock source (the sketch's), the board's built from make_project.plan_footprints' texts.
      One case each: rotated 90 (U2), on the back (U1: a top-side reading would give U3 y 4.8, U5 y -6.2), an origin
      off the ball field's centre (U2, U4).
+  the placement picture (issue 147: a board without a copper sketch got no picture at all; sketch_view.pictures, what
+  main draws, decided before matplotlib is imported):
+     P1 J's and C's folders (no [copper] sketch): one picture place.png, no layer; its parts every part of place.toml
+        (C: core/place.toml's) but the holes, each at the placement step's position, rotation and side (0.001);
+        main(cfg, out) gets as far as importing matplotlib (KiCad's python has none: ModuleNotFoundError naming it,
+        nothing raised before)
+     P2 C's folder with [copper] sketch naming a sketch of `whole` regions only: one place.png, its title naming the
+        sketch
+     P3 templates/demo_board (a sketch with drawn regions on L1 and L5): copper_L1.png and copper_L5.png with the
+        titles as before issue 147 (the layers that have drawn regions, the `whole` nets named), no parts drawn
+     P4 must fail: [copper] sketch naming a file that does not exist: ConfigError naming it
   must fail (the sketch: ConfigError, no position, never the body):
      E1 A1_ORIGIN_4x3.kicad_mod removed: names every place looked in (benchlib.pretty file, made and derived tables,
         KiCad's stock library)
@@ -108,6 +119,33 @@ def core_folder(tmp, name):
     return d
 
 
+def placement_picture(d, P, tag, fails):
+    """P1 on folder d (no copper sketch) against the placement step's positions P: the one picture's parts."""
+    cfg = config.load(d)
+    plan, _regions, pics = sketch_view.pictures(cfg)
+    if [(p["file"], p["layer"]) for p in pics] != [("place.png", None)]:
+        fails.append("P1 %s: pictures %r, expected one place.png" % (tag, [(p["file"], p["layer"]) for p in pics]))
+        return 0
+    got = {ref: (xy, rot % 360, back) for ref, xy, rot, back, _body in pics[0]["parts"]}
+    want_refs = sorted(r for r in cfg.placement()["parts"] if r not in plan.holes)
+    if sorted(got) != want_refs:
+        fails.append("P1 %s: parts %s, expected %s" % (tag, sorted(got), want_refs))
+    for ref, (xy, rot, back) in got.items():
+        p = P.get(ref)
+        if not (p and near(xy, p[:2]) and rot == p[2] and back == p[3]):
+            fails.append("P1 %s %s: picture %r, placement step %r" % (tag, ref, (xy, rot, back), p))
+    try:
+        sketch_view.main(cfg, os.path.join(d, "out", "sketch"))
+        if not os.path.isfile(os.path.join(d, "out", "sketch", "place.png")):     # a python with matplotlib draws it
+            fails.append("P1 %s: main wrote no place.png" % tag)
+    except ModuleNotFoundError as e:
+        if e.name != "matplotlib":
+            fails.append("P1 %s: main raised %r before drawing" % (tag, e))
+    except Exception as e:                          # noqa: anything else is raised before drawing
+        fails.append("P1 %s: main raised %s: %s before drawing" % (tag, type(e).__name__, e))
+    return len(got)
+
+
 def sketch_error(d):
     try:
         sketch_view.sketch_plan(config.load(d))
@@ -160,6 +198,7 @@ def main():
             s, p = sk.get(ref), P.get(ref)
             if not (near(s[:2], p[:2]) and s[2] == p[2] and near(s[:2], exp[:2]) and s[2] == exp[2]):
                 fails.append("J %s: sketch %r, placement step %r, expected %r" % (ref, s, p and p[:3], exp))
+        n_pic = placement_picture(dj, P, "J", fails)
 
         # C: the core block: back side, turned, origin off the ball field's centre; made and derived footprints
         dc = core_folder(tmp, "c")
@@ -181,6 +220,29 @@ def main():
                                      for n, w in where.items()},
              {"A1_ORIGIN_4x3": "A1_ORIGIN_4x3.kicad_mod", "GRID_MADE_2x5": "[[footprints.made]] GRID_MADE_2x5",
               "BGA-96_DERIVED_PAD0.35": STOCK[1] + ".kicad_mod"})
+        n_pic += placement_picture(dc, P, "C", fails)
+
+        # P2: a copper sketch of `whole` regions only; P3: a sketch with drawn regions (the demo board); P4: no file
+        open(os.path.join(dc, "copper.sketch"), "w", encoding="utf-8").write("region L1_GND GND L1 whole\n")
+        open(os.path.join(dc, "board.toml"), "a", encoding="utf-8").write('\n[copper]\nsketch = "copper.sketch"\n')
+        _p, _r, pics = sketch_view.pictures(config.load(dc))
+        want("P2 pictures (sketch without a drawn region)", [(p["file"], p["layer"], "no drawn region in copper.sketch" in p["title"])
+                                                             for p in pics], [("place.png", None, True)])
+        demo = config.load(os.path.join(paths.REPO, "templates", "demo_board"))
+        regions = sketch_view.read_sketch(demo.path(demo.need("copper.sketch")))
+        _p, _r, pics = sketch_view.pictures(demo)
+        want("P3 demo board pictures", [(p["file"], p["layer"], p["title"], p["parts"]) for p in pics],
+             [("copper_L1.png", "L1", "L1: drawn regions; the rest of the layer is GND", None),
+              ("copper_L5.png", "L5", "L5: drawn regions; the rest of the layer is GND", None)])
+        want("P3 demo board regions handed to the drawing", _r, regions)
+        s = open(os.path.join(dc, "board.toml"), encoding="utf-8").read()
+        open(os.path.join(dc, "board.toml"), "w", encoding="utf-8").write(s.replace('sketch = "copper.sketch"', 'sketch = "gone.sketch"'))
+        try:
+            sketch_view.pictures(config.load(dc))
+            fails.append("P4 (no sketch file): no error")
+        except config.ConfigError as e:
+            if "gone.sketch" not in str(e):
+                fails.append("P4 (no sketch file): %s" % e)
 
         # must fail
         d1 = core_folder(tmp, "e1")
@@ -223,8 +285,11 @@ def main():
         print("OK sketch_balls: ball_field.box = pcbnew's flip and turn in %d cases (3 footprints x 4 rotations x 2 "
               "sides); sketch = placement step (%.3f mm): tests/place J U2 (7.8, 21), U3 (21, 7.8) rot 90; core block "
               "U2 (25, 20) rot 90, U3 (20, 22.8), U4 (14.5, 20), U5 (20, 11.8) rot 270 beside U1 on the back (origin at "
-              "A1; own library, made and derived sources); must fail: no file (every place named), no pads, no "
-              "library name, part not on the board, no board file" % (cases, TOL))
+              "A1; own library, made and derived sources); without a copper sketch one placement picture, its %d parts "
+              "where the placement step puts them (J and C; a sketch of whole regions only: the same), main up to "
+              "matplotlib; the demo board's sketch: copper_L1 / copper_L5 as before; must fail: no file (every place "
+              "named), no pads, no library name, part not on the board, no board file, no sketch file"
+              % (cases, TOL, n_pic))
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
