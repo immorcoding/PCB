@@ -111,8 +111,6 @@ Issue 169, only with the new keys:
   [cost] tie_gain  a tie (orthogonal, and diagonal with plane_via) need not feed a ball (`_policy(free=True)`, in the
               main model and the placeholders' level, not in the placing model) and each earns tie_gain: the ties are
               as many as the strips and sites the signals leave, and the solver leaves them where it costs nothing.
-  [cost] piece  (with tie_gain) per [[plane]] net a single-source flow from a root ball over the chosen ties and shared
-              vias; each ball it does not reach costs `piece` (_pieces).
   [cost] ring  the placeholders' second solve weighs each placeholder via by its ring (ring k: ring[k - 1], else 1).
 """
 import collections, json, math, os, re, sys, time, warnings
@@ -187,14 +185,13 @@ def cost_bound(P, B):
         total += P.cost["plane_via"] * sum(1 for b in B.balls.values() if b.kind == "plane" and b.policy is not None)
     if P.cost["tie_gain"]:                                   # issue 169: every tie a gain, every ball reached by the flow
         total += P.cost["tie_gain"] * (len(B.tie_cands) + len(B.diag_cands))
-        total += P.cost["piece"] * sum(1 for b in B.balls.values() if b.kind == "plane" and b.policy is not None)
     return total
 
 
 def weights(P, B, capacity):
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
-                     "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "piece": 0.0, "ring": None}
+                     "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -484,47 +481,6 @@ def _keep_off(M, B, x, site_terms, u):
                 M.con([(xe, 1.0)] + other, -INF, 1.0)
 
 
-def _pieces(M, B, pol, tx, ap, cost):
-    """Issue 169 item 2 (measured): one piece per [[plane]] net, softly. Per net a single-source flow from a root ball
-    (the one with the most neighbours of its net, then the nearest the centre) over the chosen ties (both ways, at most
-    the net's balls on a chosen tie) and the shared vias (ball -> via -> ball over chosen dog-bones); each other ball
-    takes r[b] <= 1 of it and every unit of r earns `cost` (a ball the flow does not reach costs `cost`)."""
-    ends = {}
-    for p, q in B.tie_cands:
-        ends[B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))] = (p, q)
-    by_net = collections.defaultdict(list)
-    for b in pol:
-        by_net[b.net].append(b.name)
-    for net, names in sorted(by_net.items()):
-        mine = set(names)
-        n = float(len(names))
-        bal = collections.defaultdict(list)
-
-        def arc(a_, b_, var):
-            g1, g2 = M.var(ub=n), M.var(ub=n)
-            M.con([(g1, 1.0), (g2, 1.0), (var, -n)], -INF, 0.0)
-            bal[a_] += [(g1, -1.0), (g2, 1.0)]
-            bal[b_] += [(g1, 1.0), (g2, -1.0)]
-        deg = collections.Counter()
-        for e, var in tx.items():
-            p, q = (e[2], e[3]) if e[0] == "d" else ends[e]
-            if p in mine and q in mine:
-                arc(p, q, var)
-                deg[p] += 1
-                deg[q] += 1
-        for (name, s), var in ap.items():
-            if name in mine:
-                arc(name, ("via", s), var)
-        root = min(names, key=lambda m: (-deg[m], math.hypot(*B.xy(B.balls[m].c, B.balls[m].r)), m))
-        r = {m: M.var(gain=cost) for m in names if m != root}
-        for m, var in r.items():
-            M.con(bal[m] + [(var, -1.0)], 0.0, 0.0)          # in - out = r[m]
-        M.con(bal[root] + [(var, 1.0) for var in r.values()], 0.0, 0.0)   # the root sends what the others take
-        for k, terms in bal.items():
-            if isinstance(k, tuple):
-                M.con(terms, 0.0, 0.0)
-
-
 def tie_key(B, p, q):
     """The model's key of a tie between the balls p and q: the strip of an orthogonal one, ("d", site, p, q) of a
     diagonal one (issue 167)."""
@@ -712,8 +668,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if w.get("tie_gain"):                                # issue 169: every tie is worth tie_gain
             for var in tx.values():
                 M.gain(var, w["tie_gain"])
-        if w.get("piece") and P.cost.get("tie_gain", 0) > 0:     # issue 169 item 2 (measured, PIECE_FLOW)
-            _pieces(M, B, pol, tx, ap, w["piece"])
         for var in ap.values():
             if w["tied"] - w["share"]:
                 M.gain(var, w["tied"] - w["share"])

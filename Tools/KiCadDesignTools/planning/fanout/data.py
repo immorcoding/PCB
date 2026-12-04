@@ -49,8 +49,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # what a signal pays to give way: [cost] via (5) over the ties one track can take
                                      # (about two per step it runs on the pad layer), and near [cost] length x pitch
                                      # (0.065 at 0.65 mm) if no track may take a longer way for it
-    piece = 0.0                      # (issue 169, needs tie_gain) per [[plane]] ball a one-piece flow from the net's root
-                                     # ball does not reach (soft; docs/tools.md has its measurement)
     ring = [10, 10]                  # (issue 169) the placeholders' second solve: a placeholder via of ring k weighs
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     [geometry]                       # (issue 161) the geometry step's preferences
@@ -196,7 +194,7 @@ CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
-        "tie_gain": 0.0, "piece": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
+        "tie_gain": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
 GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
 REF_PLANE = ("vias", "pieces", "largest")
@@ -602,8 +600,8 @@ def load(board_dir, fan_path=None, geo=None):
                 any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in lay.values()):
             raise FanError("%s: [cost] layer = %r ({signal layer = cost >= 0}, signal layers %s)" % (fan_path, lay, " ".join(P.signal_layers)))
         P.cost["layer"] = {L: float(v) for L, v in lay.items()}
-    # issue 169: [cost] tie_gain, piece (numbers >= 0), ring ([weight >= 0 per ring, the first ring first])
-    for k in ("tie_gain", "piece"):
+    # issue 169: [cost] tie_gain (a number >= 0), ring ([weight >= 0 per ring, the first ring first])
+    for k in ("tie_gain",):
         if isinstance(P.cost[k], bool) or not isinstance(P.cost[k], (int, float)) or P.cost[k] < 0:
             raise FanError("%s: [cost] %s = %r (a number >= 0)" % (fan_path, k, P.cost[k]))
         P.cost[k] = float(P.cost[k])
@@ -612,8 +610,6 @@ def load(board_dir, fan_path=None, geo=None):
         if not isinstance(rg, list) or not rg or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in rg):
             raise FanError("%s: [cost] ring = %r (a list of weights >= 0, ring 1 first)" % (fan_path, rg))
         P.cost["ring"] = [float(v) for v in rg]
-    if P.cost["piece"] and not P.cost["tie_gain"]:
-        raise FanError("%s: [cost] piece needs tie_gain > 0 (ties that need not feed a ball)" % fan_path)
     if P.solve["prove"] not in ("count", "all"):
         raise FanError("%s: solve.prove is %r (count or all)" % (fan_path, P.solve["prove"]))
     if P.share["mode"] not in ("never", "auto", "always"):
