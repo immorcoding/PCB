@@ -361,7 +361,7 @@ def unit_angle(B, L, name, way):
     return start_angle(B, L, name, way[-1])
 
 
-def pair_records(B, balls, units, vias, crossed=()):
+def pair_records(B, balls, units, vias, crossed=(), split_why=None):
     """The product's pairs (issue 160): per pair its layer, side, whether it leaves as one unit, where its two tracks
     meet and how many steps each runs alone, the model's estimate of the lone lengths (pad or via to the first node,
     then a pitch per step), the two exits' centre distance and the tracks whose exits lie between, and why a pair is
@@ -396,10 +396,14 @@ def pair_records(B, balls, units, vias, crossed=()):
             rec["uncoupled"] = est
         elif not (dp["layer"] and dq["layer"]):
             rec["why"] = "left"
-        elif [p, q] in crossed:
-            rec["why"] = "cross"
         elif not data.pair_ready(B, p, q):
             rec["why"] = "group"
+        elif split_why is not None and p in split_why:       # issue 164: the path model forced to the unit says why
+            rec["why"] = split_why[p]["why"]
+            if split_why[p].get("balls"):
+                rec["for"] = split_why[p]["balls"]
+        elif [p, q] in crossed:
+            rec["why"] = "cross"
         else:
             ends = []
             for n in (p, q):
@@ -411,8 +415,10 @@ def pair_records(B, balls, units, vias, crossed=()):
     return recs
 
 
-WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点",
-       "room": "通道里没有宽 2 的路（拆开出，代价 [cost] split）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出"}
+WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
+       "room": "这些过孔位下没有成对出到规则区边的路（几何上不可能）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出",
+       "ball": "成对出就有别的球出不来", "time": "路径求解到时间上限", "layout": "成对的路有，排出来仍交叉或掉头（缺陷）",
+       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）"}
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
@@ -447,23 +453,26 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
 def unit_faults(B, L, paths, lanes, units_L, crossings):
     """Issue 160: the units of one layer whose two tracks, as laid out, are not side by side in the same order on
     every strip after their meeting node, cross another track, or turn back within one cell (a U-turn: no room for
-    the inner and the outer track of a pair at the fine pitches). -> {P ball of such a unit}."""
-    bad = set()
-    crossed = {n for c in crossings for n in c["balls"]}
+    the inner and the outer track of a pair at the fine pitches). -> {P ball of such a unit: what is wrong} (issue 164:
+    "crosses <ball>", "parts", "turns back", "apart" (not side by side), "sides" (they change sides))."""
+    bad = {}
+    crossed = collections.defaultdict(set)
+    for c in crossings:
+        crossed[c["balls"][0]].add(c["balls"][1]), crossed[c["balls"][1]].add(c["balls"][0])
     for p, u in units_L.items():
         a, b = u["pair"]
         if a in crossed or b in crossed or a not in paths or b not in paths:
-            bad.add(p)
+            bad[p] = "crosses " + " ".join(sorted((crossed[a] | crossed[b]) - {a, b}))
             continue
         na, nb = [tuple(x) for x in paths[a]], [tuple(x) for x in paths[b]]
         m = tuple(u["meet"])
         if m not in na or m not in nb or na[na.index(m):] != nb[nb.index(m):]:
-            bad.add(p)
+            bad[p] = "parts"
             continue
         ia, ib = na.index(m), nb.index(m)
         d = [(y[0] - x[0], y[1] - x[1]) for x, y in zip(na[ia:], na[ia + 1:])]
         if any(d[i] == (-d[i + 2][0], -d[i + 2][1]) for i in range(len(d) - 2)):
-            bad.add(p)                                        # a U-turn within one cell: two tracks cannot be drawn so
+            bad[p] = "turns back"                             # a U-turn within one cell: two tracks cannot be drawn so
             continue
         sides = set()
         for i in range(len(na) - 1 - ia):
@@ -474,7 +483,7 @@ def unit_faults(B, L, paths, lanes, units_L, crossings):
                 sides.add(None)
             sides.add((la[0] > lb[0]) == asc)
         if len(sides) > 1:
-            bad.add(p)
+            bad[p] = "apart" if None in sides else "sides"
     return bad
 
 
@@ -681,7 +690,7 @@ def _build_bga(P, B, R):
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
     if B.pairs:                                              # issue 160
-        D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])])
+        D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
     if more:
         for kind in ("via", "placeholder"):
@@ -1090,7 +1099,7 @@ def report(P, prod, problems=()):
                 w("  %s（%s / %s）：%s %s 边，%s；线头中心距 %s%s" % (
                     r["pair"], r["balls"][0], r["balls"][1], r["layer"] or "-", r["side"] or "-",
                     "会合点 %s，单独走 %d / %d 步，未并行约 %.2f / %.2f mm（估计）" % (r["meet"], r["alone"][0], r["alone"][1], *r["uncoupled"])
-                    if r["unit"] else "拆开出：" + WHY[r["why"]],
+                    if r["unit"] else "拆开出：" + WHY[r["why"]] + ("（%s）" % "、".join(r["for"]) if r.get("for") else ""),
                     "%.4f" % r["pitch"] if r["pitch"] is not None else "-",
                     "，中间夹着 " + "、".join(r["between"]) if r["between"] else ""))
         if D["boundary"]:
