@@ -335,6 +335,13 @@ class Bga:
         (c, r), (c2, r2) = sorted([tuple(p), tuple(q)])
         return ((c + 1, r), (c + 1, r + 1)) if r == r2 else ((c, r + 1), (c + 1, r + 1))
 
+    def diag_site(self, p, q):
+        """Issue 167: the via site a diagonal tie between the ball positions p and q passes (None: not diagonal
+        neighbours)."""
+        if abs(p[0] - q[0]) != 1 or abs(p[1] - q[1]) != 1:
+            return None
+        return (max(p[0], q[0]), max(p[1], q[1]))
+
     def pos(self, name):
         """A position name ("K7", with or without a ball) -> (c, r)."""
         k = _NAME.match(name)
@@ -1005,6 +1012,23 @@ def _bga(P, ref, spec, geo, fan):
                 B.tie_cands.append((name, o.name))
     # a chosen tie keeps vias of other nets off the two sites at its sides when it would come too near them
     B.tie_keep = min(B.px, B.py) / 2 < keep + tw / 2 - 1e-9
+    # issue 167: with [cost] plane_via, diagonal neighbours of such a net too, through the via site between them (that
+    # site then holds no via and no pad-layer track: one diagonal there at most); none where the tie would come nearer
+    # than the clearance to the other two pads of the cell. A chosen diagonal keeps vias of other nets off the other
+    # corners of its two balls when it would come too near them (diag_keep; at 0.65 / 0.8 mm it does not)
+    B.diag = P.cost["plane_via"] is not None
+    B.diag_cands = []
+    half_d = math.hypot(B.px, B.py) / 2
+    B.diag_keep = half_d < keep + tw / 2 - 1e-9
+    if B.diag and half_d >= B.rules["pad"] / 2 + B.rules["clearance"] + tw / 2 - 1e-9:
+        for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            b = B.balls[name]
+            if b.kind != "plane" or b.policy is None or not B.planes[b.policy]["reach"]:
+                continue
+            for dc, site in ((1, (c + 1, r + 1)), (-1, (c, r + 1))):
+                o = B.balls.get(B.at.get((c + dc, r + 1)))
+                if o is not None and o.kind == "plane" and o.net == b.net:
+                    B.diag_cands.append((name, o.name, site))
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}

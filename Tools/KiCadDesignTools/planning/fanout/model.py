@@ -160,6 +160,8 @@ def cost_bound(P, B):
         total += len(B.pairs) * (P.cost["split"] + 2 * P.cost["length"] * span)
     if P.cost["edge_site"]:                                  # issue 161: the vias on the outermost row of sites
         total += P.cost["edge_site"] * 2 * (B.ncol + B.nrow)
+    if P.cost["plane_via"]:                                  # issue 167: per via of a [[plane]] net
+        total += P.cost["plane_via"] * sum(1 for b in B.balls.values() if b.kind == "plane" and b.policy is not None)
     return total
 
 
@@ -400,6 +402,11 @@ def _policy(M, B, balls, site_terms, u):
             e = B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))
             x[e] = M.var(integer=True)
             nb[p].append((q, x[e])), nb[q].append((p, x[e]))
+    for p, q, s in B.diag_cands:                             # issue 167: diagonal ties through the via site s
+        if p in names and q in names:
+            var = M.var(integer=True)
+            x[("d", s, p, q)] = var
+            nb[p].append((q, var)), nb[q].append((p, var))
     used = collections.defaultdict(list)
     reach = {b.name: B.planes[b.policy]["reach"] for b in balls}
     prev = dict(h)                                           # the terms of "reached within k - 1 steps"
@@ -441,11 +448,45 @@ def _keep_off(M, B, x, site_terms, u):
     for p, q in B.tie_cands:
         net_of[B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))] = B.balls[p].net
     for e, xe in x.items():
+        if e[0] == "d":                                      # issue 167: a diagonal tie (_diagonals)
+            continue
         for s in e:
             own = u.get((s, net_of[e]))
             other = [(v, k) for v, k in site_terms.get(s, []) if v != own]
             if other:
                 M.con([(xe, 1.0)] + other, -INF, 1.0)
+
+
+def tie_key(B, p, q):
+    """The model's key of a tie between the balls p and q: the strip of an orthogonal one, ("d", site, p, q) of a
+    diagonal one (issue 167)."""
+    bp, bq = B.balls[p], B.balls[q]
+    s = B.diag_site((bp.c, bp.r), (bq.c, bq.r))
+    if s is not None:
+        return ("d", s, p, q)
+    return B.tie_strip((bp.c, bp.r), (bq.c, bq.r))
+
+
+def _diagonals(M, B, x, site_terms, u):
+    """Issue 167: a chosen diagonal tie takes the via site it passes: no via there and no other diagonal (its pad-layer
+    node is closed in the flows, assign); with B.diag_keep no via of another net at the other corners of its balls.
+    -> {site: [diagonal tie vars]}."""
+    at = collections.defaultdict(list)
+    for e, var in x.items():
+        if e[0] == "d":
+            at[e[1]].append(var)
+    for s, vs in sorted(at.items()):
+        M.con([(var, 1.0) for var in vs] + site_terms.get(s, []), -INF, 1.0)
+    if B.diag_keep:
+        for e, var in x.items():
+            if e[0] != "d":
+                continue
+            net = B.balls[e[2]].net
+            for q in sorted({c for n in e[2:] for c in B.balls[n].corners()} - {e[1]}):
+                other = [(v, k) for v, k in site_terms.get(q, []) if v != u.get((q, net))]
+                if other:
+                    M.con([(var, 1.0)] + other, -INF, 1.0)
+    return at
 
 
 # ---------------------------------------------------------------------------------------------------- the models
@@ -496,6 +537,7 @@ def place(P, B, share, limit):
                 m[net] = M.var(ub=float(want), gain=0.5)
                 M.con([(m[net], 1.0)] + [(var, -1.0) for (s, nn), var in u.items() if nn == net], -INF, 0.0)
         _keep_off(M, B, tx, site_terms, u)
+        _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
@@ -593,7 +635,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     # the plane nets of [[bga.<ref>.plane]] (issue 153): every ball the placing model reached has a dog-bone or a tie
     # within reach; each net at least its vias; costs per ball without a dog-bone and per ball more on a via
     pol = [b for b in B.balls.values() if b.kind == "plane" and b.policy is not None and plan and b.name in plan["cover"]]
-    ap, tx = {}, {}
+    ap, tx, xd = {}, {}, {}
     if pol:
         ap, tx, cover = _policy(M, B, pol, site_terms, u)
         for b in pol:
@@ -605,11 +647,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (s, net), var in u.items():
             if net in nets and w["share"]:
                 M.gain(var, w["share"])
+            if net in nets and w.get("plane_via"):           # issue 167: per via of a [[plane]] net
+                M.gain(var, -w["plane_via"])
         for net, want in sorted(plan["target"].items()):
             terms = [(var, 1.0) for (s, nn), var in u.items() if nn == net]
             if want and terms:
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)
+        xd = _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
@@ -687,6 +732,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for s, terms in arrive.items():
             if s in v:
                 M.con(terms + [(v[s], big)], -INF, big)                    # a via closes its site on the pad layer
+            if s in xd:                                                    # issue 167: so does a diagonal tie
+                M.con(terms + [(var, big) for var in xd[s]], -INF, big)
 
     # the other layers: tracks between the vias, from lattice point to lattice point
     for L in B.layers:
@@ -766,7 +813,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s, L), var in z.items():
             if n in F:
                 pin(var, site_of(n) == s and layer_of(n) == L)
-        keep = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in fixed.get("ties", [])}
+        keep = {tie_key(B, p, q) for p, q in fixed.get("ties", [])}
         for e, var in tx.items():
             pin(var, e in keep)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
@@ -808,9 +855,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for (n, s, L), var in z.items():
         if x[var] > 0.5:
             raw[n] = {"site": list(s), "layer": L}
-    if B.tie_cands:
+    if B.tie_cands or B.diag_cands:
         strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
-        info["ties"] = sorted(strip[e] for e, var in tx.items() if x[var] > 0.5)
+        info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
     if units:                                                # issue 160: the pairs that leave as one unit
         info["coupled"] = sorted([p, q] for p, q in soft + hard
                                  if sum(x[var] for U in units.values() for var in U["mm"].get((p, q), {}).values()) > 0.5)
@@ -844,7 +891,14 @@ def route(P, B, raw, ties=(), coupled=()):
     for n, r in raw.items():
         if r["site"]:
             B.balls[n]._site = tuple(r["site"])
-    blocked = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in ties}
+    blocked = set()
+    for p, q in ties:
+        k = tie_key(B, p, q)
+        if k[0] == "d":                                      # issue 167: a diagonal tie closes its site's four strips
+            i, j = k[1]
+            blocked |= {((i - 1, j), (i, j)), ((i, j), (i + 1, j)), ((i, j - 1), (i, j)), ((i, j), (i, j + 1))}
+        else:
+            blocked.add(k)
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
     reasons = {}
     hard = {tuple(pq) for pq in coupled}
@@ -1179,7 +1233,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
            "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
            "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": ROUTE_INFO[n0:],
            "faults": [f for f in FAULTS if f["bga"] == B.ref]}
-    if B.tie_cands:
+    if B.tie_cands or B.diag_cands:
         out["ties"] = ties
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
@@ -1271,7 +1325,7 @@ def _real(P, B, share_mode, limit, capacity):
         rec = {"share": share, "place": pinfo, "assign": info, "count": counted, "kept": kept,
                "no_via": sorted(set(need) - set(placed) - reached),
                "left": sum(1 for n in want if not raw.get(n, {}).get("layer") and not (B.balls[n].kind == "via" and raw.get(n, {}).get("site")))}
-        if B.tie_cands:
+        if B.tie_cands or B.diag_cands:
             rec["ties"] = info.get("ties", []) if reached else []
         passes.append(rec)
         extra[id(rec)] = {"placed": placed, "plan": plan}

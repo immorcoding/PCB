@@ -904,6 +904,23 @@ def draw_bga(P, B, D):
                 else:
                     segs.append(sg)
                     ties_drawn += 1
+        # issue 167: the diagonal ties the assignment chose (through the empty via site between the two balls)
+        for t in D.get("ties", []):
+            p, q = t["balls"]
+            bp, bq = B.balls[p], B.balls[q]
+            mid = B.diag_site((bp.c, bp.r), (bq.c, bq.r))
+            if mid is None:
+                continue
+            sg = Seg(bp.net, pad_layer, ball_xy(bp.c, bp.r), ball_xy(bq.c, bq.r), tie, "tie", p + "-" + q)
+            why = clear(sg, tie, ix, bp.net) or ("the via at %s" % list(mid) if mid in via_at else None) or \
+                ("the diagonal tie %s" % diag_at[mid] if mid in diag_at else None)
+            if why:
+                problem("tie", "the diagonal tie %s-%s (%s) the assignment chose is not clear of %s" % (p, q, bp.net, why),
+                        pad_layer, ball_xy(bp.c, bp.r), [p, q])
+                continue
+            segs.append(sg)
+            diag_at[mid] = sg.ball
+            ties_drawn += 1
     # ---- issue 161: the nets of a [[plane]] entry with mesh = true: after everything assigned, every diagonal
     # neighbour of the net joined through the empty via site between them where that is clear (orthogonal ones are
     # the ties above); then each such net's pieces on the pad layer (ties, and dog-bones that meet on a shared via)
@@ -912,6 +929,9 @@ def draw_bga(P, B, D):
     if mesh_nets:
         ix = copper()
         diag, onvia = collections.Counter(), collections.Counter()
+        for x in segs:                                       # issue 167: the diagonal ties the assignment chose
+            if x.role == "tie" and x.a[0] != x.b[0] and x.a[1] != x.b[1]:
+                diag[x.net] += 1
         why = collections.defaultdict(list)                  # ball -> what kept a link of it from being drawn
         kind = lambda t: "via" if "via" in t else "pad" if "pad" in t else "track"
         for x in ties_skipped:                               # the orthogonal ties left out above

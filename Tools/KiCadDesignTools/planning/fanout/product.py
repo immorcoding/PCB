@@ -553,7 +553,31 @@ def plane_stats(B, balls, vias, ties):
                     "none": [n for n in mine if steps[n] is None],
                     "per_via": {str(k): dist[k] for k in sorted(dist)},
                     "rings": [[k] + rings[k] for k in sorted(rings)]}
+        if B.diag:                                           # issue 167: its balls' pieces on the pad layer as assigned
+            parent = {n: n for n in mine}
+
+            def find(n):
+                while parent[n] != n:
+                    parent[n] = parent[parent[n]]
+                    n = parent[n]
+                return n
+            for p, q in ties:
+                if p in parent and q in parent:
+                    parent[find(p)] = find(q)
+            for v in on:
+                for q in v["balls"][1:]:
+                    if q in parent and v["balls"][0] in parent:
+                        parent[find(v["balls"][0])] = find(q)
+            sizes = collections.Counter(find(n) for n in mine)
+            out[net].update(pieces=len(sizes), largest=max(sizes.values()) if sizes else 0,
+                            diagonal=sum(1 for p, q in ties if p in parent and B.diag_site((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))))
     return out, steps
+
+
+def _diag_of(B, t):
+    """Issue 167: {"site": the via site a diagonal tie passes} or {} (an orthogonal one: the product as before)."""
+    s = B.diag_site((B.balls[t[0]].c, B.balls[t[0]].r), (B.balls[t[1]].c, B.balls[t[1]].r))
+    return {"site": list(s)} if s is not None else {}
 
 
 def edge_record(B, balls, by_site, ties):
@@ -566,9 +590,13 @@ def edge_record(B, balls, by_site, ties):
         if d["layer"] == B.pad_layer and d["nodes"]:
             for q in d["nodes"]:
                 track_at[tuple(q)].append(n)
-    tie_at = collections.defaultdict(list)
+    tie_at, dg_at = collections.defaultdict(list), collections.defaultdict(list)
     for p, q in ties:
         bp, bq = B.balls[p], B.balls[q]
+        s = B.diag_site((bp.c, bp.r), (bq.c, bq.r))
+        if s is not None:                                    # issue 167: a diagonal tie takes the site it passes
+            dg_at[s].append("%s-%s" % (p, q))
+            continue
         for x in B.tie_strip((bp.c, bp.r), (bq.c, bq.r)) if B.tie_keep else ():
             tie_at[x].append("%s-%s" % (p, q))
     clash = collections.defaultdict(list)
@@ -580,6 +608,8 @@ def edge_record(B, balls, by_site, ties):
             return "via " + "+".join(by_site[s])
         if track_at.get(s):
             return "track " + "+".join(sorted(track_at[s]))
+        if dg_at.get(s):                                     # issue 167: a diagonal tie through the site
+            return "tie " + "+".join(dg_at[s])
         if tie_at.get(s) and B.balls[me].net not in {B.balls[t.split("-")[0]].net for t in tie_at[s]}:
             return "tie " + "+".join(tie_at[s])
         near = [o for o in clash.get(s, []) if o in by_site]
@@ -700,7 +730,7 @@ def _build_bga(P, B, R):
             totals[kind] = len(k)
             totals[kind + "_out"] = sum(1 for n in k if is_out(kind, balls[n]))
         D["planes"] = planes
-        D["ties"] = [{"balls": t, "net": B.balls[t[0]].net} for t in ties]
+        D["ties"] = [dict({"balls": t, "net": B.balls[t[0]].net}, **_diag_of(B, t)) for t in ties]
         D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
                           "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
                          for r in B.reserves]
@@ -857,8 +887,24 @@ def verify(P, prod):
             say("%d shared vias, share.max is %s" % (len(capped), P.share["max"]))
         # issue 153: the ties, the plane nets' numbers, the soft channels, the reserved rectangles
         tie_strips = set()
+        diag_sites = collections.Counter()
+        pad_nodes = {tuple(q) for n, d in D["balls"].items() if d["layer"] == B.pad_layer for q in d["nodes"] or []}
         for p, q in ties:
             bp, bq = B.balls.get(p), B.balls.get(q)
+            ds = B.diag_site((bp.c, bp.r), (bq.c, bq.r)) if bp is not None and bq is not None and B.diag else None
+            if ds is not None:                               # issue 167: a diagonal tie through an empty via site
+                if bp.net != bq.net or policy(p) is None or not policy(p)["reach"]:
+                    say("tie %s-%s: not two diagonal neighbours of a plane net with reach" % (p, q))
+                    continue
+                diag_sites[ds] += 1
+                if ds in at_site:
+                    say("diagonal tie %s-%s: a via at %s, the site it passes" % (p, q, list(ds)))
+                if ds in pad_nodes:
+                    say("diagonal tie %s-%s: a %s track through %s, the site it passes" % (p, q, B.pad_layer, list(ds)))
+                for s in (sorted({c for b_ in (bp, bq) for c in b_.corners()} - {ds}) if B.diag_keep else ()):
+                    if s in at_site and B.balls[at_site[s][0]].net != bp.net:
+                        say("diagonal tie %s-%s: a via of %s at %s beside it" % (p, q, B.balls[at_site[s][0]].net, list(s)))
+                continue
             if bp is None or bq is None or abs(bp.c - bq.c) + abs(bp.r - bq.r) != 1 or bp.net != bq.net or policy(p) is None \
                     or not policy(p)["reach"]:
                 say("tie %s-%s: not two orthogonal neighbours of a plane net with reach" % (p, q))
@@ -868,6 +914,9 @@ def verify(P, prod):
             for s in e if B.tie_keep else ():
                 if s in at_site and B.balls[at_site[s][0]].net != bp.net:
                     say("tie %s-%s: a via of %s at %s beside it" % (p, q, B.balls[at_site[s][0]].net, list(s)))
+        for s, k in sorted(diag_sites.items()):
+            if k > 1:
+                say("site %s: %d diagonal ties through it (one at most)" % (list(s), k))
         if B.planes:
             planes, _ = plane_stats(B, D["balls"], D["vias"], ties)
             if planes != D.get("planes"):
@@ -999,11 +1048,14 @@ def _report_more(w, P, B, D):
             "%s（%d 步）" % (n, D["balls"][n]["steps"]) for n in s["tied"]) if s["tied"] else "",
             "；既没狗骨也没连线 %d：%s" % (len(s["none"]), "，".join(s["none"])) if s["none"] else ""))
         w("  每孔接的球数：" + "，".join("%s 球 %d 孔" % kv for kv in s["per_via"].items()))
+        if "pieces" in s:                                    # issue 167
+            w("  焊盘层（分配步的连线和共用过孔）：%d 块，最大一块 %d 球；斜连线 %d 条（[cost] plane_via %g）" % (
+                s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"]))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
     if D.get("ties"):
         w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
-            "%s-%s" % tuple(t["balls"]) for t in D["ties"])))
+            "%s-%s%s" % (t["balls"][0], t["balls"][1], "（斜，经 %s）" % t["site"] if "site" in t else "") for t in D["ties"])))
     for r in D.get("reserves", []):
         w("给背面焊盘留的过孔位 %s %s：%d 个位，%s" % (r["net"], r["rect"], len(r["sites"]),
                                          "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))

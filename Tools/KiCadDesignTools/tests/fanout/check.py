@@ -758,8 +758,9 @@ def issue161(root, bad):
 
 # ---------------------------------------------------------------------------------------------------- issue 167
 def issue167(root, bad):
-    """Issue 167: the placeholders' second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
-    return "issue 167: placeholders' second solve: " + "; ".join(planes.least(root, bad))
+    """Issue 167: the plane nets' ties and vias in one model (planes.MESH_ROWS, [cost] plane_via 0 / 30, diagonal ties)
+    and the placeholders' second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
+    return "issue 167: %s; placeholders' second solve: %s" % ("; ".join(planes.mesh(root, bad)), "; ".join(planes.least(root, bad)))
 
 
 def main(argv):
