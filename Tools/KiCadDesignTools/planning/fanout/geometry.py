@@ -524,6 +524,20 @@ def draw_bga(P, B, D):
         for n_tracks, a, b2, name, i in full:
             problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
                     L, gate(name, i))
+        # issue 164: a track straight through a cell whose two strips put it less than a 45 degree piece of the
+        # shortest segment apart (a pair's pitch beside track + clearance: 0.0115 mm) keeps its line: the second strip
+        # moves by that much where its room allows
+        if lane_pair != p_lane:
+            for name in sorted(paths, key=rc):
+                nodes = paths[name]
+                for i in range(1, len(nodes) - 1):
+                    if (nodes[i][0] - nodes[i - 1][0], nodes[i][1] - nodes[i - 1][1]) != (nodes[i + 1][0] - nodes[i][0], nodes[i + 1][1] - nodes[i][1]):
+                        continue
+                    S = strips[member[name, i][0]]
+                    g0, g1 = gate(name, i - 1), gate(name, i)
+                    delta = (g0[1] - g1[1]) if S["ew"] else (g0[0] - g1[0])
+                    if 0 < abs(delta) < min_seg / SQ2 and S["lo"] <= S["mid"] + delta <= S["hi"]:
+                        S["mid"] += delta
         # the connections of every cell
         cells = collections.defaultdict(list)
         side_of = {0: "N", 2: "E", 4: "S", 6: "W"}
