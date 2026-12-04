@@ -86,7 +86,7 @@ strips), counting the placeholders alone, no cost (`placeholders`). What the sec
 with the bound it proved; it never goes back to the real balls. In the paths (route) a placeholder without a path
 costs less than a real ball over all placeholders together.
 """
-import collections, json, math, sys, time, warnings
+import collections, json, math, os, sys, time, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -282,6 +282,20 @@ def _outward(M, B, L, rows, v):
 
 # ---------------------------------------------------------------------------------------------------- pairs (issue 160)
 walks, pair_ready = data.walks, data.pair_ready
+# issue 164: each pair a flow of its own ("pair", as issue 160 wrote it) or the pairs of a class one flow ("class", the
+# way issue 160 was built); PCB_FANOUT_PAIR_FLOW chooses for a measurement
+PAIR_FLOW = os.environ.get("PCB_FANOUT_PAIR_FLOW", "pair")
+ROUTE_INFO = []                                              # the path models solved (route), for the log
+
+
+def unit_key(cls, p):
+    """The flow key of a pair unit: its own ("unit", class, P ball), or its class's ("unit", class)."""
+    return ("unit", cls, p) if PAIR_FLOW == "pair" else ("unit", cls)
+
+
+def unit_name(k):
+    """The product's name of a unit flow key."""
+    return "unit:%d:%s" % (k[1], k[2]) if len(k) == 3 else "unit:%d" % k[1]
 
 
 def lone_mm(B, L, ball, key, path):
@@ -318,7 +332,7 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
         for m in meet:
             mm = M.var(integer=True, gain=gain[p, q])
             U["mm"][p, q][m] = mm
-            U["src"][("unit", k), m].append((mm, 1.0))
+            U["src"][unit_key(k, p), m].append((mm, 1.0))
         for b in (p, q):
             at_m = collections.defaultdict(list)
             per_start = collections.defaultdict(list)
@@ -913,6 +927,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for n, var in sk[k].items():
             M.con([(var, 1.0)] + [(pick[k][sd], -2.0) for sd in B.rim_sides(L, n) if sd in pick[k]], -INF, 0.0)
     x, info = M.solve(max(30.0, P.solve["time"]), P.solve["seed"], P.solve["threads"], 1e-6)
+    ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
         raise RuntimeError("%s %s: the path model gave no result (%s)" % (B.ref, L, info["message"]))
     flows, sinks, start, lost = {}, {}, {}, []
@@ -924,7 +939,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
                 fl.append([list(p), list(q), g])
             elif g < 0:
                 fl.append([list(q), list(p), -g])
-        name = "unit:%d" % k[1] if k in ukeys else str(k)
+        name = unit_name(k) if k in ukeys else str(k)
         flows[name] = fl
         sinks[name] = [[list(n), int(round(x[var]))] for n, var in sk[k].items() if x[var] > 0.5]
     for n in movers:
@@ -946,7 +961,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         ways = {}
         for n in (p, q):
             ways[n] = next([list(nd) for nd in path] for v, path in U["ap"][n, None] if x[v] > 0.5)
-        un[p] = {"pair": [p, q], "meet": list(m), "flow": "unit:%d" % B.balls[p].cls, "ways": ways}
+        un[p] = {"pair": [p, q], "meet": list(m), "flow": unit_name(unit_key(B.balls[p].cls, p)), "ways": ways}
     return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
 
 
@@ -969,6 +984,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         raw, level2 = placeholders(P, B, raw, rec, kept, limit)
     ties = rec.get("ties", [])
     coupled = rec["assign"].get("coupled", [])
+    n0 = len(ROUTE_INFO)
     flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled)
     for n in lost:
         raw[n]["layer"] = None
@@ -976,7 +992,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
             raw[n]["site"] = None
     out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
            "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
-           "status": rec["assign"]["status"], "message": rec["assign"]["message"]}
+           "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": ROUTE_INFO[n0:]}
     if B.tie_cands:
         out["ties"] = ties
     if B.pairs:                                              # issue 160
