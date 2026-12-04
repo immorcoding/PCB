@@ -68,6 +68,7 @@ def folder(tmp, name, place_toml=None):
     nets = {}
     for ref, lib, name_ in PARTS:
         f = pcbnew.FootprintLoad(os.path.join(LIB, lib + ".pretty"), name_)
+        f.SetFPID(pcbnew.LIB_ID(lib, name_))      # "LIB:NAME" as net2pcb writes it (tests/sketch_balls reads it)
         f.SetReference(ref)
         f.SetValue(name_)
         b.Add(f)

@@ -17,7 +17,8 @@ any number of parts (several main chips, memories on several sides):
 one of east_of / west_of / north_of / south_of names the part it stands beside (listed before it in [parts]); `gap`
 is the room between the two package bodies ([bodies], at their rotations) on that side, or with gap_from = "balls"
 (issue 71; default "body") between the two ball fields: the outermost pad centres on the sides that face each other
-(read from the parts' pads on the board, LAY-7; the 7.5 mm of decision #34 is such a gap); `along` (default 0:
+(read from the parts' pads on the board, LAY-7; turned and flipped by placement.ball_field, which views.sketch_view
+reads from the footprint files without pcbnew, issue 141; the 7.5 mm of decision #34 is such a gap); `along` (default 0:
 centres level) moves its centre along that side (y for east / west, x for north / south; board frame, y down);
 `name` labels it in the message. Rotations of parts placed beside another, and of their anchors, are multiples of 90
 degrees; a declaration the tool cannot place (anchor listed later, no body, two sides, another angle, another
@@ -32,6 +33,7 @@ coordinates (its [parts], [bodies], [rule_areas] with its own margin, [pads]), m
 import json, math, os, sys
 
 from Tools.KiCadDesignTools.core import config, uuids
+from Tools.KiCadDesignTools.placement import ball_field
 
 DATA = "place.toml"                   # the board's placement table, in the board folder
 SIDES = {"east_of": "E", "west_of": "W", "north_of": "N", "south_of": "S"}   # a part placed beside another
@@ -46,7 +48,8 @@ class Plan:
     def __init__(self, cfg, rot=None, fan=True, field=None):
         """rot: trial rotations {ref: angle}; a bare number turns the first part placed beside another. field(ref,
         rot, bottom) -> (x0, y0, x1, y1): the box of the part's pad centres relative to its position at that rotation
-        and side, read from the board (main passes it); needed only by a part placed with gap_from = "balls"."""
+        and side: main passes pad_field (the board's footprints, pcbnew), views.sketch_view ball_field.file_field (the
+        footprint files); needed only by a part placed with gap_from = "balls"."""
         if not cfg.datafile(DATA):
             raise config.ConfigError("%s: no %s" % (cfg.dir, DATA))
         d = cfg.placement()
@@ -133,8 +136,8 @@ class Plan:
                 raise config.ConfigError("%s: %s at rotation %s: a part placed beside another, and its anchor, turn by a "
                                          "multiple of 90 degrees" % (DATA, p, r_))
         if self.field is None:
-            raise config.ConfigError("%s: %s: gap_from = \"balls\" needs the parts' pads, read from the board: only "
-                                     "placement.place (KiCad's python) places it" % (DATA, ref))
+            raise config.ConfigError("%s: %s: gap_from = \"balls\" needs the parts' pads: Plan(..., field=) "
+                                     "(place.pad_field or ball_field.file_field)" % (DATA, ref))
         a = self.field(of, place[of][2], len(place[of]) > 3 and place[of][3] == "B")
         b = self.field(ref, rot, False)
         c = {"E": (x + a[2] + gap - b[0], y + along), "W": (x + a[0] - gap - b[2], y + along),
@@ -164,8 +167,9 @@ def gap_from(ref, v):
 
 def pad_field(fps):
     """field(ref, rot, bottom) for Plan: the box (x0, y0, x1, y1) of the part's pad centres relative to its position
-    at rotation rot on that side, mm, read from the board's footprint (turned and flipped in place; main sets every
-    placed part afterwards)."""
+    at rotation rot on that side, mm: the centres read from the board's footprint in its own frame (turned back to the
+    top side at rotation 0 in place; main sets every placed part afterwards), turned and flipped by ball_field.box,
+    the same as views.sketch_view's reading of the footprint file (issue 141)."""
     import pcbnew
     from pcbnew import ToMM
 
@@ -173,15 +177,14 @@ def pad_field(fps):
         fp = fps.get(ref)
         if fp is None:
             raise config.ConfigError("%s: %s is not on the board (run net2pcb first)" % (DATA, ref))
-        if (fp.GetLayer() == pcbnew.B_Cu) != bool(bottom):
+        if fp.GetLayer() == pcbnew.B_Cu:
             fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
-        fp.SetOrientationDegrees(rot)
+        fp.SetOrientationDegrees(0)
         c = fp.GetPosition()
         pts = [(ToMM(p.GetPosition().x - c.x), ToMM(p.GetPosition().y - c.y)) for p in fp.Pads()]
         if not pts:
             raise config.ConfigError("%s: %s has no pads: gap_from = \"balls\" measures between pad centres" % (DATA, ref))
-        return tuple(round(v, 6) for v in (min(p[0] for p in pts), min(p[1] for p in pts),
-                                           max(p[0] for p in pts), max(p[1] for p in pts)))
+        return ball_field.box(pts, rot, bottom)
     return field
 
 

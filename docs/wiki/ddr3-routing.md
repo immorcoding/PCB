@@ -14,6 +14,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 | LP4X 板 | Rockchip LPDDR4X 模板板文件 `RK3568_Template_LP4XD200P132SD6_43x28_1600MHz`（一颗 LPDDR4/4X，6 层） | V10，2021-02-01（文件名） | 板坐标 mm | KiCad 10.0.8 导入 Allegro `.brd` 后用脚本量 |
 | EVB1 板 | Rockchip EVB1 板文件 `RK_EVB1_RK3568_DDR4P216SD6`（两颗 16 位 **DDR4**，T 型，6 层） | V10，2020-09-08（文件名） | 板坐标 mm，y 向下为正 | 同上 |
 | EVB1 原理图 | 同一块 EVB1 的原理图 PDF | V1.0，2020-09-23 | PDF 页序（共 50 页） | 抽出的文字层 |
+| AIoT | Rockchip `RK3568_AIoT_REF_SCH_V10_20210204.pdf`（AIoT 参考原理图） | 文件名 V10；图框 V1.0，2021-02-04 | “第 n 页” = 图框 Sheet 号 = PDF 页序（共 69 页） | 第 26 页的值读文字层，对过 260 dpi 页面图（2026-12-03） |
 | rkbin | Rockchip 仓库 `rockchip-linux/rkbin` 的 `tools/ddrbin_param.txt`、`ddrbin_tool_user_guide.txt` | 2026-11-27 读取 | 文件名 | 网页摘要 |
 | TN41-13 | Micron TN-41-13《DDR3 Point-to-Point Design Support》 | Rev. B 08/13（hackaday 转存） | 页脚页码 | 抽出的文字层 |
 | MT41K | Micron 4Gb DDR3L 数据手册（MT41K256M16 等） | Rev. P 5/17 | 文档页码 | 抽出的文字层 |
@@ -65,6 +66,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 ## 端接和附属器件的位置
 
 - CLK 的 RC：CLKP、CLKN 各串 49.9 Ω 1%，汇到一颗 100 pF 接地；图 3-41 把它画成分支点上的第三条支路；正文 “RC circuit is placed at the branch point”。`HDG p.18` `HDG p.179` · 原文
+- AIoT 参考原理图第 26 页（DDR3 4 × 16 bit）的 CLK 端接：DDR3_CLKP、DDR3_CLKN 各串 R3105、R3107（49.9 Ω 1 % 0402），汇到 C3104（100 pF C0G 50 V 0402）接地；框里写 “For better EMI. Place close to CLKP/N signal terminal.”。`AIoT 第 26 页` · 原文
 - “CLKP/N之间的RC电路必须在分支点上”；加 RC “可改善信号质量和降低EMI”。`CHK 43` `CHK 13` · 原文
 - 两颗 T 型配置没有 VTT 端接（T 型图里没有）。`HS p.33` `HS p.34` `HDG p.18` · 原文
 - fly-by（ECC）的时钟、控制、地址：“add 39ohm resistor to the VTT power at the end”；R1 “recommend 39ohm or 43ohm”。`HDG p.19` `HS p.30` · 原文

@@ -79,7 +79,7 @@
 ### 接口
 
 - [DDR3 走线](ddr3-routing.md)：拓扑和分支、端接与 RC 的位置、阻抗、线距、包地、DQS/CLK 差分对、等长、封装内引线、参考面和过孔、数据线换位；瑞芯微 RK3568 的要求、官方板实测、通用 DDR3 指南。
-- [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md)：电压、SoC 和颗粒的去耦（含官方板的摆法）、电源和地的球的过孔和 VCC_DDR 铜宽、VTT 岛、VREF 的产生、精度和去耦。
+- [DDR3 的电源、VTT、VREF 和去耦](ddr3-power.md)：电压、SoC 和颗粒的去耦（含 AIoT 参考原理图的颗粒侧个数、EVB1 板的摆法）、电源和地的球的过孔和 VCC_DDR 铜宽、VTT 岛、VREF 的产生、精度和去耦。
 - [并行总线的时序余量和等长容差](bus-timing.md)：STM32H743 的 SDR SDRAM、QSPI、SDMMC、LTDC、RMII 两端的时序参数、算出的走线延迟余量（读往返和、写窗口），以及 ST 指南、别家指南、从业者、实际板子对 SDRAM 等长的说法。
 - [差分对](diff-pair.md)：对内偏差补在哪、什么形状、谁不许补，层和出 BGA，换层过孔和回流地过孔；各厂指南和仿真文章，不针对某个器件。
 
@@ -89,6 +89,7 @@
 - [STM32H743 的引脚功能](stm32h743-pins.md)：STM32H743IIK6 上每个功能在哪个球：32 位 SDRAM 的 57 个 FMC 脚、QUADSPI Bank1 备选、RMII、ULPI、SDMMC、LTDC、DCMI、CAN、SAI，IO 限制，外设冲突，球的圈和边分布。
 - [稳压器和外设器件](power-and-peripheral-parts.md)：稳压器、输入保护和外设器件（PHY、SD 电平转换、CAN、面板和背光、摄像头、codec、SRAM）的规格书事实：范围、电流、频率、封装、上电顺序、在产状态、KiCad 库。
 - [DDR3 颗粒](ddr3-parts.md)：RK3568 对 DDR3/DDR3L 的支持范围、官方支持列表的下落，4 Gb x16 DDR3L 候选颗粒的组织、速度档、电压、封装和 2026-11-26 的库存单价。
+- [RK3568 的 SoC 去耦](rk3568-soc-decoupling.md)：AIoT 参考原理图第 11–20 页各路供电球的去耦个数、容值、封装和“背面 / 靠近”分组，一颗电容管两个球的五对球，HDG 与原理图在 VDD_LOGIC 上的出入；LP4X 板和 EVB1 板上这些电容的位置、焊盘和焊盘里的过孔，官方焊盘和 KiCad 自带封装的对照。
 
 - [32 位 BGA 封装的 SDR SDRAM](sdram-32bit-bga.md)：各家共用的 90 球球图、封装尺寸和推荐焊盘，Micron / ISSI / Alliance / Winbond 各型号（组织、速度档、电压、温度、状态、IBIS），KiCad 库里有什么。
 - [QSPI NOR Flash](qspi-nor-flash.md)：3 V 128 Mbit WSON-8 的 Micron / Winbond / Macronix 器件事实、订货号、状态，8 × 6 与 6 × 5 的尺寸和焊盘兼容，规格书对 EP 和第 3、7 脚的要求，KiCad 库；ISSI 只有摘要。

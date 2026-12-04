@@ -2,17 +2,17 @@
 
     python -m Tools.KiCadDesignTools.views.sketch_view <board dir> <out dir>
 
-Any Python >= 3.11 with matplotlib. Shows the board outline, the package bodies with their rule areas and the
-mounting holes (from place.toml: [outline], [rule_areas], [holes]) and every drawn region of the copper sketch
-([copper] sketch) with its net name; `whole` regions are named in the title only.
+Any Python >= 3.11 with matplotlib (no pcbnew). Shows the board outline, the package bodies with their rule areas and
+the mounting holes (from place.toml: [outline], [rule_areas], [holes]; with a core block its core/place.toml too) and
+every drawn region of the copper sketch ([copper] sketch) with its net name; `whole` regions are named in the title
+only. A part placed beside another with gap_from = "balls" stands where the placement step puts it: its ball field
+read from the footprint file the board file names (placement.ball_field, issue 141: only then is the board file
+needed; an error, never the body, when a footprint or its pads cannot be found).
 """
 import os, re, sys
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Polygon, Rectangle
 
 from Tools.KiCadDesignTools.core import config
+from Tools.KiCadDesignTools.placement import ball_field
 from Tools.KiCadDesignTools.placement.place import Plan
 
 
@@ -31,10 +31,20 @@ def read_sketch(path):
     return regions
 
 
+def sketch_plan(cfg):
+    """place.toml resolved as the picture draws it (no block plan): parts beside another by their ball fields read
+    from the footprint files (ball_field.file_field), as placement.place puts them."""
+    return Plan(cfg, fan=False, field=ball_field.file_field(cfg))
+
+
 def main(cfg, out):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon, Rectangle
     os.makedirs(out, exist_ok=True)
     regions = read_sketch(cfg.path(cfg.need("copper.sketch")))
-    plan = Plan(cfg, fan=False)
+    plan = sketch_plan(cfg)
     W, H = plan.width, plan.height
     hole_r = cfg.datafile("place.toml")["holes"]["r"] if plan.holes else None    # place.toml [holes] r: drawn radius
     bodies = [(a["label"], a["centre"], a["size"], a["margin"]) for a in plan.areas]
@@ -70,4 +80,7 @@ def main(cfg, out):
 
 
 if __name__ == "__main__":
-    main(config.load(sys.argv[1]), sys.argv[2])
+    try:
+        main(config.load(sys.argv[1]), sys.argv[2])
+    except config.ConfigError as e:
+        sys.exit("sketch_view: %s" % e)

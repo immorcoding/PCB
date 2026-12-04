@@ -1,0 +1,8 @@
+# The board's own placement (fixture of tests/sketch_balls): the outline only; every part is in core/place.toml.
+
+[outline]
+width = 40.0
+height = 40.0
+corner_r = 0.5
+
+[parts]
