@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 318" width="960" height="318" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b45309"/></marker></defs>
+<rect x="1" y="1" width="958" height="316" rx="12" fill="#ffffff" stroke="#d1d5db"/>
+<rect x="1" y="1" width="8" height="316" rx="4" fill="#b45309"/>
+<text x="30" y="40" font-size="21" font-weight="700" fill="#111827">自动布局 / 自动布线：一次出整板</text>
+<text x="30" y="66" font-size="14" fill="#4b5563">意图交给黑盒，拿回来的是整份结果</text>
+<rect x="30" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="120" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">意图写成约束</text>
+<text x="120" y="148" font-size="13" fill="#374151" text-anchor="middle">间距、长度</text>
+<text x="120" y="168" font-size="13" fill="#374151" text-anchor="middle">层的权重</text>
+<rect x="270" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="360" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">黑盒一次算完</text>
+<text x="360" y="148" font-size="13" fill="#374151" text-anchor="middle">整板或整组网络</text>
+<text x="360" y="168" font-size="13" fill="#374151" text-anchor="middle">中间过程看不到</text>
+<rect x="510" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="600" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">拿到整份结果</text>
+<text x="600" y="148" font-size="13" fill="#374151" text-anchor="middle">DRC 通过</text>
+<text x="600" y="168" font-size="13" fill="#374151" text-anchor="middle">但不一定是想要的</text>
+<rect x="750" y="92" width="180" height="96" rx="10" fill="#fffbeb" stroke="#b45309" stroke-width="1.6"/>
+<text x="840" y="122" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">事后逐处手改</text>
+<text x="840" y="148" font-size="13" fill="#374151" text-anchor="middle">先找出哪里不对</text>
+<text x="840" y="168" font-size="13" fill="#374151" text-anchor="middle">改的量常接近重做</text>
+<line x1="214" y1="140" x2="266" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="454" y1="140" x2="506" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="694" y1="140" x2="746" y2="140" stroke="#b45309" stroke-width="2" marker-end="url(#ah)"/>
+<text x="720" y="130" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">或</text>
+<path d="M600 190 V228 H120 V194" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="360" y="248" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">不满意：只能调参数整板重跑，好的部分也跟着变</text>
+<text x="30" y="296" font-size="14" fill="#111827">步子大，回路粗：意图进不去，问题要事后找；闭环的成本并不比一小步一小步做低。</text>
+</svg>
