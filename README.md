@@ -1,10 +1,45 @@
 # PCB
 
-用 KiCad 10 做的几块 STM32 板子，以及配套的一套 Python 设计工具。原理图、布局、走线、丝印、DRC 都由脚本从数据文件生成，可以重复构建。
+让 AI agent 做硬件设计的一次实验：用 KiCad 10 画板子，原理图、布局、走线、丝印都由 agent（Claude）完成，人只负责定方向和审查。仓库里除了板子，更主要的是为此搭起来的三样东西：agent 用的工具、从纠正里长出来的规则、带出处的事实。
 
 > **实验性项目。** 这些板子主要用来验证设计流程和工具，**都没有打样验证过**，可能有错误。不保证可用，使用后果自负。
 >
 > **Experimental.** These boards exist to test a design flow and its tools. None has been fabricated or verified; they may contain errors. No warranty of any kind; use at your own risk.
+
+## 理念
+
+我们想知道的是：给 agent 一个什么样的工作环境，它才能把一块板子从原理图做到出图，并且每一步都能被人审查和纠正。
+
+直接让 agent 在 KiCad 里“画”是行不通的：它看不见图，做过的事下一次会话就忘了，同一个错会犯第二遍。所以这个仓库把设计过程拆成 agent 擅长的形式：
+
+- **板子是数据，不是图。** 每块板的目录只有数据文件（器件、网络、坐标、线序）；图由工具生成，可以重复构建。agent 改的是数据，人审的是生成出来的板子。
+- **能检查的都写成检查。** 每一步都出数字：规则是否生效、网表和手册对不对得上、去耦离电源球多远、等长差多少。agent 靠这些数字知道自己做得对不对，不靠“看起来没问题”。
+- **被纠正一次，就记下来。** 人指出的问题不停留在对话里，而是变成规则或工具，下一次会话照着做。
+- **事实和决定分开放。** 厂商手册怎么说是事实，我们决定怎么做是规则；规则链到它依据的事实，事实变了规则跟着改。
+
+这样搭起来的是三样东西：
+
+| | 是什么 | 怎么来的 | 在哪 |
+|---|---|---|---|
+| **工具** | 基座。从数据文件生成原理图、摆位、扇出、走线、铺铜，并逐步检查；每个工具带自己的基准测试 | 板子上缺什么就开一张票补什么；在板上发现工具不对，回到工具里修，不在板子上绕过去 | [`Tools/KiCadDesignTools/`](Tools/KiCadDesignTools/README.md)，踩过的坑在 [`docs/tools.md`](docs/tools.md) |
+| **规则（shape）** | 项目自己长出来的做法：流程、验收标准、约定。每条带来历和级别（探索中、暂定、已定） | 大多来自人的纠正和做废的板子；有证据支持就升级，被事实推翻就改 | [`docs/shape/`](docs/shape/) |
+| **事实（wiki）** | 项目碰到过的外部事实：厂商指南、官方参考板的实测、板厂能力、KiCad 的实际行为，每条带出处 | 做板时查到、量到的；实施阶段只读，改动由人发起 | [`docs/wiki/`](docs/wiki/index.md) |
+
+agent 每次会话从 [`CLAUDE.md`](CLAUDE.md) 进入，它指向上面三处。任务、决定和审查记录都在本仓库的 [issue](https://github.com/immorcoding/PCB/issues) 里，公开可查。
+
+### 人和 agent 的分工
+
+- **人**：定板子做什么，在决定关口上拍板，每个阶段结束时审查并批准。作者是 Altium 背景，所以交付的审查清单用 Altium 的说法解释 KiCad 的概念。
+- **agent**：读手册取数、画原理图、布局、走线、写工具、互相复核。一个会话出决定，子任务照着做和查。
+- 每个阶段（规则、原理图、布局、扇出、铜皮、走线、等长、收尾）做完都停下来等人批准，不一口气做到底。
+
+### 现在的状态
+
+三块 STM32 板做完了（见下表）。正在做的是 RK3568 + DDR3 的核心块，用来验证这套工具能不能撑住 0.65 mm 间距的 636 球 BGA 和 DDR3，在分支 [`probe/rk3568-tools`](https://github.com/immorcoding/PCB/tree/probe/rk3568-tools) 上，进度见 [#110](https://github.com/immorcoding/PCB/issues/110)。
+
+这条路还有很多没走通的地方：走线的整齐度离人工还有差距，没有一块板打过样，规则里大部分还是“探索中”。做错的和没核对的也都留在仓库里（每块板的 `OPEN.md`、规则下面的 Signals）。
+
+**In short:** an experiment in letting an AI agent do PCB design in KiCad while a human only steers and reviews. Boards are data files; tools generate and check them; rules (`docs/shape/`) grow out of the human's corrections; facts from vendor documents and measurements (`docs/wiki/`) are kept apart from decisions, each with its source.
 
 ## 板子
 
@@ -23,8 +58,8 @@ Tools/KiCadDesignTools/   设计工具：原理图生成、布局、总线走线
 templates/                新板模板（common 通用、C-bga-065 用于 0.65 mm BGA、demo_board 工具链试验件）
 docs/design-rules.md      设计规则的数值，以及和 Altium 规则的对照
 docs/rule-profiles/       三套规格档：A 通用、B 0.8 mm BGA、C 0.65 mm 及以下 BGA
-docs/shape/               流程和约定：推进流程、规则与原理图、布局、电源与铜皮、走线、收尾
-docs/wiki/                资料：厂商指南、官方参考板、板厂能力、KiCad 实测行为，按主题一页
+docs/shape/               规则（项目长出来的做法）：推进流程、规则与原理图、布局、电源与铜皮、走线、收尾
+docs/wiki/                事实：厂商指南、官方参考板、板厂能力、KiCad 实测行为，按主题一页
 docs/tools.md             KiCad / pcbnew 踩过的坑
 ```
 
@@ -46,6 +81,19 @@ D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress
 ```
 
 DRC、铺铜、渲染这类重活由构建入口排队，一次只跑一个、限四个核、低优先级。建议不要绕过构建入口直接并行调用 `kicad-cli`。
+
+## 欢迎提想法
+
+这个项目想探索的问题比这几块板子大：agent 做硬件设计需要什么样的环境和工具。有想法欢迎[开一个 issue](https://github.com/immorcoding/PCB/issues/new)，中文英文都可以。特别想听到的：
+
+- 你做板子时依赖、但这里没有的检查或做法；
+- 规则（`docs/shape/`）或事实（`docs/wiki/`）里写错的、和你的经验不符的地方，最好带出处；
+- 你自己让 agent 做硬件或别的工程设计的经验：哪些可行，哪些不行；
+- 对审查方式的看法：人应该在哪些地方把关，哪些可以放手。
+
+指出错误和泼冷水同样欢迎。
+
+Ideas, corrections and scepticism are welcome: please open an issue, in Chinese or English.
 
 ## 协议 / License
 
