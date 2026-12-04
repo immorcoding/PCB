@@ -62,6 +62,14 @@ strip room for the unit: [cost] split paid))}], totals "pairs_unit"; the product
 one path from its meeting node, side by side in every strip after it, its exits a pitch apart, its lone steps within
 join. The report lists every pair.
 
+Issue 161, every BGA: "edge": {"vias": [{"site", "pos", "net", "balls", "why": [{"ball", "others": [{"site", "by"}]}]}]
+the vias on the outermost row of via sites, each with its balls' other sites and what holds each ("via ...", "track
+...", "tie ...", "near via ..." (an outward via too near), null: nothing), "slots" (ring 1's), "blocked" / "behind"
+(the rim / inner sites of those slots with a via), "outward" (the vias on outward sites), "ring2_via" {"real",
+"placeholder"} (ring 2's balls that leave from a via)}; a via on an outward site has the site [c, r, 0] (the lattice
+point beyond its ball) and the corner N, E, S or W. The report lists them; the product check holds the outward vias
+in the strips (model.py).
+
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"

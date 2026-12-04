@@ -49,6 +49,8 @@ Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on th
 via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
 via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site;
 issue 158: a placeholder walking north counted on the strips it crosses).
+Issue 161 (issue161() below, by hand): the numbers set beside a reference board on the positive, and the rows of a
+[reference.U1] with one far.
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).

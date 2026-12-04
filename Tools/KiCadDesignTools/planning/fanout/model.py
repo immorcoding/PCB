@@ -67,6 +67,17 @@ one commodity, which knows nothing of the other flows' order: a layer whose unit
 another track, change sides or turn back within one cell (no room for a pair's inner and outer track) is solved again
 with those pairs as two tracks ("cross" in the product; docs/tools.md K110).
 
+Issue 161, the official boards' ring 1: a ground or supply ball of ring 1 may also take its via on an outward site,
+one pitch straight beyond its pad (data.py `outward`, offered inside the rule area only): a site of its own, no site
+of the field, so it closes none of ring 1's slots on the pad layer; there a track that leaves by a rim node passes
+between the outward vias beside it (strip_cap of two vias one pitch apart, `_outward`), and on the other layers an
+outward via closes the lattice point it stands on (the rim node). An outward via and a via site nearer than the
+via's copper plus the clearance (or its hole plus the hole to copper) hold one via between them (`B.clash`).
+[cost] edge_site (default 300, on without fan.toml) is paid per via on the outermost row of via sites, any net:
+above every other cost, far below a ball out, so that row holds a via only where a ball would not get out without
+it; the outward site costs nothing. Without an outward site in the data (no rule area room, `outward = false`) the
+model is as before but for edge_site.
+
 Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
 converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
 being pads and nothing more (the same model and assignment as with unconnected = "skip"); then the main model once

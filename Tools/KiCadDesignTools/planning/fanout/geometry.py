@@ -52,6 +52,16 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              BEND_TOL = 1.1 pitches of each other to the end: lone(); 1.1 because at a 45 degree bend of two parallel
              tracks a corner stands pitch / cos 22.5 = 1.082 pitches from the other), "join" (that point on P) and
              "between" (the track ends between the two); the report lists them.
+  issue 161  an outward via (a ring-1 plane ball's, one pitch beyond its pad) and its straight dog-bone; a pad-layer
+             track that leaves between two of them keeps the via's clearance. fan.toml [geometry] space: the tracks
+             of a strip side by side at track + space, and the 45 degree pieces of a cell as far apart, where they fit
+             (else at the clearance); a pair unit's two tracks at the pair's pitch (data.py pair_gap); the product's
+             "spacing" gives the least gap and the share of the leads' length at the clearance and below space. A
+             [[track]] width: that supply's track at that width wherever it is clear (decided before the other
+             leads), else the rule area's track. A [[plane]] entry with mesh = true: after everything else the
+             diagonal neighbours of its nets joined through an empty via site where clear ("tie" tracks, like the
+             orthogonal ones), and "mesh": {net: {"balls", "pieces", "largest", "diagonals", "ties"}} on the pad layer
+             (ties, and dog-bones on a shared via). Without these keys the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

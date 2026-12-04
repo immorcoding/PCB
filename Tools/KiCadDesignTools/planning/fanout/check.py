@@ -56,6 +56,12 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               the products, or --assign FILE; nothing of them is on the board): a via of the board on a placeholder's
               via site or on a site its pad-layer path passes, a strip whose tracks and placeholders together are
               more than its room (the placeholders' vias counted as obstacles)
+Issue 161, listed, not judged ("practice" in the --json): the vias on the outermost row of via sites, ring 1's slots
+with a via in front of them, the signal balls per ring that leave on the pad layer straight from their pad, each plane
+net's vias in the rule area and its balls' pieces on the pad layer (largest piece), the least gap between a signal
+track and another net's track on one layer and the share of the signal tracks' length at the clearance; with fan.toml
+[reference.<ref>] the same numbers of a reference board beside them, the ones that differ much marked (no failure).
+A pair's pitch is the BGA's (data.py pair_gap: track + gap, else track + clearance).
 Listed, not judged: the shared vias (one via that the own copper of two or more balls reaches) with their positions,
 how many of them have their dog-bones grouped and which do not (DRC reports their corner, docs/tools.md K68),
 the vias in the ball field that stand off the via sites (not counted as obstacles), strips at their capacity.

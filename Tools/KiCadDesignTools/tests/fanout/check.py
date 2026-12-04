@@ -108,6 +108,15 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
    proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
 
+5. Issue 161 (issue161 below): a 5 x 2 array whose two ground balls of row A stand between the four north slots of
+   row B's five signals, solved without the outward site (outward = false: 2 of row B on L1, 3 down a via, 3 vias on
+   the outermost row, none avoidable) and with it (the ground vias one pitch north, corner N; 4 on L1, 1 via). Since
+   issue 161 the enumeration of planes.py counts [cost] edge_site 300 per via on the outermost row of sites (any
+   net) as the solver does; d_used / d_unused changed by it: VB's two balls of the south row now take their one site
+   off the rim, beside the soft channel (10 each), so the channel holds 3 / 2 vias instead of 1 / 0. The stored
+   products (expect_*.json) are checked against the problem as before (the outward sites are new choices they do
+   not use); --full solves them again with issue 161's model.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile

@@ -41,6 +41,9 @@ alone with the real balls' via sites and layers fixed; the product and the repor
 Since issue 160 a differential pair leaves as one unit where it can (its two tracks meet within fan.toml [pairs]
 join, then side by side to the rule area's edge; one that does not costs [cost] split, never a ball): model.py has
 the model, product.py the product's `pairs`; a BGA without pairs gives the same bytes as before.
+Since issue 161 a ground or supply ball of ring 1 may take an outward via site (one pitch beyond its pad, inside the
+rule area) and every via on the outermost row of via sites costs [cost] edge_site (on by default): the report lists
+each such via with what holds its ball's other sites, and ring 1's slots with a via before or behind them.
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
