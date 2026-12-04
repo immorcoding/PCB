@@ -24,7 +24,7 @@ geo = "out/plan/geo.json"            # planning.bga_dump of the placed board (bo
 [solve]
 seed = 1
 threads = 4
-time = 300
+time = 600                           # at most 600 s per solve (issue 99); a proven solve stops earlier
 prove = "count"
 
 [share]
@@ -39,8 +39,9 @@ bone = 0.254                         # dog-bones and ties of the supply and grou
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3; the rule values'
                                      # extend is 0.3, so the value stays written)
-unconnected = "skip"                 # "plan" = the 268 balls without a net keep a way out as on a full board (#60
-                                     # decision 3): run B of stage 4
+unconnected = "plan"                 # the 268 balls without a net keep a way out as on a full board (#60 decision
+                                     # 3), solved after the real balls (issue 156: level 1 = the real balls exactly as
+                                     # with "skip", level 2 = the placeholders counted, the real vias fixed); not drawn
 
 [[bga.U1.plane]]
 nets = ["GND"]

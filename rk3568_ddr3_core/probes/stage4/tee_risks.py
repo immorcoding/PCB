@@ -2,10 +2,14 @@
 ends. An estimate, not planning/tee_plan (which does not exist yet): the band is #59's default layout B (two rows
 1.12 mm apart about the axis, 1.00 mm within a row, so 0.50 mm per signal via along the axis, ground vias on the
 axis; the CK pair first, at the SoC end, across the axis 0.70 apart). Lengths are octilinear (45 / 90 degree)
-distances between points, no detours, plus the fan-out's own lead lengths inside the rule areas (pad to track end,
-all layers; via barrels not counted). Block mm (the SoC centre at (0, 0)).
+distances between points, no detours, plus the fan-out's own copper inside the rule areas. Three conventions (issue
+99 review): (0) the leads only (the first estimate: pad or via to track end); (1) the leads and the dog-bones (pad to
+via, on the DRAMs 0.566 mm, the reviewer found them left out); (2) as (1) plus the via barrels by the height of the
+layers each joins (DESIGN 6: KiCad's convention, core.stackup.via_height): a branch has the DRAM's via L4-L1, the
+tee via belongs to the trunk (both branches leave it on L4), a trunk has the tee via from its layer to L4 and, on L6,
+the SoC's via L1-L6. Block mm (the SoC centre at (0, 0)).
 
-    python rk3568_ddr3_core/probes/stage4/tee_risks.py [<fan_geom.json>] [--axis-x X] [--start-y Y]
+    python rk3568_ddr3_core/probes/stage4/tee_risks.py [<fan_geom.json>] [--axis-x X] [--start-y Y] [--conv 0|1|2]
 
 The axis (#59): from beyond the SoC's A1 corner north through the gap between the DRAMs' corners (x = --axis-x,
 default -13.0, the middle of where two rows of 0.40 vias keep 0.15 from both DDR rule areas), then 45 degrees
@@ -19,6 +23,12 @@ import json, math, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOARD = os.path.normpath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.dirname(BOARD))
+from Tools.KiCadDesignTools.core import stackup as _stackup          # noqa: E402
+
+_S = _stackup.load("JLC06161H-3313E")
+CU = {"L1": "F.Cu", "L4": "In3.Cu", "L6": "B.Cu"}
+BARREL = lambda a, b: _S.via_height(CU[a], CU[b]) if a != b else 0.0
 C = (-17.79, -21.16)
 TEE = ["DDR_A%d" % i for i in range(15)] + ["DDR_BA0", "DDR_BA1", "DDR_BA2", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE",
                                             "DDR_CS0N", "DDR_ODT0", "DDR_RESETN", "DDR_CK_P", "DDR_CK_N"]
@@ -67,7 +77,7 @@ def main(argv):
     opt = lambda k, d: float(argv[argv.index(k) + 1]) if k in argv else d
     x0, y0 = opt("--axis-x", -13.0), opt("--start-y", -11.05)
     G = json.load(open(geom, encoding="utf-8"))["bga"]
-    ends, lead = {}, {}
+    ends, lead, bone = {}, {}, {}
     for ref in ("U1", "U2", "U3"):
         D = G[ref]
         cx, cy = D["centre"]
@@ -77,6 +87,8 @@ def main(argv):
         for t in D["tracks"]:
             if t["role"] == "lead" and t["net"] in TEE:
                 lead[ref, t["net"]] = lead.get((ref, t["net"]), 0.0) + plen(t["pts"])
+            if t["role"] == "bone" and t["net"] in TEE:
+                bone[ref, t["net"]] = bone.get((ref, t["net"]), 0.0) + plen(t["pts"])
     miss = [(r, n) for r in ("U1", "U2", "U3") for n in TEE if (r, n) not in ends]
     if miss:
         print("track ends missing (left out of the estimate): %s" % ", ".join("%s %s" % m for m in miss))
@@ -97,21 +109,40 @@ def main(argv):
     rest = slots[1:]
     mouth_y = A_AREA[1]                        # the north edge of DRAM A's rule area: the trunks pass beside the band here
 
-    def measure(order):
+    def extra(ref, n, conv):
+        """The fan-out's copper of net n at part ref besides the lead, by convention conv."""
+        if conv == 0:
+            return 0.0
+        e = bone.get((ref, n), 0.0)
+        if conv == 2:
+            L = ends[ref, n][1]
+            if ref == "U1":
+                e += BARREL(L, "L4") + BARREL("L1", L)          # the tee via to L4; on L6 the SoC's via L1-L6
+            else:
+                e += BARREL("L1", L)                            # the DRAM's via L1-L4
+        return e
+
+    def measure(order, conv=1):
         pos = dict(ck_pts)
         pos.update({n: p for n, p in zip(order, rest)})
         rows = {}
         for n in TEE:
             v = pos[n]
-            trunk = octo(ends["U1", n][0], v) + lead["U1", n]
-            ba = octo(v, ends["U2", n][0]) + lead["U2", n]
-            bb = octo(v, ends["U3", n][0]) + lead["U3", n]
+            trunk = octo(ends["U1", n][0], v) + lead["U1", n] + extra("U1", n, conv)
+            ba = octo(v, ends["U2", n][0]) + lead["U2", n] + extra("U2", n, conv)
+            bb = octo(v, ends["U3", n][0]) + lead["U3", n] + extra("U3", n, conv)
             rows[n] = (trunk, ba, bb, abs(ba - bb), v)
         return rows
 
     start = (x0, y0)
     by_reach = sorted(others, key=lambda n: octo(ends["U1", n][0], start))
-    r1 = measure(by_reach)
+    conv = int(opt("--conv", 1))
+    print("convention %d: %s" % (conv, ("the leads only", "the leads and the dog-bones",
+                                        "the leads, the dog-bones and the via barrels")[conv]))
+    print("dog-bones of the T nets: U1 %s; U2 %s; U3 %s mm" % tuple(
+        ", ".join(sorted({"%.3f" % bone[r, n] for n in TEE if (r, n) in bone})) or "-" for r in ("U1", "U2", "U3")))
+    print("via barrels: L1-L4 %.4f, L4-L6 %.4f, L1-L6 %.4f mm" % (BARREL("L1", "L4"), BARREL("L4", "L6"), BARREL("L1", "L6")))
+    r1 = measure(by_reach, conv)
     # the order that minimises the largest natural difference: bottleneck assignment by bisection on the limit
     try:
         from scipy.optimize import linear_sum_assignment
@@ -133,7 +164,7 @@ def main(argv):
         order2 = [None] * len(rest)
         for i, j in zip(*best):
             order2[j] = others[i]
-        r2 = measure(order2)
+        r2 = measure(order2, conv)
     except ImportError:
         r2 = None
     for title, rows in (("(1) order by reach", r1), ("(2) order minimising the largest difference", r2)):
@@ -144,6 +175,8 @@ def main(argv):
         print("%s: natural difference median %.2f, max %.2f mm; branches longest %.2f mm (limit 15.24), over the limit %d; "
               "trunks %.1f .. %.1f mm" % (title, diffs[len(diffs) // 2], diffs[-1], max(br), sum(1 for b in br if b > 15.24),
                                          min(r[0] for r in rows.values()), max(r[0] for r in rows.values())))
+        over = sorted(((max(rows[n][1], rows[n][2]), n) for n in TEE if max(rows[n][1], rows[n][2]) > 15.24), reverse=True)
+        print("    over 15.24: %s" % (", ".join("%s %.2f" % (n[4:], b) for b, n in over) or "none"))
         for n in TEE:
             t, a, b, dd, v = rows[n]
             print("    %-11s trunk %s %5.2f  branch A %5.2f  B %5.2f  diff %4.2f  via (%.2f, %.2f)" % (
