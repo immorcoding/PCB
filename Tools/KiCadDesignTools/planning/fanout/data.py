@@ -644,7 +644,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -725,6 +725,14 @@ def _bga(P, ref, spec, geo, fan):
         raise FanError("%s: pair_gap = %g (> 0)" % (where, float(spec["pair_gap"])))
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
     B.pair_pitch = round((B.draw["wide"] or w) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(w + s, 4)
+    # issue 167: the width of a pair unit's two tracks where they run together (geometry step); the pitch is then this
+    # width + pair_gap (else + the clearance). Not held to the rule area's width range: below its narrowest the rule
+    # file must allow the pairs' width (the geometry report says so)
+    B.draw["pair_width"] = float(spec["pair_width"]) if "pair_width" in spec else None
+    if B.draw["pair_width"] is not None:
+        if B.draw["pair_width"] <= 0:
+            raise FanError("%s: pair_width = %g (> 0)" % (where, B.draw["pair_width"]))
+        B.pair_pitch = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
     B.space = P.geometry["space"]
     if B.space is not None and B.space <= s + 1e-9:
         B.space = None                                       # the rule area's clearance is that already: nothing to prefer

@@ -439,6 +439,8 @@ def draw_bga(P, B, D):
     p_lane = w + s
     lane_pref = w + gi(B.space) if B.space else p_lane       # issue 161: [geometry] space, where there is room
     lane_pair = gi(B.pair_pitch)                             # issue 161: a pair's pitch (track + pair_gap, else w + s)
+    pwid = gi(B.draw["pair_width"]) if B.draw.get("pair_width") else None     # issue 167: the pair's own width
+    pair_cut, pair_field = {}, {}                            # issue 167: where a unit's pair width starts; per pair what it got
     V = {"leg": max(min_seg // 2, 1), "emin": max(r2(min_seg / 2.0), w // 2, 1), "sep": r2(p_lane + MARGIN),
          "tmin": max(min_seg, w)}
     ball_xy = lambda c, r: ((2 * c - (B.ncol - 1)) * h, (2 * r - (B.nrow - 1)) * h)
@@ -571,11 +573,12 @@ def draw_bga(P, B, D):
                    rect[1] - stub if dy < 0 else rect[3] + stub if dy > 0 else last[1])
             return pts + [end], last, end
         inner, bad_at = {}, {}
+        partner, narrow_at = {}, {}                          # the pairs at their pitch; where the others gave it up
 
         def attempt():
             """The strips, the straight runs and the cells of this layer as `plain` has them. -> the cells that do not
             fit or hold a segment below the shortest (issue 167), the strips over their room."""
-            partner = {}
+            partner.clear(), narrow_at.clear()
             for r in D.get("pairs", []):
                 if r.get("unit") and r["layer"] == L:
                     partner[r["balls"][0]], partner[r["balls"][1]] = r["balls"][1], r["balls"][0]
@@ -602,6 +605,11 @@ def draw_bga(P, B, D):
                         pref = p_lane if plain["all"] or key in plain["strips"] else lane_pref
                         tries = [[lane_pair if pr else pref for pr in pairs_here], [lane_pair if pr else p_lane for pr in pairs_here],
                                  [p_lane] * (n_tracks - 1)]
+                        lw = [w] * n_tracks
+                        if pwid:                                 # issue 167: a pair unit's tracks at pair_width
+                            lw = [pwid if (k and pairs_here[k - 1]) or (k < n_tracks - 1 and pairs_here[k]) else w for k in range(n_tracks)]
+                            beside = lambda k, base: (lw[k] + lw[k + 1] + 1) // 2 + base - w
+                            tries[:2] = [[lane_pair if pr else beside(k, base) for k, pr in enumerate(pairs_here)] for base in (pref, p_lane)]
                         ka = kb = keep_mid
                         rim = [q for q in key if B.rim_sides(L, q)] if pad else []
                         if rim:                                  # issue 161: a track that leaves between outward vias
@@ -609,14 +617,18 @@ def draw_bga(P, B, D):
                             ka = max(ka, via_keep + (w + 1) // 2) if oa in via_at else ka
                             kb = max(kb, via_keep + (w + 1) // 2) if ob in via_at else kb
                             a_there, b_there = a_there or oa in via_at, b_there or ob in via_at
-                        for gaps in tries:
+                        for t_, gaps in enumerate(tries):
                             span = sum(gaps)
-                            lo = (ka if a_there else open_) + (span + 1) // 2
-                            hi = 2 * h - (kb if b_there else open_) - (span + 1) // 2
+                            da, db = ((w - lw[0]) // 2, (w - lw[-1]) // 2) if t_ < 2 else (0, 0)     # issue 167: a narrower end lane
+                            lo = (ka if a_there else open_) - da + (span + 1) // 2
+                            hi = 2 * h - (kb if b_there else open_) + db - (span + 1) // 2
                             if lo <= hi:
                                 break
                         if any(pr and g_ != lane_pair for pr, g_ in zip(pairs_here, gaps)):
                             narrow |= {who.get(k) for k, pr in enumerate(pairs_here) if pr}
+                            for k, pr in enumerate(pairs_here):  # issue 167: where the pair gave its pitch up
+                                if pr:
+                                    narrow_at.setdefault(who.get(k), key)
                         offs = [0]
                         for g_ in gaps:
                             offs.append(offs[-1] + g_)
@@ -702,6 +714,32 @@ def draw_bga(P, B, D):
                 problem("exit", "ball %s: its track end would lie inside the rule area" % name, L, last, [name])
             leads[name] = (L, _clean(pts))
             exits[name] = (L, side, end)
+        # issue 167: a pair unit with pair_width: its two tracks at that width from the point before the first strip
+        # where they run side by side (narrower than the strips and cells counted: never nearer other copper); a unit
+        # that gave its pitch up is drawn as before, and the product says how long it ran so
+        for r in D.get("pairs", []) if pwid else ():
+            if not (r.get("unit") and r["layer"] == L and all(n in paths for n in r["balls"])):
+                continue
+            for name in r["balls"]:
+                other = r["balls"][1] if name == r["balls"][0] else r["balls"][0]
+                i0 = next((i for i in range(len(paths[name]) - 1) if other in
+                           (in_lane[member[name, i][0]].get(member[name, i][1] - 1), in_lane[member[name, i][0]].get(member[name, i][1] + 1))), None)
+                if i0 is None:
+                    continue
+                b = B.balls[name]
+                pts = [ball_xy(b.c, b.r) if pad else site_xy(*sites[name])]
+                cut = None
+                for i in range(len(paths[name])):
+                    pts += inner[name, i]
+                    if i < len(paths[name]) - 1:
+                        cut = pts[-1] if i == i0 else cut
+                        pts.append(gate(name, i))
+                k = pts.index(cut)
+                run_ = sum(math.hypot(q[0] - p[0], q[1] - p[1]) for p, q in zip(pts[k:], pts[k + 1:]))
+                if name in partner:
+                    pair_cut[name] = cut
+                at = narrow_at.get(name) or narrow_at.get(other)
+                pair_field[name] = {"unit": name in partner, "mm": mm(run_), "at": [list(at[0]), list(at[1])] if at else None}
         # issue 160: a pair the assignment leaves as one unit whose two tracks leave the field farther apart than the
         # pair's pitch (one straight from an outermost pad, the other between two pads) closes up outside the field
         for r in D.get("pairs", []):
@@ -728,8 +766,15 @@ def draw_bga(P, B, D):
     via_balls = {v["pos"]: v["balls"] for v in via_at.values()}
     raw = collections.defaultdict(list)                      # layer -> [(net, a, b, ball)] the leads' segments
     for name, (L, pts) in leads.items():
+        cut, after = pair_cut.get(name), False             # issue 167: a pair unit's width from its cut on
         for a, b2 in zip(pts, pts[1:]):
-            raw[L].append((B.balls[name].net, a, b2, name))
+            if cut is not None and not after:
+                if a == cut:
+                    after = True
+                elif cut != b2 and _pt_seg(cut, a, b2) < 0.5:
+                    raw[L].append((B.balls[name].net, a, cut, name))
+                    a, after = cut, True
+            raw[L].append((B.balls[name].net, a, b2, "pair:" + name if after else name))
     for sg in bones:
         if sg.role == "bone" and B.balls[sg.ball].kind in ("signal", "via"):
             raw[sg.layer].append((sg.net, sg.a, sg.b, "bone:" + sg.ball))
@@ -751,6 +796,9 @@ def draw_bga(P, B, D):
         for pos, net in via_list:
             pix.add(("via", pos, None, net, None), _box(pos, pos))
         for net, a, b2, owner in items:
+            if owner.startswith("pair:"):                    # issue 167: a pair unit's track at pair_width
+                segs.append(Seg(net, L, a, b2, pwid, "lead", owner[5:]))
+                continue
             steps = max(abs(b2[0] - a[0]), abs(b2[1] - a[1]))
             unit = math.hypot(b2[0] - a[0], b2[1] - a[1]) / steps
             narrow = []
@@ -1028,6 +1076,10 @@ def draw_bga(P, B, D):
                                      and st["side"] == sp["side"] and min(sp["index"], sn["index"]) < st["index"] < max(sp["index"], sn["index"])),
                                     key=lambda q: _ball_key(B, q))
             rec["uncoupled"], rec["join"] = None, None
+            f = pair_field.get(p)
+            if pwid and r["unit"] and f:                     # issue 167: the width and gap it got in the field
+                rec["field"] = {"width": mm(pwid) if f["unit"] else mm(w), "gap": mm(lane_pair - pwid) if f["unit"] else mm(s),
+                                "back": not f["unit"], "back_mm": 0.0 if f["unit"] else f["mm"], "back_at": None if f["unit"] else f["at"]}
             if sp and sn and rec["ok"]:
                 got = lone(leads[p][1], leads[n][1], data.BEND_TOL * lane_pair)
                 if got:
@@ -1067,7 +1119,8 @@ def draw_bga(P, B, D):
         "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
         "values": {"track": mm(w), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
-                   "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg)},
+                   "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg),
+                   **({"pair_width": mm(pwid), "pair_pitch": mm(lane_pair)} if pwid else {})},
         "vias": [dict({"site": list(k), "pos": [mm(v["pos"][0]), mm(v["pos"][1])], "net": v["net"], "balls": v["balls"], "role": v["role"],
                        "size": mm(2 * rvia), "drill": mm(2 * rhole)}, **({"mesh": v["mesh"]} if v.get("mesh") else {}))
                  for k, v in sorted(via_at.items())],
@@ -1394,6 +1447,9 @@ def report(P, prod):
         w("取值：线 %g%s，间距 %g，过孔 %g / %g，孔到铜 %g；狗骨（电源和地）%g，“井”字 %s；线头伸出规则区 %g，最短线段 %g" % (
             v["track"], "（空处 %g）" % v["wide"] if v["wide"] else "", v["clearance"], v["via"], v["hole"], v["hole_clearance"], v["bone"],
             "%g" % v["tie"] if v["tie"] else "不画", v["stub"], v["min_seg"]))
+        if v.get("pair_width"):                              # issue 167
+            w("差分对成对走的一段：线宽 %g，中心距 %g%s" % (v["pair_width"], v["pair_pitch"], "（低于规则区最窄的线宽 %g：规则文件要给差分对放行，"
+                                                                "否则 DRC 报线宽）" % v["track"] if v["pair_width"] < v["track"] - 1e-9 else ""))
         w("线头：%d / %d；各层 %s；各边 %s" % (T["ends"], T["movers"], "，".join("%s %d" % kv for kv in T["by_layer"].items()),
                                        "，".join("%s %d" % kv for kv in T["by_side"].items())))
         w("过孔 %d 个（全部在过孔位上），狗骨 %d 条%s；“井”字连线画了 %d 条，没画 %d 条" % (
@@ -1425,6 +1481,10 @@ def report(P, prod):
                         "成对出" if p["unit"] else "拆开出（%s）" % product.WHY.get(p["why"], p["why"]),
                         "%.3f / %.3f mm（并上于 %s）" % (p["uncoupled"][0], p["uncoupled"][1], p["join"]) if p["uncoupled"] else "两根到线头也没并上",
                         "%.4f" % p["gap"] if p["gap"] is not None else "-", "，中间夹着 " + "、".join(p["between"]) if p["between"] else ""))
+                    if "field" in p:                         # issue 167
+                        F_ = p["field"]
+                        w("    球区里：线宽 %g，间隙 %g%s" % (F_["width"], F_["gap"], "；退回线宽加间距 %.3f mm（%s 这条缝放不下）" % (
+                            F_["back_mm"], F_["back_at"]) if F_["back"] else "，全程没有退回"))
                 elif p["ok"] and not p["beside"]:
                     w("  不相邻：%s（%s，%s）%s %s，两线头相距 %.4f" % (p["pair"], p["balls"][0], p["balls"][1], p["layer"][0], p["side"][0], p["gap"]))
         if D["ties"]["skipped"]:

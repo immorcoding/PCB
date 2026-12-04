@@ -18,7 +18,7 @@ solved by the assignment step, drawn by the geometry step and put on a board for
 """
 import json, os
 
-from Tools.KiCadDesignTools.planning.fanout import assign, data
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
 
 PITCH = 0.8
 FAR = """
@@ -177,6 +177,23 @@ def run(root, bad, on_board):
     said.append("far pair: as two singles ends %.4f apart (tracks between: %s), as a unit %.4f, nothing between, alone %s mm, "
                 "%s, one per strip it crosses" % (before[0], " ".join(before[1]) or "none", gp["gap"],
                                                   " / ".join("%.3f" % v for v in gp["uncoupled"]), free))
+    # issue 167: the same assignment drawn with the pair's own width in the field (pair_width 0.0965, pair_gap 0.152, the
+    # official DRAM boards'): the unit at 0.2485 all the way (no strip gives its pitch up), its two tracks 0.0965 from
+    # the point before the first strip they share, the other tracks as before; geometry only (DRC would hold the
+    # 0.0965 against the area's 0.1016)
+    for extra, want in (("pair_gap = 0.152\n", (0.2536, None)),
+                        ("pair_gap = 0.152\npair_width = 0.0965\n", (0.2485, {"width": 0.0965, "gap": 0.152, "back": False, "back_mm": 0.0, "back_at": None}))):
+        fan = os.path.join(d, "fan_167.toml")
+        open(fan, "w", encoding="utf-8").write(FAN_FAR.replace("stub = 0.5\n", "stub = 0.5\n" + extra))
+        gc, Gp, _ = geometry.run(d, fan=fan, assignment=os.path.join(d, "fan_assign.json"), quiet=True, write=False)
+        G1 = Gp["bga"]["U1"]
+        p1 = G1["pairs"][0]
+        widths = sorted({x for t in G1["tracks"] if t["role"] == "lead" and t["ball"] in ("F7", "G7") for x in t["w"]})
+        need("far, %s" % extra.replace("\n", " "), (gc, G1["problems"], p1["unit"], p1["gap"], p1.get("field")), (0, [], True) + want)
+        if "pair_width" in extra:
+            need("far, pair_width: the pair's widths", widths, [0.0965, 0.1016])
+            said.append("issue 167: pair_width 0.0965 + pair_gap 0.152: ends %.4f apart, no strip falls back (pair_gap alone %.4f)" % (
+                p1["gap"], 0.2536))
     # 2. a pair whose two balls are too far apart to meet: two tracks, reported
     d = folder(root, "join", JOIN, FAN_JOIN)
     code, prod, problems = assign.run(d, quiet=True)
