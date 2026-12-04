@@ -106,6 +106,14 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               placeholder on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
               At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
               which and the before / after numbers.
+
+Issue 169, only with the new keys:
+  [cost] tie_gain  a tie (orthogonal, and diagonal with plane_via) need not feed a ball (`_policy(free=True)`, in the
+              main model and the placeholders' level, not in the placing model) and each earns tie_gain: the ties are
+              as many as the strips and sites the signals leave, and the solver leaves them where it costs nothing.
+  [cost] piece  (with tie_gain) per [[plane]] net a single-source flow from a root ball over the chosen ties and shared
+              vias; each ball it does not reach costs `piece` (_pieces).
+  [cost] ring  the placeholders' second solve weighs each placeholder via by its ring (ring k: ring[k - 1], else 1).
 """
 import collections, json, math, os, re, sys, time, warnings
 
@@ -880,7 +888,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 pin(var, site_of(n) == s and layer_of(n) == L)
         keep = {tie_key(B, p, q) for p, q in fixed.get("ties", [])}
         for e, var in tx.items():
-            pin(var, e in keep)
+            if P.cost["tie_gain"] <= 0:                      # issue 169: with tie_gain the ties stay free here
+                pin(var, e in keep)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
     if least is not None:                                    # issue 167: the placeholders' second solve
         lay = least["layer"]
@@ -897,10 +906,18 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for var, c in ghost_z:
             M.obj[var] = VW * rw(var) + c
         M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
+        if P.cost["tie_gain"] > 0 and tx:                    # issue 169: then as many ties as that leaves (one each)
+            K = float(len(tx) + 1)
+            M.obj = [c * K for c in M.obj]
+            for var in tx.values():
+                M.obj[var] = -1.0
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
         if x is None:
             return None, info
+        if B.tie_cands or B.diag_cands:
+            strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
+            info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
         raw = {}
         for n, var in t.items():
             if x[var] > 0.5 and B.balls[n].kind == "placeholder":
@@ -1290,6 +1307,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
     if ghosts:
         raw, level2 = placeholders(P, B, raw, rec, kept, limit)
     ties = rec.get("ties", [])
+    if level2 is not None and "ties" in level2:              # issue 169: the ties as the placeholders' level left them
+        ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0 = len(ROUTE_INFO)
     flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled)
@@ -1335,7 +1354,10 @@ def placeholders(P, B, raw, rec, kept, limit):
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
     res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
-    if P.cost["layer"] is not None or P.cost["ring"] is not None:
+    gain = P.cost["tie_gain"] > 0                            # issue 169: the ties are this level's too
+    if gain:
+        res["ties"] = info.get("ties", rec.get("ties", []))
+    if P.cost["layer"] is not None or P.cost["ring"] is not None or gain:
         # issue 167: the count proven, the same number again with the fewest placeholder vias, then the fewest on the
         # layers [cost] layer weighs; at the time limit the counted assignment stays (and says so)
         tally = lambda r: {"vias": sum(1 for n in ghosts if r.get(n, {}).get("layer") and r[n].get("site")),
@@ -1356,6 +1378,8 @@ def placeholders(P, B, raw, rec, kept, limit):
                     else:
                         out.pop(n, None)
                 least["kept"] = "least"
+                if gain:
+                    res["ties"] = info3.get("ties", res["ties"])
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)

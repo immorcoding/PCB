@@ -43,6 +43,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # count with the fewest placeholder vias, then the fewest placeholders on the layers
                                      # named (cost each); {} = the vias alone. Absent: no second solve. The real balls
                                      # never change; at the time limit the counted assignment stays (the product says so)
+    tie_gain = 0.05                  # (issue 169) every tie of a [[plane]] net with reach earns this (0: as before): a tie
+                                     # no longer has to feed a ball, so the solver keeps the strips and the diagonal
+                                     # sites between balls of one net free where nothing else needs them. Keep it below
+                                     # what a signal pays to give way: [cost] via (5) over the ties one track can take
+                                     # (about two per step it runs on the pad layer), and near [cost] length x pitch
+                                     # (0.065 at 0.65 mm) if no track may take a longer way for it
+    piece = 0.0                      # (issue 169, needs tie_gain) per [[plane]] ball a one-piece flow from the net's root
+                                     # ball does not reach (soft; docs/tools.md has its measurement)
+    ring = [10, 10]                  # (issue 169) the placeholders' second solve: a placeholder via of ring k weighs
+                                     # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
