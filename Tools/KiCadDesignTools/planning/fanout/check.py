@@ -2,7 +2,7 @@
 hold, how many tracks leave on each layer, how many vias, where are the shared vias.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.planning.fanout.check <board dir> [board] [--fan FILE]
-                                                                         [--json OUT] [--txt OUT]
+                                                                         [--assign FILE] [--json OUT] [--txt OUT]
 
 <board>: the board file checked (default the board folder's own); the report goes to stdout (and --txt), the numbers
 to --json. The route step of the build runs it when the board folder has a fan.toml.
@@ -37,6 +37,18 @@ Failures (each listed with its place; exit 1 when there is one):
               exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
               via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
               such groups meet at 90 degrees; a group anywhere else would hide a real corner from DRC
+Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their report lines appear only then):
+  no_via      a ball of a [[bga.<ref>.plane]] net counts when its own copper reaches a via, or reaches the pad of
+              another ball of its net (a tie, either way round) that does so within the entry's `reach` steps; listed
+              with the steps it needs (none: no way at all)
+  ratio       such a net with fewer vias (reached by its balls' own copper) than ceil(balls / ratio)
+  per_via     a via of such a net that more balls' own copper reaches than per_via
+  via_only    a ball of [[bga.<ref>.via_only]] whose own copper reaches no via
+  reserve     a via of another net that meets a [[bga.<ref>.reserve]] rectangle (its diameter plus the clearance)
+  placeholder unconnected = "plan": the board against the placeholders of the assignment (fan_assign.json next to
+              the products, or --assign FILE; nothing of them is on the board): a via of the board on a placeholder's
+              via site or on a site its pad-layer path passes, a strip whose tracks and placeholders together are
+              more than its room (the placeholders' vias counted as obstacles)
 Listed, not judged: the shared vias (one via that the own copper of two or more balls reaches) with their positions,
 how many of them have their dog-bones grouped and which do not (DRC reports their corner, docs/tools.md K68),
 the vias in the ball field that stand off the via sites (not counted as obstacles), strips at their capacity.
@@ -59,8 +71,11 @@ EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's ed
 TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception")
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
-         "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨"}
+         "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
+         "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
+         "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -315,20 +330,38 @@ def pt(p):
     return [r4(p[0]), r4(p[1])]
 
 
-def check_bga(cfg, P, B, b, pr, bases, cu):
+def used_more(B):
+    """The failure kinds of issue 153 a BGA's fan.toml calls for."""
+    kinds = set()
+    if B.planes:
+        kinds |= {"ratio", "per_via"}
+    if any(x.kind == "via" for x in B.balls.values()):
+        kinds.add("via_only")
+    if B.reserves:
+        kinds.add("reserve")
+    if any(x.kind == "placeholder" for x in B.balls.values()):
+        kinds.add("placeholder")
+    return tuple(k for k in MORE if k in kinds)
+
+
+def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
+    """plan: the assignment's BGA (fan_assign.json), read only for the placeholders (unconnected = "plan")."""
     area, rect = rule_area(b, pr, B)
     C = B.centre
     at = lambda xy: (C[0] + xy[0], C[1] + xy[1])
     pads = {p.num: p for p in b.by_ref[B.ref]}
     pad_item = {n: ("p", cu.pad_key[id(pads[n])]) for n in B.balls}
-    fail = {k: [] for k in KINDS}
+    pad_ball = {v: n for n, v in pad_item.items()}
+    more = used_more(B)
+    fail = {k: [] for k in KINDS + more}
     balls = {}
     own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
+    tied = {}                                                    # a [[plane]] ball without a via: the balls its copper reaches
     # each ball: its exits (signals) or its own vias (every ball with a net)
     for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
         rec = {"net": x.net, "kind": x.kind, "pos": pt(at(B.xy(x.c, x.r)))}
         balls[name] = rec
-        if x.kind == "nc":
+        if x.kind in ("nc", "placeholder"):
             continue
         start = pad_item[name]
         first = cu.own(x.net, start)                               # along tracks to the first via or pad
@@ -336,9 +369,16 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
         rec["vias"] = [pt(cu.vias[k][1]) for k in vias]
         for k in vias:
             own_vias[k].append(name)
+        if x.kind == "plane" and x.policy is not None:          # issue 153: may reach a via over ties, checked below
+            tied[name] = sorted(pad_ball[it] for it in first if it in pad_ball and it != start)
+            continue
         if x.kind == "plane":
             if not vias:
                 fail["no_via"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
+            continue
+        if x.kind == "via":                                      # a via-only ball: its own via, no track end
+            if not vias:
+                fail["via_only"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
             continue
         comp = cu.reach(x.net, start, lambda it: True)
         exits = []
@@ -357,6 +397,47 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
         rec["sides"] = sorted({e["side"] for e in exits})
         if not any_out:
             fail["no_exit"].append({"ball": name, "net": x.net, "pos": rec["pos"]})
+    # issue 153: a ball of a [[bga.<ref>.plane]] net reaches a via over ties (its copper to the pad of another ball of
+    # the net, either way round) within its entry's reach; each net its vias; at most per_via balls on one via
+    if tied:
+        link = collections.defaultdict(set)
+        for n, others in tied.items():
+            for m in others:
+                if m in tied and B.balls[m].net == B.balls[n].net:
+                    link[n].add(m), link[m].add(n)
+        steps = {n: 0 for n in tied if balls[n]["vias"]}
+        todo = sorted(steps)
+        while todo:
+            nxt = []
+            for n in todo:
+                for m in sorted(link[n]):
+                    if m not in steps:
+                        steps[m] = steps[n] + 1
+                        nxt.append(m)
+            todo = nxt
+        for n in sorted(tied, key=lambda n: (B.balls[n].r, B.balls[n].c)):
+            reach = B.planes[B.balls[n].policy]["reach"]
+            balls[n]["steps"] = steps.get(n)
+            if steps.get(n) is None or steps[n] > reach:
+                fail["no_via"].append({"ball": n, "net": B.balls[n].net, "pos": balls[n]["pos"], "steps": steps.get(n), "reach": reach})
+        for net, (n_balls, want) in data.need_vias(B).items():
+            have = sorted({k for k, names in own_vias.items() if any(B.balls[n].net == net for n in names)})
+            if len(have) < want:
+                fail["ratio"].append({"net": net, "balls": n_balls, "vias": len(have), "need": want})
+        for k, names in sorted(own_vias.items()):
+            x = B.balls[names[0]]
+            if x.kind == "plane" and x.policy is not None and len(names) > B.planes[x.policy]["per_via"]:
+                fail["per_via"].append({"via": pt(cu.vias[k][1]), "net": x.net, "balls": sorted(names), "per_via": B.planes[x.policy]["per_via"]})
+    # a rectangle reserved for a back-side pad: no via of another net meets it (its diameter plus the clearance)
+    for r in B.reserves:
+        x0, y0, x1, y1 = r["rect"]
+        bx = (C[0] + x0, C[1] + y0, C[0] + x1, C[1] + y1)
+        for k, (n, p, d, h) in enumerate(cu.vias):
+            if n == r["net"]:
+                continue
+            dx, dy = max(bx[0] - p[0], 0.0, p[0] - bx[2]), max(bx[1] - p[1], 0.0, p[1] - bx[3])
+            if math.hypot(dx, dy) < d / 2 + B.rules["clearance"] - EPS:
+                fail["reserve"].append({"net": r["net"], "rect": [r4(v) for v in bx], "via": pt(p), "via_net": n})
     # shared vias: one via that the own copper of two or more balls reaches
     shared = [{"pos": pt(cu.vias[k][1]), "net": cu.vias[k][0], "balls": sorted(n)} for k, n in sorted(own_vias.items()) if len(n) > 1]
     # the exception groups of the shared vias (issue 128): the rule file lets two tracks of such a group meet at 90
@@ -451,19 +532,53 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
                         halves = [site_via[q][1] for q in ((i, j), (i2, j2)) if q in site_via]
                         gates.append((L, (i, j), (i2, j2), at(B.site_xy(i, j)), at(B.site_xy(i2, j2)), halves,
                                       "site %d,%d-%d,%d" % (i, j, i2, j2)))
+    # the placeholders (issue 153): their via sites and strips as the assignment planned them, against the board
+    ph_use, ph_site = collections.Counter(), {}
+    if "placeholder" in more:
+        if plan is None:
+            raise data.FanError("%s: unconnected = \"plan\": the check holds the board against the placeholders of the "
+                                "assignment (fan_assign.json, or --assign FILE)" % B.ref)
+        pkeep = max(B.rules["via"] / 2 + s, B.rules["hole"] / 2 + h2c)
+        for n, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
+            d = plan["balls"].get(n) or {}
+            if x.kind != "placeholder":
+                continue
+            if d.get("via"):
+                q = tuple(d["via"]["site"])
+                if q in site_via:
+                    fail["placeholder"].append({"ball": n, "what": "via site", "site": list(q), "pos": pt(at(B.site_xy(*q))),
+                                                "net": cu.vias[site_via[q][0]][0]})
+                else:
+                    ph_site[q] = pkeep
+            if d.get("layer") and d.get("nodes"):
+                nodes = [tuple(q) for q in d["nodes"]]
+                for a_, b_ in zip(nodes, nodes[1:]):
+                    ph_use[d["layer"], tuple(B.flank(d["layer"], a_, b_)[0])] += 1
+                for q in (nodes if d["layer"] == B.pad_layer else ()):
+                    if q in site_via:
+                        fail["placeholder"].append({"ball": n, "what": "track over a via", "site": list(q), "pos": pt(at(B.site_xy(*q))),
+                                                    "net": cu.vias[site_via[q][0]][0]})
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
         nets = [cu.segs[k][0] for k in on_layer.get(L, ()) if crosses(cu.segs[k][2], cu.segs[k][3], a, c)]
-        if not nets:
+        k_ph = ph_use.get((L, (qa, qb)), 0)
+        if not nets and not k_ph:
             continue
-        used[L] += 1
         room = data.strip_cap(math.hypot(c[0] - a[0], c[1] - a[1]), w, s, halves)
-        if len(nets) > room:
-            fail["capacity"].append({"layer": L, "between": label, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
-                                     "tracks": len(nets), "room": room, "obstacles": len(halves), "nets": sorted(nets)})
-        elif len(nets) == room:
-            full += 1
+        if nets:
+            used[L] += 1
+            if len(nets) > room:
+                fail["capacity"].append({"layer": L, "between": label, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
+                                         "tracks": len(nets), "room": room, "obstacles": len(halves), "nets": sorted(nets)})
+            elif len(nets) == room:
+                full += 1
+        if k_ph or (L != B.pad_layer and any(q in ph_site for q in (qa, qb))):
+            halves2 = halves + ([ph_site[q] for q in (qa, qb) if q in ph_site] if L != B.pad_layer else [])
+            room2 = data.strip_cap(math.hypot(c[0] - a[0], c[1] - a[1]), w, s, halves2)
+            if len(nets) + k_ph > room2 and len(nets) <= room:
+                fail["placeholder"].append({"what": "strip", "layer": L, "between": label, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
+                                            "tracks": len(nets), "placeholders": k_ph, "room": room2, "nets": sorted(nets)})
     # hole to track: every via of the rule area against the tracks of other nets
     tg = Grid()
     for k, (n, lay, a, c, tw) in enumerate(cu.segs):
@@ -483,24 +598,47 @@ def check_bga(cfg, P, B, b, pr, bases, cu):
     out = [n for n in movers if balls[n]["layers"]]
     by_layer = {L: sum(1 for n in out if L in balls[n]["layers"]) for L in cfg.signal_layers()}
     kinds = collections.Counter(x.kind for x in B.balls.values())
-    return {"rule_area": area, "rect": [r4(v) for v in rect], "centre": pt(C), "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow,
-            "pad_layer": B.pad_layer, "rules": B.rules,
-            "balls_by_kind": {k: kinds.get(k, 0) for k in ("signal", "track", "plane", "nc")},
-            "movers": len(movers), "balls_out": len(out), "by_layer": by_layer,
-            "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
-            "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
-            "pairs": pairs, "strips_used": dict(used), "strips_full": full,
-            "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
+    res = {"rule_area": area, "rect": [r4(v) for v in rect], "centre": pt(C), "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow,
+           "pad_layer": B.pad_layer, "rules": B.rules,
+           "balls_by_kind": {k: kinds.get(k, 0) for k in ("signal", "track", "plane", "nc")},
+           "movers": len(movers), "balls_out": len(out), "by_layer": by_layer,
+           "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
+           "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
+           "pairs": pairs, "strips_used": dict(used), "strips_full": full,
+           "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
+    for k in ("via", "placeholder"):                         # issue 153: only where there are any
+        if kinds.get(k):
+            res["balls_by_kind"][k] = kinds[k]
+    if kinds.get("via"):
+        res["via_only"] = {"balls": kinds["via"], "with_via": sum(1 for n, x in B.balls.items() if x.kind == "via" and balls[n]["vias"])}
+    if tied:
+        res["planes"] = {}
+        for net, (n_balls, want) in data.need_vias(B).items():
+            mine = [n for n in tied if B.balls[n].net == net]
+            res["planes"][net] = {"balls": n_balls, "need": want,
+                                  "vias": len({k for k, names in own_vias.items() if B.balls[names[0]].net == net}),
+                                  "boned": sum(1 for n in mine if balls[n]["steps"] == 0),
+                                  "tied": sorted((n for n in mine if balls[n]["steps"]), key=lambda n: (B.balls[n].r, B.balls[n].c))}
+    return res
 
 
-def run(board_dir, board_path=None, fan=None):
-    """-> the result (a dict, the --json file)."""
+def run(board_dir, board_path=None, fan=None, assignment=None):
+    """-> the result (a dict, the --json file). assignment: fan_assign.json (default: next to fan.toml's products),
+    read only for the placeholders of a BGA with unconnected = "plan" (issue 153)."""
     cfg, P, b, pr, bases = load(board_dir, board_path, fan)
     cu = Copper(b)
     res = {"tool": "planning.fanout.check", "board": b.path.replace("\\", "/"), "fan": P.fan_path.replace("\\", "/"),
            "pair_bases": bases, "bga": {}}
+    plan = None
+    if any(x.kind == "placeholder" for B in P.bgas.values() for x in B.balls.values()):
+        path = assignment or os.path.join(P.home, "fan_assign.json")
+        try:
+            plan = json.load(open(path, encoding="utf-8"))["bga"]
+        except FileNotFoundError:
+            raise data.FanError("no %s: the check holds the board against the placeholders of the assignment (unconnected "
+                                "= \"plan\"; --assign FILE names another)" % path)
     for ref, B in P.bgas.items():
-        res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu)
+        res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
     return res
 
@@ -530,16 +668,37 @@ def report(res):
             w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
         w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
         w("通道：用到的 %s；正好满的 %d 条（只列出）" % ("，".join("%s %d 条" % kv for kv in sorted(D["strips_used"].items())) or "无", D["strips_full"]))
+        if "via_only" in D:
+            w("只要过孔的球：%d 个，接到自己过孔的 %d 个" % (D["via_only"]["balls"], D["via_only"]["with_via"]))
+        for net, s in D.get("planes", {}).items():
+            w("平面网络 %s：球 %d，过孔 %d（要 >= %d），有自己狗骨 %d，经连线到过孔 %d%s" % (
+                net, s["balls"], s["vias"], s["need"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))
         F = D["fail"]
-        for k in KINDS:
+        for k in KINDS + tuple(x for x in MORE if x in F):
             items = F[k]
             if not items:
                 w("[%s] %s：无" % (k, TITLE[k]))
                 continue
             w("[%s] %s：%d 处" % (k, TITLE[k], len(items)))
             for f in items:
-                if k in ("no_exit", "no_via"):
+                if k == "no_via" and "reach" in f:
+                    w("  %s %s（%.4f, %.4f）：%s，允许 %d 步" % (f["ball"], f["net"], f["pos"][0], f["pos"][1],
+                                                         "经 %d 步连线才到过孔" % f["steps"] if f["steps"] else "连线也到不了过孔", f["reach"]))
+                elif k in ("no_exit", "no_via", "via_only"):
                     w("  %s %s（%.4f, %.4f）" % (f["ball"], f["net"], f["pos"][0], f["pos"][1]))
+                elif k == "ratio":
+                    w("  %s：%d 个球，过孔 %d 个，要 %d 个（差 %d）" % (f["net"], f["balls"], f["vias"], f["need"], f["need"] - f["vias"]))
+                elif k == "per_via":
+                    w("  %s 过孔（%.4f, %.4f）接 %d 个球（%s），至多 %d" % (f["net"], f["via"][0], f["via"][1], len(f["balls"]),
+                                                               " + ".join(f["balls"]), f["per_via"]))
+                elif k == "reserve":
+                    w("  留给 %s 的矩形 %s 里有 %s 的过孔（%.4f, %.4f）" % (f["net"], f["rect"], f["via_net"], f["via"][0], f["via"][1]))
+                elif k == "placeholder" and f["what"] == "strip":
+                    w("  %s %s（%.4f, %.4f）：板上 %d 根加占位 %d 根，容得下 %d" % (f["layer"], f["between"], f["pos"][0], f["pos"][1],
+                                                                  f["tracks"], f["placeholders"], f["room"]))
+                elif k == "placeholder":
+                    w("  占位 %s 的%s %s（%.4f, %.4f）上有 %s 的过孔" % (f["ball"], "过孔位" if f["what"] == "via site" else "焊盘层的线经过的位",
+                                                            f["site"], f["pos"][0], f["pos"][1], f["net"]))
                 elif k == "pair":
                     w("  %s：%s / %s，层 %s / %s，出口边 %s / %s" % (f["pair"], ",".join(f["balls"][0]), ",".join(f["balls"][1]),
                                                            "+".join(f["layers"][0]), "+".join(f["layers"][1]),
@@ -563,11 +722,12 @@ def main(argv):
     ap.add_argument("board_dir")
     ap.add_argument("board", nargs="?")
     ap.add_argument("--fan")
+    ap.add_argument("--assign")
     ap.add_argument("--json")
     ap.add_argument("--txt")
     a = ap.parse_args(argv)
     try:
-        res = run(a.board_dir, a.board, a.fan)
+        res = run(a.board_dir, a.board, a.fan, a.assign)
     except data.FanError as e:
         print("fanout check: %s" % e)
         return 2

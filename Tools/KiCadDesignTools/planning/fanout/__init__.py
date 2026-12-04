@@ -16,6 +16,9 @@ the board writer and the reader of the track ends (issue 75), and the check that
 
 Order on a board: planning.bga_dump (geo.json) -> assign -> geometry -> (route step) draw -> the groups -> check. The two
 products are committed and never edited by hand; a human intervention is a `[[pin]]` in fan.toml.
+Since issue 153 the plane nets' vias follow per-net entries (ratio, balls per via, ties on the pad layer within a
+reach) as the vendor's guide asks, power channels may be soft, via sites may be kept for a back-side pad's net,
+signal balls may need a via alone, and balls without a net may be planned (data.py).
 Still to come: back-side capacitors (issue 76). Staggered arrays, blind and buried vias, parts that are not BGAs, arrays
 whose pitch differs in x and y (the geometry step): refused with a message, the data format leaves room for them
 (`[bga.<ref>] via`).

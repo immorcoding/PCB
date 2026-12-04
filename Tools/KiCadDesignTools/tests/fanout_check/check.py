@@ -43,6 +43,9 @@ Five negatives, each a copy with one change and one failure of its own kind (and
   no_via      D4's via left out (its dog-bone ends in nothing)            -> no_via D4; 6 vias
   hole_track  S7's L4 track at x = 0.025, 0.30 from B3's via: 0.30 - 0.075 - 0.045 = 0.18 < 0.2
                                                                           -> hole_track GND via at (20.325, 19.025)
+Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on the board (a ball two ties from a
+via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
+via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site).
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).
@@ -131,7 +134,7 @@ def replace(d, net, layer, new):
     return d
 
 
-def write(folder, d, area=True, hole_clr=None):
+def write(folder, d, area=True, hole_clr=None, fan=FAN_TOML, assignment=None):
     os.makedirs(folder)
     b = pcbnew.BOARD()
     b.SetCopperLayerCount(6)
@@ -163,7 +166,8 @@ def write(folder, d, area=True, hole_clr=None):
         p.SetLayerSet(ls)
         p.SetPosition(V(ball(c, r)))
         f.Add(p)
-        p.SetNet(net(n))
+        if n:
+            p.SetNet(net(n))
     if area:
         z = pcbnew.ZONE(b)
         z.SetIsRuleArea(True); z.SetZoneName("BGA_MCU"); z.SetLayerSet(pcbnew.LSET.AllCuMask())
@@ -190,8 +194,83 @@ def write(folder, d, area=True, hole_clr=None):
         pro["board"]["design_settings"]["rules"]["min_hole_clearance"] = hole_clr
     json.dump(pro, open(os.path.join(folder, "bench.kicad_pro"), "w", encoding="utf-8"), indent=2)
     open(os.path.join(folder, "board.toml"), "w", encoding="utf-8").write(BOARD_TOML)
-    open(os.path.join(folder, "fan.toml"), "w", encoding="utf-8").write(FAN_TOML)
+    open(os.path.join(folder, "fan.toml"), "w", encoding="utf-8").write(fan)
+    if assignment is not None:
+        json.dump(assignment, open(os.path.join(folder, "fan_assign.json"), "w", encoding="utf-8"))
     return folder
+
+
+def rename(d, old, new):
+    """The design with net `old` called `new`."""
+    d = copy.deepcopy(d)
+    d["nets"] = {k: (new if n == old else n) for k, n in d["nets"].items()}
+    d["tracks"] = [((new if n == old else n), L, pts) for n, L, pts in d["tracks"]]
+    d["vias"] = [((new if n == old else n), p) for n, p in d["vias"]]
+    return d
+
+
+PLANE = '[bga.U1]\ntie = 0.254\n[[bga.U1.plane]]\nnets = ["%s"]\nratio = %s\nper_via = %d\nreach = %d\n'
+
+
+def issue153(root, bad, expect):
+    """The checks of issue 153 on the same 5 x 5 board (each a copy with one change):
+      ties     VA renamed GND (GND then B3, D2, B4, C4, D4; B3 and B4 neighbours, no tie drawn between them).
+               D4's dog-bone and via left out, a GND tie C4-D4 (0.254, pad centre to pad centre) drawn instead:
+               with reach 1 it passes (D4 one step from C4, whose own copper reaches the shared via); with reach 0
+               no_via D4 (one step, none allowed). The shared via of B4 + C4 left out too and a tie B4-C4 drawn:
+               B4 is two steps from D4's via: reach 1 fails it (no_via B4, 2 steps), reach 2 passes.
+      ratio    VA (3 balls, 2 vias) with ratio 1: 3 vias asked, ratio VA 2 / 3.
+      per_via  VA with per_via 1: the shared via of B4 + C4 fails.
+      reserve  a rectangle round site (3, 1), where B3's GND via stands, reserved for VA: reserve; for GND: passes.
+      via_only S7 (its via and an L4 track) passes; S12 (an L1 track, no via) fails via_only D3.
+      plan     S12's ball without a net (no copper) and unconnected = "plan": the assignment (written here) plans it
+               on L1 south through E2-E3 (room 1): passes; with S7 on L1 through the same strip (the capacity
+               negative's track) the strip has 1 track + 1 placeholder: placeholder; the placeholder planned with a
+               via on D2's GND via site (1, 4): placeholder."""
+    base = design()
+    fails = lambda D: {k: v for k, v in D["fail"].items() if v}
+    gnd = rename(base, "VA", "GND")
+    tie_cd = ("GND", "L1", [ball(3, 2), ball(3, 3)])
+    one = dict(replace(gnd, "GND", "L1", [t for t in gnd["tracks"] if t[0] == "GND" and t[2][0] != ball(3, 3)] + [tie_cd]),
+               vias=[v for v in gnd["vias"] if v[1] != site(4, 4)])
+    for reach, want in ((1, {}), (0, {"no_via": [{"ball": "D4", "net": "GND", "pos": [20.65, 20.65], "steps": 1, "reach": 0}]})):
+        rc, D, _ = run(write(os.path.join(root, "tie%d" % reach), one, fan=PLANE % ("GND", 5, 2, reach)))
+        expect("issue 153 tie, reach %d" % reach, (rc, fails(D), D["planes"]["GND"]["tied"]), (1 if want else 0, want, ["D4"]))
+    two = dict(replace(gnd, "GND", "L1", [t for t in gnd["tracks"] if t[0] == "GND" and t[2][1] in (site(3, 1), site(1, 4), site(4, 4))]
+                       + [("GND", "L1", [ball(3, 1), ball(3, 2)]), tie_cd]),
+               vias=[v for v in gnd["vias"] if v[1] != site(4, 2)])
+    for reach, want in ((1, {"no_via": [{"ball": "B4", "net": "GND", "pos": [20.65, 19.35], "steps": 2, "reach": 1}]}), (2, {})):
+        rc, D, _ = run(write(os.path.join(root, "two%d" % reach), two, fan=PLANE % ("GND", 5, 2, reach)))
+        expect("issue 153 two steps, reach %d" % reach, (rc, fails(D)), (1 if want else 0, want))
+    for name, fan, want in (
+            ("ratio", PLANE % ("VA", 1, 2, 0), {"ratio": [{"net": "VA", "balls": 3, "vias": 2, "need": 3}]}),
+            ("per_via", PLANE % ("VA", 1.5, 1, 0), {"per_via": [{"via": [20.975, 19.675], "net": "VA", "balls": ["B4", "C4"], "per_via": 1}]}),
+            ("reserve", '[bga.U1]\n[[bga.U1.reserve]]\nnet = "VA"\nrect = [0.3, -1.0, 0.35, -0.95]\n',
+             {"reserve": [{"net": "VA", "rect": [20.3, 19.0, 20.35, 19.05], "via": [20.325, 19.025], "via_net": "GND"}]}),
+            ("reserve_own", '[bga.U1]\n[[bga.U1.reserve]]\nnet = "GND"\nrect = [0.3, -1.0, 0.35, -0.95]\n', {}),
+            ("via_only", '[bga.U1]\n[[bga.U1.via_only]]\nnets = ["S7"]\n', {}),
+            ("via_only_no", '[bga.U1]\n[[bga.U1.via_only]]\nnets = ["S12"]\n', {"via_only": [{"ball": "D3", "net": "S12", "pos": [20.0, 20.65]}]})):
+        rc, D, text = run(write(os.path.join(root, "i153_" + name), base, fan=fan))
+        expect("issue 153 %s" % name, (rc, fails(D)), (1 if want else 0, want))
+        for k in want:
+            if check.TITLE[k] not in text:
+                bad.append("issue 153 %s: the report does not name it" % name)
+    # placeholders
+    nc = replace(base, "S12", "L1", [])
+    nc["nets"][2, 3] = None
+    planned = lambda d3: {"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": d3}}}}
+    south = {"via": None, "layer": "L1", "nodes": [[2, 4], [2, 5]]}
+    crowd = replace(dict(nc, vias=[v for v in nc["vias"] if v[0] != "S7"]), "S7", "L4", [])
+    crowd = replace(crowd, "S7", "L1", [("S7", "L1", [ball(2, 2), (-0.415, 0.415), (-0.415, 3.0)])])
+    for name, dd, d3, want in (
+            ("pass", nc, south, {}),
+            ("strip", crowd, south, {"placeholder": [{"what": "strip", "layer": "L1", "between": "E2-E3", "pos": [19.675, 21.3], "tracks": 1,
+                                                      "placeholders": 1, "room": 1, "nets": ["S7"]}]}),
+            ("site", nc, {"via": {"site": [1, 4]}, "layer": None, "nodes": None},
+             {"placeholder": [{"ball": "D3", "what": "via site", "site": [1, 4], "pos": [19.025, 20.975], "net": "GND"}]})):
+        rc, D, _ = run(write(os.path.join(root, "plan_" + name), dd, fan='[bga.U1]\nunconnected = "plan"\n', assignment=planned(d3)))
+        expect("issue 153 placeholder %s" % name, (rc, fails(D), D["balls_by_kind"].get("placeholder")), (1 if want else 0, want, 1))
+    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, placeholders against the board"
 
 
 def run(folder):
@@ -272,6 +351,7 @@ def main():
             {"via": [20.325, 19.025], "net": "GND", "hole": 0.15, "track_net": "S7", "layer": "L4", "gap": 0.205, "need": 0.21}]}))
         rc, D, text = run(write(os.path.join(root, "noarea"), base, area=False))
         expect("no rule area: exit 2 naming U1", (rc, D is None, "U1: no rule area" in text), (2, True, True))
+        said.append(issue153(root, bad, expect))
 
         # ---- escape_check on the BGA says the capacity is not judged there
         r = heavy.kicad_py("Tools.KiCadDesignTools.placement.escape_check", d, os.path.join(d, "bench.kicad_pcb"), "--ref", "U1",

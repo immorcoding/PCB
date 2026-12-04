@@ -6,20 +6,22 @@
 Per plane layer and window: the voids of the plane fill that hold vias (antipads merged into slots), their length
 (farthest two points), the nets whose tracks on the neighbouring signal layers cross them, and whether the part-B
 vias (routes_power_bga.py) make them longer; vias of the plane's own net that the fill does not hold on its main
-piece (cut off); the narrowest connection of the BGA blocks on the power plane between their feed vias and the ball
+piece (cut off); the narrowest connection of the BGA blocks on a plane layer between their feed vias and the ball
 field. Writes <out dir>/<stem>.json and <stem>.txt (default stem "slots") and prints the text.
 --window (repeatable): instead of the default windows; --part-b: the vias counted as part B (default
-<out dir>/<[copper.slots] part_b>); --layers: only these plane layers (comma-separated).
+<out dir>/<[copper.slots] part_b>, when given); --layers: only these plane layers (comma-separated).
 
-board.toml [copper.slots]: windows (default {name: [x0, y0, x1, y1]}, local mm), ref_layers ({plane layer: its
-neighbouring signal layers}), report (slots longer than this are listed, mm), blocks ({net of a BGA block on the power
-plane: its rule area}), part_b (default part-B file, relative to the out folder). The power plane is the layer of
-role "power" ([layers]); the origin is [board] origin; the planes' zone clearance and minimum width (when two antipads
-join) are the copper sketch's ([copper] sketch: plane_clearance, minwidth).
+board.toml [copper.slots]: ref_layers ({plane layer: its neighbouring signal layers}; any number of plane layers, of
+either role), report (slots longer than this are listed, mm); optional: windows ({name: [x0, y0, x1, y1]}, local mm;
+default one window BOARD, the board outline's box), blocks ({net of a BGA block on a plane layer: its rule area}; the
+block's zones on any plane layer of [layers] roles, issue 77: was the one layer of role "power"), part_b (part-B file,
+relative to the out folder). The origin is [board] origin; the planes' zone clearance and minimum width (when two
+antipads join) are the copper sketch's ([copper] sketch: plane_clearance, minwidth); the windows leave out a rim
+along the board edge as wide as the rule file's copper-to-edge clearance + RIM (the fills stop there; was 0.3).
 """
 import collections, json, math, os, sys
 
-from Tools.KiCadDesignTools.copper.power_ties import power_plane
+RIM = 0.05                     # mm beyond the copper-to-edge clearance: the band between the edge and the fills is no slot
 
 
 def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="slots"):
@@ -32,10 +34,16 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
     import pcbnew
     from Tools.KiCadDesignTools.copper import cu_sketch
     sl = cfg.need("copper.slots")
-    REF_LAYERS = sl["ref_layers"]
-    PWR_PLANE = power_plane(cfg)
-    BLOCKS = sl["blocks"]
+    REF_LAYERS = cfg.need("copper.slots.ref_layers")
+    PLANES = set(cfg.plane_layers())                   # the ground and power layers (issue 77: any number)
+    bad = sorted(set(REF_LAYERS) - PLANES)
+    if bad:
+        from Tools.KiCadDesignTools.core import config
+        raise config.ConfigError("%s: [copper.slots] ref_layers: %s not a plane layer (no ground or power role in [layers])"
+                                 % (cfg.toml, " ".join(bad)))
+    BLOCKS = sl.get("blocks", {})
     PLANE_CLR, MINWIDTH = cfg.copper_plane()          # the planes' zone clearance and minimum width (copper sketch)
+    EDGE_RIM = cfg.rules().edge_clr + RIM             # the band along the edge where no fill is (copper-to-edge clearance)
     OX, OY = cfg.origin
     b = pcbnew.LoadBoard(board_path)
     ids = list(b.GetEnabledLayers().CuStack())
@@ -44,9 +52,9 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
     mm = lambda v: v / 1e6
     loc = lambda p: (round(mm(p.x) - OX, 3), round(mm(p.y) - OY, 3))
     V = lambda x, y: pcbnew.VECTOR2I(int(round((x + OX) * 1e6)), int(round((y + OY) * 1e6)))
-    sp = part_b or os.path.join(odir, *sl["part_b"].split("/"))
+    sp = part_b or (os.path.join(odir, *sl["part_b"].split("/")) if sl.get("part_b") else None)
     mine = set()
-    if os.path.isfile(sp):
+    if sp and os.path.isfile(sp):
         mine = {(n, round(p[0], 3), round(p[1], 3)) for n, p, s, k in json.load(open(sp, encoding="utf-8"))["vias"]}
     vias, tracks = [], collections.defaultdict(list)
     for t in b.GetTracks():
@@ -55,7 +63,11 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
         elif t.Type() == pcbnew.PCB_TRACE_T:
             tracks[lname[t.GetLayer()]].append((t.GetNetname(), t.GetStart(), t.GetEnd()))
     areas = {z.GetZoneName(): z.Outline() for z in b.Zones() if z.GetIsRuleArea()}
-    windows = windows or {k: tuple(v) for k, v in sl["windows"].items()}
+    if not windows and sl.get("windows"):
+        windows = {k: tuple(v) for k, v in sl["windows"].items()}
+    if not windows:                                     # the whole board
+        bb = b.GetBoardEdgesBoundingBox()
+        windows = {"BOARD": (mm(bb.GetLeft()) - OX, mm(bb.GetTop()) - OY, mm(bb.GetRight()) - OX, mm(bb.GetBottom()) - OY)}
     out = {"board": board_path, "slots": [], "longest": {}, "cut_off": [], "necks": {},
            "windows": ["%s (%g, %g)-(%g, %g)" % ((k,) + tuple(w)) for k, w in windows.items()]}
     for wname, (x0, y0, x1, y1) in windows.items():
@@ -65,11 +77,11 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
             ch.Append(V(x, y))
         ch.SetClosed(True)
         win.AddOutline(ch)
-        # only the board less a 0.3 mm rim: the fills stop 0.254 short of the edge, and a `whole` zone reaches 1 mm past
-        # it, so a window over the edge would count that rim as one void round the board
+        # only the board less a rim: the fills stop the copper-to-edge clearance short of the edge, and a `whole` zone
+        # reaches 1 mm past it, so a window over the edge would count that rim as one void round the board
         brd = pcbnew.SHAPE_POLY_SET()
         b.GetBoardPolygonOutlines(brd, True)
-        brd.Deflate(300000, pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 2000)
+        brd.Deflate(int(round(EDGE_RIM * 1e6)), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, 2000)
         win.BooleanIntersection(brd)
         for z in b.Zones():
             if z.GetIsRuleArea() or not z.IsOnCopperLayer():
@@ -128,10 +140,16 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
         k = r["layer"]
         if k not in out["longest"] or r["length"] > out["longest"][k]["length"]:
             out["longest"][k] = r
-    # the BGA blocks on the power plane: narrowest connection between the feed vias (outside the rule area) and the ball field
+    # the BGA blocks on the plane layers: narrowest connection between the feed vias (outside the rule area) and the ball
+    # field, per block zone (a net with blocks on two planes has a row per plane)
     for z in b.Zones():
-        if z.GetIsRuleArea() or z.GetNetname() not in BLOCKS or lname.get(z.GetLayer()) != PWR_PLANE or (layers and PWR_PLANE not in layers):
+        P = lname.get(z.GetLayer())
+        if z.GetIsRuleArea() or z.GetNetname() not in BLOCKS or P not in PLANES or (layers and P not in layers):
             continue
+        if BLOCKS[z.GetNetname()] not in areas:
+            from Tools.KiCadDesignTools.core import config
+            raise config.ConfigError("%s: [copper.slots] blocks: %s's rule area %s is not on the board" % (
+                cfg.toml, z.GetNetname(), BLOCKS[z.GetNetname()]))
         net, area = z.GetNetname(), areas[BLOCKS[z.GetNetname()]]
         fill = pcbnew.SHAPE_POLY_SET(z.GetFilledPolysList(z.GetLayer())); fill.Simplify()
         pieces = cu_sketch.split(fill)
@@ -158,8 +176,10 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
                 mid = (lo + hi) / 2
                 lo, hi = (mid, hi) if reach(mid) else (lo, mid)
         n2 = reach(2.0) if main is not None and feeds and balls else 0
-        out["necks"][net] = {"pieces": len(pieces), "neck_mm": round(lo, 3), "feeds": len(feeds), "field_vias": len(balls),
-                             "field_vias_at_2mm": n2,
+        key = net if all(lname.get(o.GetLayer()) == P for o in b.Zones() if not o.GetIsRuleArea() and o.GetNetname() == net
+                         and lname.get(o.GetLayer()) in PLANES) else "%s %s" % (P, net)
+        out["necks"][key] = {"layer": P, "net": net, "pieces": len(pieces), "neck_mm": round(lo, 3), "feeds": len(feeds),
+                             "field_vias": len(balls), "field_vias_at_2mm": n2,
                              "note": "the widest strip from the feed vias that still reaches a supply via in the rule area"}
     out["longest_zone"] = {}
     for r in out["slots"]:
@@ -167,12 +187,12 @@ def slots(cfg, board_path, odir, windows=None, part_b=None, layers=None, stem="s
         if k not in out["longest_zone"] or r["length"] > out["longest_zone"][k]["length"]:
             out["longest_zone"][k] = r
     json.dump(out, open(os.path.join(odir, stem + ".json"), "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-    txt = slots_text(out, sl["report"], PWR_PLANE)
+    txt = slots_text(out, cfg.need("copper.slots.report"))
     open(os.path.join(odir, stem + ".txt"), "w", encoding="utf-8").write(txt + "\n")
     print(txt)
 
 
-def slots_text(s, report, plane):
+def slots_text(s, report):
     L = ["平面开槽（U31，填充后；窗口 %s）: 列出长于 %.1f mm 的" % (" ".join(s.get("windows", [])) or "规则区外扩 2 mm", report)]
     for r in s["slots"]:
         if r["length"] > report:
@@ -183,9 +203,9 @@ def slots_text(s, report, plane):
                                      for k, v in sorted(s.get("longest_zone", {}).items())))
     L.append("  每层最长: " + "  ".join("%s %.2f mm (%s)" % (k, v["length"], v["window"]) for k, v in sorted(s["longest"].items())))
     L.append("  被切断的本网络过孔: %d%s" % (len(s["cut_off"]), "".join("\n    %s %s %s (%.2f, %.2f)%s" % (c["layer"], c["zone"], c["net"], c["via"][0], c["via"][1], " B 部分" if c["part_b"] else "") for c in s["cut_off"])))
-    for net, n in s["necks"].items():
+    for n in s["necks"].values():
         L.append("  %s %-11s 块数 %d；供电过孔 %d 个到球区（区内 %d 个本网络过孔）的最窄连接 %.2f mm（能连到第一个的最宽铜带）；按 2.0 mm 宽的铜带能到的 %d 个" % (
-            plane, net, n["pieces"], n["feeds"], n["field_vias"], n["neck_mm"], n["field_vias_at_2mm"]))
+            n["layer"], n["net"], n["pieces"], n["feeds"], n["field_vias"], n["neck_mm"], n["field_vias_at_2mm"]))
     return "\n".join(L)
 
 

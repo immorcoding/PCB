@@ -1,0 +1,307 @@
+"""Issue 153 on small arrays (part of tests/fanout/check.py): the plane nets' entries ([[bga.U1.plane]] ratio, per_via,
+reach), soft power channels, reserved rectangles, via-only balls and placeholders, each solved by the assignment step
+and by an enumeration written here, which knows nothing of the model: every choice of via site per ball and every
+set of ties is tried, and the balls that get out are a maximum flow (augmenting paths) over the pad layer.
+
+The arrays: pitch 0.65, pads 0.30, track and clearance 0.09, via 0.30 / 0.15, hole to copper 0.2, tie 0.254. A strip
+of the pad layer between two pads takes 1 track, beside one pad 2, with no pad 3 (CAPS, worked out in check.py's
+8 x 8 text). Signals leave on the pad layer L1 alone (no inner layer: every via is a plane ball's, a via-only ball's
+or none) by the north side. Ball (c, r) of a map is "<row letter><c + 1>"; a via site (i, j) is the cell corner
+between columns i - 1, i and rows j - 1, j; the north rim is j = 0. With ring 1 along the north side, the strips
+north between two balls of row A are the "gaps" 1 .. ncol - 1 (one track each): every ball of row B needs one.
+
+What both sides hold (the issue's rules): one net per site; at most per_via balls on a via of a [[plane]] net, one on
+any other; a ball of a [[plane]] net has its own dog-bone or reaches one over chosen ties within `reach` steps; a
+chosen tie takes the pad-layer strip between its two balls and keeps vias of other nets off the two sites at its
+sides (the tie's 0.127 half-width + 0.09 + 0.15 > 0.325); a site with a via takes no pad-layer track; each [[plane]]
+net has at least ceil(balls / ratio) vias. The order, as the tool's: first the supply side (the placing model: each
+[[plane]] ball reached counts 2, each of its net's vias up to the number asked for 1, each other plane ball with a
+via 2), then the balls out, then the least cost: 20 per [[plane]] ball on ties, 50 per ball more than one on a via,
+10 per soft channel site with a via (fan.toml [cost] defaults; the path lengths, 0.1 per mm, are not counted here and
+decide nothing in these cases).
+
+The enumeration and the product are compared by numbers: balls out, the [[plane]] balls on ties, those reached by
+neither, the extra balls on shared vias, the soft channel sites used, the vias of each [[plane]] net.
+
+The cases (rows of the map, north first; "." no ball, "-" a ball without a net):
+  a          S1 S2 S3 S4 S5 / S6 GND GND GND S7 / S8 .. S12, GND ratio 1.5, per_via 4, reach 1: a via at each ground
+             ball would close sites the signals pass, so some hang on ties
+  b          S1 GND GND S2 / S3 S4 S5 S6, GND ratio 2, reach 1, the sites of gaps 2 and 3 reserved for VA (no VA
+             ball): A3 has no site and hangs on a tie to A2, whose via closes gap 1; the tie takes gap 2: one ball
+             of row B gets out, by gap 3, and no track passes the tie's strip
+  c_*        S1 GND GND GND S2 / S3 .. S7: a chain of three ground balls whose sites are reserved for VA (no VA ball)
+             but those of A2 (sites (1, 0), (1, 1)); ratio 3 (one via):
+             c_reach0  A3, A4 reached by nothing (listed); A2's via closes gap 1: 2 + 3 out
+             c_reach1  A3 on a tie to A2 (the tie takes gap 2), A4 listed: 2 + 2 out
+             c_reach2  A3 one step, A4 two (ties in gaps 2 and 3): 2 + 1 out
+             c_ratio1  reach 1, ratio 1: three vias asked, one can be had: short by 2, listed (exit 1)
+             c_pervia2 / c_pervia1: only site (2, 1) open (between A2 and A3), reach 0: per_via 2 puts A2 and A3 on it
+             (one extra ball), per_via 1 one of them; A4 listed either way
+  d_used     S1 S2 S3 S4 / S5 VA VA S6 / . . . . / VB . . VB, a soft channel along row C: VA (one via each) on
+             sites of the channel (cost 2 x 10), so that S5 and S6 both get out; VB (one via each) off it
+  d_unused   the same without S5, S6: VA's vias stay off the channel
+  e_reserve  S1 S2 S3 / VA GND S4, VA's four sites reserved for VA: VA's via lies in the rectangle, GND's
+             outside it
+  e_via      S1 RZQ S2 / S3 S4 S5, RZQ via-only: its via (in a gap) counts as out
+  e_plan     S1 S2 S3 / S4 - S5 with unconnected = "plan": the placeholder counts and takes a gap; e_skip the same
+             with "skip"
+"""
+import collections, itertools, json, math, os
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry, product
+
+PITCH, PAD = 0.65, 0.30
+CAPS = (3, 2, 1)
+INF = 10 ** 9
+BOARD = """
+[board]
+name = "planes"
+[layers]
+roles = ["signal", "ground", "power", "signal"]
+[power]
+ground = "GND"
+nets = ["VA", "VB"]
+"""
+PLANES = ("GND", "VA", "VB")
+LETTERS = "ABCDEFGH"
+COST = {"tied": 20, "share": 50, "channel": 10}
+
+
+def grid(rows):
+    """rows: ["S1 GND . -", ...] -> {(c, r): net or None ('-': a ball without a net)}, ncol, nrow."""
+    g = {}
+    cells = [r.split() for r in rows]
+    for r, row in enumerate(cells):
+        for c, t in enumerate(row):
+            if t != ".":
+                g[c, r] = None if t == "-" else t
+    return g, max(len(r) for r in cells), len(cells)
+
+
+def site_xy(i, j, ncol, nrow):
+    return (round((i - 0.5 - (ncol - 1) / 2) * PITCH, 4), round((j - 0.5 - (nrow - 1) / 2) * PITCH, 4))
+
+
+def folder(root, name, rows, bga="", sides=("N",)):
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    g, ncol, nrow = grid(rows)
+    pads = [{"ref": "U1", "num": "%s%d" % (LETTERS[r], c + 1), "net": net or "unconnected-(U1-x-Pad%s%d)" % (LETTERS[r], c + 1),
+             "layers": ["L1"], "r": PAD / 2, "pos": [round(20 + (c - (ncol - 1) / 2) * PITCH, 4), round(20 + (r - (nrow - 1) / 2) * PITCH, 4)]}
+            for (c, r), net in sorted(g.items())]
+    geo = {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+           "areas": {"BGA": {"rect": [round(20 - (ncol / 2 + 0.5) * PITCH, 4), round(20 - (nrow / 2 + 0.5) * PITCH, 4),
+                                      round(20 + (ncol / 2 + 0.5) * PITCH, 4), round(20 + (nrow / 2 + 0.5) * PITCH, 4)]}}}
+    json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(
+        'geo = "geo.json"\n[solve]\ntime = 60\nprove = "all"\n[share]\nmode = "never"\n[bga.U1]\nlayers = ["L1"]\nsides = %s\n'
+        'tie = 0.254\nbone = 0.254\n%s\n' % (json.dumps(list(sides)), bga))
+    return d
+
+
+# ---------------------------------------------------------------------------------------------------- enumeration
+def maxflow(n_nodes, arcs, s, t):
+    """Augmenting paths (breadth first) on [(u, v, cap)]. -> the flow's value."""
+    head, to, cap = [[] for _ in range(n_nodes)], [], []
+    for u, v, c in arcs:
+        head[u].append(len(to)); to.append(v); cap.append(c)
+        head[v].append(len(to)); to.append(u); cap.append(0)
+    flow = 0
+    while True:
+        prev = [-1] * n_nodes
+        prev[s] = -2
+        q = collections.deque([s])
+        while q and prev[t] == -1:
+            u = q.popleft()
+            for k in head[u]:
+                if cap[k] > 0 and prev[to[k]] == -1:
+                    prev[to[k]] = k
+                    q.append(to[k])
+        if prev[t] == -1:
+            return flow
+        k, push = prev[t], INF
+        while k != -2:
+            push = min(push, cap[k])
+            k = prev[to[k ^ 1]]
+        k = prev[t]
+        while k != -2:
+            cap[k] -= push
+            cap[k ^ 1] += push
+            k = prev[to[k ^ 1]]
+        flow += push
+
+
+def signals_out(g, ncol, nrow, movers, vias, blocked, sides):
+    """How many of `movers` (ball positions) leave on the pad layer: sites with a via take nothing, `blocked` strips
+    (a tie's) take nothing, the others CAPS[pads beside them]; a path ends at a rim site of an allowed side; no strip
+    between two rim sites."""
+    sites = [(i, j) for i in range(ncol + 1) for j in range(nrow + 1)]
+    idx = {p: k for k, p in enumerate(sites)}
+    S, T = len(sites), len(sites) + 1
+    ball = {p: T + 1 + k for k, p in enumerate(movers)}
+    rim = lambda p: "".join(sd for sd, hit in (("N", p[1] == 0), ("E", p[0] == ncol), ("S", p[1] == nrow), ("W", p[0] == 0)) if hit)
+    arcs = []
+    for p in sites:
+        if p in vias:
+            continue
+        if any(sd in sides for sd in rim(p)):
+            arcs.append((idx[p], T, INF))
+        for q in ((p[0] + 1, p[1]), (p[0], p[1] + 1)):
+            if q not in idx or q in vias or (rim(p) and rim(q)) or (p, q) in blocked:
+                continue
+            flank = [(p[0], p[1] - 1), (p[0], p[1])] if q[0] != p[0] else [(p[0] - 1, p[1]), (p[0], p[1])]
+            c = CAPS[sum(1 for f in flank if f in g)]
+            arcs += [(idx[p], idx[q], c), (idx[q], idx[p], c)]
+    for (c, r), k in ball.items():
+        arcs.append((S, k, 1))
+        for q in ((c, r), (c + 1, r), (c, r + 1), (c + 1, r + 1)):
+            if q not in vias:
+                arcs.append((k, idx[q], 1))
+    return maxflow(T + 1 + len(movers), arcs, S, T)
+
+
+def tie_strip(p, q):
+    """The pad-layer strip between two orthogonal neighbours (its two ends are the sites at the tie's sides)."""
+    (c, r), (c2, r2) = sorted([p, q])
+    return ((c + 1, r), (c + 1, r + 1)) if r == r2 else ((c, r + 1), (c + 1, r + 1))
+
+
+def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via_only=(), plan=False):
+    """The best assignment by trying every one. policy: {net: (ratio, per_via, reach)}; avoid: soft channel sites;
+    reserved: {site: net}. -> {"out", "tied", "none", "extra", "channel", "vias": {net: n}, "cost"}."""
+    g, ncol, nrow = grid(rows)
+    policy, reserved = policy or {}, reserved or {}
+    corners = lambda c, r: [(c, r), (c + 1, r), (c, r + 1), (c + 1, r + 1)]
+    takers, movers = [], []                                  # takers: (position, net, choices, kind)
+    for (c, r), net in sorted(g.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        if net is None:
+            if plan:
+                movers.append((c, r))
+            continue
+        ok = [s for s in corners(c, r) if reserved.get(s, net) == net]
+        if net in PLANES:
+            takers.append(((c, r), net, [None] + ok if net in policy else ok, "policy" if net in policy else "plane"))
+        elif net in via_only:
+            takers.append(((c, r), net, [None] + ok, "via"))
+        else:
+            movers.append((c, r))
+    pol = [t[0] for t in takers if t[3] == "policy"]
+    cands = [(p, q) for p in pol for q in pol if p < q and abs(p[0] - q[0]) + abs(p[1] - q[1]) == 1
+             and g[p] == g[q] and policy[g[p]][2] > 0]
+    need = {net: math.ceil(sum(1 for p in pol if g[p] == net) / policy[net][0] - 1e-9) for net in policy}
+    flows, best = {}, None
+    for choice in itertools.product(*[t[2] for t in takers]):
+        at = collections.defaultdict(list)
+        for (pos, net, _, kind), s in zip(takers, choice):
+            if s is not None:
+                at[s].append((pos, net, kind))
+        if any(len({n for _, n, _ in items}) > 1 or (len(items) > 1 and (items[0][2] != "policy" or len(items) > policy[items[0][1]][1]))
+               for items in at.values()):
+            continue
+        vias = {net: sum(1 for items in at.values() if items[0][1] == net) for net in policy}
+        own = {t[0] for t, s in zip(takers, choice) if s is not None}
+        for k in range(len(cands) + 1):
+            for ties in itertools.combinations(cands, k):
+                if any(s in at and at[s][0][1] != g[p] for p, q in ties for s in tie_strip(p, q)):
+                    continue
+                nb = collections.defaultdict(list)
+                for p, q in ties:
+                    nb[p].append(q), nb[q].append(p)
+                steps = {p: 0 for p in pol if p in own}
+                todo = list(steps)
+                while todo:
+                    nxt = []
+                    for p in todo:
+                        for q in nb[p]:
+                            if q not in steps:
+                                steps[q] = steps[p] + 1
+                                nxt.append(q)
+                    todo = nxt
+                reached = [p for p in pol if steps.get(p, INF) <= policy[g[p]][2]]
+                supply = 2 * len(reached) + sum(min(vias[n], need[n]) for n in policy) + 2 * sum(1 for t, s in zip(takers, choice) if t[3] == "plane" and s)
+                key = (frozenset(at), frozenset(tie_strip(p, q) for p, q in ties))
+                if key not in flows:
+                    flows[key] = signals_out(g, ncol, nrow, movers, set(at), key[1], sides)
+                out = flows[key] + sum(1 for t, s in zip(takers, choice) if t[3] == "via" and s is not None)
+                tied = sum(1 for p in reached if steps[p] > 0)
+                extra = sum(len(items) - 1 for items in at.values())
+                chan = sum(1 for s in at if s in avoid)
+                cost = COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan
+                score = (supply, out, -cost)
+                if best is None or score > best[0]:
+                    best = (score, {"out": out, "tied": tied, "none": len(pol) - len(reached), "extra": extra, "channel": chan,
+                                    "vias": vias, "cost": cost})
+    return best[1]
+
+
+# ---------------------------------------------------------------------------------------------------- the product's numbers
+def numbers(prod, avoid=()):
+    D = prod["bga"]["U1"]
+    P = D.get("planes", {})
+    tied = sum(len(s["tied"]) for s in P.values())
+    extra = sum(len(v["balls"]) - 1 for v in D["vias"])
+    chan = sum(1 for v in D["vias"] if tuple(v["site"]) in set(avoid))
+    return {"out": D["totals"]["out"], "tied": tied, "none": sum(len(s["none"]) for s in P.values()), "extra": extra, "channel": chan,
+            "vias": {net: s["vias"] for net, s in P.items()}, "cost": COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan}
+
+
+def plane(net, ratio, per_via, reach):
+    return '[[bga.U1.plane]]\nnets = ["%s"]\nratio = %s\nper_via = %d\nreach = %d\n' % (net, ratio, per_via, reach)
+
+
+def reserve(net, rect):
+    return '[[bga.U1.reserve]]\nnet = "%s"\nrect = %s\n' % (net, json.dumps(rect))
+
+
+ROW_A, ROW_B = "S1  GND GND GND S2", "S3  S4  S5  S6  S7"
+CHAIN = [ROW_A, ROW_B]
+# the chain's sites but A2's two (5 x 2 array: site x = (i - 2.5) * 0.65, y = (j - 1) * 0.65)
+CHAIN_RES = reserve("VA", [-0.325, -0.65, 0.975, 0.0])
+CHAIN_SITES = [(i, j) for i in (2, 3, 4) for j in (0, 1)]
+# all of them but (2, 1)
+ONE_RES = reserve("VA", [-0.975, -0.65, -0.975, 0.0]) + reserve("VA", [-0.325, -0.65, -0.325, -0.65]) + reserve("VA", [0.325, -0.65, 0.975, 0.0])
+ONE_SITES = [(1, 0), (1, 1), (2, 0), (3, 0), (3, 1), (4, 0), (4, 1)]
+D_ROWS = ["S1 S2 S3 S4", "S5 VA VA S6", ". . . .", "VB . . VB"]
+D_AVOID = [(i, j) for i in range(5) for j in (2, 3)]
+CHANNEL = '[[bga.U1.channel]]\nfrom = "C1"\nto = "C4"\nmode = "avoid"\n'
+E_ROWS = ["S1 S2 S3", "VA GND S4"]      # VA's sites (0, 1), (1, 1), (0, 2), (1, 2): x -0.975 .. -0.325, y 0 .. 0.65
+E_SITES = [(0, 1), (0, 2), (1, 1), (1, 2)]
+
+# name, rows, fan.toml [bga.U1] additions, the enumeration's arguments, {reserved sites by hand}
+CASES = [
+    ("a", ["S1  S2  S3  S4  S5", "S6  GND GND GND S7", "S8  S9  S10 S11 S12"], plane("GND", 1.5, 4, 1), {"policy": {"GND": (1.5, 4, 1)}}, None),
+    ("b", ["S1  GND GND S2", "S3  S4  S5  S6"], plane("GND", 2, 4, 1) + reserve("VA", [0.0, -0.65, 0.65, 0.0]), {"policy": {"GND": (2, 4, 1)}},
+     [(2, 0), (2, 1), (3, 0), (3, 1)]),
+    ("c_reach0", CHAIN, plane("GND", 3, 4, 0) + CHAIN_RES, {"policy": {"GND": (3, 4, 0)}}, CHAIN_SITES),
+    ("c_reach1", CHAIN, plane("GND", 3, 4, 1) + CHAIN_RES, {"policy": {"GND": (3, 4, 1)}}, CHAIN_SITES),
+    ("c_reach2", CHAIN, plane("GND", 3, 4, 2) + CHAIN_RES, {"policy": {"GND": (3, 4, 2)}}, CHAIN_SITES),
+    ("c_ratio1", CHAIN, plane("GND", 1, 4, 1) + CHAIN_RES, {"policy": {"GND": (1, 4, 1)}}, CHAIN_SITES),
+    ("c_pervia2", CHAIN, plane("GND", 3, 2, 0) + ONE_RES, {"policy": {"GND": (3, 2, 0)}}, ONE_SITES),
+    ("c_pervia1", CHAIN, plane("GND", 3, 1, 0) + ONE_RES, {"policy": {"GND": (3, 1, 0)}}, ONE_SITES),
+    ("d_used", D_ROWS, CHANNEL, {"avoid": D_AVOID}, None),
+    ("d_unused", ["S1 S2 S3 S4", ". VA VA .", ". . . .", "VB . . VB"], CHANNEL, {"avoid": D_AVOID}, None),
+    ("e_reserve", E_ROWS, plane("GND", 1, 1, 0) + reserve("VA", [-0.975, 0.0, -0.325, 0.65]), {"policy": {"GND": (1, 1, 0)}}, E_SITES),
+    ("e_via", ["S1 RZQ S2", "S3 S4 S5"], '[[bga.U1.via_only]]\nnets = ["RZQ"]\n', {"via_only": ("RZQ",)}, None),
+    ("e_plan", ["S1 S2 S3", "S4 - S5"], 'unconnected = "plan"\n', {"plan": True}, None),
+    ("e_skip", ["S1 S2 S3", "S4 - S5"], "", {}, None),
+]
+
+
+def run(root, bad):
+    said, got_all = [], {}
+    for name, rows, bga, kw, res in CASES:
+        d = folder(root, "pl_" + name, rows, bga)
+        code, prod, problems = assign.run(d, quiet=True)
+        kw = dict(kw)
+        if res is not None:
+            kw["reserved"] = {s: "VA" for s in res}
+            sites = sorted(tuple(s) for r in prod["bga"]["U1"]["reserves"] for s in r["sites"])
+            if sites != sorted(res):
+                bad.append("planes %s: reserved sites %r, by hand %r" % (name, sites, sorted(res)))
+        got, want = numbers(prod, kw.get("avoid", ())), enumerate_best(rows, **kw)
+        if problems or got != want:
+            bad.append("planes %s: solver %r, enumeration %r, product check %r" % (name, got, want, problems[:3]))
+        got_all[name] = (code, prod["bga"]["U1"], got, d)
+        said.append("%s %d/%d/%d" % (name, got["out"], got["tied"], got["extra"]))
+    return got_all, said

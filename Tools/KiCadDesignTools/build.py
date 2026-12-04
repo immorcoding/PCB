@@ -21,13 +21,16 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
               measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
               sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
-  copper      placement, pours, the power groups on the board and on the sketch copy, refill, measures, pictures, table
+  copper      placement, pours, the power groups ([[copper.group]], optional) on the board and on the line-order
+              sketch copy ([layout] sketch, needed with power groups), refill, measures, plane slots (on the sketch
+              copy, else the board), pictures, table (its general part on every board, the power-group part with
+              [copper.table] part_a; issue 77)
   route       every [[route.group]] stripped, placement, pours, the BGA fan-out drawn (when the board has a
               fan_geom.json: planning.fanout.draw, after the geometry is drawn again and compared with it), the groups
               rebuilt in order (--upto GROUP: only up to
               that one), the length-window rules from the routed lengths (len_rules; not with --upto), refill, DRC,
-              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), canary,
-              pictures, placement check, table
+              measures, plane slots, escape check, BGA fan-out check (when the board has a fan.toml), core-area
+              supply check (when board.toml has [supply_check]), canary, pictures, placement check, table
   finish      after every route: fiducials, inner pours and clean-up, stitching, silkscreen, teardrops, final DRC with
               schematic parity, canary, pictures (FINISH_BOARD=<copy> runs it on a copy, as build.sh did)
   checks      every rule of the rule file matches something (one DRC per rule, one at a time: about 30 minutes)
@@ -68,7 +71,7 @@ A step stops at the first child that fails and returns its exit code ("step <nam
 (a timeout: 124) or an expected output missing (a refill's DRC report: 3). A child whose exit code is a verdict
 (findings) does not stop the step; its code is reported in the step's last line, as build.sh did: the rule fixture,
 the canary, rule matching, len_rules, the schematic checks and kicad-happy, the line-order sketch builds, the groups'
-builds (their findings go to the tables), place_check, escape_check, the fan-out check, the layout step's sketch check, the tables, the
+builds (their findings go to the tables), place_check, escape_check, the fan-out check, the supply check, the layout step's sketch check, the tables, the
 finish step's clean-up (exit 10: keep-outs added, refill and run again) and the 3D renders.
 """
 import json, os, re, shutil, sys, time, collections
@@ -90,6 +93,7 @@ ROUTE_TABLE = "Tools.KiCadDesignTools.analysis.route_table"  # the route step's 
 PUBLISH = "Tools.KiCadDesignTools.views.publish"             # release pictures with net names ([publish])
 FANOUT_CHECK = "Tools.KiCadDesignTools.planning.fanout.check" # the BGA fan-out read from the board (fan.toml)
 FANOUT_DRAW = "Tools.KiCadDesignTools.planning.fanout.draw"   # the fan-out's geometry (fan_geom.json) onto the board
+SUPPLY_CHECK = "Tools.KiCadDesignTools.copper.supply_check"  # each supply ball's ways to the board edge ([supply_check])
 FANOUT_GROUP = "fanout"                                      # planning.fanout.draw's group in <board>.busroute.json
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
 INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
@@ -111,8 +115,7 @@ NEEDS = {
                "layout.hole_refs", "layout.hole_drill_min", "layout.rail", "layout.ic", "layout.cap_refs",
                "layout.decap_max_nf", "layout.silk_height", "layout.silk_refs", "layout.tp_refs", "power.ground"),
     "copper": ("copper.sketch", "copper.skip_areas", "copper.pour_check", "copper.table.nets", "copper.slots.ref_layers",
-               "copper.slots.blocks", "copper.slots.report", "layout.sketch.routes", "layout.sketch.out",
-               "layout.decap_limit", "power.ground", "power.bga.gnd_via_max"),
+               "copper.slots.report", "power.ground"),
     "route": ("route.group", "route.table.bus", "copper.sketch", "copper.skip_areas", "copper.pour_check",
               "copper.slots.ref_layers", "power.ground"),
     "finish": ("finish.rest", "finish.clean_passes", "finish.pour_layers", "finish.fiducials.footprint",
@@ -128,7 +131,12 @@ NEEDS = {
 WHEN = {
     "layout": (("layout.escape", "escape_check.margin", "escape_check.max_vias", "escape_check.grid",
                 "escape_check.plane_nets"),),
-    "copper": (("copper.views", "copper_view"),),
+    # power groups (routes files that write supply ties and vias, H743 style) are built on the line-order sketch copy
+    # too, and the copper table's power-group part needs its keys (issue 77: a board without power groups needs none)
+    "copper": (("copper.views", "copper_view"), ("copper.group", "layout.sketch.routes", "layout.sketch.out"),
+               ("copper.table.part_a", "copper.table.part_b", "copper.table.rails", "copper.table.no_vias",
+                "copper.table.loops", "copper.table.crystal_ground", "copper.table.decap_skip", "copper.table.clusters",
+                "copper.table.bga_areas", "layout.decap_limit", "power.bga.gnd_via_max")),
     "route": (("route.views", "copper_view"),),
 }
 NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes"}
@@ -506,10 +514,8 @@ class Build:
 
     def step_copper(self):
         O, T0 = self.out("copper"), time.time()
-        cu, lay = self.cfg.need("copper"), self.cfg.need("layout")
+        cu, lay = self.cfg.need("copper"), self.cfg.get("layout", {})
         BRD = self.BRD
-        SKO = self.D + "/" + lay["sketch"]["out"]
-        SK = SKO + "/" + self.N + ".kicad_pcb"
         sketch = self.D + "/" + cu["sketch"]
         print("== placement and pours")
         self.r.py(BOARDTEXT, self.D, "unfill", BRD, filt=quiet)
@@ -517,11 +523,19 @@ class Build:
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "check", sketch, "--board", BRD, filt=quiet, out=O + "/sketch_check.txt")
         rc, data = self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "apply", sketch, BRD, filt=quiet)
         echo(grep(data, r"^warning: a ~", invert=True))
-        print("== line-order sketch on a copy of the board (the obstacles of the power groups)")
-        self.r.py(BOARDTEXT, self.D, "unfill", SK, filt=quiet)
-        SB, data = self.busroute(lay["sketch"]["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", after=["--no-refill", "--no-pictures"], ok=KEEP)
-        echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
-        codes = []
+        # the line-order sketch copy: the obstacles of the power groups, and where the plane slots are measured; a board
+        # without one ([layout] sketch) has the slots and escape runs measured on the board itself (issue 77)
+        SK, SB = None, "-"
+        if lay.get("sketch"):
+            SKO = self.D + "/" + lay["sketch"]["out"]
+            SK = SKO + "/" + self.N + ".kicad_pcb"
+            print("== line-order sketch on a copy of the board (the obstacles of the power groups)")
+            self.r.py(BOARDTEXT, self.D, "unfill", SK, filt=quiet)
+            SB, data = self.busroute(lay["sketch"]["routes"], ["--sketch"], SKO, O + "/sketch_build.txt", after=["--no-refill", "--no-pictures"], ok=KEEP)
+            echo(grep(data, r"^\[间距\]|^结论") or text(data).splitlines()[-3:])
+        else:
+            print("== no line-order sketch ([layout] sketch): plane slots and escape runs on the board")
+        codes, refilled = [], False
         for g in cu.get("group", []):
             print("== group %s on %s" % (g["name"], g.get("board", "board")))
             env = {k: self._fill(v, O, SK) for k, v in (g.get("env") or {}).items()}
@@ -530,31 +544,41 @@ class Build:
             codes.append(rc)
             echo(grep(data, r"^写入|^\[间距\]|^结论|^ERROR") or text(data).splitlines()[-5:])
             if g.get("after") == "refill_board":
-                print("== refill and save (kicad-cli), measure")
-                self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
-                           O + "/drc.json", BRD, outputs=[O + "/drc.json"])
-                self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "measure", BRD, "--drc", O + "/drc.json", "--json", O + "/measure.json",
-                          "--skip-areas", ",".join(cu["skip_areas"]), out=O + "/measure.txt")
-                rc, data = self.r.py("Tools.KiCadDesignTools.copper.pour_islands", BRD, *cu["pour_check"], filt=quiet, out=O + "/pour_islands.txt")
-                echo(grep(data, " 0 without", invert=True))
-        self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
-                   O + "/sketch_drc.json", SK, outputs=[O + "/sketch_drc.json"])
-        rc, data = self.r.py(SLOTS, self.D, SK, O, filt=quiet)
+                self.refill_measure(O, BRD, cu)
+                refilled = True
+        if not refilled:
+            # no group refilled the board (a board without power groups, issue 77): the general part of the copper table
+            # still needs the refilled board's measure and DRC
+            self.refill_measure(O, BRD, cu)
+        if SK:
+            self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
+                       O + "/sketch_drc.json", SK, outputs=[O + "/sketch_drc.json"])
+        rc, data = self.r.py(SLOTS, self.D, SK or BRD, O, filt=quiet)
         echo(text(data).splitlines()[-12:])
         first = True
         for run in lay.get("escape", []):
-            self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(SK, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
+            self.r.py("Tools.KiCadDesignTools.placement.escape_check", *self.escape(SK or BRD, run, None, False), "--json", O + "/" + run["json"], filt=quiet,
                       out=O + "/escape.txt", append=not first, ok=KEEP)
             first = False
         print("== pictures of the filled layers (qualitative review only)")
         for v in cu.get("views", []):
-            self.view(SK if v.get("board") == "sketch" else BRD, O, v)
+            self.view(SK if v.get("board") == "sketch" and SK else BRD, O, v)
         self.project_quiet()
         print("== copper table")
         CT, data = self.r.py(COPPER_TABLE, self.D, BRD, O, filt=quiet, env={"COPPER_SECONDS": "%d s" % (time.time() - T0)}, ok=KEEP)
         self.pr(data)
         print("copper step: %d s; sketch build exit %s, group exits %s, table exit %s" % (time.time() - T0, SB, codes, CT))
         return 0
+
+    def refill_measure(self, O, BRD, cu):
+        """The copper step's refill of the board (kicad-cli, saved), its copper measures and pour pieces without a via."""
+        print("== refill and save (kicad-cli), measure")
+        self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json", "-o",
+                   O + "/drc.json", BRD, outputs=[O + "/drc.json"])
+        self.r.py("Tools.KiCadDesignTools.copper.cu_sketch", "measure", BRD, "--drc", O + "/drc.json", "--json", O + "/measure.json",
+                  "--skip-areas", ",".join(cu["skip_areas"]), out=O + "/measure.txt")
+        rc, data = self.r.py("Tools.KiCadDesignTools.copper.pour_islands", BRD, *cu["pour_check"], filt=quiet, out=O + "/pour_islands.txt")
+        echo(grep(data, " 0 without", invert=True))
 
     def _fill(self, v, O, SK=None, obstacles=None):
         return (v.replace("{out}", O).replace("{board}", self.BRD).replace("{sketch}", SK or "")
@@ -637,6 +661,7 @@ class Build:
                       out=O + "/escape.txt", append=not first, ok=KEEP)
             first = False
         FC = self.fanout_check(O, BRD)
+        SC = self.supply_check(O, BRD)
         self.r.py("Tools.KiCadDesignTools.rules.dru_canary", BRD, filt=quiet, out=O + "/canary.txt", ok=KEEP)
         if self.skip_match:
             self.match_skipped(O, tee=False)
@@ -657,8 +682,8 @@ class Build:
             print(l)
             if l == part:
                 break
-        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, table exit %s" % (
-            time.time() - T0, codes, PC, FC, RT))
+        print("route step: %d s; group exits %s, place_check exit %s, fanout_check exit %s, supply_check exit %s, table exit %s" % (
+            time.time() - T0, codes, PC, FC, SC, RT))
         return 0
 
     def fanout_draw(self, O, board):
@@ -685,6 +710,19 @@ class Build:
         rc, data = self.r.py(FANOUT_CHECK, self.D, board, "--json", O + "/fanout_check.json", filt=quiet,
                              out=O + "/fanout_check.txt", ok=KEEP)
         echo(grep(data, r"^== |^出到规则区外|^过孔|^\[\w+\] .*处$|^结论|^fanout check"))
+        return rc
+
+    def supply_check(self, O, board):
+        """The core-area supply check (copper.supply_check, issue 78) on the refilled `board` when board.toml has
+        [supply_check]: its report to <O>/supply_check.txt and .json; exit 0 (listed only: the failure lines are not
+        decided), 2 data, 3 the worker failed; "-" without [supply_check]."""
+        if not self.cfg.get("supply_check"):
+            print("== no [supply_check]: core-area supply check not run")
+            return "-"
+        print("== core-area supply (Tools.KiCadDesignTools.copper.supply_check)")
+        rc, data = self.r.py(SUPPLY_CHECK, self.D, board, "--json", O + "/supply_check.json", filt=quiet,
+                             out=O + "/supply_check.txt", ok=KEEP)
+        echo(grep(data, r"^== |^合计|^supply check"))
         return rc
 
     def step_finish(self):

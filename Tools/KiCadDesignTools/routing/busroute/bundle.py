@@ -7,7 +7,8 @@
                pitch=0.2298,                          # centre-to-centre spacing on every leg not named in gaps
                gaps={0: 0.325, 2: [1.2, 0.8, 0.8]},   # per leg: one pitch, or N-1 gaps
                anchor="FMC_D14",                      # the lane that sits ON the path ("centre": the middle of the bundle)
-               span={"FMC_SDCLK": (1, 2)})            # a lane that exists only on legs 1..2 (joins late / leaves early)
+               span={"FMC_SDCLK": (1, 2),             # a lane that exists only on legs 1..2 (joins late / leaves early)
+                     "FMC_D15": ((1, 2.5), (2, 4.0))})  # ... or from 2.5 mm into leg 1 to 4.0 mm into leg 2 (an end: leg or (leg, s))
     b.widen(leg, s0, s1, after="FMC_D14", by=0.6)     # lanes right of D14 step aside between stations s0 and s1
     bus.add(b, start={net: terminal}, end={net: terminal})
     f = bus.vias(b, at=2.0, gnd="GND")                # the open lanes of b end in a staggered field of vias ...
@@ -26,12 +27,27 @@ Lanes are pieces of lines on the 0.1 um grid, so segments are exactly 0/45/90, c
 neighbours exactly parallel and corners nest by themselves. On a diagonal leg a gap is rounded UP to the grid.
 Stations s are mm along a leg from the leg's first path point.
 
-Errors come at once and say how much is missing: bus.add() raises PitchError when two lanes are closer than
-track width + clearance of the place; bus.vias() when a lane cannot pass its neighbour's via.
+Spans inside a leg (issue 150): an end of `span` written (leg, s) puts the lane's start (end) at station s of that
+leg. Outside its span a lane is not drawn and does not count: the pitch, order and via-passing checks look only at
+the lanes present at a place. Its place in the bundle is still kept by gaps and widen (no closing up): to have the
+others close in before it comes and step aside where it comes in, write that leg's gap small and widen() from the
+station on. In: without a start terminal it JOINS (the line it comes on must meet its lane at the span's start or
+after it, else RouteError with how much too early); with one, the lead reaches the lane exactly at the start,
+on a 45-degree stub, the lead before it along the lane or square to it. Out: without an end terminal the lane is
+open at the span's end (a via field there, or a later bundle's JOIN at or before it); with one, it leaves at the
+end on a 45-degree stub. No right or acute angle, no piece under min_seg (else a FAN / SHAPE finding). Only an
+outer lane joins or leaves on the bundle's layer: a way in or out that crosses a lane present there is a
+RouteError naming that lane (an inner lane changes layer with bus.vias(..., nets=[...])). The ORDER check of
+terminals leaves such lanes out (they cannot cross anything).
+
+Errors come at once and say how much is missing: bus.add() raises PitchError when two neighbouring lanes present
+at a place are closer than track width + clearance there (each pair its own: the mean of the two net classes'
+widths and the larger clearance outside the rule areas, the area's width and clearance inside; widen counted);
+bus.vias() when a lane cannot pass its neighbour's via.
 """
 import itertools, math
 from .geom import (G, R2, NAME, RouteError, sgn, dot, right, diag, unit, ipt, fpt, dir_of, turn, Line, through, meet, at_uv,
-                   clean, ilen, shape_errors, sharp_errors, in_rect, pt_seg)
+                   clean, ilen, shape_errors, sharp_errors, in_rect, pt_seg, seg_cross)
 from .routes import F, area_of, area_widths, split_widths, via_size
 from .checks import Scene
 
@@ -74,16 +90,49 @@ class Bundle:
             ref = pos[ia] if ia is not None else (pos[0] + pos[-1]) // 2
             leg["V"] = [leg["Vc"] + p - ref for p in pos]
         self.span = {net: (0, len(self.legs) - 1) for net in self.nets}
+        self.cut = {net: (None, None) for net in self.nets}   # stations (integer U) where a span starts / ends inside a leg
         for net, sp in (span or {}).items():
-            self.span[net] = tuple(sp)
+            if net not in self.nets:
+                raise RouteError("%s: span given for %s, which is not a lane of this bundle" % (name, net))
+            self._set_span(net, sp)
         self.events, self.slots = [], []
+
+    def _set_span(self, net, sp):
+        """span end: a leg number, or (leg, s) with s mm along that leg from its first path point."""
+        ends, legs, cut = list(sp), [], []
+        if len(ends) != 2:
+            raise RouteError("%s: span of %s needs two ends (first, last), got %r" % (self.name, net, sp))
+        for e in ends:
+            k, s = (int(e[0]), float(e[1])) if isinstance(e, (tuple, list)) else (int(e), None)
+            if not 0 <= k < len(self.legs):
+                raise RouteError("%s: span of %s names leg %d; the path has legs 0..%d" % (self.name, net, k, len(self.legs) - 1))
+            if s is not None:
+                n = ilen(self.path[k], self.path[k + 1])
+                if not -1e-9 <= s <= n + 1e-9:
+                    raise RouteError("%s: span of %s: station %g on leg %d is outside the leg (0 .. %.4f mm)" % (self.name, net, s, k, n))
+            legs.append(k); cut.append(None if s is None else self.U(k, s))
+        (f, a), (l, z) = zip(legs, cut)
+        if f > l or (f == l and a is not None and z is not None and a >= z):
+            raise RouteError("%s: span of %s runs backwards (%r): the first end must come before the last" % (self.name, net, sp))
+        self.span[net], self.cut[net] = (f, l), (a, z)
 
     def idx(self, net):
         return self.nets.index(net) if isinstance(net, str) else int(net)
 
     def on_leg(self, k):
-        """Lane numbers present on leg k, in order."""
+        """Lane numbers present on leg k (anywhere on it), in order."""
         return [i for i, n in enumerate(self.nets) if self.span[n][0] <= k <= self.span[n][1]]
+
+    def present(self, i, k, U):
+        """Is lane i there at station U of leg k (inside its span)?"""
+        net = self.nets[i]
+        (f, l), (a, z) = self.span[net], self.cut[net]
+        return f <= k <= l and not (k == f and a is not None and U < a) and not (k == l and z is not None and U > z)
+
+    def s_of(self, k, U):
+        """mm along leg k of station U."""
+        L = self.legs[k]
+        return (U - L["U0"]) / G / L["sc"]
 
     def U(self, leg, s):
         L = self.legs[leg]
@@ -140,16 +189,34 @@ class Bundle:
                     else:
                         trans.append((e["U1"] + t, -e["side"] * e["dV"], 1))
             trans.sort()
-            cur, lo = base, None
+            cur, lo, leg = base, None, []
             for Ub, dV, nudge in trans:
                 if diag(D) and (Ub - cur) % 2:              # on a diagonal a grid point needs station and offset of equal parity
                     Ub += nudge
-                out.append(Line(D, cur, lo, Ub, "lane", tag, (self, k)))
+                leg.append(Line(D, cur, lo, Ub, "lane", tag, (self, k)))
                 Dj = (sgn(D[0] + sgn(dV) * N[0]), sgn(D[1] + sgn(dV) * N[1]))
-                out.append(through(Dj, at_uv(D, Ub, cur), kind="jog", tag=tag + " jog", leg=(self, k)))
+                leg.append(through(Dj, at_uv(D, Ub, cur), kind="jog", tag=tag + " jog", leg=(self, k)))
                 cur += dV; lo = Ub + abs(dV)
-            out.append(Line(D, cur, lo, None, "lane", tag, (self, k)))
+            leg.append(Line(D, cur, lo, None, "lane", tag, (self, k)))
+            a, z = self.cut[self.nets[i]]
+            if k == f and a is not None:                    # a span that starts inside the leg: from the piece there on
+                leg = self._clip(leg, a, True, tag)
+            if k == l and z is not None:
+                leg = self._clip(leg, z, False, tag)
+            out += leg
         return out
+
+    def _clip(self, pieces, U, start, tag):
+        """The pieces of one leg from (start) or up to station U; the lane piece there gets lo / hi = U."""
+        for m, pc in enumerate(pieces):
+            if pc.kind == "lane" and (pc.lo is None or pc.lo <= U) and (pc.hi is None or U <= pc.hi):
+                if start:
+                    pc.lo = U
+                    return pieces[m:]
+                pc.hi = U
+                return pieces[:m + 1]
+        raise RouteError("%s: the span %s at station %.4f, inside a jog of a widen: move the station or the widen" % (
+            tag, "starts" if start else "ends", self.s_of(pieces[0].leg[1], U)))
 
     def lane_point(self, net, leg, s):
         """Integer point of a lane at a station (widen events included)."""
@@ -195,7 +262,7 @@ class Slot:
         Um, free = (dot(L["D"], p0) + dot(L["D"], p1)) // 2, {}
         for sd in (1, -1):
             j = self.i + sd
-            while 0 <= j < len(b.nets) and not (b.span[b.nets[j]][0] <= self.leg <= b.span[b.nets[j]][1]):
+            while 0 <= j < len(b.nets) and not b.present(j, self.leg, Um):
                 j += sd
             if 0 <= j < len(b.nets):
                 free["R" if sd > 0 else "L"] = round(b.spacing(self.leg, self.i, j, Um), 4)
@@ -296,19 +363,82 @@ class Bus:
                 raw, lead = self._terminal(net, start[net], True, bundle.layer)
                 if raw:
                     items.append({"raw": raw})
-                sec = {"net": net, "layer": bundle.layer, "lines": lines, "start": lead, "end": None, "bundles": [bundle]}
+                sec = {"net": net, "layer": bundle.layer, "lines": lines, "start": lead, "end": None, "bundles": [bundle],
+                       "at0": bundle.cut[net][0], "at1": None}
                 items.append(sec); self.secs.append(sec)
             else:
                 if not open_sec or open_sec["layer"] != bundle.layer:
                     raise RouteError("%s: %s has no start terminal, no via field behind it and no open lane on %s to join from" % (bundle.name, net, bundle.layer))
                 sec = open_sec
-                sec["lines"] = self._join(sec["lines"], lines)
+                sec["lines"] = self._join_lane(sec, lines, bundle, net)
                 sec["bundles"].append(bundle)
             if net in end:
                 raw, lead = self._terminal(net, end[net], False, bundle.layer)
-                sec["end"] = lead
+                sec["end"], sec["at1"] = lead, bundle.cut[net][1]
                 if raw:
                     items.append({"raw": raw})
+
+    def _join_lane(self, sec, B, bundle, net):
+        """JOIN: chain the open lane of `sec` into the lane of `net` in `bundle` (lines B). A lane whose span starts
+        inside a leg must be met at its span's start or after it; one whose span ended inside a leg must be left at
+        its end or before. The 45-degree line of the meeting must not cross a present lane of either bundle."""
+        A = sec["lines"]
+        a, c = A[-1], B[0]
+        clip_a, clip_c = a.kind == "lane" and a.hi is not None, c.kind == "lane" and c.lo is not None
+        if (clip_a or clip_c) and a.D != c.D and turn(a.D, c.D) == 1:
+            X = meet(a, c)
+            ua, uc = dot(a.D, X), dot(c.D, X)
+            if clip_c and uc < c.lo:
+                b, k = c.leg
+                raise RouteError("join: %s meets its lane in %s on leg %d at station %.4f, %.4f mm before its span starts (station %.4f): "
+                                 "start the span earlier or move the line it comes on" % (net, b.name, k, b.s_of(k, uc), b.s_of(k, c.lo) - b.s_of(k, uc), b.s_of(k, c.lo)))
+            if clip_a and ua > a.hi:
+                b, k = a.leg
+                raise RouteError("join: %s leaves its lane in %s on leg %d at station %.4f, %.4f mm after its span ends (station %.4f): "
+                                 "end the span later or move the line it leaves on" % (net, b.name, k, b.s_of(k, ua), b.s_of(k, ua) - b.s_of(k, a.hi), b.s_of(k, a.hi)))
+        out = self._join(A, B)
+        ka, X = self._met
+        if (clip_a or clip_c) and X is not None:            # (a lane that runs on along the same line crosses nothing)
+            if clip_c:                                      # comes in on A's line: from A's previous corner (or start) to X
+                S = meet(out[ka - 1], out[ka]) if ka > 0 else self._on(out[ka], dot(out[ka].D, sec["start"][-1]))
+                self._no_crossing(bundle, net, [S, X], "joins")
+            if clip_a:                                      # leaves on B's line: from X to B's next corner (or its leg's end)
+                m = ka + 1
+                b2, k2 = out[m].leg
+                E = meet(out[m], out[m + 1]) if m + 1 < len(out) else self._on(out[m], b2.legs[k2]["U1"])
+                self._no_crossing(out[ka].leg[0], net, [X, E], "leaves")
+        return out
+
+    @staticmethod
+    def _on(line, U):
+        """The grid point of a line at station U (U + 1 on a diagonal when the parity asks for it)."""
+        if diag(line.D) and (U - line.V) % 2:
+            U += 1
+        return at_uv(line.D, U, line.V)
+
+    def _present_poly(self, b, j):
+        """The centre line of lane j of bundle b where it is present (its span), as integer points."""
+        net = b.nets[j]
+        (f, l), (a, z) = b.span[net], b.cut[net]
+        L = b.lane_lines(net)
+        U0 = a if a is not None else b.legs[f]["U0"]
+        U1 = z if z is not None else b.legs[l]["U1"]
+        return [self._on(L[0], U0)] + [meet(L[m], L[m + 1]) for m in range(len(L) - 1)] + [self._on(L[-1], U1)]
+
+    def _no_crossing(self, b, net, poly, what):
+        """RouteError when the polyline (integer points) by which `net` enters or leaves bundle b inside a leg crosses
+        another lane of b where that lane is present."""
+        i, hit = b.idx(net), []
+        for j, other in enumerate(b.nets):
+            if j == i:
+                continue
+            lp = self._present_poly(b, j)
+            if any(seg_cross(p, q, r, s) for p, q in zip(poly, poly[1:]) for r, s in zip(lp, lp[1:])):
+                hit.append(other)
+        if hit:
+            raise RouteError("%s: %s %s inside a leg across the present lane%s %s on %s: only an outer lane joins or leaves on the bundle's "
+                             "layer; change the layer with bus.vias(%s, ..., nets=[%r]), or let %s end before that place" % (
+                                 b.name, net, what, "s" if len(hit) > 1 else "", ", ".join(hit), b.layer, b.name, net, ", ".join(hit)))
 
     def _join(self, A, B):
         """Chain two line lists of one net: leave A on the last piece that reaches the meeting point, enter B on
@@ -325,6 +455,7 @@ class Bus:
                 a, b = A[ka], B[kb]
                 if a.D == b.D:
                     if a.V == b.V:
+                        self._met = (ka, None)
                         return A[:ka + 1] + B[kb + 1:]
                     continue
                 if turn(a.D, b.D) != 1:
@@ -333,6 +464,7 @@ class Bus:
                 ua, ub = dot(a.D, X), dot(b.D, X)
                 sa, sb = (R2 if diag(a.D) else 1.0), (R2 if diag(b.D) else 1.0)
                 if (a.lo is None or ua >= a.lo + m * sa) and (a.hi is None or ua <= a.hi) and (b.hi is None or ub <= b.hi - m * sb) and (b.lo is None or ub >= b.lo):
+                    self._met = (ka, X)                     # where A was left and the meeting point (_join_lane)
                     return A[:ka + 1] + B[kb:]
         raise RouteError("join: %s cannot reach %s: they are parallel on different lines, or they meet inside a jog / less than %.2f mm after one "
                          "(end the widen earlier, or leave it open with s1=None)" % (A[-1].tag, B[0].tag, self.min_seg))
@@ -353,24 +485,30 @@ class Bus:
         return w + c, "track %g + clearance %g outside the rule areas" % (w, c)
 
     def _pitch_check(self, b):
+        """Every pair of neighbouring lanes present at a station (a lane outside its span does not count), every
+        0.1 mm of a leg: the centre distance there (widen included) against track width + clearance of the place,
+        each pair its own (the two nets' class widths outside the rule areas, the area's width inside)."""
         bad = []
         for k, L in enumerate(b.legs):
             on = b.on_leg(k)
             a, c = fpt(b.path[k]), fpt(b.path[k + 1])
             n = max(1, int(math.dist(a, c) / 0.1))
             nx, ny = L["N"][0] / L["sc"], L["N"][1] / L["sc"]
-            for i, j in zip(on, on[1:]):
-                have = (L["V"][j] - L["V"][i]) / G / L["sc"]
-                off = ((L["V"][i] + L["V"][j]) / 2 - L["Vc"]) / G / L["sc"]
-                worst = None
-                for t in range(n + 1):
+            worst = {}
+            for t in range(n + 1):
+                U = L["U0"] + int(round((L["U1"] - L["U0"]) * t / n))
+                here = [i for i in on if b.present(i, k, U)]
+                for i, j in zip(here, here[1:]):
+                    have = ((L["V"][j] + b.shift(k, j, U)) - (L["V"][i] + b.shift(k, i, U))) / G / L["sc"]
+                    off = ((L["V"][i] + L["V"][j]) / 2 - L["Vc"]) / G / L["sc"]
                     p = (a[0] + (c[0] - a[0]) * t / n + nx * off, a[1] + (c[1] - a[1]) * t / n + ny * off)
                     need, why = self._lane_need(p, b.nets[i], b.nets[j])
-                    if have < need - 1e-6 and (worst is None or need > worst[0]):
-                        worst = (need, why, p)
-                if worst:
-                    bad.append("PITCH %s leg %d (%s): lanes %s | %s are %.4f mm centre to centre, %.4f needed (%s): %.4f mm missing, first at (%.3f, %.3f)" % (
-                        b.name, k, NAME[L["D"]], b.nets[i], b.nets[j], have, worst[0], worst[1], worst[0] - have, worst[2][0], worst[2][1]))
+                    w = worst.get((i, j))
+                    if have < need - 1e-6 and (w is None or need - have > w[0] - w[3]):
+                        worst[(i, j)] = (need, why, p, have)
+            for (i, j), (need, why, p, have) in sorted(worst.items()):
+                bad.append("PITCH %s leg %d (%s): lanes %s | %s are %.4f mm centre to centre, %.4f needed (%s): %.4f mm missing, first at (%.3f, %.3f)" % (
+                    b.name, k, NAME[L["D"]], b.nets[i], b.nets[j], have, need, why, need - have, p[0], p[1]))
         if bad:
             raise PitchError("\n".join(bad))
 
@@ -389,6 +527,8 @@ class Bus:
         k = len(bundle.legs) - 1 if leg is None else leg
         L = bundle.legs[k]
         lanes = [i for i in bundle.on_leg(k) if (nets is None or bundle.nets[i] in nets)]
+        if nets is None:                                    # the lanes there at the field (a span may end inside the leg)
+            lanes = [i for i in lanes if bundle.present(i, k, bundle.U(k, at.get(bundle.nets[i], min(at.values())) if isinstance(at, dict) else at))]
         secs = {}
         for i in lanes:
             items = self.plan.get(bundle.nets[i], [])
@@ -418,12 +558,24 @@ class Bus:
                 step = 0.0 if rows == 1 else math.ceil(math.sqrt(max(A * A - pmin * pmin, (d + clr) ** 2)) / 0.05 - 1e-9) * 0.05
             st = {i: bundle.U(k, at + (n % rows) * step) for n, i in enumerate(lanes)}
         bad = []
+        for i in lanes:
+            if not bundle.present(i, k, st[i]):
+                raise RouteError("vias(%s): the via of %s at station %.4f of leg %d is outside its span" % (bundle.name, bundle.nets[i], bundle.s_of(k, st[i]), k))
         for i, j in zip(lanes, lanes[1:]):
             have = (V[j] - V[i]) / G / L["sc"]
             if st[i] != st[j] and have < pass_need - 1e-6:
                 bad.append("PITCH %s leg %d via field: lanes %s | %s are %.4f mm centre to centre, a track beside a %g / %g via needs %.4f "
                            "(via %g / 2 + track %g / 2 + clearance %g, hole %g / 2 + track / 2 + %g): %.4f mm missing; widen this leg with gaps={%d: ...}" % (
                                bundle.name, k, bundle.nets[i], bundle.nets[j], have, d, h, pass_need, d, w, clr, h, pr.hole_clr, pass_need - have, k))
+        for i in lanes:                                     # a present lane outside the field that runs past a via of it
+            here = [j for j in range(len(bundle.nets)) if bundle.present(j, k, st[i])]
+            for j in (here[here.index(i) - 1] if here.index(i) > 0 else None, here[here.index(i) + 1] if here.index(i) + 1 < len(here) else None):
+                if j is None or j in st:
+                    continue
+                have = abs(L["V"][j] + bundle.shift(k, j, st[i]) - V[i]) / G / L["sc"]
+                if have < pass_need - 1e-6:
+                    bad.append("PITCH %s leg %d via field: %s runs past the via of %s %.4f mm centre to centre, a track beside a %g / %g via needs %.4f: "
+                               "%.4f mm missing" % (bundle.name, k, bundle.nets[j], bundle.nets[i], have, d, h, pass_need, pass_need - have))
         pts = {}
         for i in lanes:
             U = st[i]
@@ -516,6 +668,9 @@ class Bus:
         nxt = (sec["core"][0] if sec["core"] else None) if start else (sec["core"][-1] if sec["core"] else sec["start_pts"][-1])
         dV = line.V - dot(N, T)
         ul = unit(Df)
+        at = sec["at0" if start else "at1"]
+        if at is not None:
+            return self._fan_at(sec, start, sc, at, line, f, Df, N, T, beyond, nxt, dV, ul)
         ks = [0] + list(range(int(math.ceil(self.min_seg / ul)), int(self.fan_max / ul), max(1, int(round(self.fan_step / ul)))))
         first_bad, fallback = None, None
         b = sec["bundles"][0 if start else -1]
@@ -551,6 +706,56 @@ class Bus:
             fallback = [T] if dV == 0 else [T, meet(through((sgn(Df[0] + sgn(dV) * N[0]), sgn(Df[1] + sgn(dV) * N[1])), T, tag="fan stub of " + net), line)]
         return fallback if start else fallback[::-1]
 
+    def _fan_at(self, sec, start, sc, U, line, f, Df, N, T, beyond, nxt, dV, ul):
+        """The fan of a span that starts (ends) inside a leg: the lead reaches the lane exactly at the span's station
+        P, on a 45-degree stub; before the stub the lead runs along the lane direction or square to it (whichever
+        meets the stub going forwards). Points in travel order; RouteError when the way in / out crosses a present
+        lane of the bundle."""
+        net, layer = sec["net"], sec["layer"]
+        b = sec["bundles"][0 if start else -1]
+        P = at_uv(line.D, U + (f if diag(line.D) and (U - line.V) % 2 else 0), line.V)     # a grid point inside the span
+        s = b.s_of(line.leg[1], dot(line.D, P))
+        cands = []
+        if dV == 0:
+            if dot(Df, P) - dot(Df, T) >= 0:
+                cands.append([T, P])
+        else:
+            Dj = (sgn(Df[0] + sgn(dV) * N[0]), sgn(Df[1] + sgn(dV) * N[1]))
+            stub = through(Dj, P, tag="fan stub of " + net)
+            for A in (Df, (sgn(dV) * N[0], sgn(dV) * N[1])):
+                Q = meet(through(A, T), stub)
+                if dot(A, Q) - dot(A, T) >= 0 and dot(Dj, P) - dot(Dj, Q) > 0:
+                    cands.append([T, Q, P])
+        first_bad, fallback = None, None
+        if not cands:
+            first_bad = "the terminal lies %s the station %.4f of leg %d: no 45-degree way from it reaches the lane there going %s" % (
+                "beyond" if start else "before", s, line.leg[1], "forwards" if start else "backwards")
+        for pts in cands:
+            pts = clean(pts)
+            if nxt is not None:
+                room = (dot(Df, nxt) - dot(Df, pts[-1])) * ul
+                if room < self.min_seg - 1e-7:
+                    first_bad = first_bad or "the stub joins the lane %.3f mm before the lane's next corner at %s (needs %.2f): move the station or the corner" % (
+                        room, fpt(nxt), self.min_seg)
+                    continue
+            poly = clean(([beyond] if beyond else []) + pts + ([nxt] if nxt else []))
+            errs = shape_errors(poly, self.min_seg, free_first=beyond is not None) + sharp_errors(poly, self.profile.chamfer)
+            if errs and not self.sketch:
+                first_bad = first_bad or errs[0][1]
+                continue
+            fallback = fallback or pts
+            why = sc.conflict(self._items(sc, net, layer, [fpt(p) for p in poly])) if len(poly) > 1 else None
+            if why is None:
+                fallback = pts
+                break
+            first_bad = first_bad or why
+        else:
+            self.problems.append(F("FAN", "%s %s %s: no stub from %s reaches the lane at station %.4f of leg %d cleanly (%s)" % (
+                b.name, "start" if start else "end", net, fpt(T), s, line.leg[1], first_bad), net, fpt(T)))
+        pts = fallback or (cands[0] if cands else [T, P])
+        self._no_crossing(b, net, pts, "joins" if start else "leaves")
+        return pts if start else pts[::-1]
+
     def _fan_group(self, bundle, start, sc):
         secs = [s for s in self.secs if s["bundles"][0 if start else -1] is bundle]
         rows = []
@@ -559,7 +764,8 @@ class Bus:
             T = s["start"][-1] if start else s["end"][0]
             rows.append((bundle.idx(s["net"]), line.V - dot(line.N, T), dot(line.N, T), s))
         rows.sort(key=lambda r: r[0])
-        for (i, _, vt_i, si), (j, _, vt_j, sj) in zip(rows, rows[1:]):   # the order of the terminals against the lane order
+        ends = [r for r in rows if r[3]["at0" if start else "at1"] is None]   # a span ending inside a leg: no crossing (_fan_at)
+        for (i, _, vt_i, si), (j, _, vt_j, sj) in zip(ends, ends[1:]):   # the order of the terminals against the lane order
             if si["lines"][0 if start else -1].D == sj["lines"][0 if start else -1].D and vt_i > vt_j:
                 ti, tj = (si["start"][-1], sj["start"][-1]) if start else (si["end"][0], sj["end"][0])
                 self.problems.append(F("ORDER", "%s %s: lane %s is left of lane %s in the bundle but its terminal %s is on the right of %s: they must cross "

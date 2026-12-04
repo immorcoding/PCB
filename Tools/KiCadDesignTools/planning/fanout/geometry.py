@@ -31,7 +31,11 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              where a track passes between two vias), in pieces not shorter than three widths.
   ties       fan.toml `tie`: orthogonally adjacent balls of one ground or supply net joined on the pad layer (the "井"
              pattern); a tie closer than the clearance to other copper (a via of another net in the cell beside it,
-             a track through the strip) is left out and listed.
+             a track through the strip) is left out and listed. A tie the assignment chose (issue 153: a ball of a
+             [[bga.<ref>.plane]] net without a dog-bone of its own reaches one over it) must be drawn: not clear is a
+             finding ("tie", exit 1), and without `tie` the step stops (exit 2).
+  issue 153  a via-only ball: its via and dog-bone, no lead; a placeholder (a ball without a net the assignment
+             planned): nothing drawn, not counted among the leads.
   track ends every lead's end outside the rule area with its layer, side, position and width, in order along each side.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
@@ -47,7 +51,7 @@ clean is listed here, to be pinned in fan.toml.
 Values, all from data: track width, clearance, via, hole to copper as the assignment has them (the rule values of
 the BGA's rule area in the geometry file, issue 130); `wide`, `bone`, `tie`, `stub` of fan.toml [bga.<ref>] (wide
 within the area's width range, bone and tie not below its narrowest width; stub: default the rule
-values' `extend`); the shortest segment `min_seg` of the rule values; the rule area: the named area of the geometry
+values' `extend`, which planning.bga_dump writes since issue 153); the shortest segment `min_seg` of the rule values; the rule area: the named area of the geometry
 file's `areas` that holds every ball (the smallest), as the fan-out check takes it from the board.
 
 Exit code: 0 everything drawn and clean; 1 something left out or a finding (the product is written); 2 data the tool
@@ -354,9 +358,10 @@ def draw_bga(P, B, D):
 
     # ---- vias and dog-bones
     via_at = {}
+    ghost = {n for n, b in B.balls.items() if b.kind == "placeholder"}      # planned, never drawn (issue 153)
     for name in sorted(B.balls, key=lambda n: (B.balls[n].r, B.balls[n].c)):
         d = D["balls"][name]
-        if d["via"]:
+        if d["via"] and name not in ghost:
             site = tuple(d["via"]["site"])
             v = via_at.setdefault(site, {"pos": site_xy(*site), "net": B.balls[name].net, "balls": [], "role": B.balls[name].kind})
             v["balls"].append(name)
@@ -366,21 +371,22 @@ def draw_bga(P, B, D):
     bones = []
     for name in sorted(B.balls, key=lambda n: (B.balls[n].r, B.balls[n].c)):
         d = D["balls"][name]
-        if d["via"]:
+        if d["via"] and name not in ghost:
             b = B.balls[name]
             bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), site_xy(*d["via"]["site"]), bone if b.kind in ("plane", "track") else w,
                              "bone", name))
     # ---- the leads, layer by layer
     not_drawn = {}
     for c in D.get("crossings", []):
-        not_drawn.setdefault(c["balls"][1], "crosses %s on %s (listed by the assignment)" % (c["balls"][0], c["layer"]))
+        if c["balls"][1] not in ghost:
+            not_drawn.setdefault(c["balls"][1], "crosses %s on %s (listed by the assignment)" % (c["balls"][0], c["layer"]))
     leads, exits = {}, {}
     via_keep = max(rvia + s, rhole + h2c)                    # a via: what its pad or its hole keeps from a track's edge
     for L in B.layers:
         pad = L == pad_layer
         paths, sites = {}, {}
         for name, d in D["balls"].items():
-            if d["layer"] != L or not d["nodes"] or name in not_drawn:
+            if d["layer"] != L or not d["nodes"] or name in not_drawn or name in ghost:
                 continue
             b = B.balls[name]
             nodes = [tuple(q) for q in d["nodes"]]
@@ -500,7 +506,7 @@ def draw_bga(P, B, D):
         for a, b2 in zip(pts, pts[1:]):
             raw[L].append((B.balls[name].net, a, b2, name))
     for sg in bones:
-        if sg.role == "bone" and B.balls[sg.ball].kind == "signal":
+        if sg.role == "bone" and B.balls[sg.ball].kind in ("signal", "via"):
             raw[sg.layer].append((sg.net, sg.a, sg.b, "bone:" + sg.ball))
     cellsize = 2 * pitch
     for L, items in raw.items():
@@ -574,14 +580,18 @@ def draw_bga(P, B, D):
     ix = copper()
     narrowed = []
     for sg in bones:
-        if B.balls[sg.ball].kind == "signal":
+        if B.balls[sg.ball].kind in ("signal", "via"):
             continue
         if sg.w > w and clear(sg, sg.w, ix, sg.net):
             narrowed.append({"ball": sg.ball, "net": sg.net, "why": clear(sg, sg.w, ix, sg.net)})
             sg.w = w
         segs.append(sg)
-    # ---- ties between orthogonally adjacent balls of one plane net
+    # ---- ties between orthogonally adjacent balls of one plane net; those the assignment chose (issue 153: a ball
+    # without a dog-bone of its own reaches one over them) must be drawn: one that is not clear is a finding
     ties_drawn, ties_skipped = 0, []
+    chosen = {frozenset(t["balls"]) for t in D.get("ties", [])}
+    if chosen and not tie:
+        raise data.FanError("%s: the assignment chose ties (a [[bga.%s.plane]] with reach), and `tie` is missing" % (where, B.ref))
     if tie:
         ix = copper()
         for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
@@ -594,7 +604,10 @@ def draw_bga(P, B, D):
                     continue
                 sg = Seg(b.net, pad_layer, ball_xy(c, r), ball_xy(c2, r2_), tie, "tie", name + "-" + other)
                 why = clear(sg, tie, ix, b.net)
-                if why:
+                if why and frozenset((name, other)) in chosen:
+                    problem("tie", "the tie %s-%s (%s) the assignment chose is not clear of %s" % (name, other, b.net, why),
+                            pad_layer, ball_xy(c, r), [name, other])
+                elif why:
                     ties_skipped.append({"balls": [name, other], "net": b.net, "why": why})
                 else:
                     segs.append(sg)
@@ -680,10 +693,15 @@ def draw_bga(P, B, D):
         if x.role == "lead":
             length["wide" if wide and x.w == wide else "narrow"] += math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) / G
     movers = [n for n, b in B.balls.items() if b.kind in ("signal", "track")]
-    left = sorted((n for n in movers if n not in stubs), key=lambda n: _ball_key(B, n))
+    only = [n for n, b in B.balls.items() if b.kind == "via"]          # via-only balls: a via, no track end (issue 153)
+    left = sorted([n for n in movers if n not in stubs] + [n for n in only if not D["balls"][n]["via"]], key=lambda n: _ball_key(B, n))
     by_layer = collections.Counter(v["layer"] for v in stubs.values())
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
+    more = {}
+    if product.extras(B):
+        more = {"via_only": len(only), "via_only_drawn": sum(1 for n in only if D["balls"][n]["via"]), "placeholders": len(ghost),
+                "ties_chosen": len(chosen)}
     return {
         "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
@@ -701,7 +719,7 @@ def draw_bga(P, B, D):
                    "segments": len(segs), "lead_mm": {"narrow": round(length["narrow"], 3), "wide": round(length["wide"], 3)},
                    "pairs": len(pairs), "pairs_beside": sum(1 for p in pairs if p["beside"]),
                    "pairs_split": sum(1 for p in pairs if p["side"] and not p["ok"]),
-                   "problems": {k: kinds[k] for k in sorted(kinds)}}}
+                   "problems": {k: kinds[k] for k in sorted(kinds)}, **more}}
 
 
 def _ball_key(B, name):
@@ -788,7 +806,7 @@ def dumps(prod):
 
 
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
-        "pair": "差分对不同层或不同出", "exit": "线头"}
+        "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下"}
 
 
 def report(P, prod):
@@ -809,6 +827,9 @@ def report(P, prod):
         w("过孔 %d 个（全部在过孔位上），狗骨 %d 条%s；“井”字连线画了 %d 条，没画 %d 条" % (
             T["vias"], T["bones"], "（%d 条因间距改用线宽）" % len(D["bones_narrowed"]) if D["bones_narrowed"] else "", T["ties"], T["ties_skipped"]))
         w("出线长度：窄线 %.3f mm，宽线 %.3f mm；线段 %d 段" % (T["lead_mm"]["narrow"], T["lead_mm"]["wide"], T["segments"]))
+        if "ties_chosen" in T:                               # issue 153
+            w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；占位的球 %d 个（不画）" % (
+                T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["placeholders"]))
         if D["left"]:
             w("没有线头的球（%d）：%s" % (len(D["left"]), "，".join(D["left"])))
         if D["not_drawn"]:

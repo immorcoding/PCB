@@ -1,0 +1,25 @@
+# Issue 153: the package with the plane nets' vias as Rockchip's guide asks for them (HDG p.175, docs/wiki/bga-fanout.md):
+# GND at least one via per 1.5 balls, at most four balls on a via, a ball without a dog-bone of its own joined on the
+# top layer to a neighbour with one (one step); every other supply one via per ball (no [[plane]] entry, no sharing).
+# Solved with the costs (as few balls on ties as the room allows), not for the count alone.
+geo = "geo.json"
+
+[solve]
+time = 300
+prove = "all"
+
+[share]
+mode = "never"
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+# the geometry step's values, as in the four survey cases (issues 48 and 52)
+wide = 0.1016
+bone = 0.254
+tie = 0.254
+
+[[bga.U1.plane]]
+nets = ["GND"]
+ratio = 1.5
+per_via = 4
+reach = 1
