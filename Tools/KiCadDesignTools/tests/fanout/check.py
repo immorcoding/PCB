@@ -555,8 +555,11 @@ def issue153(root, bad, full, store):
     code, D, n, _ = got["c_ratio1"]
     need("c_ratio1", (code, D["planes"]["GND"]["need"], D["planes"]["GND"]["short"]) == (1, 3, 2), "exit %d, %r" % (code, D["planes"]["GND"]))
     need("c_pervia2", got["c_pervia2"][2]["extra"] == 1 and got["c_pervia1"][2]["extra"] == 0, "shared")
-    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"]) == (1, 1, 6), "%r" % (got["d_used"][2],))
-    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (0, []), "%r" % (got["d_unused"][2],))
+    # issue 161: VB's two balls of row D (the south rim) have one site each off the outermost row, (1, 3) and (3, 3),
+    # both beside the soft channel: 10 each there against [cost] edge_site 300 on the rim (before issue 161: on the rim)
+    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"], got["d_used"][2]["edge"])
+         == (3, 3, 6, 0), "%r" % (got["d_used"][2],))
+    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (2, [[1, 3], [3, 3]]), "%r" % (got["d_unused"][2],))
     code, D, n, _ = got["e_reserve"]
     need("e_reserve", [r["vias"] for r in D["reserves"]] == [[D["balls"]["B1"]["via"]["site"]]] and
          tuple(D["balls"]["B2"]["via"]["site"]) not in planes.E_SITES, "reserves %r" % D["reserves"])

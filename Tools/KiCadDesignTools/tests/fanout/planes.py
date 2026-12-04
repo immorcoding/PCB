@@ -64,7 +64,7 @@ nets = ["VA", "VB"]
 """
 PLANES = ("GND", "VA", "VB")
 LETTERS = "ABCDEFGH"
-COST = {"tied": 20, "share": 50, "channel": 10}
+COST = {"tied": 20, "share": 50, "channel": 10, "edge_site": 300}
 
 
 def grid(rows):
@@ -228,11 +228,12 @@ def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via
                 tied = sum(1 for p in reached if steps[p] > 0)
                 extra = sum(len(items) - 1 for items in at.values())
                 chan = sum(1 for s in at if s in avoid)
-                cost = COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan
+                edge = sum(1 for s in at if s[0] in (0, ncol) or s[1] in (0, nrow))
+                cost = COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan + COST["edge_site"] * edge
                 score = (supply, out, -cost)
                 if best is None or score > best[0]:
                     best = (score, {"out": out, "tied": tied, "none": len(pol) - len(reached), "extra": extra, "channel": chan,
-                                    "vias": vias, "cost": cost})
+                                    "edge": edge, "vias": vias, "cost": cost})
                     optima = []
                 if score == best[0]:
                     optima.append(key)
@@ -262,8 +263,10 @@ def numbers(prod, avoid=()):
     tied = sum(len(s["tied"]) for s in P.values())
     extra = sum(len(v["balls"]) - 1 for v in D["vias"])
     chan = sum(1 for v in D["vias"] if tuple(v["site"]) in set(avoid))
+    edge = len(D["edge"]["vias"])
     return {"out": D["totals"]["out"], "tied": tied, "none": sum(len(s["none"]) for s in P.values()), "extra": extra, "channel": chan,
-            "vias": {net: s["vias"] for net, s in P.items()}, "cost": COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan}
+            "edge": edge, "vias": {net: s["vias"] for net, s in P.items()},
+            "cost": COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan + COST["edge_site"] * edge}
 
 
 def plane(net, ratio, per_via, reach):
