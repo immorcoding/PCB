@@ -370,6 +370,7 @@ def draw_bga(P, B, D):
          "tmin": max(min_seg, w)}
     ball_xy = lambda c, r: ((2 * c - (B.ncol - 1)) * h, (2 * r - (B.nrow - 1)) * h)
     site_xy = lambda i, j: ((2 * i - B.ncol) * h, (2 * j - B.nrow) * h)
+    vpos = lambda s_: ball_xy(s_[0], s_[1]) if len(s_) == 3 else site_xy(*s_)     # issue 161: an outward site
     pad_layer = B.pad_layer
     problems = []
 
@@ -383,7 +384,7 @@ def draw_bga(P, B, D):
         d = D["balls"][name]
         if d["via"] and name not in ghost:
             site = tuple(d["via"]["site"])
-            v = via_at.setdefault(site, {"pos": site_xy(*site), "net": B.balls[name].net, "balls": [], "role": B.balls[name].kind})
+            v = via_at.setdefault(site, {"pos": vpos(site), "net": B.balls[name].net, "balls": [], "role": B.balls[name].kind})
             v["balls"].append(name)
             if v["net"] != B.balls[name].net:
                 raise data.FanError("%s: via site %s holds balls of two nets (%s)" % (where, list(site), ", ".join(v["balls"])))
@@ -393,7 +394,7 @@ def draw_bga(P, B, D):
         d = D["balls"][name]
         if d["via"] and name not in ghost:
             b = B.balls[name]
-            bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), site_xy(*d["via"]["site"]), bone if b.kind in ("plane", "track") else w,
+            bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(d["via"]["site"]), bone if b.kind in ("plane", "track") else w,
                              "bone", name))
     # ---- the leads, layer by layer
     not_drawn = {}
@@ -460,8 +461,15 @@ def draw_bga(P, B, D):
                 ew = a[0] != b2[0]
                 a_there, b_there = (there(cn["ne"]), there(cn["se"])) if ew else (there(cn["sw"]), there(cn["se"]))
                 span = (n_tracks - 1) * p_lane
-                lo = (keep_mid if a_there else open_) + (span + 1) // 2
-                hi = 2 * h - (keep_mid if b_there else open_) - (span + 1) // 2
+                ka = kb = keep_mid
+                rim = [q for q in key if B.rim_sides(L, q)] if pad else []
+                if rim:                                      # issue 161: a track that leaves between outward vias
+                    oa, ob = (B.rim_out(rim[0]) + [None, None])[:2]
+                    ka = max(ka, via_keep + (w + 1) // 2) if oa in via_at else ka
+                    kb = max(kb, via_keep + (w + 1) // 2) if ob in via_at else kb
+                    a_there, b_there = a_there or oa in via_at, b_there or ob in via_at
+                lo = (ka if a_there else open_) + (span + 1) // 2
+                hi = 2 * h - (kb if b_there else open_) - (span + 1) // 2
                 # in the middle; with a pad or via at one end only, the track next to it on the strip's centre line (a
                 # track that goes on through strips with one track each then keeps its line) when the room allows
                 want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
@@ -666,6 +674,48 @@ def draw_bga(P, B, D):
                 else:
                     segs.append(sg)
                     ties_drawn += 1
+    # ---- issue 161: the nets of a [[plane]] entry with mesh = true: after everything assigned, every diagonal
+    # neighbour of the net joined through the empty via site between them where that is clear (orthogonal ones are
+    # the ties above); then each such net's pieces on the pad layer (ties, and dog-bones that meet on a shared via)
+    mesh = {}
+    mesh_nets = sorted({b.net for b in B.balls.values() if b.kind == "plane" and b.policy is not None and B.planes[b.policy]["mesh"]})
+    if mesh_nets:
+        ix = copper()
+        diag = collections.Counter()
+        for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            b = B.balls[name]
+            if b.kind != "plane" or b.net not in mesh_nets:
+                continue
+            for dc, mid in ((1, (c + 1, r + 1)), (-1, (c, r + 1))):
+                other = B.at.get((c + dc, r + 1))
+                if other is None or B.balls[other].kind != "plane" or B.balls[other].net != b.net or mid in via_at:
+                    continue
+                sg = Seg(b.net, pad_layer, ball_xy(c, r), ball_xy(c + dc, r + 1), tie, "tie", name + "-" + other)
+                if clear(sg, tie, ix, b.net):
+                    continue
+                segs.append(sg)
+                ix.add(("seg", sg), _box(sg.a, sg.b))
+                diag[b.net] += 1
+        parent = {}
+
+        def find(x):
+            while parent.setdefault(x, x) != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for x in segs:
+            if x.role == "tie" and x.net in mesh_nets:
+                p_, q_ = x.ball.split("-")
+                parent[find(p_)] = find(q_)
+        for v in via_at.values():
+            if v["net"] in mesh_nets:
+                for q_ in v["balls"][1:]:
+                    parent[find(v["balls"][0])] = find(q_)
+        for net in mesh_nets:
+            mine = [n for n, b in B.balls.items() if b.kind == "plane" and b.net == net]
+            sizes = collections.Counter(find(n) for n in mine)
+            mesh[net] = {"balls": len(mine), "pieces": len(sizes), "largest": max(sizes.values()), "diagonals": diag[net],
+                         "ties": sum(1 for x in segs if x.role == "tie" and x.net == net)}
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -768,10 +818,11 @@ def draw_bga(P, B, D):
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
     more = {}
+    extra_keys = {"mesh": mesh} if mesh_nets else {}
     if product.extras(B):
         more = {"via_only": len(only), "via_only_drawn": sum(1 for n in only if D["balls"][n]["via"]), "placeholders": len(ghost),
                 "ties_chosen": len(chosen)}
-    return {
+    return dict(extra_keys, **{
         "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
         "values": {"track": mm(w), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
@@ -790,7 +841,7 @@ def draw_bga(P, B, D):
                    "pairs_split": sum(1 for p in pairs if p["side"] and not p["ok"]),
                    "problems": {k: kinds[k] for k in sorted(kinds)}, **more,
                    **({"pairs_unit": sum(1 for p in pairs if p.get("unit")),
-                       "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}}
+                       "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}})
 
 
 def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
@@ -1069,6 +1120,9 @@ def report(P, prod):
         if "ties_chosen" in T:                               # issue 153
             w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；占位的球 %d 个（不画）" % (
                 T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["placeholders"]))
+        for net, m in D.get("mesh", {}).items():          # issue 161
+            w("焊盘层连成网（mesh）%s：%d 个球连成 %d 块，最大一块 %d 球；连线 %d 条（其中斜穿空孔位 %d 条）" % (
+                net, m["balls"], m["pieces"], m["largest"], m["ties"], m["diagonals"]))
         if D["left"]:
             w("没有线头的球（%d）：%s" % (len(D["left"]), "，".join(D["left"])))
         if D["not_drawn"]:

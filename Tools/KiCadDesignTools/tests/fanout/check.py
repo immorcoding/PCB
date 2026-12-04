@@ -691,6 +691,42 @@ def issue156(root, bad, full, store):
     return "two levels: small arrays real = without placeholders, placeholders = enumeration (%s); %s" % (", ".join(said), line)
 
 
+# ---------------------------------------------------------------------------------------------------- issue 161
+OUT_ROWS = ["S1 GND S2 GND S3", "S4 S5 S6 S7 S8"]
+
+
+def issue161(root, bad):
+    """Issue 161, the outward via site of a ring-1 plane ball: OUT_ROWS (5 x 2, north only, L1 and L4, the rule area
+    two pitches beyond the balls so that a via one pitch out keeps 0.24 from its edge). Each ground ball of row A has
+    four corner sites, each in front of or behind one of the four north slots of ring 1; the five balls of row B have
+    those four slots on L1 (one track each). Without the outward site (outward = false) each ground via closes one
+    slot: two balls of row B leave on L1, three take a via; five vias, and of the field's sites off the outermost row
+    only (1, 1) .. (4, 1) are left, two of them under the L1 tracks: three vias on the outermost row ([cost] edge_site,
+    no way round it). With it the ground vias stand one pitch north of their balls (corner "N"), all four slots are
+    open: four balls of row B leave on L1, one takes a via, and as (1, 1) .. (4, 1) carry the four tracks it stands on
+    the outermost row. Drawn by the geometry step without a finding. (In a two-row array every ball is in ring 1.)"""
+    said = []
+    got = {}
+    for name, extra in (("off", "outward = false\n"), ("on", "")):
+        d = planes.folder(root, "out_" + name, OUT_ROWS, extra, layers=("L1", "L4"), beyond=2.0)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        E = D["edge"]
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        row_b = collections.Counter(D["balls"][n]["layer"] for n in ("B1", "B2", "B3", "B4", "B5"))
+        gnd = [D["balls"][n]["via"]["corner"] for n in ("A2", "A4")]
+        got[name] = (code, problems, D["totals"]["out"], dict(sorted(row_b.items())), len(E["outward"]), len(E["vias"]),
+                     gnd if name == "on" else None, gcode, G["problems"][:3])
+        said.append("%s: row B L1 %d / L4 %d, outward %d, on the outermost row %d" % (
+            name, row_b["L1"], row_b["L4"], len(E["outward"]), len(E["vias"])))
+    want = {"off": (0, [], 8, {"L1": 2, "L4": 3}, 0, 3, None, 0, []), "on": (0, [], 8, {"L1": 4, "L4": 1}, 2, 1, ["N", "N"], 0, [])}
+    for name, w_ in want.items():
+        if got[name] != w_:
+            bad.append("issue 161 outward %s: %r, by hand %r" % (name, got[name], w_))
+    return "outward via sites: " + "; ".join(said)
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -701,6 +737,7 @@ def main(argv):
         s, lines = issue153(root, bad, full, "--store" in argv)
         said.append(s)
         said.append(issue156(root, bad, full, "--store" in argv))
+        said.append(issue161(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))
