@@ -871,10 +871,12 @@ def route(P, B, raw, ties=(), coupled=()):
         crossed.update(nounit)
         lost += gone
         made = {tuple(u["pair"]) for u in (un or {}).values()}
+        free = ROUTE_INFO[-1].get("objective") if ROUTE_INFO else None
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
             if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
                 reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
                                        block, ban, pq, gone)
+                reasons[pq[0]]["delta"] = None if free is None or reasons[pq[0]].get("obj") is None else round(free - reasons[pq[0]].pop("obj"), 3)
     route.why = reasons
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
@@ -886,23 +888,24 @@ def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban
     "time" (the path model stopped at its time limit), "far" (as a unit a track would run alone longer than [pairs]
     uncoupled: "alone" the estimates), "layout" (a way exists but laid out it still crosses or turns
     back)}."""
-    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, set(hard) | {pq}, nounit, block, ban, force=pq)
+    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, force=pq)
     if got == "join":
         return {"why": "join"}
     if got is None:
         return {"why": "room"}
     lost, info = got[0], got[1]
+    res = lambda d: dict(d, obj=info.get("objective"))
     more = sorted(set(lost) - set(gone))
     if more:
-        return {"why": "ball", "balls": more}
+        return res({"why": "ball", "balls": more})
     if info["status"] == 1:
-        return {"why": "time"}
+        return res({"why": "time"})
     u = got[7].get(pq[0]) if got[7] else None
     if u:                                                    # the tracks alone longer than [pairs] uncoupled
         est = [round(lone_mm(B, L, n, None, [tuple(q) for q in u["ways"][n]]), 3) for n in pq]
         if max(est) > P.pairs["uncoupled"] + 1e-9:
-            return {"why": "far", "alone": est}
-    return {"why": "layout"}
+            return res({"why": "far", "alone": est})
+    return res({"why": "layout"})
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
