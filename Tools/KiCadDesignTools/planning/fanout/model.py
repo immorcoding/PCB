@@ -67,6 +67,17 @@ one commodity, which knows nothing of the other flows' order: a layer whose unit
 another track, change sides or turn back within one cell (no room for a pair's inner and outer track) is solved again
 with those pairs as two tracks ("cross" in the product; docs/tools.md K110).
 
+Issue 161, the official boards' ring 1: a ground or supply ball of ring 1 may also take its via on an outward site,
+one pitch straight beyond its pad (data.py `outward`, offered inside the rule area only): a site of its own, no site
+of the field, so it closes none of ring 1's slots on the pad layer; there a track that leaves by a rim node passes
+between the outward vias beside it (strip_cap of two vias one pitch apart, `_outward`), and on the other layers an
+outward via closes the lattice point it stands on (the rim node). An outward via and a via site nearer than the
+via's copper plus the clearance (or its hole plus the hole to copper) hold one via between them (`B.clash`).
+[cost] edge_site (default 300, on without fan.toml) is paid per via on the outermost row of via sites, any net:
+above every other cost, far below a ball out, so that row holds a via only where a ball would not get out without
+it; the outward site costs nothing. Without an outward site in the data (no rule area room, `outward = false`) the
+model is as before but for edge_site.
+
 Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
 converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
 being pads and nothing more (the same model and assignment as with unconnected = "skip"); then the main model once
@@ -141,12 +152,14 @@ def cost_bound(P, B):
         total += extra
     if B.pairs:                                              # issue 160: a pair left as two single tracks
         total += len(B.pairs) * (P.cost["split"] + 2 * P.cost["length"] * span)
+    if P.cost["edge_site"]:                                  # issue 161: the vias on the outermost row of sites
+        total += P.cost["edge_site"] * 2 * (B.ncol + B.nrow)
     return total
 
 
 def weights(P, B, capacity):
     if capacity:
-        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0}
+        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -214,6 +227,57 @@ def _in_cap(B, caps, vq):
     if c0 - c1 < c1 - c2:                                   # concave: the lower of two lines
         return c0, [[(v, float(c0 - c1)) for v in vq], [(v, float(c1 - c2)) for v in vq] + [(None, float(c1 - c2 - (c0 - c1)))]]
     return c0, None                                         # convex: needs the product of the two (see the caller)
+
+
+# ---------------------------------------------------------------------------------------------------- outward sites (issue 161)
+def rim_edge(B, L, n):
+    """The one edge into the rim node n of layer L (from the node inside it), as (lower, higher); None at a corner."""
+    lo = 0 if L == B.pad_layer else -1
+    for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        q = (n[0] + d[0], n[1] + d[1])
+        if lo <= q[0] <= B.ncol and lo <= q[1] <= B.nrow and not B.rim_sides(L, q):
+            return (min(n, q), max(n, q))
+    return None
+
+
+def out_caps(B, width):
+    """The tracks between two vias one pitch apart (0, 1, 2 of them there): a pad-layer track that leaves the field
+    between two outward vias passes so."""
+    return B.in_caps["x" if abs(width - B.px) < 1e-9 else "y"]
+
+
+def _cap_exact(M, terms, caps, vq):
+    """terms (the tracks of a strip) <= caps[how many of vq hold a via], exactly, for 0, 1 or 2 via variables."""
+    if not vq:
+        M.con(terms, -INF, float(caps[0]))
+    elif len(vq) == 1:
+        M.con(terms + [(vq[0], float(caps[0] - caps[1]))], -INF, float(caps[0]))
+    else:
+        both = M.var()
+        M.con([(both, 1.0), (vq[0], -1.0)], -INF, 0.0), M.con([(both, 1.0), (vq[1], -1.0)], -INF, 0.0)
+        M.con([(both, 1.0), (vq[0], -1.0), (vq[1], -1.0)], -1.0, INF)
+        M.con(terms + [(x, float(caps[0] - caps[1])) for x in vq] + [(both, -float(caps[0] - 2 * caps[1] + caps[2]))], -INF, float(caps[0]))
+
+
+def _outward(M, B, L, rows, v):
+    """The outward vias (issue 161) in a layer's strips: on the pad layer a track that leaves by a rim node passes
+    between the outward vias beside it (out_caps); on the other layers an outward via stands on the rim node it
+    closes."""
+    keys = [k for k in B.out_sites if k in v]
+    if not keys:
+        return
+    if L == B.pad_layer:
+        for n in B.nodes(L):
+            near = [k for k in B.rim_out(n) if k in v]
+            e = rim_edge(B, L, n) if near else None
+            if e is not None and rows.get(e):
+                _cap_exact(M, rows[e], out_caps(B, B.flank(L, *e)[1]), [v[k] for k in near])
+        return
+    for k in keys:
+        e = rim_edge(B, L, (k[0], k[1]))
+        if e is not None and rows.get(e):
+            c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
+            M.con(rows[e] + [(v[k], c0)], -INF, c0)
 
 
 # ---------------------------------------------------------------------------------------------------- pairs (issue 160)
@@ -412,6 +476,9 @@ def place(P, B, share, limit):
         _keep_off(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
+    for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
+        if site_terms.get(p_) and site_terms.get(q_):
+            M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
     if not a and not pol:
         return {}, {"vars": 0, "cons": 0, "seconds": 0.0, "status": 0, "message": "no supply ball"}
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], 0.5)
@@ -524,6 +591,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
+    for s in sorted(v):                                      # issue 161: a via on the outermost row of sites
+        if w["edge_site"] and B.is_edge(s):
+            M.gain(v[s], -w["edge_site"])
+    for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
+        if p_ in v and q_ in v:
+            M.con([(v[p_], 1.0), (v[q_], 1.0)], -INF, 1.0)
 
     # issue 160: a pair as one unit, in the solve with the costs (a pair that does not costs [cost] split); the
     # placeholders' level (fixed) keeps the units of the first level, as hard ones
@@ -574,15 +647,18 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
             if (p, q) in tx:                                               # a chosen tie takes the strip (issue 153)
                 return cap, [(tx[p, q], float(cap))]
             return cap, []
+        pad_rows = {}
         if U:
             keys, specs, wts, integ = unit_keys(U)
             for key, terms in U["src"].items():
                 src[key] += terms
-            _, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"])
+            _, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"],
+                                  rows=pad_rows)
             for n, terms in U["at"].items():
                 arrive[n] += terms
         else:
-            _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w)
+            _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
+        _outward(M, B, pad, pad_rows, v)
         big = 4.0 * max(B.top_caps["x"][0], B.top_caps["y"][0])
         for s, terms in arrive.items():
             if s in v:
@@ -636,6 +712,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
             caps = B.caps(L, B.flank(L, p, q)[1])
             rhs = caps[1] + (caps[1] - caps[2])
             M.con(rows.get((p, q), []) + [(var, kk) for var, kk in piece if var is not None], -INF, float(rhs))
+        _outward(M, B, L, rows, v)
 
     # a pair leaves on one layer, or neither ball leaves
     for p, q in B.pairs:
@@ -811,7 +888,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if L == B.pad_layer:
             if p in vias or q in vias or (p, q) in blocked:
                 return 0, []
-            return caps[sum(1 for k in fl if k in B.at)], []
+            c = caps[sum(1 for k in fl if k in B.at)]
+            near = [k for n in (p, q) for k in B.rim_out(n) if k in vias]       # issue 161: between outward vias
+            return (min(c, out_caps(B, width)[len(near)]) if near else c), []
+        if (p[0], p[1], 0) in vias or (q[0], q[1], 0) in vias:                # issue 161: an outward via's node
+            return 0, []
         return caps[sum(1 for k in fl if k in vias)], []
     n0 = len(M.lb)
     if U:

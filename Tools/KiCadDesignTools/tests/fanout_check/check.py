@@ -49,6 +49,8 @@ Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on th
 via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
 via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site;
 issue 158: a placeholder walking north counted on the strips it crosses).
+Issue 161 (issue161() below, by hand): the numbers set beside a reference board on the positive, and the rows of a
+[reference.U1] with one far.
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).
@@ -290,6 +292,42 @@ def issue153(root, bad, expect):
            "issue 158: a placeholder's step north counted on the strip it crosses"
 
 
+REFERENCE = """[bga.U1]
+[reference.U1]
+boards = ["R1"]
+edge_vias = [0, 1]
+track_gap = 0.102
+[reference.U1.rings]
+"1" = 16
+[reference.U1.planes.GND]
+vias = 10
+pieces = 1
+"""
+
+
+def issue161(root, base, expect):
+    """Issue 161: the numbers listed beside a reference board's, on the positive board, by hand: no via on the
+    outermost row of sites (i or j 0 or 5), none of ring 1's 16 slots blocked; straight from the pad on L1 ring 1 16 /
+    16, ring 2 1 / 3 (S12; CK_P and CK_N go down a via), ring 3 0 / 1 (S7); GND's two balls two pieces of one ball,
+    VA's three two pieces (B4 and C4 on their shared via; D4 alone, no tie drawn on this board); the least gap between
+    a signal track and another net's, one layer: CK_P to CK_N on L3, 0.18 - 0.09 = 0.09. The reference ([reference.U1],
+    one board): 0 vias against 0 .. 1 (not far), ring 1 16 against 16, GND 2 vias against 10 (far: outside the range
+    by 8), 2 pieces against 1 (outside by 1, not more than 2: not far), 0.09 against 0.102 (within 20 %)."""
+    rc, D, text = run(write(os.path.join(root, "ref161"), base, fan=REFERENCE))
+    X = D["practice"]
+    expect("issue 161 numbers", (rc, X["edge_vias"], X["ring1_slots"], X["ring1_blocked"], X["rings"],
+                                 {n: (p["balls"], p["vias"], p["pieces"], p["largest"]) for n, p in X["planes"].items()}, X["track_gap"]),
+           (0, 0, 16, 0, {"1": [16, 16], "2": [1, 3], "3": [0, 1]}, {"GND": (2, 2, 2, 1), "VA": (3, 2, 2, 2)}, 0.09))
+    R = D["reference"]
+    expect("issue 161 reference", [(r["what"], r["ours"], r["far"]) for r in R["rows"]] + [R["far"]],
+           [("最外一排过孔位上的过孔", 0, False), ("第 1 圈从焊盘层直出的信号球", 16, False), ("GND 过孔", 2, True),
+            ("GND 焊盘层上的块数", 2, False), ("信号线到线的最小间距", 0.09, False), 1])
+    if "和参考板对照（R1" not in text or "≠ GND 过孔" not in text:
+        expect("issue 161 report", text[-1500:], "the comparison lines")
+    return "issue 161: numbers beside a reference board (%d of %d rows far), signal tracks at the clearance %.0f %%" % (
+        R["far"], len(R["rows"]), 100 * X["at_min"])
+
+
 def run(folder):
     """The check as a command: (exit code, its --json, its text)."""
     js = os.path.join(folder, "fanout_check.json")
@@ -380,6 +418,7 @@ def main():
         rc, D, text = run(write(os.path.join(root, "noarea"), base, area=False))
         expect("no rule area: exit 2 naming U1", (rc, D is None, "U1: no rule area" in text), (2, True, True))
         said.append(issue153(root, bad, expect))
+        said.append(issue161(root, base, expect))
 
         # ---- escape_check on the BGA says the capacity is not judged there
         r = heavy.kicad_py("Tools.KiCadDesignTools.placement.escape_check", d, os.path.join(d, "bench.kicad_pcb"), "--ref", "U1",

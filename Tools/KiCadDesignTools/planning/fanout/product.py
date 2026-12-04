@@ -62,6 +62,14 @@ strip room for the unit: [cost] split paid))}], totals "pairs_unit"; the product
 one path from its meeting node, side by side in every strip after it, its exits a pitch apart, its lone steps within
 join. The report lists every pair.
 
+Issue 161, every BGA: "edge": {"vias": [{"site", "pos", "net", "balls", "why": [{"ball", "others": [{"site", "by"}]}]}]
+the vias on the outermost row of via sites, each with its balls' other sites and what holds each ("via ...", "track
+...", "tie ...", "near via ..." (an outward via too near), null: nothing), "slots" (ring 1's), "blocked" / "behind"
+(the rim / inner sites of those slots with a via), "outward" (the vias on outward sites), "ring2_via" {"real",
+"placeholder"} (ring 2's balls that leave from a via)}; a via on an outward site has the site [c, r, 0] (the lattice
+point beyond its ball) and the corner N, E, S or W. The report lists them; the product check holds the outward vias
+in the strips (model.py).
+
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"
@@ -539,6 +547,51 @@ def plane_stats(B, balls, vias, ties):
     return out, steps
 
 
+def edge_record(B, balls, by_site, ties):
+    """Issue 161: the outermost row of via sites and ring 1's slots. Each via on that row with, for each ball on it,
+    its other sites and what holds each (a via, a pad-layer track, a tie beside it, an outward via too near, or
+    nothing); ring 1's slots with a via in front (on the rim) or behind (the site inside); the outward vias; the balls
+    of ring 2 that leave from a via (real and placeholders)."""
+    track_at = collections.defaultdict(list)
+    for n, d in balls.items():
+        if d["layer"] == B.pad_layer and d["nodes"]:
+            for q in d["nodes"]:
+                track_at[tuple(q)].append(n)
+    tie_at = collections.defaultdict(list)
+    for p, q in ties:
+        bp, bq = B.balls[p], B.balls[q]
+        for x in B.tie_strip((bp.c, bp.r), (bq.c, bq.r)) if B.tie_keep else ():
+            tie_at[x].append("%s-%s" % (p, q))
+    clash = collections.defaultdict(list)
+    for a, b in B.clash:
+        clash[a].append(b), clash[b].append(a)
+
+    def holder(s, me):
+        if s in by_site:
+            return "via " + "+".join(by_site[s])
+        if track_at.get(s):
+            return "track " + "+".join(sorted(track_at[s]))
+        if tie_at.get(s) and B.balls[me].net not in {B.balls[t.split("-")[0]].net for t in tie_at[s]}:
+            return "tie " + "+".join(tie_at[s])
+        near = [o for o in clash.get(s, []) if o in by_site]
+        if near:
+            return "near via " + "+".join(n for o in near for n in by_site[o])
+        return None
+    vias = []
+    for s in sorted(x for x in by_site if B.is_edge(x)):
+        why = []
+        for n in sorted(by_site[s]):
+            others = [x for x in B.balls[n].sites if x != s and not B.is_edge(x)]
+            why.append({"ball": n, "others": [{"site": list(x), "by": holder(x, n)} for x in others]})
+        vias.append({"site": list(s), "pos": list(B.via_xy(s)), "net": B.balls[by_site[s][0]].net, "balls": sorted(by_site[s]), "why": why})
+    slots = B.slots()
+    ring2 = collections.Counter(B.balls[n].kind for n, d in balls.items() if d["ring"] == 2 and d["via"] and B.balls[n].kind in ("signal", "placeholder"))
+    return {"vias": vias, "slots": len(slots), "blocked": [list(r) for _, r in slots if r in by_site],
+            "behind": [list(i) for i, _ in slots if i in by_site],
+            "outward": [{"site": list(s), "net": B.balls[by_site[s][0]].net, "balls": sorted(by_site[s])} for s in sorted(by_site) if len(s) == 3],
+            "ring2_via": {"real": ring2.get("signal", 0), "placeholder": ring2.get("placeholder", 0)}}
+
+
 def _build_bga(P, B, R):
     step = B.rules["track"] + B.rules["clearance"]
     balls, by_site = {}, collections.defaultdict(list)
@@ -548,7 +601,7 @@ def _build_bga(P, B, R):
              "via": None, "layer": r.get("layer"), "nodes": None, "path": None, "lanes": None, "exit": None}
         if r.get("site"):
             s = tuple(r["site"])
-            d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.site_xy(*s))}
+            d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
             by_site[s].append(name)
             b._site = s
         balls[name] = d
@@ -579,7 +632,7 @@ def _build_bga(P, B, R):
     for s in sorted(by_site):
         names = sorted(by_site[s])
         kinds = {B.balls[n].kind for n in names}
-        vias.append({"site": list(s), "pos": list(B.site_xy(*s)), "net": B.balls[names[0]].net, "balls": names,
+        vias.append({"site": list(s), "pos": list(B.via_xy(s)), "net": B.balls[names[0]].net, "balls": names,
                      "role": "plane" if kinds == {"plane"} else "track" if kinds == {"track"} else
                      "via" if kinds == {"via"} else "placeholder" if kinds == {"placeholder"} else "signal"})
     movers = [n for n, b in B.balls.items() if b.kind in data.MOVERS]
@@ -626,7 +679,7 @@ def _build_bga(P, B, R):
                              "status": "optimal" if L2["status"] == 0 else "time limit" if L2["status"] == 1 else L2["message"],
                              "seconds": L2["seconds"], "left": g_left}
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
-    D = {}
+    D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])])
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
@@ -753,8 +806,8 @@ def verify(P, prod):
             if d["via"]:
                 s = tuple(d["via"]["site"])
                 at_site[s].append(n)
-                if s not in b.corners():
-                    say("ball %s: via site %s is not at one of its corners" % (n, s))
+                if s not in b.corners() and B.out_sites.get(s) != n:
+                    say("ball %s: via site %s is not at one of its corners (nor its outward site)" % (n, s))
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
                 if s not in b.sites:
@@ -826,9 +879,18 @@ def verify(P, prod):
                     for q in d["nodes"]:
                         if tuple(q) in vias:
                             say("ball %s: its %s track runs over the via at %s" % (n, L, q))
+        for p_, q_ in B.clash:                               # issue 161: an outward via and a via too near it
+            if p_ in at_site and q_ in at_site:
+                say("vias at %s and %s: too near each other" % (list(p_), list(q_)))
         for (L, a, b2), k in sorted(use.items()):
             fl, width = B.flank(L, a, b2)
             cap = B.caps(L, width)[sum(1 for q in fl if (q in B.at if L == B.pad_layer else q in vias))]
+            if L == B.pad_layer:                             # issue 161: a track that leaves between outward vias
+                near = [x for n_ in (a, b2) for x in B.rim_out(n_) if x in vias]
+                if near:
+                    cap = min(cap, B.in_caps["x" if abs(width - B.px) < 1e-9 else "y"][len(near)])
+            elif (a[0], a[1], 0) in vias or (b2[0], b2[1], 0) in vias:
+                cap = 0                                      # issue 161: the node an outward via stands on
             if L == B.pad_layer and (a, b2) in tie_strips:
                 say("%s strip %s-%s: %d track(s) through the strip of a tie" % (L, a, b2, k))
             elif k > cap:
@@ -976,6 +1038,17 @@ def report(P, prod, problems=()):
         if len(S["passes"]) > 1:
             w("  先后两遍：" + "；".join("每孔 %d 球时剩 %d 个球、%d 个电源球没孔" % (p["share"], p["left"], p["no_via"]) for p in S["passes"]))
         w("各层出线：" + "，".join("%s %d" % (L, k) for L, k in T["by_layer"].items()))
+        E = D.get("edge")
+        if E is not None:                                    # issue 161
+            w("球区最外一排过孔位（第 1 圈外）上的过孔 %d 个（每个代价 [cost] edge_site %g，只在不打就有球出不来时打）%s" % (
+                len(E["vias"]), P.cost["edge_site"], "：" if E["vias"] else ""))
+            for v in E["vias"]:
+                w("  %s %s（%s）：%s" % (v["net"], " + ".join(v["balls"]), v["site"], "；".join(
+                    "%s 别的孔位 %s" % (x["ball"], "，".join("%s %s" % (o["site"], o["by"] or "空着") for o in x["others"]) or "没有")
+                    for x in v["why"])))
+            w("第 1 圈的缝 %d 条：正前方（球区边上）有过孔 %d 条，后方（第 1、2 圈之间的孔位）有过孔 %d 条；向外的过孔 %d 个；"
+              "第 2 圈打孔出的球：真实 %d、占位 %d" % (E["slots"], len(E["blocked"]), len(E["behind"]), len(E["outward"]),
+                                             E["ring2_via"]["real"], E["ring2_via"]["placeholder"]))
         rings = collections.defaultdict(collections.Counter)
         for n, d in D["balls"].items():
             if d["kind"] in ("signal", "track"):

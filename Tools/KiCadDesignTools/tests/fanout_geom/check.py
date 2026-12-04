@@ -91,6 +91,14 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    unit (0.2286 apart, nothing between, alone at most 1.0 mm, one via per strip on its way; the check passes), and a
    pair too far apart to meet within join (split, reason "join"; the check on the board fails it on the pair item).
 
+7. Issue 161 (prefs.py has the arrays and the numbers): the mesh pass (a ring of eight GND round a signal that leaves
+   through it: 10 ties, 3 of them diagonal, one piece), [geometry] space (fits: the two ends 0.1916 apart; does not:
+   back to 0.18), a pair unit's pitch with pair_gap (0.24) and without (0.18), a [[track]] width (0.2 alone, 0.09
+   beside another track). Since issue 161 the default [cost] edge_site changes parts 3, 4 and 6: the 96-ball memory
+   keeps its numbers; the H743 BGA solves to L1 104 / L3 12 / L4 6 / L6 7 with 84 vias (before 101 / 8 / 11 / 9, 87);
+   part 6's far pair keeps issue 160's via placement with [cost] edge_site = 0, and with the default its unit crosses
+   a track when laid out and leaves as two tracks ("cross", docs/tools.md K110, K111; issue 164), held as such.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
 import collections, contextlib, copy, io, json, math, os, re, shutil, sys, tempfile
@@ -717,10 +725,15 @@ def pairs160(root, bad):
     return pairs.run(root, bad, on_board)
 
 
+def prefs161(root, bad):
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    return prefs.run(root, bad)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:

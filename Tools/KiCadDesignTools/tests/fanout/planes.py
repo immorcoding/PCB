@@ -64,7 +64,7 @@ nets = ["VA", "VB"]
 """
 PLANES = ("GND", "VA", "VB")
 LETTERS = "ABCDEFGH"
-COST = {"tied": 20, "share": 50, "channel": 10}
+COST = {"tied": 20, "share": 50, "channel": 10, "edge_site": 300}
 
 
 def grid(rows):
@@ -82,7 +82,9 @@ def site_xy(i, j, ncol, nrow):
     return (round((i - 0.5 - (ncol - 1) / 2) * PITCH, 4), round((j - 0.5 - (nrow - 1) / 2) * PITCH, 4))
 
 
-def folder(root, name, rows, bga="", sides=("N",)):
+def folder(root, name, rows, bga="", sides=("N",), layers=("L1",), beyond=1.0, top=""):
+    """beyond: the rule area's edge this many pitches beyond the outermost balls (issue 161: at 1.0 an outward via
+    would stand on the edge, so none is offered); top: fan.toml text before [bga.U1] (its own tables)."""
     d = os.path.join(root, name)
     os.makedirs(d)
     g, ncol, nrow = grid(rows)
@@ -90,13 +92,13 @@ def folder(root, name, rows, bga="", sides=("N",)):
              "layers": ["L1"], "r": PAD / 2, "pos": [round(20 + (c - (ncol - 1) / 2) * PITCH, 4), round(20 + (r - (nrow - 1) / 2) * PITCH, 4)]}
             for (c, r), net in sorted(g.items())]
     geo = {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
-           "areas": {"BGA": {"rect": [round(20 - (ncol / 2 + 0.5) * PITCH, 4), round(20 - (nrow / 2 + 0.5) * PITCH, 4),
-                                      round(20 + (ncol / 2 + 0.5) * PITCH, 4), round(20 + (nrow / 2 + 0.5) * PITCH, 4)]}}}
+           "areas": {"BGA": {"rect": [round(20 - ((ncol - 1) / 2 + beyond) * PITCH, 4), round(20 - ((nrow - 1) / 2 + beyond) * PITCH, 4),
+                                      round(20 + ((ncol - 1) / 2 + beyond) * PITCH, 4), round(20 + ((nrow - 1) / 2 + beyond) * PITCH, 4)]}}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
     open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(
-        'geo = "geo.json"\n[solve]\ntime = 60\nprove = "all"\n[share]\nmode = "never"\n[bga.U1]\nlayers = ["L1"]\nsides = %s\n'
-        'tie = 0.254\nbone = 0.254\n%s\n' % (json.dumps(list(sides)), bga))
+        'geo = "geo.json"\n[solve]\ntime = 60\nprove = "all"\n[share]\nmode = "never"\n%s[bga.U1]\nlayers = %s\nsides = %s\n'
+        'tie = 0.254\nbone = 0.254\n%s\n' % (top, json.dumps(list(layers)), json.dumps(list(sides)), bga))
     return d
 
 
@@ -228,11 +230,12 @@ def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via
                 tied = sum(1 for p in reached if steps[p] > 0)
                 extra = sum(len(items) - 1 for items in at.values())
                 chan = sum(1 for s in at if s in avoid)
-                cost = COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan
+                edge = sum(1 for s in at if s[0] in (0, ncol) or s[1] in (0, nrow))
+                cost = COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan + COST["edge_site"] * edge
                 score = (supply, out, -cost)
                 if best is None or score > best[0]:
                     best = (score, {"out": out, "tied": tied, "none": len(pol) - len(reached), "extra": extra, "channel": chan,
-                                    "vias": vias, "cost": cost})
+                                    "edge": edge, "vias": vias, "cost": cost})
                     optima = []
                 if score == best[0]:
                     optima.append(key)
@@ -262,8 +265,10 @@ def numbers(prod, avoid=()):
     tied = sum(len(s["tied"]) for s in P.values())
     extra = sum(len(v["balls"]) - 1 for v in D["vias"])
     chan = sum(1 for v in D["vias"] if tuple(v["site"]) in set(avoid))
+    edge = len(D["edge"]["vias"])
     return {"out": D["totals"]["out"], "tied": tied, "none": sum(len(s["none"]) for s in P.values()), "extra": extra, "channel": chan,
-            "vias": {net: s["vias"] for net, s in P.items()}, "cost": COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan}
+            "edge": edge, "vias": {net: s["vias"] for net, s in P.items()},
+            "cost": COST["tied"] * tied + COST["share"] * extra + COST["channel"] * chan + COST["edge_site"] * edge}
 
 
 def plane(net, ratio, per_via, reach):

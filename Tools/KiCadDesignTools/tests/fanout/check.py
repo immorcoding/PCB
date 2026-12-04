@@ -108,6 +108,15 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
    proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
 
+5. Issue 161 (issue161 below): a 5 x 2 array whose two ground balls of row A stand between the four north slots of
+   row B's five signals, solved without the outward site (outward = false: 2 of row B on L1, 3 down a via, 3 vias on
+   the outermost row, none avoidable) and with it (the ground vias one pitch north, corner N; 4 on L1, 1 via). Since
+   issue 161 the enumeration of planes.py counts [cost] edge_site 300 per via on the outermost row of sites (any
+   net) as the solver does; d_used / d_unused changed by it: VB's two balls of the south row now take their one site
+   off the rim, beside the soft channel (10 each), so the channel holds 3 / 2 vias instead of 1 / 0. The stored
+   products (expect_*.json) are checked against the problem as before (the outward sites are new choices they do
+   not use); --full solves them again with issue 161's model.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile
@@ -555,8 +564,11 @@ def issue153(root, bad, full, store):
     code, D, n, _ = got["c_ratio1"]
     need("c_ratio1", (code, D["planes"]["GND"]["need"], D["planes"]["GND"]["short"]) == (1, 3, 2), "exit %d, %r" % (code, D["planes"]["GND"]))
     need("c_pervia2", got["c_pervia2"][2]["extra"] == 1 and got["c_pervia1"][2]["extra"] == 0, "shared")
-    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"]) == (1, 1, 6), "%r" % (got["d_used"][2],))
-    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (0, []), "%r" % (got["d_unused"][2],))
+    # issue 161: VB's two balls of row D (the south rim) have one site each off the outermost row, (1, 3) and (3, 3),
+    # both beside the soft channel: 10 each there against [cost] edge_site 300 on the rim (before issue 161: on the rim)
+    need("d_used", (got["d_used"][2]["channel"], len(got["d_used"][1]["channels"][0]["used"]), got["d_used"][2]["out"], got["d_used"][2]["edge"])
+         == (3, 3, 6, 0), "%r" % (got["d_used"][2],))
+    need("d_unused", (got["d_unused"][2]["channel"], got["d_unused"][1]["channels"][0]["used"]) == (2, [[1, 3], [3, 3]]), "%r" % (got["d_unused"][2],))
     code, D, n, _ = got["e_reserve"]
     need("e_reserve", [r["vias"] for r in D["reserves"]] == [[D["balls"]["B1"]["via"]["site"]]] and
          tuple(D["balls"]["B2"]["via"]["site"]) not in planes.E_SITES, "reserves %r" % D["reserves"])
@@ -688,6 +700,42 @@ def issue156(root, bad, full, store):
     return "two levels: small arrays real = without placeholders, placeholders = enumeration (%s); %s" % (", ".join(said), line)
 
 
+# ---------------------------------------------------------------------------------------------------- issue 161
+OUT_ROWS = ["S1 GND S2 GND S3", "S4 S5 S6 S7 S8"]
+
+
+def issue161(root, bad):
+    """Issue 161, the outward via site of a ring-1 plane ball: OUT_ROWS (5 x 2, north only, L1 and L4, the rule area
+    two pitches beyond the balls so that a via one pitch out keeps 0.24 from its edge). Each ground ball of row A has
+    four corner sites, each in front of or behind one of the four north slots of ring 1; the five balls of row B have
+    those four slots on L1 (one track each). Without the outward site (outward = false) each ground via closes one
+    slot: two balls of row B leave on L1, three take a via; five vias, and of the field's sites off the outermost row
+    only (1, 1) .. (4, 1) are left, two of them under the L1 tracks: three vias on the outermost row ([cost] edge_site,
+    no way round it). With it the ground vias stand one pitch north of their balls (corner "N"), all four slots are
+    open: four balls of row B leave on L1, one takes a via, and as (1, 1) .. (4, 1) carry the four tracks it stands on
+    the outermost row. Drawn by the geometry step without a finding. (In a two-row array every ball is in ring 1.)"""
+    said = []
+    got = {}
+    for name, extra in (("off", "outward = false\n"), ("on", "")):
+        d = planes.folder(root, "out_" + name, OUT_ROWS, extra, layers=("L1", "L4"), beyond=2.0)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        E = D["edge"]
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        row_b = collections.Counter(D["balls"][n]["layer"] for n in ("B1", "B2", "B3", "B4", "B5"))
+        gnd = [D["balls"][n]["via"]["corner"] for n in ("A2", "A4")]
+        got[name] = (code, problems, D["totals"]["out"], dict(sorted(row_b.items())), len(E["outward"]), len(E["vias"]),
+                     gnd if name == "on" else None, gcode, G["problems"][:3])
+        said.append("%s: row B L1 %d / L4 %d, outward %d, on the outermost row %d" % (
+            name, row_b["L1"], row_b["L4"], len(E["outward"]), len(E["vias"])))
+    want = {"off": (0, [], 8, {"L1": 2, "L4": 3}, 0, 3, None, 0, []), "on": (0, [], 8, {"L1": 4, "L4": 1}, 2, 1, ["N", "N"], 0, [])}
+    for name, w_ in want.items():
+        if got[name] != w_:
+            bad.append("issue 161 outward %s: %r, by hand %r" % (name, got[name], w_))
+    return "outward via sites: " + "; ".join(said)
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -698,6 +746,7 @@ def main(argv):
         s, lines = issue153(root, bad, full, "--store" in argv)
         said.append(s)
         said.append(issue156(root, bad, full, "--store" in argv))
+        said.append(issue161(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))
