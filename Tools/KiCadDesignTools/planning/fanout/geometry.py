@@ -76,6 +76,8 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              (#68). [bga.<ref>] pair_width: a pair unit's two tracks at that width from the point before the first
              strip they share, at pair_width + pair_gap apart; per pair "field" (width, gap, fell back to track +
              clearance or not, how long, where); the report notes a width below the rule area's narrowest.
+  issue 169  [[plane]] link = true: after the mesh pass, links (role "link") join the net's pieces through the
+             positions without a ball and the empty via sites (_links), and "mesh" counts them ("links").
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

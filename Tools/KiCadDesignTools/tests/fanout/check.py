@@ -129,6 +129,12 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    to L4 and `layer = {}` takes the pad, and S1 S2 S3 / S4 - S5 (L1 / L4 / L6) where the count alone took L6 and
    `layer = {L6 = 1}` takes L4; the real balls as without the key.
 
+8. Issue 169 (planes.tie_gain, planes.ring): MESH_ROWS with plane_via 30 and tie_gain 1: every tie that can be drawn
+   is chosen, 33 (24 orthogonal, 9 diagonal), one piece in the assignment (12 ties, 4 pieces without); GAIN_ROWS (SX in
+   the block, out across it): 27 ties (8 diagonal) at tie_gain 0.05 and 1, every signal on the layer it had without
+   tie_gain (SX's side is one of two as far, either may come out); RING_ROWS: the placeholders B3 (ring 2) and C3
+   (ring 3) and one free slot, ring = [1, 10] keeps B3 off a via, [1, 1, 10] C3.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile

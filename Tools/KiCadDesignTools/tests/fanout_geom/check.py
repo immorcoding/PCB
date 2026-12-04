@@ -106,6 +106,10 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    [geometry] space none .. 0.2: no finding at any value; before issue 167 0.12, 0.127, 0.15, 0.2 had a cell or a
    short segment), and #68 (a 2 x 2 GND block under mesh = true: one diagonal through the middle site, not two).
 
+9. Issue 169 (prefs.py): the mesh pass's links (link = true): rows GND / VA / GND, a via under A1 and one over C1 on
+   two adjacent sites: 2 pieces, then 1 with a 0.09 strap between the two VA pads (0.254 does not fit); rows GND / VA .
+   VA / GND: 2 pieces, then 1 with a straight 0.254 link through the empty position.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
 import collections, contextlib, copy, io, json, math, os, re, shutil, sys, tempfile
