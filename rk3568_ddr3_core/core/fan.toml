@@ -27,6 +27,16 @@ threads = 4
 time = 600                           # at most 600 s per solve (issue 99); a proven solve stops earlier
 prove = "count"
 
+[geometry]
+space = 0.127                        # track to track where a strip or cell has the room: the outside-area clearance (the
+                                     # net classes' 0.127, DESIGN 7); the SoC area's 0.09 only where it has not (issue 161;
+                                     # the official boards: least signal-track gap 0.102 in the SoC field, cmp_soc 4d). No
+                                     # effect on U2 / U3, whose area clearance is 0.127 already (K114)
+
+[pairs]                              # a differential pair leaves as one unit (issue 160 / 164); the pairs are
+join = 1.0                           # board.toml [[pairs.group]] ddr3_pair
+uncoupled = 1.0
+
 [share]
 mode = "never"                       # no two supply balls on one via (HDG p.172, p.164-172; DRAM side HS p.24-26);
                                      # ground on U1 follows its [[bga.U1.plane]] entry instead
@@ -39,6 +49,8 @@ bone = 0.254                         # dog-bones and ties of the supply and grou
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3; the rule values'
                                      # extend is 0.3, so the value stays written)
+pair_gap = 0.15                      # the pairs' gap inside the field: official 0.152 inside and outside the fields (cmp_soc,
+                                     # cmp_dram; OPEN.md #60): pitch 0.1016 + 0.15 = 0.2516 (official 0.0965 + 0.152 = 0.249)
 unconnected = "plan"                 # the 268 balls without a net keep a way out as on a full board (#60 decision
                                      # 3), solved after the real balls (issue 156: level 1 = the real balls exactly as
                                      # with "skip", level 2 = the placeholders counted, the real vias fixed); not drawn
@@ -48,6 +60,14 @@ nets = ["GND"]
 ratio = 1.5
 per_via = 4
 reach = 1
+mesh = true                          # HDG p.172 / 175: the "井" ties wherever room is left after the assignment (issue 161 /
+                                     # 164: orthogonal, diagonal through empty via sites, ball to a neighbour's via)
+
+# The five large supplies: one via per ball, never shared (as without an entry, HDG p.172, p.164-172), joined on L1
+# wherever room is left (mesh)
+[[bga.U1.plane]]
+nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
+mesh = true
 
 # SoC DDR_RZQ (H7): a via to R3 on the back beside the ball, no track end
 [[bga.U1.via_only]]
@@ -127,6 +147,7 @@ nets = ["MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V
         "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VCC_3V3", "VDDA0V9_IMAGE",
         "VDDA0V9_PMU", "VDDA_0V9"]
 layers = ["L4"]
+width = 0.2                          # wherever clear (official boards 0.2 - 0.4, cmp_soc 4e); the area's width where not
 
 # Line groups of the SoC: bytes 0, 1 to DRAM A (west), bytes 2, 3 to DRAM B (north) (#34); the 27 nets of the T to the
 # tee via band beyond the A1 corner (#59: north between the two DRAMs' corners, then 45 degrees towards the
@@ -210,6 +231,7 @@ layers = ["L1", "L4", "L6"]
 bone = 0.254
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+pair_gap = 0.15                      # as U1: official 0.152 in the DRAM fields too (cmp_dram 3, OPEN.md #60)
 
 # ZQ (R1 on the back beside the ball): a via, no track end
 [[bga.U2.via_only]]
@@ -253,6 +275,7 @@ layers = ["L1", "L4", "L6"]
 bone = 0.254
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+pair_gap = 0.15                      # as U1: official 0.152 in the DRAM fields too (cmp_dram 3, OPEN.md #60)
 
 [[bga.U3.via_only]]
 nets = ["DDR_ZQ_B"]
@@ -285,3 +308,19 @@ sides = ["W", "S"]
 bga = "U3"
 nets = ["DDR_VREFCA", "DDR_VREFOUT"]
 layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- references
+# Rockchip's two official boards on the same SoC (LP4X template, EVB1), docs/wiki/bga-fanout.md; numbers from the
+# comparison report (C:/Users/22137/.claude/jobs/bf26d5cb/tmp/cmp_soc/report.md, rows 3a, 3b, 4d): listed beside ours in
+# the fan-out check, never failed. Not a tool key: the official pair pitch inside the field 0.249 (ours 0.2516).
+# The DRAMs (U2, U3) have none: the DRAM report (cmp_dram) gives no number in these terms (EVB1 is DDR4 x16, another
+# ball map; its in-box via and spacing counts include the routing's guard tracks and stitching vias).
+[reference.U1]
+boards = ["LP4X", "EVB1"]
+edge_vias = [0, 1]
+ring1_blocked = [0, 0]
+track_gap = [0.102, 0.102]
+[reference.U1.planes.GND]
+vias = [179, 188]
+pieces = [14, 15]
+largest = [194, 193]
