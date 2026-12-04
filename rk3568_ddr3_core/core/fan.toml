@@ -227,6 +227,14 @@ bga = "U1"
 balls = ["M15"]
 layer = "L4"
 
+# R20 (VDDA_0V9): its via at SE. With the NE corner the solver chose (a7bbbef) the geometry step could not fit its
+# bends in L4 cell [25, 11] at [geometry] space = 0.127 (short by 0.0091 mm, and a 0.0872 mm segment; 0 findings with
+# space 0.1016 / 0.11 or without space: a tool defect, reported); SE is where the solve with uncoupled 1.0 put it.
+[[pin]]
+bga = "U1"
+balls = ["R20"]
+site = "SE"
+
 # ---------------------------------------------------------------------------------------------------- DRAM A (U2)
 # Turned 180: rows J-T (address) north, column 1 east towards the SoC; its rule area 0.1016 / 0.127 / 0.40 / 0.20.
 [bga.U2]

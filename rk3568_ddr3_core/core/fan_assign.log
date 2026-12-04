@@ -4,9 +4,9 @@
    {
     "share": 1,
     "place": {
-     "vars": 2551,
-     "cons": 3578,
-     "seconds": 0.2,
+     "vars": 2548,
+     "cons": 3577,
+     "seconds": 0.1,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 386.0,
@@ -276,9 +276,9 @@
      }
     },
     "assign": {
-     "vars": 58108,
-     "cons": 24317,
-     "seconds": 15.1,
+     "vars": 58094,
+     "cons": 24311,
+     "seconds": 6.5,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 115004733.41,
@@ -311,9 +311,9 @@
      "bound_out": 115
     },
     "count": {
-     "vars": 42635,
-     "cons": 20031,
-     "seconds": 6.8,
+     "vars": 42621,
+     "cons": 20025,
+     "seconds": 6.1,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 115.0,
@@ -321,40 +321,28 @@
      "out_weight": 1.0,
      "ties": [
       [
-       "AA14",
-       "AA15"
-      ],
-      [
-       "AA14",
-       "AB14"
-      ],
-      [
        "AA17",
        "AB17"
       ],
       [
-       "AA23",
-       "AA24"
+       "AA24",
+       "AB24"
       ],
       [
        "AB11",
-       "AB12"
+       "AC11"
       ],
       [
-       "AB15",
-       "AC15"
+       "AB14",
+       "AB15"
       ],
       [
-       "AC25",
-       "AC26"
+       "AE14",
+       "AF14"
       ],
       [
        "AE27",
        "AE28"
-      ],
-      [
-       "AF17",
-       "AF18"
       ],
       [
        "AF18",
@@ -373,36 +361,32 @@
        "C15"
       ],
       [
-       "D2",
-       "D3"
-      ],
-      [
-       "E3",
-       "F3"
-      ],
-      [
-       "F15",
-       "G15"
-      ],
-      [
        "G17",
        "G18"
       ],
       [
-       "L11",
-       "M11"
+       "H2",
+       "H3"
       ],
       [
-       "L13",
-       "M13"
+       "K11",
+       "K12"
+      ],
+      [
+       "K13",
+       "L13"
+      ],
+      [
+       "L14",
+       "M14"
       ],
       [
        "L19",
        "L20"
       ],
       [
-       "M13",
-       "M14"
+       "M11",
+       "N11"
       ],
       [
        "M2",
@@ -413,24 +397,12 @@
        "P15"
       ],
       [
-       "P14",
-       "R14"
+       "R19",
+       "T19"
       ],
       [
-       "P6",
-       "R6"
-      ],
-      [
-       "R10",
-       "T10"
-      ],
-      [
-       "T14",
-       "T15"
-      ],
-      [
-       "T18",
-       "U18"
+       "T17",
+       "T18"
       ],
       [
        "U14",
@@ -438,31 +410,35 @@
       ],
       [
        "U16",
-       "U17"
-      ],
-      [
-       "U16",
        "V16"
       ],
       [
-       "U7",
-       "U8"
+       "U17",
+       "U18"
       ],
       [
-       "V14",
-       "V15"
+       "V22",
+       "V23"
       ],
       [
-       "W11",
-       "Y11"
+       "V8",
+       "V9"
       ],
       [
-       "Y12",
-       "AA12"
+       "W10",
+       "W11"
       ],
       [
-       "Y26",
-       "AA26"
+       "Y23",
+       "AA23"
+      ],
+      [
+       "Y23",
+       "Y24"
+      ],
+      [
+       "Y8",
+       "Y9"
       ]
      ],
      "out": 115,
@@ -477,101 +453,46 @@
   "used": 0,
   "route": [
    {
-    "vars": 8759,
-    "cons": 4526,
+    "vars": 8921,
+    "cons": 4540,
     "seconds": 0.1,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": 416658.2166666666,
-    "bound": 416658.2166666668,
+    "objective": 416658.4766666666,
+    "bound": 416658.47666666657,
     "layer": "L1",
     "pairs": 5
    },
    {
-    "vars": 3826,
-    "cons": 2608,
+    "vars": 3778,
+    "cons": 2599,
     "seconds": 0.1,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
+    "objective": -34.71,
+    "bound": -34.71,
     "layer": "L4",
     "pairs": 0
    },
    {
-    "vars": 3828,
-    "cons": 2610,
-    "seconds": 0.0,
-    "status": 0,
-    "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
-    "layer": "L4",
-    "pairs": 0
-   },
-   {
-    "vars": 3830,
-    "cons": 2612,
+    "vars": 3780,
+    "cons": 2601,
     "seconds": 0.1,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
+    "objective": -34.71,
+    "bound": -34.71,
     "layer": "L4",
     "pairs": 0
    },
    {
-    "vars": 3836,
-    "cons": 2618,
-    "seconds": 0.1,
-    "status": 0,
-    "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
-    "layer": "L4",
-    "pairs": 0
-   },
-   {
-    "vars": 3839,
-    "cons": 2621,
-    "seconds": 0.1,
-    "status": 0,
-    "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
-    "layer": "L4",
-    "pairs": 0
-   },
-   {
-    "vars": 3841,
-    "cons": 2623,
-    "seconds": 0.1,
-    "status": 0,
-    "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
-    "layer": "L4",
-    "pairs": 0
-   },
-   {
-    "vars": 3843,
-    "cons": 2625,
-    "seconds": 0.1,
-    "status": 0,
-    "message": "Optimization terminated successfully.",
-    "objective": -37.375,
-    "bound": -37.375,
-    "layer": "L4",
-    "pairs": 0
-   },
-   {
-    "vars": 20125,
-    "cons": 7054,
+    "vars": 20202,
+    "cons": 7073,
     "seconds": 0.2,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -28.925,
-    "bound": -28.925,
+    "objective": -31.330000000000002,
+    "bound": -31.330000000000002,
     "layer": "L6",
     "pairs": 0
    }
@@ -584,9 +505,9 @@
    "bound": 265,
    "status": 0,
    "message": "Optimization terminated successfully.",
-   "seconds": 8.0,
-   "vars": 68699,
-   "cons": 27122
+   "seconds": 13.1,
+   "vars": 68685,
+   "cons": 27116
   }
  },
  "U2": {
@@ -605,7 +526,7 @@
     "assign": {
      "vars": 5862,
      "cons": 3300,
-     "seconds": 257.6,
+     "seconds": 257.3,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199785.280004216,
@@ -777,7 +698,7 @@
     "assign": {
      "vars": 5859,
      "cons": 3294,
-     "seconds": 13.4,
+     "seconds": 13.7,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199788.32000086,
