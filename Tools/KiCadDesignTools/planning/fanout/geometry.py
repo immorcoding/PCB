@@ -993,6 +993,34 @@ def draw_bga(P, B, D):
                     ix.add(("seg", sg), _box(sg.a, sg.b))
                     v.setdefault("mesh", []).append(name)
                     onvia[b.net] += 1
+        # issue 169: links through the positions without a ball and the empty via sites (the official boards' way)
+        links = collections.Counter()
+        # the placeholders' planned pad-layer paths and vias (nothing of them is drawn): a link keeps off them as it
+        # would off a track and a via, so that the fan-out check's placeholder item holds on the board
+        gix = Index(cellsize)
+        for g in sorted(ghost):
+            dg = D["balls"][g]
+            bg = B.balls[g]
+            if dg.get("via"):
+                p_ = vpos(dg["via"]["site"])
+                gix.add(("via", p_), _box(p_, p_))
+                gix.add(("seg", ball_xy(bg.c, bg.r), p_), _box(ball_xy(bg.c, bg.r), p_))      # its dog-bone
+            if dg.get("layer") == pad_layer and dg.get("nodes"):
+                pts_ = [ball_xy(bg.c, bg.r)] + [site_xy(*q) for q in dg["nodes"]]
+                for a_, b_ in zip(pts_, pts_[1:]):
+                    gix.add(("seg", a_, b_), _box(a_, b_))
+
+        def ghost_clear(sg, W):
+            for o in gix.near(_box(sg.a, sg.b, W + s + via_keep)):
+                if o[0] == "via" and _pt_seg(o[1], sg.a, sg.b) < W / 2.0 + via_keep:
+                    return False
+                if o[0] == "seg" and _seg_seg(sg.a, sg.b, o[1], o[2]) < (W + w) / 2.0 + s:
+                    return False
+            return True
+        for net in mesh_nets:
+            pol_ = next(B.planes[b.policy] for b in B.balls.values() if b.kind == "plane" and b.net == net and b.policy is not None)
+            if pol_.get("link"):
+                links[net] = _links(B, net, segs, ix, via_at, diag_at, clear, [tie, w] if w < tie else [tie], h, pad_layer, ghost_clear)
         parent = {}
 
         def find(x):
@@ -1001,8 +1029,8 @@ def draw_bga(P, B, D):
                 x = parent[x]
             return x
         for x in segs:
-            if x.role in ("tie", "mesh") and x.net in mesh_nets:
-                p_, q_ = x.ball.split("-")
+            if x.role in ("tie", "mesh", "link") and x.net in mesh_nets:
+                p_, q_ = x.ball.split("#")[0].split("-")
                 parent[find(p_)] = find(q_)
         for v in via_at.values():
             if v["net"] in mesh_nets:
@@ -1015,7 +1043,8 @@ def draw_bga(P, B, D):
             apart = [n for n in mine if find(n) != big]
             mesh[net] = {"balls": len(mine), "pieces": len(sizes), "largest": max(sizes.values()), "diagonals": diag[net],
                          "ties": sum(1 for x in segs if x.role == "tie" and x.net == net), "to_via": onvia[net],
-                         "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"walled"})).items()))}
+                         "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"walled"})).items())),
+                         **({"links": links[net]} if net in links else {})}
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -1055,7 +1084,7 @@ def draw_bga(P, B, D):
                         [x.ball] if "-" not in x.ball else [])
     # issue 167 (#68): ties and dog-bones of one net that cross or meet at 90 degrees or less outside their pads and
     # vias (the leads' own corners are the angle item's)
-    joins = [x for x in segs if x.role in ("tie", "mesh", "bone")]
+    joins = [x for x in segs if x.role in ("tie", "mesh", "bone", "link")]
     pad_of = collections.defaultdict(list)
     for name, b in B.balls.items():
         pad_of[b.net].append(ball_xy(b.c, b.r))
@@ -1117,7 +1146,7 @@ def draw_bga(P, B, D):
         pairs.append(rec)
     # ---- the product
     tracks = []
-    order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3}
+    order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4}
     chains = collections.OrderedDict()
     for x in segs:
         chains.setdefault((x.role, x.ball, x.layer), []).append(x)
@@ -1166,6 +1195,134 @@ def draw_bga(P, B, D):
                    "problems": {k: kinds[k] for k in sorted(kinds)}, **more,
                    **({"pairs_unit": sum(1 for p in pairs if p.get("unit")),
                        "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}})
+
+
+LINK_STEPS = 16       # issue 169: a link is at most this many half-pitch moves long
+
+
+def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost_clear):
+    """Issue 169, the official boards' way of joining a plane net's pieces on the pad layer (docs/tools.md K129):
+    a link from a ball or via of one piece to a ball or via of another through the positions without a ball and the
+    via sites without a via, as a polyline of 45 degree pieces (position <-> site) and straight pieces along a lattice
+    line (position to position along an empty row or column, site to site between two balls), turning by 45 degrees
+    at most (no corner of 90 degrees or less outside the pads and vias; no branch). Every piece clear of other copper at
+    the width tried (`widths`, the widest first). After all else, nothing moves; the smallest pieces first; each link
+    joins two pieces. Segments are appended to `segs` (role "link", ball "<a>-<b>#k") and `ix`. -> links drawn."""
+    import heapq
+    ncol, nrow = B.ncol, B.nrow
+    xy = lambda U, V: ((U - (ncol - 1)) * h, (V - (nrow - 1)) * h)
+    mine = [n for n, b in B.balls.items() if b.kind == "plane" and b.net == net]
+    anchor = {}                                              # node -> the ball it stands for
+    for n in mine:
+        anchor[2 * B.balls[n].c, 2 * B.balls[n].r] = n
+    for s, v in via_at.items():
+        if len(s) == 2 and v["net"] == net:
+            anchor[2 * s[0] - 1, 2 * s[1] - 1] = v["balls"][0]
+
+    taken = set()                                            # the nodes a link passes (no branch, no crossing there)
+
+    def passable(U, V):
+        if (U, V) in taken:
+            return False
+        if U % 2 == 0 and V % 2 == 0:
+            c, r = U // 2, V // 2
+            return 0 <= c < ncol and 0 <= r < nrow and (c, r) not in B.at
+        if U % 2 and V % 2:
+            s = ((U + 1) // 2, (V + 1) // 2)
+            return 0 <= s[0] <= ncol and 0 <= s[1] <= nrow and s not in via_at and s not in diag_at
+        return False
+    DIRS = [(2, 0), (1, 1), (0, 2), (-1, 1), (-2, 0), (-1, -1), (0, -2), (1, -1)]
+    edge_ok = {}
+
+    def ok(a, b, W):
+        k = (min(a, b), max(a, b), W)
+        if k not in edge_ok:
+            sg = Seg(net, pad_layer, xy(*a), xy(*b), W, "link", "x")
+            edge_ok[k] = clear(sg, W, ix, net) is None and ghost_clear(sg, W) and not any(
+                o[0] == "seg" and o[1].net == net and o[1].layer == pad_layer and _seg_seg(sg.a, sg.b, o[1].a, o[1].b) == 0.0
+                and not (o[1].a in (sg.a, sg.b) or o[1].b in (sg.a, sg.b)) for o in ix.near(_box(sg.a, sg.b, 1)))
+        return edge_ok[k]
+
+    def pieces():
+        parent = {}
+
+        def find(x):
+            while parent.setdefault(x, x) != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for x in segs:
+            if x.role in ("tie", "mesh", "link") and x.net == net:
+                p_, q_ = x.ball.split("#")[0].split("-")
+                parent[find(p_)] = find(q_)
+        for v in via_at.values():
+            if v["net"] == net:
+                for q_ in v["balls"][1:]:
+                    parent[find(v["balls"][0])] = find(q_)
+        return find
+    drawn, k = 0, 0
+    for W in widths:
+        failed = set()
+        while True:
+            find = pieces()
+            comp = collections.defaultdict(set)
+            for n in mine:
+                comp[find(n)].add(n)
+            todo = sorted((m for root, m in comp.items() if frozenset(m) not in failed), key=lambda m: (len(m), sorted(m)))
+            if len(comp) < 2 or not todo:
+                break
+            members = todo[0]
+            starts = [q for q, n in anchor.items() if n in members]
+            dist, heap, prev = {}, [], {}
+            for q in starts:
+                heapq.heappush(heap, (0.0, q, -1, 0))
+                dist[q, -1] = 0.0
+            goal = None
+            while heap:
+                d_, q, di, steps = heapq.heappop(heap)
+                if dist.get((q, di), 1e18) < d_:
+                    continue
+                if di >= 0 and q in anchor and anchor[q] not in members:
+                    goal = (q, di)
+                    break
+                if steps >= LINK_STEPS:
+                    continue
+                for nd, (du, dv) in enumerate(DIRS):
+                    if di >= 0 and (nd - di) % 8 not in (0, 1, 7):
+                        continue
+                    q2 = (q[0] + du, q[1] + dv)
+                    if not (q2 in anchor and anchor[q2] not in members) and not passable(*q2):
+                        continue
+                    if not ok(q, q2, W):
+                        continue
+                    d2 = d_ + math.hypot(du, dv) + (0.1 if di >= 0 and nd != di else 0.0)
+                    if d2 < dist.get((q2, nd), 1e18) - 1e-12:
+                        dist[q2, nd] = d2
+                        prev[q2, nd] = (q, di)
+                        heapq.heappush(heap, (d2, q2, nd, steps + 1))
+            if goal is None:
+                failed.add(frozenset(members))
+                continue
+            path, st = [], goal
+            while st[1] >= 0:
+                path.append(st[0])
+                st = prev[st]
+            path.append(st[0])
+            path.reverse()
+            pts = _clean([xy(*q) for q in path])
+            name = "%s-%s#%d" % (anchor[path[0]], anchor[path[-1]], k)
+            k += 1
+            for a, b in zip(pts, pts[1:]):
+                sg = Seg(net, pad_layer, a, b, W, "link", name)
+                segs.append(sg)
+                ix.add(("seg", sg), _box(sg.a, sg.b))
+            taken.update(path[1:-1])
+            for a in path[1:-1]:
+                if a[0] % 2 and a[1] % 2:
+                    diag_at.setdefault(((a[0] + 1) // 2, (a[1] + 1) // 2), name)
+            edge_ok.clear()                                  # the link is copper of this net now
+            drawn += 1
+    return drawn
 
 
 def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):

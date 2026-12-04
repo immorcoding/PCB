@@ -839,9 +839,9 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh"}
+        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh (%s)" % (where, ref, sorted(set(pl))))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link (%s)" % (where, ref, sorted(set(pl))))
         d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
         d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
         if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
@@ -851,6 +851,9 @@ def _bga(P, ref, spec, geo, fan):
         d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, bool(pl.get("mesh", False))
         if d["mesh"] and spec.get("tie") is None:
             raise FanError("%s: plane %s: mesh = true joins balls by ties: `tie` (their width) is missing" % (where, pl["nets"]))
+        d["link"] = bool(pl.get("link", False))              # issue 169: links through empty positions and sites
+        if d["link"] and not d["mesh"]:
+            raise FanError("%s: plane %s: link = true is part of the mesh pass: mesh = true is missing" % (where, pl["nets"]))
         B.planes.append(d)
     for b in B.balls.values():
         if b.kind == "plane":
