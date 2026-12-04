@@ -56,8 +56,6 @@ PAIRS = '[[pairs.group]]\nname = "ddr"\nbases = ["DQS", "CK"]\nskew = 0.1\n'
 FAN_FAR = """geo = "geo.json"
 [solve]
 time = 120
-[cost]
-edge_site = 0
 [share]
 mode = "never"
 [bga.U1]
@@ -179,16 +177,6 @@ def run(root, bad, on_board):
     said.append("far pair: as two singles ends %.4f apart (tracks between: %s), as a unit %.4f, nothing between, alone %s mm, "
                 "%s, one per strip it crosses" % (before[0], " ".join(before[1]) or "none", gp["gap"],
                                                   " / ".join("%.3f" % v for v in gp["uncoupled"]), free))
-    # issue 161: with the default [cost] edge_site the vias of the far block's east rim move in by one site, and the
-    # unit the assignment keeps crosses another track when the paths lay it out (K110), so it leaves as two tracks
-    # ("cross"). Held here so that the change is seen; issue 164 (the pair flow's order) is to take it back
-    d = folder(root, "far_edge", FAR, FAN_FAR.replace("[cost]\nedge_site = 0\n", ""))
-    code, prod, problems = assign.run(d, quiet=True)
-    A = prod["bga"]["U1"]
-    pr = A["pairs"][0]
-    need("far with edge_site: the assignment", (code, problems, A["totals"]["left"], pr["unit"], pr["why"], len(A["edge"]["vias"])) ==
-         (0, [], 0, False, "cross", 6), (code, problems[:2], A["totals"]["left"], pr, len(A["edge"]["vias"])))
-    said.append("far pair with the default edge_site: %s (K110, issue 164), %d vias on the outermost row" % (pr["why"], len(A["edge"]["vias"])))
     # 2. a pair whose two balls are too far apart to meet: two tracks, reported
     d = folder(root, "join", JOIN, FAN_JOIN)
     code, prod, problems = assign.run(d, quiet=True)
