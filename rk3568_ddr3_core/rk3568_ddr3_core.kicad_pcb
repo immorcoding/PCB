@@ -21888,17 +21888,6 @@
 			)
 		)
 	)
-	(gr_arc
-		(start 100 100)
-		(mid 100 100)
-		(end 100 100)
-		(stroke
-			(width 0.1)
-			(type default)
-		)
-		(layer "Edge.Cuts")
-		(uuid "6bb1884f-97a6-56f7-9278-e2c479ce1198")
-	)
 	(gr_line
 		(start 100 100)
 		(end 143.475 100)
@@ -21919,28 +21908,6 @@
 		(layer "Edge.Cuts")
 		(uuid "ea74770d-fcea-515d-86e4-f9e5bd7606bb")
 	)
-	(gr_arc
-		(start 100 143.475)
-		(mid 100 143.475)
-		(end 100 143.475)
-		(stroke
-			(width 0.1)
-			(type default)
-		)
-		(layer "Edge.Cuts")
-		(uuid "f855f0d1-abf6-5e57-a6c3-9977e710efec")
-	)
-	(gr_arc
-		(start 143.475 100)
-		(mid 143.475 100)
-		(end 143.475 100)
-		(stroke
-			(width 0.1)
-			(type default)
-		)
-		(layer "Edge.Cuts")
-		(uuid "3bc8ab3b-0e3b-5042-84ef-f2d4e9b26a34")
-	)
 	(gr_line
 		(start 143.475 100)
 		(end 143.475 143.475)
@@ -21960,17 +21927,6 @@
 		)
 		(layer "Edge.Cuts")
 		(uuid "bcdbe515-de3e-5b79-afca-e83959aa3287")
-	)
-	(gr_arc
-		(start 143.475 143.475)
-		(mid 143.475 143.475)
-		(end 143.475 143.475)
-		(stroke
-			(width 0.1)
-			(type default)
-		)
-		(layer "Edge.Cuts")
-		(uuid "bb022b56-c53e-5d57-9b4b-e53d035b2584")
 	)
 	(zone
 		(layers "F.Cu" "B.Cu" "In1.Cu" "In2.Cu" "In3.Cu" "In4.Cu")
