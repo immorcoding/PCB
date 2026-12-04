@@ -12,18 +12,37 @@ Sketch file (UTF-8, '#' starts a comment, mm, x to the right and y down as in Ki
 
     origin 100 100            # optional: board coordinate = sketch coordinate + origin (default 0 0)
     layers 6                  # copper layer count; needed when no board is given
-    planes L2 L3 L5           # plane layers (default: every inner layer); the others are "outer"
+    planes L2 L3 L5           # plane layers, any number of them (see below); the others are "outer"
     gap 0.5                   # plane layers: least distance between regions of different nets (PWR-8)
     clearance 0.2             # outer layers: the same, and the zone clearance written there
     plane_clearance 0.127     # zone clearance written on plane layers (fill to vias and pads of other nets)
     minwidth 0.2              # narrowest part a drawn region may have; also the zone's minimum width
     minedge 0.2               # shortest edge
     th_margin 0.3             # a region that touches a through-hole pad of its net covers pad + this (PWR-9)
+    area <rule area> minwidth=0.1 [layers=L3]  x0,y0  x1,y1   # optional, any number: inside this rule area (the
+                              # two corners of its rectangle, sketch mm) copper this narrow is allowed on these
+                              # layers (default: every plane layer) (issue 77)
 
     region <name> <net> <layer> [whole] [priority=N] [clearance=mm] [minwidth=mm] [islands=keep|remove]
       x,y  x,y  x,y ...       # vertices in order, closed automatically, any number of lines
 
 The values above are the defaults. <layer> is L1..Ln (L1 = F.Cu, Ln = B.Cu) or a KiCad name (F.Cu, In2.Cu).
+
+Plane layers (issue 77): a sketch in a board folder (a board.toml at or above the sketch's folder) has the plane
+layers of that board's layer roles (ground and power, board.toml [layers] roles); a `planes` line there must name
+exactly those (error [planes] otherwise). A sketch outside a board folder (a prototype) has the planes of its `planes`
+line, else every inner layer. Any number of plane layers of either role: two ground planes and a power plane (with
+blocks and a `whole` ground remainder) are one sketch like any other.
+
+Areas (issue 77): `area` gives a rule area its own minimum copper width, e.g. a power plane between the 0.30 mm vias
+of a 0.65 mm BGA ball field, on the layers of its layers= (default: every plane layer; an outer pour keeps its own).
+The narrow check takes the area's value for a narrow place of a region on such a layer that lies inside the area's
+rectangle (both ends of the narrowest line), the region's own minimum width elsewhere; a zone on such a layer whose
+outline reaches into the area is written with the smaller of the two as its minimum width, so the fill keeps the
+narrow copper between the vias. KiCad has one minimum width per zone: that zone's fill keeps copper that narrow
+outside the area too (docs/tools.md K87); `measure` shows its necks. The rectangle is written in the sketch so that
+the text alone passes `check` before there is a board (PWR-7); with a board the rule area of that name must be there
+with exactly that rectangle (error [area] otherwise: the sketch is out of date with the placement).
 
 `whole` takes no vertices: the region is the board rectangle (bounding box of Edge.Cuts + 1 mm; KiCad clips
 the fill at the board edge). On a plane layer every drawn region of another net on that layer is cut out of
@@ -39,7 +58,9 @@ What `check` enforces (exact integer arithmetic in nm; any error = exit code 1):
   self-cross  the outline is closed and simple: no two edges touch or cross
   acute       no 45 degree corner (inside or outside)
   narrow      width >= minwidth, where width is the shortest straight line through the inside between two
-              edges that are not neighbours
+              edges that are not neighbours (inside an `area`: >= the area's minwidth)
+  planes      in a board folder: the planes are the board's ground and power layers
+  area        an area's minwidth and rectangle are valid; with a board also: the board has that rule area there
   gap         drawn regions of different nets on one layer: >= gap on a plane layer (PWR-8), >= the larger
               of the two clearances on an outer layer
   whole       one `whole` region per layer, and something is left of it
@@ -55,7 +76,7 @@ Zones written by `apply` (only zones named `cu:<name>` or `cu-whole:<name>` are 
 all other zones are left alone):
   priority        0 for `whole`, 1 for drawn
   clearance       `clearance` on outer layers, `plane_clearance` on plane layers
-  minimum width   `minwidth`
+  minimum width   `minwidth`; the smallest area minwidth when the zone's outline reaches into an `area`
   islands         `whole`: removed by KiCad (ISLAND_REMOVAL_MODE_ALWAYS, PWR-5); drawn: kept, so that a piece
                   nothing feeds shows up in `measure` and in DRC (isolated_copper) instead of disappearing
   pad connection  ZONE_CONNECTION_THT_THERMAL, thermal gap and spoke width left at KiCad's defaults. This is
@@ -72,7 +93,9 @@ piece of the zone is connected; a zone whose pieces are all islands is kept and 
 
 `read` writes the sketch of the zones on the board. With --sketch it updates that text: comments, order and
 parameters stay, and only regions whose outline or settings changed on the board are rewritten. It lists
-edges that are no longer on 0/45/90 (exit code 1) and `whole` zones whose outline was edited by hand.
+edges that are no longer on 0/45/90 (exit code 1) and `whole` zones whose outline was edited by hand. Without
+--sketch the areas are not known: a zone written with an area's smaller minimum width comes back with it as its
+own `minwidth=`.
 
 `measure` reads the fills KiCad saved (kicad-cli pcb drc --refill-zones --save-board; --refill runs that and
 so rewrites the board) and prints the copper group of the metrics table (docs/tools.md), as text and JSON:
@@ -82,8 +105,11 @@ distance between fills of different nets; the fill pieces on each plane layer; f
 unconnected items on the nets that have zones. Narrowest connection: the widest strip w such that, with the
 fill shrunk by w/2, every pad, via and track end it joins still hangs on one part; found by bisection to
 0.003 mm, reported with the place where the fill parts and the anchors that let go. It is skipped for the
-nets of --ground (shrinking a whole-board pour takes minutes), and anchors inside the rule areas named by
---skip-areas (BGA via fields) are left out.
+ground net (shrinking a whole-board pour takes minutes), and anchors inside the rule areas named by --skip-areas
+(BGA via fields) are left out. The ground net and the plane layers are the board folder's ([power] ground, the
+ground and power roles of [layers]; the board folder holds the board file or is above it); --ground names the
+ground nets of a board file outside a board folder (there is no default name), whose plane layers are then its
+inner layers.
 """
 import argparse, collections, json, math, os, re, shutil, sys, tempfile, time, uuid
 from decimal import Decimal, InvalidOperation
@@ -213,9 +239,11 @@ def edges_of(contours):
     return [(pts[i], pts[(i + 1) % len(pts)], ci, i, len(pts)) for ci, pts in enumerate(contours) for i in range(len(pts))]
 
 
-def narrowest(contours, limit):
-    """Narrowest width below `limit`, or None: (squared width, midpoint). Width = the shortest straight line
-    through the inside between two edges that are not neighbours."""
+def narrowest(contours, limit, need=None):
+    """Narrowest width below what is required there, or None: (squared width, midpoint, required width). Width = the
+    shortest straight line through the inside between two edges that are not neighbours. need(ends) gives the width
+    required at a narrow place whose shortest lines join the points `ends` (all of them; issue 77: an area's own
+    minimum inside it); without it every place needs `limit`, which must be at least every value need returns."""
     es = edges_of(contours)
     box = [(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])) for a, b, _, _, _ in es]
     best, lim2 = None, limit * limit
@@ -233,9 +261,12 @@ def narrowest(contours, limit):
             d2, cands = seg_seg(a, b, c, d)
             if d2 >= lim2 or (best and d2 >= best[0]):
                 continue
+            w = need([(k[0], k[1]) for k in cands] + [(k[2], k[3]) for k in cands]) if need else limit
+            if d2 >= w * w:
+                continue
             mid = (sum(k[0] + k[2] for k in cands) / (2 * len(cands)), sum(k[1] + k[3] for k in cands) / (2 * len(cands)))
             if inside(mid, contours) == 1:
-                best = (d2, mid)
+                best = (d2, mid, w)
     return best
 
 
@@ -301,17 +332,70 @@ class Region:
         return sk.p["minwidth"]
 
 
+class Area:
+    """`area <rule area> minwidth=<mm> x0,y0 x1,y1`: a rule area's own minimum copper width, inside its rectangle
+    (sketch nm, x0 < x1, y0 < y1)."""
+
+    def __init__(self, name, minwidth, rect, line):
+        self.name, self.minwidth, self.rect, self.line = name, minwidth, rect, line
+        self.layer_names, self.layers = None, None          # layers=...; None: every plane layer of the sketch
+
+    def holds(self, pts):
+        """Every point inside the rectangle or on its edge (sketch nm, ints or Fractions)."""
+        x0, y0, x1, y1 = self.rect
+        return all(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in pts)
+
+
 class Sketch:
     def __init__(self):
         self.p = dict(PARAMS)
         self.origin, self.layers, self.planes = (0, 0), None, None
-        self.regions, self.lines, self.problems = [], [], []
+        self.regions, self.areas, self.lines, self.problems = [], [], [], []
         self.stated = set()
 
     def is_plane(self, layer):
         if self.planes is not None:
             return layer in self.planes
         return layer is not None and self.layers is not None and 1 < layer < self.layers
+
+    def areas_on(self, layer):
+        """The areas that hold on the copper layer `layer`: those naming it in layers=, the rest on the plane layers."""
+        return [a for a in self.areas if (layer in a.layers if a.layers is not None else self.is_plane(layer))]
+
+    def need(self, r):
+        """need(ends) for narrowest(): the width a narrow place of region r must have (the smallest area minwidth of
+        the areas on its layer that hold the place, else the region's own); None when no area holds on its layer."""
+        on = self.areas_on(r.layer)
+        if not on:
+            return None
+        own = r.get(self, "minwidth")
+
+        def need(ends):
+            vals = [a.minwidth for a in on if a.holds(ends)]
+            return min(vals) if vals else own
+        return need
+
+    def zone_minwidth(self, r, polys):
+        """The minimum width a zone of region r is written with: the region's own, or the smallest minwidth of the
+        areas on its layer its outline (board nm, [[outline, hole ...], ...]) reaches into (a zone has one value)."""
+        own = r.get(self, "minwidth")
+        hit = [a.minwidth for a in self.areas_on(r.layer) if self.reaches(a, polys)]
+        return min([own] + hit)
+
+    def reaches(self, a, polys):
+        """Does the outline (board nm) overlap the area's rectangle with more than a line?"""
+        ox, oy = self.origin
+        x0, y0, x1, y1 = a.rect
+        x0, y0, x1, y1 = x0 + ox, y0 + oy, x1 + ox, y1 + oy
+        for c in polys:
+            bx0, by0, bx1, by1 = bbox(c[0])
+            if bx1 <= x0 or bx0 >= x1 or by1 <= y0 or by0 >= y1:
+                continue
+            ps = polyset([c])
+            ps.BooleanIntersection(polyset([[[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]]]))
+            if ps.Area() > 0:
+                return True
+        return False
 
     def err(self, code, region, text):
         self.problems.append(("ERROR", code, region, text))
@@ -334,8 +418,9 @@ def layer_number(text, n):
     return {"F.Cu": 1, "B.Cu": n}.get(text)
 
 
-def parse(text, layers=None):
-    """Sketch from text. `layers` (from a board) is used when the file does not state it."""
+def parse(text, layers=None, folder=None):
+    """Sketch from text. `layers` (from a board) is used when the file does not state it. `folder`: folder_of() of
+    the sketch file (the board folder's layer count and plane layers), or None."""
     sk = Sketch()
     sk.lines = text.splitlines()
     cur, pending = None, []
@@ -367,6 +452,22 @@ def parse(text, layers=None):
                             cur.attrs[k] = v
                         else:
                             raise ValueError("unknown setting '%s'" % t)
+            elif w[0] == "area":
+                cur = None
+                mw = [t for t in w[2:] if t.startswith("minwidth=")]
+                ls = [t for t in w[2:] if t.startswith("layers=")]
+                pts = [t for t in w[2:] if "," in t and "=" not in t]
+                rest = [t for t in w[2:] if t not in mw and t not in ls and t not in pts]
+                if len(w) < 2 or "=" in w[1] or "," in w[1] or len(mw) != 1 or len(ls) > 1 or len(pts) != 2 or rest:
+                    raise ValueError("expected: area <rule area> minwidth=<mm> [layers=L3,...] x0,y0 x1,y1 (the two corners of its rectangle)")
+                if any(a.name == w[1] for a in sk.areas):
+                    raise ValueError("area '%s' is given twice" % w[1])
+                (ax, ay), (bx, by) = [tuple(to_nm(v) for v in t.split(",")) for t in pts]
+                if ax == bx or ay == by:
+                    raise ValueError("area '%s': its two corners make no rectangle" % w[1])
+                a = Area(w[1], to_nm(mw[0].split("=", 1)[1]), (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)), no)
+                a.layer_names = ls[0].split("=", 1)[1].split(",") if ls else None
+                sk.areas.append(a)
             elif w[0] == "origin":
                 sk.origin = (to_nm(w[1]), to_nm(w[2])); cur = None
             elif w[0] == "layers":
@@ -388,11 +489,22 @@ def parse(text, layers=None):
         sk.layers = layers
     elif layers is not None and layers != sk.layers:
         sk.err("layer", "-", "the sketch says %d copper layers, the board has %d" % (sk.layers, layers))
+    if folder is not None:
+        if sk.layers is None:
+            sk.layers = folder[0]
+        elif sk.layers != folder[0]:
+            sk.err("layer", "-", "the sketch says %d copper layers, %s has %d" % (sk.layers, folder[2], folder[0]))
     for where, names in pending:
         nums = [layer_number(t, sk.layers) for t in names]
         if None in nums:
             sk.err("syntax", where, "planes: unknown layer among %s" % " ".join(names))
         sk.planes = set(n for n in nums if n)
+    if folder is not None:                       # the board folder's ground and power layers are the planes
+        if sk.planes is None:
+            sk.planes = set(folder[1])
+        elif sk.planes != folder[1]:
+            sk.err("planes", "-", "planes %s, but the ground and power layers of %s [layers] roles are %s" % (
+                " ".join(map(lname, sorted(sk.planes))) or "-", folder[2], " ".join(map(lname, sorted(folder[1]))) or "-"))
     for r in sk.regions:
         name, r.layer = r.layer, layer_number(r.layer, sk.layers)
         if sk.layers is None:
@@ -405,7 +517,28 @@ def parse(text, layers=None):
         vals = sk.origin if k == "origin" else (sk.p[k],)
         if any(v % GRID for v in vals) or (k != "origin" and vals[0] <= 0):
             sk.err("syntax", "-", "%s must be a positive multiple of 0.001 mm" % k if k != "origin" else "origin must be on the 0.001 mm grid")
+    for a in sk.areas:
+        if a.minwidth <= 0 or a.minwidth % GRID:
+            sk.err("area", a.name, "minwidth must be a positive multiple of 0.001 mm")
+        if any(v % GRID for v in a.rect):
+            sk.err("area", a.name, "its corners must be on the 0.001 mm grid")
+        if a.layer_names is not None:
+            a.layers = {layer_number(t, sk.layers) for t in a.layer_names}
+            if None in a.layers or not all(1 <= n <= (sk.layers or 0) for n in a.layers):
+                sk.err("area", a.name, "layers=%s: unknown layer" % ",".join(a.layer_names))
+                a.layers = {n for n in a.layers if n}
     return sk
+
+
+def folder_of(path):
+    """(copper layer count, plane layer numbers, board.toml path) of the board folder a sketch or board file is in
+    (a board.toml at or above its folder; issue 77): the planes are the ground and power roles of its [layers].
+    None outside a board folder."""
+    from Tools.KiCadDesignTools.core import config
+    cfg = config.find(path)
+    if cfg is None:
+        return None
+    return len(cfg.layers), {int(L[1:]) for L in cfg.plane_layers()}, cfg.toml
 
 
 def lname(n):
@@ -459,9 +592,12 @@ def check_region(sk, r):
         if cross(a, b, c) != 0 and (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0:
             sk.err("acute", r.name, "corner at %s is sharper than 90 degrees" % fpt(b))
     w = r.get(sk, "minwidth")
-    got = narrowest([pts], w)
+    need = sk.need(r)
+    got = narrowest([pts], max([w] + [a.minwidth for a in sk.areas]), need)
     if got:
-        sk.err("narrow", r.name, "%.3f mm wide at %s, below its minimum width %s" % (math.sqrt(got[0]) / 1e6, ffrac(got[1]), fmt(w)))
+        held = [a.name for a in sk.areas_on(r.layer) if a.minwidth == got[2] and a.holds([got[1]])]
+        sk.err("narrow", r.name, "%.3f mm wide at %s, below its minimum width %s%s" % (
+            math.sqrt(got[0]) / 1e6, ffrac(got[1]), fmt(got[2]), " (inside area %s)" % held[0] if held else ""))
     return True
 
 
@@ -606,7 +742,10 @@ class BoardInfo:
                 self.pads.append(("%s.%s" % (fp.GetReference(), p.GetNumber()), p.GetNetname(), bool(p.HasHole()), p))
         self.vias = [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
         self.zones, self.copper_zones = [], []                # zones of this tool, in board order; all copper zones
+        self.rule_areas = collections.defaultdict(list)      # rule area name -> [[outline, hole ...], ...] (board nm)
         for z in b.Zones():
+            if z.GetIsRuleArea():
+                self.rule_areas[z.GetZoneName()] += polygons(z.Outline())
             if not z.GetIsRuleArea():
                 self.copper_zones.append(z)
             tz = tool_zone(z)
@@ -658,6 +797,20 @@ class BoardInfo:
                 sk.err("net", r.name, "the board has no net '%s'" % r.net)
         if not self.has_outline:
             sk.warn("outside", "-", "the board has no closed outline: regions are not checked against it")
+        for a in sk.areas:                                       # the sketch's rectangle is the board's rule area
+            polys = self.rule_areas.get(a.name)
+            if not polys:
+                sk.err("area", a.name, "the board has no rule area %s" % a.name)
+                continue
+            x0, y0, x1, y1 = a.rect
+            want = canonical([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+            got = [canonical([(x - sk.origin[0], y - sk.origin[1]) for x, y in pts]) for c in polys for pts in c]
+            if got != [want]:
+                bb = bbox([p for c in got for p in c])
+                rect = len(got) == 1 and len(got[0]) == 4 and all(p[0] in (bb[0], bb[2]) and p[1] in (bb[1], bb[3]) for p in got[0])
+                sk.err("area", a.name, "the board's rule area %s is %s %s-%s, the sketch says the rectangle %s-%s (sketch mm): "
+                       "write the board's (the placement changed?)" % (a.name, "the rectangle" if rect else "no rectangle, its box",
+                                                                       fpt(bb[:2]), fpt(bb[2:]), fpt((x0, y0)), fpt((x1, y1))))
         for r in sk.regions:
             if r.layer is None or r.layer > self.layers:
                 continue
@@ -734,7 +887,7 @@ class BoardInfo:
                 polys, names = [[list(canonical(sk.board_pts(r)))]], [DRAWN + r.name]
             for name, contours in zip(names, polys):
                 out.append({"name": name, "net": r.net, "layer": r.layer, "priority": r.get(sk, "priority"),
-                            "clearance": r.get(sk, "clearance"), "minwidth": r.get(sk, "minwidth"),
+                            "clearance": r.get(sk, "clearance"), "minwidth": sk.zone_minwidth(r, [contours]),
                             "islands": r.get(sk, "islands"), "contours": canon_set(contours)})
         return out
 
@@ -814,7 +967,7 @@ def read_board(board, old=None):
     if sk.layers is None:
         sk.layers = board.layers
     new, notes, off_total = Sketch(), [], 0
-    new.p, new.origin, new.layers, new.planes = sk.p, sk.origin, sk.layers, sk.planes
+    new.p, new.origin, new.layers, new.planes, new.areas = sk.p, sk.origin, sk.layers, sk.planes, sk.areas
     seen, actual = {}, {}
     pcbnew = _pcbnew()
     for (kind, name, k), z in board.zones:
@@ -840,6 +993,8 @@ def read_board(board, old=None):
             r.pts = [p for i, p in enumerate(r.pts) if p != r.pts[i - 1]]
         vals = {"priority": z.GetAssignedPriority(), "clearance": z.GetLocalClearance() or 0, "minwidth": z.GetMinThickness(),
                 "islands": "remove" if z.GetIslandRemovalMode() == pcbnew.ISLAND_REMOVAL_MODE_ALWAYS else "keep"}
+        if vals["minwidth"] == new.zone_minwidth(r, polys):    # the sketch's own value, lowered by an area it reaches
+            vals["minwidth"] = r.get(new, "minwidth")
         r.attrs = {k2: v for k2, v in vals.items() if v != r.get(new, k2)}
         new.regions.append(r)
     for r in new.regions:                                        # was a derived outline edited by hand?
@@ -1030,13 +1185,29 @@ def neck(piece, anchors, nmax, th_reach, pcbnew):
     return round((lo + hi) / 2e6, 3), "", where, [a[3] for a in gone][:6]
 
 
-def measure(board_path, drc=None, all_zones=False, skip_areas=(), ground=("GND",), neck_max=5.0, gap_max=2.0, th_reach=0.6, nets=()):
-    """The copper group of the metrics table, as a dict. Reads the fills saved in the board file."""
+def board_values(board_path, ground=()):
+    """(ground nets, plane layer numbers or None) of a board file (issue 77): the board folder's [power] ground and
+    ground / power layers; `ground` (--ground) instead of the folder's net. Without a board folder the ground nets
+    must be given (ValueError) and the planes are None (every inner layer)."""
+    from Tools.KiCadDesignTools.core import config
+    cfg = config.find(board_path)
+    if not ground:
+        if cfg is None or not cfg.get("power.ground"):
+            raise ValueError("%s: no board folder with [power] ground above it: name the ground net(s) with --ground" % board_path)
+        ground = (cfg.get("power.ground"),)
+    return tuple(ground), ({int(L[1:]) for L in cfg.plane_layers()} if cfg is not None else None)
+
+
+def measure(board_path, drc=None, all_zones=False, skip_areas=(), ground=(), neck_max=5.0, gap_max=2.0, th_reach=0.6, nets=()):
+    """The copper group of the metrics table, as a dict. Reads the fills saved in the board file. Ground nets and
+    plane layers by board_values (the board folder's, issue 77)."""
     pcbnew = _pcbnew()
     t0 = time.time()
+    ground, planes = board_values(board_path, ground)
     b = pcbnew.LoadBoard(board_path)
     count = b.GetCopperLayerCount()
     num = {layer_id(n, count): n for n in range(1, count + 1)}
+    is_plane = (lambda n: n in planes) if planes is not None else (lambda n: 1 < n < count)
     areas = [z.Outline() for z in b.Zones() if z.GetIsRuleArea() and z.GetZoneName() in skip_areas]
     cache, rows, per_layer = {}, [], collections.defaultdict(list)
     limit = int(gap_max * 1e6)
@@ -1091,11 +1262,11 @@ def measure(board_path, drc=None, all_zones=False, skip_areas=(), ground=("GND",
                     if best is None or item["mm"] < best["mm"]:
                         best = item
         n = num[lid]
-        layers[lname(n)] = {"plane": 1 < n < count, "regions": len(zs), "pieces": sum(r["pieces"] for r, _ in zs),
+        layers[lname(n)] = {"plane": is_plane(n), "regions": len(zs), "pieces": sum(r["pieces"] for r, _ in zs),
                             "nets": sorted(set(r["net"] for r, _ in zs)), "min_gap": best, "gaps": pairs}
     rows.sort(key=lambda r: (int(r["layer"][1:]), r["zone"]))
     copper = sorted(set(r["net"] for r in rows) | set(nets))
-    out = {"board": os.path.basename(board_path), "zones": rows, "layers": layers, "copper_nets": copper,
+    out = {"board": os.path.basename(board_path), "ground": list(ground), "zones": rows, "layers": layers, "copper_nets": copper,
            "plane_blocks": {k: v["pieces"] for k, v in layers.items() if v["plane"]},
            "gap_limit_mm": gap_max, "neck_limit_mm": neck_max, "drc": None}
     if drc and os.path.isfile(drc):
@@ -1145,7 +1316,8 @@ def measure_text(m):
 # ------------------------------------------------------------------------------------------- command line
 
 def load_sketch(path, layers=None):
-    return parse(open(path, encoding="utf-8").read(), layers)
+    """The sketch file, with the plane layers of the board folder it is in (folder_of)."""
+    return parse(open(path, encoding="utf-8").read(), layers, folder_of(path))
 
 
 def report(problems, title):
@@ -1170,7 +1342,8 @@ def main(argv):
     m.add_argument("--json", help="write the numbers here as JSON")
     m.add_argument("--all-zones", action="store_true", help="also measure copper zones this tool did not write")
     m.add_argument("--skip-areas", default="", help="rule area names, comma separated: anchors inside are left out of the narrowest connection (BGA via fields)")
-    m.add_argument("--ground", default="GND", help="nets whose pours are not shrunk for the narrowest connection (default GND)")
+    m.add_argument("--ground", default="", help="ground nets, comma separated, whose pours are not shrunk for the narrowest "
+                   "connection (default: the board folder's [power] ground; needed for a board outside a board folder)")
     m.add_argument("--nets", default="", help="more copper-class nets to count unconnected items for")
     m.add_argument("--neck-max", type=float, default=5.0); m.add_argument("--gap-max", type=float, default=2.0)
     m.add_argument("--th-reach", type=float, default=0.6, help="copper this far (mm) from a through-hole pad counts as joined to it (thermal gap)")
@@ -1206,6 +1379,11 @@ def main(argv):
         print("%d region(s) read from %s; %d edge(s) off 0/45/90" % (len(set(tz[1] for tz, _ in board.zones)), args.board, off), file=sys.stderr)
         return 1 if off else 0
     drc, tmp = args.drc, None
+    try:
+        board_values(args.board, tuple(x for x in args.ground.split(",") if x))
+    except ValueError as e:
+        print("cu_sketch measure: %s" % e)
+        return 2
     if args.refill:
         if not drc:
             tmp = tempfile.mkdtemp(prefix="cu_sketch_"); drc = os.path.join(tmp, "drc.json")

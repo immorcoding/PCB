@@ -2,25 +2,40 @@
 
     python -m Tools.KiCadDesignTools.copper.copper_table <board dir> <board> <out dir>
 
-cu_sketch measure (read from <out dir>/measure.json), the copper-class nets' unconnected pads counted by pcbnew's own
-connectivity on the refilled board (kicad-cli lists at most 499 unconnected items, and the signal nets are not routed
-yet), split into this task and part B (BGA balls and the bottom parts under them); per rail the feed vias against
-the rule of the power group; ground vias; the loop and crystal ground vias (U56, U54); DRC by type; the power group
-on the line-order sketch copy (<out dir>/sketch_power/metrics.json); part B (the BGA power group: balls, sharing,
-decoupling, VCAP / VDDA_MCU, the sketch copy's DRC and slots.txt). Writes <out dir>/table.txt and prints it; exit 1
-when a copper-class net of this task is not connected. COPPER_SECONDS (environment): the step's time so far.
+Two parts (issue 77: was the power-group part alone, which a board without power groups could not run):
 
-board.toml [copper.table]: nets (the copper-class nets), rails ([label, [feed pads], vias required]), no_vias (the
-line for the rails without supply vias), loops (ground pads of the switcher loops), crystal_ground, ground_skip /
-ground_skip_refs (ground pads that need no via of their own), part_a / part_b (the routes modules of the power
-groups: PART_B, PLANE_NETS of the first, POWER of the second), decap_skip (balls left out of the 100 nF distance; its limit is [layout] decap_limit),
-clusters (nets listed piece by piece), bga_areas (the BGA rule areas); [power] ground; the power plane is the layer of
-role "power".
+The general part, every board: cu_sketch measure (read from <out dir>/measure.json: per zone edges, pieces, necks,
+per layer the gaps and plane pieces); the copper-class nets' connectivity counted by pcbnew on the refilled board
+(kicad-cli lists at most 499 unconnected items, and the signal nets are not routed yet): every net in pieces, the
+pads of each piece but the largest named; per plane layer (the ground and power roles of [layers], any number) the
+nets of its zones and their filled pieces; the ground net's vias; the refilled board's DRC by type (<out
+dir>/drc.json).
+
+The power-group part, only on a board with power groups ([copper.table] part_a): the connectivity split into this
+task and part B (BGA balls and the bottom parts under them); per rail the feed vias against the rule of the power
+group; ground vias; the loop and crystal ground vias (U56, U54); the power group on the line-order sketch copy
+(<out dir>/sketch_power/metrics.json); part B (the BGA power group: balls, sharing, decoupling, VCAP / VDDA_MCU, the
+sketch copy's DRC and slots.txt).
+
+Writes <out dir>/table.txt and prints it; exit 1 when a copper-class net is not connected (with power groups: one of
+this task). COPPER_SECONDS (environment): the step's time so far.
+
+board.toml [copper.table]: nets (the copper-class nets); for the power-group part: part_a / part_b (the routes
+modules of the power groups: PART_B, PLANE_NETS of the first, POWER of the second), rails ([label, [feed pads], vias
+required]), no_vias (the line for the rails without supply vias), loops (ground pads of the switcher loops),
+crystal_ground, ground_skip / ground_skip_refs (ground pads that need no via of their own), decap_skip (balls left out
+of the 100 nF distance; its limit is [layout] decap_limit), clusters (nets listed piece by piece), bga_areas (the BGA
+rule areas), [power.bga] gnd_via_max. [power] ground; the planes from [layers] roles.
 """
 import collections, json, os, sys
 
-from Tools.KiCadDesignTools.copper.power_ties import power_plane
 from Tools.KiCadDesignTools.placement import place
+POWER_GROUP = "copper.table.part_a"          # the key that says a board has the power-group part
+
+
+def power_layers(cfg):
+    """The layers of role "power" (none, one or several; issue 77)."""
+    return [l.L for l in cfg.layers if l.role == "power"]
 
 
 def clusters(board, nets):
@@ -51,17 +66,33 @@ def copper_nets(cfg):
 
 
 def table(cfg, board_path, odir):
+    """The copper step's table: the general part, then the power-group part when the board has one. -> exit code."""
+    import pcbnew
+    b = pcbnew.LoadBoard(board_path)
+    group = cfg.get(POWER_GROUP) is not None
+    RP = cfg.module(cfg.need(POWER_GROUP)) if group else None
+    L, n_mine = general(cfg, b, odir, RP)
+    if group:
+        L += power_group(cfg, b, odir, RP)
+    L.append("耗时 %s" % os.environ.get("COPPER_SECONDS", "-"))
+    txt = "\n".join(L)
+    open(os.path.join(odir, "table.txt"), "w", encoding="utf-8").write(txt + "\n")
+    print(txt)
+    return 1 if n_mine else 0
+
+
+def general(cfg, b, odir, RP=None):
+    """The general part (every board): (lines, unconnected pieces of the copper-class nets). RP: the power group's
+    routes module (its PART_B splits the pieces into this task and part B), or None."""
     import pcbnew
     from Tools.KiCadDesignTools.copper import cu_sketch
-    T = cfg.need("copper.table")
-    RP = cfg.module(T["part_a"])
     GND = cfg.need("power.ground")
     L = []
-    m = json.load(open(os.path.join(odir, "measure.json"), encoding="utf-8"))
-    L.append(cu_sketch.measure_text(m))
+    mp = os.path.join(odir, "measure.json")
+    m = json.load(open(mp, encoding="utf-8")) if os.path.isfile(mp) else None
+    L.append(cu_sketch.measure_text(m) if m else "铜皮指标: 没有 %s（cu_sketch measure）" % mp)
     # ---- connectivity of the copper-class nets
-    b = pcbnew.LoadBoard(board_path)
-    part_b = lambda name: name.split(".")[0] in RP.PART_B
+    part_b = (lambda name: name.split(".")[0] in RP.PART_B) if RP is not None else (lambda name: False)
     cl = clusters(b, copper_nets(cfg))
     mine, theirs = {}, {}
     for net, groups in cl.items():
@@ -73,13 +104,53 @@ def table(cfg, board_path, odir):
                 continue
             (theirs if all(part_b(x) for x in g) else mine).setdefault(net, []).append(g)
     n_mine = sum(len(v) for v in mine.values())
-    n_b = sum(len(v) for v in theirs.values())
     L.append("")
-    L.append("铜皮类未连接（pcbnew 连通块，填充后的板）: 本任务 %d，B 部分（BGA 球和其下背面件）%d" % (n_mine, n_b))
-    for net, gs in sorted(mine.items()):
-        L.append("  本任务 %-11s %s" % (net, "  ".join("[%s]" % " ".join(g[:6]) for g in gs)))
-    for net, gs in sorted(theirs.items()):
-        L.append("  B 部分 %-11s %d 块: %s" % (net, len(gs), " ".join(x for g in gs for x in g)[:160]))
+    if RP is not None:
+        L.append("铜皮类未连接（pcbnew 连通块，填充后的板）: 本任务 %d，B 部分（BGA 球和其下背面件）%d" % (n_mine, sum(len(v) for v in theirs.values())))
+        for net, gs in sorted(mine.items()):
+            L.append("  本任务 %-11s %s" % (net, "  ".join("[%s]" % " ".join(g[:6]) for g in gs)))
+        for net, gs in sorted(theirs.items()):
+            L.append("  B 部分 %-11s %d 块: %s" % (net, len(gs), " ".join(x for g in gs for x in g)[:160]))
+    else:
+        L.append("铜皮类未连接（pcbnew 连通块，填充后的板）: %d（%d 个网络）" % (n_mine, len(cl)))
+        L.append("  " + "  ".join("%s %d 块" % (net, len(gs)) for net, gs in cl.items()))
+        for net, gs in sorted(mine.items()):
+            L.append("  未连上 %-11s %s" % (net, "  ".join("[%s]" % " ".join(g[:6] + (["…"] if len(g) > 6 else [])) for g in gs)))
+    # ---- the plane layers: which nets, how many filled pieces (from the measure)
+    roles = {l.L: l.role for l in cfg.layers}
+    planes = cfg.plane_layers()
+    L.append("")
+    L.append("平面层（[layers] roles）: %s" % ("  ".join("%s %s" % (P, "地" if roles[P] == "ground" else "电源") for P in planes) or "没有"))
+    for P in planes:
+        rows = [r for r in (m or {}).get("zones", []) if r["layer"] == P]
+        nets = collections.OrderedDict()
+        for r in rows:
+            nets.setdefault(r["net"], [0, 0])
+            nets[r["net"]][0] += r["pieces"]
+            nets[r["net"]][1] += r["unconnected_pieces"]
+        L.append("  %s: %s" % (P, "  ".join("%s %d 块%s" % (n, k, "（%d 块没有本网络的焊盘或过孔）" % u if u else "")
+                                            for n, (k, u) in nets.items()) or "没有铺铜区"))
+    gv = sum(1 for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == GND)
+    L.append("地网络 %s: 过孔 %d 个" % (GND, gv))
+    # ---- DRC of the refilled board
+    dp = os.path.join(odir, "drc.json")
+    if os.path.isfile(dp):
+        d = json.load(open(dp, encoding="utf-8"))
+        by = collections.Counter(v["type"] for v in d["violations"])
+        L.append("DRC（填充后的真板）: %s；未连接 %d 条（kicad-cli 最多列 499 条，信号线还没走）" % (
+            " ".join("%s %d" % kv for kv in sorted(by.items())) or "0", len(d.get("unconnected_items", []))))
+    else:
+        L.append("DRC（填充后的真板）: 没有 %s" % dp)
+    return L, n_mine
+
+
+def power_group(cfg, b, odir, RP):
+    """The power-group part (a board with [copper.table] part_a): feed vias per rail, ground (the power group's log),
+    the sketch copy, part B. -> lines"""
+    T = cfg.need("copper.table")
+    GND = cfg.need("power.ground")
+    part_b = lambda name: name.split(".")[0] in RP.PART_B
+    L = []
     # ---- feed vias per rail
     RAILS = [(label, list(pads), need) for label, pads, need in T["rails"]]
     sites = json.load(open(os.path.join(odir, "power_sites.json"), encoding="utf-8"))
@@ -92,7 +163,7 @@ def table(cfg, board_path, odir):
     L.append(T["no_vias"])
     plane_nets = tuple(RP.PLANE_NETS)
     single = [s for s in sites["done"] if _own_via(s) and s["net"] in plane_nets and s["pad"] not in {p for _, ps, _ in RAILS for p in ps}]
-    L.append("  其余 %s 焊盘各 1 个过孔到 %s: %d 个焊盘" % (" / ".join(plane_nets), power_plane(cfg), len({s["pad"] for s in single})))
+    L.append("  其余 %s 焊盘各 1 个过孔到 %s: %d 个焊盘" % (" / ".join(plane_nets), " / ".join(power_layers(cfg)) or "-", len({s["pad"] for s in single})))
     # ---- ground
     skip_pads, skip_refs = set(T.get("ground_skip", [])), set(T.get("ground_skip_refs", []))
     g = [s for s in sites["done"] if s["net"] == GND]
@@ -112,12 +183,6 @@ def table(cfg, board_path, odir):
         "%s %s" % (p, " ".join("%.2f" % s["edge"] if "edge" in s else _site(s) for s in g if s["pad"] == p) or "-") for p in T["loops"]))
     L.append("晶振外壳地（U54）: " + "  ".join("%s %s" % (p, next((_site(s) for s in g if s["pad"] == p), "没有位置"))
                                           for p in T["crystal_ground"]))
-    # ---- DRC of the refilled board
-    d = json.load(open(os.path.join(odir, "drc.json"), encoding="utf-8"))
-    by = collections.Counter(v["type"] for v in d["violations"])
-    L.append("")
-    L.append("DRC（填充后的真板）: %s；未连接 %d 条（kicad-cli 最多列 499 条，信号线还没走）" % (
-        " ".join("%s %d" % kv for kv in sorted(by.items())), len(d.get("unconnected_items", []))))
     # ---- the sketch copy
     sk = os.path.join(odir, "sketch_power", "metrics.json")
     if os.path.isfile(sk):
@@ -126,11 +191,7 @@ def table(cfg, board_path, odir):
         L.append("线序草图副本上的电源组: 拦住构建的发现 %d，本组的 DRC 项 %s" % (
             sum(1 for f in s.get("findings", []) if f.get("hard")), " ".join("%s %d" % kv for kv in sorted(cg.items())) or "0"))
     L += part_b_text(cfg, b, odir)
-    L.append("耗时 %s" % os.environ.get("COPPER_SECONDS", "-"))
-    txt = "\n".join(L)
-    open(os.path.join(odir, "table.txt"), "w", encoding="utf-8").write(txt + "\n")
-    print(txt)
-    return 1 if n_mine else 0
+    return L
 
 
 def _site(s):
@@ -193,7 +254,7 @@ def part_b_text(cfg, b, odir):
         sum(1 for c in caps.values() if c["net"] == GND and c.get("balls")), len(gown),
         max([c.get("edge", 0) for c in gown] or [0]), gmax, sum(1 for c in gown if c.get("edge", 0) > gmax)))
     supply_own = sorted(k for k, c in caps.items() if c["net"] != GND and c["kind"].startswith("own"))
-    L.append("  电源焊盘没有落到球的过孔、用自己的过孔到 %s 的 %d 个: %s" % (power_plane(cfg), len(supply_own), " ".join(supply_own) or "-"))
+    L.append("  电源焊盘没有落到球的过孔、用自己的过孔到 %s 的 %d 个: %s" % (" / ".join(power_layers(cfg)) or "-", len(supply_own), " ".join(supply_own) or "-"))
     small = [(f.GetReference(), p) for r, f in fps.items() if r.startswith("C") and f.GetValue().replace(" ", "").lower() in ("100n", "100nf", "0.1u", "0.1uf")
              for p in f.Pads()]
     rows = []
