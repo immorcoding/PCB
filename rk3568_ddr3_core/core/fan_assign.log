@@ -1,0 +1,859 @@
+{
+ "U1": {
+  "passes": [
+   {
+    "share": 1,
+    "place": {
+     "vars": 2551,
+     "cons": 3578,
+     "seconds": 0.2,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 386.0,
+     "bound": 386.0,
+     "cover": [
+      "A1",
+      "A10",
+      "A14",
+      "A18",
+      "A28",
+      "A3",
+      "A6",
+      "AA12",
+      "AA14",
+      "AA15",
+      "AA17",
+      "AA23",
+      "AA24",
+      "AA26",
+      "AA4",
+      "AA9",
+      "AB11",
+      "AB12",
+      "AB14",
+      "AB15",
+      "AB17",
+      "AB2",
+      "AB24",
+      "AB6",
+      "AC11",
+      "AC12",
+      "AC15",
+      "AC18",
+      "AC25",
+      "AC26",
+      "AC9",
+      "AD26",
+      "AD3",
+      "AE14",
+      "AE17",
+      "AE20",
+      "AE21",
+      "AE27",
+      "AE28",
+      "AE6",
+      "AF11",
+      "AF12",
+      "AF14",
+      "AF15",
+      "AF17",
+      "AF18",
+      "AF20",
+      "AF21",
+      "AF26",
+      "AF3",
+      "AF9",
+      "AG18",
+      "AG5",
+      "AH1",
+      "AH18",
+      "AH23",
+      "AH28",
+      "AH8",
+      "B12",
+      "B16",
+      "B23",
+      "B26",
+      "B5",
+      "B9",
+      "C11",
+      "C12",
+      "C14",
+      "C15",
+      "C17",
+      "C18",
+      "C25",
+      "C3",
+      "C6",
+      "C8",
+      "C9",
+      "D11",
+      "D2",
+      "D28",
+      "D3",
+      "E3",
+      "E7",
+      "F1",
+      "F12",
+      "F14",
+      "F15",
+      "F17",
+      "F3",
+      "F9",
+      "G11",
+      "G12",
+      "G14",
+      "G15",
+      "G17",
+      "G18",
+      "G24",
+      "G5",
+      "G6",
+      "G8",
+      "G9",
+      "H11",
+      "H12",
+      "H14",
+      "H15",
+      "H2",
+      "H3",
+      "H6",
+      "H9",
+      "J11",
+      "J12",
+      "J14",
+      "J15",
+      "J17",
+      "J18",
+      "J20",
+      "J22",
+      "J26",
+      "J27",
+      "J3",
+      "J5",
+      "J8",
+      "J9",
+      "K1",
+      "K10",
+      "K11",
+      "K12",
+      "K13",
+      "K14",
+      "K15",
+      "K16",
+      "K17",
+      "K18",
+      "K19",
+      "L10",
+      "L11",
+      "L12",
+      "L13",
+      "L14",
+      "L15",
+      "L16",
+      "L17",
+      "L18",
+      "L19",
+      "L20",
+      "L21",
+      "L24",
+      "L26",
+      "L3",
+      "L5",
+      "L8",
+      "L9",
+      "M10",
+      "M11",
+      "M12",
+      "M13",
+      "M14",
+      "M16",
+      "M17",
+      "M18",
+      "M19",
+      "M2",
+      "M21",
+      "M26",
+      "M3",
+      "M6",
+      "M8",
+      "M9",
+      "N1",
+      "N11",
+      "N12",
+      "N13",
+      "N14",
+      "N15",
+      "N16",
+      "N17",
+      "N18",
+      "N19",
+      "N28",
+      "P12",
+      "P13",
+      "P14",
+      "P15",
+      "P16",
+      "P17",
+      "P18",
+      "P19",
+      "P20",
+      "P21",
+      "P26",
+      "P3",
+      "P6",
+      "R10",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17",
+      "R18",
+      "R19",
+      "R23",
+      "R26",
+      "R3",
+      "R6",
+      "T10",
+      "T11",
+      "T12",
+      "T13",
+      "T14",
+      "T15",
+      "T16",
+      "T17",
+      "T18",
+      "T19",
+      "U1",
+      "U10",
+      "U11",
+      "U12",
+      "U13",
+      "U14",
+      "U15",
+      "U16",
+      "U17",
+      "U18",
+      "U23",
+      "U26",
+      "U6",
+      "U7",
+      "U8",
+      "V13",
+      "V14",
+      "V15",
+      "V16",
+      "V20",
+      "V22",
+      "V23",
+      "V26",
+      "V3",
+      "V8",
+      "V9",
+      "W10",
+      "W11",
+      "W12",
+      "W13",
+      "W17",
+      "Y11",
+      "Y12",
+      "Y18",
+      "Y23",
+      "Y24",
+      "Y26",
+      "Y8",
+      "Y9"
+     ],
+     "vias": {
+      "GND": 140,
+      "VCC_DDR": 14,
+      "VDD_CPU": 10,
+      "VDD_GPU": 5,
+      "VDD_LOGIC": 10,
+      "VDD_NPU": 5
+     }
+    },
+    "assign": {
+     "vars": 58108,
+     "cons": 24317,
+     "seconds": 15.9,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 115004233.41,
+     "bound": 115004233.41,
+     "out_weight": 1000000.0,
+     "ties": [],
+     "coupled": [
+      [
+       "A11",
+       "B11"
+      ],
+      [
+       "B15",
+       "A15"
+      ],
+      [
+       "B4",
+       "A4"
+      ],
+      [
+       "G1",
+       "G2"
+      ],
+      [
+       "L2",
+       "L1"
+      ]
+     ],
+     "out": 115,
+     "bound_out": 115
+    },
+    "count": {
+     "vars": 42635,
+     "cons": 20031,
+     "seconds": 6.2,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 115.0,
+     "bound": 115.0,
+     "out_weight": 1.0,
+     "ties": [
+      [
+       "AA14",
+       "AA15"
+      ],
+      [
+       "AA14",
+       "AB14"
+      ],
+      [
+       "AA17",
+       "AB17"
+      ],
+      [
+       "AA23",
+       "AA24"
+      ],
+      [
+       "AB11",
+       "AB12"
+      ],
+      [
+       "AB15",
+       "AC15"
+      ],
+      [
+       "AC25",
+       "AC26"
+      ],
+      [
+       "AE27",
+       "AE28"
+      ],
+      [
+       "AF17",
+       "AF18"
+      ],
+      [
+       "AF18",
+       "AG18"
+      ],
+      [
+       "B12",
+       "C12"
+      ],
+      [
+       "B9",
+       "C9"
+      ],
+      [
+       "C14",
+       "C15"
+      ],
+      [
+       "D2",
+       "D3"
+      ],
+      [
+       "E3",
+       "F3"
+      ],
+      [
+       "F15",
+       "G15"
+      ],
+      [
+       "G17",
+       "G18"
+      ],
+      [
+       "L11",
+       "M11"
+      ],
+      [
+       "L13",
+       "M13"
+      ],
+      [
+       "L19",
+       "L20"
+      ],
+      [
+       "M13",
+       "M14"
+      ],
+      [
+       "M2",
+       "M3"
+      ],
+      [
+       "P14",
+       "P15"
+      ],
+      [
+       "P14",
+       "R14"
+      ],
+      [
+       "P6",
+       "R6"
+      ],
+      [
+       "R10",
+       "T10"
+      ],
+      [
+       "T14",
+       "T15"
+      ],
+      [
+       "T18",
+       "U18"
+      ],
+      [
+       "U14",
+       "U15"
+      ],
+      [
+       "U16",
+       "U17"
+      ],
+      [
+       "U16",
+       "V16"
+      ],
+      [
+       "U7",
+       "U8"
+      ],
+      [
+       "V14",
+       "V15"
+      ],
+      [
+       "W11",
+       "Y11"
+      ],
+      [
+       "Y12",
+       "AA12"
+      ],
+      [
+       "Y26",
+       "AA26"
+      ]
+     ],
+     "out": 115,
+     "bound_out": 115
+    },
+    "kept": "cost",
+    "no_via": [],
+    "left": 0,
+    "ties": []
+   }
+  ],
+  "used": 0,
+  "route": [
+   {
+    "vars": 8501,
+    "cons": 4397,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 416158.08666666667,
+    "bound": 416158.0866666669,
+    "layer": "L1",
+    "pairs": 5
+   },
+   {
+    "vars": 3817,
+    "cons": 2608,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3819,
+    "cons": 2610,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3820,
+    "cons": 2611,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3822,
+    "cons": 2613,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3824,
+    "cons": 2615,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3826,
+    "cons": 2617,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.620000000000005,
+    "bound": -35.620000000000005,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 3828,
+    "cons": 2619,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.75,
+    "bound": -35.75,
+    "layer": "L4",
+    "pairs": 0
+   },
+   {
+    "vars": 20206,
+    "cons": 7078,
+    "seconds": 0.2,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -31.98,
+    "bound": -31.98,
+    "layer": "L6",
+    "pairs": 0
+   }
+  ],
+  "faults": [],
+  "split_why": {},
+  "placeholders": {
+   "of": 268,
+   "out": 267,
+   "bound": 267,
+   "status": 0,
+   "message": "Optimization terminated successfully.",
+   "seconds": 9.3,
+   "vars": 68699,
+   "cons": 27122
+  }
+ },
+ "U2": {
+  "passes": [
+   {
+    "share": 1,
+    "place": {
+     "vars": 352,
+     "cons": 507,
+     "seconds": 0.0,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 39.0,
+     "bound": 39.0
+    },
+    "assign": {
+     "vars": 5862,
+     "cons": 3300,
+     "seconds": 227.2,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 5199785.120000404,
+     "bound": 5199785.120000404,
+     "out_weight": 100000.0,
+     "coupled": [
+      [
+       "C7",
+       "B7"
+      ],
+      [
+       "F3",
+       "G3"
+      ],
+      [
+       "J7",
+       "K7"
+      ]
+     ],
+     "out": 52,
+     "bound_out": 52
+    },
+    "count": {
+     "vars": 3644,
+     "cons": 2640,
+     "seconds": 1.0,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 52.0,
+     "bound": 52.0,
+     "out_weight": 1.0,
+     "out": 52,
+     "bound_out": 52
+    },
+    "kept": "cost",
+    "no_via": [],
+    "left": 0
+   }
+  ],
+  "used": 0,
+  "route": [
+   {
+    "vars": 464,
+    "cons": 295,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249995.6,
+    "bound": 249995.6000000001,
+    "layer": "L1",
+    "pairs": 1
+   },
+   {
+    "vars": 1407,
+    "cons": 707,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.8,
+    "bound": 249994.8,
+    "layer": "L4",
+    "pairs": 1
+   },
+   {
+    "vars": 1959,
+    "cons": 887,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.72,
+    "bound": 249994.72,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1959,
+    "cons": 890,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.56,
+    "bound": 249994.56,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1960,
+    "cons": 891,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.32,
+    "bound": 249994.32,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1960,
+    "cons": 892,
+    "seconds": 0.1,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.24,
+    "bound": 249994.24,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1960,
+    "cons": 893,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.24,
+    "bound": 249994.24,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1960,
+    "cons": 894,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.16,
+    "bound": 249994.16,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1960,
+    "cons": 895,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249994.08,
+    "bound": 249994.08,
+    "layer": "L6",
+    "pairs": 1
+   }
+  ],
+  "faults": [],
+  "split_why": {}
+ },
+ "U3": {
+  "passes": [
+   {
+    "share": 1,
+    "place": {
+     "vars": 352,
+     "cons": 507,
+     "seconds": 0.0,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 39.0,
+     "bound": 39.0
+    },
+    "assign": {
+     "vars": 5859,
+     "cons": 3294,
+     "seconds": 62.9,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 5199788.16,
+     "bound": 5199788.16,
+     "out_weight": 100000.0,
+     "coupled": [
+      [
+       "C7",
+       "B7"
+      ],
+      [
+       "F3",
+       "G3"
+      ],
+      [
+       "J7",
+       "K7"
+      ]
+     ],
+     "out": 52,
+     "bound_out": 52
+    },
+    "count": {
+     "vars": 3641,
+     "cons": 2634,
+     "seconds": 0.2,
+     "status": 0,
+     "message": "Optimization terminated successfully.",
+     "objective": 52.0,
+     "bound": 52.0,
+     "out_weight": 1.0,
+     "out": 52,
+     "bound_out": 52
+    },
+    "kept": "cost",
+    "no_via": [],
+    "left": 0
+   }
+  ],
+  "used": 0,
+  "route": [
+   {
+    "vars": 472,
+    "cons": 298,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249998.8,
+    "bound": 249998.80000000005,
+    "layer": "L1",
+    "pairs": 1
+   },
+   {
+    "vars": 1411,
+    "cons": 712,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249993.76,
+    "bound": 249993.76,
+    "layer": "L4",
+    "pairs": 1
+   },
+   {
+    "vars": 1965,
+    "cons": 892,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249995.6,
+    "bound": 249995.6,
+    "layer": "L6",
+    "pairs": 1
+   },
+   {
+    "vars": 1965,
+    "cons": 893,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249995.6,
+    "bound": 249995.6,
+    "layer": "L6",
+    "pairs": 1
+   }
+  ],
+  "faults": [],
+  "split_why": {}
+ }
+}

@@ -4,10 +4,12 @@ BGA 扇出：分配步（planning.fanout.assign）
 == U1：28 × 28 位，球距 0.65 × 0.65，636 个球（信号 73，平面 253，走线的电源 41，无网络 0），差分对 5 对
 规则值（规则区 BGA_SOC 的）：线 0.09（最宽 0.1016），间距 0.09，过孔 0.3 / 0.15，孔到铜 0.2，焊盘 0.3
 通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 L1 焊盘之间 [3, 2, 1]，其余层过孔之间 [3, 2, 1]
-求解（两级）：第一级真实球 到停止条件；出得去 115 / 115（上界 115）；过孔 478 个（含占位的），共用 0 处（每孔至多 1 球）
-  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：到停止条件，7.5 s；出得去 267 / 268，上界 267（已证到上界）
+求解（两级）：第一级真实球 到停止条件；出得去 115 / 115（上界 115）；过孔 460 个（含占位的），共用 0 处（每孔至多 1 球）
+  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：到停止条件，9.3 s；出得去 267 / 268，上界 267（已证到上界）
   先数个数：出得去 115 个（已证到上界）；带代价的一遍也达到，用它的分配
-各层出线：L1 157，L4 104，L6 120
+各层出线：L1 175，L4 95，L6 111
+球区最外一排过孔位（第 1 圈外）上的过孔 0 个（每个代价 [cost] edge_site 300，只在不打就有球出不来时打）
+第 1 圈的缝 108 条：正前方（球区边上）有过孔 0 条，后方（第 1、2 圈之间的孔位）有过孔 20 条；向外的过孔 11 个；第 2 圈打孔出的球：真实 0、占位 13
 按圈（第 1 圈最外）：
   第 1 圈：L1 20
   第 2 圈：L1 20
@@ -22,44 +24,70 @@ BGA 扇出：分配步（planning.fanout.assign）
   第 11 圈：L4 5
   第 12 圈：L4 1
 没出去的球（0）：无
-没出去的占位球（1）：AA25
+没出去的占位球（1）：C5
 共用过孔（0 处，逐处）：无
-软通道 C10–G10（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 1 个：[10, 4]
-软通道 C13–G13（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[12, 3] [12, 4] [12, 5] [13, 3] [13, 5]
-软通道 C16–G16（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 3 个：[15, 3] [15, 4] [16, 3]
-软通道 C19–G19（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 9 个：[18, 2] [18, 3] [18, 4] [18, 6] [19, 2] [19, 4] [19, 5] [19, 6] [19, 7]
+软通道 C10–G10（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 2 个：[10, 4] [10, 5]
+软通道 C13–G13（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[12, 3] [12, 4] [13, 3] [13, 4] [13, 5]
+软通道 C16–G16（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 2 个：[15, 3] [16, 3]
+软通道 C19–G19（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[18, 2] [18, 3] [18, 4] [18, 6] [19, 6] [19, 7]
 软通道 AB10–AF10（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[9, 21] [9, 24] [9, 25] [10, 21] [10, 23] [10, 25]
-软通道 AB13–AF13（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 4 个：[12, 23] [12, 25] [13, 22] [13, 24]
-软通道 AB16–AF16（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[15, 23] [15, 25] [15, 26] [16, 23] [16, 24]
-软通道 AB19–AF19（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 8 个：[18, 21] [18, 22] [18, 23] [18, 25] [18, 26] [19, 22] [19, 23] [19, 24]
+软通道 AB13–AF13（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[12, 21] [12, 23] [12, 25] [13, 22] [13, 24]
+软通道 AB16–AF16（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[15, 23] [15, 25] [15, 26] [16, 22] [16, 24] [16, 26]
+软通道 AB19–AF19（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 7 个：[18, 21] [18, 22] [18, 23] [18, 25] [19, 22] [19, 24] [19, 26]
 软通道 K3–K7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 1 个：[3, 10]
-软通道 N3–N7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 7 个：[2, 13] [3, 12] [3, 13] [5, 12] [5, 13] [6, 12] [6, 13]
-软通道 T3–T7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[2, 15] [3, 15] [5, 15] [5, 16] [6, 15]
-软通道 W3–W7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[2, 19] [3, 18] [5, 19] [6, 18] [7, 18] [7, 19]
-软通道 K22–K26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[22, 9] [22, 10] [24, 9] [25, 10] [26, 10]
-软通道 N22–N26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[23, 12] [23, 13] [24, 12] [25, 13] [26, 13]
-软通道 T22–T26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 3 个：[22, 16] [23, 15] [25, 15]
-软通道 W22–W26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[21, 19] [23, 18] [25, 18] [25, 19] [26, 19]
+软通道 N3–N7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[2, 13] [3, 12] [3, 13] [5, 12] [6, 12] [6, 13]
+软通道 T3–T7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[2, 16] [3, 15] [4, 16] [5, 15] [5, 16] [6, 15]
+软通道 W3–W7（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[2, 19] [3, 18] [5, 18] [6, 19] [7, 18] [7, 19]
+软通道 K22–K26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 6 个：[22, 9] [23, 9] [23, 10] [24, 10] [25, 9] [26, 9]
+软通道 N22–N26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 5 个：[23, 12] [23, 13] [25, 12] [25, 13] [26, 12]
+软通道 T22–T26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 3 个：[22, 16] [23, 15] [24, 15]
+软通道 W22–W26（过孔尽量不落在两侧，每用一个位代价 10）：12 个位里用了 3 个：[22, 19] [23, 18] [25, 18]
 只要过孔的球（via_only）：1 个，有过孔 1 个
-占位引出 267 / 268（没有网络的球，按信号球占层、过孔位和通道；几何步和画板不画）：P1 L6，R1 L1，T1 L1，V1 L1，W1 L1，Y1 L1，AA1 L1，AB1 L1，AC1 L1，AD1 L1，AE1 L1，AF1 L1，AG1 L1，A2 L1，B2 L1，P2 L4，R2 L6，T2 L6，U2 L1，V2 L1，W2 L1，Y2 L1，AA2 L1，AC2 L1，AD2 L1，AE2 L1，AF2 L6，AG2 L1，AH2 L1，U3 L4，Y3 L6，AA3 L4，AC3 L6，AE3 L4，AG3 L1，AH3 L1，M4 L4，P4 L6，R4 L4，U4 L1，V4 L6，Y4 L6，AC4 L4，AD4 L6，AF4 L4，AG4 L4，AH4 L6，C5 L4，M5 L6，P5 L4，R5 L6，U5 L4，V5 L6，Y5 L6，AA5 L1，AB5 L4，AC5 L4，AE5 L6，AF5 L4，AH5 L6，V6 L6，Y6 L6，AA6 L6，AD6 L6，AF6 L4，AG6 L1，AH6 L1，M7 L6，P7 L4，R7 L4，V7 L6，Y7 L4，AA7 L4，AC7 L4，AD7 L6，AG7 L1，AH7 L1，AB8 L6，AC8 L6，AD8 L6，AE8 L1，AF8 L6，AG8 L4，AB9 L6，AD9 L4，AE9 L6，AG9 L1，AH9 L1，AG10 L1，AH10 L1，AA11 L6，AD11 L4，AE11 L4，AG11 L1，AH11 L1，AD12 L6，AE12 L6，AG12 L1，AH12 L1，AG13 L1，AH13 L1，AC14 L4，AD14 L4，AG14 L1，AH14 L1，AD15 L6，AE15 L6，AG15 L4，AH15 L1，AG16 L1，AH16 L1，AC17 L6，AD17 L6，AG17 L6，AH17 L4，D18 L6，E18 L4，F18 L6，AA18 L6，AB18 L6，AD18 L6，AE18 L4，A19 L1，B19 L4，U19 L6，AG19 L6，AH19 L1，A20 L1，B20 L1，C20 L4，D20 L4，E20 L4，F20 L6，G20 L6，AA20 L6，AB20 L6，AC20 L6，AD20 L4，AG20 L1，AH20 L1，A21 L1，B21 L1，C21 L4，D21 L6，E21 L6，F21 L4，G21 L6，AB21 L4，AC21 L6，AD21 L4，AG21 L4，AH21 L1，A22 L1，B22 L6，E22 L4，F22 L6，Y22 L4，AA22 L6，AC22 L4，AD22 L4，AG22 L1，AH22 L1，A23 L1，C23 L1，D23 L1，E23 L6，G23 L4，H23 L4，J23 L6，L23 L6，AB23 L6，AD23 L6，AE23 L4，AF23 L6，AG23 L1，A24 L1，B24 L1，C24 L4，D24 L6，F24 L6，H24 L6，J24 L4，M24 L6，P24 L6，R24 L6，U24 L6，V24 L6，AC24 L4，AE24 L6，AF24 L6，AG24 L1，AH24 L1，A25 L1，B25 L1，E25 L4，F25 L6，H25 L4，J25 L1，L25 L6，M25 L4，P25 L6，R25 L6，U25 L1，V25 L4，Y25 L6，AA25 没出去，AD25 L6，AF25 L6，AG25 L1，AH25 L1，A26 L1，C26 L6，D26 L6，E26 L1，F26 L4，H26 L6，AE26 L1，AG26 L1，AH26 L1，A27 L1，B27 L6，C27 L1，D27 L4，E27 L1，F27 L1，G27 L1，H27 L4，K27 L1，L27 L6，M27 L1，N27 L6，P27 L1，R27 L1，T27 L1，U27 L1，V27 L1，W27 L4，Y27 L1，AA27 L1，AB27 L6，AC27 L6，AD27 L1，AF27 L4，AG27 L1，AH27 L1，B28 L1，C28 L1，E28 L1，F28 L1，G28 L1，H28 L1，J28 L1，K28 L1，L28 L1，M28 L1，P28 L1，R28 L1，T28 L1，U28 L1，V28 L1，W28 L4，Y28 L1，AA28 L1，AB28 L1，AC28 L1，AD28 L1，AF28 L1，AG28 L4
+占位引出 267 / 268（没有网络的球，按信号球占层、过孔位和通道；几何步和画板不画）：P1 L1，R1 L1，T1 L1，V1 L1，W1 L1，Y1 L1，AA1 L1，AB1 L1，AC1 L1，AD1 L1，AE1 L1，AF1 L1，AG1 L1，A2 L1，B2 L6，P2 L4，R2 L1，T2 L1，U2 L1，V2 L1，W2 L1，Y2 L1，AA2 L1，AC2 L1，AD2 L6，AE2 L1，AF2 L1，AG2 L1，AH2 L1，U3 L4，Y3 L4，AA3 L1，AC3 L1，AE3 L1，AG3 L1，AH3 L1，M4 L4，P4 L4，R4 L6，U4 L4，V4 L6，Y4 L6，AC4 L4，AD4 L4，AF4 L1，AG4 L1，AH4 L1，C5 没出去，M5 L6，P5 L4，R5 L6，U5 L4，V5 L4，Y5 L4，AA5 L6，AB5 L6，AC5 L4，AE5 L4，AF5 L4，AH5 L1，V6 L4，Y6 L6，AA6 L6，AD6 L6，AF6 L4，AG6 L6，AH6 L1，M7 L4，P7 L6，R7 L6，V7 L6，Y7 L6，AA7 L6，AC7 L4，AD7 L4，AG7 L4，AH7 L1，AB8 L6，AC8 L6，AD8 L6，AE8 L6，AF8 L1，AG8 L1，AB9 L6，AD9 L4，AE9 L6，AG9 L1，AH9 L1，AG10 L1，AH10 L1，AA11 L6，AD11 L6，AE11 L6，AG11 L1，AH11 L1，AD12 L6，AE12 L6，AG12 L1，AH12 L1，AG13 L1，AH13 L1，AC14 L4，AD14 L4，AG14 L1，AH14 L1，AD15 L6，AE15 L6，AG15 L4，AH15 L1，AG16 L1，AH16 L1，AC17 L6，AD17 L4，AG17 L4，AH17 L1，D18 L6，E18 L4，F18 L6，AA18 L6，AB18 L6，AD18 L6，AE18 L6，A19 L1，B19 L4，U19 L6，AG19 L4，AH19 L1，A20 L1，B20 L1，C20 L4，D20 L6，E20 L4，F20 L6，G20 L6，AA20 L6，AB20 L6，AC20 L6，AD20 L4，AG20 L1，AH20 L1，A21 L1，B21 L1，C21 L4，D21 L4，E21 L4，F21 L1，G21 L6，AB21 L6，AC21 L4，AD21 L4，AG21 L1，AH21 L1，A22 L1，B22 L1，E22 L6，F22 L6，Y22 L6，AA22 L6，AC22 L4，AD22 L6，AG22 L1，AH22 L1，A23 L1，C23 L4，D23 L6，E23 L4，G23 L6，H23 L6，J23 L6，L23 L6，AB23 L6，AD23 L6，AE23 L4，AF23 L6，AG23 L1，A24 L1，B24 L1，C24 L1，D24 L1，F24 L4，H24 L1，J24 L6，M24 L6，P24 L4，R24 L6，U24 L1，V24 L6，AC24 L6，AE24 L4，AF24 L6，AG24 L1，AH24 L1，A25 L1，B25 L4，E25 L4，F25 L6，H25 L1，J25 L6，L25 L6，M25 L6，P25 L6，R25 L4，U25 L1，V25 L4，Y25 L6，AA25 L4，AD25 L6，AF25 L6，AG25 L1，AH25 L1，A26 L1，C26 L4，D26 L6，E26 L6，F26 L6，H26 L6，AE26 L1，AG26 L1，AH26 L1，A27 L1，B27 L1，C27 L1，D27 L1，E27 L1，F27 L1，G27 L1，H27 L1，K27 L4，L27 L1，M27 L1，N27 L4，P27 L1，R27 L1，T27 L1，U27 L1，V27 L1，W27 L1，Y27 L1，AA27 L1，AB27 L6，AC27 L1，AD27 L1，AF27 L1，AG27 L1，AH27 L1，B28 L1，C28 L1，E28 L1，F28 L1，G28 L1，H28 L1，J28 L1，K28 L1，L28 L1，M28 L1，P28 L1，R28 L1，T28 L1，U28 L1，V28 L1，W28 L1，Y28 L1，AA28 L1，AB28 L1，AC28 L1，AD28 L1，AF28 L1，AG28 L1
 平面网络 GND（每 1.5 球至少 1 孔，一孔至多 4 球，“井”字连线至多 1 步）：球 209，要过孔 >= 140，有 209，比例 1.0 球 / 孔
   有自己狗骨的球 209，靠连线的球 0
   每孔接的球数：1 球 209 孔
   按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 1 圈 球 19、狗骨 19、连线 0、过孔 19；第 2 圈 球 14、狗骨 14、连线 0、过孔 14；第 3 圈 球 44、狗骨 44、连线 0、过孔 44；第 4 圈 球 8、狗骨 8、连线 0、过孔 8；第 5 圈 球 9、狗骨 9、连线 0、过孔 9；第 6 圈 球 22、狗骨 22、连线 0、过孔 22；第 7 圈 球 16、狗骨 16、连线 0、过孔 16；第 8 圈 球 14、狗骨 14、连线 0、过孔 14；第 9 圈 球 10、狗骨 10、连线 0、过孔 10；第 10 圈 球 16、狗骨 16、连线 0、过孔 16；第 11 圈 球 16、狗骨 16、连线 0、过孔 16；第 12 圈 球 13、狗骨 13、连线 0、过孔 13；第 13 圈 球 4、狗骨 4、连线 0、过孔 4；第 14 圈 球 4、狗骨 4、连线 0、过孔 4
+平面网络 VCC_DDR（每 1 球至少 1 孔，一孔至多 1 球，“井”字连线至多 0 步）：球 14，要过孔 >= 14，有 14，比例 1.0 球 / 孔
+  有自己狗骨的球 14，靠连线的球 0
+  每孔接的球数：1 球 14 孔
+  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 8 圈 球 5、狗骨 5、连线 0、过孔 5；第 9 圈 球 6、狗骨 6、连线 0、过孔 6；第 10 圈 球 3、狗骨 3、连线 0、过孔 3
+平面网络 VDD_CPU（每 1 球至少 1 孔，一孔至多 1 球，“井”字连线至多 0 步）：球 10，要过孔 >= 10，有 10，比例 1.0 球 / 孔
+  有自己狗骨的球 10，靠连线的球 0
+  每孔接的球数：1 球 10 孔
+  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 9 圈 球 1、狗骨 1、连线 0、过孔 1；第 10 圈 球 4、狗骨 4、连线 0、过孔 4；第 11 圈 球 4、狗骨 4、连线 0、过孔 4；第 12 圈 球 1、狗骨 1、连线 0、过孔 1
+平面网络 VDD_GPU（每 1 球至少 1 孔，一孔至多 1 球，“井”字连线至多 0 步）：球 5，要过孔 >= 5，有 5，比例 1.0 球 / 孔
+  有自己狗骨的球 5，靠连线的球 0
+  每孔接的球数：1 球 5 孔
+  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 11 圈 球 1、狗骨 1、连线 0、过孔 1；第 12 圈 球 2、狗骨 2、连线 0、过孔 2；第 13 圈 球 2、狗骨 2、连线 0、过孔 2
+平面网络 VDD_LOGIC（每 1 球至少 1 孔，一孔至多 1 球，“井”字连线至多 0 步）：球 10，要过孔 >= 10，有 10，比例 1.0 球 / 孔
+  有自己狗骨的球 10，靠连线的球 0
+  每孔接的球数：1 球 10 孔
+  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 11 圈 球 1、狗骨 1、连线 0、过孔 1；第 12 圈 球 3、狗骨 3、连线 0、过孔 3；第 13 圈 球 6、狗骨 6、连线 0、过孔 6
+平面网络 VDD_NPU（每 1 球至少 1 孔，一孔至多 1 球，“井”字连线至多 0 步）：球 5，要过孔 >= 5，有 5，比例 1.0 球 / 孔
+  有自己狗骨的球 5，靠连线的球 0
+  每孔接的球数：1 球 5 孔
+  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：第 9 圈 球 1、狗骨 1、连线 0、过孔 1；第 10 圈 球 3、狗骨 3、连线 0、过孔 3；第 11 圈 球 1、狗骨 1、连线 0、过孔 1
+差分对 5 对：成对出（一条宽 2 的路）5 对，拆开出 0 对；每根单独走至多 1 步（join 1 mm）后会合
+  DDR_CK（B4 / A4）：L1 N 边，会合点 [4, 0]，单独走 1 / 0 步，未并行约 1.11 / 0.46 mm（估计）；线头中心距 0.1800
+  DDR_DQS0（G1 / G2）：L1 W 边，会合点 [0, 7]，单独走 0 / 1 步，未并行约 0.46 / 1.11 mm（估计）；线头中心距 0.1800
+  DDR_DQS1（L2 / L1）：L1 W 边，会合点 [0, 11]，单独走 1 / 0 步，未并行约 1.11 / 0.46 mm（估计）；线头中心距 0.1800
+  DDR_DQS2（A11 / B11）：L1 N 边，会合点 [11, 0]，单独走 0 / 1 步，未并行约 0.46 / 1.11 mm（估计）；线头中心距 0.1800
+  DDR_DQS3（B15 / A15）：L1 N 边，会合点 [15, 0]，单独走 1 / 0 步，未并行约 1.11 / 0.46 mm（估计）；线头中心距 0.1800
 钉住项（73 个球）：A11 layer=L1，A12 layer=L1，A13 layer=L1，A15 layer=L1，A16 layer=L1，A17 layer=L1，A4 layer=L1，A5 layer=L1，A7 layer=L1，A8 layer=L1，A9 layer=L1，B1 layer=L1，B10 layer=L1，B11 layer=L1，B13 layer=L1，B14 layer=L1，B15 layer=L1，B17 layer=L1，B18 layer=L1，B3 layer=L1，B4 layer=L1，B6 layer=L1，B7 layer=L1，B8 layer=L1，C1 layer=L1，C2 layer=L1，C4 layer=L6，D1 layer=L1，D12 layer=L6，D14 layer=L6，D15 layer=L6，D17 layer=L6，D5 layer=L6，D6 layer=L6，D8 layer=L6，D9 layer=L6，E1 layer=L1，E11 layer=L6，E12 layer=L6，E14 layer=L6，E15 layer=L6，E17 layer=L6，E2 layer=L1，E4 layer=L6，E6 layer=L6，E8 layer=L6，E9 layer=L6，F11 layer=L6，F2 layer=L1，F4 layer=L6，F5 layer=L6，F7 layer=L6，F8 layer=L6，G1 layer=L1，G2 layer=L1，H1 layer=L1，H4 layer=L6，H5 layer=L6，J1 layer=L1，J2 layer=L1，J4 layer=L6，J6 layer=L6，J7 layer=L6，K2 layer=L1，L1 layer=L1，L2 layer=L1，L4 layer=L6，L6 layer=L6，L7 layer=L6，M1 layer=L1，M15 layer=L4，N2 layer=L1，P8 layer=L6
-线组 u1_byte0：线头 11 个，顺时针顺序：DDR_DQ4(J1@L1W) DDR_DQ5(J2@L1W) DDR_DQ6(H1@L1W) DDR_DQ7(H4@L6W) DDR_DQS0_P(G1@L1W) DDR_DM0(H5@L6W) DDR_DQS0_N(G2@L1W) DDR_DQ1(E1@L1W) DDR_DQ0(F2@L1W) DDR_DQ3(D1@L1W) DDR_DQ2(E2@L1W)
-  对端顺序：DDR_DQ3 DDR_DM0 DDR_DQ1 DDR_DQ5 DDR_DQ7 DDR_DQS0_N DDR_DQS0_P DDR_DQ0 DDR_DQ2 DDR_DQ6 DDR_DQ4；颠倒 33 对
-  换位建议：J1 处的 DDR_DQ4 改接 DDR_DQ3，J2 处的 DDR_DQ5 改接 DDR_DQ1，H1 处的 DDR_DQ6 改接 DDR_DQ5，E1 处的 DDR_DQ1 改接 DDR_DQ0，F2 处的 DDR_DQ0 改接 DDR_DQ2，D1 处的 DDR_DQ3 改接 DDR_DQ6，E2 处的 DDR_DQ2 改接 DDR_DQ4；换后颠倒 5 对
-线组 u1_byte1：线头 11 个，顺时针顺序：DDR_DQ9(N2@L1W) DDR_DQ11(L6@L6W) DDR_DQ15(L4@L6W) DDR_DQ8(M1@L1W) DDR_DQS1_P(L2@L1W) DDR_DQ10(L7@L6W) DDR_DQS1_N(L1@L1W) DDR_DQ12(K2@L1W) DDR_DQ14(J7@L6W) DDR_DM1(J4@L6W) DDR_DQ13(J6@L6W)
-  对端顺序：DDR_DQ13 DDR_DQ15 DDR_DQ12 DDR_DQ11 DDR_DQS1_N DDR_DQ9 DDR_DQ14 DDR_DM1 DDR_DQS1_P DDR_DQ10 DDR_DQ8；颠倒 31 对
-  换位建议：N2 处的 DDR_DQ9 改接 DDR_DQ13，L6 处的 DDR_DQ11 改接 DDR_DQ15，L4 处的 DDR_DQ15 改接 DDR_DQ12，M1 处的 DDR_DQ8 改接 DDR_DQ11，L7 处的 DDR_DQ10 改接 DDR_DQ9，K2 处的 DDR_DQ12 改接 DDR_DQ14，J7 处的 DDR_DQ14 改接 DDR_DQ10，J6 处的 DDR_DQ13 改接 DDR_DQ8；换后颠倒 6 对
-线组 u1_byte2：线头 11 个，顺时针顺序：DDR_DQ16(B10@L1N) DDR_DQ17(A9@L1N) DDR_DQS2_N(B11@L1N) DDR_DQS2_P(A11@L1N) DDR_DQ20(A12@L1N) DDR_DQ18(D12@L6N) DDR_DQ19(E12@L6N) DDR_DQ23(E14@L6N) DDR_DM2(D14@L6N) DDR_DQ21(D15@L6N) DDR_DQ22(E15@L6N)
-  对端顺序：DDR_DQ20 DDR_DQ23 DDR_DQ22 DDR_DQ21 DDR_DQ17 DDR_DQ19 DDR_DQS2_N DDR_DQS2_P DDR_DQ18 DDR_DM2 DDR_DQ16；颠倒 34 对
-  换位建议：B10 处的 DDR_DQ16 改接 DDR_DQ20，A9 处的 DDR_DQ17 改接 DDR_DQ23，A12 处的 DDR_DQ20 改接 DDR_DQ22，D12 处的 DDR_DQ18 改接 DDR_DQ21，E12 处的 DDR_DQ19 改接 DDR_DQ17，E14 处的 DDR_DQ23 改接 DDR_DQ19，D15 处的 DDR_DQ21 改接 DDR_DQ18，E15 处的 DDR_DQ22 改接 DDR_DQ16；换后颠倒 9 对
-线组 u1_byte3：线头 11 个，顺时针顺序：DDR_DQ28(B13@L1N) DDR_DQ29(A13@L1N) DDR_DQ31(B14@L1N) DDR_DQS3_N(A15@L1N) DDR_DQS3_P(B15@L1N) DDR_DQ24(A16@L1N) DDR_DQ26(A17@L1N) DDR_DQ30(D17@L6N) DDR_DM3(E17@L6N) DDR_DQ25(B17@L1N) DDR_DQ27(B18@L1N)
-  对端顺序：DDR_DQ24 DDR_DQ26 DDR_DQ30 DDR_DQ28 DDR_DQS3_N DDR_DQS3_P DDR_DM3 DDR_DQ25 DDR_DQ31 DDR_DQ29 DDR_DQ27；颠倒 24 对
-  换位建议：B13 处的 DDR_DQ28 改接 DDR_DQ24，A13 处的 DDR_DQ29 改接 DDR_DQ26，B14 处的 DDR_DQ31 改接 DDR_DQ30，A16 处的 DDR_DQ24 改接 DDR_DQ28，A17 处的 DDR_DQ26 改接 DDR_DQ25，D17 处的 DDR_DQ30 改接 DDR_DQ31，B17 处的 DDR_DQ25 改接 DDR_DQ29；换后颠倒 4 对
-线组 u1_tee：线头 27 个，顺时针顺序：DDR_A2(F5@L6W) DDR_A3(F4@L6W) DDR_A0(E4@L6W) DDR_A6(C1@L1W) DDR_A7(C2@L1W) DDR_A4(B1@L1W) DDR_CKE(B3@L1N) DDR_CK_P(B4@L1N) DDR_BA2(C4@L6N) DDR_CK_N(A4@L1N) DDR_A9(B6@L1N) DDR_RASN(D5@L6N) DDR_A5(A5@L1N) DDR_CASN(E6@L6N) DDR_BA0(F7@L6N) DDR_A10(D6@L6N) DDR_A11(B7@L1N) DDR_ODT0(E8@L6N) DDR_A13(A7@L1N) DDR_CS0N(D8@L6N) DDR_A14(B8@L1N) DDR_A8(A8@L1N) DDR_WEN(F8@L6N) DDR_BA1(D9@L6N) DDR_A12(E9@L6N) DDR_RESETN(F11@L6N) DDR_A1(E11@L6N)
+线组 u1_byte0：线头 11 个，顺时针顺序：DDR_DQ5(J2@L1W) DDR_DQ4(J1@L1W) DDR_DQ6(H1@L1W) DDR_DQS0_N(G2@L1W) DDR_DQ7(H4@L6W) DDR_DQS0_P(G1@L1W) DDR_DM0(H5@L6W) DDR_DQ0(F2@L1W) DDR_DQ1(E1@L1W) DDR_DQ2(E2@L1W) DDR_DQ3(D1@L1W)
+  对端顺序：DDR_DQ3 DDR_DM0 DDR_DQ1 DDR_DQ5 DDR_DQ7 DDR_DQS0_N DDR_DQS0_P DDR_DQ0 DDR_DQ2 DDR_DQ6 DDR_DQ4；颠倒 35 对
+  换位建议：J2 处的 DDR_DQ5 改接 DDR_DQ3，J1 处的 DDR_DQ4 改接 DDR_DQ1，H1 处的 DDR_DQ6 改接 DDR_DQ5，E1 处的 DDR_DQ1 改接 DDR_DQ2，E2 处的 DDR_DQ2 改接 DDR_DQ6，D1 处的 DDR_DQ3 改接 DDR_DQ4；换后颠倒 6 对
+线组 u1_byte1：线头 11 个，顺时针顺序：DDR_DQ9(N2@L1W) DDR_DQ8(M1@L1W) DDR_DQ11(L6@L6W) DDR_DQ15(L4@L6W) DDR_DQS1_P(L2@L1W) DDR_DQS1_N(L1@L1W) DDR_DQ10(L7@L6W) DDR_DQ12(K2@L1W) DDR_DQ14(J7@L6W) DDR_DQ13(J6@L6W) DDR_DM1(J4@L6W)
+  对端顺序：DDR_DQ12 DDR_DQ15 DDR_DQ13 DDR_DQ14 DDR_DQ11 DDR_DQ9 DDR_DM1 DDR_DQS1_N DDR_DQS1_P DDR_DQ8 DDR_DQ10；颠倒 32 对
+  换位建议：N2 处的 DDR_DQ9 改接 DDR_DQ12，M1 处的 DDR_DQ8 改接 DDR_DQ15，L6 处的 DDR_DQ11 改接 DDR_DQ13，L4 处的 DDR_DQ15 改接 DDR_DQ14，L7 处的 DDR_DQ10 改接 DDR_DQ11，K2 处的 DDR_DQ12 改接 DDR_DQ9，J7 处的 DDR_DQ14 改接 DDR_DQ8，J6 处的 DDR_DQ13 改接 DDR_DQ10；换后颠倒 9 对
+线组 u1_byte2：线头 11 个，顺时针顺序：DDR_DQ17(A9@L1N) DDR_DQ16(B10@L1N) DDR_DQS2_P(A11@L1N) DDR_DQS2_N(B11@L1N) DDR_DQ18(D12@L6N) DDR_DQ19(E12@L6N) DDR_DQ20(A12@L1N) DDR_DQ23(E14@L6N) DDR_DM2(D14@L6N) DDR_DQ21(D15@L6N) DDR_DQ22(E15@L6N)
+  对端顺序：DDR_DQ20 DDR_DQ23 DDR_DQ21 DDR_DQ22 DDR_DQ18 DDR_DQ19 DDR_DQ17 DDR_DQS2_N DDR_DQS2_P DDR_DM2 DDR_DQ16；颠倒 38 对
+  换位建议：A9 处的 DDR_DQ17 改接 DDR_DQ20，B10 处的 DDR_DQ16 改接 DDR_DQ23，D12 处的 DDR_DQ18 改接 DDR_DQ21，E12 处的 DDR_DQ19 改接 DDR_DQ22，A12 处的 DDR_DQ20 改接 DDR_DQ18，E14 处的 DDR_DQ23 改接 DDR_DQ19，D15 处的 DDR_DQ21 改接 DDR_DQ17，E15 处的 DDR_DQ22 改接 DDR_DQ16；换后颠倒 12 对
+线组 u1_byte3：线头 11 个，顺时针顺序：DDR_DQ29(A13@L1N) DDR_DQ28(B13@L1N) DDR_DQ31(B14@L1N) DDR_DQS3_N(A15@L1N) DDR_DQS3_P(B15@L1N) DDR_DQ30(D17@L6N) DDR_DQ24(A16@L1N) DDR_DQ26(A17@L1N) DDR_DM3(E17@L6N) DDR_DQ25(B17@L1N) DDR_DQ27(B18@L1N)
+  对端顺序：DDR_DQ24 DDR_DQ26 DDR_DQ30 DDR_DQ28 DDR_DQS3_N DDR_DQS3_P DDR_DM3 DDR_DQ25 DDR_DQ31 DDR_DQ29 DDR_DQ27；颠倒 27 对
+  换位建议：A13 处的 DDR_DQ29 改接 DDR_DQ24，B13 处的 DDR_DQ28 改接 DDR_DQ26，B14 处的 DDR_DQ31 改接 DDR_DQ30，D17 处的 DDR_DQ30 改接 DDR_DQ28，A16 处的 DDR_DQ24 改接 DDR_DQ25，A17 处的 DDR_DQ26 改接 DDR_DQ31，B17 处的 DDR_DQ25 改接 DDR_DQ29；换后颠倒 4 对
+线组 u1_tee：线头 27 个，顺时针顺序：DDR_A3(F4@L6W) DDR_A2(F5@L6W) DDR_A0(E4@L6W) DDR_A6(C1@L1W) DDR_A4(B1@L1W) DDR_A7(C2@L1N) DDR_CKE(B3@L1N) DDR_BA2(C4@L6N) DDR_CK_N(A4@L1N) DDR_RASN(D5@L6N) DDR_CK_P(B4@L1N) DDR_A10(D6@L6N) DDR_A5(A5@L1N) DDR_A9(B6@L1N) DDR_BA0(F7@L6N) DDR_CASN(E6@L6N) DDR_A13(A7@L1N) DDR_ODT0(E8@L6N) DDR_CS0N(D8@L6N) DDR_A11(B7@L1N) DDR_BA1(D9@L6N) DDR_A8(A8@L1N) DDR_A14(B8@L1N) DDR_A12(E9@L6N) DDR_WEN(F8@L6N) DDR_RESETN(F11@L6N) DDR_A1(E11@L6N)
 
 == U2：9 × 16 位，球距 0.8 × 0.8，96 个球（信号 51，平面 39，走线的电源 0，无网络 5），差分对 3 对
 规则值（规则区 BGA_DDR_A 的）：线 0.1016，间距 0.127，过孔 0.4 / 0.2，孔到铜 0.2，焊盘 0.38
@@ -67,6 +95,8 @@ BGA 扇出：分配步（planning.fanout.assign）
 求解：到停止条件；出得去 52 / 52（上界 52）；过孔 80 个，共用 0 处（每孔至多 1 球）
   先数个数：出得去 52 个（已证到上界）；带代价的一遍也达到，用它的分配
 各层出线：L1 11，L4 27，L6 13
+球区最外一排过孔位（第 1 圈外）上的过孔 0 个（每个代价 [cost] edge_site 300，只在不打就有球出不来时打）
+第 1 圈的缝 46 条：正前方（球区边上）有过孔 0 条，后方（第 1、2 圈之间的孔位）有过孔 31 条；向外的过孔 19 个；第 2 圈打孔出的球：真实 15、占位 0
 按圈（第 1 圈最外）：
   第 1 圈：L4 6，L6 4
   第 2 圈：L1 4，L4 10，L6 5
@@ -74,14 +104,18 @@ BGA 扇出：分配步（planning.fanout.assign）
 没出去的球（0）：无
 共用过孔（0 处，逐处）：无
 只要过孔的球（via_only）：1 个，有过孔 1 个
+差分对 3 对：成对出（一条宽 2 的路）3 对，拆开出 0 对；每根单独走至多 1 步（join 1 mm）后会合
+  DDR_CK（J7 / K7）：L4 E 边，会合点 [3, 7]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
+  DDR_DQS0（F3 / G3）：L1 S 边，会合点 [6, 10]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
+  DDR_DQS1（C7 / B7）：L6 E 边，会合点 [3, 13]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
 钉住项（2 个球）：H1 layer=L6，M8 layer=L6
-线组 u2_byte0：线头 11 个，顺时针顺序：DDR_DQ4(H3@L1E) DDR_DQ6(G2@L1E) DDR_DQ2(F2@L1E) DDR_DQ0(E3@L1S) DDR_DQS0_P(F3@L1S) DDR_DQS0_N(G3@L1S) DDR_DQ7(H7@L1S) DDR_DQ5(H8@L1S) DDR_DQ1(F7@L1S) DDR_DM0(E7@L1S) DDR_DQ3(F8@L1S)
-  对端顺序：DDR_DQ2 DDR_DQ3 DDR_DQ0 DDR_DQ1 DDR_DQS0_N DDR_DM0 DDR_DQS0_P DDR_DQ7 DDR_DQ6 DDR_DQ5 DDR_DQ4；颠倒 33 对
+线组 u2_byte0：线头 11 个，顺时针顺序：DDR_DQ4(H3@L1E) DDR_DQ6(G2@L1E) DDR_DQ2(F2@L1E) DDR_DQ0(E3@L1E) DDR_DQS0_P(F3@L1S) DDR_DQS0_N(G3@L1S) DDR_DQ7(H7@L1S) DDR_DQ5(H8@L1S) DDR_DQ1(F7@L1S) DDR_DM0(E7@L1S) DDR_DQ3(F8@L1S)
+  对端顺序：DDR_DQ3 DDR_DQ2 DDR_DQ1 DDR_DQ0 DDR_DM0 DDR_DQS0_P DDR_DQ7 DDR_DQS0_N DDR_DQ6 DDR_DQ4 DDR_DQ5；颠倒 35 对
   换位建议：无（没有声明可换位的网络）
-线组 u2_byte1：线头 11 个，顺时针顺序：DDR_DQ8(D7@L6E) DDR_DQ10(C8@L6E) DDR_DQS1_P(C7@L6E) DDR_DM1(D3@L6E) DDR_DQ14(B8@L6E) DDR_DQ9(C3@L6E) DDR_DQS1_N(B7@L6E) DDR_DQ11(C2@L6E) DDR_DQ12(A7@L6E) DDR_DQ15(A3@L6E) DDR_DQ13(A2@L6E)
-  对端顺序：DDR_DQ13 DDR_DM1 DDR_DQ14 DDR_DQ12 DDR_DQS1_N DDR_DQ10 DDR_DQS1_P DDR_DQ8 DDR_DQ15 DDR_DQ11 DDR_DQ9；颠倒 31 对
+线组 u2_byte1：线头 11 个，顺时针顺序：DDR_DQ10(C8@L6E) DDR_DQ8(D7@L6E) DDR_DQS1_P(C7@L6E) DDR_DQS1_N(B7@L6E) DDR_DM1(D3@L6E) DDR_DQ9(C3@L6E) DDR_DQ11(C2@L6E) DDR_DQ14(B8@L6E) DDR_DQ13(A2@L6E) DDR_DQ15(A3@L6E) DDR_DQ12(A7@L6E)
+  对端顺序：DDR_DM1 DDR_DQ13 DDR_DQ14 DDR_DQ12 DDR_DQ10 DDR_DQS1_N DDR_DQS1_P DDR_DQ15 DDR_DQ11 DDR_DQ8 DDR_DQ9；颠倒 32 对
   换位建议：无（没有声明可换位的网络）
-线组 u2_tee：线头 27 个，顺时针顺序：DDR_CKE(K9@L4N) DDR_A6(R8@L4N) DDR_A8(T8@L4N) DDR_BA1(N8@L4N) DDR_A11(R7@L4N) DDR_A4(P8@L4N) DDR_A12(N7@L4N) DDR_A14(T7@L4N) DDR_A1(P7@L4N) DDR_A10(L7@L4N) DDR_A9(R3@L4N) DDR_A13(T3@L4N) DDR_A2(P3@L4N) DDR_RESETN(T2@L4N) DDR_A7(R2@L4E) DDR_A5(P2@L4E) DDR_A3(N2@L4E) DDR_A0(N3@L4E) DDR_BA0(M2@L4E) DDR_BA2(M3@L4E) DDR_CS0N(L2@L4E) DDR_WEN(L3@L4E) DDR_ODT0(K1@L4E) DDR_CASN(K3@L4E) DDR_CK_N(K7@L4E) DDR_RASN(J3@L4E) DDR_CK_P(J7@L4E)
+线组 u2_tee：线头 27 个，顺时针顺序：DDR_BA1(N8@L4N) DDR_A4(P8@L4N) DDR_A6(R8@L4N) DDR_CKE(K9@L4N) DDR_A8(T8@L4N) DDR_A11(R7@L4N) DDR_A14(T7@L4N) DDR_A1(P7@L4N) DDR_A12(N7@L4N) DDR_A10(L7@L4N) DDR_A0(N3@L4N) DDR_A2(P3@L4N) DDR_A9(R3@L4N) DDR_A13(T3@L4N) DDR_A7(R2@L4N) DDR_RESETN(T2@L4E) DDR_A5(P2@L4E) DDR_A3(N2@L4E) DDR_BA0(M2@L4E) DDR_BA2(M3@L4E) DDR_WEN(L3@L4E) DDR_CS0N(L2@L4E) DDR_CASN(K3@L4E) DDR_ODT0(K1@L4E) DDR_CK_N(K7@L4E) DDR_CK_P(J7@L4E) DDR_RASN(J3@L4E)
 
 == U3：16 × 9 位，球距 0.8 × 0.8，96 个球（信号 51，平面 39，走线的电源 0，无网络 5），差分对 3 对
 规则值（规则区 BGA_DDR_B 的）：线 0.1016，间距 0.127，过孔 0.4 / 0.2，孔到铜 0.2，焊盘 0.38
@@ -89,6 +123,8 @@ BGA 扇出：分配步（planning.fanout.assign）
 求解：到停止条件；出得去 52 / 52（上界 52）；过孔 80 个，共用 0 处（每孔至多 1 球）
   先数个数：出得去 52 个（已证到上界）；带代价的一遍也达到，用它的分配
 各层出线：L1 11，L4 27，L6 13
+球区最外一排过孔位（第 1 圈外）上的过孔 0 个（每个代价 [cost] edge_site 300，只在不打就有球出不来时打）
+第 1 圈的缝 46 条：正前方（球区边上）有过孔 0 条，后方（第 1、2 圈之间的孔位）有过孔 27 条；向外的过孔 18 个；第 2 圈打孔出的球：真实 15、占位 0
 按圈（第 1 圈最外）：
   第 1 圈：L1 3，L4 6，L6 1
   第 2 圈：L1 4，L4 10，L6 5
@@ -96,14 +132,18 @@ BGA 扇出：分配步（planning.fanout.assign）
 没出去的球（0）：无
 共用过孔（0 处，逐处）：无
 只要过孔的球（via_only）：1 个，有过孔 1 个
+差分对 3 对：成对出（一条宽 2 的路）3 对，拆开出 0 对；每根单独走至多 1 步（join 1 mm）后会合
+  DDR_CK（J7 / K7）：L4 S 边，会合点 [6, 6]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
+  DDR_DQS2（F3 / G3）：L6 S 边，会合点 [10, 3]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
+  DDR_DQS3（C7 / B7）：L1 E 边，会合点 [14, 6]，单独走 0 / 0 步，未并行约 0.57 / 0.57 mm（估计）；线头中心距 0.2286
 钉住项（2 个球）：H1 layer=L6，M8 layer=L6
-线组 u3_byte2：线头 11 个，顺时针顺序：DDR_DQ16(E3@L6S) DDR_DM2(E7@L6S) DDR_DQ18(F2@L6S) DDR_DQS2_P(F3@L6S) DDR_DQS2_N(G3@L6S) DDR_DQ19(F8@L6S) DDR_DQ17(F7@L6S) DDR_DQ21(H8@L6S) DDR_DQ22(G2@L6S) DDR_DQ23(H7@L6S) DDR_DQ20(H3@L6S)
-  对端顺序：DDR_DQ22 DDR_DQ21 DDR_DM2 DDR_DQ23 DDR_DQ19 DDR_DQ18 DDR_DQ20 DDR_DQS2_P DDR_DQS2_N DDR_DQ17 DDR_DQ16；颠倒 34 对
+线组 u3_byte2：线头 11 个，顺时针顺序：DDR_DQ16(E3@L6S) DDR_DM2(E7@L6S) DDR_DQS2_P(F3@L6S) DDR_DQS2_N(G3@L6S) DDR_DQ17(F7@L6S) DDR_DQ19(F8@L6S) DDR_DQ18(F2@L6S) DDR_DQ22(G2@L6S) DDR_DQ21(H8@L6S) DDR_DQ23(H7@L6S) DDR_DQ20(H3@L6S)
+  对端顺序：DDR_DQ22 DDR_DQ21 DDR_DM2 DDR_DQ23 DDR_DQ20 DDR_DQ19 DDR_DQ18 DDR_DQS2_N DDR_DQS2_P DDR_DQ16 DDR_DQ17；颠倒 38 对
   换位建议：无（没有声明可换位的网络）
 线组 u3_byte3：线头 11 个，顺时针顺序：DDR_DQ27(C2@L1E) DDR_DQ29(A2@L1E) DDR_DQ31(A3@L1E) DDR_DQ25(C3@L1E) DDR_DM3(D3@L1E) DDR_DQS3_P(C7@L1E) DDR_DQS3_N(B7@L1E) DDR_DQ28(A7@L1E) DDR_DQ30(B8@L1E) DDR_DQ26(C8@L1S) DDR_DQ24(D7@L1S)
-  对端顺序：DDR_DQ27 DDR_DQ25 DDR_DM3 DDR_DQ30 DDR_DQ26 DDR_DQ24 DDR_DQS3_P DDR_DQS3_N DDR_DQ31 DDR_DQ29 DDR_DQ28；颠倒 24 对
+  对端顺序：DDR_DQ27 DDR_DQ25 DDR_DM3 DDR_DQ26 DDR_DQ24 DDR_DQ30 DDR_DQS3_P DDR_DQS3_N DDR_DQ31 DDR_DQ28 DDR_DQ29；颠倒 27 对
   换位建议：无（没有声明可换位的网络）
-线组 u3_tee：线头 27 个，顺时针顺序：DDR_RASN(J3@L4S) DDR_CK_P(J7@L4S) DDR_CK_N(K7@L4S) DDR_CKE(K9@L4S) DDR_CASN(K3@L4S) DDR_A10(L7@L4S) DDR_BA1(N8@L4S) DDR_A12(N7@L4S) DDR_A4(P8@L4S) DDR_A1(P7@L4S) DDR_A6(R8@L4W) DDR_A8(T8@L4W) DDR_A11(R7@L4W) DDR_A14(T7@L4W) DDR_WEN(L3@L4W) DDR_BA2(M3@L4W) DDR_A0(N3@L4W) DDR_A2(P3@L4W) DDR_A9(R3@L4W) DDR_A13(T3@L4W) DDR_CS0N(L2@L4W) DDR_BA0(M2@L4W) DDR_A3(N2@L4W) DDR_A5(P2@L4W) DDR_RESETN(T2@L4W) DDR_A7(R2@L4W) DDR_ODT0(K1@L4W)
+线组 u3_tee：线头 27 个，顺时针顺序：DDR_RASN(J3@L4S) DDR_CK_P(J7@L4S) DDR_CK_N(K7@L4S) DDR_CKE(K9@L4S) DDR_CASN(K3@L4S) DDR_A10(L7@L4S) DDR_BA1(N8@L4S) DDR_A12(N7@L4S) DDR_A4(P8@L4S) DDR_A6(R8@L4S) DDR_A11(R7@L4W) DDR_A8(T8@L4W) DDR_A1(P7@L4W) DDR_A14(T7@L4W) DDR_WEN(L3@L4W) DDR_BA2(M3@L4W) DDR_BA0(M2@L4W) DDR_A0(N3@L4W) DDR_A9(R3@L4W) DDR_A13(T3@L4W) DDR_A3(N2@L4W) DDR_RESETN(T2@L4W) DDR_A2(P3@L4W) DDR_ODT0(K1@L4W) DDR_A7(R2@L4W) DDR_A5(P2@L4W) DDR_CS0N(L2@L4W)
 
 产物自查：通过（过孔位、通道、容量、路径、钉住项、差分对、清单和合计）
 模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行、背面电容；同一线组的线互不交叉，不同线组（各自有出口边或目标）
