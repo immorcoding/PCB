@@ -26,5 +26,5 @@
 <text x="720" y="130" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">然后</text>
 <path d="M600 190 V228 H120 V194" fill="none" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
 <text x="360" y="248" font-size="13" font-weight="700" fill="#b45309" text-anchor="middle">不满意：调参数重跑这一批，好的部分也跟着变</text>
-<text x="30" y="296" font-size="14" fill="#111827">批小时好用；规模越大，找问题和返工的代价越高。它优的是自己的代价函数，不一定是你的意图。</text>
+<text x="30" y="296" font-size="14" fill="#111827">批小时能拉通，但拉通不等于拉好；规模越大，找问题和返工的代价越高。它优的是自己的代价函数，不一定是你的意图。</text>
 </svg>
