@@ -1,0 +1,36 @@
+# The core block's placement (decision #60 5-8, issue 71): the SoC and the two DDR3L parts, in the block's coordinates
+# (mm, the SoC centre at (0, 0), x east, y south). board.toml [core] origin places the block on a board (translation
+# only); placement.place and place_check read this file through core.config. The next board takes core/ unchanged
+# (#60 5); a change here is a change of the baseline (#60 8). Stage 3 (issue 98); format: placement/place.py.
+#
+# Not placed yet (stage 4 places them from the fan-out, then they are listed here): the 57 SoC back-side capacitors
+# (their official positions in this frame: lib/soc_decap_official.csv), the DRAM capacitors, ZQ, VREF, RESET and the
+# CK termination (zones: DESIGN.md section 5).
+
+[bodies]                         # package bodies (w, h) at rotation 0 (DESIGN 2.1)
+U1 = [19.0, 19.0]                # RK3568 FCBGA-636, 19 x 19 mm
+U2 = [8.0, 14.0]                 # MT41K256M16TW, the real package 8 x 14 mm (user 2026-12-03, #60 correction; not 9 x 14)
+U3 = [8.0, 14.0]
+
+# Rule areas on every copper layer: package body + 1 mm on every side (issue 48; DESIGN 7). The names are the rule
+# file's: make_project writes the profile's area rules for exactly these names.
+[rule_areas]
+margin = 1.0
+areas = [
+    { name = "BGA_SOC", ref = "U1", label = "RK3568" },
+    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A" },
+    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B" },
+]
+
+[pads]
+mask_margin_zero = ["U1", "U2", "U3"]   # the BGA pads: solder-mask opening equal to the pad (profile C, DESIGN 7)
+
+# Decision #34 (scheme 2): the SoC not turned; DRAM A west of it, DRAM B north of it, long side parallel to the SoC's
+# edge, the address end (rows J-T) toward the SoC's A1 corner (north-west), 7.5 mm between the ball fields (outermost
+# ball centre to outermost ball centre: 19.475 - 8.775 - 3.2, #34 comment 2026-12-03). Rotations: KiCad's footprint
+# has A1 top left and rows A-T going south; 180 puts rows J-T north (A), 270 puts them west (B). `along`: #34's start
+# centres (A y = -6.92, B x = -3.55), the data end centred on the SoC's bytes 0, 1 / 2, 3.
+[parts]
+U1 = [0.0, 0.0, 0]
+U2 = { west_of = "U1", gap = 7.5, gap_from = "balls", rot = 180, along = -6.92, name = "DDR3 A" }
+U3 = { north_of = "U1", gap = 7.5, gap_from = "balls", rot = 270, along = -3.55, name = "DDR3 B" }

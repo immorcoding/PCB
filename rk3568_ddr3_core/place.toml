@@ -4,32 +4,21 @@
 # [x, y, rot, "B"] (bottom); rotations are KiCad's (counter-clockwise seen from the top). A part may instead stand
 # beside one listed before it: { east_of = "<ref>", gap = <mm>, rot = <deg>, along = <mm> } (or west_of, north_of,
 # south_of). Every part not listed is parked below the board. Format in detail: placement/place.py.
+#
+# The SoC, the two DDR3L parts, their bodies, rule areas and BGA pads are the core block's (core/place.toml, the SoC
+# centre at (0, 0); board.toml [core] origin puts it on this board). This file holds the board's own: the outline.
 
-[outline]                        # Edge.Cuts: a rectangle with rounded corners
-# width = <mm>
-# height = <mm>
-# corner_r = <mm>
-
-[bodies]                         # package bodies (w, h) at rotation 0 of the parts with a rule area
-# <ref> = [<w>, <h>]
-
-# Rule areas on every copper layer, every flag off: package body + margin (the fine-pitch exceptions, RUL-5); optional
-# F.Cu-only no-pour keep-outs over the same rectangles. Their names are the rule file's: make_project writes the
-# profile's area rules for exactly these names (the block between the "rule areas" markers of the .kicad_dru).
-[rule_areas]
-margin = 1.0                     # package outline + 1 mm on every side (issue 48; DESIGN 7)
-# The SoC and the two DDR3 parts (A west of the SoC, B north of it: issue 34). ref and no_pour are filled in with the
-# references of the schematic (stage 2) and the placement (stage 3); the names are the rule file's.
-areas = [
-    { name = "BGA_SOC", ref = "U1", label = "RK3568" },
-    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A" },
-    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B" },
-]
-
-[pads]
-mask_margin_zero = ["U1", "U2", "U3"]   # the BGA pads: solder-mask opening equal to the pad (profile C, DESIGN 7)
+# Edge.Cuts: a plain rectangle (corner_r 0), sized by the margins of decision #60 (2, with the correction of
+# 2026-12-03: DRAM package 8 x 14), in the block's frame: west and north 2 mm beyond the DDR rule areas
+# (BGA_DDR_A's west edge x = -24.475, BGA_DDR_B's north edge y = -24.475), east and south 6.5 mm beyond the SoC
+# rule area (+-10.5). So x and y run from -26.475 to +17.0: 43.475 x 43.475 mm, the SoC centre at (26.475, 26.475)
+# from the top-left corner (board.toml [core] origin). Recomputed when the placement or the tee via band changes.
+[outline]
+width = 43.475
+height = 43.475
+corner_r = 0.0
 
 [park]
 # skip = ["<reference prefix>", ...]  # parts not parked (the fiducials are the finish step's)
 
-[parts]                          # every placed part: <ref> = [x, y, rot] or [x, y, rot, "B"], or beside another
+[parts]                          # every part of the board itself (none: no holes, test points, fiducials; #60 1)

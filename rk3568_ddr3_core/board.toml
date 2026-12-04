@@ -19,6 +19,12 @@ lib = "rk3568_ddr3_core"         # the board's own symbol and footprint library 
 origin = [100.0, 100.0]          # board-file mm of the local frame's origin (the board's top-left corner)
 stackup = "JLC06161H-3313E"      # JLC six layers, 1.6 mm (issue 33; DESIGN 3)
 
+# The core block (decision #60 5-6, issue 71): core/ holds the SoC and DDR placement in the block's coordinates (the
+# SoC centre at (0, 0), x east, y south); this is where the block's (0, 0) stands on this board, from the outline's
+# margins (place.toml [outline]; DESIGN 5): 2 mm beyond the DDR rule areas west and north.
+[core]
+origin = [26.475, 26.475]        # local mm; translation only
+
 [layers]
 # top to bottom: L1 = F.Cu ... L6 = B.Cu (DESIGN 3, issue 33: signal / ground / power / signal / ground / signal)
 roles = ["signal", "ground", "power", "signal", "ground", "signal"]
@@ -189,20 +195,23 @@ table = "lib/rk3568_pin_length_mm.json"   # RK3568_Package_PinLength_V1.0 (Draft
 [layout]
 decap_limit = 2.5                # mm, a small decoupling capacitor's farthest distance to the supply pin it serves (LAY-2; DESIGN.md 本板取值:
                                  # the rule profile's starting value, not calibrated for this board; user 2026-12-02, issue 96)
-# hole_keepout = <mm>            # around a mounting hole's centre, kept free of courtyards (LAY-6)
-# hole_refs = "<regex>"          # references of mounting holes
-# hole_drill_min = <mm>          # ... with a hole at least this big
-# rail = "<regex>"               # supply rails a decoupling capacitor serves
-# ic = "<regex>"                 # parts whose rail pins want a capacitor
-# cap_refs = "<regex>"           # capacitors
-# decap_max_nf = <nF>            # capacitors up to this are the per-pin decoupling (decap_limit applies to them)
-# silk_height = <mm>             # text height for the room beside headers and test points (LAY-8; the fab's minimum)
-# silk_refs = "<regex>"          # parts that need that room
-# tp_refs = "<regex>"            # of them the test points (room for their net name)
+# No mounting holes, test points, headers or fiducials on this board (#60 decision 1): the hole and silk keys below
+# match no part; they are filled because the layout step requires them (place_check's LAY-6 / LAY-8 items stay empty).
+hole_keepout = 0.0               # mm around a mounting hole's centre (no holes)
+hole_refs = "^H"                 # references of mounting holes (none on this board)
+hole_drill_min = 0.0             # ... with a hole at least this big
+rail = "^(VDD_|VDDA|VCC|MIPI_AVDD_|USB_AVDD_)"   # the 23 supply nets (DESIGN 4); VDD_CPU_COM is a feedback pin: not_supply
+not_supply = ["U1.M15"]          # VDD_CPU_COM (M15): the regulator's remote-sense ball, not a supply input (DESIGN 4)
+ic = "^U"                        # the SoC and the two DRAMs
+cap_refs = "^C"                  # capacitors
+decap_max_nf = 100               # the 100 nF and 1 nF are the per-ball decoupling (decap_limit applies to them)
+silk_height = 1.0                # mm, JLC's least text height (docs/design-rules.md 丝印); no part needs the room
+silk_refs = "^(J|TP|JP)"         # parts that need that room (none on this board)
+tp_refs = "^TP"                  # of them the test points (none)
 # sketch = { routes = "<routes file>", out = "out/sketch" }   # the line-order sketch: a routes file built on a copy of the placed board (RTE-13); the copper step needs it
 big_cap_min = "0805"             # capacitors of this size and up want room for a via beside them (LAY-4; DESIGN.md 本板取值:
                                  # the rule profile's starting value, not calibrated for this board; user 2026-12-02, issue 96)
-# allow_under = ["<ref>", ...]   # optional: parts with bottom parts under them (place_check)
+allow_under = ["U1", "U2", "U3"] # bottom parts under these: the agreed back-side decoupling of the BGAs (LAY-5; DESIGN 2.2, 3)
 
 [layout.edges]                   # optional: connector -> board edge it faces, L / R / T / B (LAY-6)
 
