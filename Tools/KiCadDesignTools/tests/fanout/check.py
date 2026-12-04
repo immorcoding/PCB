@@ -92,6 +92,20 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
    one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K97).
 
+4. Issue 156, placeholders in two levels (planes.TWO, planes.two_level): four small arrays with balls without a net,
+   each solved with unconnected = "plan" and without it. The real balls' via sites and layers are the same in both
+   runs (the first level is the run without placeholders), the run without them equals the enumeration's best for the
+   real balls, and the placeholders out equal the enumeration's maximum for the very real level the solver chose
+   (planes.enumerate_two_level: the maximum flow of real balls and placeholders with those vias and ties, less the
+   real balls; every real ball is out in these cases), the bound proven, the placeholders left listed: t_none 5 + 0 / 1,
+   t_room 7 + 3 / 6, t_gnd 5 + (1 .. 3) / 5 (the real level's two GND vias, equally good for the real balls, decide it;
+   the solver's choice gives 3), t_tie 4 + 0 / 2. The 636-ball package as in fan_plane.toml, every signal ball whose
+   net does not name DDR without a net (geo_plan.json, written by plan_folder: 87 real signal balls, 255
+   placeholders; fan_plan.toml; stored product expect_plan.json, --full solves it again in two levels, --full --store
+   rewrites it): all 87 real balls out, the placeholders out, their bound and whether it is proven printed. The stored
+   solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
+   proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile
