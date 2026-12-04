@@ -35,8 +35,9 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    neighbours.
    Totals: 20 track ends (L1 17, L3 2, L4 1; N 6, E 3, S 6, W 5), 7 vias, 8 dog-bones, 1 tie + 1 left out, 33
    segments. Track ends in order, left to right going out: north on L1 S1 .. S5; west on L3 CK_N (y 0) then CK_P
-   (y -0.65): the pair CK beside each other, 0.65 apart. On the board the fan-out check passes with the numbers of
-   its own benchmark: 20 / 20 out, 7 vias on sites, one shared via (VA, B4 + C4).
+   (y -0.65): the pair CK beside each other, 0.65 apart. On the board the fan-out check has the numbers of its own
+   benchmark: 20 / 20 out, 7 vias on sites, one shared via (VA, B4 + C4); since issue 160 it fails the pair CK alone
+   (its ends 0.65 apart, the pair's pitch 0.18: this hand-made pair is two tracks, not a unit).
    Variants: `wide` 0.1016: S7's L4 track is 0.09 only where it passes the GND via and 0.1016 before and after
    (by hand below); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
    --check`; a crossing the assignment lists is not drawn (the second ball has no track, the check says no_exit); a
@@ -53,7 +54,8 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    clearance, hole clearance, short, crossing, short-segment and track_angle findings. A second DRC without the
    exception (the frozen copy as it is) reports track_angle exactly at the shared vias of fan_geom.json whose two
    dog-bones meet at 90 degrees (net, layer, position; one corner, two reports each; docs/tools.md K68) and nowhere
-   else.
+   else. Issue 160: case 4's stored assignment is a count (no costs, no pair as one unit): the check fails some of
+   its 49 pairs on the pair item and nothing else (the number is printed).
 
 3. A 96-ball DDR3 memory, 0.8 mm pitch (fixture bga080_96ball_6layer/: KiCad's footprint and the JEDEC ball-out of its
    symbol; rule values 0.1016 / 0.127, via 0.4 / 0.2, its rule area BGA_SDRAM's own (issue 130); the lower byte lane pinned to L6, the
@@ -78,6 +80,11 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (0.1142): the turn's piece at -0.4642, C4's at -0.1347, D4's at 0.19 (out to its pad's radius); the least gap
    between two nets 0.127, the tracks as CELL_AFTER; on the board the fan-out check passes and the DRC has no
    clearance, short, crossing, short-segment or angle finding.
+
+6. Issue 160 (pairs.py has the arrays and the numbers): a 96-ball array whose pair in the far block has to cross a
+   near block with a via at every ball, first as two singles (no pair declared: its ends 0.8 apart), then as one
+   unit (0.2286 apart, nothing between, alone at most 1.0 mm, one via per strip on its way; the check passes), and a
+   pair too far apart to meet within join (split, reason "join"; the check on the board fails it on the pair item).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -366,7 +373,10 @@ def synthetic(root, bad):
     expect("draw", (rc, "33 segments, 7 vias written" in said), (0, True))
     rc, C, _ = run_check(d)
     expect("fan-out check on the board", (rc, C["failures"], C["balls_out"], C["by_layer"], C["vias"], C["vias_on_sites"], C["off_site"]),
-           (0, 0, 20, {"L1": 17, "L3": 2, "L4": 1, "L6": 0}, 7, 7, []))
+           (1, 1, 20, {"L1": 17, "L3": 2, "L4": 1, "L6": 0}, 7, 7, []))
+    # issue 160: the hand-made CK leaves by one side on one layer, but its two ends 0.65 apart: the one failure
+    expect("fan-out check: the pair CK", [(f["pair"], f["why"]) for f in C["fail"]["pair"]] + [k for k, v in C["fail"].items() if v and k != "pair"],
+           [("CK", ["track ends 0.6500 apart, the pair's pitch 0.1800", "its two tracks are not together at their ends"])])
     expect("shared via on the board", C["shared"], [{"pos": [20.975, 19.675], "net": "VA", "balls": ["B4", "C4"]}])
     # ---- the same again: the same bytes, product and board
     board1 = open(os.path.join(d, "bench.kicad_pcb"), "rb").read()
@@ -427,7 +437,7 @@ def synthetic(root, bad):
     expect("wide: dog-bones", (got[("bone", "C3", "L1")][1], got[("bone", "B3", "L1")][1]), ([0.1016], [0.254]))
     quiet_draw(d2)
     rc, C, _ = run_check(d2)
-    expect("wide: fan-out check", (rc, C["failures"], C["balls_out"]), (0, 0, 20))
+    expect("wide: fan-out check", (rc, C["failures"], C["balls_out"], [f["pair"] for f in C["fail"]["pair"]]), (1, 1, 20, ["CK"]))
 
     # ---- a crossing the assignment lists is not drawn: the second ball stays without a track
     A = hand_assignment()
@@ -511,9 +521,14 @@ def rk3568(root, bad):
         T = D["totals"]
         if code != 0 or D["problems"] or D["not_drawn"] or T["ends"] != 342:
             bad.append("RK3568 case %d: geometry exit %s, %d findings (%r), %d track ends" % (k, code, len(D["problems"]), D["problems"][:3], T["ends"]))
-        if C is None or crc != 0:
+        # issue 160: case 4's stored assignment is a count (no costs, so no pair as one unit): the check lists the
+        # pairs whose ends are not side by side, and nothing else
+        other = C and {a: len(b) for a, b in C["fail"].items() if b and not (k == 4 and a == "pair")}
+        if C is None or crc not in ((0, 1) if k == 4 else (0,)) or other:
             bad.append("RK3568 case %d: the fan-out check on the board: %s %r" % (k, crc, C and {a: len(b) for a, b in C["fail"].items()}))
             continue
+        if k == 4:
+            said.append("4: %d of 49 pairs fail the pair item (a count, no units)" % len(C["fail"]["pair"]))
         want = (342, A["totals"]["by_layer"], A["totals"]["vias"], A["totals"]["vias"], A["totals"]["shared"], [])
         got = (C["balls_out"], {L: n for L, n in C["by_layer"].items() if L in A["totals"]["by_layer"]}, C["vias"], C["vias_on_sites"], len(C["shared"]), C["off_site"])
         if got != want:
@@ -686,11 +701,19 @@ def cell08(root, bad):
         before, after)
 
 
+def pairs160(root, bad):
+    from Tools.KiCadDesignTools.tests.fanout_geom import pairs
+    return pairs.run(root, bad, on_board)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160)
+    if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
+        parts = [globals()[n] for n in argv[1:]]
     try:
-        for part in (synthetic, rk3568, memory, h743, cell08):
+        for part in parts:
             said.append(part(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)

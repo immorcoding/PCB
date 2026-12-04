@@ -29,6 +29,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     length = 0.1                     # per mm of path inside the ball field
     tied = 20.0                      # per ball of a [[bga.<ref>.plane]] net without a dog-bone of its own (issue 153)
     channel = 10.0                   # per via site of a soft power channel (mode = "avoid") that holds a via
+    split = 200.0                    # per differential pair that leaves as two single tracks instead of one unit
+                                     # (issue 160): far below a ball out, above every other cost
+    [pairs]                          # (issue 160) how a differential pair leaves as one unit; which nets are pairs
+                                     # is board.toml's [[pairs.group]] alone (any other key here is refused)
+    join = 1.0                       # mm: each of the two tracks runs alone from its pad (or via) at most this far,
+                                     # in lattice steps (join / pitch, at least one), to the point where they meet;
+                                     # from there to the rule area's edge the pair is one track of width 2
+    uncoupled = 1.0                  # mm: the fan-out check fails a pair one of whose tracks runs alone longer than
+                                     # this; the assignment charges half a split for each way it estimates longer
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -111,17 +120,22 @@ nets; a ball on one of them, or on ground, is a plane ball unless a `track` entr
 `[[pairs.group]]` (`bases`: patterns of pair base names, the nets <base>_P / <base>_N): the board's one declaration of
 its differential pairs, which rules.len_rules and the fan-out check read too. A pair counts for a BGA when each of
 its two nets is on exactly one signal ball of it: the two leave on one layer (the assignment), by one side (judged by
-the geometry step and the check). fan.toml declares no pairs (its `[pairs]` and `[[bga.<ref>.pair]]` of issue 74 are
-refused with a pointer to board.toml).
+the geometry step and the check); since issue 160 as one unit where they can (fan.toml [pairs], model.py). fan.toml
+declares no pairs (`[[bga.<ref>.pair]]` and any `[pairs]` key but join and uncoupled, as issue 74 had them,
+are refused with a pointer to board.toml).
 """
-import fnmatch, json, math, os, re, tomllib
+import fnmatch, itertools, json, math, os, re, tomllib
 
 from Tools.KiCadDesignTools.core import config
 
 SIDES = ("N", "E", "S", "W")
 CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
-COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0}
+COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0}
+PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
+PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
+BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
+                      # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
@@ -265,6 +279,43 @@ def need_vias(B):
             n[b.net] = n.get(b.net, 0) + 1
             pol[b.net] = B.planes[b.policy]
     return {net: (k, int(math.ceil(k / pol[net]["ratio"] - 1e-9))) for net, k in sorted(n.items())}
+
+
+# ---------------------------------------------------------------------------------------------------- pairs (issue 160)
+def walks(B, L, start, J, banned=frozenset()):
+    """The lattice paths of at most J steps from `start` on layer L, each step towards its end (a monotone path; the
+    0-step path first): along the layer's edges, through no rim node but the last, through no node of `banned`.
+    -> [tuple of nodes]."""
+    nodes, edges = set(B.nodes(L)), set(B.edges(L))
+    if start in banned or start not in nodes:
+        return []
+    out = [(start,)]
+    if B.rim_sides(L, start):
+        return out
+    for dx in range(-J, J + 1):
+        for dy in range(-J, J + 1):
+            k = abs(dx) + abs(dy)
+            if not 0 < k <= J:
+                continue
+            steps = [(1 if dx > 0 else -1, 0)] * abs(dx) + [(0, 1 if dy > 0 else -1)] * abs(dy)
+            for order in sorted(set(itertools.permutations(steps))):
+                path, ok = [start], True
+                for d in order:
+                    a = path[-1]
+                    b = (a[0] + d[0], a[1] + d[1])
+                    if (min(a, b), max(a, b)) not in edges or b in banned or B.rim_sides(L, a):
+                        ok = False
+                        break
+                    path.append(b)
+                if ok:
+                    out.append(tuple(path))
+    return out
+
+
+def pair_ready(B, p, q):
+    """Can the pair (p, q) leave as one unit at all: two signal balls of one flow class."""
+    bp, bq = B.balls[p], B.balls[q]
+    return bp.kind == "signal" and bq.kind == "signal" and bp.cls == bq.cls
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -437,8 +488,13 @@ def load(board_dir, fan_path=None, geo=None):
     if int(P.share["balls"]) < 2:
         raise FanError("%s: share.balls is %r (2 or more; share.mode = \"never\" switches sharing off)" % (fan_path, P.share["balls"]))
     P.solve["threads"] = max(1, min(4, int(P.solve["threads"])))
-    if "pairs" in fan:
-        raise FanError("%s: [pairs]: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml" % fan_path)
+    bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
+    if bad:
+        raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
+                       "[pairs] takes join and uncoupled (issue 160)" % (fan_path, ", ".join(bad)))
+    P.pairs = {k: float(v) for k, v in dict(PAIRS, **fan.get("pairs", {})).items()}
+    if any(v <= 0 for v in P.pairs.values()):
+        raise FanError("%s: [pairs] %s: every value > 0" % (fan_path, P.pairs))
     P.pair_decls = list(cfg.get("pairs.group", []))
     for d in P.pair_decls:
         if not isinstance(d.get("bases"), list) or not all(isinstance(b, str) for b in d["bases"]):
@@ -777,4 +833,6 @@ def _bga(P, ref, spec, geo, fan):
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
         ba.layers, bb.layers = list(common), list(common)
+    # issue 160: how many lattice steps each track of a pair may run alone before the two meet (at least one)
+    B.join = max(1, int(math.floor(P.pairs["join"] / min(B.px, B.py) + 1e-9)))
     return B

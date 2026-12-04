@@ -44,6 +44,14 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
   issue 153  a via-only ball: its via and dog-bone, no lead; a placeholder (a ball without a net the assignment
              planned): nothing drawn, not counted among the leads.
   track ends every lead's end outside the rule area with its layer, side, position and width, in order along each side.
+  issue 160  a pair the assignment leaves as one unit: where its two tracks leave the field farther apart than the
+             pair's pitch (one straight from an outermost pad, the other between two pads), the one that is not a
+             pad's straight lead moves towards the other outside the field (one 45 degree piece on the rim nodes' line,
+             or half a pitch beyond where that is not clear of other nets' pads and vias). Per pair the product has
+             "unit", "why", "uncoupled" (each track's length from its pad or via to where the two stay within
+             BEND_TOL = 1.1 pitches of each other to the end: lone(); 1.1 because at a 45 degree bend of two parallel
+             tracks a corner stands pitch / cos 22.5 = 1.082 pitches from the other), "join" (that point on P) and
+             "between" (the track ends between the two); the report lists them.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -523,6 +531,14 @@ def draw_bga(P, B, D):
                 problem("exit", "ball %s: its track end would lie inside the rule area" % name, L, last, [name])
             leads[name] = (L, _clean(pts))
             exits[name] = (L, side, end)
+        # issue 160: a pair the assignment leaves as one unit whose two tracks leave the field farther apart than the
+        # pair's pitch (one straight from an outermost pad, the other between two pads) closes up outside the field
+        for r in D.get("pairs", []):
+            if r.get("unit") and r["layer"] == L and all(n in leads for n in r["balls"]):
+                _close_up(r["balls"], leads, exits, L, p_lane, h, pad, B, min_seg, dict(
+                    w=w, s=s, h2c=h2c, rpad=rpad, rvia=rvia, rhole=rhole, net=lambda nm_: B.balls[nm_].net,
+                    pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
+                    vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())]))
     # ---- shape: 0 / 45 / 90 degree segments, 45 degree corners
     for name, (L, pts) in leads.items():
         dirs = []
@@ -704,6 +720,7 @@ def draw_bga(P, B, D):
                            "width": mm(last_w.get(name, w)), "index": k, "of": len(names), "group": b.group,
                            "pair": B.pair_base.get(name), "kind": b.kind}
     pairs = []
+    unit = {tuple(r["balls"]): r for r in D.get("pairs", [])}           # the assignment's pairs (issue 160)
     for p, n in B.pairs:
         sp, sn = stubs.get(p), stubs.get(n)
         rec = {"pair": B.pair_base[p], "balls": [p, n], "layer": None, "side": None, "beside": None, "gap": None, "ok": False}
@@ -715,6 +732,18 @@ def draw_bga(P, B, D):
             if not same:
                 problem("pair", "pair %s (%s, %s): leaves on %s by %s and on %s by %s" % (rec["pair"], p, n, sp["layer"], sp["side"],
                                                                                        sn["layer"], sn["side"]), None, None, [p, n])
+        if (p, n) in unit:                                   # issue 160: the lone lengths as drawn, what lies between
+            r = unit[p, n]
+            rec["unit"], rec["why"] = r["unit"], r["why"]
+            rec["between"] = sorted((q for q, st in stubs.items() if sp and sn and rec["ok"] and q not in (p, n) and st["layer"] == sp["layer"]
+                                     and st["side"] == sp["side"] and min(sp["index"], sn["index"]) < st["index"] < max(sp["index"], sn["index"])),
+                                    key=lambda q: _ball_key(B, q))
+            rec["uncoupled"], rec["join"] = None, None
+            if sp and sn and rec["ok"]:
+                got = lone(leads[p][1], leads[n][1], data.BEND_TOL * p_lane)
+                if got:
+                    rec["uncoupled"] = [mm(got[0]), mm(got[1])]
+                    rec["join"] = [mm(got[2][0]), mm(got[2][1])]
         pairs.append(rec)
     # ---- the product
     tracks = []
@@ -759,7 +788,9 @@ def draw_bga(P, B, D):
                    "segments": len(segs), "lead_mm": {"narrow": round(length["narrow"], 3), "wide": round(length["wide"], 3)},
                    "pairs": len(pairs), "pairs_beside": sum(1 for p in pairs if p["beside"]),
                    "pairs_split": sum(1 for p in pairs if p["side"] and not p["ok"]),
-                   "problems": {k: kinds[k] for k in sorted(kinds)}, **more}}
+                   "problems": {k: kinds[k] for k in sorted(kinds)}, **more,
+                   **({"pairs_unit": sum(1 for p in pairs if p.get("unit")),
+                       "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}}
 
 
 def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
@@ -846,6 +877,88 @@ def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
         for k, v in old.items():
             strips[k]["mid"] = v
     return False
+
+
+def _close_up(balls, leads, exits, L, pitch, h, pad, B, min_seg, K):
+    """Issue 160: the two tracks of a pair unit leave the ball field side by side in the model, but as drawn a track
+    of an outermost ball leaves straight from its pad while the other comes out between two pads (half a pitch off).
+    The one that is not a pad's straight lead (else the second) moves sideways towards the other until they are the
+    pair's pitch apart: straight out to half a pitch beyond the field's rim, one 45 degree piece, straight on to the
+    track end; the 45 degree piece starts on the line of the rim nodes, or half a pitch beyond it where that is not
+    clear of the pads and vias of other nets (K: the rule values and that copper). Moving towards the other track it
+    moves away from every other track. Nothing changes when there is no room before the track end."""
+    (L1, side, e1), (_, _, e2) = exits[balls[0]], exits[balls[1]]
+    if side != exits[balls[1]][1]:
+        return
+    dx, dy = SIDE_DIR[side]
+    lat = 0 if dx == 0 else 1                                # the index of the coordinate across the side
+    gap = abs(e1[lat] - e2[lat])
+    if gap <= pitch:
+        return
+    mover = balls[1] if len(leads[balls[1]][1]) > 2 or len(leads[balls[0]][1]) == 2 else balls[0]
+    other = balls[0] if mover == balls[1] else balls[1]
+    pts = list(leads[mover][1])
+    end, last = pts[-1], pts[-2]
+    want = exits[other][2][lat] + (pitch if exits[mover][2][lat] > exits[other][2][lat] else -pitch)
+    d = want - end[lat]
+    out = lambda p: p[0] * dx + p[1] * dy                    # the coordinate outwards
+    n = (B.ncol if dx else B.nrow) * h + (0 if pad else h)  # the rim nodes' line
+    at = lambda o, l: (o * dx, l) if lat == 1 else (l, o * dy)
+    net = K["net"](mover)
+
+    def clear(segs):
+        for a, b in segs:
+            for p, onet in K["pads"]:
+                if onet != net and _pt_seg(p, a, b) - K["rpad"] - K["w"] / 2.0 < K["s"] - 0.5:
+                    return False
+            for p, onet in K["vias"]:
+                dist = _pt_seg(p, a, b) - K["w"] / 2.0
+                if onet != net and (dist - K["rvia"] < K["s"] - 0.5 or dist - K["rhole"] < K["h2c"] - 0.5):
+                    return False
+        return True
+    for o0 in (n, n + h):
+        if o0 + abs(d) + min_seg > out(end) or o0 - out(last) < min_seg:
+            continue
+        a, b, e = at(o0, last[lat]), at(o0 + abs(d), last[lat] + d), at(out(end), end[lat] + d)
+        if clear([(last, a), (a, b), (b, e)]):
+            leads[mover] = (L, _clean(pts[:-1] + [a, b, e]))
+            exits[mover] = (L1, side, e)
+            return
+
+
+def _along(pts, step):
+    """Points along a polyline every `step` (and its last point), each with the length from its start."""
+    out, run = [], 0.0
+    for a, b in zip(pts, pts[1:]):
+        ln = math.hypot(b[0] - a[0], b[1] - a[1])
+        k = max(1, int(math.ceil(ln / step)))
+        for i in range(k):
+            out.append(((a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k), run + ln * i / k))
+        run += ln
+    out.append((tuple(pts[-1]), run))
+    return out
+
+
+def lone(pa, pb, limit, step=None):
+    """Issue 160: how far each of a pair's two tracks runs alone. pa, pb: the two polylines from the pad or via to the
+    track end; limit: the largest centre distance that counts as together (PAIR_TOL times the pair's pitch). The
+    tracks are together from the first point of each after which every point of it stays within `limit` of the other
+    track. -> (length of a alone, length of b alone, the point where a joins) or None when the two are not together
+    at their ends. Any unit: the lengths in the units of the points (step: the sampling, default limit / 20)."""
+    step = step or limit / 20.0
+    out = []
+    for p, q in ((pa, pb), (pb, pa)):
+        segs = list(zip(q, q[1:]))
+        far = None
+        pts = _along(p, step)
+        for k, (x, _) in enumerate(pts):
+            if min(_pt_seg(x, a, b) for a, b in segs) > limit + 1e-9:
+                far = k
+        if far == len(pts) - 1:
+            return None
+        k = 0 if far is None else far + 1
+        out.append(pts[k])
+    return out[0][1], out[1][1], out[0][0]
 
 
 def _ball_key(B, name):
@@ -966,7 +1079,13 @@ def report(P, prod):
             w("差分对 %d 对：线头相邻 %d 对，同层同边但不相邻 %d 对，不同层或不同出 %d 对" % (
                 T["pairs"], T["pairs_beside"], sum(1 for p in D["pairs"] if p["ok"] and not p["beside"]), T["pairs_split"]))
             for p in D["pairs"]:
-                if p["ok"] and not p["beside"]:
+                if "unit" in p:                              # issue 160: every pair, as drawn
+                    w("  %s（%s / %s）：%s %s，%s；未并行 %s；线头中心距 %s%s" % (
+                        p["pair"], p["balls"][0], p["balls"][1], "/".join(sorted(set(p["layer"] or ["-"]))), "/".join(sorted(set(p["side"] or ["-"]))),
+                        "成对出" if p["unit"] else "拆开出（%s）" % product.WHY.get(p["why"], p["why"]),
+                        "%.3f / %.3f mm（并上于 %s）" % (p["uncoupled"][0], p["uncoupled"][1], p["join"]) if p["uncoupled"] else "两根到线头也没并上",
+                        "%.4f" % p["gap"] if p["gap"] is not None else "-", "，中间夹着 " + "、".join(p["between"]) if p["between"] else ""))
+                elif p["ok"] and not p["beside"]:
                     w("  不相邻：%s（%s，%s）%s %s，两线头相距 %.4f" % (p["pair"], p["balls"][0], p["balls"][1], p["layer"][0], p["side"][0], p["gap"]))
         if D["ties"]["skipped"]:
             why = collections.Counter(("异网络过孔" if "via" in x["why"] else "走线" if "track" in x["why"] else "焊盘") for x in D["ties"]["skipped"])

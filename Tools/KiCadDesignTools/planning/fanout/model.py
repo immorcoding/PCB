@@ -18,7 +18,8 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
               the other layers from lattice point to lattice point between the vias; it ends at a rim node of a side
               the class may leave by.
   constraints a strip between two obstacles takes cap[n] tracks, n = how many of the two are there (pads: fixed;
-              vias: v); a via closes its site on the pad layer; a pair leaves on one layer or stays in together.
+              vias: v); a via closes its site on the pad layer; a pair leaves on one layer or stays in together;
+              issue 160: a pair unit takes two tracks of each strip on its way (below).
   issue 153   the balls of a [[bga.<ref>.plane]] net: h[b] = sum_s a[b, s] <= 1 (its own dog-bone or none); at most
               per_via of them on a via u[s, net], which is there only with one; a tie x between two orthogonal
               neighbours of the net (reach >= 1) takes the pad-layer strip between them (its capacity times 1 - x)
@@ -31,7 +32,8 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
   objective   balls out (weight OUT), then, far below it: shared vias, signal vias, the distance of each stub to
               its group's target, the path length (fan.toml [cost]); issue 153: [cost] tied per ball of a [[plane]]
               net without its own dog-bone, [cost] share per ball more than one on such a net's via, [cost] channel
-              per soft channel site with a via. --capacity: balls out only (the survey's count).
+              per soft channel site with a via; issue 160: [cost] split per pair not left as a unit. --capacity:
+              balls out only (the survey's count).
   stop        when no further ball can get out (prove = "count": the gap below half a ball) or at the optimum
               (prove = "all"), or at the time limit with the best found.
 
@@ -47,6 +49,20 @@ fewer balls out than the count (its time limit), the counting solve's assignment
 After the main model the vias and layers are fixed and each
 layer's tracks are re-solved as an integral least-cost flow, which is what product.py cuts into one path per ball.
 A pair whose two paths then end on two sides gets a flow of its own that leaves by one side (route).
+
+Differential pairs as one unit (issue 160; only for a BGA with pairs, else the model is as before, byte for byte): in
+the solve with the costs each pair of board.toml [[pairs.group]] (two signal balls of one line group) may leave as a
+unit. Each of its two tracks runs alone at most B.join steps (fan.toml [pairs] join / pitch, at least one) from its
+pad (pad layer) or a feed node of its via, along one of the monotone lattice ways (a variable per way, integral,
+taking one track of every strip it crosses and closing the sites it passes on the pad layer) to a node where the
+other one arrives too (mm[pair, node]); from there the unit is one path of its class's pair flow, an integral flow
+whose every unit takes two tracks of each strip (a continuous one would pass a row of one-track strips as two halves).
+A strip between two vias that holds one track holds no unit, so the model moves vias off the unit's way by itself.
+A pair that leaves otherwise costs [cost] split (the two tracks then leave as before: one layer, one side); a way
+whose estimated lone length (pad or via to its first node, then a pitch a step) exceeds [pairs] uncoupled costs half
+of it, every lone step its length. The counting solve has no units (they change no count). The paths (route) keep
+the units of the assignment far above the placeholders and make the other pairs units where that costs less than a
+split; the placeholders' level (issue 156) keeps the first level's units as hard ones.
 
 Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
 converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
@@ -120,12 +136,14 @@ def cost_bound(P, B):
         + len(B.avoid) * P.cost["channel"]
     if extra:
         total += extra
+    if B.pairs:                                              # issue 160: a pair left as two single tracks
+        total += len(B.pairs) * (P.cost["split"] + 2 * P.cost["length"] * span)
     return total
 
 
 def weights(P, B, capacity):
     if capacity:
-        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0}
+        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -133,30 +151,40 @@ def weights(P, B, capacity):
 
 
 # ---------------------------------------------------------------------------------------------------- flows
-def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None):
+def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, weight=None, integer=(), use=None, rows=None):
     """The tracks of one layer as flows, one per class in `classes` (indices of B.classes, or keys of `specs`:
     {key: {"sides", "target"}} for flows that are not a class).
 
     src: {(class, node): [(var, 1.0)]} what starts at a node. cap_terms(edge a, b) -> (cap0, [(var, k)]) the strip's
-    capacity as cap0 - sum(k * var) (or, with fixed_via, the number). Returns {class: {(a, b): (f_ab, f_ba)}},
-    {class: {node: sink var}} and, per node, the terms of everything arriving there (to close a site under a via)."""
+    capacity as cap0 - sum(k * var) (or, with fixed_via, the number). Issue 160: weight {key: tracks per unit of that
+    flow} (a pair's unit is 2), integer: the keys whose flow is integral, use {(a, b): [(var, k)]} more tracks in a
+    strip (the pairs' tracks before they meet), rows: a dict that gets each strip's terms of tracks. Returns {class:
+    {(a, b): (f_ab, f_ba)}}, {class: {node: sink var}} and, per node, the terms of everything arriving there (to
+    close a site under a via)."""
     edges = B.edges(layer)
     f, sink = {k: {} for k in classes}, {k: {} for k in classes}
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
+    weight, use = weight or {}, use or {}
     for a, b in edges:
         cap0, terms = cap_terms(a, b)
         if cap0 <= 0:
+            if use.get((a, b)):
+                M.con(use[a, b], -INF, 0.0)                  # no pair's lone track through a closed strip either
             continue
         ln = math.hypot((b[0] - a[0]) * B.px, (b[1] - a[1]) * B.py)
         both = []
         for k in classes:
-            f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln), M.var(ub=cap0, gain=-w["length"] * ln)
+            wt = float(weight.get(k, 1))
+            f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=k in integer), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=k in integer)
             f[k][a, b] = (f1, f2)
-            both += [(f1, 1.0), (f2, 1.0)]
+            both += [(f1, wt), (f2, wt)]
             bal[k, a] += [(f1, -1.0), (f2, 1.0)]
             bal[k, b] += [(f1, 1.0), (f2, -1.0)]
             arrive[a].append((f2, 1.0)), arrive[b].append((f1, 1.0))
+        both += use.get((a, b), [])
+        if rows is not None:
+            rows[a, b] = both
         M.con(both + terms, -INF, cap0)                      # both directions and every class share the strip
     for k in classes:
         c = (specs or {}).get(k) or B.classes[k]
@@ -183,6 +211,68 @@ def _in_cap(B, caps, vq):
     if c0 - c1 < c1 - c2:                                   # concave: the lower of two lines
         return c0, [[(v, float(c0 - c1)) for v in vq], [(v, float(c1 - c2)) for v in vq] + [(None, float(c1 - c2 - (c0 - c1)))]]
     return c0, None                                         # convex: needs the product of the two (see the caller)
+
+
+# ---------------------------------------------------------------------------------------------------- pairs (issue 160)
+walks, pair_ready = data.walks, data.pair_ready
+
+
+def lone_mm(B, L, ball, key, path):
+    """The model's estimate of how long a pair's track runs alone along a way: from its pad (pad layer) or via (the
+    site `key`, else the ball's fixed one) to the way's first node, then a pitch per step."""
+    b = B.balls[ball]
+    o = B.xy(b.c, b.r) if L == B.pad_layer else B.site_xy(*(key if key is not None else b._site))
+    a = B.node_xy(L, path[0])
+    return math.hypot(a[0] - o[0], a[1] - o[1]) + (len(path) - 1) * min(B.px, B.py)
+
+
+def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, limit=None, long=None):
+    """The pairs of `pairs` on layer L as units (issue 160): each track from one of its starts runs alone at most J
+    steps (a variable per way, integral, at most its start's variable) to a node where the other track arrives too
+    (mm[pair, node], the two counts equal); from there the pair is one unit of its class's pair flow.
+
+    starts: {ball: [(key, node, var)]} the nodes a ball's track may start from on L and the variable of that start
+    (a via site's z, the pad's t). gain: {pair: what one unit is worth}; lone: the cost per step alone; a way whose
+    estimated lone length (lone_mm) exceeds `limit` ([pairs] uncoupled: the fan-out check fails it) costs long[pair]
+    (half a split: both tracks so cost as much as a split). -> {"ap": {(ball, key): [(var, path)]},
+    "mm": {pair: {node: var}}, "use": {(a, b): [(var, 1.0)]}, "at": {node: [(var, 1.0)]}, "src": {(("unit", k),
+    node): [(var, 1.0)]}}."""
+    U = {"ap": collections.defaultdict(list), "mm": {}, "use": collections.defaultdict(list), "at": collections.defaultdict(list),
+         "src": collections.defaultdict(list)}
+    for p, q in pairs:
+        ways = {}
+        for b in (p, q):
+            ways[b] = [(key, var, path) for key, node, var in starts.get(b, []) for path in walks(B, L, node, J, banned)]
+        meet = sorted({w_[2][-1] for w_ in ways[p]} & {w_[2][-1] for w_ in ways[q]})
+        if not meet:
+            continue
+        k = B.balls[p].cls
+        U["mm"][p, q] = {}
+        for m in meet:
+            mm = M.var(integer=True, gain=gain[p, q])
+            U["mm"][p, q][m] = mm
+            U["src"][("unit", k), m].append((mm, 1.0))
+        for b in (p, q):
+            at_m = collections.defaultdict(list)
+            per_start = collections.defaultdict(list)
+            for key, var, path in ways[b]:
+                if path[-1] not in U["mm"][p, q]:
+                    continue
+                far = limit is not None and long and lone_mm(B, L, b, key, path) > limit + 1e-9
+                v = M.var(integer=True, gain=-lone * (len(path) - 1) - (long[p, q] if far else 0.0))
+                U["ap"][b, key].append((v, path))
+                at_m[path[-1]].append((v, 1.0))
+                per_start[key, var].append((v, 1.0))
+                for a, c in zip(path, path[1:]):
+                    U["use"][min(a, c), max(a, c)].append((v, 1.0))
+                for n in path:
+                    U["at"][n].append((v, 1.0))
+            for (key, var), terms in per_start.items():
+                if var is not None:
+                    M.con(terms + [(var, -1.0)], -INF, 0.0)  # a way from a start only when the ball starts there
+            for m, mm in U["mm"][p, q].items():
+                M.con(at_m.get(m, []) + [(mm, -1.0)], 0.0, 0.0)
+    return U
 
 
 # ---------------------------------------------------------------------------------------------------- plane nets
@@ -432,9 +522,39 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
 
+    # issue 160: a pair as one unit, in the solve with the costs (a pair that does not costs [cost] split); the
+    # placeholders' level (fixed) keeps the units of the first level, as hard ones
+    hard = [tuple(pq) for pq in fixed.get("coupled", [])] if fixed is not None else []
+    soft = [] if (capacity or fixed is not None) else [pq for pq in B.pairs if pair_ready(B, *pq)]
+    units = {}
+    for L in B.layers:
+        here = [pq for pq in soft + hard if L in B.balls[pq[0]].layers]
+        if not here:
+            continue
+        starts = {}
+        for pq in here:
+            for n in pq:
+                if L == pad:
+                    starts[n] = [(None, s, t[n]) for s in B.balls[n].corners()] if n in t else []
+                else:
+                    starts[n] = [(s, f, z[n, s, L]) for s in B.balls[n].sites if (n, s, L) in z for f in B.feed(L, s)]
+        units[L] = _pair_units(M, B, L, here, starts, {pq: w["split"] for pq in here}, B.join, lone=w["length"] * min(B.px, B.py),
+                               limit=P.pairs["uncoupled"], long={pq: w["split"] / 2 for pq in here})
+    for pq in soft:
+        if w["split"] and any(pq in U["mm"] for U in units.values()):
+            for var in ([t[pq[0]]] if pq[0] in t else []) + [var for (n, s, L), var in z.items() if n == pq[0]]:
+                M.gain(var, -w["split"])
+    for pq in hard:
+        M.con([(var, 1.0) for U in units.values() for var in U["mm"].get(pq, {}).values()], 1.0, 1.0)
+
+    def unit_keys(U):
+        keys = sorted({k for k, _ in U["src"]}) if U else []
+        return keys, {k: B.classes[k[1]] for k in keys}, {k: 2 for k in keys}, set(keys)
+
     # the pad layer: tracks between the pads, from site to site
     classes = sorted({B.balls[n].cls for n in t})
     if classes:
+        U = units.get(pad)
         src = collections.defaultdict(list)
         for n in t:
             b = B.balls[n]
@@ -443,7 +563,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
                 x = M.var()
                 row.append((x, 1.0))
                 src[b.cls, s].append((x, 1.0))
-            M.con(row + [(t[n], -1.0)], 0.0, 0.0)
+            M.con(row + [(t[n], -1.0)] + ([(var, 1.0) for var, _ in U["ap"].get((n, None), [])] if U else []), 0.0, 0.0)
 
         def top_cap(p, q):
             fl, width = B.flank(pad, p, q)
@@ -451,7 +571,15 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
             if (p, q) in tx:                                               # a chosen tie takes the strip (issue 153)
                 return cap, [(tx[p, q], float(cap))]
             return cap, []
-        _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w)
+        if U:
+            keys, specs, wts, integ = unit_keys(U)
+            for key, terms in U["src"].items():
+                src[key] += terms
+            _, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"])
+            for n, terms in U["at"].items():
+                arrive[n] += terms
+        else:
+            _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w)
         big = 4.0 * max(B.top_caps["x"][0], B.top_caps["y"][0])
         for s, terms in arrive.items():
             if s in v:
@@ -462,9 +590,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
         if L == pad:
             continue
         zl = collections.defaultdict(list)
+        U = units.get(L)
         for (n, s, LL), var in z.items():
             if LL == L:
                 zl[B.balls[n].cls, s].append((var, 1.0))
+                if U:                                        # a pair's track that meets the other one (issue 160)
+                    zl[B.balls[n].cls, s] += [(v_, -1.0) for v_, _ in U["ap"].get((n, s), [])]
         classes = sorted({k for k, _ in zl})
         if not classes:
             continue
@@ -477,6 +608,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
                 src[k, q].append((x, 1.0))
             M.con(row + [(var, -kk) for var, kk in terms], 0.0, 0.0)
         extra = []
+        rows = {}
 
         def in_cap(p, q):
             fl, width = B.flank(L, p, q)
@@ -490,12 +622,17 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
             if len(pieces) > 1:
                 extra.append((p, q, pieces[1]))
             return c0, pieces[0]
-        f, _, _ = _flows(M, B, L, classes, src, in_cap, w)
+        if U:
+            keys, specs, wts, integ = unit_keys(U)
+            for key, terms in U["src"].items():
+                src[key] += terms
+            f, _, _ = _flows(M, B, L, classes + keys, src, in_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"], rows=rows)
+        else:
+            f, _, _ = _flows(M, B, L, classes, src, in_cap, w, rows=rows)
         for p, q, piece in extra:                                          # the second line of a concave capacity
             caps = B.caps(L, B.flank(L, p, q)[1])
             rhs = caps[1] + (caps[1] - caps[2])
-            M.con([(var, 1.0) for k in classes if (p, q) in f[k] for var in f[k][p, q]] + [(var, kk) for var, kk in piece if var is not None],
-                  -INF, float(rhs))
+            M.con(rows.get((p, q), []) + [(var, kk) for var, kk in piece if var is not None], -INF, float(rhs))
 
     # a pair leaves on one layer, or neither ball leaves
     for p, q in B.pairs:
@@ -546,6 +683,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
     if B.tie_cands:
         strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
         info["ties"] = sorted(strip[e] for e, var in tx.items() if x[var] > 0.5)
+    if units:                                                # issue 160: the pairs that leave as one unit
+        info["coupled"] = sorted([p, q] for p, q in soft + hard
+                                 if sum(x[var] for U in units.values() for var in U["mm"].get((p, q), {}).values()) > 0.5)
     movers = sum(1 for n, r in raw.items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
     info["out"] = movers
     if "bound" in info:                                      # no solution has more balls out than this
@@ -554,15 +694,20 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
     return raw, info
 
 
-def route(P, B, raw, ties=()):
+def route(P, B, raw, ties=(), coupled=()):
     """Vias and layers fixed: each layer's tracks as an integral least-cost flow. -> {layer: {flow: [[a, b, n]]}},
     {layer: {flow: [[node, n]]}} sinks, {ball: node} where each path starts, [balls that found no way], {ball: flow}
-    and {ball: side} of the pairs that have a flow of their own. ties: the chosen ties [[ball, ball]], whose strips
-    no pad-layer track passes (issue 153).
+    and {ball: side} of the pairs that have a flow of their own, {layer: {P ball: unit}} the pairs that leave as one
+    unit and [pairs] whose unit crossed another track or flipped when laid out, left as two tracks (issue 160).
+    ties: the chosen ties [[ball, ball]], whose strips no pad-layer track passes (issue 153);
+    coupled: the pairs the assignment left as units (kept as such far above the placeholders; the other pairs become
+    units where that costs less than [cost] split).
 
     A pair leaves by one side. The flow of a class does not know pairs: the two tracks of one may part round a corner
     of the array. A pair found so (its two paths end on no common side) gets a flow of its own, two tracks that
-    choose one side, and the layer is solved again, until no pair is split."""
+    choose one side, and the layer is solved again, until no pair is split. A pair that leaves as a unit (issue 160)
+    is one path of its class's pair flow from the node where its two tracks meet, each of which runs alone at most
+    B.join steps to there."""
     w = dict(P.cost)
     if w["length"] <= 0:
         w["length"] = data.COST["length"]                    # a path needs a length cost to be a path
@@ -572,17 +717,28 @@ def route(P, B, raw, ties=()):
         if r["site"]:
             B.balls[n]._site = tuple(r["site"])
     blocked = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in ties}
-    flows, sinks, start, lost, own, side_of = {}, {}, {}, [], {}, {}
+    flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
+    hard = {tuple(pq) for pq in coupled}
     for L in B.layers:
         movers = [n for n, r in raw.items() if r["layer"] == L]
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
-        apart = []
-        for _ in range(len(pairs) + 1):
-            fl, sk, st, gone, mine, chosen = _route_layer(P, B, L, movers, vias, w, apart, blocked)
+        apart, nounit = [], set()
+        for _ in range(2 * len(pairs) + 1):
+            fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit)
+            if un:                                           # issue 160: a unit that, laid out, crosses or flips
+                got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
+                paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
+                                                       need=need, keep=keep)
+                bad = product.unit_faults(B, L, paths, lanes, un, cross)
+                if bad:
+                    nounit |= {tuple(un[p]["pair"]) for p in bad}
+                    continue
             ends = {}
             for k in fl:
+                if k.startswith("unit:"):                    # a unit's two tracks end together
+                    continue
                 flow = {(tuple(a), tuple(b2)): n for a, b2, n in fl[k]}
                 snk = {tuple(n): m for n, m in sk[k]}
                 starts = {n: tuple(q) for n, q in st.items() if (mine.get(n) == k if k in mine.values() else (n not in mine and str(B.balls[n].cls) == k))}
@@ -594,13 +750,18 @@ def route(P, B, raw, ties=()):
             apart += split
         flows[L], sinks[L] = fl, sk
         start.update(st), own.update(mine), side_of.update(chosen)
+        if un:
+            units[L] = un
+        crossed.update(nounit)
         lost += gone
-    return flows, sinks, start, sorted(lost), own, side_of
+    return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
-def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
-    """One layer of route(): the classes' flows, and one flow for each pair of `apart`, which chooses its side;
-    `blocked`: pad-layer strips a chosen tie takes."""
+def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset()):
+    """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
+    (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
+    `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
+    theirs crossed another track or did not stay side by side when laid out)."""
     M = Lp()
     key_of = {}
     specs = {}
@@ -611,19 +772,34 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
     classes = sorted({B.balls[n].cls for n in movers if n not in key_of}) + sorted(specs)
     src = collections.defaultdict(list)
     entry, slack = {}, {}
+    on = set(movers)
+    pl = [(p, q) for p, q in B.pairs if p in on and q in on and (p, q) not in apart and (p, q) not in nounit and pair_ready(B, p, q)]
+    n_hard = sum(1 for pq in pl if pq in hard)
     # a ball without a path costs 1e6; a placeholder (issue 156) less than that over all of them: never a real ball
-    # for any number of placeholders
-    ghost = 1e6 / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
+    # for any number of placeholders. Issue 160: a pair the assignment left as a unit is kept so above all the
+    # placeholders (each such pair worth less than a ball over all of them)
+    keep = 0.5e6 / (1 + n_hard)
+    ghost = (keep if n_hard else 1e6) / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
+    nodes_of = {}
     for n in movers:
         b = B.balls[n]
-        nodes = [s for s in b.corners() if s not in vias] if L == B.pad_layer else B.feed(L, b._site)
+        nodes_of[n] = [s for s in b.corners() if s not in vias] if L == B.pad_layer else B.feed(L, b._site)
+    U = None
+    if pl:
+        U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
+                        {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
+                        lone=w["length"] * min(B.px, B.py), limit=P.pairs["uncoupled"], long={pq: w["split"] / 2 for pq in pl})
+    for n in movers:
+        b = B.balls[n]
         slack[n] = M.var(integer=True, gain=-(ghost if b.kind == "placeholder" else 1e6))
         row = [(slack[n], 1.0)]
-        for q in nodes:
+        for q in nodes_of[n]:
             x = M.var(integer=True)
             entry[n, q] = x
             row.append((x, 1.0))
             src[key_of.get(n, b.cls), q].append((x, 1.0))
+        if U:
+            row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
 
     def cap(p, q):
@@ -635,7 +811,15 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
             return caps[sum(1 for k in fl if k in B.at)], []
         return caps[sum(1 for k in fl if k in vias)], []
     n0 = len(M.lb)
-    f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
+    if U:
+        ukeys = sorted({k for k, _ in U["src"]})
+        for key, terms in U["src"].items():
+            src[key] += terms
+        f, sk, _ = _flows(M, B, L, classes + ukeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}},
+                          weight={k: 2 for k in ukeys}, use=U["use"])
+    else:
+        ukeys = []
+        f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     pick = {}
@@ -648,7 +832,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
     if x is None:
         raise RuntimeError("%s %s: the path model gave no result (%s)" % (B.ref, L, info["message"]))
     flows, sinks, start, lost = {}, {}, {}, []
-    for k in classes:
+    for k in classes + ukeys:
         fl = []
         for (p, q), (f1, f2) in f[k].items():
             g = int(round(x[f1] - x[f2]))
@@ -656,8 +840,9 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
                 fl.append([list(p), list(q), g])
             elif g < 0:
                 fl.append([list(q), list(p), -g])
-        flows[str(k)] = fl
-        sinks[str(k)] = [[list(n), int(round(x[var]))] for n, var in sk[k].items() if x[var] > 0.5]
+        name = "unit:%d" % k[1] if k in ukeys else str(k)
+        flows[name] = fl
+        sinks[name] = [[list(n), int(round(x[var]))] for n, var in sk[k].items() if x[var] > 0.5]
     for n in movers:
         if x[slack[n]] > 0.5:
             lost.append(n)
@@ -669,7 +854,16 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
         sd = next(sd for sd, v in ys.items() if x[v] > 0.5)
         for n in k.split(":")[1:]:
             chosen[n] = sd
-    return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen
+    un = {}                                                  # issue 160: {P ball: {"pair", "meet", "ways": {ball: nodes}}}
+    for (p, q), mms in (U["mm"].items() if U else ()):
+        m = next((m for m, var in mms.items() if x[var] > 0.5), None)
+        if m is None:
+            continue
+        ways = {}
+        for n in (p, q):
+            ways[n] = next([list(nd) for nd in path] for v, path in U["ap"][n, None] if x[v] > 0.5)
+        un[p] = {"pair": [p, q], "meet": list(m), "flow": "unit:%d" % B.balls[p].cls, "ways": ways}
+    return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
 
 
 # ---------------------------------------------------------------------------------------------------- one BGA
@@ -690,7 +884,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
     if ghosts:
         raw, level2 = placeholders(P, B, raw, rec, kept, limit)
     ties = rec.get("ties", [])
-    flows, sinks, start, lost, own, side_of = route(P, B, raw, ties)
+    coupled = rec["assign"].get("coupled", [])
+    flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled)
     for n in lost:
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "placeholder"):
@@ -700,6 +895,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
            "status": rec["assign"]["status"], "message": rec["assign"]["message"]}
     if B.tie_cands:
         out["ties"] = ties
+    if B.pairs:                                              # issue 160
+        out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
     if level2 is not None:
         out["placeholders"] = level2
     return out
@@ -712,7 +909,8 @@ def placeholders(P, B, raw, rec, kept, limit):
     added, {"of", "out", "bound" (no assignment of the placeholders gets more out: proven when out), "status",
     "message", "seconds", "vars", "cons"}."""
     ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
-    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", [])}
+    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
+             "coupled": rec["assign"].get("coupled", [])}       # issue 160: the units of the first level stay units
     raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
     real = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "placeholder"
                and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))

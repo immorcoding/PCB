@@ -38,6 +38,9 @@ balls without a net may be planned like signals (`unconnected = "plan"`); data.p
 model, product.py what the product then carries. A fan.toml without those keys gives the same products as before.
 Placeholders are a second level since issue 156: the real balls are solved as without them, then the placeholders
 alone with the real balls' via sites and layers fixed; the product and the report give the two apart.
+Since issue 160 a differential pair leaves as one unit where it can (its two tracks meet within fan.toml [pairs]
+join, then side by side to the rule area's edge; one that does not costs [cost] split, never a ball): model.py has
+the model, product.py the product's `pairs`; a BGA without pairs gives the same bytes as before.
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool

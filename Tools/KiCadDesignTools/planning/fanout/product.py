@@ -53,6 +53,15 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
+Issue 160, only for a BGA with pairs: "pairs": [{"pair", "balls" [P, N], "layer", "side", "unit" (leaves as one unit),
+"meet" (the node where its two tracks meet) / "meet_pos", "alone" [steps of P, N alone], "uncoupled" [the model's
+estimate of the lone lengths, mm], "pitch" (the two exits' centre distance), "between" [balls whose exits lie between
+them], "why" (not a unit: "left", "group" (not one line group), "join" (no node within join of both), "cross" (a
+unit of it crossed another track or flipped when laid out), "room" (no
+strip room for the unit: [cost] split paid))}], totals "pairs_unit"; the product check holds a unit's two tracks on
+one path from its meeting node, side by side in every strip after it, its exits a pitch apart, its lone steps within
+join. The report lists every pair.
+
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"
@@ -69,20 +78,24 @@ SIDE_ANG = {"N": 0, "E": 2, "S": 4, "W": 6, "NE": 1, "ES": 3, "SW": 5, "NW": 7}
 
 
 # ---------------------------------------------------------------------------------------------------- paths
-def _paths(B, L, cls, flow, sinks, starts):
+def start_angle(B, L, name, n):
+    """The diagonal (1, 3, 5, 7 = NE SE SW NW) from which a ball's track comes into node n: from its pad (pad layer)
+    or its via."""
+    b = B.balls[name]
+    if L == B.pad_layer:
+        return {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[b._site]
+
+
+def _paths(B, L, cls, flow, sinks, starts, angles=None):
     """One layer, one flow class: the integral flow cut into one path per ball, no two crossing.
 
-    flow: {(a, b): n} directed; sinks: {node: n}; starts: {ball: node}. -> {ball: (nodes, lanes, sink slot)}."""
-    pad = L == B.pad_layer
-    here = collections.defaultdict(dict)                     # node -> {diagonal angle: ball}
+    flow: {(a, b): n} directed; sinks: {node: n}; starts: {ball: node}; angles (issue 160, a pair unit's flow):
+    {name: the direction 0 .. 7 its start comes from} instead of the ball's pad or via. -> {ball: (nodes, lanes,
+    sink slot)}."""
+    here = collections.defaultdict(dict)                     # node -> {angle: ball}
     for name, n in starts.items():
-        b = B.balls[name]
-        if pad:
-            ang = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
-        else:
-            s = b._site
-            ang = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[s]
-        here[n][ang] = name
+        here[n][angles[name] if angles else start_angle(B, L, name, n)] = name
     nodes = set(here) | set(sinks)
     for a, b2 in flow:
         nodes |= {a, b2}
@@ -94,6 +107,8 @@ def _paths(B, L, cls, flow, sinks, starts):
                 if ang in here[n]:
                     items.append(("in", ("src", here[n][ang])))
             else:
+                if ang in here[n]:                           # a unit that starts where a track comes in (issue 160)
+                    items.append(("in", ("src", here[n][ang])))
                 nb = (n[0] + dx, n[1] + dy)
                 asc = ang in (0, 2)                          # lane 0 is the northern / western track of a strip
                 if (n, nb) in flow:
@@ -220,13 +235,14 @@ def _meeting(T, names):
     return sorted(pairs, key=lambda pr: (index[pr[0]], index[pr[1]]))
 
 
-def embed(B, L, paths, sites, swap=True, need=None):
+def embed(B, L, paths, sites, swap=True, need=None, keep=()):
     """Every path of one layer, all flows together, laid out without crossings.
 
     paths: {ball: [nodes]}; sites: {ball: via site} (the layers other than the pad layer). The paths of one flow never
     cross (_paths); those of two flows may. Two paths that cross change tails behind the crossing when each flow may
     leave by the side the other one took (swap=True; a ball of `need`, {ball: side}, only keeps that side: the two of
-    a pair leave by one side); what cannot be undone that way is returned as crossings. The
+    a pair leave by one side; a ball of `keep`, a track of a pair unit (issue 160), keeps its tail: it never parts
+    from the other one); what cannot be undone that way is returned as crossings. The
     order of the tracks in every strip and at every sink then follows from where two paths part.
     -> (paths, lanes {ball: [[m, n] per step]} = the m-th of the n tracks in that strip, 0 the northern or western
     one; slots {ball: [m, n]} at its sink, 0 the left one seen going out; crossings [{"layer", "node", "pos", "balls"}])."""
@@ -239,7 +255,7 @@ def embed(B, L, paths, sites, swap=True, need=None):
     need = need or {}
     allowed = lambda n, new: ((need[n] in B.rim_sides(L, new[-1]) if n in need else
                                _exit_side(B, L, new[-1], B.classes[B.balls[n].cls]["sides"]) is not None)
-                              and len(set(new)) == len(new))
+                              and len(set(new)) == len(new) and n not in keep)
     limit = 4 * len(names) + 16
     while swap and limit > 0:
         limit -= 1
@@ -313,6 +329,145 @@ def _side_key(B, L, n):
 
 def _exit_side(B, L, n, allowed):
     return next((s for s in B.rim_sides(L, n) if s in allowed), None)
+
+
+# ---------------------------------------------------------------------------------------------------- pairs (issue 160)
+def unloop(nodes):
+    """A path without a node twice: a pair's track that goes back along the way it came to the meeting node (a unit
+    leaving the way one of its tracks arrived) is cut short there."""
+    out = []
+    for n in nodes:
+        if n in out:
+            out = out[:out.index(n) + 1]
+        else:
+            out.append(n)
+    return out
+
+
+def unit_angle(B, L, name, way):
+    """Where a pair unit's start lies for cutting its flow into paths: the direction its first track comes into the
+    meeting node from (over the last strip of its way, or from its pad or via)."""
+    if len(way) > 1:
+        m, prev = way[-1], way[-2]
+        return ANG.index((prev[0] - m[0], prev[1] - m[1]))
+    return start_angle(B, L, name, way[-1])
+
+
+def pair_records(B, balls, units, vias, crossed=()):
+    """The product's pairs (issue 160): per pair its layer, side, whether it leaves as one unit, where its two tracks
+    meet and how many steps each runs alone, the model's estimate of the lone lengths (pad or via to the first node,
+    then a pitch per step), the two exits' centre distance and the tracks whose exits lie between, and why a pair is
+    not a unit ("left", "group", "join", "room", "cross": a unit of it crossed another track or did not stay side by
+    side when laid out, so the paths left it as two tracks)."""
+    unit_of = {n: u for us in units.values() for u in us.values() for n in u["pair"]}
+    recs = []
+    for p, q in B.pairs:
+        dp, dq = balls[p], balls[q]
+        L = dp["layer"] if dp["layer"] == dq["layer"] else None
+        rec = {"pair": B.pair_base[p], "balls": [p, q], "layer": L, "side": None, "unit": p in unit_of, "meet": None,
+               "meet_pos": None, "alone": None, "uncoupled": None, "pitch": None, "between": [], "why": None}
+        if dp["exit"] and dq["exit"]:
+            ep, eq = dp["exit"], dq["exit"]
+            rec["side"] = ep["side"] if ep["side"] == eq["side"] else None
+            rec["pitch"] = round(math.hypot(ep["pos"][0] - eq["pos"][0], ep["pos"][1] - eq["pos"][1]), 4)
+            if rec["side"] and L:
+                ax = 0 if ep["side"] in "NS" else 1
+                lo, hi = sorted([ep["pos"][ax], eq["pos"][ax]])
+                rec["between"] = sorted(n for n, d in balls.items() if n not in (p, q) and d["layer"] == L and d["exit"]
+                                        and d["exit"]["side"] == ep["side"] and lo + 1e-6 < d["exit"]["pos"][ax] < hi - 1e-6)
+        if rec["unit"]:
+            u = unit_of[p]
+            rec["meet"], rec["meet_pos"] = list(u["meet"]), list(B.node_xy(L, tuple(u["meet"])))
+            rec["alone"] = [len(u["ways"][n]) - 1 for n in (p, q)]
+            est = []
+            for n in (p, q):
+                b, a = B.balls[n], tuple(u["ways"][n][0])
+                x0 = B.xy(b.c, b.r) if L == B.pad_layer else B.site_xy(*balls[n]["via"]["site"])
+                x1 = B.node_xy(L, a)
+                est.append(round(math.hypot(x1[0] - x0[0], x1[1] - x0[1]) + (len(u["ways"][n]) - 1) * min(B.px, B.py), 4))
+            rec["uncoupled"] = est
+        elif not (dp["layer"] and dq["layer"]):
+            rec["why"] = "left"
+        elif [p, q] in crossed:
+            rec["why"] = "cross"
+        elif not data.pair_ready(B, p, q):
+            rec["why"] = "group"
+        else:
+            ends = []
+            for n in (p, q):
+                d = balls[n]
+                starts = [s for s in B.balls[n].corners() if s not in vias] if L == B.pad_layer else B.feed(L, tuple(d["via"]["site"]))
+                ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, B.join, vias if L == B.pad_layer else frozenset())})
+            rec["why"] = "room" if ends[0] & ends[1] else "join"
+        recs.append(rec)
+    return recs
+
+
+WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点",
+       "room": "通道里没有宽 2 的路（拆开出，代价 [cost] split）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出"}
+
+
+def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
+    """One layer of the solver's result as one path per ball: each flow cut into its paths (a pair unit's flow into
+    one path per unit, its two tracks each its way to the meeting node, then that path). here(ball): the ball leaves
+    on L. -> (paths {ball: [nodes]}, need {ball: side} the pairs' one side, keep: the balls of the units)."""
+    got = {}
+    for k, fl in per_cls.items():
+        flow = {(tuple(a), tuple(b2)): n for a, b2, n in fl}
+        sinks = {tuple(n): m for n, m in sinks_L[k]}
+        if k.startswith("unit:"):                            # issue 160: the pairs that leave as one unit
+            un = {p: u for p, u in units_L.items() if u["flow"] == k}
+            angles = {p: unit_angle(B, L, p, [tuple(q) for q in u["ways"][p]]) for p, u in un.items()}
+            for p, (path, _, _) in _paths(B, L, k, flow, sinks, {p: tuple(u["meet"]) for p, u in un.items()}, angles).items():
+                for name in un[p]["pair"]:
+                    got[name] = unloop([tuple(q) for q in un[p]["ways"][name]] + [tuple(q) for q in path[1:]])
+            continue
+        starts = {name: tuple(n) for name, n in start.items() if here(name) and
+                  (own.get(name) == k if k.startswith("pair:") else (name not in own and B.balls[name].cls == int(k)))}
+        for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
+            got[name] = path
+    ok = lambda n: [sd for sd in B.rim_sides(L, tuple(got[n][-1])) if sd in B.classes[B.balls[n].cls]["sides"]]
+    need = {}                                                 # a pair leaves by one side, and keeps it
+    for p, q in B.pairs:
+        if p in got and q in got:
+            common = [chosen[p]] if p in chosen else [sd for sd in ok(p) if sd in ok(q)]
+            if common:
+                need[p] = need[q] = common[0]
+    return got, need, {n for u in units_L.values() for n in u["pair"]}
+
+
+def unit_faults(B, L, paths, lanes, units_L, crossings):
+    """Issue 160: the units of one layer whose two tracks, as laid out, are not side by side in the same order on
+    every strip after their meeting node, cross another track, or turn back within one cell (a U-turn: no room for
+    the inner and the outer track of a pair at the fine pitches). -> {P ball of such a unit}."""
+    bad = set()
+    crossed = {n for c in crossings for n in c["balls"]}
+    for p, u in units_L.items():
+        a, b = u["pair"]
+        if a in crossed or b in crossed or a not in paths or b not in paths:
+            bad.add(p)
+            continue
+        na, nb = [tuple(x) for x in paths[a]], [tuple(x) for x in paths[b]]
+        m = tuple(u["meet"])
+        if m not in na or m not in nb or na[na.index(m):] != nb[nb.index(m):]:
+            bad.add(p)
+            continue
+        ia, ib = na.index(m), nb.index(m)
+        d = [(y[0] - x[0], y[1] - x[1]) for x, y in zip(na[ia:], na[ia + 1:])]
+        if any(d[i] == (-d[i + 2][0], -d[i + 2][1]) for i in range(len(d) - 2)):
+            bad.add(p)                                        # a U-turn within one cell: two tracks cannot be drawn so
+            continue
+        sides = set()
+        for i in range(len(na) - 1 - ia):
+            la, lb = lanes[a][ia + i], lanes[b][ib + i]
+            s0, s1 = na[ia + i], na[ia + i + 1]
+            asc = s1[0] > s0[0] or s1[1] < s0[1]
+            if abs(la[0] - lb[0]) != 1:
+                sides.add(None)
+            sides.add((la[0] > lb[0]) == asc)
+        if len(sides) > 1:
+            bad.add(p)
+    return bad
 
 
 # ---------------------------------------------------------------------------------------------------- the product
@@ -400,23 +555,11 @@ def _build_bga(P, B, R):
     # one path per ball: each flow cut into its paths, then all the flows of a layer laid out together
     crossings = []
     own, chosen = R.get("own", {}), R.get("side", {})        # the pairs that have a flow of their own, and its side
+    units = R.get("units", {})
     for L, per_cls in R["flows"].items():
-        got = {}
-        for k, fl in per_cls.items():
-            flow = {(tuple(a), tuple(b2)): n for a, b2, n in fl}
-            sinks = {tuple(n): m for n, m in R["sinks"][L][k]}
-            starts = {name: tuple(n) for name, n in R["start"].items() if balls[name]["layer"] == L and
-                      (own.get(name) == k if k.startswith("pair:") else (name not in own and B.balls[name].cls == int(k)))}
-            for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
-                got[name] = path
-        ok = lambda n: [sd for sd in B.rim_sides(L, tuple(got[n][-1])) if sd in B.classes[B.balls[n].cls]["sides"]]
-        need = {}                                             # a pair leaves by one side, and keeps it
-        for p, q in B.pairs:
-            if p in got and q in got:
-                common = [chosen[p]] if p in chosen else [sd for sd in ok(p) if sd in ok(q)]
-                if common:
-                    need[p] = need[q] = common[0]
-        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need)
+        got, need, keep = layer_paths(B, L, per_cls, R["sinks"][L], R["start"], own, chosen, units.get(L, {}),
+                                      lambda n: balls[n]["layer"] == L)
+        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep)
         crossings += cross
         for name, path in paths.items():
             d = balls[name]
@@ -484,6 +627,9 @@ def _build_bga(P, B, R):
                              "seconds": L2["seconds"], "left": g_left}
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {}
+    if B.pairs:                                              # issue 160
+        D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])])
+        totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -522,7 +668,7 @@ def dumps(prod):
             end = "" if k == keys[-1] else ","
             if k == "balls":
                 o.append('   "balls": {\n' + ",\n".join('    %s: %s' % (j(n), j(D[k][n])) for n in D[k]) + "\n   }" + end)
-            elif k in ("vias", "shared") and D[k]:
+            elif k in ("vias", "shared", "pairs") and D[k]:
                 o.append('   %s: [\n' % j(k) + ",\n".join("    " + j(v) for v in D[k]) + "\n   ]" + end)
             elif k == "groups" and D[k]:
                 o.append('   "groups": {\n' + ",\n".join('    %s: %s' % (j(n), j(g)) for n, g in D[k].items()) + "\n   }" + end)
@@ -692,6 +838,37 @@ def verify(P, prod):
                 say("pair %s / %s: layers %s / %s" % (p, q, D["balls"][p]["layer"], D["balls"][q]["layer"]))
             elif D["balls"][p]["exit"] and D["balls"][q]["exit"] and D["balls"][p]["exit"]["side"] != D["balls"][q]["exit"]["side"]:
                 say("pair %s / %s: sides %s / %s" % (p, q, D["balls"][p]["exit"]["side"], D["balls"][q]["exit"]["side"]))
+        step = B.rules["track"] + B.rules["clearance"]
+        for r in D.get("pairs", []):                         # issue 160: a unit's two tracks side by side to the end
+            p, q = r["balls"]
+            dp, dq = D["balls"][p], D["balls"][q]
+            if not r["unit"]:
+                continue
+            np_, nq = [tuple(x) for x in dp["nodes"] or []], [tuple(x) for x in dq["nodes"] or []]
+            m = tuple(r["meet"])
+            if dp["layer"] != dq["layer"] or m not in np_ or m not in nq:
+                say("pair %s: a unit whose tracks do not both reach its meeting node %s" % (r["pair"], list(m)))
+                continue
+            ip, iq = np_.index(m), nq.index(m)
+            if np_[ip:] != nq[iq:]:
+                say("pair %s: its two tracks part after they meet at %s" % (r["pair"], list(m)))
+                continue
+            if max(ip, iq) > B.join:
+                say("pair %s: %d / %d steps alone, join allows %d" % (r["pair"], ip, iq, B.join))
+            if dp.get("lanes") is not None and dq.get("lanes") is not None:
+                order = set()
+                for i in range(len(np_) - 1 - ip):
+                    a, c = dp["lanes"][ip + i], dq["lanes"][iq + i]
+                    s0, s1 = np_[ip + i], np_[ip + i + 1]
+                    order.add((a[0] > c[0]) == (s1[0] > s0[0] or s1[1] < s0[1]))
+                    if abs(a[0] - c[0]) != 1:
+                        say("pair %s: not side by side in the strip %s-%s (lanes %d, %d of %d)" % (
+                            r["pair"], list(np_[ip + i]), list(np_[ip + i + 1]), a[0], c[0], a[1]))
+                        break
+                if len(order) > 1:
+                    say("pair %s: its two tracks change sides after they meet" % r["pair"])
+            if dp["exit"] and dq["exit"] and abs(r["pitch"] - step) > 1e-3:
+                say("pair %s: its two exits %.4f apart, the pitch is %.4f" % (r["pair"], r["pitch"], step))
         movers = [n for n, b in B.balls.items() if b.kind in data.MOVERS]
         left = sorted(n for n in movers if not is_out(B.balls[n].kind, D["balls"][n]))
         if sorted(D["left"]) != left:
@@ -832,6 +1009,17 @@ def report(P, prod, problems=()):
                     c["from"], c["to"], P.cost["channel"], len(c["sites"]), len(c["used"]),
                     "：" + " ".join(str(s) for s in c["used"]) if c["used"] else ""))
         _report_more(w, P, B, D)
+        if D.get("pairs"):                                   # issue 160
+            pr = D["pairs"]
+            w("差分对 %d 对：成对出（一条宽 2 的路）%d 对，拆开出 %d 对；每根单独走至多 %d 步（join %g mm）后会合" % (
+                len(pr), sum(1 for r in pr if r["unit"]), sum(1 for r in pr if not r["unit"]), B.join, P.pairs["join"]))
+            for r in pr:
+                w("  %s（%s / %s）：%s %s 边，%s；线头中心距 %s%s" % (
+                    r["pair"], r["balls"][0], r["balls"][1], r["layer"] or "-", r["side"] or "-",
+                    "会合点 %s，单独走 %d / %d 步，未并行约 %.2f / %.2f mm（估计）" % (r["meet"], r["alone"][0], r["alone"][1], *r["uncoupled"])
+                    if r["unit"] else "拆开出：" + WHY[r["why"]],
+                    "%.4f" % r["pitch"] if r["pitch"] is not None else "-",
+                    "，中间夹着 " + "、".join(r["between"]) if r["between"] else ""))
         if D["boundary"]:
             w("自己的铜皮块里没有过孔位的电源球（贴着块的边界，放开到任意位）：" + "，".join(D["boundary"]))
         if D["pins"]:

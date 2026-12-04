@@ -25,7 +25,14 @@ Failures (each listed with its place; exit 1 when there is one):
               via or pad (another pad ends the way: a top-layer tie to the next ball is not a via, and neither is
               the next ball's dog-bone, which starts where the tie ends, inside that pad; since issue 75, whose
               geometry draws such ties); a via in the pad counts
-  pair        a declared pair whose balls leave the rule area on different layers or by different sides
+  pair        a declared pair whose balls leave the rule area on different layers or by different sides; since issue
+              160 also, on one layer: its two track ends (where each track crosses the rule area's edge, its outer end)
+              more than PAIR_TOL = 1.05 times the pair's pitch (the rule area's track + clearance) apart, another
+              net's track or via between the two ends (or between the two points where they cross the edge), a track
+              that runs alone (from its pad or via to where the two stay within BEND_TOL pitches to the end,
+              geometry.lone) longer than fan.toml [pairs] uncoupled, and a pair the assignment (fan_assign.json, when
+              there) left as two tracks, with its reason; per pair the report lists the ends' distance, what lies
+              between, the lone lengths and where they join
   capacity    a strip of the ball field with more tracks through it than it has room for: on the pad layer between two
               neighbouring ball positions, on the other signal layers between two neighbouring via sites (the cell
               centres); the room is data.strip_cap with the rule's track width and clearance beside the obstacles that
@@ -344,6 +351,94 @@ def used_more(B):
     return tuple(k for k in MORE if k in kinds)
 
 
+def _lead(cu, net, layer, start, rect):
+    """A ball's track on its exit layer as one polyline, from its pad or via to where it leaves the rule area: the
+    net's segments on that layer reached from the ball's pad (`start`); the one segment that crosses the rule area's
+    edge (its outer end is the track end), then the segments chained end to end back from its inner end to where the
+    chain stops (the via or the pad). -> [points] or None (no such segment, or more than one)."""
+    segs = [cu.segs[k] for t, k in cu.reach(net, start, lambda it: True) if t == "s" and cu.segs[k][1] == layer]
+    ends = collections.defaultdict(list)
+    key = lambda p: (round(p[0], 3), round(p[1], 3))
+    for i, s in enumerate(segs):
+        ends[key(s[2])].append(i), ends[key(s[3])].append(i)
+    cross = [i for i, s in enumerate(segs) if outside(s[2], rect) != outside(s[3], rect)]
+    if len(cross) != 1:
+        return None
+    s = segs[cross[0]]
+    pts, used = ([tuple(s[2]), tuple(s[3])] if outside(s[2], rect) else [tuple(s[3]), tuple(s[2])]), {cross[0]}
+    while True:
+        nxt = [i for i in ends[key(pts[-1])] if i not in used]
+        if len(nxt) != 1:
+            break
+        i = nxt[0]
+        used.add(i)
+        s = segs[i]
+        pts.append(tuple(s[3]) if key(s[2]) == key(pts[-1]) else tuple(s[2]))
+    return pts[::-1]
+
+
+def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, planned):
+    """Issue 160, one pair on the board: its two track ends at most PAIR_TOL times the pair's pitch (the rule area's
+    track + clearance) apart with no other net's track or via between them, and how far each track runs alone (from
+    its pad or via to where the two stay together, geometry.lone) against fan.toml [pairs] uncoupled. A pair the
+    assignment did not leave as one unit (fan_assign.json, when there) fails with the assignment's reason. Appends
+    to `fails`; -> the pair's numbers."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry, product
+    pitch = B.rules["track"] + B.rules["clearance"]
+    rec = {"pair": base, "balls": [p, n], "layer": layer, "pitch": None, "between": [], "uncoupled": None, "join": None, "unit": None}
+    why = []
+    lp, ln = _lead(cu, B.balls[p].net, layer, pad_item[p], rect), _lead(cu, B.balls[n].net, layer, pad_item[n], rect)
+    if planned:
+        r = next((r for r in planned if r["balls"] == [p, n]), None)
+        if r is not None:
+            rec["unit"] = r["unit"]
+            if not r["unit"]:
+                why.append("the assignment leaves it as two tracks: %s" % product.WHY.get(r["why"], r["why"]))
+    if lp is None or ln is None:
+        why.append("its tracks on %s do not form one line each from the ball to the track end" % layer)
+    else:
+        ep, en = lp[-1], ln[-1]
+        rec["pitch"] = r4(math.hypot(ep[0] - en[0], ep[1] - en[1]))
+        if rec["pitch"] > data.PAIR_TOL * pitch + 1e-6:
+            why.append("track ends %.4f apart, the pair's pitch %.4f" % (rec["pitch"], pitch))
+        # between the two ends, and between the two points where the tracks leave the rule area
+        gates = [(ep, en)]
+        cross = []
+        for pts in (lp, ln):
+            k = next((i for i in range(len(pts)) if outside(pts[i], rect)), None)
+            if k:
+                a, c = pts[k - 1], pts[k]
+                for lim_k, lim in ((0, rect[0]), (0, rect[2]), (1, rect[1]), (1, rect[3])):
+                    if (a[lim_k] - lim) * (c[lim_k] - lim) < 0:
+                        t = (lim - a[lim_k]) / (c[lim_k] - a[lim_k])
+                        cross.append((a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])))
+                        break
+        if len(cross) == 2:
+            gates.append(tuple(cross))
+        hit = set()
+        for a, c in gates:
+            for k, (net, lay, s0, s1, w) in enumerate(cu.segs):
+                if lay == layer and net not in (B.balls[p].net, B.balls[n].net) and \
+                        geometry._seg_seg(a, c, s0, s1) <= w / 2 + EPS:
+                    hit.add(net)
+            for net, pos, d, _ in cu.vias:
+                if net not in (B.balls[p].net, B.balls[n].net) and seg_dist(pos, a, c) < d / 2 - EPS:
+                    hit.add(net + " (via)")
+        rec["between"] = sorted(hit)
+        if hit:
+            why.append("between its two ends: %s" % ", ".join(rec["between"]))
+        got = geometry.lone(lp, ln, data.BEND_TOL * pitch, step=0.005)
+        if got is None:
+            why.append("its two tracks are not together at their ends")
+        else:
+            rec["uncoupled"], rec["join"] = [r4(got[0]), r4(got[1])], pt(got[2])
+            if max(got[0], got[1]) > cfg_pairs["uncoupled"] + 1e-6:
+                why.append("runs alone %.3f / %.3f mm, [pairs] uncoupled %g" % (got[0], got[1], cfg_pairs["uncoupled"]))
+    if why:
+        fails.append({"pair": base, "balls": [p, n], "layer": layer, "why": why, "pitch": rec["pitch"], "uncoupled": rec["uncoupled"]})
+    return rec
+
+
 def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     """plan: the assignment's BGA (fan_assign.json), read only for the placeholders (unconnected = "plan")."""
     area, rect = rule_area(b, pr, B)
@@ -475,7 +570,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     for name, x in B.balls.items():
         if x.kind in ("signal", "track"):
             net_balls[x.net].append(name)
-    pairs = []
+    pairs, pair_info = [], []
     for base in bases:
         bp, bn = net_balls.get(base + "_P"), net_balls.get(base + "_N")
         if not bp or not bn:
@@ -489,6 +584,9 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             continue                                               # a ball that does not get out: no_exit says so
         if lp != ln or sp != sn:
             fail["pair"].append({"pair": base, "balls": [sorted(bp), sorted(bn)], "layers": [lp, ln], "sides": [sp, sn]})
+        elif len(bp) == 1 and len(bn) == 1 and len(lp) == 1:
+            pair_info.append(_pair_ends(B, cu, base, bp[0], bn[0], lp[0], rect, pad_item, P.pairs, fail["pair"],
+                                        (plan or {}).get("pairs")))
     # vias of the rule area, the via sites they stand on
     w, s, h2c = B.rules["track"], B.rules["clearance"], B.rules["hole_clearance"]
     in_area = [k for k, v in enumerate(cu.vias) if not outside(v[1], rect)]
@@ -605,7 +703,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
            "movers": len(movers), "balls_out": len(out), "by_layer": by_layer,
            "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
            "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
-           "pairs": pairs, "strips_used": dict(used), "strips_full": full,
+           "pairs": pairs, "pair_ends": pair_info, "strips_used": dict(used), "strips_full": full,
            "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
     for k in ("via", "placeholder"):                         # issue 153: only where there are any
         if kinds.get(k):
@@ -631,13 +729,15 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
     res = {"tool": "planning.fanout.check", "board": b.path.replace("\\", "/"), "fan": P.fan_path.replace("\\", "/"),
            "pair_bases": bases, "bga": {}}
     plan = None
+    path = assignment or os.path.join(P.home, "fan_assign.json")
     if any(x.kind == "placeholder" for B in P.bgas.values() for x in B.balls.values()):
-        path = assignment or os.path.join(P.home, "fan_assign.json")
         try:
             plan = json.load(open(path, encoding="utf-8"))["bga"]
         except FileNotFoundError:
             raise data.FanError("no %s: the check holds the board against the placeholders of the assignment (unconnected "
                                 "= \"plan\"; --assign FILE names another)" % path)
+    elif any(B.pairs for B in P.bgas.values()) and os.path.isfile(path):
+        plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
@@ -668,6 +768,12 @@ def report(res):
         if D["off_site"]:
             w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
         w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
+        for e in D.get("pair_ends", []):                     # issue 160: per pair, as on the board
+            w("  %s（%s / %s）%s：线头中心距 %s，%s；未并行 %s%s" % (
+                e["pair"], e["balls"][0], e["balls"][1], e["layer"], "%.4f" % e["pitch"] if e["pitch"] is not None else "-",
+                "中间夹着 " + "、".join(e["between"]) if e["between"] else "中间没有别的线或过孔",
+                "%.3f / %.3f mm（并上于 %s）" % (e["uncoupled"][0], e["uncoupled"][1], e["join"]) if e["uncoupled"] else "-",
+                "" if e["unit"] is None else "；分配步%s" % ("成对出" if e["unit"] else "拆开出")))
         w("通道：用到的 %s；正好满的 %d 条（只列出）" % ("，".join("%s %d 条" % kv for kv in sorted(D["strips_used"].items())) or "无", D["strips_full"]))
         if "via_only" in D:
             w("只要过孔的球：%d 个，接到自己过孔的 %d 个" % (D["via_only"]["balls"], D["via_only"]["with_via"]))
@@ -700,6 +806,8 @@ def report(res):
                 elif k == "placeholder":
                     w("  占位 %s 的%s %s（%.4f, %.4f）上有 %s 的过孔" % (f["ball"], "过孔位" if f["what"] == "via site" else "焊盘层的线经过的位",
                                                             f["site"], f["pos"][0], f["pos"][1], f["net"]))
+                elif k == "pair" and "why" in f:                 # issue 160
+                    w("  %s（%s / %s）%s：%s" % (f["pair"], f["balls"][0], f["balls"][1], f["layer"], "；".join(f["why"])))
                 elif k == "pair":
                     w("  %s：%s / %s，层 %s / %s，出口边 %s / %s" % (f["pair"], ",".join(f["balls"][0]), ",".join(f["balls"][1]),
                                                            "+".join(f["layers"][0]), "+".join(f["layers"][1]),

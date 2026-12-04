@@ -21,7 +21,9 @@ via sites (i, j) at ((i - 2.5) * 0.65, (j - 2.5) * 0.65); every via 0.30 / 0.15,
         E   S14   S15   S16   S17   S18
 
     CK_P  via at site (1, 1) (-0.975, -0.975); L3 (-0.975, -0.975) -> (-1.3, -0.65) -> (-3.0, -0.65): west
-    CK_N  via at site (1, 3) (-0.975, 0.325); L3 (-0.975, 0.325) -> (-1.3, 0) -> (-3.0, 0): west
+    CK_N  via at site (1, 3) (-0.975, 0.325); L3 (-0.975, 0.325) -> (-1.3, 0) -> (-1.3, -0.47) -> (-3.0, -0.47): west
+          beside CK_P (issue 160: the two ends 0.18 apart, the pair's pitch 0.09 + 0.09, nothing between; CK_N alone
+          0.4596 + 0.452 = 0.912 mm until it stays within 1.1 pitches of CK_P, CK_P 0.443; [pairs] uncoupled 1.0)
     S7    via at site (3, 2) (0.325, -0.325); L4 (0.325, -0.325) -> (0, -0.65) -> (0, -3.0): north, past the GND via
           of B3 at 0.325 from its centre: hole edge to track 0.325 - 0.075 - 0.045 = 0.205 >= 0.2
     S12   L1 (0, 0.65) -> (-0.325, 0.975) -> (-0.325, 3.0): south through the strip E2-E3
@@ -118,7 +120,7 @@ def design():
         elif c == 4:
             T.append((n, "L1", [(x, y), (3.0, y)]))
     T += [("CK_P", "L1", [ball(1, 1), site(1, 1)]), ("CK_P", "L3", [site(1, 1), (-1.3, -0.65), (-3.0, -0.65)]),
-          ("CK_N", "L1", [ball(1, 2), site(1, 3)]), ("CK_N", "L3", [site(1, 3), (-1.3, 0.0), (-3.0, 0.0)]),
+          ("CK_N", "L1", [ball(1, 2), site(1, 3)]), ("CK_N", "L3", [site(1, 3), (-1.3, 0.0), (-1.3, -0.47), (-3.0, -0.47)]),
           ("S7", "L1", [ball(2, 2), site(3, 2)]), ("S7", "L4", [site(3, 2), (0.0, -0.65), (0.0, -3.0)]),
           ("S12", "L1", [ball(2, 3), (-0.325, 0.975), (-0.325, 3.0)]),
           ("GND", "L1", [ball(2, 1), site(3, 1)]), ("GND", "L1", [ball(1, 3), site(1, 4)]),
@@ -358,6 +360,17 @@ def main():
         F = {k: v for k, v in D["fail"].items() if v}
         expect("pair by sides", (rc, F), (1, {"pair": [{"pair": "CK", "balls": [["B2"], ["C2"]], "layers": [["L3"], ["L3"]],
                                                          "sides": [["W"], ["S"]]}]}))
+        # issue 160: CK_N straight west as before issue 160 (its end 0.65 from CK_P's), and a piece of S9 on L3 between
+        # the two ends: one pair failure with three reasons
+        dd = replace(base, "CK_N", "L3", [("CK_N", "L3", [site(1, 3), (-1.3, 0.0), (-3.0, 0.0)]), ("S9", "L3", [(-2.0, -0.3), (-3.2, -0.3)])])
+        rc, D, text = run(write(os.path.join(root, "pair_apart"), dd))
+        F = {k: v for k, v in D["fail"].items() if v}
+        expect("pair apart (issue 160)", (rc, list(F), [f["why"] for f in F.get("pair", [])]),
+               (1, ["pair"], [["track ends 0.6500 apart, the pair's pitch 0.1800", "between its two ends: S9",
+                               "its two tracks are not together at their ends"]]))
+        expect("pair apart: its numbers", [(e["pair"], e["pitch"], e["between"], e["uncoupled"]) for e in D["pair_ends"]], [("CK", 0.65, ["S9"], None)])
+        expect("positive: the pair beside each other (issue 160)", [(e["pitch"], e["between"]) for e in run(d)[1]["pair_ends"]], [(0.18, [])])
+        said.append("issue 160: the pair's ends 0.18 apart pass, 0.65 apart with S9 between fail on the pair item")
 
         # ---- values from the data: the rule file's hole to copper; a BGA without a rule area
         rc, D, _ = run(write(os.path.join(root, "hole021"), base, hole_clr=0.21))

@@ -54,7 +54,9 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    declared as a supply that leaves as tracks on L4 gives each of its balls a via and a track (21 out, L4 5); a
    channel drawn through supply balls is refused (exit 2); two runs give the same file; five wrong products (a via
    on a channel, a split pair, a strip over capacity, an ignored pin, an unlisted shared via) fail the product check;
-   the far end given as a second BGA (peer) instead of a written order; other rule values through the geometry's
+   the far end given as a second BGA (peer) instead of a written order; issue 160: the pair CK leaves as one unit
+   (its two tracks meet at the node (4, 1), which both vias feed: no step alone; the stubs as above); other
+   rule values through the geometry's
    rule values (0.8 mm pitch with the values outside a rule area: 3 / 2 / 0 tracks between vias; a 0.6 / 0.3 via:
    3 / 1 / 0), their expected numbers worked out beside each case below; issue 130: the values of the BGA's own
    rule area when the geometry gives values per area (two areas with different values, the BGA in one of them),
@@ -259,6 +261,9 @@ def synthetic(root, bad):
     expect("clk stubs", [B["C4"]["exit"], B["C5"]["exit"]],
            [{"side": "N", "pos": [1.535, -2.925]}, {"side": "N", "pos": [1.715, -2.925]}])
     expect("clk paths end", [B["C4"]["nodes"][-1], B["C5"]["nodes"][-1]], [[6, -1], [6, -1]])
+    # issue 160: the pair leaves as one unit, met at (4, 1), which both vias feed (no step alone)
+    expect("clk as one unit", [D["pairs"][0][k] for k in ("unit", "layer", "side", "meet", "alone", "pitch", "between", "why")] + [T["pairs_unit"]],
+           [True, "L4", "N", [4, 1], [0, 0], 0.18, [], None, 1])
     # supplies: the four sites between rows E and F, one shared via per net
     sup = sorted((v["net"], v["site"], v["balls"]) for v in D["vias"] if v["net"] in ("VA", "VB"))
     one = [("VA", [3, 5], ["E3", "E4"]), ("VA", [5, 5], ["E5"]), ("VB", [2, 5], ["F3"]), ("VB", [4, 5], ["F4", "F5"])]
