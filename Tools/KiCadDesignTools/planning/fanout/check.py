@@ -553,7 +553,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             if d.get("layer") and d.get("nodes"):
                 nodes = [tuple(q) for q in d["nodes"]]
                 for a_, b_ in zip(nodes, nodes[1:]):
-                    ph_use[d["layer"], tuple(B.flank(d["layer"], a_, b_)[0])] += 1
+                    # flank wants the two nodes sorted (a step north or west would land a strip further on: issue 158)
+                    ph_use[d["layer"], tuple(B.flank(d["layer"], min(a_, b_), max(a_, b_))[0])] += 1
                 for q in (nodes if d["layer"] == B.pad_layer else ()):
                     if q in site_via:
                         fail["placeholder"].append({"ball": n, "what": "track over a via", "site": list(q), "pos": pt(at(B.site_xy(*q))),
