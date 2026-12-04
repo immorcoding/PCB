@@ -803,7 +803,7 @@ def draw_bga(P, B, D):
                     if len(v["balls"]) + len(v.get("mesh", [])) + 1 > B.planes[b.policy]["per_via"]:
                         why[name].append("per_via")
                         continue
-                    sg = Seg(b.net, pad_layer, ball_xy(c, r), v["pos"], tie, "tie", name + "-" + v["balls"][0])
+                    sg = Seg(b.net, pad_layer, ball_xy(c, r), v["pos"], tie, "mesh", name + "-" + v["balls"][0])
                     bad = clear(sg, tie, ix, b.net)
                     if bad:
                         why[name].append(kind(bad))
@@ -820,7 +820,7 @@ def draw_bga(P, B, D):
                 x = parent[x]
             return x
         for x in segs:
-            if x.role == "tie" and x.net in mesh_nets:
+            if x.role in ("tie", "mesh") and x.net in mesh_nets:
                 p_, q_ = x.ball.split("-")
                 parent[find(p_)] = find(q_)
         for v in via_at.values():
@@ -842,7 +842,7 @@ def draw_bga(P, B, D):
         ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
         if min_seg and ln < min_seg - 0.5:
             problem("short", "%s %s: a segment of %.4f mm (shortest allowed %.4f)" % (x.layer, x.net, ln / G, min_seg / G), x.layer, x.a,
-                    [x.ball] if x.role != "tie" else x.ball.split("-"))
+                    [x.ball] if x.role not in ("tie", "mesh") else x.ball.split("-"))
         for o in ix.near(_box(x.a, x.b, x.w + s + h2c + max(rpad, rvia))):
             if o[0] == "seg":
                 y = o[1]
@@ -916,7 +916,7 @@ def draw_bga(P, B, D):
         pairs.append(rec)
     # ---- the product
     tracks = []
-    order = {"bone": 0, "lead": 1, "tie": 2}
+    order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3}
     chains = collections.OrderedDict()
     for x in segs:
         chains.setdefault((x.role, x.ball, x.layer), []).append(x)

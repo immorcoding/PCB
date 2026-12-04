@@ -99,7 +99,7 @@ def run(root, bad):
     code, prod, _ = geometry.run(d, quiet=True)
     G = prod["bga"]["U1"]
     need("mesh to vias", (code, G["problems"], G["mesh"]["GND"], sorted((tuple(v["site"]), tuple(v["mesh"])) for v in G["vias"] if v.get("mesh"))),
-         (0, [], {"balls": 8, "pieces": 1, "largest": 8, "diagonals": 3, "ties": 14, "to_via": 4, "apart": {}},
+         (0, [], {"balls": 8, "pieces": 1, "largest": 8, "diagonals": 3, "ties": 10, "to_via": 4, "apart": {}},
           [((0, 3), ("D1",)), ((1, 4), ("D1",)), ((2, 1), ("B3",)), ((3, 2), ("B3",))]))
     said.append("mesh with per_via 4: %d dog-bones to a neighbour's via" % G["mesh"]["GND"]["to_via"])
     # 2. the track-to-track preference
