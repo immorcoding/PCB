@@ -427,19 +427,27 @@ def synthetic(root, bad):
 
 SURVEY = [341, 342, 342, 342]        # ring_capacity.md of the survey (issue 32); case 1 there: "time limit reached", bound 342
 WANT = [342, 342, 342, 342]          # what the benchmark holds (case 1: the proven number, issue 75's hand-over)
+# issue 164: case 4's pairs as units at least (the count of 2026-12-04 with each pair a flow of its own, a node where
+# a unit crossed a single kept free of others; with the class's pairs one flow and nothing kept free: 38), and the
+# reasons a pair that is no unit may have
+PAIRS_UNIT = 42
+PAIR_REASONS = ("left", "group", "join", "room", "far", "ball", "time")
 KEEP = ("via", "layer", "nodes", "exit")
 
 
 def slim(prod):
     """What the product check reads, for the stored expect_<case>.json (positions and paths as points left out)."""
     D = prod["bga"]["U1"]
-    return {"tool": prod["tool"], "version": prod["version"], "capacity": prod["capacity"], "share_mode": prod["share_mode"],
-            "bga": {"U1": {"solve": {"share": D["solve"]["share"], "status": D["solve"]["status"]},
-                           "totals": D["totals"], "left": D["left"], "no_via": D["no_via"],
-                           "shared": [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["shared"]],
-                           "balls": {n: {k: (({"site": d["via"]["site"]} if d["via"] else None) if k == "via" else
-                                             ({"side": d["exit"]["side"]} if d["exit"] else None) if k == "exit" else d[k])
-                                         for k in KEEP} for n, d in D["balls"].items()}}}}
+    out = {"tool": prod["tool"], "version": prod["version"], "capacity": prod["capacity"], "share_mode": prod["share_mode"],
+           "bga": {"U1": {"solve": {"share": D["solve"]["share"], "status": D["solve"]["status"]},
+                          "totals": D["totals"], "left": D["left"], "no_via": D["no_via"],
+                          "shared": [{"site": v["site"], "net": v["net"], "balls": v["balls"]} for v in D["shared"]],
+                          "balls": {n: {k: (({"site": d["via"]["site"]} if d["via"] else None) if k == "via" else
+                                            ({"side": d["exit"]["side"]} if d["exit"] else None) if k == "exit" else d[k])
+                                        for k in KEEP} for n, d in D["balls"].items()}}}}
+    if D.get("pairs"):                                       # issue 164: the pairs, units and reasons
+        out["bga"]["U1"]["pairs"] = D["pairs"]
+    return out
 
 
 def judge(case, out, bad):
@@ -450,7 +458,7 @@ def judge(case, out, bad):
 
 
 def rk3568(root, bad, full, store):
-    outs, secs = [], []
+    outs, secs, pair_line = [], [], ""
     for k in (1, 2, 3, 4):
         folder_, fan, exp = CASES[k][0], os.path.join(CASES[k][0], CASES[k][1]), os.path.join(CASES[k][0], CASES[k][2])
         P = data.load(folder_, fan)
@@ -485,6 +493,14 @@ def rk3568(root, bad, full, store):
                 bad.append("RK3568 case %d: DDR3 data balls not on an outer layer: %r" % (k, inner))
         if k == 4 and len(P.bgas["U1"].pairs) != 49:
             bad.append("RK3568 case 4: %d pairs, the survey 49" % len(P.bgas["U1"].pairs))
+        if k == 4:                                           # issue 164: units, and a reason for every other pair
+            prs = D.get("pairs", [])
+            units = sum(1 for r in prs if r["unit"])
+            odd = [(r["pair"], r["why"]) for r in prs if not r["unit"] and r["why"] not in PAIR_REASONS]
+            if len(prs) != 49 or units < PAIRS_UNIT or odd:
+                bad.append("RK3568 case 4: %d pairs, %d units (at least %d), without a reason %r" % (len(prs), units, PAIRS_UNIT, odd))
+            pair_line = "case 4: %d of 49 pairs as units, the others %s" % (units, ", ".join(
+                "%s %s%s" % (r["pair"], r["why"], " (%s)" % " ".join(r["for"]) if r.get("for") else "") for r in prs if not r["unit"]))
     # cut off by the time limit: the product is written all the same, passes its check, lists the balls left
     d = os.path.join(root, "cut")
     code, prod, problems = assign.run(RK, fan=os.path.join(RK, "fan_1.toml"), out=d, time=3, capacity=True, quiet=True)
@@ -498,10 +514,10 @@ def rk3568(root, bad, full, store):
     txt = open(os.path.join(d, "fan_assign.txt"), encoding="utf-8").read()
     if "到时限" not in txt or "没出去的球（%d）" % len(left) not in txt:
         bad.append("RK3568 cut off at 3 s: the report does not say so")
-    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342, here proven)%s; cut off at 3 s: %d left, listed" % (
+    return "RK3568 %s out of 342 (survey %s; case 1 there ended at its time limit, bound 342, here proven)%s; cut off at 3 s: %d left, listed; %s" % (
         " / ".join(str(o) for o in outs), " / ".join(str(s) for s in SURVEY),
         ", solved in %s s" % " / ".join("%.0f" % s for s in secs) if full else ", stored products checked (--full solves them)",
-        len(left))
+        len(left), pair_line)
 
 
 # ---------------------------------------------------------------------------------------------------- issue 153
