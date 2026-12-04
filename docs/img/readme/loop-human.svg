@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 344" width="960" height="344" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2563eb"/></marker></defs>
+<rect x="1" y="1" width="958" height="342" rx="12" fill="#ffffff" stroke="#d1d5db"/>
+<rect x="1" y="1" width="8" height="342" rx="4" fill="#2563eb"/>
+<text x="30" y="40" font-size="21" font-weight="700" fill="#111827">人类工程师：界面上的闭环</text>
+<text x="30" y="66" font-size="14" fill="#4b5563">手是鼠标，眼睛直接看板子；一圈是一小步</text>
+<rect x="30" y="128" width="180" height="96" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="120" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">定这一步的意图</text>
+<text x="120" y="184" font-size="13" fill="#374151" text-anchor="middle">这组线走哪层</text>
+<text x="120" y="204" font-size="13" fill="#374151" text-anchor="middle">从哪边绕</text>
+<rect x="250" y="128" width="180" height="96" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="340" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">动一小步</text>
+<text x="340" y="184" font-size="13" fill="#374151" text-anchor="middle">鼠标摆一个件</text>
+<text x="340" y="204" font-size="13" fill="#374151" text-anchor="middle">拉一组线</text>
+<rect x="470" y="128" width="180" height="96" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="560" y="158" font-size="16" font-weight="700" fill="#111827" text-anchor="middle">看结果</text>
+<text x="560" y="184" font-size="13" fill="#374151" text-anchor="middle">眼睛看板子</text>
+<text x="560" y="204" font-size="13" fill="#374151" text-anchor="middle">点 DRC 看报错</text>
+<polygon points="705,176 800,116 895,176 800,236" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+<text x="800" y="181" font-size="15" font-weight="700" fill="#111827" text-anchor="middle">是想要的吗？</text>
+<line x1="214" y1="176" x2="246" y2="176" stroke="#2563eb" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="434" y1="176" x2="466" y2="176" stroke="#2563eb" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="654" y1="176" x2="701" y2="176" stroke="#2563eb" stroke-width="2" marker-end="url(#ah)"/>
+<path d="M800 114 V102 H120 V123" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah)"/>
+<text x="460" y="95" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">是：进入下一小步</text>
+<path d="M800 238 V268 H340 V230" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="570" y="288" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">不是，做得不对：就地拖动、删掉重画</text>
+<path d="M340 268 H120 V230" fill="none" stroke="#2563eb" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah)"/>
+<text x="230" y="288" font-size="13" font-weight="700" fill="#2563eb" text-anchor="middle">不是，意图错了：重新定</text>
+<text x="30" y="322" font-size="14" fill="#111827">一圈很小、很快：每一步都知道想要什么，做出来对不对，错了错在哪。</text>
+</svg>
