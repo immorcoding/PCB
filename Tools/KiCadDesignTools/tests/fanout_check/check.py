@@ -45,7 +45,8 @@ Five negatives, each a copy with one change and one failure of its own kind (and
                                                                           -> hole_track GND via at (20.325, 19.025)
 Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on the board (a ball two ties from a
 via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
-via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site).
+via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site;
+issue 158: a placeholder walking north counted on the strips it crosses).
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).
@@ -226,7 +227,13 @@ def issue153(root, bad, expect):
       plan     S12's ball without a net (no copper) and unconnected = "plan": the assignment (written here) plans it
                on L1 south through E2-E3 (room 1): passes; with S7 on L1 through the same strip (the capacity
                negative's track) the strip has 1 track + 1 placeholder: placeholder; the placeholder planned with a
-               via on D2's GND via site (1, 4): placeholder."""
+               via on D2's GND via site (1, 4): placeholder.
+      north    (issue 158) S15's ball E2 without a net too, planned on L1 north up the column between 2 and 3 (nodes
+               (2, 4) .. (2, 0): strips D2-D3, C2-C3, B2-B3, A2-A3, each with nothing else), D3 south as in `pass`
+               (E2-E3): passes. Each strip holds one placeholder; the two meet only in the cell between D2, D3, E2
+               and E3 (E2 from its south-west corner up the west side, D3 from its north-east corner down the east
+               side). Before issue 158 the check passed the two nodes of a step in walking order to Bga.flank, which
+               wants them sorted, and counted the step (2, 4) -> (2, 3) on E2-E3: placeholder, 0 tracks + 2 > 1."""
     base = design()
     fails = lambda D: {k: v for k, v in D["fail"].items() if v}
     gnd = rename(base, "VA", "GND")
@@ -270,7 +277,15 @@ def issue153(root, bad, expect):
              {"placeholder": [{"ball": "D3", "what": "via site", "site": [1, 4], "pos": [19.025, 20.975], "net": "GND"}]})):
         rc, D, _ = run(write(os.path.join(root, "plan_" + name), dd, fan='[bga.U1]\nunconnected = "plan"\n', assignment=planned(d3)))
         expect("issue 153 placeholder %s" % name, (rc, fails(D), D["balls_by_kind"].get("placeholder")), (1 if want else 0, want, 1))
-    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, placeholders against the board"
+    # issue 158: a step north (or west) is counted on the strip it crosses, not on the one a step further south (east)
+    pair = replace(nc, "S15", "L1", [])
+    pair["nets"][1, 4] = None
+    north = {"via": None, "layer": "L1", "nodes": [[2, 4], [2, 3], [2, 2], [2, 1], [2, 0]]}
+    rc, D, _ = run(write(os.path.join(root, "plan_north"), pair, fan='[bga.U1]\nunconnected = "plan"\n',
+                         assignment={"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": south, "E2": north}}}}))
+    expect("issue 158 placeholders north and south through one cell", (rc, fails(D), D["balls_by_kind"].get("placeholder")), (0, {}, 2))
+    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, placeholders against the board; " \
+           "issue 158: a placeholder's step north counted on the strip it crosses"
 
 
 def run(folder):
