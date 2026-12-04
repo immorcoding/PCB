@@ -543,7 +543,9 @@ def rk3568(root, bad):
         if k == 4:
             said.append("4: %d of 49 pairs fail the pair item (a count: units only where the paths make them; ring 1 / 2 "
                         "pairs alone over 1.0 mm, K107)" % len(C["fail"]["pair"]))
-        want = (342, A["totals"]["by_layer"], A["totals"]["vias"], A["totals"]["vias"], A["totals"]["shared"], [])
+        # issue 161: an outward via (one pitch beyond a ring-1 ball, case 4 stored again in issue 164) is no via site
+        outward = len({tuple(d["via"]["site"]) for d in A["balls"].values() if d.get("via") and len(d["via"]["site"]) == 3})
+        want = (342, A["totals"]["by_layer"], A["totals"]["vias"], A["totals"]["vias"] - outward, A["totals"]["shared"], [])
         got = (C["balls_out"], {L: n for L, n in C["by_layer"].items() if L in A["totals"]["by_layer"]}, C["vias"], C["vias_on_sites"], len(C["shared"]), C["off_site"])
         if got != want:
             bad.append("RK3568 case %d: the board has (out, layers, vias, on sites, shared, off site) %r, the assignment %r" % (k, got, want))
