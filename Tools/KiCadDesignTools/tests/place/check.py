@@ -45,7 +45,7 @@ copies the busroute bench's profile-C rule files next to it. Expected values, by
      invalid_outline
   N  must fail: corner_r = -1 and corner_r = 22.5 (half the side) -> place exit 2
 
-Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 80 s (two DRCs for M and R).
+Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About a minute (two DRCs for M and R; 38 s in the full run of 2026-12-04).
 """
 import json, os, re, shutil, sys, tempfile
 import pcbnew
