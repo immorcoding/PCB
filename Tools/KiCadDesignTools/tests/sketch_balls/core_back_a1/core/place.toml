@@ -1,0 +1,19 @@
+# The core block's placement (fixture of tests/sketch_balls): block coordinates, U1's position at (0, 0), x east,
+# y south. U1 (A1_ORIGIN_4x3: balls x 0..3, y 0..2 from its origin) on the back; four parts beside it, gap between
+# outermost ball centres. Expected (block mm) in tests/sketch_balls/check.py.
+
+[bodies]
+U5 = [9.0, 13.0]
+
+[rule_areas]
+margin = 0.5
+areas = [
+    { name = "BGA_MEM_N", ref = "U5", label = "MEM_N" },
+]
+
+[parts]
+U1 = [0.0, 0.0, 0, "B"]
+U2 = { east_of = "U1", gap = 2.0, gap_from = "balls", rot = 90, name = "A1_E" }      # A1_ORIGIN_4x3, turned
+U3 = { south_of = "U1", gap = 1.5, gap_from = "balls", rot = 0, name = "MADE_S" }    # GRID_MADE_2x5
+U4 = { west_of = "U1", gap = 2.5, gap_from = "balls", rot = 0, name = "A1_W" }       # A1_ORIGIN_4x3
+U5 = { north_of = "U1", gap = 3.0, gap_from = "balls", rot = 270, name = "MEM_N" }   # BGA-96_DERIVED_PAD0.35

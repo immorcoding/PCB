@@ -1,0 +1,39 @@
+# Fixture of tests/sketch_balls (issue 141): a board whose parts all stand in its core block (core/place.toml), four of
+# them beside U1 with gap_from = "balls". The footprints come from three places: the board's own library
+# (benchlib.pretty: A1_ORIGIN_4x3, origin at ball A1), a [[footprints.made]] table and a [[footprints.derived]] one
+# (neither written into benchlib.pretty: the sketch reads their sources). The bench builds the board file.
+
+[board]
+name = "bench"
+lib = "benchlib"
+origin = [100.0, 100.0]
+
+[layers]
+roles = ["signal", "ground", "power", "signal"]
+
+[power]
+ground = "GND"
+
+[project.floors]
+min_clearance = 0.1              # what make_project's footprint check reads (no template here)
+
+[core]
+origin = [20.0, 20.0]            # local mm of the block's (0, 0), U1's position
+
+[[footprints.made]]              # a 2 x 5 grid, centred: balls at x +-0.4, y +-1.3
+name = "GRID_MADE_2x5"
+kind = "grid"
+pad = 0.3
+pitch = [0.8, 0.65]
+rows = "ABCDE"
+cols = 2
+body = [2.0, 3.4]
+courtyard = 0.25
+source = "fixture of tests/sketch_balls"
+
+[[footprints.derived]]           # the stock 96-ball BGA (balls +-3.2 x +-6.0) with 0.35 mm pads
+lib = "Package_BGA"
+footprint = "BGA-96_9.0x13.0mm_Layout2x3x16_P0.8mm"
+name = "BGA-96_DERIVED_PAD0.35"
+pad_size = [0.4, 0.35]
+pads = 96
