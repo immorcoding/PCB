@@ -3,7 +3,7 @@
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.heavy.check
 
 This process is first put back to normal priority on every core (a tool started by hand), then expects:
-  - a child started by heavy.run reads its own priority class BELOW_NORMAL (0x4000) and affinity mask 0xF;
+  - a child started by heavy.run reads its own priority class BELOW_NORMAL (0x4000) and the affinity mask heavy.affinity_mask() gives (four logical processors; on this PC 0x154: not processors 0 and 1, K98);
   - the lock is re-entrant: nested in this process, and in a child that takes it again with wait=0 (it finds the
     holder's token); a child without the token gives up at once (another run holds the lock); the lock file is as it
     was afterwards (removed, or still the outer holder's when regress holds it);
@@ -69,8 +69,13 @@ def main(argv):
         # 1. priority and affinity of the child, read by the child itself
         normal_priority()
         p = probe()
-        if p["priority"] != heavy.BELOW_NORMAL or p["affinity"] != 0xF:
-            fails.append("child priority 0x%X, affinity 0x%X; expected 0x4000, 0xF" % (p["priority"], p["affinity"]))
+        want = heavy.affinity_mask()
+        if p["priority"] != heavy.BELOW_NORMAL or p["affinity"] != want:
+            fails.append("child priority 0x%X, affinity 0x%X; expected 0x4000, 0x%X" % (p["priority"], p["affinity"], want))
+        if bin(want).count("1") != heavy.CORES:
+            fails.append("affinity mask 0x%X does not name %d processors" % (want, heavy.CORES))
+        if (os.cpu_count() or 0) > 2 * heavy.CORES + 1 and want & 0x3:
+            fails.append("affinity mask 0x%X holds logical processor 0 or 1 (K98)" % want)
         if not p["token"]:
             fails.append("the child got no lock token")
         # 2. re-entrancy
@@ -126,7 +131,7 @@ def main(argv):
         print("FAIL heavy (%d)" % len(fails))
         print("\n".join("  " + f for f in fails))
         return 1
-    print("OK heavy: child below normal on 0xF, lock re-entrant (in process and in a child), exclusive without the token, "
+    print("OK heavy: child below normal on the mask of affinity_mask(), lock re-entrant (in process and in a child), exclusive without the token, "
           "exit / missing output / timeout / kicad-cli on a missing board (exit %s) caught, gap kept; %.0f s" % (cli_exit, time.time() - t0))
     return 0
 
