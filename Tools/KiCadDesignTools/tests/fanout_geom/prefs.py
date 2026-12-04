@@ -39,10 +39,11 @@ nets = ["VA"]
 FAN = 'geo = "geo.json"\n%s[bga.U1]\nbone = 0.254\ntie = 0.254\nstub = 0.3\n%s'
 MESH = ["S1 S2 S3", "GND GND GND", "GND SX GND", "GND GND GND"]
 SPACE = ["S1 . S3", "S4 . S6", "S7 S8 S9"]
+PAIR = ["S1 . S3", "S4 . S6", "CK_P CK_N S9"]
 WIDTH = ["S1 . . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]
 
 
-def folder(root, name, rows, top="", bga="", balls=None):
+def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=()):
     d = os.path.join(root, name)
     os.makedirs(d)
     cells = [r.split() for r in rows]
@@ -55,13 +56,13 @@ def folder(root, name, rows, top="", bga="", balls=None):
                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
            "areas": {"BGA_MCU": {"rect": [round(20 - hx, 4), round(20 - hy, 4), round(20 + hx, 4), round(20 + hy, 4)]}}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
-    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % (top, bga))
     B = {p["num"]: {"via": None, "layer": None, "nodes": None, "exit": None} for p in pads}
     for n, d_ in (balls or {}).items():
         B[n].update(d_)
     json.dump({"tool": "planning.fanout.assign", "version": product.VERSION,
-               "bga": {"U1": {"balls": B, "no_via": [], "crossings": []}}}, open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
+               "bga": {"U1": {"balls": B, "no_via": [], "crossings": [], "pairs": list(pairs)}}}, open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
     return d
 
 
@@ -104,6 +105,16 @@ def run(root, bad):
         need("space %s" % name, (code, G["problems"], got, None if sp is None else sp["space"]),
              (0, [], gap, None if not top else float(top.split("= ")[1])))
         said.append("space %s: ends %.4f apart%s" % (name, got, ", at the clearance %.0f %%" % (100 * sp["at_min"]) if sp else ""))
+    # 2b. a pair unit's pitch: SPACE's two tracks as the pair CK (C1 / C2), one unit on L1; without pair_gap track +
+    # clearance (0.18), with pair_gap 0.15 the narrowest track + 0.15 = 0.24, which the strip has room for (0.275)
+    unit = [{"pair": "CK", "balls": ["C1", "C2"], "layer": "L1", "unit": True, "why": None}]
+    for name, extra, gap in (("none", "", 0.18), ("gap", "pair_gap = 0.15\n", 0.24)):
+        d = folder(root, "pair_" + name, PAIR, bga=extra, balls=balls, pairs=unit,
+                   board=BOARD + '[[pairs.group]]\nname = "ck"\nbases = ["CK"]\nskew = 0.1\n')
+        code, prod, _ = geometry.run(d, quiet=True)
+        G = prod["bga"]["U1"]
+        need("pair %s" % name, (code, G["problems"], G["pairs"][0]["gap"], G["pairs"][0]["unit"]), (0, [], gap, True))
+        said.append("pair pitch %s: %.4f" % (name, G["pairs"][0]["gap"]))
     # 3. the width of a supply that leaves as a track
     track = '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n'
     base = {"A1": lead("L1", [[0, 0]], "N"), "A5": lead("L1", [[4, 0]], "N"), "C1": lead("L1", [[0, 3]], "S"),
