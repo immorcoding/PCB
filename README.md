@@ -8,9 +8,18 @@
 
 ## 理念
 
-我们想知道的是：给 agent 一个什么样的工作环境，它才能把一块板子从原理图做到出图，并且每一步都能被人审查和纠正。
+**打造属于 agent 的交互环境和工具。**
 
-直接让 agent 在 KiCad 里“画”是行不通的：它看不见图，做过的事下一次会话就忘了，同一个错会犯第二遍。所以这个仓库把设计过程拆成 agent 擅长的形式：
+人类工程师和 EDA 软件的交互是界面：用鼠标拉线，眼睛看板子，点一下 DRC 看报错，再回去改。agent 也需要同样的一圈交互，只是形式不同：它的手是脚本，眼睛是检查出来的数字和按需生成的局部图。
+
+| 一圈交互 | 人类工程师（界面） | agent（脚本） |
+|---|---|---|
+| 动手 | 鼠标摆器件、拉线、画铜皮 | 写坐标和线序，调工具：成组拉线、扇出、摆位、铺铜 |
+| 检查 | 点 DRC，看报错列表 | 跑 DRC 和各步的检查，读结果里的数字和坐标 |
+| 看 | 缩放、切层、高亮网络 | 出草图、某一层、某一块的局部图，或直接读板文件里的坐标 |
+| 改 | 拖动、删掉重画 | 改数据文件，重新生成 |
+
+现成的 EDA 软件是给人的界面设计的；这个仓库在做的，是给 agent 补齐它那一套。除了交互，agent 还有两个人没有的问题：做过的事下一次会话就忘了，同一个错会犯第二遍。所以还有这几条做法：
 
 - **板子是数据，不是图。** 每块板的目录只有数据文件（器件、网络、坐标、线序）；图由工具生成，可以重复构建。agent 改的是数据，人审的是生成出来的板子。
 - **能检查的都写成检查。** 每一步都出数字：规则是否生效、网表和手册对不对得上、去耦离电源球多远、等长差多少。agent 靠这些数字知道自己做得对不对，不靠“看起来没问题”。
@@ -39,7 +48,7 @@ agent 每次会话从 [`CLAUDE.md`](CLAUDE.md) 进入，它指向上面三处。
 
 这条路还有很多没走通的地方：走线的整齐度离人工还有差距，没有一块板打过样，规则里大部分还是“探索中”。做错的和没核对的也都留在仓库里（每块板的 `OPEN.md`、规则下面的 Signals）。
 
-**In short:** an experiment in letting an AI agent do PCB design in KiCad while a human only steers and reviews. Boards are data files; tools generate and check them; rules (`docs/shape/`) grow out of the human's corrections; facts from vendor documents and measurements (`docs/wiki/`) are kept apart from decisions, each with its source.
+**In short:** an experiment in letting an AI agent do PCB design in KiCad while a human only steers and reviews. The aim is an interactive environment built for the agent: an engineer works with the EDA tool through its UI (draw, run DRC, look, fix); the agent does the same loop through scripts. Boards are data files; tools generate and check them; rules (`docs/shape/`) grow out of the human's corrections; facts from vendor documents and measurements (`docs/wiki/`) are kept apart from decisions, each with its source.
 
 ## 板子
 
@@ -84,7 +93,7 @@ DRC、铺铜、渲染这类重活由构建入口排队，一次只跑一个、�
 
 ## 欢迎提想法
 
-这个项目想探索的问题比这几块板子大：agent 做硬件设计需要什么样的环境和工具。有想法欢迎[开一个 issue](https://github.com/immorcoding/PCB/issues/new)，中文英文都可以。特别想听到的：
+这个项目想探索的问题比这几块板子大：agent 做硬件设计，需要什么样的交互环境和工具。有想法欢迎[开一个 issue](https://github.com/immorcoding/PCB/issues/new)，中文英文都可以。特别想听到的：
 
 - 你做板子时依赖、但这里没有的检查或做法；
 - 规则（`docs/shape/`）或事实（`docs/wiki/`）里写错的、和你的经验不符的地方，最好带出处；
