@@ -27,7 +27,8 @@ Expected:
            connection 1.200 mm (+-0.02) for the L3 +5V block (the bar, both vias sit in the lobes) and
            2.500 mm (+-0.05) for the L1 pour (20 - 17 mm minus the hole radius 0.3 + 0.2); 0 unconnected
            items, no starved thermal; with --skip-areas on the rule area around one via the L3 block has a
-           single anchor left and no narrowest connection
+           single anchor left and no narrowest connection (the temp folder is no board folder: --ground GND names
+           the ground net, issue 77; the planes are the inner layers, the sketch has no `planes` line)
   read     gives back the eight regions with the same vertices; with the old sketch the text comes back
            identical; after a zone is dragged the changed outline, the edges off the grid and the
            out-of-date `whole` zone are reported and comments survive
@@ -203,7 +204,7 @@ def main():
 
         # fill with KiCad itself, then measure
         mj, dj = os.path.join(tmp, "m.json"), os.path.join(tmp, "drc.json")
-        code, out = run("measure", pcb, "--refill", "--drc", dj, "--json", mj)
+        code, out = run("measure", pcb, "--refill", "--drc", dj, "--json", mj, "--ground", "GND")
         want(code == 0 and os.path.isfile(mj), "measure: exit %d\n%s" % (code, out))
         if os.path.isfile(mj):
             m = json.load(open(mj, encoding="utf-8"))
@@ -235,7 +236,7 @@ def main():
         code, out = run("apply", sketch, pcb)
         want(code == 0 and "unchanged" in out, "apply after KiCad's refill and save is not a no-op: exit %d\n%s" % (code, out))
         mj2 = os.path.join(tmp, "m2.json")
-        code, out = run("measure", pcb, "--all-zones", "--skip-areas", "BGA", "--json", mj2)
+        code, out = run("measure", pcb, "--all-zones", "--skip-areas", "BGA", "--json", mj2, "--ground", "GND")
         m2 = {r["zone"]: r for r in json.load(open(mj2, encoding="utf-8"))["zones"]} if code == 0 else {}
         want(len(m2) == 9 and "hand_gnd" in m2 and m2["cu:L3_5V"]["neck_mm"] is None and m2["cu:L3_5V"]["neck_note"] == "fewer than 2 anchors",
              "measure --all-zones --skip-areas BGA: exit %d\n%s" % (code, out))

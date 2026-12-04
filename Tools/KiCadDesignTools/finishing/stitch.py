@@ -19,8 +19,11 @@ A candidate point is legal when (all measured on a raster of 0.05 mm, from KiCad
   - its via (r = size / 2) lies inside the ground fill of a pour layer with gnd_in of fill round it, and on the outer
     layers no copper of another net within r + outer (pour clearance) where it is not in the ground fill;
   - on the inner signal layers no copper of another net within r + lane (so it does not take a lane);
-  - on the power plane it lies inside a power fill with r + plane_web of fill round it (no notch in a block edge, no
-    chain with other vias' antipads) and outside the feed_keep boxes (the BGA feed tongues);
+  - on every plane layer that holds fills of other nets (a power plane; any number of plane layers, issue 77: was the
+    one layer of role power) it lies inside such a fill with r + plane_web of fill round it (no notch in a block edge,
+    no chain with other vias' antipads) or inside that layer's ground fill with r + gnd_in round it (a ground
+    remainder beside the blocks), not in a void of the plane; a plane layer with ground fill only sets no condition;
+    outside the feed_keep boxes (the BGA feed tongues);
   - no pad of any net (any side) within r + pad; not inside a courtyard (top or bottom) grown by crt; not in a rule
     area (the BGA areas of place.toml [rule_areas], their no-pour areas, footprint keep-outs, the fiducials'
     keep-outs); not near the crystals (courtyards of xtal_refs grown by xtal_grow); board edge >= edge; other vias:
@@ -28,7 +31,7 @@ A candidate point is legal when (all measured on a raster of 0.05 mm, from KiCad
     (finishing.silk.reserved).
 
 board.toml [finish.stitch] holds the values named above; [finish] pour_layers; [power] ground; plane layers from the
-layer roles. setup(cfg) first (it sets up finishing.silk too).
+layer roles (ground and power). setup(cfg) first (it sets up finishing.silk too).
 """
 import json, math, os, re, sys
 import numpy as np
@@ -41,18 +44,17 @@ GRID = 0.5                                 # candidate grid (mm)
 
 def setup(cfg):
     """The board's values (board.toml, place.toml, silk.toml) as this module's globals."""
-    from Tools.KiCadDesignTools.copper.power_ties import power_plane
     from Tools.KiCadDesignTools.finishing import silk
-    global OX, OY, VIA, R_VIA, GND_IN, OUTER, LANE, PAD, CRT, EDGE, L5_WEB, VIA_GAP, GND_SPACING, D_OPEN, D_DENSE, D_RIM
+    global OX, OY, VIA, R_VIA, GND_IN, OUTER, LANE, PAD, CRT, EDGE, PLANE_WEB, VIA_GAP, GND_SPACING, D_OPEN, D_DENSE, D_RIM
     global EDGE_BAND, MIN_GAIN, PIECE_MIN, LONG, THIN, END_R, DENSE, FEED_KEEP, XTAL_REFS, XTAL_GROW, GND, POUR_K, PLANE_K
-    global PWR_K, BGA_AREAS
+    global BGA_AREAS
     s = cfg.need("finish.stitch")
     OX, OY = cfg.origin
     VIA = s["via"]                                             # {size, drill}
     R_VIA = s["via"]["size"] / 2
     GND_IN = s["gnd_in"]
     OUTER, LANE, PAD, CRT, EDGE = s["outer"], s["lane"], s["pad"], s["crt"], s["edge"]
-    L5_WEB = s["plane_web"]
+    PLANE_WEB = s["plane_web"]
     VIA_GAP, GND_SPACING = s["via_gap"], s["gnd_spacing"]
     D_OPEN, D_DENSE, D_RIM = s["d_open"], s["d_dense"], s["d_rim"]
     EDGE_BAND = s["edge_band"]
@@ -65,8 +67,7 @@ def setup(cfg):
     XTAL_GROW = s["xtal_grow"]
     GND = cfg.need("power.ground")
     POUR_K = [int(L[1:]) - 1 for L in cfg.need("finish.pour_layers")]   # copper layer indexes (L1 = 0)
-    PLANE_K = [int(L[1:]) - 1 for L in cfg.plane_layers()]
-    PWR_K = int(power_plane(cfg)[1:]) - 1
+    PLANE_K = [int(L[1:]) - 1 for L in cfg.plane_layers()]   # the ground and power layers, any number (issue 77)
     BGA_AREAS = {a["name"] for a in cfg.rule_area_decls()}
     silk.setup(cfg)
 
@@ -140,7 +141,8 @@ def scene(path):
         gnd[k], foreign[k] = R.new(), R.new()
         draw_g[k], draw_f[k] = ImageDraw.Draw(gnd[k]), ImageDraw.Draw(foreign[k])
     pieces = {k: [] for k in POUR_K}                   # ground pour pieces per pour layer: list of point lists (px)
-    l5 = R.new(); d5 = ImageDraw.Draw(l5)
+    pf = {k: (R.new(), R.new()) for k in PLANE_K}      # plane layers: (ground fill, fill of other nets), zones only
+    dpf = {k: (ImageDraw.Draw(g), ImageDraw.Draw(o)) for k, (g, o) in pf.items()}
     for z in b.Zones():
         if z.GetIsRuleArea():
             continue
@@ -160,8 +162,8 @@ def scene(path):
                         pieces[k].append(pts)
                 else:
                     draw_f[k].polygon(pts, fill=1)
-                    if k == PWR_K:
-                        d5.polygon(pts, fill=1)
+                if k in dpf and not z.IsTeardropArea():
+                    dpf[k][0 if z.GetNetname() == GND else 1].polygon(pts, fill=1)
     vias = []
     for t in b.GetTracks():
         net = t.GetNetname()
@@ -240,7 +242,7 @@ def scene(path):
     from Tools.KiCadDesignTools.finishing import silk
     labels = silk.reserved(b)
     return {"labels": labels, "R": R, "gnd": {k: R.arr(v) for k, v in gnd.items()}, "foreign": {k: R.arr(v) for k, v in foreign.items()},
-            "l5": R.arr(l5), "pads": R.arr(pad_img), "crt": R.arr(crt), "xtal": R.arr(xtal), "ko": R.arr(ko),
+            "planes": {k: (R.arr(g), R.arr(o)) for k, (g, o) in pf.items()}, "pads": R.arr(pad_img), "crt": R.arr(crt), "xtal": R.arr(xtal), "ko": R.arr(ko),
             "inside": R.arr(edge), "vias": vias, "anchors_pad": anchors_pad, "pieces": pieces, "areas": names,
             "nlayers": len(ids)}
 
@@ -277,10 +279,12 @@ def legal_mask(S, xtal_box=True):
         gin = in1 if k == 0 else in6
         ok &= gin | ~dilate(f[k], R_VIA + OUTER)
     for k in range(1, L6):
-        if k in PLANE_K:                                       # the ground and power planes (the power plane below)
+        if k in PLANE_K:                                       # the ground and power planes (below)
             continue
         ok &= ~dilate(f[k], R_VIA + LANE)
-    ok &= erode(S["l5"], R_VIA + L5_WEB)
+    for k, (pg, po) in sorted(S["planes"].items()):            # a plane with other nets' fills: in one of them with a
+        if po.any():                                           # web round it, or in its ground fill; not in a void
+            ok &= erode(po, R_VIA + PLANE_WEB) | erode(pg, R_VIA + GND_IN)
     ok &= ~dilate(S["pads"], R_VIA + PAD)
     ok &= ~dilate(S["crt"], CRT)
     ok &= ~dilate(S["ko"], R_VIA)
