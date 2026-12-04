@@ -447,23 +447,26 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
 def unit_faults(B, L, paths, lanes, units_L, crossings):
     """Issue 160: the units of one layer whose two tracks, as laid out, are not side by side in the same order on
     every strip after their meeting node, cross another track, or turn back within one cell (a U-turn: no room for
-    the inner and the outer track of a pair at the fine pitches). -> {P ball of such a unit}."""
-    bad = set()
-    crossed = {n for c in crossings for n in c["balls"]}
+    the inner and the outer track of a pair at the fine pitches). -> {P ball of such a unit: what is wrong} (issue 164:
+    "crosses <ball>", "parts", "turns back", "apart" (not side by side), "sides" (they change sides))."""
+    bad = {}
+    crossed = collections.defaultdict(set)
+    for c in crossings:
+        crossed[c["balls"][0]].add(c["balls"][1]), crossed[c["balls"][1]].add(c["balls"][0])
     for p, u in units_L.items():
         a, b = u["pair"]
         if a in crossed or b in crossed or a not in paths or b not in paths:
-            bad.add(p)
+            bad[p] = "crosses " + " ".join(sorted((crossed[a] | crossed[b]) - {a, b}))
             continue
         na, nb = [tuple(x) for x in paths[a]], [tuple(x) for x in paths[b]]
         m = tuple(u["meet"])
         if m not in na or m not in nb or na[na.index(m):] != nb[nb.index(m):]:
-            bad.add(p)
+            bad[p] = "parts"
             continue
         ia, ib = na.index(m), nb.index(m)
         d = [(y[0] - x[0], y[1] - x[1]) for x, y in zip(na[ia:], na[ia + 1:])]
         if any(d[i] == (-d[i + 2][0], -d[i + 2][1]) for i in range(len(d) - 2)):
-            bad.add(p)                                        # a U-turn within one cell: two tracks cannot be drawn so
+            bad[p] = "turns back"                             # a U-turn within one cell: two tracks cannot be drawn so
             continue
         sides = set()
         for i in range(len(na) - 1 - ia):
@@ -474,7 +477,7 @@ def unit_faults(B, L, paths, lanes, units_L, crossings):
                 sides.add(None)
             sides.add((la[0] > lb[0]) == asc)
         if len(sides) > 1:
-            bad.add(p)
+            bad[p] = "apart" if None in sides else "sides"
     return bad
 
 

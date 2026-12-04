@@ -286,6 +286,7 @@ walks, pair_ready = data.walks, data.pair_ready
 # way issue 160 was built); PCB_FANOUT_PAIR_FLOW chooses for a measurement
 PAIR_FLOW = os.environ.get("PCB_FANOUT_PAIR_FLOW", "pair")
 ROUTE_INFO = []                                              # the path models solved (route), for the log
+FAULTS = []                                                  # the units laid out wrong and why (route), for the log
 
 
 def unit_key(cls, p):
@@ -828,6 +829,7 @@ def route(P, B, raw, ties=(), coupled=()):
                 bad = product.unit_faults(B, L, paths, lanes, un, cross)
                 if bad:
                     nounit |= {tuple(un[p]["pair"]) for p in bad}
+                    FAULTS.extend({"bga": B.ref, "layer": L, "pair": un[p]["pair"], "why": why} for p, why in sorted(bad.items()))
                     continue
             ends = {}
             for k in fl:
@@ -992,7 +994,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
             raw[n]["site"] = None
     out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
            "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
-           "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": ROUTE_INFO[n0:]}
+           "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": ROUTE_INFO[n0:],
+           "faults": [f for f in FAULTS if f["bga"] == B.ref]}
     if B.tie_cands:
         out["ties"] = ties
     if B.pairs:                                              # issue 160

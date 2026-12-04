@@ -110,7 +110,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", [])},
+        json.dump({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", [])},
                              **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
                    for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
