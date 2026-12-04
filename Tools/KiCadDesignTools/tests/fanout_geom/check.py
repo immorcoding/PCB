@@ -54,14 +54,18 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    clearance, hole clearance, short, crossing, short-segment and track_angle findings. A second DRC without the
    exception (the frozen copy as it is) reports track_angle exactly at the shared vias of fan_geom.json whose two
    dog-bones meet at 90 degrees (net, layer, position; one corner, two reports each; docs/tools.md K68) and nowhere
-   else. Issue 160: case 4's stored assignment is a count (no costs, no pair as one unit): the check fails some of
-   its 49 pairs on the pair item and nothing else (the number is printed).
+   else. Issue 160: case 4's stored assignment is a count (no costs: the units are the paths' alone, 43 of 49, six
+   left as two tracks because their unit crossed another track or turned back in one cell): the check fails some of
+   its 49 pairs on the pair item (most for a ring-1 / ring-2 track alone over 1.0 mm, K107) and nothing else (the
+   number is printed).
 
 3. A 96-ball DDR3 memory, 0.8 mm pitch (fixture bga080_96ball_6layer/: KiCad's footprint and the JEDEC ball-out of its
    symbol; rule values 0.1016 / 0.127, via 0.4 / 0.2, its rule area BGA_SDRAM's own (issue 130); the lower byte lane pinned to L6, the
    address lines to L4): solved here (a few seconds), drawn, on the board: 52 / 52 out, L4 18, L6 11, the three pairs
    each by one side. This fixture is where a pair first left by two sides (DDR_CK round a corner of the block): the
-   assignment now gives such a pair a flow of its own.
+   assignment now gives such a pair a flow of its own. Issue 160: the pairs leave as units; the check may fail one
+   only for a track that runs alone a little over [pairs] uncoupled (the ball behind the other one's pad on the pad
+   layer, about 1.016 mm, K109), and the line names them.
 
 4. The H743's BGA (fixture bga065_201ball_6layer/: U201 of the frozen board, read only, its numbers stored below):
    solved, drawn, on the board, all 129 signal balls out. Compared by numbers only, nothing of that board is touched:
@@ -78,8 +82,9 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    the move switched off (geometry.RESPREAD) the geometry step lists the cell and four clearances, C4 to D4 0.0506
    (the board's numbers). With it, B4's west strip (one track, no pad either side) moves north by two quarter lanes
    (0.1142): the turn's piece at -0.4642, C4's at -0.1347, D4's at 0.19 (out to its pad's radius); the least gap
-   between two nets 0.127, the tracks as CELL_AFTER; on the board the fan-out check passes and the DRC has no
-   clearance, short, crossing, short-segment or angle finding.
+   between two nets 0.127, the tracks as CELL_AFTER; on the board the fan-out check fails only the hand-made pair
+   DQS0 (two tracks, ends 0.5714 apart; issue 160) and the DRC has no clearance, short, crossing, short-segment or
+   angle finding.
 
 6. Issue 160 (pairs.py has the arrays and the numbers): a 96-ball array whose pair in the far block has to cross a
    near block with a via at every ball, first as two singles (no pair declared: its ends 0.8 apart), then as one
@@ -528,7 +533,8 @@ def rk3568(root, bad):
             bad.append("RK3568 case %d: the fan-out check on the board: %s %r" % (k, crc, C and {a: len(b) for a, b in C["fail"].items()}))
             continue
         if k == 4:
-            said.append("4: %d of 49 pairs fail the pair item (a count, no units)" % len(C["fail"]["pair"]))
+            said.append("4: %d of 49 pairs fail the pair item (a count: units only where the paths make them; ring 1 / 2 "
+                        "pairs alone over 1.0 mm, K107)" % len(C["fail"]["pair"]))
         want = (342, A["totals"]["by_layer"], A["totals"]["vias"], A["totals"]["vias"], A["totals"]["shared"], [])
         got = (C["balls_out"], {L: n for L, n in C["by_layer"].items() if L in A["totals"]["by_layer"]}, C["vias"], C["vias_on_sites"], len(C["shared"]), C["off_site"])
         if got != want:
@@ -582,7 +588,10 @@ def solved(root, name, bad):
     gcode, D, crc, C, _ = on_board(root, name + "_board", folder, None, None, geo)
     if gcode != 0 or D["problems"] or D["not_drawn"]:
         bad.append("%s: geometry exit %s, findings %r" % (name, gcode, D["problems"][:3]))
-    if C is None or crc != 0:
+    # issue 160: a pair unit whose track behind the other ball's pad runs alone a little longer than [pairs]
+    # uncoupled (two balls one behind the other on the pad layer, K109) is the only failure allowed
+    alone = C and all(k == "pair" and all(w_.startswith("runs alone") for f in v for w_ in f["why"]) for k, v in C["fail"].items() if v)
+    if C is None or (crc != 0 and not alone):
         bad.append("%s: the fan-out check on the board: %s %r" % (name, crc, C and {a: len(b) for a, b in C["fail"].items()}))
     # the same assignment drawn twice: the same bytes
     first = open(os.path.join(root, name + "_board", "fan_geom.json"), "rb").read()
@@ -605,8 +614,9 @@ def memory(root, bad):
     if C and (C["balls_out"], C["movers"], C["by_layer"]["L4"], C["by_layer"]["L6"], sorted(C["pairs"]), C["off_site"]) != (
             52, 52, 18, 11, ["DDR_CK", "DDR_DQSL", "DDR_DQSU"], []):
         bad.append("96 balls on the board: %r" % ((C["balls_out"], C["movers"], C["by_layer"], C["pairs"]),))
-    return "96 balls 0.8 mm: 52 / 52 on the board (%s), %d vias 0.4 / 0.2, 3 pairs each by one side, check passes" % (
-        ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"])
+    return "96 balls 0.8 mm: 52 / 52 on the board (%s), %d vias 0.4 / 0.2, 3 pairs each by one side, %d as units; the check " \
+           "fails only %s" % (", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"], T.get("pairs_unit", 0),
+                              "; ".join("%s (%s)" % (f["pair"], ", ".join(f["why"])) for f in (C or {}).get("fail", {}).get("pair", [])) or "nothing")
 
 
 def h743(root, bad):
@@ -690,7 +700,8 @@ def cell08(root, bad):
     got = {t["ball"]: [tuple(p) for p in t["pts"]] for t in D["tracks"] if t["role"] == "lead"}
     if code != 0 or D["problems"] or after < 0.127 or got != CELL_AFTER:
         bad.append("0.8 mm cell: exit %d, findings %r, least gap %s, tracks %r" % (code, D["problems"][:3], after, got))
-    if C is None or crc != 0 or C["balls_out"] != 3:
+    # issue 160: the hand-made DQS0 is two tracks (ends 0.5714 apart): the pair item's one failure
+    if C is None or crc != 1 or C["balls_out"] != 3 or {k: [f["pair"] for f in v] for k, v in C["fail"].items() if v} != {"pair": ["DQS0"]}:
         bad.append("0.8 mm cell on the board: check %s %r" % (crc, C and C["fail"]))
     vio = drc_probe.run_drc(board)["violations"]
     by = collections.Counter(v["type"] for v in vio)

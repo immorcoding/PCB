@@ -62,7 +62,10 @@ A pair that leaves otherwise costs [cost] split (the two tracks then leave as be
 whose estimated lone length (pad or via to its first node, then a pitch a step) exceeds [pairs] uncoupled costs half
 of it, every lone step its length. The counting solve has no units (they change no count). The paths (route) keep
 the units of the assignment far above the placeholders and make the other pairs units where that costs less than a
-split; the placeholders' level (issue 156) keeps the first level's units as hard ones.
+split; the placeholders' level (issue 156) keeps the first level's units as hard ones. The pair flow of a class is
+one commodity, which knows nothing of the other flows' order: a layer whose units, laid out (product.embed), cross
+another track, change sides or turn back within one cell (no room for a pair's inner and outer track) is solved again
+with those pairs as two tracks ("cross" in the product; docs/tools.md K110).
 
 Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
 converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
