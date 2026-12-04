@@ -21,6 +21,8 @@ bga_dump, the geometry step (into a scratch folder), fanout.draw --check, busrou
      12.4) .. (14.6, 17.6); the geometry from A's board the same bytes as core/fan_geom.json (its centre (0, 0), the
      block's); draw --check exit 0, 33 segments and 7 vias; the reader: C5's track end (14.9, 15.0) in local board
      mm, (2.9, 0.0) in the block's frame (a Board read with the block origin, as a routes file of core/ reads it);
+     issue 156: core/fan.toml copied to out/trial/ (outside core/) and drawn from there gives the same bytes as
+     core/fan_geom.json (U1 is a part of the block: its centre (0, 0)), and the reader puts C5's end at (14.9, 15.0);
      busroute exit 0, the three nets connected; len_rules exit 0 with the rule mem_window
   B  board B: the same, every item of the block (footprints, pads, tracks, vias, the rule area) at A's position +
      (4.5, -3.75) to the nanometre, R1 and the outline where they are on A; the geometry from B's board the same
@@ -304,6 +306,17 @@ def main(argv):
                 "is" if GA == committed else "is not", "is" if GB == committed else "is not"))
         if json.loads(committed)["bga"]["U1"]["centre"] != [0.0, 0.0]:
             bad.append("core/fan_geom.json: U1's centre %r, the block's (0, 0) expected" % json.loads(committed)["bga"]["U1"]["centre"])
+        # issue 156: a trial fan.toml outside core/ (a copy of the block's in out/trial/) records U1, a part of the
+        # block, in the block's coordinates: the same bytes as core/, and the reader puts it where core/'s is
+        trial = os.path.join(da, "out", "trial")
+        os.makedirs(trial, exist_ok=True)
+        shutil.copyfile(os.path.join(da, "core", "fan.toml"), os.path.join(trial, "fan.toml"))
+        geometry.run(da, fan=os.path.join(trial, "fan.toml"), assignment=os.path.join(da, "core", "fan_assign.json"), out=trial, quiet=True)
+        GT = open(os.path.join(trial, "fan_geom.json"), "rb").read()
+        stt = read.load(da, geom=os.path.join(trial, "fan_geom.json")).stub("U1", "C5")
+        if GT != committed or stt.pos != (14.9, 15.0):
+            bad.append("trial fan.toml outside core/: centre %r (the block's (0, 0) expected), C5's track end %r" % (
+                json.loads(GT)["bga"]["U1"]["centre"], stt.pos))
         st = read.load(da).stub("U1", "C5")
         stc = read.load(os.path.join(da, "core"), board=Board(os.path.join(da, "bench.kicad_pcb"), (112.0, 115.0))).stub("U1", "C5")
         if (st.pos, stc.pos) != ((14.9, 15.0), (2.9, 0.0)):

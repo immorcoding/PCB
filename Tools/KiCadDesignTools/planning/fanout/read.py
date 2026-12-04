@@ -23,9 +23,10 @@ Stub: ref, ball, net, layer, side ("N" is the board's -y), pos (the end point, `
 dir (unit vector going out), width (of the last piece), index / of (its place among the ends of that side and layer,
 0 = leftmost going out), group (the line group of fan.toml), pair (the pair's base name), kind ("signal" | "track").
 
-Coordinates: the product is relative to each BGA's centre and records that centre in the frame of the folder it lies
-in: local board mm for a board folder's own, the block's coordinates for a core block's (core/, issue 71; the block
-stands at board.toml [core] origin, core.config `cfg.frame`). `load` gives positions in local board mm, or, with
+Coordinates: the product is relative to each BGA's centre and records that centre in local board mm, or in the
+block's coordinates for a BGA that is a part of the core block (core/place.toml [parts]) and for any BGA of a product
+in core/ (issues 71, 156; the block stands at board.toml [core] origin, core.config `cfg.part_frame`): a trial
+product written outside core/ reads like the block's own. `load` gives positions in local board mm, or, with
 `board`, in that busroute Board's frame (its origin: a routes file of the core block reads the board in the block's
 coordinates, and gets the track ends in them). With `board` each BGA must stand on it where the data put it: its
 ball array of the product's pitch and size, centred on that point (to 0.0001 mm), else ReadError (run the placement
@@ -67,14 +68,16 @@ def board_centre(board, ref):
 
 class Fan:
     def __init__(self, prod, board=None, path=None, offset=(0.0, 0.0)):
-        """offset: where the (0, 0) of the product's frame stands in the frame the positions are given in."""
+        """offset: where the (0, 0) of the product's frame stands in the frame the positions are given in; one for
+        every BGA, or {ref: offset} (issue 156: a part of the core block is recorded in the block's coordinates)."""
         if prod.get("tool") != "planning.fanout.geometry":
             raise ReadError("%s is not a product of planning.fanout.geometry" % (path or "the file"))
         self.path, self.prod = path, prod
         self.refs = list(prod["bga"])
         self.centre = {}
         for ref, D in prod["bga"].items():
-            c = (round(D["centre"][0] + offset[0], 6), round(D["centre"][1] + offset[1], 6))
+            off = offset.get(ref, (0.0, 0.0)) if isinstance(offset, dict) else offset
+            c = (round(D["centre"][0] + off[0], 6), round(D["centre"][1] + off[1], 6))
             if board is not None:
                 on = board_centre(board, ref)
                 pads = board.by_ref[ref]
@@ -154,15 +157,21 @@ def load(board_dir, board=None, geom=None):
     try:
         cfg = config.find(os.path.join(board_dir, "fan_geom.json"))
         path = geom or (cfg.data_path("fan_geom.json") if cfg else None) or os.path.join(board_dir, "fan_geom.json")
-        off = cfg.frame(path) if cfg else (0.0, 0.0)            # the product's frame in local board mm
     except config.ConfigError as e:
         raise ReadError(str(e))
-    if cfg is not None and board is not None:                   # local board mm -> the board's frame
-        off = (off[0] + cfg.origin[0] - board.origin[0], off[1] + cfg.origin[1] - board.origin[1])
     try:
         prod = json.load(open(path, encoding="utf-8"))
     except FileNotFoundError:
         raise ReadError("no %s (planning.fanout.geometry writes it)" % path)
+    off = {}
+    for ref in (prod.get("bga") or {}):
+        try:
+            o = cfg.part_frame(ref, path) if cfg else (0.0, 0.0)     # the product's frame of this BGA in local board mm
+        except config.ConfigError as e:
+            raise ReadError(str(e))
+        if cfg is not None and board is not None:               # local board mm -> the board's frame
+            o = (o[0] + cfg.origin[0] - board.origin[0], o[1] + cfg.origin[1] - board.origin[1])
+        off[ref] = o
     return Fan(prod, board, path, off)
 
 

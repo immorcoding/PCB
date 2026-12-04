@@ -47,6 +47,14 @@ fewer balls out than the count (its time limit), the counting solve's assignment
 After the main model the vias and layers are fixed and each
 layer's tracks are re-solved as an integral least-cost flow, which is what product.py cuts into one path per ball.
 A pair whose two paths then end on two sides gets a flow of its own that leaves by one side (route).
+
+Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
+converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
+being pads and nothing more (the same model and assignment as with unconnected = "skip"); then the main model once
+more with every real ball's via site, layer and ties fixed (a ball it left stays left; its path may move in the
+strips), counting the placeholders alone, no cost (`placeholders`). What the second level cannot place is listed
+with the bound it proved; it never goes back to the real balls. In the paths (route) a placeholder without a path
+costs less than a real ball over all placeholders together.
 """
 import collections, json, math, sys, time, warnings
 
@@ -322,10 +330,13 @@ def place(P, B, share, limit):
     return got, info
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
+    fixed (issue 156, the placeholders' level): {"balls": {ball: {"site", "layer"} or None (left)}, "ties": [[ball,
+    ball]]}: every ball named keeps that via site and layer (its path may move), the ties are those; the balls not
+    named (the placeholders) are free.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity)
     M = Lp()
@@ -498,6 +509,25 @@ def assign(P, B, share, placed, limit, capacity, plan=None):
             if tp or tq:
                 M.con(tp + tq, 0.0, 0.0)
 
+    if fixed is not None:                                    # issue 156: the real balls as the first level left them
+        F = fixed["balls"]
+        site_of = lambda n: tuple(F[n]["site"]) if F.get(n) and F[n].get("site") else None
+        layer_of = lambda n: F[n].get("layer") if F.get(n) else None
+
+        def pin(var, on):
+            M.lb[var] = M.ub[var] = 1.0 if on else 0.0
+        for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
+            if n in F:
+                pin(var, site_of(n) == s)
+        for n, var in t.items():
+            if n in F:
+                pin(var, layer_of(n) == pad)
+        for (n, s, L), var in z.items():
+            if n in F:
+                pin(var, site_of(n) == s and layer_of(n) == L)
+        keep = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)) for p, q in fixed.get("ties", [])}
+        for e, var in tx.items():
+            pin(var, e in keep)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
@@ -581,10 +611,13 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
     classes = sorted({B.balls[n].cls for n in movers if n not in key_of}) + sorted(specs)
     src = collections.defaultdict(list)
     entry, slack = {}, {}
+    # a ball without a path costs 1e6; a placeholder (issue 156) less than that over all of them: never a real ball
+    # for any number of placeholders
+    ghost = 1e6 / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
     for n in movers:
         b = B.balls[n]
         nodes = [s for s in b.corners() if s not in vias] if L == B.pad_layer else B.feed(L, b._site)
-        slack[n] = M.var(integer=True, gain=-1e6)
+        slack[n] = M.var(integer=True, gain=-(ghost if b.kind == "placeholder" else 1e6))
         row = [(slack[n], 1.0)]
         for q in nodes:
             x = M.var(integer=True)
@@ -641,7 +674,65 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset()):
 
 # ---------------------------------------------------------------------------------------------------- one BGA
 def solve_bga(P, B, share_mode, limit, capacity):
-    passes = []
+    """One BGA. With placeholders (unconnected = "plan", issue 156) in two levels: first the real balls as if there
+    were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
+    the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
+    ghosts = [b for b in B.balls.values() if b.kind == "placeholder"]
+    for b in ghosts:
+        b.kind = "nc"
+    try:
+        raw, rec, kept = _real(P, B, share_mode, limit, capacity)
+    finally:
+        for b in ghosts:
+            b.kind = "placeholder"
+    passes = kept["passes"]
+    level2 = None
+    if ghosts:
+        raw, level2 = placeholders(P, B, raw, rec, kept, limit)
+    ties = rec.get("ties", [])
+    flows, sinks, start, lost, own, side_of = route(P, B, raw, ties)
+    for n in lost:
+        raw[n]["layer"] = None
+        if B.balls[n].kind in ("signal", "placeholder"):
+            raw[n]["site"] = None
+    out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
+           "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
+           "status": rec["assign"]["status"], "message": rec["assign"]["message"]}
+    if B.tie_cands:
+        out["ties"] = ties
+    if level2 is not None:
+        out["placeholders"] = level2
+    return out
+
+
+def placeholders(P, B, raw, rec, kept, limit):
+    """Issue 156, the second level: every real ball keeps the via site and layer (and every tie) the first level gave
+    it, a ball it left stays left; its path may move in the strips. The placeholders take what is left, counted only
+    (no cost of theirs, none of the real balls' counts again): as many out as can be. -> raw with the placeholders
+    added, {"of", "out", "bound" (no assignment of the placeholders gets more out: proven when out), "status",
+    "message", "seconds", "vars", "cons"}."""
+    ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
+    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", [])}
+    raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+    real = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "placeholder"
+               and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
+    out = dict(raw)
+    got = 0
+    if raw2 is not None:
+        for n in ghosts:
+            if n in raw2 and raw2[n]["layer"]:
+                out[n] = raw2[n]
+                got += 1
+    bound = None
+    if "bound_out" in info:
+        bound = max(got, min(len(ghosts), info["bound_out"] - real))
+    return out, {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
+                 "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
+
+
+def _real(P, B, share_mode, limit, capacity):
+    """The real balls (the solve as it was before issue 156). -> raw, the pass used, {"passes", "placed", "plan"}."""
+    passes, extra = [], {}
 
     def one(share):
         placed, pinfo = place(P, B, share, min(limit, 60.0))
@@ -675,6 +766,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         if B.tie_cands:
             rec["ties"] = info.get("ties", []) if reached else []
         passes.append(rec)
+        extra[id(rec)] = {"placed": placed, "plan": plan}
         return raw, rec
 
     first = 1 if share_mode in ("never", "auto") else int(P.share["balls"])
@@ -685,18 +777,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         raw2, rec2 = one(int(P.share["balls"]))
         if (len(rec2["no_via"]), rec2["left"]) < (len(rec["no_via"]), rec["left"]):
             raw, rec = raw2, rec2
-    ties = rec.get("ties", [])
-    flows, sinks, start, lost, own, side_of = route(P, B, raw, ties)
-    for n in lost:
-        raw[n]["layer"] = None
-        if B.balls[n].kind in ("signal", "placeholder"):
-            raw[n]["site"] = None
-    out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
-           "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
-           "status": rec["assign"]["status"], "message": rec["assign"]["message"]}
-    if B.tie_cands:
-        out["ties"] = ties
-    return out
+    return raw, rec, dict(extra[id(rec)], passes=passes)
 
 
 def main(argv):

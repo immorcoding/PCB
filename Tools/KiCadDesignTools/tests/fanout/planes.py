@@ -167,9 +167,10 @@ def tie_strip(p, q):
     return ((c + 1, r), (c + 1, r + 1)) if r == r2 else ((c, r + 1), (c + 1, r + 1))
 
 
-def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via_only=(), plan=False):
+def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via_only=(), plan=False, keep=False):
     """The best assignment by trying every one. policy: {net: (ratio, per_via, reach)}; avoid: soft channel sites;
-    reserved: {site: net}. -> {"out", "tied", "none", "extra", "channel", "vias": {net: n}, "cost"}."""
+    reserved: {site: net}. -> {"out", "tied", "none", "extra", "channel", "vias": {net: n}, "cost"}; keep: and every
+    best assignment as (via sites, tie strips)."""
     g, ncol, nrow = grid(rows)
     policy, reserved = policy or {}, reserved or {}
     corners = lambda c, r: [(c, r), (c + 1, r), (c, r + 1), (c + 1, r + 1)]
@@ -232,7 +233,26 @@ def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via
                 if best is None or score > best[0]:
                     best = (score, {"out": out, "tied": tied, "none": len(pol) - len(reached), "extra": extra, "channel": chan,
                                     "vias": vias, "cost": cost})
-    return best[1]
+                    optima = []
+                if score == best[0]:
+                    optima.append(key)
+    return (best[1], sorted(set(optima), key=repr)) if keep else best[1]
+
+
+def enumerate_two_level(rows, sides=("N",), **kw):
+    """Issue 156: the real balls first, by enumerate_best with the balls without a net as pads and nothing more (as
+    with unconnected = "skip"); then, for each best assignment of theirs, the placeholders that get out with every via
+    and tie of it fixed. The real balls' paths may move, so that is the maximum flow of the real balls and the
+    placeholders together less the real balls: every real ball is out in these cases (asserted), and an augmenting
+    path never takes a ball out again. -> (the real balls' numbers, {(via sites, tie strips): placeholders out})."""
+    best, optima = enumerate_best(rows, sides=sides, keep=True, **kw)
+    g, ncol, nrow = grid(rows)
+    policy, via_only = kw.get("policy") or {}, kw.get("via_only", ())
+    real = [p for p, net in sorted(g.items()) if net is not None and net not in PLANES and net not in via_only]
+    ghosts = [p for p, net in sorted(g.items()) if net is None]
+    if best["out"] - sum(1 for net in g.values() if net in via_only) != len(real):
+        raise ValueError("enumerate_two_level: a case with a real ball left (the level-2 count would depend on which)")
+    return best, {key: signals_out(g, ncol, nrow, real + ghosts, set(key[0]), key[1], sides) - len(real) for key in optima}
 
 
 # ---------------------------------------------------------------------------------------------------- the product's numbers
@@ -283,9 +303,65 @@ CASES = [
     ("d_unused", ["S1 S2 S3 S4", ". VA VA .", ". . . .", "VB . . VB"], CHANNEL, {"avoid": D_AVOID}, None),
     ("e_reserve", E_ROWS, plane("GND", 1, 1, 0) + reserve("VA", [-0.975, 0.0, -0.325, 0.65]), {"policy": {"GND": (1, 1, 0)}}, E_SITES),
     ("e_via", ["S1 RZQ S2", "S3 S4 S5"], '[[bga.U1.via_only]]\nnets = ["RZQ"]\n', {"via_only": ("RZQ",)}, None),
-    ("e_plan", ["S1 S2 S3", "S4 - S5"], 'unconnected = "plan"\n', {"plan": True}, None),
+    # the placeholder counted in the balls out; since issue 156 it is the second level (TWO below): the real balls
+    # first, here all five, so the enumeration's number is the real balls' alone
+    ("e_plan", ["S1 S2 S3", "S4 - S5"], 'unconnected = "plan"\n', {}, None),
     ("e_skip", ["S1 S2 S3", "S4 - S5"], "", {}, None),
 ]
+
+# Issue 156, the placeholders' level: name, rows, fan.toml [bga.U1] additions (unconnected = "plan" added; the same
+# without it is the real balls' run), the enumeration's arguments.
+#   t_none  S1 S2 S3 / S4 - S5: the real balls take both gaps of row A, the placeholder none (0 / 1, bound 0)
+#   t_room  S1 . S3 S4 S5 / S6 - - S7 - / - S8 - . -: six placeholders, three get out beside the eight real balls
+#   t_gnd   S1 . S2 . S3 / - GND - GND - / S4 - . - S5: the real balls' first level places the two GND vias without
+#           seeing the placeholders; depending on which sites it takes (its best choices are equal for the real
+#           balls) 1 to 3 placeholders get out: the solver's must match the enumeration of its own choice
+#   t_tie   S1 GND GND S2 / S3 - S4 -: GND ratio 2, reach 1: the real level's via and tie stay, the placeholders 0 / 2
+TWO = [
+    ("t_none", ["S1 S2 S3", "S4 - S5"], "", {}),
+    ("t_room", ["S1 .  S3 S4 S5", "S6 -  -  S7 -", "-  S8 -  .  -"], "", {}),
+    ("t_gnd", ["S1 .  S2 .  S3", "-  GND -  GND -", "S4 -  .  -  S5"], "", {}),
+    ("t_tie", ["S1 GND GND S2", "S3 - S4 -"], plane("GND", 2, 4, 1), {"policy": {"GND": (2, 4, 1)}}),
+]
+
+
+def two_level(root, bad):
+    """Issue 156: each case of TWO solved with unconnected = "plan" and without it. The real balls' via sites and
+    layers are the same in both (the first level is the run without placeholders); the run without them matches the
+    enumeration's real numbers; the placeholders out are the enumeration's for the real level the solver chose (one of
+    the enumeration's best), the bound is proven, those left are listed. -> {name: (plan product's BGA, skip's)},
+    [summary]."""
+    said, got = [], {}
+    pos = lambda n: (int(n[1:]) - 1, LETTERS.index(n[0]))
+    for name, rows, bga, kw in TWO:
+        dp = folder(root, "tl_" + name, rows, 'unconnected = "plan"\n' + bga)
+        ds = folder(root, "ts_" + name, rows, bga)
+        cp, prod_p, prob_p = assign.run(dp, quiet=True)
+        cs, prod_s, prob_s = assign.run(ds, quiet=True)
+        Dp, Ds = prod_p["bga"]["U1"], prod_s["bga"]["U1"]
+        best, opts = enumerate_two_level(rows, **kw)
+        real = lambda D: {n: json.dumps([d["via"] and d["via"]["site"], d["layer"]]) for n, d in D["balls"].items()
+                          if d["kind"] not in ("placeholder", "nc")}
+        if prob_p or prob_s:
+            bad.append("two levels %s: product check %r %r" % (name, prob_p[:2], prob_s[:2]))
+        if real(Dp) != real(Ds):
+            bad.append("two levels %s: the real balls differ from the run without placeholders: %r" % (
+                name, sorted(set(real(Dp).items()) ^ set(real(Ds).items()))[:4]))
+        n_s = numbers(prod_s)
+        if n_s != best:
+            bad.append("two levels %s: real balls %r, enumeration %r" % (name, n_s, best))
+        key = (frozenset(tuple(v["site"]) for v in Dp["vias"]),
+               frozenset(tie_strip(pos(t["balls"][0]), pos(t["balls"][1])) for t in Dp.get("ties", [])))
+        Ph = Dp["solve"]["placeholders"]
+        ghosts = sorted(n for n, d in Dp["balls"].items() if d["kind"] == "placeholder")
+        left = sorted(n for n in ghosts if not Dp["balls"][n]["layer"])
+        if key not in opts or Ph["out"] != opts[key] or Ph["bound"] != Ph["out"] or not Ph["proven"] or sorted(Ph["left"]) != left \
+                or Dp["totals"]["placeholder_out"] != Ph["out"] or Dp["solve"]["real"]["out"] != best["out"] or cp != (1 if left else 0):
+            bad.append("two levels %s: placeholders %r (exit %d), enumeration %s for the solver's vias %r (all best: %r)" % (
+                name, Ph, cp, opts.get(key), sorted(key[0]), sorted(set(opts.values()))))
+        got[name] = (Dp, Ds)
+        said.append("%s %d+%d/%d" % (name, Dp["solve"]["real"]["out"], Ph["out"], Ph["of"]))
+    return got, said
 
 
 def run(root, bad):

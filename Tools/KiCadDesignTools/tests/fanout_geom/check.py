@@ -6,7 +6,7 @@ geometry.py (the drawing), draw.py (onto the board), read.py (the track ends for
 Judged from outside: an assignment and the data files in; the product fan_geom.json, the board file and the verdict of
 the fan-out check (planning.fanout.check, which reads the board and knows nothing of the geometry step) out. Boards
 are built by pcbnew in a temp folder with the profile-C rule files of the busroute bench; nothing is written into
-the repository. Two small solves (system Python, scipy) and one DRC, each through core.heavy, one at a time.
+the repository. Two small solves (system Python, scipy) and two DRCs, each through core.heavy, one at a time.
 
 1. A 5 x 5 array by hand: pitch 0.65, pads 0.30, centre (20, 20), rule area +-2.6, the stub 0.3 (the rule values'
    `extend`); track / clearance 0.09, via 0.30 / 0.15, hole to copper 0.2; `bone` and `tie` 0.254. It is the array of
@@ -65,6 +65,19 @@ the repository. Two small solves (system Python, scipy) and one DRC, each throug
    solved, drawn, on the board, all 129 signal balls out. Compared by numbers only, nothing of that board is touched:
    the fan-out as drawn there (planning.fanout.check on a copy, 2026-12-02) has 129 / 129 out on L1 20, L3 35, L4 34,
    L6 40 with 194 vias in the rule area, and 42 of its 59 supply and ground balls reach a via of their own.
+
+5. Issue 156: the cell of the RK3568 core board's DRAM A (U2, L1, DDR_DQ0 and DDR_DQS0_P 0.0506 mm apart, rule 0.127)
+   in a 4 x 7 array of its own: pitch 0.8, pads 0.38, rule area BGA_SDRAM (0.1016 / 0.127, via 0.4 / 0.2), the
+   assignment by hand. Column 4 holds B4 (DQS0_N), C4 (DQS0_P), D4 (DQ0) and E4 (no net); columns 2 and 3 are empty
+   (a DDR3 part's depopulated middle). Site (3, 4) is the cell between C4 / D4 and E4: D4 leaves its pad into it
+   (south), C4 comes from the north and shifts west by one lane, B4 comes from the north and turns west into the
+   empty columns. Half pitch 0.4, a lane 0.2286, the 45 degree pieces need 0.3247 apart in intercept: B4's turn at
+   most -0.2994 (its 0.1 legs), D4's lead at most 0.19 (its pad's radius): 0.54 for 0.6494, short by 0.0775 mm. With
+   the move switched off (geometry.RESPREAD) the geometry step lists the cell and four clearances, C4 to D4 0.0506
+   (the board's numbers). With it, B4's west strip (one track, no pad either side) moves north by two quarter lanes
+   (0.1142): the turn's piece at -0.4642, C4's at -0.1347, D4's at 0.19 (out to its pad's radius); the least gap
+   between two nets 0.127, the tracks as CELL_AFTER; on the board the fan-out check passes and the DRC has no
+   clearance, short, crossing, short-segment or angle finding.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -594,11 +607,90 @@ def h743(root, bad):
         H743["out"], H743["movers"], ", ".join("%s %d" % kv for kv in H743["by_layer"].items()), H743["vias"], H743["plane_with_via"], H743["plane"])
 
 
+# ---------------------------------------------------------------------------------------------------- issue 156
+CELL_MAP = {(0, 0): None, (1, 0): None, (0, 6): None, (3, 0): None, (3, 1): "DQS0_N", (3, 2): "DQS0_P", (3, 3): "DQ0",
+            (3, 4): None, (3, 5): None, (3, 6): None}
+CELL_BOARD = BOARD_TOML.replace('bases = ["CK"]', 'bases = ["DQS0"]').replace('nets = ["VA"]', 'nets = ["VDD"]')
+# the three tracks after the move, by hand (module text, part 5)
+CELL_AFTER = {"B4": [(1.2, -1.6), (0.8, -1.2), (0.8, -0.7248), (0.5714, -0.4962), (0.5714, 0.1644), (0.45, 0.2858), (0.35, 0.2858),
+                     (0.0, 0.6358), (0.0, 3.7)],
+              "C4": [(1.2, -0.8), (0.8, -0.4), (0.8, 0.2652), (0.5714, 0.4938), (0.5714, 3.7)],
+              "D4": [(1.2, 0.0), (1.2, 0.19), (0.8, 0.59), (0.8, 3.7)]}
+
+
+def cell_geo():
+    """The 0.8 mm array of part 5: 4 x 7 positions, pads 0.38, centre (20, 20), its rule area BGA_SDRAM (0.1016 /
+    0.127, via 0.4 / 0.2) +-2.0 x +-3.2."""
+    pads = []
+    for (c, r), net in sorted(CELL_MAP.items()):
+        name = "%s%d" % ("ABCDEFG"[r], c + 1)
+        pads.append({"ref": "U1", "num": name, "net": net or "unconnected-(U1-x-Pad%s)" % name, "layers": ["L1"], "r": 0.19,
+                     "pos": [round(20 + (c - 1.5) * 0.8, 4), round(20 + (r - 3) * 0.8, 4)]})
+    return {"pads": pads, "rules": {"area_values": {"BGA_SDRAM": {"w": 0.1016, "w_max": 0.1016, "clr": 0.127, "via": [0.4, 0.2]}},
+                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+            "areas": {"BGA_SDRAM": {"rect": [18.0, 16.8, 22.0, 23.2]}}}
+
+
+def cell_assignment():
+    """B4 down the column's west strips and west round E4's pad into the empty columns; C4 and D4 south beside it."""
+    balls = {"%s%d" % ("ABCDEFG"[r], c + 1): {"via": None, "layer": None, "nodes": None, "exit": None} for c, r in CELL_MAP}
+    balls["B4"].update(layer="L1", nodes=[[3, 2], [3, 3], [3, 4], [2, 4], [2, 5], [2, 6], [2, 7]], exit={"side": "S"})
+    balls["C4"].update(layer="L1", nodes=[[3, 3], [3, 4], [3, 5], [3, 6], [3, 7]], exit={"side": "S"})
+    balls["D4"].update(layer="L1", nodes=[[3, 4], [3, 5], [3, 6], [3, 7]], exit={"side": "S"})
+    return {"tool": "planning.fanout.assign", "version": product.VERSION, "bga": {"U1": {"balls": balls, "no_via": [], "crossings": []}}}
+
+
+def least_gap(D):
+    """The least distance between tracks of two nets on one layer (mm, on the product's 0.1 um grid)."""
+    g = lambda p: (round(p[0] * geometry.G), round(p[1] * geometry.G))
+    segs = [(t["net"], t["layer"], g(a), g(b), w) for t in D["tracks"] for (a, b), w in zip(zip(t["pts"], t["pts"][1:]), t["w"])]
+    return round(min(geometry._seg_seg(x[2], x[3], y[2], y[3]) / geometry.G - x[4] / 2 - y[4] / 2
+                     for i, x in enumerate(segs) for y in segs[i + 1:] if x[0] != y[0] and x[1] == y[1]), 4)
+
+
+def cell08(root, bad):
+    d = os.path.join(root, "cell08")
+    os.makedirs(d)
+    geo = cell_geo()
+    json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(CELL_BOARD)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write('geo = "geo.json"\n[bga.U1]\nlayers = ["L1", "L4", "L6"]\nbone = 0.254\n'
+                                                                     'tie = 0.254\nstub = 0.5\n')
+    json.dump(cell_assignment(), open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
+    # before: the cell as issue 75 spread it (the move switched off), the finding of the geometry step itself
+    geometry.RESPREAD = False
+    try:
+        code, prod, text = geometry.run(d, out=os.path.join(root, "cell08_before"), quiet=True)
+    finally:
+        geometry.RESPREAD = True
+    D = prod["bga"]["U1"]
+    before = least_gap(D)
+    found = [(p["kind"], p["balls"], p["pos"]) for p in D["problems"]]
+    want = [("cell", ["B4", "C4", "D4"], [0.8, 0.4])] + [("clearance", ["C4", "D4"], q) for q in ([0.8, -0.4], [0.8, -0.4], [0.8, 0.3748], [0.8, 0.3748])]
+    if code != 1 or found != want or before != 0.0506 or "short by 0.0775 mm" not in text or "DQS0_P (C4) and DQ0 (D4) 0.0506 mm apart" not in text:
+        bad.append("0.8 mm cell, without the move: exit %d, least gap %s, findings %r" % (code, before, found))
+    # after: the move, then on a board: the fan-out check and a DRC
+    code, D, crc, C, board = on_board(root, "cell08_board", d, None, None, geo)
+    after = least_gap(D)
+    got = {t["ball"]: [tuple(p) for p in t["pts"]] for t in D["tracks"] if t["role"] == "lead"}
+    if code != 0 or D["problems"] or after < 0.127 or got != CELL_AFTER:
+        bad.append("0.8 mm cell: exit %d, findings %r, least gap %s, tracks %r" % (code, D["problems"][:3], after, got))
+    if C is None or crc != 0 or C["balls_out"] != 3:
+        bad.append("0.8 mm cell on the board: check %s %r" % (crc, C and C["fail"]))
+    vio = drc_probe.run_drc(board)["violations"]
+    by = collections.Counter(v["type"] for v in vio)
+    hit = {t: by[t] for t in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t]}
+    if hit:
+        bad.append("0.8 mm cell DRC: %r" % hit)
+    return "0.8 mm cell with three bends (issue 156): least gap %.4f before (cell and clearance findings), %.4f after the move; check and DRC clean" % (
+        before, after)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
     try:
-        for part in (synthetic, rk3568, memory, h743):
+        for part in (synthetic, rk3568, memory, h743, cell08):
             said.append(part(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)

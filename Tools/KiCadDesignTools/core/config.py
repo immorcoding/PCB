@@ -222,6 +222,16 @@ class Board:
         blk = self.core
         return blk.origin if blk and blk.holds(path) else (0.0, 0.0)
 
+    def part_frame(self, ref, path=None):
+        """(dx, dy): where the (0, 0) of the coordinates recorded for part `ref` stands in the board's local frame:
+        the block origin for a part of the core block (core/place.toml [parts]) wherever the data file lies, so that
+        a trial data file outside core/ records what core/ would (issue 156), and for any part of a file of the block
+        (`path`, as `frame`); (0, 0) otherwise."""
+        blk = self.core
+        if blk and (ref in (blk.datafile("place.toml").get("parts") or {}) or (path and blk.holds(path))):
+            return blk.origin
+        return (0.0, 0.0)
+
     def placement(self):
         """place.toml as the placement tools read it: with a core block, its core/place.toml added (issue 71): the
         block's parts first, their positions moved by the block origin (a part beside another keeps its declaration;
