@@ -36,14 +36,23 @@ copies the busroute bench's profile-C rule files next to it. Expected values, by
   K  must fail: J's board judged by the fixture's place.toml (gap 7.5 between the bodies): U2 and U3 failed "gap"
      (5.2 between place.toml's bodies), exit 1
   L  gap_from = "pads" -> place exit 2 (body or balls)
+  the outline (issue 147):
+  M  [outline] corner_r = 0 (square corners): Edge.Cuts four lines (0, 0) - (45, 0) - (45, 45) - (0, 45) - (0, 0)
+     and no arc; KiCad DRC (rules.drc_probe, through core.heavy) reports 0 invalid_outline (before issue 147: 8, four
+     "arc size too small" and four "self-intersecting")
+  R  the rounded outline of A (corner_r = 1.0) unchanged: lines (1, 0) - (44, 0), (45, 1) - (45, 44), (44, 45) -
+     (1, 45), (0, 44) - (0, 1), quarter arcs centred (1, 1), (44, 1), (44, 44), (1, 44) of radius 1; DRC 0
+     invalid_outline
+  N  must fail: corner_r = -1 and corner_r = 22.5 (half the side) -> place exit 2
 
-Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About 40 s.
+Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass. About a minute (two DRCs for M and R; 38 s in the full run of 2026-12-04).
 """
 import json, os, re, shutil, sys, tempfile
 import pcbnew
 from pcbnew import VECTOR2I, FromMM as mm, ToMM
 
 from Tools.KiCadDesignTools.core import heavy
+from Tools.KiCadDesignTools.rules import drc_probe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "main_mem_west_north")
@@ -101,6 +110,27 @@ def positions(path):
             Z[z.GetZoneName()] = (round(ToMM(bb.GetLeft()) - OX, 4), round(ToMM(bb.GetTop()) - OY, 4),
                                   round(ToMM(bb.GetRight()) - OX, 4), round(ToMM(bb.GetBottom()) - OY, 4))
     return P, Z
+
+
+def edges(path):
+    """Edge.Cuts of the board in local mm: (sorted lines as ((x, y), (x, y)) with the ends sorted, sorted arcs as
+    (centre, radius))."""
+    b = pcbnew.LoadBoard(path)
+    loc = lambda p: (round(ToMM(p.x) - OX, 4), round(ToMM(p.y) - OY, 4))
+    lines, arcs = [], []
+    for d in b.GetDrawings():
+        if d.GetLayer() != pcbnew.Edge_Cuts:
+            continue
+        if d.GetShape() == pcbnew.SHAPE_T_ARC:
+            arcs.append((loc(d.GetCenter()), round(ToMM(d.GetRadius()), 4)))
+        else:
+            lines.append(tuple(sorted((loc(d.GetStart()), loc(d.GetEnd())))))
+    return sorted(lines), sorted(arcs)
+
+
+def invalid_outline(path):
+    """The invalid_outline reports of KiCad's DRC on the board (rules.drc_probe: through core.heavy)."""
+    return [v["description"] for v in drc_probe.run_drc(path)["violations"] if v["type"] == "invalid_outline"]
 
 
 def moved(src, dst, ref, x, y):
@@ -218,13 +248,34 @@ def main():
         dl = folder(tmp, "l", text.replace('U2 = { west_of = "U1", gap = 7.5,', 'U2 = { west_of = "U1", gap = 7.5, gap_from = "pads",'))
         rc, out = run("Tools.KiCadDesignTools.placement.place", dl)
         want("L exit", (rc, bool(re.search(r'gap_from = .pads.*body.*balls', out))), (2, True))
+
+        # M, R, N: the outline (issue 147)
+        want("M place.toml edited", text.count("corner_r = 1.0"), 1)
+        dm = folder(tmp, "m", text.replace("corner_r = 1.0", "corner_r = 0.0"))
+        rc, out = run("Tools.KiCadDesignTools.placement.place", dm)
+        want("M exit", rc, 0)
+        pm = os.path.join(dm, "bench.kicad_pcb")
+        want("M square outline", edges(pm), ([((0.0, 0.0), (0.0, 45.0)), ((0.0, 0.0), (45.0, 0.0)),
+                                              ((0.0, 45.0), (45.0, 45.0)), ((45.0, 0.0), (45.0, 45.0))], []))
+        bad_m = invalid_outline(pm)
+        want("M DRC invalid_outline", bad_m, [])
+        want("R rounded outline", edges(pcb), ([((0.0, 1.0), (0.0, 44.0)), ((1.0, 0.0), (44.0, 0.0)),
+                                                ((1.0, 45.0), (44.0, 45.0)), ((45.0, 1.0), (45.0, 44.0))],
+                                               [((1.0, 1.0), 1.0), ((1.0, 44.0), 1.0), ((44.0, 1.0), 1.0), ((44.0, 44.0), 1.0)]))
+        want("R DRC invalid_outline", invalid_outline(pcb), [])
+        for r_ in ("-1.0", "22.5"):
+            dn = folder(tmp, "n" + r_.replace("-", "m").replace(".", "_"), text.replace("corner_r = 1.0", "corner_r = %s" % r_))
+            rc, out = run("Tools.KiCadDesignTools.placement.place", dn)
+            want("N corner_r %s" % r_, (rc, "corner_r = %g" % float(r_) in out), (2, True))
         if fails:
             print("FAIL " + "; ".join(fails))
             return 1
         print("OK place: memories west (5.5, 21) and north (21, 5.5, rot 90) of the main chip, R1 east (35.025, 25); "
               "beside gaps 7.5 / 7.5 / 2.0, ball fields 9.4 / 9.4; layout step without sketch, copper sketch or probe; "
               "--rot REF=ANGLE and bare angle; gap_from balls: (7.8, 21) and (21, 7.8), judged 7.5 between ball centres; "
-              "must fail: rot, side, along, gap (place_check), order, 45 deg, two sides, gap_from (place)")
+              "outline corner_r 0: four lines, no arc, DRC 0 invalid_outline (corner_r 1: four lines and four arcs, 0); "
+              "must fail: rot, side, along, gap (place_check), order, 45 deg, two sides, gap_from, corner_r -1 / 22.5 "
+              "(place)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
