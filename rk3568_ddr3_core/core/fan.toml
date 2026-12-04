@@ -35,7 +35,10 @@ space = 0.127                        # track to track where a strip or cell has 
 
 [pairs]                              # a differential pair leaves as one unit (issue 160 / 164); the pairs are
 join = 1.0                           # board.toml [[pairs.group]] ddr3_pair
-uncoupled = 1.0
+uncoupled = 1.67                     # the official boards by the check's own method (geometry.lone, 1.1 pitches, tracks
+                                     # cut at our track ends +-11.0; probes/stage4/official_lone.py, DESIGN 3): LP4X
+                                     # 0.75 - 1.665 per pair, EVB1 0.73 - 2.62 (its DQS3 carries a skew bump in the
+                                     # field); ours 1.179. One value for all three BGAs (the DRAMs' pairs 0.36 - 0.99)
 
 [share]
 mode = "never"                       # no two supply balls on one via (HDG p.172, p.164-172; DRAM side HS p.24-26);
