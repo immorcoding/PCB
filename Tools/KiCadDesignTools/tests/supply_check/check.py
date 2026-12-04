@@ -16,13 +16,16 @@ with an L3 zone (clearance 0.2, minimum width 0.1, islands kept, vias solid) dra
             1     2     3     4     5
         A   .     .     .     .     .
         B   .     VA    .     VB    .        VA  B2 -> site (1, 1), C2 -> site (1, 3); a 0.254 tie B2 - C2 on L1;
-        C   .     VA    .     VB    .            L3 zone x 0 .. 14.6, y 12 .. 18: west to the edge
-        D   .     .     .     VC    .        VB  B4 -> site (4, 1), C4 -> site (4, 3); L3 zone x 15.6 .. 30,
-        E   .     .     .     .     .            y 12 .. 15.6: east to the edge, cut at x = 21 by ten vias of net
+        C   .     VA    .     VB    .            L3 zone x 0 .. 14.6, y 12 .. 15.65: west to the edge
+        D   .     VD    .     VC    .        VB  B4 -> site (4, 1), C4 -> site (4, 3); L3 zone x 15.6 .. 30,
+        E   .     VD    VD    .     .            y 12 .. 15.6: east to the edge, cut at x = 21 by ten vias of net
                                                  SX (y 12.0 .. 15.6, every 0.4: their 0.35 knock-outs overlap)
                                              VC  D4 -> site (4, 4); L3 zone: a 1.0 x 1.25 pad x 15.6 .. 16.6,
                                                  y 15.75 .. 17.0, then a corridor x 16.00 .. 16.15 (0.15 wide)
                                                  south to the edge (y 30)
+                                             VD  D2 -> site (1, 4), E2 -> site (1, 5), E3 -> site (2, 5), no ties;
+                                                 L3 zone: a box x 12.5 .. 15.2, y 15.8 .. 17.2 round the three vias,
+                                                 then a neck y 16.4 .. 16.7 (0.30 wide) west to the edge (x 0)
 By hand (widths to one grid cell, 0.0125, per piece):
   VA  B2 and C2 each: 2 ways out, 0.40 in all, narrowest 0.20: the cut takes the two dog-bones (0.20 + 0.20 = 0.40)
       rather than the ball's own dog-bone and the tie (0.20 + 0.254 = 0.454), the vias (pi x 0.15 = 0.471 each) or L3
@@ -30,6 +33,11 @@ By hand (widths to one grid cell, 0.0125, per piece):
   VB  B4 and C4: no way to the edge (the cut piece of L3 holds both vias and reaches no edge): listed by name, the
       net's "没接上 2"; the exit code stays 0 (the failure lines are not decided, issue 78).
   VC  D4: 1 way out, 0.15, on L3 in the corridor (narrower than the 0.20 dog-bone).
+  VD  each ball alone: 1 way, 0.20 (its dog-bone: the neck hides behind it). The rail together (整路, the three pads
+      as one source): 1 way, 0.30, on L3 in the neck (x <= 12.5, y 16.4 .. 16.7), narrower than the three dog-bones
+      (0.60); with the dog-bones uncuttable (狗骨不算切口, source = pads + own vias, 3 of them) the same neck.
+  Per rail also: VA together 2 ways, 0.40 (its two dog-bones), VB none (整路 and 狗骨不算切口 both 0 pieces), VC the
+  corridor in both.
 Positive, then the same board with the ten SX vias removed (VB: 2 balls with one way each, 0.20, their dog-bones), and
 the data: a ref not on the board, a net pattern that matches no ball, no [supply_check]: exit 2, nothing measured;
 the driver's route step runs the check when board.toml has [supply_check] (dry run) and not otherwise.
@@ -59,12 +67,15 @@ ground = "GND"
 refs = %s
 nets = %s
 """
-BALLS = {(1, 1): "VA", (1, 2): "VA", (3, 1): "VB", (3, 2): "VB", (3, 3): "VC"}
-VIAS = {(1, 1): (1, 1), (1, 2): (1, 3), (3, 1): (4, 1), (3, 2): (4, 3), (3, 3): (4, 4)}
+BALLS = {(1, 1): "VA", (1, 2): "VA", (3, 1): "VB", (3, 2): "VB", (3, 3): "VC",
+         (1, 3): "VD", (1, 4): "VD", (2, 4): "VD"}
+VIAS = {(1, 1): (1, 1), (1, 2): (1, 3), (3, 1): (4, 1), (3, 2): (4, 3), (3, 3): (4, 4), (1, 3): (1, 4), (1, 4): (1, 5),
+        (2, 4): (2, 5)}
 ZONES = {
-    "VA": [(0, 12), (14.6, 12), (14.6, 18), (0, 18)],
+    "VA": [(0, 12), (14.6, 12), (14.6, 15.65), (0, 15.65)],
     "VB": [(15.6, 12), (30, 12), (30, 15.6), (15.6, 15.6)],
     "VC": [(15.6, 15.75), (16.6, 15.75), (16.6, 17.0), (16.15, 17.0), (16.15, 30), (16.0, 30), (16.0, 17.0), (15.6, 17.0)],
+    "VD": [(0, 16.4), (12.5, 16.4), (12.5, 15.8), (15.2, 15.8), (15.2, 17.2), (12.5, 17.2), (12.5, 16.7), (0, 16.7)],
 }
 CUT = [(21.0, round(12.0 + 0.4 * k, 3)) for k in range(10)]
 
@@ -178,7 +189,7 @@ def main():
         expect("positive: exit", rc, 0)
         if D is None:
             raise RuntimeError("no report:\n" + text)
-        expect("positive: nets", sorted(D["nets"]), ["VA", "VB", "VC"])
+        expect("positive: nets", sorted(D["nets"]), ["VA", "VB", "VC", "VD"])
         A = balls(D, "VA")
         for k in ("B2", "C2"):
             x = A[k]
@@ -200,7 +211,35 @@ def main():
         near("VC D4: width", Cx["width"], 0.15)
         if Cx["pieces"] and not (16.0 <= Cx["pieces"][0]["at"][0] <= 16.15 and Cx["pieces"][0]["at"][1] >= 16.9):
             bad.append("VC D4: the piece at %s, expected in the corridor (x 16.00 .. 16.15, south of 17.0)" % Cx["pieces"][0]["at"])
+        # ---- per rail: the balls together, then with the dog-bones uncuttable
+        R = D["nets"]["VD"]
+        for k in ("D2", "E2", "E3"):
+            x = balls(D, "VD")[k]
+            expect("VD %s alone: paths, layer" % k, (x["paths"], [p["layer"] for p in x["pieces"]]), (1, ["L1"]))
+            near("VD %s alone: width" % k, x["width"], 0.20)
+        for key in ("rail", "plane"):
+            x = R[key]
+            expect("VD %s: paths, layer" % key, (x["paths"], [p["layer"] for p in x["pieces"]]), (1, ["L3"]))
+            near("VD %s: width" % key, x["width"], 0.30)
+            if x["pieces"] and not (x["pieces"][0]["at"][0] <= 12.6 and 16.4 <= x["pieces"][0]["at"][1] <= 16.7):
+                bad.append("VD %s: the piece at %s, expected in the neck (x <= 12.5, y 16.4 .. 16.7)" % (key, x["pieces"][0]["at"]))
+        expect("VD plane: own vias, balls without", (R["plane"]["own_vias"], R["plane"]["no_own_via"]), (3, []))
+        x = D["nets"]["VA"]["rail"]
+        expect("VA rail: paths, layers", (x["paths"], [p["layer"] for p in x["pieces"]]), (2, ["L1", "L1"]))
+        near("VA rail: width", x["width"], 0.40)
+        if not D["nets"]["VA"]["plane"]["width"] or D["nets"]["VA"]["plane"]["width"] <= 0.40:
+            bad.append("VA plane: %r, expected wider than its two dog-bones" % D["nets"]["VA"]["plane"]["width"])
+        expect("VB rail / plane: no way out", (D["nets"]["VB"]["rail"]["paths"], D["nets"]["VB"]["plane"]["paths"]), (0, 0))
+        for key in ("rail", "plane"):
+            x = D["nets"]["VC"][key]
+            expect("VC %s: paths, layer" % key, (x["paths"], [p["layer"] for p in x["pieces"]]), (1, ["L3"]))
+            near("VC %s: width" % key, x["width"], 0.15)
+        said.append("VD alone 0.20 each (dog-bones); VD together %.3f and with the dog-bones uncuttable %.3f, both on L3 "
+                    "in the neck at %s; VA together %.3f, VB none, VC %.3f" % (
+                        R["rail"]["width"], R["plane"]["width"], R["plane"]["pieces"][0]["at"] if R["plane"]["pieces"] else None,
+                        D["nets"]["VA"]["rail"]["width"], D["nets"]["VC"]["rail"]["width"]))
         for s in ("== VB：2 个球，接到板边 0，没接上 2（U1.B4 U1.C4）", "U1 B4（15.650, 14.350）：没有路到板边",
+                  "整路（全部球的焊盘一起）：没有路到板边",
                   "合计：2 个球没有路到板边", "失败线未定"):
             if s not in text:
                 bad.append("positive report: no %r" % s)

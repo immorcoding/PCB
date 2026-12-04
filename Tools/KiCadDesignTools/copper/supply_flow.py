@@ -27,6 +27,11 @@ Per ball: the maximum flow from its pad to the edge, the minimum cut found from 
 the ball when there are several), and that cut in pieces: per layer the 8-connected runs of cells on the ball's side
 of the cut, and each via in it. Pieces = the independent ways out at the narrowest place; their widths; total width.
 A ball whose pad already touches the edge cells: `at_edge`. A ball whose copper reaches no edge cell: 0 pieces.
+Per net, two more flows with all of its checked balls as one source (decision #52: the rail's balls together):
+  rail       the source over every ball's pad
+  plane      the source over every ball's pad and its own vias (the dump's `own`: the vias its dog-bone reaches),
+             the via's barrel uncuttable: the dog-bones and own vias cannot be the cut, so the cut lies in the plane
+             and pour copper (and ties, foreign-ball vias): the rail's own bottleneck, e.g. a neck between via rows
 Accuracy: one cell (grid) per piece; arcs and pads as the polygons pcbnew gives.
 """
 import json, math, sys
@@ -277,13 +282,25 @@ class Net:
             J, I = np.array([j]), np.array([i])
         return self.ids[b["layer"]][J, I]
 
-    # ------------------------------------------------------------------ one ball
+    # ------------------------------------------------------------------ one flow
     def ball(self, b):
-        cells = self.ball_cells(b)
         out = {"ref": b["ref"], "ball": b["name"], "net": self.name, "pos": b["pos"], "layer": b["layer"]}
+        return dict(out, **self.flow(self.ball_cells(b)))
+
+    def rail(self, balls):
+        """The rail's balls together: the source over all their pads (rail), and over their pads and their own vias,
+        a via's barrel uncuttable (plane: the dog-bones cannot be the cut, only the plane and pour copper)."""
+        cells = np.concatenate([self.ball_cells(b) for b in balls]) if balls else np.zeros(0, np.int64)
+        vouts = sorted({self.via0 + 2 * k + 1 for b in balls for k in b.get("own", [])})
+        return {"rail": self.flow(cells), "plane": dict(self.flow(cells, vouts), own_vias=len(vouts),
+                                                         no_own_via=[b["ref"] + "." + b["name"] for b in balls if not b.get("own")])}
+
+    def flow(self, cells, vouts=()):
+        """Maximum flow from the source (these cells and via nodes, INF) to the edge; the minimum cut next to the
+        source in pieces."""
         if (cells == self.T).any():
-            return dict(out, at_edge=True, paths=None, width=None, narrowest=None, capped=False, pieces=[])
-        cells = np.unique(cells[cells >= 0])
+            return dict(at_edge=True, paths=None, width=None, narrowest=None, capped=False, pieces=[])
+        cells = np.unique(np.concatenate([cells[cells >= 0], np.asarray(vouts, np.int64)]))
         A = self.A
         k = len(cells)
         indptr = A.indptr.copy()
@@ -332,7 +349,7 @@ class Net:
                                "at": [round(self.vias[kv]["pos"][0], 3), round(self.vias[kv]["pos"][1], 3)]})
         pieces.sort(key=lambda p: (p["width"], p["layer"], p["at"]))
         width = round(value * self.g / UNIT, 4)
-        return dict(out, at_edge=False, paths=len(pieces), width=width,
+        return dict(at_edge=False, paths=len(pieces), width=width,
                     narrowest=pieces[0]["width"] if pieces else 0.0, capped=width >= self.wide, pieces=pieces)
 
 
@@ -340,8 +357,8 @@ def run(D):
     out = {"grid": D["grid"], "wide": D["wide"], "edge_band": D["edge_band"], "nets": {}}
     for name, N in D["nets"].items():
         net = Net(name, N, D)
-        out["nets"][name] = {"cells": int(net.ncell), "edge_cells": net.edge_cells, "vias": len(net.vias),
-                             "balls": [net.ball(b) for b in N["balls"]]}
+        out["nets"][name] = dict({"cells": int(net.ncell), "edge_cells": net.edge_cells, "vias": len(net.vias),
+                                  "balls": [net.ball(b) for b in N["balls"]]}, **net.rail(N["balls"]))
     return out
 
 

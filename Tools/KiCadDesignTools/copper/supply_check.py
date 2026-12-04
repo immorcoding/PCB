@@ -29,6 +29,14 @@ its hole's circumference). Reported per ball:
                    edge at all; the ball's copper is cut off)
   合计 (width)     the cut's total width, mm
   最窄 (narrowest) the narrowest piece, mm; each piece with its layer and place (local mm)
+Two conventions are ours (issue 78, accepted 2026-12-04), not KiCad's or a vendor's: a ball's ways out are the pieces
+of the minimum cut from its pad to the edge (so its dog-bone is usually the cut), and a via counts as a track as wide
+as its hole's circumference (pi x hole).
+Per net, before the balls, the same figures for the rail's balls together (decision #52, "每路的球有几条独立的路接到
+板边"): one flow from all its checked balls' pads at once (整路), and one where each ball's own vias (those its
+dog-bone reaches from the pad, before another ball's pad) and the dog-bones cannot be cut (狗骨不算切口): its cut lies in
+the plane and pour copper, so a neck of L3 between via rows shows with its layer, place and width. Balls without an own
+via are named there.
 Copper at least --wide mm across (default 2.0) that reaches the edge is taken as the edge: a cut narrower than that
 is exact (to one grid cell per piece), a wider one is reported ">= wide" (the flow then stays in the narrow copper:
 ball fields, necks, rims; the whole plane would be too large a raster).
@@ -180,6 +188,8 @@ def dump(cfg, board_path, grid, wide):
             if p.HasHole() and len(on) > 1:                    # a plated hole joins its layers as a via does
                 N[n]["vias"].append({"pos": P(p.GetPosition()), "drill": round(mm(min(p.GetDrillSize().x, p.GetDrillSize().y)), 6),
                                      "span": [byid[l] for l in on], "r": {byid[l]: 0.0 for l in on}})
+    for n in N.values():
+        own_vias(n)
     ol = pcbnew.SHAPE_POLY_SET()
     b.GetBoardPolygonOutlines(ol, True)
     outline = [[P(ol.Outline(i).CPoint(k)) for k in range(ol.Outline(i).PointCount())] for i in range(ol.OutlineCount())]
@@ -189,6 +199,55 @@ def dump(cfg, board_path, grid, wide):
     return {"board": board_path.replace("\\", "/"), "grid": grid, "wide": wide, "edge_clearance": edge,
             "zone_min_width": round(minw, 6), "edge_band": round(edge + minw + 2 * grid, 6), "outline": outline,
             "refs": list(refs), "patterns": list(pats), "nets": N}
+
+
+def _in_poly(p, poly, eps=1e-4):
+    x, y = p
+    hit = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            hit = not hit
+        dx, dy = x2 - x1, y2 - y1
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / L2))
+        if math.hypot(x - x1 - t * dx, y - y1 - t * dy) <= eps:
+            return True
+    return hit
+
+
+def own_vias(n, touch=1e-3):
+    """Each ball's own vias (ball["own"]: indices into n["vias"]): a via in its pad, or one its tracks reach from the
+    pad on the pad's layer, track to track end to end, before they reach another ball's pad (a tie ends there)."""
+    for b in n["balls"]:
+        others = [o["poly"] for o in n["balls"] if o is not b and o["layer"] == b["layer"]]
+
+        def via_at(p):
+            return [k for k, v in enumerate(n["vias"]) if b["layer"] in v["span"]
+                    and math.hypot(p[0] - v["pos"][0], p[1] - v["pos"][1]) <= max(v["r"].get(b["layer"], 0.0), v["drill"] / 2) + touch]
+        own = set(k for k, v in enumerate(n["vias"]) if b["layer"] in v["span"] and _in_poly(v["pos"], b["poly"]))
+        segs = [s for s in n["segs"] if s["layer"] == b["layer"]]
+        todo = [(s, e) for s in segs for e in (0, 1) if _in_poly((s["a"], s["b"])[e], b["poly"])]
+        seen = set()
+        while todo:
+            s, e = todo.pop()
+            if id(s) in seen:
+                continue
+            seen.add(id(s))
+            far = (s["a"], s["b"])[1 - e]
+            hit = via_at(far)
+            if hit:
+                own.update(hit)
+                continue
+            if any(_in_poly(far, o) for o in others):
+                continue
+            for t in segs:
+                if id(t) in seen:
+                    continue
+                for k in (0, 1):
+                    q = (t["a"], t["b"])[k]
+                    if math.hypot(q[0] - far[0], q[1] - far[1]) <= touch:
+                        todo.append((t, k))
+        b["own"] = sorted(own)
 
 
 # ---------------------------------------------------------------------------------------------------- the flows
@@ -237,7 +296,7 @@ def run(board_dir, board_path=None, grid=GRID, wide=WIDE, dump_to=None):
            "edge_band": D["edge_band"], "nets": {}}
     for n, R in W["nets"].items():
         res["nets"][n] = dict(summary(R["balls"], wide), vias=R["vias"], cells=R["cells"], edge_cells=R["edge_cells"],
-                              ball=R["balls"])
+                              rail=R["rail"], plane=R["plane"], ball=R["balls"])
     res["unfed"] = sum(len(x["unfed"]) for x in res["nets"].values())
     return res
 
@@ -245,6 +304,17 @@ def run(board_dir, board_path=None, grid=GRID, wide=WIDE, dump_to=None):
 # ---------------------------------------------------------------------------------------------------- report
 def _w(x, wide, capped=False):
     return ("≥ %g" % wide) if capped else "%.3f" % x
+
+
+def _flow(x, wide):
+    """One flow's line: its cut in pieces."""
+    if x["at_edge"]:
+        return "焊盘就在板边"
+    if not x["paths"]:
+        return "没有路到板边"
+    return "路 %d，合计 %s，最窄 %.3f：%s" % (x["paths"], _w(x["width"], wide, x["capped"]), x["narrowest"],
+                                       "；".join("%s %.3f（%.3f, %.3f）" % (p["layer"], p["width"], p["at"][0], p["at"][1])
+                                                for p in x["pieces"]))
 
 
 def report(res):
@@ -255,7 +325,8 @@ def report(res):
     w("器件 %s；网络 %s；栅格 %g mm，宽于 %g mm 且接到板边的铜算作板边；板边带 %g mm（铜到板边 %g + 铺铜最小宽度 %g + 两格）" % (
         " ".join(res["refs"]), " ".join(res["nets"]), res["grid"], wide, res["edge_band"], res["edge_clearance"],
         res["zone_min_width"]))
-    w("每个球：从焊盘到板边最窄处的切口，“路”= 切口分成几段（每层一段铜，或一个过孔），合计和最窄的宽度（mm），每段的层和位置。")
+    w("每个网络先两行整路（全部球一起；再把狗骨和本球过孔当作不可切），然后每个球一行：到板边最窄处的切口，“路”= 切口分成几段"
+      "（每层一段铜，或一个过孔，按孔周长算宽），合计和最窄的宽度（mm），每段的层和位置。")
     w("失败线未定（issue 78）：下面全部只列出。")
     for n, S in res["nets"].items():
         w("")
@@ -264,17 +335,15 @@ def report(res):
             S["min_paths"] if S["min_paths"] is not None else "-",
             "%.3f" % S["min_narrowest"] if S["min_narrowest"] is not None else "-",
             "%.3f" % S["min_width"] if S["min_width"] is not None else "-"))
+        for key, label in (("rail", "整路（全部球的焊盘一起）"), ("plane", "整路，狗骨和本球过孔不算切口（只量平面和铺铜）")):
+            x = S[key]
+            note = ""
+            if key == "plane":
+                note = "；本球过孔 %d 个%s" % (x["own_vias"], "，没有本球过孔的球：" + " ".join(x["no_own_via"]) if x["no_own_via"] else "")
+            w("  " + label + "：" + _flow(x, wide) + note)
         for x in sorted(S["ball"], key=lambda x: (x["paths"] is not None and x["paths"] != 0, x["paths"] or 0,
                                                   x["width"] or 0, x["ref"], x["ball"])):
-            head = "  %s %s（%.3f, %.3f）" % (x["ref"], x["ball"], x["pos"][0], x["pos"][1])
-            if x["at_edge"]:
-                w(head + "：焊盘就在板边")
-            elif not x["paths"]:
-                w(head + "：没有路到板边")
-            else:
-                w(head + "：路 %d，合计 %s，最窄 %.3f：%s" % (x["paths"], _w(x["width"], wide, x["capped"]), x["narrowest"],
-                                                     "；".join("%s %.3f（%.3f, %.3f）" % (p["layer"], p["width"], p["at"][0], p["at"][1])
-                                                              for p in x["pieces"])))
+            w("  %s %s（%.3f, %.3f）：%s" % (x["ref"], x["ball"], x["pos"][0], x["pos"][1], _flow(x, wide)))
     w("")
     w("合计：%d 个球没有路到板边" % res["unfed"] if res["unfed"] else "合计：每个球都有路到板边")
     return "\n".join(o) + "\n"
