@@ -165,7 +165,8 @@ def cost_bound(P, B):
 
 def weights(P, B, capacity):
     if capacity:
-        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0}
+        return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
+                     "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -511,13 +512,15 @@ def place(P, B, share, limit):
     return got, info
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
     fixed (issue 156, the placeholders' level): {"balls": {ball: {"site", "layer"} or None (left)}, "ties": [[ball,
     ball]]}: every ball named keeps that via site and layer (its path may move), the ties are those; the balls not
     named (the placeholders) are free.
+    least (issue 167, with fixed): {"count": n, "layer": {layer: cost}}: at least n placeholders out, the objective
+    their vias first (each one more than every layer cost together), then [cost] layer per placeholder on that layer.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity)
     M = Lp()
@@ -767,6 +770,30 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None):
         for e, var in tx.items():
             pin(var, e in keep)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
+    if least is not None:                                    # issue 167: the placeholders' second solve
+        lay = least["layer"]
+        ghost_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "placeholder"]
+        ghost_z = [(var, lay.get(L, 0.0)) for (n, s, L), var in z.items() if B.balls[n].kind == "placeholder"]
+        per = max(list(lay.values()) + [0.0])
+        VW = 1.0 + per * sum(1 for b in B.balls.values() if b.kind == "placeholder")
+        M.obj = [0.0] * len(M.obj)
+        for var, c in ghost_t:
+            M.obj[var] = c
+        for var, c in ghost_z:
+            M.obj[var] = VW + c
+        M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
+        gap = 0.5 if all(float(c).is_integer() for c in lay.values()) else 1e-6
+        x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
+        if x is None:
+            return None, info
+        raw = {}
+        for n, var in t.items():
+            if x[var] > 0.5 and B.balls[n].kind == "placeholder":
+                raw[n] = {"site": None, "layer": pad}
+        for (n, s, L), var in z.items():
+            if x[var] > 0.5 and B.balls[n].kind == "placeholder":
+                raw[n] = {"site": list(s), "layer": L}
+        return raw, info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
     if x is None:
@@ -1184,8 +1211,31 @@ def placeholders(P, B, raw, rec, kept, limit):
     bound = None
     if "bound_out" in info:
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
-    return out, {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
-                 "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
+    res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
+           "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
+    if P.cost["layer"] is not None:
+        # issue 167: the count proven, the same number again with the fewest placeholder vias, then the fewest on the
+        # layers [cost] layer weighs; at the time limit the counted assignment stays (and says so)
+        tally = lambda r: {"vias": sum(1 for n in ghosts if r.get(n, {}).get("layer") and r[n].get("site")),
+                           "layers": dict(sorted(collections.Counter(r[n]["layer"] for n in ghosts if r.get(n, {}).get("layer")).items()))}
+        least = {"before": tally(out), "kept": "count"}
+        if raw2 is not None and info["status"] == 0:
+            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
+                                 least={"count": got, "layer": P.cost["layer"]})
+            least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
+                         seconds=info3["seconds"])
+            if raw3 is not None and info3["status"] == 0 and sum(1 for n in ghosts if n in raw3) >= got:
+                for n in ghosts:
+                    if n in raw3:
+                        out[n] = raw3[n]
+                    else:
+                        out.pop(n, None)
+                least["kept"] = "least"
+        else:
+            least["status"] = "count not proven"
+        least["after"] = tally(out)
+        res["least"] = least
+    return out, res
 
 
 def _real(P, B, share_mode, limit, capacity):

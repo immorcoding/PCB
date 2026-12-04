@@ -687,6 +687,8 @@ def _build_bga(P, B, R):
                              "proven": L2["bound"] is not None and L2["bound"] <= len(ghosts) - len(g_left),
                              "status": "optimal" if L2["status"] == 0 else "time limit" if L2["status"] == 1 else L2["message"],
                              "seconds": L2["seconds"], "left": g_left}
+        if "least" in L2:                                    # issue 167: the second solve with the count fixed
+            S["placeholders"]["least"] = L2["least"]
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
     if B.pairs:                                              # issue 160
@@ -1035,6 +1037,13 @@ def report(P, prod, problems=()):
             w("  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：%s，%.1f s；出得去 %d / %d，"
               "上界 %s%s" % (stat(Ph["status"]), Ph["seconds"], Ph["out"], Ph["of"], Ph["bound"] if Ph["bound"] is not None else "无",
                             "（已证到上界）" if Ph["proven"] else "（未证到上界）"))
+            Lq = Ph.get("least")
+            if Lq:                                           # issue 167
+                fmt = lambda t: "过孔 %d，各层 %s" % (t["vias"], "，".join("%s %d" % kv for kv in t["layers"].items()) or "无")
+                w("  个数固定后再解一遍（先少打孔，再按 [cost] layer %s 少用贵的层）：%s%s；之前 %s，之后 %s%s" % (
+                    " ".join("%s=%g" % kv for kv in sorted(P.cost["layer"].items())) or "（空）", Lq.get("status", "-"),
+                    "，%.1f s" % Lq["seconds"] if "seconds" in Lq else "", fmt(Lq["before"]), fmt(Lq["after"]),
+                    "" if Lq["kept"] == "least" else "（保留只数个数的解）"))
         else:
             w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
                 stat(S["status"]), T["out"], T["out"] + T["left"],

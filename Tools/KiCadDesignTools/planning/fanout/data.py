@@ -170,7 +170,8 @@ from Tools.KiCadDesignTools.core import config
 SIDES = ("N", "E", "S", "W")
 CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
-COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0}
+COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
+        "plane_via": None, "layer": None}          # issue 167: absent (None) = the model as before
 GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
 REF_PLANE = ("vias", "pieces", "largest")
@@ -557,6 +558,18 @@ def load(board_dir, fan_path=None, geo=None):
         bad = sorted(set(d) - set(known))
         if bad:
             raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
+    # issue 167: [cost] plane_via (a number >= 0: the plane nets' ties may also run diagonally, each via of a
+    # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the placeholders' second solve)
+    if P.cost["plane_via"] is not None:
+        if isinstance(P.cost["plane_via"], bool) or not isinstance(P.cost["plane_via"], (int, float)) or P.cost["plane_via"] < 0:
+            raise FanError("%s: [cost] plane_via = %r (a number >= 0)" % (fan_path, P.cost["plane_via"]))
+        P.cost["plane_via"] = float(P.cost["plane_via"])
+    if P.cost["layer"] is not None:
+        lay = P.cost["layer"]
+        if not isinstance(lay, dict) or any(L not in P.signal_layers for L in lay) or \
+                any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in lay.values()):
+            raise FanError("%s: [cost] layer = %r ({signal layer = cost >= 0}, signal layers %s)" % (fan_path, lay, " ".join(P.signal_layers)))
+        P.cost["layer"] = {L: float(v) for L, v in lay.items()}
     if P.solve["prove"] not in ("count", "all"):
         raise FanError("%s: solve.prove is %r (count or all)" % (fan_path, P.solve["prove"]))
     if P.share["mode"] not in ("never", "auto", "always"):

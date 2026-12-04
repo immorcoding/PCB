@@ -756,6 +756,12 @@ def issue161(root, bad):
     return "outward via sites: " + "; ".join(said)
 
 
+# ---------------------------------------------------------------------------------------------------- issue 167
+def issue167(root, bad):
+    """Issue 167: the placeholders' second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
+    return "issue 167: placeholders' second solve: " + "; ".join(planes.least(root, bad))
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -767,6 +773,7 @@ def main(argv):
         said.append(s)
         said.append(issue156(root, bad, full, "--store" in argv))
         said.append(issue161(root, bad))
+        said.append(issue167(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))

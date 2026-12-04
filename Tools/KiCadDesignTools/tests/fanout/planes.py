@@ -369,6 +369,43 @@ def two_level(root, bad):
     return got, said
 
 
+# Issue 167, the placeholders' second solve ([cost] layer): name, rows, layers, fan.toml [cost] layer, the board's
+# signal layers. With the count proven the same number again with the fewest placeholder vias, then the fewest on the
+# layers that cost. The real balls as without the key.
+#   l_straight  S1 - S2 / S3 . ., L1 / L4: S3 takes the gap A1-A2; the placeholder A2 out straight from its pad (no
+#               via) or down a via at its east corners to L4,
+#               one out either way; layer = {} takes the pad
+#   l_layer     S1 S2 S3 / S4 - S5, L1 / L4 / L6: S4 and S5 take the two gaps of row A on L1, so the placeholder B2 needs
+#               a via (the count alone took L6); layer = {L6 = 1} puts it on L4
+BOARD6 = BOARD.replace('roles = ["signal", "ground", "power", "signal"]', 'roles = ["signal", "ground", "power", "signal", "ground", "signal"]')
+LEAST = [
+    ("l_straight", ["S1 - S2", "S3 . ."], ("L1", "L4"), "{}", BOARD, (0, {"L1": 1})),
+    ("l_layer", ["S1 S2 S3", "S4 - S5"], ("L1", "L4", "L6"), "{L6 = 1}", BOARD6, (1, {"L4": 1})),
+]
+
+
+def least(root, bad):
+    """Issue 167: each case of LEAST solved with unconnected = "plan" without and with [cost] layer: the real balls'
+    via sites and layers the same, the placeholders out the same, after the second solve the vias and layers by hand."""
+    said = []
+    for name, rows, layers, lay, board, want in LEAST:
+        got = {}
+        for key, top in (("count", ""), ("least", "[cost]\nlayer = %s\n" % lay)):
+            d = folder(root, "%s_%s" % (name, key), rows, 'unconnected = "plan"\n', layers=layers, top=top)
+            open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
+            code, prod, problems = assign.run(d, quiet=True)
+            D = prod["bga"]["U1"]
+            ghosts = [n for n, b in D["balls"].items() if b["kind"] == "placeholder"]
+            got[key] = (code, problems, {n: (b["via"] and b["via"]["site"], b["layer"]) for n, b in D["balls"].items() if b["kind"] not in ("placeholder", "nc")},
+                        D["solve"]["placeholders"]["out"], sum(1 for n in ghosts if D["balls"][n]["via"]),
+                        dict(collections.Counter(D["balls"][n]["layer"] for n in ghosts if D["balls"][n]["layer"])), D["solve"]["placeholders"].get("least"))
+        c, l = got["count"], got["least"]
+        if (c[0], c[1], l[0], l[1]) != (0, [], 0, []) or c[2] != l[2] or c[3] != l[3] or (l[4], l[5]) != want or not l[6] or l[6]["kept"] != "least":
+            bad.append("least %s: count-only %r, with [cost] layer %r, by hand %r" % (name, c, l, want))
+        said.append("%s: %d via(s) %s before, %d %s after" % (name, c[4], c[5], l[4], l[5]))
+    return said
+
+
 def run(root, bad):
     said, got_all = [], {}
     for name, rows, bga, kw, res in CASES:
