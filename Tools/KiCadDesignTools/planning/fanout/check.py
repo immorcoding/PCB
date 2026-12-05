@@ -60,6 +60,12 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               the products, or --assign FILE; nothing of them is on the board): a via of the board on a placeholder's
               via site or on a site its pad-layer path passes, a strip whose tracks and placeholders together are
               more than its room (the placeholders' vias counted as obstacles)
+  plan        (issue 173, with placeholder) the plan against the copper on the board, by the rules: a planned via (the
+              rule area's via and hole at its site) nearer to a track of any layer or to a via than the clearance
+              (pad) or the hole to copper (hole); a planned path (pad layer: from the pad through its nodes, and the
+              dog-bone to its planned via; other layers: from the planned via) taken as a track of the narrow width on
+              its centre line, nearer than the clearance to a track of a plane net (ties, dog-bones, links: copper the
+              strips' count does not see) or to a via off the via sites. A via on the planned site is `placeholder`'s
 Issue 161, listed, not judged ("practice" in the --json): the vias on the outermost row of via sites, ring 1's slots
 with a via in front of them, the signal balls per ring that leave on the pad layer straight from their pad, each plane
 net's vias in the rule area and its balls' pieces on the pad layer (largest piece), the least gap between a signal
@@ -88,12 +94,13 @@ EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's ed
 TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner")
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）",
          "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
-         "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突"}
+         "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突",
+         "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -364,7 +371,7 @@ def used_more(B):
     if B.reserves:
         kinds.add("reserve")
     if any(x.kind == "placeholder" for x in B.balls.values()):
-        kinds.add("placeholder")
+        kinds |= {"placeholder", "plan"}                    # issue 173: plan
     return tuple(k for k in MORE if k in kinds)
 
 
@@ -674,6 +681,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                     if q in site_via:
                         fail["placeholder"].append({"ball": n, "what": "track over a via", "site": list(q), "pos": pt(at(B.site_xy(*q))),
                                                     "net": cu.vias[site_via[q][0]][0]})
+    if "plan" in more:
+        fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c)
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
@@ -751,6 +760,77 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
+
+
+def plan_item(B, cu, plan, at, site_via, w, s, h2c):
+    """Issue 173, the item `plan`: the placeholders' plan (fan_assign.json) against the copper on the board. A planned
+    via (the rule area's via and hole at its site) nearer than the rules to a track (any layer: its pad the clearance,
+    its hole the hole to copper) or to a via (pad to pad the clearance, hole to copper either way); a via standing on the
+    site is the `placeholder` item's. A planned path (pad-layer: from the pad through its nodes, and the dog-bone to its
+    planned via; other layers: from the planned via through its nodes) as a track of the narrow width on its centre
+    line, nearer than the clearance to a track of a plane net (ties, dog-bones, links: copper the assignment did not
+    count in the strips) or to a via off the via sites. -> [failures]."""
+    pv, ph = B.rules["via"] / 2, B.rules["hole"] / 2
+    plane_nets = {x.net for x in B.balls.values() if x.kind == "plane"}
+    g = Grid()
+    for k, (n, lay, a, c, tw) in enumerate(cu.segs):
+        g.add(("s", k), _box(a, c, tw / 2))
+    on_site = {k for k, _ in site_via.values()}
+    for k, (n, p, d, h) in enumerate(cu.vias):
+        g.add(("v", k), _box(p, p, d / 2))
+    out, seen = [], set()
+    for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
+        if x.kind != "placeholder":
+            continue
+        d = (plan or {}).get("balls", {}).get(name) or {}
+        vp = at(B.via_xy(d["via"]["site"])) if d.get("via") else None
+        if vp is not None and tuple(d["via"]["site"]) not in site_via:
+            for t, k in g.near(_box(vp, vp, pv + max(s, h2c) + 1.0)):
+                if t == "s":
+                    n, lay, a, c, tw = cu.segs[k]
+                    dist = seg_dist(vp, a, c) - tw / 2
+                    if dist - pv < s - EPS or dist - ph < h2c - EPS:
+                        out.append({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
+                                    "layer": lay, "gap": r4(dist - pv), "hole_gap": r4(dist - ph)})
+                else:
+                    n, p, dv, hv = cu.vias[k]
+                    dist = math.hypot(p[0] - vp[0], p[1] - vp[1])
+                    if dist - dv / 2 - pv < s - EPS or dist - dv / 2 - ph < h2c - EPS or dist - hv / 2 - pv < h2c - EPS:
+                        out.append({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
+                                    "layer": "via", "gap": r4(dist - dv / 2 - pv), "hole_gap": r4(min(dist - dv / 2 - ph, dist - hv / 2 - pv))})
+        lines = []
+        if d.get("layer") and d.get("nodes"):
+            pad = d["layer"] == B.pad_layer
+            start = at(B.xy(x.c, x.r)) if pad else vp
+            if start is not None:
+                pts = [start] + [at(B.site_xy(*q) if pad else B.xy(*q)) for q in d["nodes"]]
+                lines += [(d["layer"], a, c) for a, c in zip(pts, pts[1:])]
+        if vp is not None and tuple(d["via"]["site"]) not in site_via:     # its dog-bone (a via there: `placeholder`)
+            lines.append((B.pad_layer, at(B.xy(x.c, x.r)), vp))
+        for L, a, c in lines:
+            for t, k in g.near(_box(a, c, w / 2 + s + 0.5)):
+                if t == "s":
+                    n, lay, p0, p1, tw = cu.segs[k]
+                    if lay != L or n not in plane_nets:
+                        continue
+                    gap = geometry_seg_seg(a, c, p0, p1) - tw / 2 - w / 2
+                    what = "track"
+                else:
+                    if k in on_site:
+                        continue
+                    n, p, dv, hv = cu.vias[k]
+                    gap = seg_dist(p, a, c) - dv / 2 - w / 2
+                    what = "via"
+                if gap < s - EPS and (name, n, what, k) not in seen:
+                    seen.add((name, n, what, k))
+                    out.append({"ball": name, "what": "path", "layer": L, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
+                                "net": n, "by": what, "gap": r4(gap)})
+    return out
+
+
+def geometry_seg_seg(a, b, c, d):
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    return geometry._seg_seg(a, b, c, d)
 
 
 def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
@@ -939,6 +1019,13 @@ def report(res):
                 elif k == "placeholder" and f["what"] == "strip":
                     w("  %s %s（%.4f, %.4f）：板上 %d 根加占位 %d 根，容得下 %d" % (f["layer"], f["between"], f["pos"][0], f["pos"][1],
                                                                   f["tracks"], f["placeholders"], f["room"]))
+                elif k == "plan" and f["what"] == "via":       # issue 173
+                    w("  占位 %s 计划的过孔 %s（%.4f, %.4f）离 %s 的%s太近：焊盘间距 %.4f，孔到铜 %.4f" % (
+                        f["ball"], f["site"], f["pos"][0], f["pos"][1], f["net"], "过孔" if f["layer"] == "via" else " %s 上的线" % f["layer"],
+                        f["gap"], f["hole_gap"]))
+                elif k == "plan":
+                    w("  占位 %s 计划的路径（%s，%.4f, %.4f）离 %s 的%s %.4f" % (f["ball"], f["layer"], f["pos"][0], f["pos"][1], f["net"],
+                                                                "线" if f["by"] == "track" else "过孔", f["gap"]))
                 elif k == "placeholder":
                     w("  占位 %s 的%s %s（%.4f, %.4f）上有 %s 的过孔" % (f["ball"], "过孔位" if f["what"] == "via site" else "焊盘层的线经过的位",
                                                             f["site"], f["pos"][0], f["pos"][1], f["net"]))
