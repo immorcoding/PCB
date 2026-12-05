@@ -93,6 +93,20 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              its net there (DRC judges a corner at a via centre, not at a pad centre: K68, K132), and one from a ball
              to a via counts on that via as the ball's dog-bone (the [[plane]] entry's per_via, as the fan-out check
              counts it).
+  issue 173  the placeholders' plan (unconnected = "plan"; still nothing of it drawn) is held by what is drawn after
+             the assignment: a planned via stands for the lanes as a real via does (strips, cells, the moves of issue
+             156, the close-up of issue 160), for the widths (a wide or [[track]] width falls back to the narrow one
+             beside it) and for the supply and ground dog-bones (`bone` falls back); the ties not chosen by the
+             assignment, the mesh pass's diagonals and dog-bones to a neighbour's via keep off the planned vias, dog-bones
+             and pad-layer paths as the links do (left out: "placeholder" among the reasons in "mesh" apart). A new
+             finding `plan` (only where there are placeholders): a track or via nearer to a planned via than the rules
+             allow, a pad-layer dog-bone, tie, mesh dog-bone or link nearer to a planned pad-layer path or dog-bone (a
+             track of the narrow width on its centre line) than the clearance. Every BGA: a wide piece needs exactly
+             wide + clearance from another lead (before 0.1 um more: two lanes at track + space = wide + clearance,
+             the RK3568 SoC's, stayed narrow from their last tight strip to the track end); with `wide` or a [[track]]
+             width the product has "narrow" per layer (the share of the leads' length narrower than wanted, a pair's
+             pair_width not counted; the median distance from the end of a lead's last narrow piece to the rule area's
+             edge on its exit side, positive inside).
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
