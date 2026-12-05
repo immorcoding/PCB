@@ -76,8 +76,11 @@ per_via = 4
 reach = 1
 mesh = true                          # HDG p.172 / 175: the "井" ties wherever room is left after the assignment (issue 161 /
                                      # 164: orthogonal, diagonal through empty via sites, ball to a neighbour's via)
-link = true                          # then the pieces joined through the positions without a ball and the empty via
-                                     # sites, as the official boards do (issue 169, K129, K130)
+link = false                         # links (issue 169, K129, K130: the pieces joined through the positions without a
+                                     # ball and the empty via sites, as the official boards do) are off: the draw step
+                                     # refuses their product ("U1.C18#28 carries no pad on the board", OPEN.md #70; a tool
+                                     # defect, reported). With link = true the geometry gave 24 pieces, the largest 182
+                                     # balls (out/stage4f/link/)
 
 # The five large supplies: one via per ball, never shared (as without an entry, HDG p.172, p.164-172), joined on L1
 # by ties (reach 1: a tie may join two balls that both have their via; with tie_gain they are worth keeping room for),
@@ -86,7 +89,7 @@ link = true                          # then the pieces joined through the positi
 nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
 reach = 1
 mesh = true
-link = true
+link = false                         # off for the same draw defect (OPEN.md #70)
 
 # SoC DDR_RZQ (H7): a via to R3 on the back beside the ball, no track end
 [[bga.U1.via_only]]
