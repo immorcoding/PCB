@@ -1057,8 +1057,9 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     if not got:
         return {}
     # "plan": False (issue 173): the lanes as the model counts them, not kept off the placeholders' planned vias (the
-    # assignment's results stay as they were)
-    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False,
+    # assignment's results stay as they were); "space_first": False (issue 175): the lanes without the wide ones, as
+    # the model counts the strips (track + clearance), so that the cells judged here are the ones they were
+    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
     for n, b in B.balls.items():
         r = raw.get(n, {})
