@@ -13,7 +13,8 @@ aligned with a via site a ball of its rail may use (the four corners of the ball
           0.2 .. [caps] stub_max long (and the via clear of the pad), at most `within` when the entry gives one
 That fixes the capacitor; its ground pad must then reach a site a ground ball may use: in (the via's centre inside
 the pad, [caps] in_pad; the official boards' sense, K156), touch (the via's copper over a straight part of the pad's edge) or stub (a track from the pad's centre to
-the via, straight or with one 45 degree bend, its part outside the pad at most stub_max). The two best ground ways
+the via, straight or with one 45 degree bend, its part outside the pad at most stub_max, no piece shorter than the rule
+values' min_seg). The two best ground ways
 (in, touch, stub; shorter first) of each position are kept. A stub is [caps] stub_width wide; where that does not keep
 the clearance to the other pad, the rule area's narrowest track (the report lists it).
 
@@ -304,6 +305,7 @@ def build(P, B):
     keep = max(via_r + clr, hole_r + h2c)                    # a via's centre to another net's copper edge
     back = B.cap_layer != "L1"
     stub_max = cp["stub_max"]
+    min_seg = float(P.geo_rules.get("min_seg", 0.0))          # a stub's pieces not shorter (DRC's min_segment)
     widths = [cp["stub_width"]] + ([R["track"]] if R["track"] < cp["stub_width"] - EPS else [])
     lane = max(0.0, min(B.px, B.py) / 2 - B.track / 2 - clr / 2)     # the farthest a lane stands from its edge's line
     track_keep = clr + B.track / 2 + lane
@@ -444,6 +446,8 @@ def build(P, B):
                                 continue
                             best = None
                             for path in octo(_r4(gp.c), q):
+                                if any(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) < min_seg - EPS for a_, b_ in zip(path, path[1:])):
+                                    continue                 # a piece below the rule files' shortest segment
                                 ol = outside_len(path, gp)
                                 if ol <= stub_max + EPS and (best is None or ol < best[0] - EPS):
                                     best = (ol, path)
