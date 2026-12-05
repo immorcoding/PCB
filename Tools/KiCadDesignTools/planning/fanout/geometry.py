@@ -1930,7 +1930,9 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
     for b in B.balls.values():
         if b.kind == "plane" and b.net in nets and b.policy is not None:
             pol.setdefault(b.net, B.planes[b.policy])
-    nets = sorted(nets, key=lambda n: (pol[n]["index"], n))
+    # within each class the nets with fewer balls first (a supply has fewer ways to join its balls than the ground)
+    count = collections.Counter(b.net for b in B.balls.values() if b.kind == "plane" and b.net in pol)
+    nets = sorted(nets, key=lambda n: (count[n], n))
     rank = {n: k for k, n in enumerate(nets)}
     widths = {}
     for n in nets:
@@ -2033,12 +2035,13 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
     pot = collections.defaultdict(set)
     for c in possible:
         pot[c[4]].add(frozenset((c[5], c[6])))
-    loose_off(pot, must)
+    gone0, isl0 = loose_off(pot, must)
     possible = [c for c in possible if frozenset((c[5], c[6])) in pot[c[4]]]
     # 2. / 3. draw, loose ends off, again
     drawn = {}                                               # (net, edge) -> width
     r1 = {}                                                  # (net, edge) -> the via's balls (R1, a dog-bone to that via)
-    taken_off, islands = collections.Counter(), collections.Counter()
+    taken_off = collections.Counter({n: len(gone0[n]) for n in nets})     # candidates that were loose ends from the start
+    islands = collections.Counter({n: len(isl0[n]) for n in nets})
     vias_net = {}
     for s, v in via_at.items():
         if len(s) == 2:
@@ -2202,8 +2205,8 @@ def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, p
         if len(sizes) < 2:
             break
         big = max(sizes, key=lambda r_: (sizes[r_], -min(key(q) for q in mine if find(q) == r_)[0], r_))
-        pieces = collections.defaultdict(list)
-        for q in anchors:
+        pieces = collections.defaultdict(list)                # a piece's balls, vias and the nodes its lattice passes
+        for q in anchors | {q for q in cover if in_field(q) and (q[0] % 2 == q[1] % 2)}:
             if find(q) != big:
                 pieces[find(q)].append(q)
         todo = sorted((p_ for p_ in pieces if p_ not in failed), key=lambda r_: (sizes.get(r_, 0), sorted(map(key, pieces[r_]))))

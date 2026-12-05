@@ -893,7 +893,7 @@ def _bga(P, ref, spec, geo, fan):
         if d["reach"] > REACH_MAX:
             raise FanError("%s: plane %s: reach = %d is not supported (at most %d)" % (where, pl["nets"], d["reach"], REACH_MAX))
         mesh = pl.get("mesh", False)
-        if mesh not in (True, False, "lattice"):             # issue 179: "lattice", the official boards' 45 degree lattice
+        if not isinstance(mesh, bool) and mesh != "lattice":   # issue 179: "lattice", the official boards' 45 degree lattice
             raise FanError("%s: plane %s: mesh = %r (true, false or \"lattice\")" % (where, pl["nets"], mesh))
         d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, mesh
         if d["mesh"] and spec.get("tie") is None:
