@@ -40,7 +40,8 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (its ends 0.65 apart, the pair's pitch 0.18: this hand-made pair is two tracks, not a unit).
    Variants: `wide` 0.1016: S7's L4 track passes the GND via 0.9 um short of what 0.1016 needs; since issue 177 its
    lane moves that much west (the GND via's side has no other copper) and it is 0.1016 all the way (before: 0.09 only
-   where it passed the via, 0.1016 before and after; by hand below); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
+   where it passed the via, 0.1016 before and after; by hand below), every track end 0.1016 but the pair CK's (0.09:
+   since issue 181 `wide` never applies to a pair); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
    --check`; a crossing the assignment lists is not drawn (the second ball has no track, the check says no_exit); a
    pair leaving by two sides is a finding; the track ends through planning.fanout.read, and a routes file that
    builds on `lead` passes busroute's geometry checks; the route step of the driver draws the fan-out (dry run).
@@ -434,7 +435,7 @@ def synthetic(root, bad):
     expect("ends in order, north on L1", [n for n in sorted(S, key=lambda n: S[n]["index"]) if S[n]["side"] == "N" and S[n]["layer"] == "L1"],
            ["A1", "A2", "A3", "A4", "A5"])
     expect("pair CK", D["pairs"], [{"pair": "CK", "balls": ["B2", "C2"], "layer": ["L3", "L3"], "side": ["W", "W"], "beside": True,
-                                    "gap": 0.65, "ok": True}])
+                                    "gap": 0.65, "ok": True, "widths": [[0.09], [0.09]]}])     # issue 181: widths
     for s in ("线头：20 / 20", "过孔 7 个（全部在过孔位上），狗骨 8 条", "画了 1 条，没画 1 条", "自查：通过"):
         if s not in text:
             bad.append("5x5 report: no %r" % s)
@@ -506,7 +507,8 @@ def synthetic(root, bad):
     expect("wide: S7 on L4", got.get(("lead", "C3", "L4")), ([site(3, 2), (-0.0009, -0.6509), (-0.0009, -2.9)], [0.1016, 0.1016]))
     expect("wide: lanes moved", D["lanes"], {"strips": 2, "tracks": 2, "max": 0.0009, "shift": 0.005})
     expect("wide: S12 on L1 (0.124 from the pads either side)", got.get(("lead", "D3", "L1")), ([ball(2, 3), (-0.325, 0.975), (-0.325, 2.9)], [0.1016, 0.1016]))
-    expect("wide: widths of the track ends", sorted({s["width"] for s in D["stubs"].values()}), [0.1016])
+    # issue 181: the pair CK (B2 / C2) keeps the narrow width, `wide` never applies to a pair; every other end 0.1016
+    expect("wide: widths of the track ends", sorted({(s["width"], s["pair"] is not None) for s in D["stubs"].values()}), [(0.09, True), (0.1016, False)])
     expect("wide: dog-bones", (got[("bone", "C3", "L1")][1], got[("bone", "B3", "L1")][1]), ([0.1016], [0.254]))
     quiet_draw(d2)
     rc, C, _ = run_check(d2)
@@ -584,7 +586,8 @@ def on_board(root, name, folder, fan, assignment, geo):
 # (mm), as measured with issue 177's tools. Before it (geometry.NECK and LANES off): 634 / 585 / 533 / 532 changes, up
 # to 14 on one track, 108 / 107 / 106 / 108 tracks with more than one; narrow / wide 397.4 / 772.8, 429.9 / 751.5,
 # 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
-RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (52, 757.4, 467.9)}
+RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (46, 786.5, 438.8)}
+# issue 181: case 4's 49 pairs keep the narrow width all the way (before 52 changes, 757.4 / 467.9 mm)
 
 
 def rk3568(root, bad):
