@@ -900,6 +900,49 @@ def steps177(root, bad):
     return "issue 177 on the board: " + "; ".join(said) + ", DRC clean"
 
 
+def pairs181(root, bad):
+    """Issue 181: prefs.py's pair between two vias (F181, the unit CK on L4, no pair_width) drawn onto a board: the
+    fan-out check passes (each track 0.09 alone, the pair's widths listed, no pair with a width change), DRC clean of
+    clearance, hole clearance, short, crossing, short-segment and angle findings; then by hand the product with the
+    last piece of D1's track at 0.1016, drawn again: the check fails `steps` (D1, one change, 0.09 -> 0.1016), one
+    pair with a width change."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    d = prefs.folder(root, "pairs181", prefs.F181, bga="pair_gap = 0.15\nwide = 0.1016\n", balls=prefs.f181_balls(),
+                     pairs=prefs.F181_UNIT, board=prefs.F181_BOARD, P=0.9)
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    code, D, crc, C, board = on_board(root, "pairs181_board", d, None, None, geo)
+    if C is None:
+        bad.append("pairs181: not drawn: %s" % crc)
+        return "issue 181 on the board: not drawn"
+    fails = {k: len(v) for k, v in C["fail"].items() if v}
+    e = C["pair_ends"][0] if C["pair_ends"] else {}
+    got = (code, D["problems"], crc, fails, e.get("widths"), C["practice"].get("pairs_stepped"), D["pairs"][0]["widths"])
+    want = (0, [], 0, {}, [[0.09], [0.09]], 0, [[0.09], [0.09]])
+    if got != want:
+        bad.append("pairs181: geometry, findings, check, its failures, the pair's widths on the board, pairs stepped, the "
+                   "product's %r, by hand %r" % (got, want))
+    by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+    hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t_]}
+    if hit:
+        bad.append("pairs181 DRC: %r" % hit)
+    # by hand: D1's last piece (from the last bend to the track end, outside the vias) at 0.1016
+    gp = os.path.join(root, "pairs181_board", "fan_geom.json")
+    G = json.load(open(gp, encoding="utf-8"))
+    t = next(x for x in G["bga"]["U1"]["tracks"] if x["role"] == "lead" and x["ball"] == "D1")
+    t["w"][-1] = 0.1016
+    bad_geom = os.path.join(root, "pairs181_board", "fan_geom_bad.json")
+    json.dump(G, open(bad_geom, "w", encoding="utf-8"))
+    rc, said_ = quiet_draw(d, board, "--geom", bad_geom)
+    crc2, C2, _ = run_check(d, board)
+    F = C2["fail"] if C2 else {}
+    got = (rc, crc2, {k: len(v) for k, v in F.items() if v}, [(f["ball"], f["changes"], f["widths"]) for f in F.get("steps", [])],
+           C2 and C2["pair_ends"][0]["widths"], C2 and C2["practice"].get("pairs_stepped"))
+    want = (0, 1, {"steps": 1}, [("D1", 1, [0.09, 0.1016])], [[0.09, 0.1016], [0.09]], 1)
+    if got != want:
+        bad.append("pairs181 by hand: draw, check, its failures, steps, the pair's widths, pairs stepped %r, by hand %r" % (got, want))
+    return "issue 181 on the board: CK 0.09 / 0.09, check passes, DRC clean; by hand D1 0.09 -> 0.1016: the check fails `steps` (one pair)"
+
+
 def lattice179(root, bad):
     """Issue 179: lattice.py's synthetic cases (the product), then BOARD (the block of lattice.py with a via of its own
     for every GND ball, per_via 4) drawn onto a board: the fan-out check reading the board finds what the product has
@@ -985,7 +1028,7 @@ def lattice179(root, bad):
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
