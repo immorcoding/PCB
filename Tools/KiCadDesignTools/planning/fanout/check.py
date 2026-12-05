@@ -54,7 +54,12 @@ Failures (each listed with its place; exit 1 when there is one):
   exception   a KiCad group named fanout_shared_via* (planning.fanout.draw's, issue 128) in the rule area that is not
               exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
               via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
-              such groups meet at 90 degrees; a group anywhere else would hide a real corner from DRC
+              such groups meet at 90 degrees; a group anywhere else would hide a real corner from DRC. Issue 179: a
+              group fanout_lattice* (planning.fanout.draw's, the pad-layer copper of a mesh = "lattice" net; the
+              rule file's corner_lattice lets two of its tracks meet down to 44 degrees) in the rule area that holds
+              anything but tracks of a lattice net of the BGA on the pad layer, or a track end that is not on a node of
+              the lattice (a ball position or a via site); a shared via of a lattice net counts as grouped when its
+              dog-bones are in such a group
 Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their report lines appear only then):
   no_via      a ball of a [[bga.<ref>.plane]] net counts when its own copper reaches a via, or reaches the pad of
               another ball of its net (a tie, either way round) that does so within the entry's `reach` steps; listed
@@ -108,7 +113,7 @@ import argparse, collections, json, math, os, sys, tomllib
 
 from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data
-from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
+from Tools.KiCadDesignTools.planning.fanout.draw import LATTICE, SHARED
 
 EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's edge
 TOUCH = 1e-3          # mm: a track end on another track
@@ -627,7 +632,26 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     # the pads of the balls that share it
     vias_shared = [(cu.vias[k], sorted(n)) for k, n in sorted(own_vias.items()) if len(n) > 1]
     grouped = []
+    lat_hg = geometry_gi(B.px) // 2
+    on_node = lambda p: geometry_lattice_node(B, (geometry_gi(p[0] - C[0]), geometry_gi(p[1] - C[1])), lat_hg, tol=10)
+    lat_ends = set()                                             # issue 179: the track ends in lattice groups
     for g in b.kgroups:
+        # issue 179: a group fanout_lattice* (rule corner_lattice lets two of its tracks meet down to 44 degrees) holds
+        # only tracks of a lattice net of this BGA on the pad layer, each vertex on a node of the lattice
+        if g["name"].startswith(LATTICE) and any(not outside(p, rect) for t in g["tracks"] for p in t[2:]):
+            T = g["tracks"]
+            why = "%d members are not tracks" % g["other"] if g["other"] else \
+                "a track of %s, not a net of a mesh = \"lattice\" entry" % next(t[0] for t in T if t[0] not in lattice_nets) \
+                if any(t[0] not in lattice_nets for t in T) else \
+                "a track on %s, not the pad layer" % next(t[1] for t in T if t[1] != B.pad_layer) if any(t[1] != B.pad_layer for t in T) else None
+            off = [e for t in T for e in t[2:] if not on_node(e)]
+            if why is None and off:
+                why = "%d track end(s) not on a node of the lattice, first (%.4f, %.4f)" % (len(off), off[0][0], off[0][1])
+            if why:
+                fail["exception"].append({"group": g["name"], "net": T[0][0] if T else None, "pos": pt(off[0] if off else T[0][2]) if T else None, "why": why})
+            else:
+                lat_ends |= {tuple(pt(e)) for t in T for e in t[2:]}
+            continue
         if not g["name"].startswith(SHARED) or not any(not outside(p, rect) for t in g["tracks"] for p in t[2:]):
             continue
         T, why, hit = g["tracks"], None, None
@@ -651,6 +675,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             fail["exception"].append({"group": g["name"], "net": T[0][0] if T else None, "pos": pt(T[0][2]) if T else None, "why": why})
         else:
             grouped.append(pt(hit[0][1]))
+    grouped += [v["pos"] for v in shared if v["net"] in lattice_nets and tuple(v["pos"]) in lat_ends]     # issue 179: in a lattice group
     ungrouped = [v for v in shared if v["pos"] not in grouped]
     # pairs: both nets on signal balls of this BGA
     net_balls = collections.defaultdict(list)
@@ -962,6 +987,16 @@ def lattice_item(B, cu, pads, rect, nets):
                     continue
                 out.append({"net": net, "what": "loose", "pos": pt(e)})
     return out
+
+
+def geometry_gi(v):
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    return geometry.gi(v)
+
+
+def geometry_lattice_node(B, p, h, tol):
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    return geometry.lattice_node(B, p, h, tol)
 
 
 def geometry_seg_seg(a, b, c, d):

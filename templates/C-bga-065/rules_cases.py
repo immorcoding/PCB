@@ -1,9 +1,10 @@
 """The rule fixture cases of rule profile C (Tools.KiCadDesignTools.rules.fixture, RUL-2): for each of the template's
-16 rules (C-bga-065.kicad_dru) and the Default class's clearance a case that breaks it and one that obeys it, and
+17 rules (C-bga-065.kicad_dru) and the Default class's clearance a case that breaks it and one that obeys it, and
 what is measured instead of DRC (the pour's distance to tracks, the pour connection of pads). The exception
 corner_shared_via (issue 128) has its case that it lets pass (k03), one that breaks it (k04) and three that it must
 not let pass (k05 a right angle between two tracks like k03's without the via, k06 at a via no balls share, k07 a
-third track at a shared via).
+third track at a shared via). The exception corner_lattice (issue 179) lets k08 pass (two tracks of a lattice group
+at 90 degrees) and not k09 (one of them outside the group) or k10 (30 degrees).
 
 rules.fixture runs build(f, cfg, board) for every board whose board.toml has [board] template = "C-bga-065"; `board`
 is the board's own rules_cases.py, which adds the cases of its own rules through two hooks, called in this order
@@ -38,7 +39,7 @@ A case's expected violations per phase are {(violation type, rule name or None)}
 only, window = after len_rules. Layers by L name, mm.
 """
 
-from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
+from Tools.KiCadDesignTools.planning.fanout.draw import LATTICE, SHARED
 from Tools.KiCadDesignTools.project import make_project
 from Tools.KiCadDesignTools.rules import drc_probe
 
@@ -215,6 +216,24 @@ def build(f, cfg, board):
     n = f.class_net("PWR")
     f.pad("K05A", n, x, y, 0.3); f.pad("K05B", n, x, y + 0.65, 0.3)
     f.trk(n, (x, y), (x + H, y + H), 0.254); f.trk(n, (x, y + 0.65), (x + H, y + H), 0.254)
+    # the exception corner_lattice (issue 179, docs/tools.md K145): two tracks both in fanout_lattice* groups (the
+    # pad-layer copper of a [[plane]] mesh = "lattice" net, planning.fanout.draw) pass down to 44 degrees; one of the
+    # two outside such a group, or a sharper corner, is reported. A rule file without it reports all three.
+    exl = any(r[0] == "corner_lattice" for r in drc_probe.parse_rules(open(cfg.dru, encoding="utf-8").read()))
+    y = 50.5
+    x = X + 14
+    f.case("k08", "格网的两条线（都在 %s* 组里）在格点上成 90°：例外放行" % LATTICE, set() if exl else {K})
+    n = f.class_net("PWR")
+    f.group(LATTICE + "_K08", [f.trk(n, (x, y), (x + H, y + H), 0.254), f.trk(n, (x + 2 * H, y), (x + H, y + H), 0.254)])
+    x = X + 17
+    f.case("k09", "同上，其中一条不在组里：照报", {K})
+    n = f.class_net("PWR")
+    f.group(LATTICE + "_K09", [f.trk(n, (x, y), (x + H, y + H), 0.254)])
+    f.trk(n, (x + 2 * H, y), (x + H, y + H), 0.254)
+    x = X + 20
+    f.case("k10", "两条都在组里，成 30°：例外只放到 44°", {("track_angle", "corner_lattice") if exl else K})
+    n = f.class_net("PWR")
+    f.group(LATTICE + "_K10", [f.trk(n, (x, y), (x + 1, y), 0.254), f.trk(n, (x + 1, y), (x + 1 - 0.866, y + 0.5), 0.254)])
     f.case("s01", "0.05 mm 的短线段", {("track_segment_length", "min_segment")})
     f.trk("N32", (X, 52), (X + 3, 52), 0.2); f.trk("N32", (X + 3, 52), (X + 3.05, 52), 0.2); f.trk("N32", (X + 3.05, 52), (X + 6, 52), 0.2)
 
