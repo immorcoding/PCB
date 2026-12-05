@@ -44,6 +44,13 @@ Failures (each listed with its place; exit 1 when there is one):
               layer, that cross or meet at 90 degrees or less at a point outside every pad and via of their net (two ties through one empty via site, #68 of
               the RK3568 board; DRC's track_angle); a tie meeting a dog-bone inside a pad, or a shared via's dog-bones
               at its centre (the exception below), is not such a point
+  steps       (issue 177) a ball's track (a signal, or a supply that leaves as tracks) whose width changes more than
+              once on its way from its pad (pad layer) or its own via to where it leaves the rule area: the segments of
+              its net on that layer chained end to end from the pad or via to the one that crosses the rule area's edge
+              (a track that branches or does not get out is not judged here); per layer and kind of track (single
+              signal, pair, [[track]] supply) the tracks, their changes, the most on one and the shortest run of one
+              width on a track that changes are listed ("practice.steps"; analysis.compare_runs counts more changes
+              as worse)
   exception   a KiCad group named fanout_shared_via* (planning.fanout.draw's, issue 128) in the rule area that is not
               exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
               via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
@@ -96,11 +103,12 @@ from Tools.KiCadDesignTools.planning.fanout.draw import SHARED
 EPS = 1e-4            # mm: contact of copper items, a point on a rectangle's edge
 TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
-KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner")
+KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
+WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
 MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
-         "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）",
+         "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
          "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突",
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）"}
@@ -402,6 +410,37 @@ def _lead(cu, net, layer, start, rect):
         s = segs[i]
         pts.append(tuple(s[3]) if key(s[2]) == key(pts[-1]) else tuple(s[2]))
     return pts[::-1]
+
+
+def _chains_out(cu, net, layer, pad, vias, rect):
+    """Issue 177: the tracks of `net` on `layer` from a ball's pad (`pad` on its layer, else None) or its own vias
+    ([(position, diameter)]) to the rule area's edge: from a segment with an end on the pad or a via, segments chained
+    end to end (one going on from each end, no branch) up to the one whose far end lies outside rect.
+    -> [[segment index, ...] in order from the pad or via]."""
+    mine = [k for k in cu.by_net[net]["s"] if cu.segs[k][1] == layer]
+    key = lambda p: (round(p[0], 3), round(p[1], 3))
+    ends = collections.defaultdict(list)
+    for k in mine:
+        ends[key(cu.segs[k][2])].append(k), ends[key(cu.segs[k][3])].append(k)
+    on_start = lambda e: (pad is not None and in_pad(e, pad)) or any(math.hypot(e[0] - v[0], e[1] - v[1]) <= d / 2 + EPS for v, d in vias)
+    out = []
+    for k in mine:
+        a, c = cu.segs[k][2], cu.segs[k][3]
+        for s0, far in ((a, c), (c, a)):
+            if not on_start(s0) or on_start(far) or outside(s0, rect):
+                continue
+            chain, at = [k], far
+            while not outside(at, rect):
+                nxt = [j for j in ends[key(at)] if j not in chain]
+                if len(nxt) != 1:
+                    chain = None
+                    break
+                j = nxt[0]
+                chain.append(j)
+                at = cu.segs[j][3] if key(cu.segs[j][2]) == key(at) else cu.segs[j][2]
+            if chain:
+                out.append(chain)
+    return out
 
 
 def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, planned):
@@ -734,6 +773,39 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         return any(math.hypot(p[0] - cu.vias[k][1][0], p[1] - cu.vias[k][1][1]) <= cu.vias[k][2] / 2 + EPS for k in cu.by_net[net]["v"])
     for c in geometry.net_corners([cu.segs[k][:4] for k in mine], TOUCH, on_own, CELL):
         fail["corner"].append({"net": c["net"], "layer": c["layer"], "pos": pt(c["pos"]), "angle": c["angle"], "crossing": c["crossing"]})
+    # issue 177: a ball's track changes its width once at most (narrow inside, wide outside); per layer and kind the
+    # tracks, their changes, the most on one, the shortest run of one width on a track that changes
+    steps = collections.defaultdict(lambda: {"tracks": 0, "changes": 0, "max": 0, "shortest": None})
+    seen_ = set()
+    for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
+        if x.kind not in ("signal", "track"):
+            continue
+        rec = balls[name]
+        vias = [(v[1], v[2]) for v in cu.vias if v[0] == x.net and pt(v[1]) in rec.get("vias", [])]
+        for L in rec.get("layers", []):
+            for chain in _chains_out(cu, x.net, L, pads[name] if L == B.pad_layer else None, vias, rect):
+                if frozenset(chain) in seen_:
+                    continue
+                seen_.add(frozenset(chain))
+                runs = []
+                for k in chain:
+                    _, _, a, c, tw = cu.segs[k]
+                    ln = math.hypot(c[0] - a[0], c[1] - a[1])
+                    if runs and abs(runs[-1][0] - tw) <= WTOL:
+                        runs[-1][1] += ln
+                    else:
+                        runs.append([tw, ln, a if runs else None])
+                n = len(runs) - 1
+                q = steps[L, "pair" if B.pair_base.get(name) else "track" if x.kind == "track" else "signal"]
+                q["tracks"] += 1
+                q["changes"] += n
+                q["max"] = max(q["max"], n)
+                if n:
+                    low = r4(min(r[1] for r in runs))
+                    q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
+                if n > 1:
+                    fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
+                                          "pos": pt(runs[1][2])})
     movers = [n for n, x in B.balls.items() if x.kind in ("signal", "track")]
     out = [n for n in movers if balls[n]["layers"]]
     by_layer = {L: sum(1 for n in out if L in balls[n]["layers"]) for L in cfg.signal_layers()}
@@ -760,6 +832,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                   "boned": sum(1 for n in mine if balls[n]["steps"] == 0),
                                   "tied": sorted((n for n in mine if balls[n]["steps"]), key=lambda n: (B.balls[n].r, B.balls[n].c))}
     res["practice"] = practice(P, B, cu, balls, pad_item, site_via, in_area, rect)                  # issue 161
+    res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
@@ -1018,6 +1091,12 @@ def report(res):
             if X.get("space"):                               # issue 175
                 w("信号线到线小于偏好间距 %g 的长度占比（每层，球区内 / 全部）：%s" % (X["space"]["space"], "；".join(
                     "%s %.1f%% / %.1f%%" % (L, 100 * q["below_space_field"], 100 * q["below_space"]) for L, q in X["space"]["layers"].items())))
+            if X.get("steps"):                               # issue 177
+                K_ = {"signal": "单根信号", "pair": "差分对", "track": "[[track]]"}
+                w("线宽变化（每层每类：线数，变化点，一根最多，变化的线上最短的一段 mm）：" + "；".join(
+                    "%s %s %d 根 %d 处 最多 %d %s" % (L, K_.get(k, k), q["tracks"], q["changes"], q["max"],
+                                                  "%g" % q["shortest"] if q["shortest"] is not None else "-")
+                    for L, by in X["steps"].items() for k, q in by.items()))
         Rf = D.get("reference")
         if Rf:
             w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
@@ -1068,6 +1147,9 @@ def report(res):
                         f["layer"], f["between"], f["pos"][0], f["pos"][1], f["tracks"], f["room"], f["obstacles"], " ".join(f["nets"])))
                 elif k == "exception":
                     w("  组 %s（%s，%s）：%s" % (f["group"], f["net"], "（%.4f, %.4f）" % tuple(f["pos"]) if f["pos"] else "-", f["why"]))
+                elif k == "steps":                            # issue 177
+                    w("  %s %s %s：线宽变了 %d 次（%s），第一处（%.4f, %.4f）" % (f["ball"], f["net"], f["layer"], f["changes"],
+                                                               " → ".join("%g" % x for x in f["widths"]), f["pos"][0], f["pos"][1]))
                 elif k == "corner":                           # issue 167
                     w("  %s %s（%.4f, %.4f）：%s %.0f°" % (f["net"], f["layer"], f["pos"][0], f["pos"][1],
                                                      "两条线交叉，夹角" if f["crossing"] else "两条线相接，夹角", f["angle"]))
