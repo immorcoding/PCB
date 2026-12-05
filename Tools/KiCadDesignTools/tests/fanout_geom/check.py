@@ -560,6 +560,13 @@ def on_board(root, name, folder, fan, assignment, geo):
     return code, prod["bga"]["U1"], crc, C, board
 
 
+# issue 177: per RK3568 case the width changes of the leads (each track at most one) and the narrow / wide lead length
+# (mm), as measured with issue 177's tools. Before it (geometry.NECK and LANES off): 634 / 585 / 533 / 532 changes, up
+# to 14 on one track, 108 / 107 / 106 / 108 tracks with more than one; narrow / wide 397.4 / 772.8, 429.9 / 751.5,
+# 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
+RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (52, 757.4, 467.9)}
+
+
 def rk3568(root, bad):
     # the fixtures of tests/fanout, copied: the rule files are written next to them
     shutil.copytree(RK, os.path.join(root, os.path.basename(RK)))
@@ -599,8 +606,10 @@ def rk3568(root, bad):
         # tight place, and narrow outweighs wide in these dense cases (case 4: 757.4 / 467.9 mm): both lengths listed
         most = max((q["max"] for by in D["steps"].values() for q in by.values()), default=0)
         nchg = sum(q["changes"] for by in D["steps"].values() for q in by.values())
-        if most > 1 or not T["lead_mm"]["narrow"] > 0 or not T["lead_mm"]["wide"] > 0:
-            bad.append("RK3568 case %d: at most one width change per track: %d; lead length narrow / wide %r" % (k, most, T["lead_mm"]))
+        meas = (nchg, round(T["lead_mm"]["narrow"], 1), round(T["lead_mm"]["wide"], 1))
+        if most > 1 or meas != RK177[k]:
+            bad.append("RK3568 case %d: at most one width change per track: %d; changes, narrow / wide mm %r, as measured %r" % (
+                k, most, meas, RK177[k]))
         said.append("%d: %d vias, ties %d + %d out; %d width changes (at most 1 a track), narrow / wide %.1f / %.1f mm" % (
             k, T["vias"], T["ties"], T["ties_skipped"], nchg, T["lead_mm"]["narrow"], T["lead_mm"]["wide"]))
         if k == 4:
