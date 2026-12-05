@@ -88,7 +88,11 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              pair_gap, or more than 0.002 above it where the two are within data.BEND_TOL pitches. [bga.<ref>]
              track_min: the width of the single tracks in the narrow places (the lanes', the signal dog-bones'), not
              below it; the supply and ground dog-bones' fallback and the links' keep the area's narrowest; values
-             "track_min". Without pair_gap / pair_width / track_min the product is as before.
+             "track_min". Without pair_gap / pair_width / track_min the product is as before. Links (issue 169)
+             as they come out on the board (#70): one that ends on a via keeps more than 90 degrees to the tracks of
+             its net there (DRC judges a corner at a via centre, not at a pad centre: K68, K132), and one from a ball
+             to a via counts on that via as the ball's dog-bone (the [[plane]] entry's per_via, as the fan-out check
+             counts it).
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
