@@ -139,7 +139,7 @@ def run(root, bad):
         w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B3" for x in t["w"]})
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
-    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad)
+    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad)
 
 
 # Issue 167, #69 of the RK3568 core board (U1 L4 cell [25, 11] at [geometry] space 0.127, cut down): TM (B1) leaves its
@@ -156,6 +156,36 @@ SPACE69_TRACK = '[[bga.U1.track]]\nnets = ["TM", "TR"]\nlayers = ["L4"]\nwidth =
 SPACE69_ENDS = {"none": 0.18, "0.1016": 0.1916, "0.11": 0.2, "0.12": 0.21, "0.127": 0.217, "0.15": 0.18, "0.2": 0.18}
 # #68: a 2 x 2 block of GND under mesh = true, no via in the middle site: one diagonal through it, never two
 DIAG68 = ["GND GND S1", "GND GND S2"]
+
+
+# Issue 169: the mesh pass's links (link = true), the official boards' way across a row of other nets (K129).
+#   STRAP: rows of GND, VA, GND (3 x 3, no VA via); A1's via at site (1, 1), C1's at (1, 2): rows A and C are two
+#          pieces; the link runs from via to via between B1 and B2 (two VA pads 0.35 apart: at the tie's 0.254 it
+#          would come 0.048 from them, at the track's 0.09 0.13): one piece, a link 0.09 wide
+#   EMPTY: rows of GND, VA . VA, GND, no via: A2 down through the empty position B2 to C2, one straight link at the
+#          tie's 0.254 (0.65 from the VA pads beside it)
+LINK_ROWS = {"strap": ["GND GND GND", "VA VA VA", "GND GND GND"], "empty": ["GND GND GND", "VA . VA", "GND GND GND"]}
+LINK_VIAS = {"strap": {"A1": (1, 1), "C1": (1, 2)}, "empty": {}}
+LINK_WANT = {"strap": (2, 1, 1, [0.09]), "empty": (2, 1, 1, [0.254])}
+
+
+def issue169(root, bad):
+    said = []
+    for name, rows in LINK_ROWS.items():
+        balls = {n: {"via": {"site": list(s)}} for n, s in LINK_VIAS[name].items()}
+        got = []
+        for link in (False, True):
+            d = folder(root, "link169_%s_%d" % (name, link), rows,
+                       bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n%s' % ("link = true\n" if link else ""), balls=balls)
+            code, prod, _ = geometry.run(d, quiet=True)
+            G = prod["bga"]["U1"]
+            got.append((code, G["problems"], G["mesh"]["GND"]["pieces"], G["mesh"]["GND"].get("links"),
+                        sorted({x for t in G["tracks"] if t["role"] == "link" for x in t["w"]})))
+        want = LINK_WANT[name]
+        if got[0][:3] != (0, [], want[0]) or got[1] != (0, [], want[1], want[2], want[3]):
+            bad.append("issue 169 link %s: without %r, with %r; by hand %r" % (name, got[0], got[1], want))
+        said.append("%s: %d pieces -> %d (%s link at %s)" % (name, got[0][2], got[1][2], got[1][3], "/".join("%g" % x for x in got[1][4])))
+    return "issue 169 links: " + "; ".join(said)
 
 
 def issue167(root, bad):
