@@ -123,9 +123,13 @@ VERSION = 1
 G = 10000                     # grid units per mm (0.1 um, busroute's grid)
 MARGIN = 10                   # 1 um: 45 degree pieces keep this much more than the clearance (rounding on the grid)
 WIDE_MIN = 3                  # a wide piece is at least this many wide widths long (else it stays narrow)
+WIDE_GAP = 0                  # issue 173: grid units a wide piece keeps beyond the clearance from another lead (1 before:
+                              # two lanes at exactly wide + clearance stayed narrow to the track end; a test sets it back)
 RESPREAD = True               # issue 156: a cell whose bends do not fit moves the tracks of its strips (a test switches it off)
 PAIR_GAP_TOL = 20             # issue 171: 2 um, a pair's gap on a segment its two tracks share may differ this much from pair_gap
 MATES = True                  # issue 171: a pair unit's two 45 degree pieces in a cell at its pitch (a test switches it off)
+PLAN = True                   # issue 173: the real copper keeps off the placeholders' plan (a test switches it off)
+PLAN_NET = "\0plan"           # issue 173: the net of a placeholder's planned via among the real copper (no net matches it)
 SQ2 = math.sqrt(2.0)
 SIDE_DIR = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 CORNER = {1: "ne", 3: "se", 5: "sw", 7: "nw"}
@@ -552,6 +556,24 @@ def draw_bga(P, B, D):
             v["balls"].append(name)
             if v["net"] != B.balls[name].net:
                 raise data.FanError("%s: via site %s holds balls of two nets (%s)" % (where, list(site), ", ".join(v["balls"])))
+    # issue 173: the placeholders' plan (unconnected = "plan"; nothing of them is drawn): a planned via keeps the rule's
+    # distance from the real copper as a via of another net does (the lanes beside it, the widths, the dog-bones), and
+    # the pad-layer copper drawn after the assignment (ties, mesh, links) keeps off the planned pad-layer paths too
+    plan_via, plan_lines = {}, []                            # site -> (pos, ball); [(layer, ball, points)]
+    for g in sorted(ghost, key=lambda n: (B.balls[n].r, B.balls[n].c)):
+        dg, bg = D["balls"][g], B.balls[g]
+        if dg.get("via"):
+            plan_via.setdefault(tuple(dg["via"]["site"]), (vpos(dg["via"]["site"]), g))
+        if dg.get("layer") and dg.get("nodes"):
+            on_pad = dg["layer"] == pad_layer
+            start = ball_xy(bg.c, bg.r) if on_pad else vpos(dg["via"]["site"]) if dg.get("via") else None
+            if start is not None:
+                plan_lines.append((dg["layer"], g, [start] + [site_xy(*q) if on_pad else ball_xy(*q) for q in dg["nodes"]]))
+        if dg.get("via"):
+            plan_lines.append((pad_layer, g, [ball_xy(bg.c, bg.r), vpos(dg["via"]["site"])]))    # its dog-bone
+    # what the real copper keeps off (model.cell_jams draws a layer as the model counts it: "plan" False there)
+    respect = PLAN and D.get("plan", True) and bool(plan_via or plan_lines)
+    held = {k: v for k, v in plan_via.items() if k not in via_at} if respect else {}
     segs = []                                                # every piece of copper drawn, as Seg
     bones = []
     for name in sorted(B.balls, key=lambda n: (B.balls[n].r, B.balls[n].c)):
@@ -595,7 +617,8 @@ def draw_bga(P, B, D):
             if pad:
                 return {"nw": (n[0] - 1, n[1] - 1), "ne": (n[0], n[1] - 1), "se": (n[0], n[1]), "sw": (n[0] - 1, n[1])}
             return {"nw": (n[0], n[1]), "ne": (n[0] + 1, n[1]), "se": (n[0] + 1, n[1] + 1), "sw": (n[0], n[1] + 1)}
-        there = (lambda k: k in B.at) if pad else (lambda k: k in via_at)
+        # issue 173: a placeholder's planned via is there for the lanes as a real via is (the assignment counted it so)
+        there = (lambda k: k in B.at) if pad else (lambda k: k in via_at or k in held)
         keep_edge = rpad + s if pad else via_keep            # to a track's edge
         keep_mid = keep_edge + (w + 1) // 2                  # to a track's centre
 
@@ -705,9 +728,10 @@ def draw_bga(P, B, D):
                         rim = [q for q in key if B.rim_sides(L, q)] if pad else []
                         if rim:                                  # issue 161: a track that leaves between outward vias
                             oa, ob = (B.rim_out(rim[0]) + [None, None])[:2]
-                            ka = max(ka, via_keep + (w + 1) // 2) if oa in via_at else ka
-                            kb = max(kb, via_keep + (w + 1) // 2) if ob in via_at else kb
-                            a_there, b_there = a_there or oa in via_at, b_there or ob in via_at
+                            oa_, ob_ = oa in via_at or oa in held, ob in via_at or ob in held     # issue 173: planned too
+                            ka = max(ka, via_keep + (w + 1) // 2) if oa_ else ka
+                            kb = max(kb, via_keep + (w + 1) // 2) if ob_ else kb
+                            a_there, b_there = a_there or oa_, b_there or ob_
                         for t_, gaps in enumerate(tries):
                             span = sum(gaps)
                             da, db = ((w - lw[0]) // 2, (w - lw[-1]) // 2) if t_ < 2 else (0, 0)     # issue 167: a narrower end lane
@@ -759,7 +783,7 @@ def draw_bga(P, B, D):
                     _respread(n, cells, member, strips, solve, track, inner, bad_at, dict(
                         pitch=pitch, step=max(1, p_lane // 4), w=w, s=s, min_seg=min_seg, pad=pad, rpad=rpad, rvia=rvia, rhole=rhole, h2c=h2c,
                         centre=centre, pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
-                        vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())],
+                        vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())] + [(p_, PLAN_NET) for _, (p_, _g) in sorted(held.items())],
                         bones=[x for x in bones if pad], net=lambda nm_: B.balls[nm_].net))
             flagged = {n for n in cells if bad_at[n]}
             for name in paths:                               # issue 167: a segment below the shortest, by its cell
@@ -848,7 +872,7 @@ def draw_bga(P, B, D):
                 _close_up(r["balls"], leads, exits, L, lane_pair, h, pad, B, min_seg, dict(
                     w=w, s=s, h2c=h2c, rpad=rpad, rvia=rvia, rhole=rhole, net=lambda nm_: B.balls[nm_].net,
                     pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
-                    vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())]))
+                    vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())] + [(p_, PLAN_NET) for _, (p_, _g) in sorted(held.items())]))
     # ---- shape: 0 / 45 / 90 degree segments, 45 degree corners
     for name, (L, pts) in leads.items():
         dirs = []
@@ -894,7 +918,7 @@ def draw_bga(P, B, D):
         if L == pad_layer:
             for pd in pads:
                 pix.add(("pad",) + pd, _box(pd[0], pd[0]))
-        for pos, net in via_list:
+        for pos, net in via_list + [(p_, PLAN_NET) for p_, _g in held.values()]:     # issue 173: planned vias too
             pix.add(("via", pos, None, net, None), _box(pos, pos))
         for net, a, b2, owner in items:
             if owner.startswith("pair:"):                    # issue 167: a pair unit's track at pair_width
@@ -918,14 +942,14 @@ def draw_bga(P, B, D):
                         continue
                     if oo in decided:                       # issue 161: a supply's track as it was drawn
                         for c2, d3, ow in decided[oo]:
-                            iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + s + 1)
+                            iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + s + WIDE_GAP)
                             if iv:
                                 narrow.append(iv)
                         continue
                     if owner in prefw or oo in prefw:
-                        iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + s + 1)
+                        iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + s + WIDE_GAP)
                     else:
-                        iv = _near_seg(a, b2, c, d2, wide + s + 1)
+                        iv = _near_seg(a, b2, c, d2, wide + s + WIDE_GAP)
                     if iv:
                         narrow.append(iv)
             pieces = _pieces(steps, unit, narrow, W, max(min_seg, 1), WIDE_MIN * W) if W else [(0, steps, False)]
@@ -952,6 +976,10 @@ def draw_bga(P, B, D):
                     continue
                 if _pt_seg(o[1], sg.a, sg.b) - o[2] - width / 2.0 < s - 0.5:
                     return "the pad of %s (%s)" % (o[4], o[3])
+            elif o[0] == "ghost":                            # issue 173: a placeholder's planned via
+                dist = _pt_seg(o[1], sg.a, sg.b) - width / 2.0
+                if respect and (dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5):
+                    return "the placeholder plan (the planned via of %s)" % o[2]
             else:
                 if o[2] == skip_net:
                     continue
@@ -968,6 +996,9 @@ def draw_bga(P, B, D):
             ix.add(("pad", pd[0], pd[1], pd[2], pd[3]), _box(pd[0], pd[0]))
         for pos, net in via_list:
             ix.add(("via", pos, net), _box(pos, pos))
+        for q, (pos, g) in sorted(plan_via.items()):           # issue 173: the placeholders' planned vias
+            if q not in via_at:
+                ix.add(("ghost", pos, g), _box(pos, pos))
         return ix
     ix = copper()
     narrowed = []
@@ -978,6 +1009,33 @@ def draw_bga(P, B, D):
             narrowed.append({"ball": sg.ball, "net": sg.net, "why": clear(sg, sg.w, ix, sg.net)})
             sg.w = wn
         segs.append(sg)
+    # the placeholders' planned pad-layer paths and vias (nothing of them is drawn): a link (issue 169) keeps off them
+    # as it would off a track and a via, so that the fan-out check's placeholder item holds on the board; since issue
+    # 173 the ties and the mesh pass too (planned(): the copper drawn after the assignment that the model did not count)
+    gix = Index(cellsize)
+    for g in sorted(ghost):
+        dg = D["balls"][g]
+        bg = B.balls[g]
+        if dg.get("via"):
+            p_ = vpos(dg["via"]["site"])
+            gix.add(("via", p_), _box(p_, p_))
+            gix.add(("seg", ball_xy(bg.c, bg.r), p_), _box(ball_xy(bg.c, bg.r), p_))      # its dog-bone
+        if dg.get("layer") == pad_layer and dg.get("nodes"):
+            pts_ = [ball_xy(bg.c, bg.r)] + [site_xy(*q) for q in dg["nodes"]]
+            for a_, b_ in zip(pts_, pts_[1:]):
+                gix.add(("seg", a_, b_), _box(a_, b_))
+
+    def ghost_clear(sg, W):
+        for o in gix.near(_box(sg.a, sg.b, W + s + via_keep)):
+            if o[0] == "via" and _pt_seg(o[1], sg.a, sg.b) < W / 2.0 + via_keep:
+                return False
+            if o[0] == "seg" and _seg_seg(sg.a, sg.b, o[1], o[2]) < (W + w) / 2.0 + s:
+                return False
+        return True
+
+    def planned(sg, W):
+        """Issue 173: sg at width W in the way of a placeholder's plan (its planned via, dog-bone or pad-layer path)."""
+        return "the placeholder plan" if respect and not ghost_clear(sg, W) else None
     # ---- ties between orthogonally adjacent balls of one plane net; those the assignment chose (issue 153: a ball
     # without a dog-bone of its own reaches one over them) must be drawn: one that is not clear is a finding
     ties_drawn, ties_skipped = 0, []
@@ -997,6 +1055,8 @@ def draw_bga(P, B, D):
                     continue
                 sg = Seg(b.net, pad_layer, ball_xy(c, r), ball_xy(c2, r2_), tie, "tie", name + "-" + other)
                 why = clear(sg, tie, ix, b.net)
+                if not why and frozenset((name, other)) not in chosen:
+                    why = planned(sg, tie)                   # issue 173 (the chosen ones were solved with the plan)
                 if why and frozenset((name, other)) in chosen:
                     problem("tie", "the tie %s-%s (%s) the assignment chose is not clear of %s" % (name, other, b.net, why),
                             pad_layer, ball_xy(c, r), [name, other])
@@ -1034,7 +1094,7 @@ def draw_bga(P, B, D):
             if x.role == "tie" and x.a[0] != x.b[0] and x.a[1] != x.b[1]:
                 diag[x.net] += 1
         why = collections.defaultdict(list)                  # ball -> what kept a link of it from being drawn
-        kind = lambda t: "via" if "via" in t else "pad" if "pad" in t else "track"
+        kind = lambda t: "placeholder" if "placeholder" in t else "via" if "via" in t else "pad" if "pad" in t else "track"
         for x in ties_skipped:                               # the orthogonal ties left out above
             for n_ in x["balls"]:
                 why[n_].append(kind(x["why"]))
@@ -1050,7 +1110,7 @@ def draw_bga(P, B, D):
                     why[name].append("diagonal"), why[other].append("diagonal")
                     continue
                 sg = Seg(b.net, pad_layer, ball_xy(c, r), ball_xy(c + dc, r + 1), tie, "tie", name + "-" + other)
-                bad = clear(sg, tie, ix, b.net)
+                bad = clear(sg, tie, ix, b.net) or planned(sg, tie)
                 if bad:
                     why[name].append(kind(bad)), why[other].append(kind(bad))
                     continue
@@ -1077,7 +1137,7 @@ def draw_bga(P, B, D):
                         why[name].append("per_via")
                         continue
                     sg = Seg(b.net, pad_layer, ball_xy(c, r), v["pos"], tie, "mesh", name + "-" + v["balls"][0])
-                    bad = clear(sg, tie, ix, b.net)
+                    bad = clear(sg, tie, ix, b.net) or planned(sg, tie)
                     if bad:
                         why[name].append(kind(bad))
                         continue
@@ -1087,28 +1147,6 @@ def draw_bga(P, B, D):
                     onvia[b.net] += 1
         # issue 169: links through the positions without a ball and the empty via sites (the official boards' way)
         links = collections.Counter()
-        # the placeholders' planned pad-layer paths and vias (nothing of them is drawn): a link keeps off them as it
-        # would off a track and a via, so that the fan-out check's placeholder item holds on the board
-        gix = Index(cellsize)
-        for g in sorted(ghost):
-            dg = D["balls"][g]
-            bg = B.balls[g]
-            if dg.get("via"):
-                p_ = vpos(dg["via"]["site"])
-                gix.add(("via", p_), _box(p_, p_))
-                gix.add(("seg", ball_xy(bg.c, bg.r), p_), _box(ball_xy(bg.c, bg.r), p_))      # its dog-bone
-            if dg.get("layer") == pad_layer and dg.get("nodes"):
-                pts_ = [ball_xy(bg.c, bg.r)] + [site_xy(*q) for q in dg["nodes"]]
-                for a_, b_ in zip(pts_, pts_[1:]):
-                    gix.add(("seg", a_, b_), _box(a_, b_))
-
-        def ghost_clear(sg, W):
-            for o in gix.near(_box(sg.a, sg.b, W + s + via_keep)):
-                if o[0] == "via" and _pt_seg(o[1], sg.a, sg.b) < W / 2.0 + via_keep:
-                    return False
-                if o[0] == "seg" and _seg_seg(sg.a, sg.b, o[1], o[2]) < (W + w) / 2.0 + s:
-                    return False
-            return True
         for net in mesh_nets:
             pol_ = next(B.planes[b.policy] for b in B.balls.values() if b.kind == "plane" and b.net == net and b.policy is not None)
             if pol_.get("link"):
@@ -1162,6 +1200,8 @@ def draw_bga(P, B, D):
                 if gap < s - 0.5:
                     problem("clearance", "%s: track of %s (%s) %.4f mm from the pad of %s (clearance %.4f)" % (
                         x.layer, x.net, x.ball, gap / G, o[4], s / G), x.layer, o[1], [x.ball] if "-" not in x.ball else [])
+            elif o[0] == "ghost":                            # issue 173: the item `plan` below
+                continue
             else:
                 if o[2] == x.net:
                     continue
@@ -1174,6 +1214,45 @@ def draw_bga(P, B, D):
                     problem("hole", "%s: track of %s (%s) %.4f mm from the hole of the via of %s (%s) (hole to copper %.4f)" % (
                         x.layer, x.net, x.ball, (dist - rhole) / G, o[2], ", ".join(via_balls[o[1]]), h2c / G), x.layer, o[1],
                         [x.ball] if "-" not in x.ball else [])
+    # issue 173: the placeholders' plan against the copper as drawn (finding `plan`, as the fan-out check's item of the
+    # name on the board): a planned via nearer to a track or via than the rules allow (any layer: its pad the
+    # clearance, its hole the hole to copper); a dog-bone, tie, mesh dog-bone or link on the pad layer nearer to a planned
+    # pad-layer path or dog-bone (a track of the narrow width on its centre line) than the clearance. The leads are the
+    # strips' business (the assignment counted them with the placeholders)
+    if plan_via or plan_lines:
+        pix2 = Index(cellsize)
+        for q, (pos, g) in sorted(plan_via.items()):
+            if q not in via_at:
+                pix2.add(("via", pos, g), _box(pos, pos))
+        for L_, g, pts_ in plan_lines:
+            if L_ == pad_layer:
+                for a_, b_ in zip(pts_, pts_[1:]):
+                    pix2.add(("line", a_, b_, g), _box(a_, b_))
+        said_ = set()
+        for x in segs:
+            for o in pix2.near(_box(x.a, x.b, x.w + s + via_keep)):
+                if o[0] == "via":
+                    dist = _pt_seg(o[1], x.a, x.b) - x.w / 2.0
+                    if (dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5) and (o[2], x.ball, x.layer) not in said_:
+                        said_.add((o[2], x.ball, x.layer))
+                        problem("plan", "%s: track of %s (%s) %.4f mm from the planned via of placeholder %s (its pad %.4f, its "
+                                "hole %.4f: clearance %.4f, hole to copper %.4f)" % (
+                                    x.layer, x.net, x.ball, (dist - rvia) / G, o[2], (dist - rvia) / G, (dist - rhole) / G, s / G, h2c / G),
+                                x.layer, o[1], [q for q in [o[2]] + x.ball.split("#")[0].split("-") if q in B.balls])
+                elif x.layer == pad_layer and x.role != "lead":
+                    gap = _seg_seg(x.a, x.b, o[1], o[2]) - x.w / 2.0 - w / 2.0
+                    if gap < s - 0.5 and (o[3], x.ball, "line") not in said_:
+                        said_.add((o[3], x.ball, "line"))
+                        problem("plan", "%s: %s of %s (%s) %.4f mm from the planned way of placeholder %s (clearance %.4f)" % (
+                            x.layer, x.role, x.net, x.ball, gap / G, o[3], s / G), x.layer, x.a,
+                            [q for q in [o[3]] + x.ball.split("#")[0].split("-") if q in B.balls])
+        for pos, net in via_list:
+            for o in pix2.near(_box(pos, pos, 2 * rvia + s + h2c)):
+                if o[0] == "via":
+                    dist = math.hypot(o[1][0] - pos[0], o[1][1] - pos[1]) - rvia
+                    if dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5:
+                        problem("plan", "the via of %s (%s) %.4f mm from the planned via of placeholder %s" % (
+                            net, ", ".join(via_balls[pos]), (dist - rvia) / G, o[2]), None, o[1], [o[2]])
     # issue 171 (#71): a pair unit at its pitch with pair_gap: every segment its two tracks run side by side at
     # pair_gap, on straight and 45 degree pieces alike. Side by side as DRC couples them (parallel, overlapping, nothing
     # else between: centre lines nearer than the pitch plus a track and a clearance): no gap below pair_gap anywhere,
@@ -1268,6 +1347,9 @@ def draw_bga(P, B, D):
     extra_keys = {"mesh": mesh} if mesh_nets else {}
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
         extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize)
+    if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
+        extra_keys["narrow"] = narrow_stats(segs, leads, exits, prefw, wide, rect,
+                                            {n for n in pair_cut} if pwid else set(), pwid)
     length = collections.Counter()
     for x in segs:
         if x.role == "lead":
@@ -1646,6 +1728,43 @@ def spacing(segs, s, space, cell):
             "space": mm(space)}
 
 
+def narrow_stats(segs, leads, exits, prefw, wide, rect, pairs, pwid):
+    """Issue 173: per layer, how much of the leads' length is narrower than the width wanted there (a [[track]] width,
+    else `wide`; a pair unit's pieces at pair_width are not counted), and where each lead's last narrow piece ends:
+    its distance to the rule area's edge on the lead's exit side (mm, positive inside the area), the median of the
+    leads that have one. Grid units in, mm out."""
+    per = collections.defaultdict(lambda: {"lead": 0.0, "narrow": 0.0, "ends": []})
+    by_ball = collections.defaultdict(list)
+    for x in segs:
+        if x.role == "lead":
+            by_ball[x.ball].append(x)
+    for name in sorted(by_ball):
+        L, side = exits[name][0], exits[name][1]
+        want = prefw.get(name) or wide
+        if not want:
+            continue
+        last = None
+        for x in by_ball[name]:
+            if name in pairs and x.w == pwid:
+                continue
+            ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
+            per[L]["lead"] += ln
+            if x.w < want:
+                per[L]["narrow"] += ln
+                last = x.b
+        if last is not None:
+            per[L]["ends"].append({"N": last[1] - rect[1], "S": rect[3] - last[1], "W": last[0] - rect[0], "E": rect[2] - last[0]}[side])
+    out = {}
+    for L in sorted(per):
+        q = per[L]
+        e = sorted(q["ends"])
+        med = None if not e else (e[len(e) // 2] if len(e) % 2 else (e[len(e) // 2 - 1] + e[len(e) // 2]) / 2.0)
+        out[L] = {"lead_mm": round(q["lead"] / G, 3), "narrow_mm": round(q["narrow"] / G, 3),
+                  "share": round(q["narrow"] / q["lead"], 4) if q["lead"] else 0.0, "leads_narrow": len(e),
+                  "end_to_edge": mm(med) if med is not None else None}
+    return out
+
+
 def _along(pts, step):
     """Points along a polyline every `step` (and its last point), each with the length from its start."""
     out, run = [], 0.0
@@ -1765,7 +1884,8 @@ def dumps(prod):
 
 
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
-        "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角"}
+        "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
+        "pair_gap": "差分对的间隙不对", "plan": "挡住占位计划"}
 
 
 def report(P, prod):
@@ -1797,6 +1917,11 @@ def report(P, prod):
             sp = D["spacing"]
             w("线到线：偏好间距 %g（[geometry] space），最小 %s；出线长度 %.3f mm 里贴着规则间距的占 %.1f%%，小于偏好间距的占 %.1f%%" % (
                 sp["space"], sp["least"], sp["lead_mm"], 100 * sp["at_min"], 100 * sp["below_space"]))
+        if D.get("narrow"):                                  # issue 173
+            w("窄段（比想要的线宽窄；差分对的 pair_width 不算）：" + "；".join(
+                "%s 占出线长度 %.1f%%，%d 根有窄段，窄段结束点到区边中位 %s mm" % (
+                    L, 100 * q["share"], q["leads_narrow"], "%g" % q["end_to_edge"] if q["end_to_edge"] is not None else "-")
+                for L, q in D["narrow"].items()))
         for net, m in D.get("mesh", {}).items():          # issue 161
             w("焊盘层连成网（mesh）%s：%d 个球连成 %d 块，最大一块 %d 球；连线 %d 条（其中斜穿空孔位 %d 条）" % (
                 net, m["balls"], m["pieces"], m["largest"], m["ties"], m["diagonals"]))
