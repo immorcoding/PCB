@@ -48,6 +48,12 @@ def shared_name(ref, balls):
     return "%s_%s_%s" % (SHARED, ref, "_".join(balls))
 
 
+def balls_of(name):
+    """The balls a track of the product names: "<ball>" (a lead, a dog-bone), "<ball>-<ball>" (a tie, a mesh dog-bone)
+    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board)."""
+    return name.split("#")[0].split("-")
+
+
 def copper(fan, board):
     """The product as busroute's writer takes it: ([(net, layer, a, b, width)], [(net, pos, diameter, drill, False)],
     KiCad groups [(name, [index into the segments])]: one per shared via (two or more balls), its balls' dog-bones of
@@ -68,7 +74,7 @@ def copper(fan, board):
             sv = shared.get(t["ball"]) if t["role"] in ("bone", "mesh") else None
             if sv and sv[0] == t["net"] and sv[1] in (tuple(t["pts"][0]), tuple(t["pts"][-1])):
                 kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
-            for name in t["ball"].split("-"):
+            for name in balls_of(t["ball"]):
                 if name not in pads or (pads[name].net or None) != t["net"]:
                     raise read.ReadError("%s.%s carries %s on the board, the fan-out was made for %s: run assign and geometry again" % (
                         ref, name, pads[name].net if name in pads else "no pad", t["net"]))
