@@ -1931,9 +1931,9 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
          island). Candidates that were not clear are tried again with what was taken off gone (LATTICE_ROUNDS);
       4. with the entry's link = true, thin straight lines (R7): from a ball or via of a piece apart from the net's
          largest piece along a row or column of via sites or of positions without a ball (0 / 90 degrees, one 45
-         degree piece at its start or end at most, THIN_STEPS pitches at most) to the nearest copper of the largest
-         piece, the widest of `thin` and the narrowest that is clear (thin = false: `tie`); the smallest pieces first;
-         a ball-to-via line counts on that via as a dog-bone (per_via). Role "link".
+         degree piece at its start or end at most, THIN_STEPS pitches at most) to the nearest copper of the net in
+         another piece, the widest of `thin` and the narrowest that is clear (thin = false: `tie`); the smallest pieces
+         first, until no piece can be joined; a ball-to-via line counts on that via as a dog-bone (per_via). Role "link".
     Straight runs of edges through nodes where nothing else meets are one track (role "lattice", named by the balls
     at its two ends, "" where none, "#k" numbered per BGA). Segments are appended to `segs`.
     -> {net: the product's numbers (plane_stats and the pass's counts)}."""
@@ -2013,11 +2013,12 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
             possible.append(c)
 
     def loose_off(edges, fixed):
-        """Take off the loose ends (and the islands) of {net: set(edges)}; fixed {net: edges never taken off}.
-        -> {net: [edges taken off as loose ends]}, {net: [islands' edges]}."""
+        """Take off the islands (what joins no ball and no via of the net) and the loose ends of {net: set(edges)};
+        fixed {net: edges never taken off}. -> {net: [edges taken off as loose ends]}, {net: [islands' edges]}."""
         gone, isl = collections.defaultdict(list), collections.defaultdict(list)
         for net in nets:
             E = edges[net]
+            islands_of(net, E, fixed, isl)
             deg = collections.Counter()
             for e in E | fixed[net]:
                 for q in e:
@@ -2034,35 +2035,38 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
                         deg[q2] -= 1
                         if deg[q2] == 1 and q2 not in anchor[net]:
                             todo.append(q2)
-            adj = collections.defaultdict(set)
-            for e in E | fixed[net]:
-                a, b2 = tuple(e)
-                adj[a].add(b2), adj[b2].add(a)
-            seen = set()
-            for q in sorted(adj, key=key):
-                if q in seen:
-                    continue
-                comp, todo = {q}, [q]
-                while todo:
-                    for q2 in adj[todo.pop()]:
-                        if q2 not in comp:
-                            comp.add(q2), todo.append(q2)
-                seen |= comp
-                if not comp & anchor[net]:
-                    for e in [e for e in E if next(iter(e)) in comp]:
-                        E.discard(e)
-                        isl[net].append(e)
         return gone, isl
+
+    def islands_of(net, E, fixed, isl):
+        """Take the edges of E off that join no ball and no via of the net (into isl[net])."""
+        adj = collections.defaultdict(set)
+        for e in E | fixed[net]:
+            a, b2 = tuple(e)
+            adj[a].add(b2), adj[b2].add(a)
+        seen = set()
+        for q in sorted(adj, key=key):
+            if q in seen:
+                continue
+            comp, todo = {q}, [q]
+            while todo:
+                for q2 in adj[todo.pop()]:
+                    if q2 not in comp:
+                        comp.add(q2), todo.append(q2)
+            seen |= comp
+            if not comp & anchor[net]:
+                for e in [e for e in E if next(iter(e)) in comp]:
+                    E.discard(e)
+                    isl[net].append(e)
     pot = collections.defaultdict(set)
     for c in possible:
         pot[c[4]].add(frozenset((c[5], c[6])))
-    gone0, isl0 = loose_off(pot, must)
+    gone0, _ = loose_off(pot, must)                          # the candidates far from the net's copper: not counted
     possible = [c for c in possible if frozenset((c[5], c[6])) in pot[c[4]]]
     # 2. / 3. draw, loose ends off, again
     drawn = {}                                               # (net, edge) -> width
     r1 = {}                                                  # (net, edge) -> the via's balls (R1, a dog-bone to that via)
     taken_off = collections.Counter({n: len(gone0[n]) for n in nets})     # candidates that were loose ends from the start
-    islands = collections.Counter({n: len(isl0[n]) for n in nets})
+    islands = collections.Counter()
     vias_net = {}
     for s, v in via_at.items():
         if len(s) == 2:
@@ -2235,7 +2239,8 @@ def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, p
             break
         root = todo[0]
         starts = sorted(pieces[root], key=key)
-        target = lambda q: q in cover and find(q) == big or (q in anchors and find(q) == big)
+        # the nearest copper of the net in another piece (the issue: "接到最近的本网络的铜"), the largest one or not
+        target = lambda q: (q in cover or q in anchors) and find(q) != root
         best = None
         ix = copper()
         ok = lambda a, b2, W: clear(Seg(net, pad_layer, xy(a), xy(b2), W, "link", "x"), W, ix, net) is None and \
