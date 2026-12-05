@@ -58,6 +58,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # effect. Issue 167: a cell that does not fit with it (or holds a segment below the
                                      # shortest) gives it up with the strips at its sides, else the layer does: any value
                                      # draws what the layer draws without it, or better
+    lane_shift = 0.005               # (issue 177) a strip whose track at `wide` (or a [[track]] width) misses a pad or
+                                     # via at one end by at most this much moves its lanes that much the other way where
+                                     # that side has the room (absent: 0.005; 0: never). Only with `wide` or a [[track]]
+                                     # width: a BGA without them is drawn as before
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
@@ -203,7 +207,7 @@ JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
         "tie_gain": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
-GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
+GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
 REF_PLANE = ("vias", "pieces", "largest")
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
@@ -640,6 +644,9 @@ def load(board_dir, fan_path=None, geo=None):
         P.geometry["space"] = float(P.geometry["space"])
         if P.geometry["space"] <= 0:
             raise FanError("%s: [geometry] space = %g (> 0)" % (fan_path, P.geometry["space"]))
+    P.geometry["lane_shift"] = float(P.geometry["lane_shift"])
+    if not 0 <= P.geometry["lane_shift"] <= 0.05:
+        raise FanError("%s: [geometry] lane_shift = %g (0 .. 0.05 mm, issue 177)" % (fan_path, P.geometry["lane_shift"]))
     P.reference = _reference(fan_path, fan.get("reference", {}))
     P.pair_decls = list(cfg.get("pairs.group", []))
     for d in P.pair_decls:
@@ -808,6 +815,7 @@ def _bga(P, ref, spec, geo, fan):
             raise FanError("%s: pair_width = %g (> 0)" % (where, B.draw["pair_width"]))
         B.pair_pitch = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
     B.space = P.geometry["space"]
+    B.lane_shift = P.geometry["lane_shift"]                  # issue 177
     if B.space is not None and B.space <= s + 1e-9:
         B.space = None                                       # the rule area's clearance is that already: nothing to prefer
     # issue 161: the BGA's rule area relative to its centre (the geometry step's choice: the smallest named area that

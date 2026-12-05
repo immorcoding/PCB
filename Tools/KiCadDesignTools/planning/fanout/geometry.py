@@ -154,6 +154,9 @@ MATES = True                  # issue 171: a pair unit's two 45 degree pieces in
 PLAN = True                   # issue 173: the real copper keeps off the placeholders' plan (a test switches it off)
 PLAN_NET = "\0plan"           # issue 173: the net of a placeholder's planned via among the real copper (no net matches it)
 SPACE_FIRST = True            # issue 175: [geometry] space before `wide` (lanes, cells, widths; a test switches it off)
+NECK = True                   # issue 177: a track changes its width once at most (narrow inside, wide outside; a test
+                              # switches it off: every piece wide where clear, as before)
+LANES = True                  # issue 177: a strip whose track just misses the wide width moves (a test switches it off)
 SQ2 = math.sqrt(2.0)
 SIDE_DIR = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 CORNER = {1: "ne", 3: "se", 5: "sw", 7: "nw"}
@@ -566,6 +569,11 @@ def draw_bga(P, B, D):
     # cell, and the self-check holds every segment the two run side by side to pair_gap
     pair_own = B.draw.get("pair_gap") is not None or pwid is not None
     kept = collections.defaultdict(set)                      # layer -> the pair units at their pitch (frozensets)
+    # issue 177: a lane that misses the width it wants (`wide`, a [[track]] width) at a pad or via by at most
+    # [geometry] lane_shift moves away from it where the other side has the room (model.cell_jams: "shift" False)
+    want_w = {n: gi(b.width) for n, b in B.balls.items() if b.kind == "track" and b.width}
+    shift_max = gi(B.lane_shift) if LANES and D.get("shift", True) and (wide or want_w) else 0
+    lane_moved = {}                                          # layer -> [(strips, tracks, move)] as last drawn
     V = {"leg": max(min_seg // 2, 1), "emin": max(r2(min_seg / 2.0), w // 2, 1), "sep": r2(p_lane + MARGIN),
          "tmin": max(min_seg, w)}
     ball_xy = lambda c, r: ((2 * c - (B.ncol - 1)) * h, (2 * r - (B.nrow - 1)) * h)
@@ -798,7 +806,10 @@ def draw_bga(P, B, D):
                         # room allows
                         want = h + span // 2 if a_there and not b_there else h - span // 2 if b_there and not a_there else h
                         strips[key] = {"ew": ew, "span": span, "lo": lo, "hi": hi, "offs": offs,
-                                       "mid": min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2}
+                                       "mid": min(max(want, lo), hi) if lo <= hi else (lo + hi) // 2,
+                                       # issue 177: what the pad or via at each end keeps from a track's edge, the gaps
+                                       "ea": ka - (w + 1) // 2 if a_there else None, "eb": kb - (w + 1) // 2 if b_there else None,
+                                       "gaps": gaps, "n": n_tracks}
                         if lo > hi:
                             full.append((n_tracks, a, b2, name, i))
                 if not narrow:
@@ -819,29 +830,112 @@ def draw_bga(P, B, D):
                         delta = (g0[1] - g1[1]) if S["ew"] else (g0[0] - g1[0])
                         if 0 < abs(delta) < min_seg / SQ2 and S["lo"] <= S["mid"] + delta <= S["hi"]:
                             S["mid"] += delta
-            inner.clear(), bad_at.clear()
-            for n in sorted(cells):
-                got, bad_at[n] = solve(n)
-                inner.update(got)
-            # a cell whose bends do not fit (issue 156): the tracks of the strips at its sides move within their room
-            for n in sorted(cells):
-                if bad_at[n] and RESPREAD:
-                    _respread(n, cells, member, strips, solve, track, inner, bad_at, dict(
-                        pitch=pitch, step=max(1, p_lane // 4), w=w, s=s, min_seg=min_seg, pad=pad, rpad=rpad, rvia=rvia, rhole=rhole, h2c=h2c,
-                        centre=centre, pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
-                        vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())] + [(p_, PLAN_NET) for _, (p_, _g) in sorted(held.items())],
-                        bones=[x for x in bones if pad], net=lambda nm_: B.balls[nm_].net))
-            flagged = {n for n in cells if bad_at[n]}
-            for name in paths:                               # issue 167: a segment below the shortest, by its cell
-                pts = _clean(track(name)[0])
-                for a, b2 in zip(pts, pts[1:]):
-                    if min_seg and math.hypot(b2[0] - a[0], b2[1] - a[1]) < min_seg - 0.5:
-                        mx, my = (a[0] + b2[0]) / 2.0 / h, (a[1] + b2[1]) / 2.0 / h
-                        q = (int(round((mx + B.ncol) / 2)), int(round((my + B.nrow) / 2))) if pad else \
-                            (int(round((mx + B.ncol - 1) / 2)), int(round((my + B.nrow - 1) / 2)))
-                        if q in cells:
-                            flagged.add(q)
+            base = {k: S_["mid"] for k, S_ in strips.items()}
+
+            def lay(moved):
+                """The cells with the strips where they stand, moved by `moved` (issue 177: {strip: grid units}) -> the
+                cells that do not fit or hold a segment below the shortest (issue 167)."""
+                for k, S_ in strips.items():
+                    S_["mid"] = base[k] + moved.get(k, 0)
+                inner.clear(), bad_at.clear()
+                for n in sorted(cells):
+                    got, bad_at[n] = solve(n)
+                    inner.update(got)
+                # a cell whose bends do not fit (issue 156): the tracks of the strips at its sides move within their room
+                for n in sorted(cells):
+                    if bad_at[n] and RESPREAD:
+                        _respread(n, cells, member, strips, solve, track, inner, bad_at, dict(
+                            pitch=pitch, step=max(1, p_lane // 4), w=w, s=s, min_seg=min_seg, pad=pad, rpad=rpad, rvia=rvia, rhole=rhole, h2c=h2c,
+                            centre=centre, pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
+                            vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())] + [(p_, PLAN_NET) for _, (p_, _g) in sorted(held.items())],
+                            bones=[x for x in bones if pad], net=lambda nm_: B.balls[nm_].net))
+                flagged = {n for n in cells if bad_at[n]}
+                for name in paths:                               # issue 167: a segment below the shortest, by its cell
+                    pts = _clean(track(name)[0])
+                    for a, b2 in zip(pts, pts[1:]):
+                        if min_seg and math.hypot(b2[0] - a[0], b2[1] - a[1]) < min_seg - 0.5:
+                            mx, my = (a[0] + b2[0]) / 2.0 / h, (a[1] + b2[1]) / 2.0 / h
+                            q = (int(round((mx + B.ncol) / 2)), int(round((my + B.nrow) / 2))) if pad else \
+                                (int(round((mx + B.ncol - 1) / 2)), int(round((my + B.nrow - 1) / 2)))
+                            if q in cells:
+                                flagged.add(q)
+                return flagged
+            # issue 177: the lanes that just miss the width they want move; a move that makes a cell worse (one that
+            # does not fit, or holds a segment below the shortest, where it did not before) is taken back with the
+            # others of the strips at that cell's sides
+            moves = lane_moves() if shift_max else []
+            if not moves:
+                flagged = lay({})
+            else:
+                before = lay({})
+                while True:
+                    flagged = lay({k: d for keys, d in moves for k in keys})
+                    worse = flagged - before
+                    if not worse or not moves:
+                        break
+                    near_ = {member[c[0], j][0] for n in worse for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
+                    keep_ = [m for m in moves if not m[0] & near_]
+                    moves = keep_ if len(keep_) < len(moves) else []
+            lane_moved[L] = [(len(keys), sum(strips[k]["n"] for k in keys), d) for keys, d in moves]
             return flagged, full
+
+        def lane_moves():
+            """Issue 177: the strips whose end track (at a pad or via) misses the width it wants (`wide`, a [[track]]
+            width; as the width step will judge it: the pad's or via's keep + half that width + 0.1 um) by at most
+            lane_shift, where the strip's other end has the room. The strips one track runs straight through (no turn
+            in the cell between) move together, by the least move that keeps every one of them within its room and
+            each of their end tracks clear at its width (a strip whose two ends cannot both be clear does not count:
+            it stays narrow). -> [(frozenset of strip keys, move in grid units)]."""
+            par = {}
+
+            def find(x):
+                while par.setdefault(x, x) != x:
+                    par[x] = par[par[x]]
+                    x = par[x]
+                return x
+            for name in sorted(paths, key=rc):
+                nodes = paths[name]
+                for i in range(len(nodes) - 1):
+                    find(member[name, i][0])
+                for i in range(1, len(nodes) - 1):
+                    if (nodes[i][0] - nodes[i - 1][0], nodes[i][1] - nodes[i - 1][1]) == (nodes[i + 1][0] - nodes[i][0], nodes[i + 1][1] - nodes[i][1]):
+                        par[find(member[name, i - 1][0])] = find(member[name, i][0])
+            wants = lambda nm_: None if nm_ is None or (pwid and B.pair_base.get(nm_)) else (want_w.get(nm_) or wide)
+            groups = collections.defaultdict(list)
+            for key in sorted(strips):
+                groups[find(key)].append(key)
+            out = []
+            for keys in sorted(groups.values()):
+                d_lo, d_hi, short = -10 ** 9, 10 ** 9, False
+                for key in keys:
+                    S_ = strips[key]
+                    if S_["lo"] > S_["hi"]:
+                        d_lo, d_hi = 1, 0                            # a strip over its room does not move
+                        break
+                    who, n_ = in_lane[key], S_["n"]
+                    p0 = S_["mid"] - S_["span"] // 2
+                    lo_, hi_ = -10 ** 9, 10 ** 9
+                    for end, k, nb, g_ in (("ea", 0, 1, 0), ("eb", n_ - 1, n_ - 2, n_ - 2)):
+                        Wt = wants(who.get(k)) if S_[end] is not None else None
+                        if not Wt:
+                            continue
+                        if 0 <= nb < n_ and S_["gaps"][g_] < Wt / 2.0 + (wants(who.get(nb)) or w) / 2.0 + spc:
+                            continue                                 # next to another lead it stays narrow anyway
+                        if end == "ea":
+                            lo_ = S_["ea"] + (Wt + 1) // 2 + 1 - p0
+                        else:
+                            hi_ = 2 * h - S_["eb"] - (Wt + 1) // 2 - 1 - (p0 + S_["span"])
+                    if lo_ > hi_:
+                        lo_, hi_ = -10 ** 9, 10 ** 9                 # both ends: no room for the width, it stays narrow
+                    short = short or lo_ > 0 or hi_ < 0
+                    d_lo = max(d_lo, lo_, S_["lo"] - S_["mid"])
+                    d_hi = min(d_hi, hi_, S_["hi"] - S_["mid"])
+                if not short or d_lo > d_hi:
+                    continue
+                d = d_lo if d_lo > 0 else d_hi
+                if 0 < abs(d) <= shift_max:
+                    out.append((frozenset(keys), d))
+            return out
         flagged, full = attempt()
         if flagged and lane_pref > p_lane:
             # issue 167 (#69): what the layer has without the preference is not the preference's doing; a cell that is
@@ -960,6 +1054,11 @@ def draw_bga(P, B, D):
     # against the other leads at the widest they may take), else the rule area's track
     prefw = {n: gi(B.balls[n].width) for n in leads if B.balls[n].kind == "track" and B.balls[n].width}
     decided = collections.defaultdict(list)
+    units = collections.defaultdict(list)                    # issue 177: layer -> the pair units' two tracks
+    for r in D.get("pairs", []):
+        p_, q_ = r["balls"]
+        if r.get("unit") and p_ in leads and q_ in leads and leads[p_][0] == leads[q_][0]:
+            units[leads[p_][0]].append((p_, q_))
     for L, items in raw.items():
         if prefw:
             items = [it for it in items if it[3] in prefw] + [it for it in items if it[3] not in prefw]
@@ -972,46 +1071,97 @@ def draw_bga(P, B, D):
                 pix.add(("pad",) + pd, _box(pd[0], pd[0]))
         for pos, net in via_list + [(p_, PLAN_NET) for p_, _g in held.values()]:     # issue 173: planned vias too
             pix.add(("via", pos, None, net, None), _box(pos, pos))
-        for net, a, b2, owner in items:
-            if owner.startswith("pair:"):                    # issue 167: a pair unit's track at pair_width
-                segs.append(Seg(net, L, a, b2, pwid, "lead", owner[5:]))
-                continue
-            steps = max(abs(b2[0] - a[0]), abs(b2[1] - a[1]))
-            unit = math.hypot(b2[0] - a[0], b2[1] - a[1]) / steps
+        def tight(net, a, b2, owner, W):
+            """The parts (t0, t1) of segment a-b2 of `owner` where width W is not clear."""
             narrow = []
-            W = prefw.get(owner) or wide                    # the width wanted here
-            if W:
-                reach = max(W, wide or w, max(prefw.values() or [0])) + max(s, spc) + max(rpad, rvia) + h2c
-                for kind, pos, rad, onet, _ in pix.near(_box(a, b2, reach)):
-                    if onet == net:
-                        continue
-                    need = (rad + s if kind == "pad" else max(rvia + s, rhole + h2c)) + W / 2.0 + 1
-                    iv = _near_circle(a, b2, pos, need)
-                    if iv:
-                        narrow.append(iv)
-                for onet, c, d2, oo in ix.near(_box(a, b2, reach)):
-                    if onet == net:
-                        continue
-                    if oo in decided:                       # issue 161: a supply's track as it was drawn
-                        for c2, d3, ow in decided[oo]:
-                            iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + spc + WIDE_GAP)     # issue 175: space
-                            if iv:
-                                narrow.append(iv)
-                        continue
-                    if owner in prefw or oo in prefw:
-                        iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + spc + WIDE_GAP)
-                    else:
-                        iv = _near_seg(a, b2, c, d2, wide + spc + WIDE_GAP)
-                    if iv:
-                        narrow.append(iv)
-            pieces = _pieces(steps, unit, narrow, W, max(min_seg, 1), WIDE_MIN * W) if W else [(0, steps, False)]
+            reach = max(W, wide or w, max(prefw.values() or [0])) + max(s, spc) + max(rpad, rvia) + h2c
+            for kind, pos, rad, onet, _ in pix.near(_box(a, b2, reach)):
+                if onet == net:
+                    continue
+                need = (rad + s if kind == "pad" else max(rvia + s, rhole + h2c)) + W / 2.0 + 1
+                iv = _near_circle(a, b2, pos, need)
+                if iv:
+                    narrow.append(iv)
+            for onet, c, d2, oo in ix.near(_box(a, b2, reach)):
+                if onet == net:
+                    continue
+                if oo in decided:                       # issue 161: a supply's track as it was drawn
+                    for c2, d3, ow in decided[oo]:
+                        iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + spc + WIDE_GAP)     # issue 175: space
+                        if iv:
+                            narrow.append(iv)
+                    continue
+                if owner in prefw or oo in prefw:
+                    iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + spc + WIDE_GAP)
+                else:
+                    iv = _near_seg(a, b2, c, d2, wide + spc + WIDE_GAP)
+                if iv:
+                    narrow.append(iv)
+            return narrow
+
+        def emit(owner, its, cuts, W):
             role, ball = ("bone", owner[5:]) if owner.startswith("bone:") else ("lead", owner)
-            for k0, k1, is_wide in pieces:
-                pa = (a[0] + (b2[0] - a[0]) * k0 // steps, a[1] + (b2[1] - a[1]) * k0 // steps)
-                pb = (a[0] + (b2[0] - a[0]) * k1 // steps, a[1] + (b2[1] - a[1]) * k1 // steps)
-                segs.append(Seg(net, L, pa, pb, W if is_wide else w, role, ball))
-                if owner in prefw:
-                    decided[owner].append((pa, pb, W if is_wide else w))
+            for (net, a, b2), pieces in zip(its, cuts):
+                steps = max(abs(b2[0] - a[0]), abs(b2[1] - a[1]))
+                for k0, k1, is_wide in pieces:
+                    pa = (a[0] + (b2[0] - a[0]) * k0 // steps, a[1] + (b2[1] - a[1]) * k0 // steps)
+                    pb = (a[0] + (b2[0] - a[0]) * k1 // steps, a[1] + (b2[1] - a[1]) * k1 // steps)
+                    segs.append(Seg(net, L, pa, pb, W if is_wide else w, role, ball))
+                    if owner in prefw:
+                        decided[owner].append((pa, pb, W if is_wide else w))
+        # issue 177: a track's segments together (one owner after the other, in order from its pad or via outward):
+        # its width changes once at most (NECK; before, each segment on its own: wide wherever clear). The [[track]]
+        # widths are decided first (the other leads are held against them as drawn), the other tracks after all of
+        # them are known, so that a pair unit's two change at the same place
+        groups = []
+        for net, a, b2, owner in items:
+            if not groups or groups[-1][0] != owner:
+                groups.append((owner, []))
+            groups[-1][1].append((net, a, b2))
+        later = []
+        for owner, its in groups:
+            W = None if owner.startswith("pair:") else (prefw.get(owner) or wide)      # the width wanted here
+            geo_ = [(max(abs(b2[0] - a[0]), abs(b2[1] - a[1])), math.hypot(b2[0] - a[0], b2[1] - a[1])) for _, a, b2 in its]
+            geo_ = [(st, ln / st) for st, ln in geo_]
+            narrow = [tight(net, a, b2, owner, W) for net, a, b2 in its] if W else None
+            later.append((owner, its, geo_, narrow, W))
+            if owner in prefw:
+                emit(owner, its, _neck(geo_, narrow, W, max(min_seg, 1), WIDE_MIN * W) if NECK else
+                     [_pieces(st, u, nw, W, max(min_seg, 1), WIDE_MIN * W) for (st, u), nw in zip(geo_, narrow)], W)
+        cut_at = {}
+        if NECK:
+            for owner, its, geo_, narrow, W in later:
+                if W and owner not in prefw:
+                    cut_at[owner] = _neck_at(geo_, narrow, max(min_seg, 1), WIDE_MIN * W, owner in pair_cut)
+            for _round in range(3):                      # a pair unit's two tracks change at the same place
+                moved_ = False
+                for p_, q_ in units.get(L, ()):
+                    if p_ not in cut_at or q_ not in cut_at:
+                        continue
+                    for x_, y_ in ((p_, q_), (q_, p_)):
+                        if cut_at[y_] is None:
+                            continue
+                        gx = next(g for g in later if g[0] == x_)
+                        gy = next(g for g in later if g[0] == y_)
+                        at_ = _along_at(gx[1], _point_at(gy[1], cut_at[y_]))
+                        if cut_at[x_] is None or at_ > cut_at[x_]:
+                            cut_at[x_] = _neck_at(gx[2], gx[3], max(min_seg, 1), WIDE_MIN * gx[4], x_ in pair_cut, at_)
+                            moved_ = True
+                if not moved_:
+                    break
+        for owner, its, geo_, narrow, W in later:
+            if owner in prefw:
+                continue
+            if owner.startswith("pair:"):                    # issue 167: a pair unit's track at pair_width
+                for net, a, b2 in its:
+                    segs.append(Seg(net, L, a, b2, pwid, "lead", owner[5:]))
+                continue
+            if not W:
+                emit(owner, its, [[(0, st, False)] for st, _ in geo_], W)
+            elif NECK:
+                emit(owner, its, _pieces_at(geo_, cut_at[owner]), W)
+            else:
+                emit(owner, its, [_pieces(st, u, nw, W, max(min_seg, 1), WIDE_MIN * W) for (st, u), nw in zip(geo_, narrow)], W)
     # the dog-bones of ground and supply balls: `bone` wide where that is clear, else the track width
     def clear(sg, width, others, skip_net):
         """The first thing closer to segment sg at `width` than the rules allow, or None."""
@@ -1402,6 +1552,11 @@ def draw_bga(P, B, D):
     if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
         extra_keys["narrow"] = narrow_stats(segs, leads, exits, prefw, wide, rect,
                                             {n for n in pair_cut} if pwid else set(), pwid)
+        # issue 177: the width changes per layer and kind of track; the lanes moved
+        extra_keys["steps"] = step_stats(tracks, lambda n: "pair" if B.pair_base.get(n) else "track" if B.balls[n].kind == "track" else "signal")
+        mv = [(L, x) for L in sorted(lane_moved) for x in lane_moved[L]]
+        extra_keys["lanes"] = {"strips": sum(x[0] for _, x in mv), "tracks": sum(x[1] for _, x in mv),
+                               "max": mm(max((abs(x[2]) for _, x in mv), default=0)), "shift": mm(shift_max)}
     length = collections.Counter()
     for x in segs:
         if x.role == "lead":
@@ -1845,6 +2000,35 @@ def narrow_stats(segs, leads, exits, prefw, wide, rect, pairs, pwid):
     return out
 
 
+def step_stats(tracks, kind):
+    """Issue 177: per layer and kind of track ("signal", "pair", "track": kind(ball)) the leads (tracks of role lead,
+    product form, mm), the width changes along them, the most on one lead and the shortest run of one width on a lead
+    that changes (mm; None: no lead changes)."""
+    per = collections.defaultdict(lambda: {"leads": 0, "changes": 0, "max": 0, "shortest": None})
+    for t in tracks:
+        if t["role"] != "lead":
+            continue
+        q = per[t["layer"], kind(t["ball"])]
+        runs = []
+        for (a, b), x in zip(zip(t["pts"], t["pts"][1:]), t["w"]):
+            ln = math.hypot(b[0] - a[0], b[1] - a[1])
+            if runs and runs[-1][0] == x:
+                runs[-1][1] += ln
+            else:
+                runs.append([x, ln])
+        n = len(runs) - 1
+        q["leads"] += 1
+        q["changes"] += n
+        q["max"] = max(q["max"], n)
+        if n:
+            low = round(min(r[1] for r in runs), 4)
+            q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
+    out = collections.OrderedDict()
+    for (L, k) in sorted(per):
+        out.setdefault(L, {})[k] = per[L, k]
+    return dict(out)
+
+
 def _along(pts, step):
     """Points along a polyline every `step` (and its last point), each with the length from its start."""
     out, run = [], 0.0
@@ -1923,6 +2107,72 @@ def _pieces(steps, unit, narrow, wide, min_len, wide_min):
     if at < steps:
         pieces.append((at, steps, True))
     return pieces
+
+
+def _neck_at(geo, narrow, min_len, wide_min, whole=False, at=None):
+    """Issue 177: where one track turns from narrow to wide, once. geo: its segments in order from its pad or via
+    outward, each (steps, grid units per step); narrow: per segment the parts (t0, t1) where the wide width is not
+    clear. The narrow width up to the end of the last such part (and not before `at`), the wide one from there on;
+    the narrow piece of the segment it falls in at least min_len (else longer), the wide one too (else the whole
+    segment narrow); a wide part shorter than wide_min in all, or `whole` (a pair unit's track before its pair_width
+    starts) with any such part: narrow all the way. -> (segment, step) of the change, or None: wide all the way."""
+    k = c = None
+    for i, nw in enumerate(narrow):
+        if nw:
+            k, c = i, min(geo[i][0], int(math.ceil(max(t1 for _, t1 in nw) * geo[i][0])) + 1)
+    if at is not None and (k is None or at > (k, c)):
+        k, c = at
+    if k is None:
+        return None
+    end = (len(geo) - 1, geo[-1][0])
+    if whole:
+        return end
+    st, u = geo[k]
+    need = int(math.ceil(min_len / u - 1e-9))
+    if 0 < c < need:
+        c = min(st, need)
+    if st - c < need:
+        c = st
+    if (st - c) * u + sum(s_ * u_ for s_, u_ in geo[k + 1:]) < wide_min:
+        return end
+    if c == 0:
+        return (k - 1, geo[k - 1][0]) if k else None
+    return (k, c)
+
+
+def _pieces_at(geo, cut):
+    """Issue 177: a track's segments cut at (segment, step) (None: wide all the way) -> per segment [(k0, k1, is_wide)]."""
+    if cut is None:
+        return [[(0, st, True)] for st, _ in geo]
+    k, c = cut
+    return [[(0, st, False)] if i < k else [(0, st, True)] if i > k else
+            [(0, c, False)] + ([(c, st, True)] if c < st else []) for i, (st, _) in enumerate(geo)]
+
+
+def _neck(geo, narrow, W, min_len, wide_min):
+    return _pieces_at(geo, _neck_at(geo, narrow, min_len, wide_min))
+
+
+def _point_at(its, cut):
+    """Issue 177: the point of a track (its segments [(net, a, b)]) at (segment, step)."""
+    k, c = cut
+    a, b = its[k][1], its[k][2]
+    st = max(abs(b[0] - a[0]), abs(b[1] - a[1]))
+    return (a[0] + (b[0] - a[0]) * c / st, a[1] + (b[1] - a[1]) * c / st)
+
+
+def _along_at(its, p):
+    """Issue 177: (segment, step) of the point of a track nearest to p (on a tie the later one, rounded outward)."""
+    best = None
+    for i, (_, a, b) in enumerate(its):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        l2 = dx * dx + dy * dy
+        t_ = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+        d = math.hypot(p[0] - a[0] - t_ * dx, p[1] - a[1] - t_ * dy)
+        st = max(abs(dx), abs(dy))
+        if best is None or d <= best[0] + 1e-9:
+            best = (d, (i, min(st, int(math.ceil(t_ * st - 1e-9)))))
+    return best[1]
 
 
 # ---------------------------------------------------------------------------------------------------- product, report
@@ -2005,6 +2255,13 @@ def report(P, prod):
                 "%s 占出线长度 %.1f%%，%d 根有窄段，窄段结束点到区边中位 %s mm" % (
                     L, 100 * q["share"], q["leads_narrow"], "%g" % q["end_to_edge"] if q["end_to_edge"] is not None else "-")
                 for L, q in D["narrow"].items()))
+        if D.get("steps"):                                   # issue 177
+            K_ = {"signal": "单根信号", "pair": "差分对", "track": "[[track]]"}
+            w("线宽变化（每层每类：线数，变化点，一根最多，变化的线上最短的一段 mm）：" + "；".join(
+                "%s %s %d 根 %d 处 最多 %d %s" % (L, K_.get(k, k), q["leads"], q["changes"], q["max"], "%g" % q["shortest"] if q["shortest"] is not None else "-")
+                for L, by in D["steps"].items() for k, q in by.items()))
+            ln_ = D["lanes"]
+            w("差一点够宽的线道挪开（上限 %g，[geometry] lane_shift）：%d 条缝、%d 根线，最多挪 %g mm" % (ln_["shift"], ln_["strips"], ln_["tracks"], ln_["max"]))
         for net, m in D.get("mesh", {}).items():          # issue 161
             w("焊盘层连成网（mesh）%s：%d 个球连成 %d 块，最大一块 %d 球；连线 %d 条（其中斜穿空孔位 %d 条）" % (
                 net, m["balls"], m["pieces"], m["largest"], m["ties"], m["diagonals"]))
