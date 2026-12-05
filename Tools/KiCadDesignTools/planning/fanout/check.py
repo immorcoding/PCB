@@ -426,13 +426,14 @@ def caps_item(P, B, b, cu, rect, fail):
             poly = [tuple(q) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])])]
             got = cu.reach(p.net, ("p", k), lambda x: x[0] == "s")
             stub_segs |= {k_ for t, k_ in got if t == "s"}
-            way = None
-            for t, k_ in sorted(got):
-                if t == "v":
-                    way = "in" if caps.in_poly(cu.vias[k_][1], poly) else "stub"
-            for _, q, d, _h in [cu.vias[k_] for k_ in cu.by_net[p.net]["v"]]:
-                if way is None and pdist(q, poly) < d / 2 - EPS:
-                    way = "touch"
+            way = None                                       # in, else touch, else a stub to a via
+            near = [cu.vias[k_] for k_ in cu.by_net[p.net]["v"] if abs(cu.vias[k_][1][0] - p.pos[0]) < 2 and abs(cu.vias[k_][1][1] - p.pos[1]) < 2]
+            if any(caps.in_poly(q, poly) for _, q, d, _h in near):
+                way = "in"
+            elif any(pdist(q, poly) < d / 2 - EPS for _, q, d, _h in near):
+                way = "touch"
+            elif any(t == "v" for t, _ in got):
+                way = "stub"
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
             if way is None:
                 fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "no via", "pos": pt(p.pos)})

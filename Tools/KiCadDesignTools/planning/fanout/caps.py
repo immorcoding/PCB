@@ -6,13 +6,13 @@ A capacitor's two pads: the rail pad (its supply) and the ground pad (data.py _c
 opposite the balls (B.cap_layer), turned by one of [caps] angles or that + 180 (both polarities). Its rail pad is
 aligned with a via site a ball of its rail may use (the four corners of the ball, an outward site of issue 161; with
 `balls` only those balls' sites) in one of three ways:
-  in      the via's centre at the pad's centre ([caps] in_pad; only where the via's copper lies inside the pad: not
-          on a 0201's 0.25 x 0.30 pad with a 0.30 via)
+  in      the via's centre at the pad's centre ([caps] in_pad; tried only where the via's copper lies inside the pad:
+          not on a 0201's 0.25 x 0.30 pad with a 0.30 via, whose rail pad touches its via instead)
   touch   the via's copper overlaps the pad's edge by OVERLAP (centre on one of the pad's two axes, outside it)
   stub    a straight track from the pad's centre in one of 8 directions to the via, its part outside the pad 0.1,
           0.2 .. [caps] stub_max long (and the via clear of the pad), at most `within` when the entry gives one
 That fixes the capacitor; its ground pad must then reach a site a ground ball may use: in (the via's centre inside
-the pad, its copper too), touch (the via's copper over a straight part of the pad's edge) or stub (a track from the pad's centre to
+the pad, [caps] in_pad; the official boards' sense, K156), touch (the via's copper over a straight part of the pad's edge) or stub (a track from the pad's centre to
 the via, straight or with one 45 degree bend, its part outside the pad at most stub_max). The two best ground ways
 (in, touch, stub; shorter first) of each position are kept. A stub is [caps] stub_width wide; where that does not keep
 the clearance to the other pad, the rule area's narrowest track (the report lists it).
@@ -431,8 +431,9 @@ def build(P, B):
                             if rp.dist(q) < keep - EPS:
                                 continue
                             d0 = gp.dist(q)
-                            if d0 <= EPS and cp["in_pad"] and gp.inside(q, -via_r + EPS):   # the via's copper inside the pad
-                                gw.append((0, 0.0, S2, "in", None))
+                            if d0 <= EPS:                    # the via's centre in the pad: "in" (official boards' sense)
+                                if cp["in_pad"]:
+                                    gw.append((0, 0.0, S2, "in", None))
                                 continue
                             if d0 <= via_r - OVERLAP + EPS:
                                 if gp.touch_ok(q):
