@@ -121,6 +121,20 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    pair with a reason of PAIR_REASONS (no "cross"): 2026-12-04 DDR3_DQS2, DDR3_DQS3, EDP_TX_D2 "ball" (F7, F8, J23),
    EDP_TX_D0, EDP_TX_D1, MULTI_PHY1_REFCLK, PCIE20_REFCLK "far" (docs/tools.md K116, K117).
 
+7. Issue 167 (planes.mesh, planes.least): a 4 x 4 GND block (ratio 4, per_via 1, reach 1, mesh) inside a ring of 20
+   signals that leave straight from their pads: [cost] plane_via 0 gives every GND ball its own via (16), 30 (above
+   tied 20) the 4 vias ratio asks for, the 12 other balls one tie from a ball with a via (5 of them diagonal, through
+   an empty via site, never two in one site), the assignment's pieces 4, one piece of 16 once the geometry step's mesh
+   pass has drawn the rest; the placeholders' second solve: S1 - S2 / S3 . . (L1 / L4) where the count alone took a via
+   to L4 and `layer = {}` takes the pad, and S1 S2 S3 / S4 - S5 (L1 / L4 / L6) where the count alone took L6 and
+   `layer = {L6 = 1}` takes L4; the real balls as without the key.
+
+8. Issue 169 (planes.tie_gain, planes.ring): MESH_ROWS with plane_via 30 and tie_gain 1: every tie that can be drawn
+   is chosen, 33 (24 orthogonal, 9 diagonal), one piece in the assignment (12 ties, 4 pieces without); GAIN_ROWS (SX in
+   the block, out across it): 27 ties (8 diagonal) at tie_gain 0.05 and 1, every signal on the layer it had without
+   tie_gain (SX's side is one of two as far, either may come out); RING_ROWS: the placeholders B3 (ring 2) and C3
+   (ring 3) and one free slot, ring = [1, 10] keeps B3 off a via, [1, 1, 10] C3.
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
 import collections, json, os, shutil, sys, tempfile
@@ -756,6 +770,18 @@ def issue161(root, bad):
     return "outward via sites: " + "; ".join(said)
 
 
+# ---------------------------------------------------------------------------------------------------- issue 167
+def issue167(root, bad):
+    """Issue 167: the plane nets' ties and vias in one model (planes.MESH_ROWS, [cost] plane_via 0 / 30, diagonal ties)
+    and the placeholders' second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
+    return "issue 167: %s; placeholders' second solve: %s" % ("; ".join(planes.mesh(root, bad)), "; ".join(planes.least(root, bad)))
+
+
+def issue169(root, bad):
+    """Issue 169: [cost] tie_gain (planes.GAIN_ROWS / MESH_ROWS) and [cost] ring (planes.RING_ROWS)."""
+    return "issue 169: %s; %s" % ("; ".join(planes.tie_gain(root, bad)), "; ".join(planes.ring(root, bad)))
+
+
 def main(argv):
     full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
     root = tempfile.mkdtemp(prefix="fanout_bench_")
@@ -767,6 +793,8 @@ def main(argv):
         said.append(s)
         said.append(issue156(root, bad, full, "--store" in argv))
         said.append(issue161(root, bad))
+        said.append(issue167(root, bad))
+        said.append(issue169(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(("FAIL fanout: " if bad else "OK fanout: ") + "; ".join(said))

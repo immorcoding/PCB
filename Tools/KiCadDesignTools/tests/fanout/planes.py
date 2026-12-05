@@ -369,6 +369,143 @@ def two_level(root, bad):
     return got, said
 
 
+# Issue 167, the placeholders' second solve ([cost] layer): name, rows, layers, fan.toml [cost] layer, the board's
+# signal layers. With the count proven the same number again with the fewest placeholder vias, then the fewest on the
+# layers that cost. The real balls as without the key.
+#   l_straight  S1 - S2 / S3 . ., L1 / L4: S3 takes the gap A1-A2; the placeholder A2 out straight from its pad (no
+#               via) or down a via at its east corners to L4,
+#               one out either way; layer = {} takes the pad
+#   l_layer     S1 S2 S3 / S4 - S5, L1 / L4 / L6: S4 and S5 take the two gaps of row A on L1, so the placeholder B2 needs
+#               a via (the count alone took L6); layer = {L6 = 1} puts it on L4
+BOARD6 = BOARD.replace('roles = ["signal", "ground", "power", "signal"]', 'roles = ["signal", "ground", "power", "signal", "ground", "signal"]')
+LEAST = [
+    ("l_straight", ["S1 - S2", "S3 . ."], ("L1", "L4"), "{}", BOARD, (0, {"L1": 1})),
+    ("l_layer", ["S1 S2 S3", "S4 - S5"], ("L1", "L4", "L6"), "{L6 = 1}", BOARD6, (1, {"L4": 1})),
+]
+
+
+def least(root, bad):
+    """Issue 167: each case of LEAST solved with unconnected = "plan" without and with [cost] layer: the real balls'
+    via sites and layers the same, the placeholders out the same, after the second solve the vias and layers by hand."""
+    said = []
+    for name, rows, layers, lay, board, want in LEAST:
+        got = {}
+        for key, top in (("count", ""), ("least", "[cost]\nlayer = %s\n" % lay)):
+            d = folder(root, "%s_%s" % (name, key), rows, 'unconnected = "plan"\n', layers=layers, top=top)
+            open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
+            code, prod, problems = assign.run(d, quiet=True)
+            D = prod["bga"]["U1"]
+            ghosts = [n for n, b in D["balls"].items() if b["kind"] == "placeholder"]
+            got[key] = (code, problems, {n: (b["via"] and b["via"]["site"], b["layer"]) for n, b in D["balls"].items() if b["kind"] not in ("placeholder", "nc")},
+                        D["solve"]["placeholders"]["out"], sum(1 for n in ghosts if D["balls"][n]["via"]),
+                        dict(collections.Counter(D["balls"][n]["layer"] for n in ghosts if D["balls"][n]["layer"])), D["solve"]["placeholders"].get("least"))
+        c, l = got["count"], got["least"]
+        if (c[0], c[1], l[0], l[1]) != (0, [], 0, []) or c[2] != l[2] or c[3] != l[3] or (l[4], l[5]) != want or not l[6] or l[6]["kept"] != "least":
+            bad.append("least %s: count-only %r, with [cost] layer %r, by hand %r" % (name, c, l, want))
+        said.append("%s: %d via(s) %s before, %d %s after" % (name, c[4], c[5], l[4], l[5]))
+    return said
+
+
+# Issue 167, the plane nets' ties and vias in one model: a 4 x 4 block of GND inside a ring of 20 signals that leave
+# straight from their pads on L1 (all four sides; L1 / L4). GND ratio 4, per_via 1, reach 1, mesh = true. [cost]
+# plane_via 0: every GND ball its own via (a tie costs [cost] tied 20, a via nothing); 30 (above tied): the vias down
+# to ratio's floor, 4, every other ball one tie (orthogonal or diagonal through an empty via site) from a ball with
+# one; never two diagonals through one site. Drawn by the geometry step (mesh): one piece of 16 either way.
+MESH_ROWS = ["S1 S2 S3 S4 S5 S6", "S7 GND GND GND GND S8", "S9 GND GND GND GND S10", "S11 GND GND GND GND S12",
+             "S13 GND GND GND GND S14", "S15 S16 S17 S18 S19 S20"]
+# by hand / measured: plane_via -> (GND vias, balls on ties, of them on a diagonal, the assignment's pieces of GND on L1)
+MESH_WANT = {"0": (16, 0, 0, 16), "30": (4, 12, 5, 4)}
+
+
+def mesh(root, bad):
+    """Issue 167: MESH_ROWS solved with [cost] plane_via 0 and 30, drawn by the geometry step."""
+    said = []
+    for pv, want in MESH_WANT.items():
+        d = folder(root, "mesh167_" + pv, MESH_ROWS, plane("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
+                   layers=("L1", "L4"), top="[cost]\nplane_via = %s\n" % pv)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        S = D["planes"]["GND"]
+        diag = [t for t in D.get("ties", []) if "site" in t]
+        sites = collections.Counter(tuple(t["site"]) for t in diag)
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        got = (S["vias"], len(S["tied"]), len(diag) if want[2] is not None else None, S["pieces"])
+        if (code, problems, D["totals"]["left"], gcode, G["problems"]) != (0, [], 0, 0, []) or got != want or max(sites.values() or [0]) > 1 \
+                or (G["mesh"]["GND"]["pieces"], G["mesh"]["GND"]["largest"]) != (1, 16) or (pv == "30" and not diag):
+            bad.append("mesh plane_via %s: exit %d, %r, left %d, geometry %d %r; %r, by hand %r; diagonal sites %r; mesh %r" % (
+                pv, code, problems[:2], D["totals"]["left"], gcode, G["problems"][:2], got, want, dict(sites), G["mesh"]["GND"]))
+        said.append("plane_via %s: %d GND vias, %d on ties (%d diagonal), %d assigned pieces, drawn %d piece(s)" % (
+            pv, S["vias"], len(S["tied"]), len(diag), S["pieces"], G["mesh"]["GND"]["pieces"]))
+    return said
+
+
+# Issue 169, ties worth something ([cost] tie_gain): MESH_ROWS with plane_via 30 and tie_gain 1: every tie that can
+# be drawn is chosen, 24 orthogonal and one diagonal in each of the 9 sites between the GND balls (the 4 vias stand on
+# the block's rim of sites), one piece. GAIN_ROWS: SX in the block's middle (C3), its way out north across the block:
+# the signal leaves as without tie_gain (layer, side) and the ties give way to it.
+GAIN_ROWS = ["S1 S2 S3 S4 S5 S6", "S7 GND GND GND GND S8", "S9 GND SX GND GND S10", "S11 GND GND GND GND S12",
+             "S13 GND GND GND GND S14", "S15 S16 S17 S18 S19 S20"]
+# rows, tie_gain -> (ties, of them diagonal, the assignment's pieces of GND)
+GAIN_WANT = {("mesh", "0"): None, ("mesh", "1"): (33, 9, 1), ("sx", "0"): None, ("sx", "0.05"): (27, 8, 1), ("sx", "1"): (27, 8, 1)}
+
+
+def tie_gain(root, bad):
+    """Issue 169: GND ties with and without [cost] tie_gain; the signals' layers and sides the same either way."""
+    said, got = [], {}
+    for (name, tg), want in GAIN_WANT.items():
+        rows = MESH_ROWS if name == "mesh" else GAIN_ROWS
+        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
+                   layers=("L1", "L4"), top="[cost]\nplane_via = 30\ntie_gain = %s\n" % tg)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        S = D["planes"]["GND"]
+        ties = D.get("ties", [])
+        sig = {n: (b["layer"], b["exit"] and b["exit"]["side"]) for n, b in D["balls"].items() if b["kind"] == "signal"}
+        gcode, gprod, _ = geometry.run(d, quiet=True)
+        G = gprod["bga"]["U1"]
+        got[name, tg] = (len(ties), sum(1 for t in ties if "site" in t), S["pieces"])
+        if (code, problems, D["totals"]["left"], gcode, G["problems"]) != (0, [], 0, 0, []) or (want is not None and got[name, tg] != want):
+            bad.append("tie_gain %s %s: exit %d %r, left %d, geometry %d %r; %r, by hand %r" % (
+                name, tg, code, problems[:2], D["totals"]["left"], gcode, G["problems"][:2], got[name, tg], want))
+        got[name, tg, "sig"] = sig
+        said.append("%s tie_gain %s: %d ties (%d diagonal), %d assigned piece(s), drawn %d" % (
+            name, tg, got[name, tg][0], got[name, tg][1], S["pieces"], G["mesh"]["GND"]["pieces"]))
+    for name, tg in (("mesh", "1"), ("sx", "0.05"), ("sx", "1")):          # every signal out on the layer it had
+        lay = lambda k: {n: v[0] for n, v in got[k].items()}
+        if lay((name, "0", "sig")) != lay((name, tg, "sig")):
+            bad.append("tie_gain %s %s: a signal changed layer: %r" % (name, tg, sorted(set(lay((name, "0", "sig")).items()) ^ set(lay((name, tg, "sig")).items()))))
+    said.append("SX on %s by side %s without tie_gain, by side %s with it (N and W are as far)" % (
+        got["sx", "0", "sig"]["C3"][0], got["sx", "0", "sig"]["C3"][1], got["sx", "1", "sig"]["C3"][1]))
+    return said
+
+
+# Issue 169, [cost] ring: the placeholders B3 (ring 2) and C3 (ring 3) can both reach the one slot of row A the real
+# balls leave free (A3-A4, north only, L1 / L4); one leaves there on L1, the other down a via to L4: one via either
+# way. ring = [1, 10] keeps ring 2 off a via (B3 on L1, C3 on L4); ring = [1, 1, 10] the other way round.
+RING_ROWS = ["S1 S2 S3 S4 S5", "S6 S7 - . S9", ". . - . .", ". . . . .", "S10 . . . ."]
+RING_WANT = {"[1, 10]": {"B3": "L1", "C3": "L4"}, "[1, 1, 10]": {"B3": "L4", "C3": "L1"}}
+PIN_E1 = '[[pin]]\nbga = "U1"\nballs = ["E1"]\nlayer = "L4"\n'      # S10 down a via, not up the empty columns on L1
+
+
+def ring(root, bad):
+    """Issue 169: RING_ROWS with unconnected = "plan" and [cost] ring, the real balls as without the key."""
+    said, real = [], None
+    for rg, want in RING_WANT.items():
+        d = folder(root, "ring169_%d" % len(rg), RING_ROWS, 'unconnected = "plan"\n' + PIN_E1, layers=("L1", "L4"), top="[cost]\nring = %s\n" % rg)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        got = {n: D["balls"][n]["layer"] for n in want}
+        r = {n: (b["layer"], b["via"] and b["via"]["site"]) for n, b in D["balls"].items() if b["kind"] == "signal"}
+        Lq = D["solve"]["placeholders"].get("least") or {}
+        if (code, problems, got, Lq.get("kept")) != (0, [], want, "least") or (real is not None and r != real):
+            bad.append("ring %s: exit %d %r, placeholders %r (by hand %r), least %r, real balls %s" % (
+                rg, code, problems[:2], got, want, Lq, "the same" if real is None or r == real else "changed"))
+        real = r
+        said.append("ring %s: B3 %s, C3 %s, placeholder vias by ring %s" % (rg, got["B3"], got["C3"], Lq.get("after", {}).get("rings")))
+    return said
+
+
 def run(root, bad):
     said, got_all = [], {}
     for name, rows, bga, kw, res in CASES:

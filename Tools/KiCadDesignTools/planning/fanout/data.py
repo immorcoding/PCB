@@ -35,11 +35,29 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # net): on by default; above every other cost, far below a ball out, so that
                                      # this row holds a via only where a ball would not get out without it (the
                                      # report lists each one and what holds the ball's other sites)
+    plane_via = 30.0                 # (issue 167) per via of a [[bga.<ref>.plane]] net; written (0 too) the ties of such
+                                     # a net with reach may also be diagonal, through the empty via site between the two
+                                     # balls (one diagonal per site; it closes the site's pad-layer node). Above `tied`
+                                     # the vias go down to the entry's ratio and the rest hang on ties. Absent: neither
+    layer = { L4 = 1 }               # (issue 167) the placeholders' second solve: with their count proven, the same
+                                     # count with the fewest placeholder vias, then the fewest placeholders on the layers
+                                     # named (cost each); {} = the vias alone. Absent: no second solve. The real balls
+                                     # never change; at the time limit the counted assignment stays (the product says so)
+    tie_gain = 0.05                  # (issue 169) every tie of a [[plane]] net with reach earns this (0: as before): a tie
+                                     # no longer has to feed a ball, so the solver keeps the strips and the diagonal
+                                     # sites between balls of one net free where nothing else needs them. Keep it below
+                                     # what a signal pays to give way: [cost] via (5) over the ties one track can take
+                                     # (about two per step it runs on the pad layer), and near [cost] length x pitch
+                                     # (0.065 at 0.65 mm) if no track may take a longer way for it
+    ring = [10, 10]                  # (issue 169) the placeholders' second solve: a placeholder via of ring k weighs
+                                     # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
                                      # everywhere (as before); a BGA whose rule area's clearance is this or more: no
-                                     # effect
+                                     # effect. Issue 167: a cell that does not fit with it (or holds a segment below the
+                                     # shortest) gives it up with the strips at its sides, else the layer does: any value
+                                     # draws what the layer draws without it, or better
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
@@ -91,6 +109,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the pair's pitch is the track (`wide`, else the narrowest) plus this, where the
                                      # strips have the room (geometry step), and what the check holds the two ends
                                      # to. Absent: track + clearance (as before)
+    pair_width = 0.0965              # (issue 167) a pair unit's two tracks at this width where they run together (from
+                                     # the point before the first strip they share; the geometry step); the pitch is
+                                     # then pair_width + pair_gap (else + the clearance). Not held to the rule area's
+                                     # width range: below its narrowest the rule file must allow it (the report says so)
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
                                      # the ball), counted among the balls out and in the strips' capacity; the product
@@ -121,6 +143,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones through an empty via site (HDG p.172, p.175: the "井" pattern); nothing
                                      # assigned moves. The products and reports give each such net's pieces on the
                                      # pad layer. Needs `tie` (their width)
+    link = true                      # (issue 169, needs mesh) then links join the net's pieces through the positions
+                                     # without a ball and the empty via sites (the official boards' way, K129): 45
+                                     # degree and straight pieces, turns of 45 at most, no branch, clear of all other
+                                     # copper and of the placeholders' planned paths; `tie` wide, else the track
     [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net
@@ -170,7 +196,9 @@ from Tools.KiCadDesignTools.core import config
 SIDES = ("N", "E", "S", "W")
 CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
-COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0}
+COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
+        "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
+        "tie_gain": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
 GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
 REF_PLANE = ("vias", "pieces", "largest")
@@ -333,6 +361,13 @@ class Bga:
         strip between the two balls; its two ends are the via sites at the tie's sides."""
         (c, r), (c2, r2) = sorted([tuple(p), tuple(q)])
         return ((c + 1, r), (c + 1, r + 1)) if r == r2 else ((c, r + 1), (c + 1, r + 1))
+
+    def diag_site(self, p, q):
+        """Issue 167: the via site a diagonal tie between the ball positions p and q passes (None: not diagonal
+        neighbours)."""
+        if abs(p[0] - q[0]) != 1 or abs(p[1] - q[1]) != 1:
+            return None
+        return (max(p[0], q[0]), max(p[1], q[1]))
 
     def pos(self, name):
         """A position name ("K7", with or without a ball) -> (c, r)."""
@@ -557,6 +592,28 @@ def load(board_dir, fan_path=None, geo=None):
         bad = sorted(set(d) - set(known))
         if bad:
             raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
+    # issue 167: [cost] plane_via (a number >= 0: the plane nets' ties may also run diagonally, each via of a
+    # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the placeholders' second solve)
+    if P.cost["plane_via"] is not None:
+        if isinstance(P.cost["plane_via"], bool) or not isinstance(P.cost["plane_via"], (int, float)) or P.cost["plane_via"] < 0:
+            raise FanError("%s: [cost] plane_via = %r (a number >= 0)" % (fan_path, P.cost["plane_via"]))
+        P.cost["plane_via"] = float(P.cost["plane_via"])
+    if P.cost["layer"] is not None:
+        lay = P.cost["layer"]
+        if not isinstance(lay, dict) or any(L not in P.signal_layers for L in lay) or \
+                any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in lay.values()):
+            raise FanError("%s: [cost] layer = %r ({signal layer = cost >= 0}, signal layers %s)" % (fan_path, lay, " ".join(P.signal_layers)))
+        P.cost["layer"] = {L: float(v) for L, v in lay.items()}
+    # issue 169: [cost] tie_gain (a number >= 0), ring ([weight >= 0 per ring, the first ring first])
+    for k in ("tie_gain",):
+        if isinstance(P.cost[k], bool) or not isinstance(P.cost[k], (int, float)) or P.cost[k] < 0:
+            raise FanError("%s: [cost] %s = %r (a number >= 0)" % (fan_path, k, P.cost[k]))
+        P.cost[k] = float(P.cost[k])
+    if P.cost["ring"] is not None:
+        rg = P.cost["ring"]
+        if not isinstance(rg, list) or not rg or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in rg):
+            raise FanError("%s: [cost] ring = %r (a list of weights >= 0, ring 1 first)" % (fan_path, rg))
+        P.cost["ring"] = [float(v) for v in rg]
     if P.solve["prove"] not in ("count", "all"):
         raise FanError("%s: solve.prove is %r (count or all)" % (fan_path, P.solve["prove"]))
     if P.share["mode"] not in ("never", "auto", "always"):
@@ -644,7 +701,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -725,6 +782,14 @@ def _bga(P, ref, spec, geo, fan):
         raise FanError("%s: pair_gap = %g (> 0)" % (where, float(spec["pair_gap"])))
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
     B.pair_pitch = round((B.draw["wide"] or w) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(w + s, 4)
+    # issue 167: the width of a pair unit's two tracks where they run together (geometry step); the pitch is then this
+    # width + pair_gap (else + the clearance). Not held to the rule area's width range: below its narrowest the rule
+    # file must allow the pairs' width (the geometry report says so)
+    B.draw["pair_width"] = float(spec["pair_width"]) if "pair_width" in spec else None
+    if B.draw["pair_width"] is not None:
+        if B.draw["pair_width"] <= 0:
+            raise FanError("%s: pair_width = %g (> 0)" % (where, B.draw["pair_width"]))
+        B.pair_pitch = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
     B.space = P.geometry["space"]
     if B.space is not None and B.space <= s + 1e-9:
         B.space = None                                       # the rule area's clearance is that already: nothing to prefer
@@ -778,9 +843,9 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh"}
+        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh (%s)" % (where, ref, sorted(set(pl))))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link (%s)" % (where, ref, sorted(set(pl))))
         d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
         d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
         if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
@@ -790,6 +855,9 @@ def _bga(P, ref, spec, geo, fan):
         d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, bool(pl.get("mesh", False))
         if d["mesh"] and spec.get("tie") is None:
             raise FanError("%s: plane %s: mesh = true joins balls by ties: `tie` (their width) is missing" % (where, pl["nets"]))
+        d["link"] = bool(pl.get("link", False))              # issue 169: links through empty positions and sites
+        if d["link"] and not d["mesh"]:
+            raise FanError("%s: plane %s: link = true is part of the mesh pass: mesh = true is missing" % (where, pl["nets"]))
         B.planes.append(d)
     for b in B.balls.values():
         if b.kind == "plane":
@@ -984,6 +1052,24 @@ def _bga(P, ref, spec, geo, fan):
                 B.tie_cands.append((name, o.name))
     # a chosen tie keeps vias of other nets off the two sites at its sides when it would come too near them
     B.tie_keep = min(B.px, B.py) / 2 < keep + tw / 2 - 1e-9
+    # issue 167: with [cost] plane_via, diagonal neighbours of such a net too, through the via site between them (that
+    # site then holds no via and no pad-layer track: one diagonal there at most); none where the tie would come nearer
+    # than the clearance to the other two pads of the cell. A chosen diagonal keeps vias of other nets off the other
+    # corners of its two balls when it would come too near them (diag_keep; at 0.65 / 0.8 mm it does not)
+    B.diag = P.cost["plane_via"] is not None
+    B.pieces = B.diag or P.cost["tie_gain"] > 0               # issue 169: the product gives the pieces too
+    B.diag_cands = []
+    half_d = math.hypot(B.px, B.py) / 2
+    B.diag_keep = half_d < keep + tw / 2 - 1e-9
+    if B.diag and half_d >= B.rules["pad"] / 2 + B.rules["clearance"] + tw / 2 - 1e-9:
+        for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            b = B.balls[name]
+            if b.kind != "plane" or b.policy is None or not B.planes[b.policy]["reach"]:
+                continue
+            for dc, site in ((1, (c + 1, r + 1)), (-1, (c, r + 1))):
+                o = B.balls.get(B.at.get((c + dc, r + 1)))
+                if o is not None and o.kind == "plane" and o.net == b.net:
+                    B.diag_cands.append((name, o.name, site))
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}
