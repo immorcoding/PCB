@@ -1339,14 +1339,47 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost
     DIRS = [(2, 0), (1, 1), (0, 2), (-1, 1), (-2, 0), (-1, -1), (0, -2), (1, -1)]
     edge_ok = {}
 
+    # issue 171: on the board a link that ends on a via meets the via's dog-bones there, and DRC's corner rule judges
+    # that corner (at a pad it does not, K68): no 90 degrees or less with any track of the net already on the via;
+    # and a link from a ball to a via makes that ball's own copper reach the via, as a dog-bone does (the fan-out
+    # check's per_via): not beyond the [[plane]] entry's per_via
+    via_node = {(2 * s[0] - 1, 2 * s[1] - 1): v for s, v in via_at.items() if len(s) == 2 and v["net"] == net}
+    per_via = next((B.planes[B.balls[n].policy]["per_via"] for n in sorted(mine) if B.balls[n].policy is not None), 1)
+    owners = {q: len(v["balls"]) + len(v.get("mesh", [])) for q, v in via_node.items()}
+
+    def square(a, b):
+        """No track of the net on the via end(s) of a-b at 90 degrees or less to it."""
+        for p, q in ((a, b), (b, a)):
+            if p not in via_node:
+                continue
+            P_, Q_ = xy(*p), xy(*q)
+            u = (Q_[0] - P_[0], Q_[1] - P_[1])
+            for o in ix.near(_box(P_, P_, 1)):
+                if o[0] != "seg" or o[1].net != net or o[1].layer != pad_layer or P_ not in (o[1].a, o[1].b):
+                    continue
+                far = o[1].b if o[1].a == P_ else o[1].a
+                v_ = (far[0] - P_[0], far[1] - P_[1])
+                if u[0] * v_[0] + u[1] * v_[1] >= 0:            # 90 degrees or less between the two
+                    return True
+        return False
+
     def ok(a, b, W):
         k = (min(a, b), max(a, b), W)
         if k not in edge_ok:
             sg = Seg(net, pad_layer, xy(*a), xy(*b), W, "link", "x")
             edge_ok[k] = clear(sg, W, ix, net) is None and ghost_clear(sg, W) and not any(
                 o[0] == "seg" and o[1].net == net and o[1].layer == pad_layer and _seg_seg(sg.a, sg.b, o[1].a, o[1].b) == 0.0
-                and not (o[1].a in (sg.a, sg.b) or o[1].b in (sg.a, sg.b)) for o in ix.near(_box(sg.a, sg.b, 1)))
+                and not (o[1].a in (sg.a, sg.b) or o[1].b in (sg.a, sg.b)) for o in ix.near(_box(sg.a, sg.b, 1))) and not square(a, b)
         return edge_ok[k]
+
+    def ball_to_via(goal):
+        """The via end of a link from a ball to a via (issue 171), else None."""
+        st = goal
+        while st[1] >= 0:
+            st = prev[st]
+        ends = (st[0], goal[0])
+        vias_ = [q for q in ends if q in via_node]
+        return vias_[0] if len(vias_) == 1 else None
 
     def pieces():
         parent = {}
@@ -1388,6 +1421,9 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost
                 if dist.get((q, di), 1e18) < d_:
                     continue
                 if di >= 0 and q in anchor and anchor[q] not in members:
+                    bv = ball_to_via((q, di))
+                    if bv is not None and owners[bv] + 1 > per_via:     # issue 171: as a dog-bone beyond per_via
+                        continue
                     goal = (q, di)
                     break
                 if steps >= LINK_STEPS:
@@ -1426,6 +1462,9 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost
                 if a[0] % 2 and a[1] % 2:
                     diag_at.setdefault(((a[0] + 1) // 2, (a[1] + 1) // 2), name)
             edge_ok.clear()                                  # the link is copper of this net now
+            bv = ball_to_via(goal)
+            if bv is not None:
+                owners[bv] += 1
             drawn += 1
     return drawn
 
