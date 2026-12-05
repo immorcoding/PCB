@@ -78,6 +78,17 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              clearance or not, how long, where); the report notes a width below the rule area's narrowest.
   issue 169  [[plane]] link = true: after the mesh pass, links (role "link") join the net's pieces through the
              positions without a ball and the empty via sites (_links), and "mesh" counts them ("links").
+  issue 171  a pair unit with a pitch of its own (pair_gap or pair_width): in a cell its two 45 degree pieces stand at
+             the pitch (perpendicular), as its straight pieces do in the strips (each track's bend points offset
+             accordingly; before, a cell spread them at track + clearance: the RK3568 DRAMs' 45 degree pieces at gap
+             0.128 for 0.152), and with pair_width the pair's width starts where the two first run side by side at the
+             pitch (the two 45 degree pieces into the first strip they share). A new finding `pair_gap` (with
+             pair_gap): a segment of a unit at its pitch whose gap to the nearest parallel, overlapping segment of the
+             other track (centre lines nearer than the pitch plus a track and a clearance) is more than 0.002 below
+             pair_gap, or more than 0.002 above it where the two are within data.BEND_TOL pitches. [bga.<ref>]
+             track_min: the width of the single tracks in the narrow places (the lanes', the signal dog-bones'), not
+             below it; the supply and ground dog-bones' fallback and the links' keep the area's narrowest; values
+             "track_min". Without pair_gap / pair_width / track_min the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

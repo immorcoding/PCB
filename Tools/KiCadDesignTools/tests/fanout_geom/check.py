@@ -110,6 +110,14 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    two adjacent sites: 2 pieces, then 1 with a 0.09 strap between the two VA pads (0.254 does not fit); rows GND / VA .
    VA / GND: 2 pieces, then 1 with a straight 0.254 link through the empty position.
 
+10. Issue 171: the two link cases of part 9 drawn onto a board (draw refused every link before: the link's number
+   "#k" taken for a ball), the fan-out check on the board finds GND in one piece as the product does, and the DRC has
+   no clearance, hole, short, crossing, short-segment or angle finding (links171). prefs.py: #71 cut down (a pair unit
+   turning and shifting lanes, pair_gap 0.15: its 45 degree pieces at gap 0.091 with the cells' old way, three
+   `pair_gap` findings; now 0.15 on every segment within 1.1 pitches, no finding) and #72 (track_min 0.1016 on the
+   WIDTH array with `wide` 0.1016: no 0.09 left, the lanes 0.1916 apart, between two vias no track fits any more, a
+   value outside the area's width range refused).
+
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
 import collections, contextlib, copy, io, json, math, os, re, shutil, sys, tempfile
@@ -743,10 +751,40 @@ def prefs161(root, bad):
     return prefs.run(root, bad)
 
 
+def links171(root, bad):
+    """Issue 171 (#70): prefs.py's two link cases (issue 169) drawn onto a board (planning.fanout.draw: before issue 171
+    it refused every link, "U1.A1-C1#0 carries no pad"), the fan-out check reading the board (GND one piece, as the
+    product has it) and a DRC with the profile's rule file: no clearance, hole clearance, short, crossing, short
+    segment or corner finding."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    said = []
+    for name, rows in prefs.LINK_ROWS.items():
+        balls = {n: {"via": {"site": list(s)}} for n, s in prefs.LINK_VIAS[name].items()}
+        d = prefs.folder(root, "link171_" + name, rows, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nlink = true\n', balls=balls)
+        geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+        code, D, crc, C, board = on_board(root, "link171_%s_board" % name, d, None, None, geo)
+        if C is None:
+            bad.append("link %s: not drawn: %s" % (name, crc))
+            continue
+        links = [t for t in D["tracks"] if t["role"] == "link"]
+        gnd = C["practice"]["planes"]["GND"]
+        if code != 0 or D["problems"] or not links or (gnd["pieces"], gnd["largest"]) != (D["mesh"]["GND"]["pieces"], D["mesh"]["GND"]["largest"]) \
+                or gnd["pieces"] != 1:
+            bad.append("link %s: geometry %s %r, links %d, on the board GND %r, the product %r" % (
+                name, code, D["problems"][:2], len(links), gnd, D["mesh"]["GND"]))
+        by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+        hit = {t: by[t] for t in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t]}
+        if hit:
+            bad.append("link %s DRC: %r" % (name, hit))
+        said.append("%s: %d link(s) drawn (%s), GND on the board %d piece of %d, DRC clean" % (
+            name, len(links), "/".join("%g" % w for w in sorted({w for t in links for w in t["w"]})), gnd["pieces"], gnd["largest"]))
+    return "issue 171 links on the board: " + "; ".join(said)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
