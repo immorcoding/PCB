@@ -136,6 +136,16 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    before fail the fan-out check's `steps` (one track, 6 changes, its widths and first place), now it passes; the
    check's per-layer count (practice.steps) equals the product's (steps); DRC without clearance, hole, short,
    crossing, short-segment or angle findings.
+14. Issue 179 (lattice.py has the arrays and the numbers): [[plane]] mesh = "lattice", the official boards' 45 degree
+   diamond lattice: a 3 x 3 GND block with the middle empty (29 edges, stars at the empty position and the three inner
+   sites, no orthogonal tie; two dog-bones to a neighbour's via with per_via 4, none with 1), a signal's L1 lead
+   through the lattice (no edge to its sites, the loose ends it leaves taken off), a GND ball walled in by other nets'
+   vias joined by a thin straight line 0.09 between two vias (thin = false: listed apart), the item `lattice` and the
+   data checks by hand; the RK3568 case 4 drawn with mesh = true and with the lattice (the same 342 ends and 42 pair
+   units; per net the share on the lattice, orthogonal ties, thin length, pieces, tracks per ball as measured). On the
+   board (BOARD: the block with a via per ball): the fan-out check gives the product's numbers and passes (`lattice`,
+   `corner`), fails `lattice` on an orthogonal tie and a loose end added by hand; DRC without clearance, hole, short,
+   crossing or short-segment findings (its track_angle at the lattice's nodes counted, K145).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -337,6 +347,7 @@ def profile_dru():
     (issue 128) added at its end, as a board's rule file has it after corner_angle."""
     tpl = open(os.path.join(paths.TEMPLATES, "C-bga-065", "C-bga-065.kicad_dru"), encoding="utf-8").read()
     rule = re.search(r'\n\(rule "corner_shared_via"\n.*?\)\)\)\n', tpl, re.S).group(0)
+    rule += re.search(r'\n# The second exception.*?\(rule "corner_lattice"\n.*?\)\)\)\n', tpl, re.S).group(0)      # issue 179
     text = frozen_dru()
     for name in ("bga_width", "bga_width_inside", "bga_via", "bga_clearance"):
         text = _cut_rule(text, name)
@@ -889,10 +900,92 @@ def steps177(root, bad):
     return "issue 177 on the board: " + "; ".join(said) + ", DRC clean"
 
 
+def lattice179(root, bad):
+    """Issue 179: lattice.py's synthetic cases (the product), then BOARD (the block of lattice.py with a via of its own
+    for every GND ball, per_via 4) drawn onto a board: the fan-out check reading the board finds what the product has
+    (GND one piece of 8, on the lattice 100 %, no orthogonal ball-to-ball track, the same tracks thinner than `tie`),
+    its new item `lattice` (orthogonal ball-to-ball, loose ends) and `corner` (the lattice's crossings and turns at its
+    nodes are not counted) pass, every other item too; the DRC with the profile's rule file has no clearance, hole
+    clearance, short, crossing, short-segment or track_angle finding (corner_lattice, the rule file's second exception:
+    GND's copper is in the group fanout_lattice_U1_GND); without that rule its track_angle reports all lie on the
+    lattice's nodes. By hand: an orthogonal tie and a loose end fail `lattice`; a 90 degree corner of two tracks of the
+    group off the lattice's nodes is `corner` and `exception` of the check (DRC cannot see where two tracks of the group
+    meet and lets it pass); a GND track outside the group from the empty B2 into A2's pad (45 degrees to the lattice
+    there) is DRC's corner_angle, the one corner DRC reports."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import lattice, prefs
+    said = [lattice.run(root, bad)]
+    d = prefs.folder(root, "lattice179_board", lattice.BLOCK, bga=lattice.PLANE % "per_via = 4\n", balls=lattice.BOARD_VIAS)
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    code, D, crc, C, board = on_board(root, "lattice179_board_b", d, None, None, geo)
+    if C is None:
+        bad.append("lattice179 board: not drawn: %s" % crc)
+        return said[0]
+    m, p = D["mesh"]["GND"], C["practice"]["planes"]["GND"]
+    fails = {k: len(v) for k, v in C["fail"].items() if v}
+    got = (code, D["problems"], crc, fails, (p["pieces"], p["largest"], p["on_lattice"], p["ortho"], p["thin_mm"]))
+    want = (0, [], 0, {}, (m["pieces"], m["largest"], m["on_lattice"], m["ortho"], m["thin_mm"]))
+    if got != want or "lattice" not in C["fail"]:
+        bad.append("lattice179 board: geometry, findings, check, its failures, GND on the board %r; the product %r" % (got, want))
+    # DRC with the profile's rule file (corner_shared_via and, issue 179, corner_lattice): nothing, track_angle included
+    # (the lattice's crossings and turns at its nodes are corner_lattice's: draw puts GND's copper into its group)
+    by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+    hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t_]}
+    if hit:
+        bad.append("lattice179 board DRC: %r" % hit)
+    # without corner_lattice the same board reports the lattice's corners (all at its nodes)
+    less = re.sub(r'\n# The second exception.*?\(rule "corner_lattice"\n.*?\)\)\)\n', "\n", profile_dru(), count=1, flags=re.S)
+    before = drc_probe.corners(drc_probe.run_drc(board, less), board)
+    cx, cy = C["centre"]
+    LB = data.load(d).bgas["U1"]
+    off_node = [k for k in before if k[2] is None or not geometry.lattice_node(LB, (geometry.gi(k[2][0] - cx), geometry.gi(k[2][1] - cy)), 3250)]
+    if not before or off_node or "corner_lattice" in drc_probe.strip_comments(less):
+        bad.append("lattice179 board without corner_lattice: %d corners, off the lattice's nodes %r" % (len(before), off_node[:3]))
+    # by hand on the product, drawn again (all three in GND's lattice group): an orthogonal tie A1-A2 (`lattice`), a
+    # stub from B1 east to (-0.3, 0) and on south to (-0.3, 0.2): a 90 degree corner off the lattice's nodes (`corner`;
+    # DRC's corner_lattice lets it pass, it cannot see where two tracks meet: the check fails the group, `exception`)
+    # and a loose end at (-0.3, 0.2) (`lattice`)
+    gp = os.path.join(root, "lattice179_board_b", "fan_geom.json")
+    G = json.load(open(gp, encoding="utf-8"))
+    G["bga"]["U1"]["tracks"] += [{"role": "tie", "ball": "A1-A2", "net": "GND", "layer": "L1", "pts": [[-0.65, -0.65], [0.0, -0.65]], "w": [0.254]},
+                                 {"role": "lattice", "ball": "B1-#99", "net": "GND", "layer": "L1", "pts": [[-0.65, 0.0], [-0.3, 0.0], [-0.3, 0.2]],
+                                  "w": [0.254, 0.254]}]
+    bad_geom = os.path.join(root, "lattice179_board_b", "fan_geom_bad.json")
+    json.dump(G, open(bad_geom, "w", encoding="utf-8"))
+    rc, said_ = quiet_draw(d, board, "--geom", bad_geom)
+    # and on the board by hand (pcbnew), outside every group: a GND track from the empty B2's star 0.6 north into A2's pad, 45
+    # degrees to the lattice's edges there: a real sharp corner at a lattice node, which DRC reports (corner_angle)
+    import pcbnew
+    pb = pcbnew.LoadBoard(board)
+    tr = pcbnew.PCB_TRACK(pb)
+    tr.SetStart(pcbnew.VECTOR2I(pcbnew.FromMM(cx), pcbnew.FromMM(cy))); tr.SetEnd(pcbnew.VECTOR2I(pcbnew.FromMM(cx), pcbnew.FromMM(cy - 0.6)))
+    tr.SetWidth(pcbnew.FromMM(0.254)); tr.SetLayer(pcbnew.F_Cu); tr.SetNet(pb.FindNet("GND"))
+    pb.Add(tr)
+    pcbnew.SaveBoard(board, pb)
+    crc2, C2, _ = run_check(d, board)
+    F = C2["fail"] if C2 else {}
+    got = (rc, crc2, {k: len(v) for k, v in F.items() if v}, sorted((f["what"], f.get("balls"), f["pos"]) for f in F.get("lattice", [])),
+           [(f["pos"], f["angle"]) for f in F.get("corner", [])], [(f["group"], f["why"][:40]) for f in F.get("exception", [])])
+    r4 = lambda v: round(v, 4)
+    want = (0, 1, {"lattice": 2, "corner": 1, "exception": 1},
+            [("loose", None, [r4(cx - 0.3), r4(cy + 0.2)]), ("ortho", ["A1", "A2"], [r4(cx - 0.65), r4(cy - 0.65)])],
+            [([r4(cx - 0.3), r4(cy)], 90.0)], [("fanout_lattice_U1_GND", "3 track end(s) not on a node of the latt")])
+    if got != want:
+        bad.append("lattice179 board, by hand: draw, check, its failures, the lattice / corner / exception items %r, by hand %r" % (got, want))
+    hand = drc_probe.corners(drc_probe.run_drc(board), board)
+    at = sorted({(k[0], k[1], k[2], k[3]) for k in hand})
+    if at != [("GND", "F.Cu", (r4(cx), r4(cy)), "corner_angle")]:
+        bad.append("lattice179 board, by hand: DRC's corners %r, expected the hand-made track's at the empty B2 only (corner_angle)" % at)
+    said.append("on the board GND %d piece of %d, %.0f %% on the lattice, check passes (lattice, corner, exception); DRC clean, "
+                "track_angle 0 (%d corners at the lattice's nodes without corner_lattice); by hand: an orthogonal tie and a loose "
+                "end fail `lattice`, a corner off the nodes `corner` and `exception`, a track outside the group at a node is "
+                "DRC's corner_angle" % (p["pieces"], p["largest"], 100 * p["on_lattice"], len({k[2] for k in before})))
+    return "; ".join(said)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:

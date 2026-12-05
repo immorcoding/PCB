@@ -30,9 +30,12 @@ copper of the copper measure, the BGA fan-out check's failures (fanout_check.jso
 the ball field (fanout_check.json practice.space.layers.<layer>.below_space / below_space_field; the same two of the
 geometry step's fan_geom.json spacing.layers where a run holds that product), and (issue 177) per BGA, layer and kind
 of track the width changes along the tracks (fanout_check.json practice.steps.<layer>.<kind>.changes, fan_geom.json
-steps.<layer>.<kind>.changes).
+steps.<layer>.<kind>.changes), and (issue 179) per BGA and plane net its pieces on the pad layer (fanout_check.json
+practice.planes.<net>.pieces, fan_geom.json mesh.<net>.pieces).
 Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a way out (escape_*.json: every
-status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out). Everything else
+status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out), and (issue 179) per BGA
+and plane net the share of its pad-layer copper on the 45 degree lattice (practice.planes.<net>.on_lattice, fan_geom.json
+mesh.<net>.on_lattice). Everything else
 (lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
 missing on one side counts as 0.
 On trial (listed_only(), RTE-20): lower is better, but a value that moved the wrong way is listed apart ("试行指标变差",
@@ -231,10 +234,18 @@ def direction(f, key, x, y):
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.practice\.steps\.[^.]+\.[^.]+\.changes", key):                # issue 177
             return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.planes\..+\.pieces", key):                         # issue 179
+            return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.planes\..+\.on_lattice", key):
+            return HIGHER
         return HIGHER if re.fullmatch(r"bga\.[^.]+\.balls_out", key) else None
     if name == "fan_geom.json":                           # issue 175: the geometry step's product, where a run has it
         if re.fullmatch(r"bga\.[^.]+\.steps\.[^.]+\.[^.]+\.changes", key):                         # issue 177
             return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.mesh\..+\.pieces", key):                                      # issue 179
+            return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.mesh\..+\.on_lattice", key):
+            return HIGHER
         return LOWER if re.fullmatch(r"bga\.[^.]+\.spacing\.layers\.[^.]+\.below_space(_field)?", key) else None
     if name == "measure.json":
         return LOWER if key in ("drc.unconnected_copper", "drc.unconnected_total") or re.fullmatch(r"zones\[\d+\]\.unconnected_pieces", key) else None
