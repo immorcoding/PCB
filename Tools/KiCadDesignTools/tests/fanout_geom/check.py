@@ -146,6 +146,15 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    board (BOARD: the block with a via per ball): the fan-out check gives the product's numbers and passes (`lattice`,
    `corner`), fails `lattice` on an orthogonal tie and a loose end added by hand; DRC without clearance, hole, short,
    crossing or short-segment findings (its track_angle at the lattice's nodes counted, K145).
+15. Issue 181 (prefs.py has the array and the numbers): a differential pair keeps one width inside the rule area
+   (pair_width, else the narrow width; `wide` never; pitch that width + pair_gap). A unit between two GND vias in each
+   of three strips (pitch 0.9, `wide` 0.1016, pair_gap 0.15): as issue 177 drew it (geometry.PAIR_ONE off) 0.09 between
+   the vias, 0.1016 past them at pitch 0.2516 (one change per track, a `pair_gap` finding and two `steps` findings);
+   now 0.09 all the way at 0.24, no finding; with pair_width 0.0965 that width all the way (issue 177: 0.1016 on the
+   first 45 degree piece); issue 177's pair case (PAIR171) now 0.09 all the way, no finding (six `pair_gap` before).
+   The RK3568 case 4: its 49 pairs each at one width, on the board too. On the board (pairs181): the check passes and
+   lists the pair's widths; with the last piece of one track set to 0.1016 by hand it fails `steps` (one change, one
+   pair with a width change); DRC without clearance, hole, short, crossing, short-segment or angle findings.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -611,6 +620,16 @@ def rk3568(root, bad):
             bad.append("RK3568 case %d: %d of %d shared vias with their dog-bones grouped" % (k, C["shared_grouped"], len(C["shared"])))
         if k == 4 and (T["pairs"] != 49 or T["pairs_split"] or len(C["pairs"]) != 49):
             bad.append("RK3568 case 4: pairs %r, on the board %d" % ((T["pairs"], T["pairs_split"]), len(C["pairs"])))
+        if k == 4:
+            # issue 181: each pair's two tracks at one width (no `pair_width` here: the narrowest, 0.09), in the product
+            # and on the board; none with a width change
+            one = sorted({w_ for p in D["pairs"] for ws in p["widths"] for w_ in ws})
+            board_w = sorted({w_ for e in C["pair_ends"] for ws in e["widths"] for w_ in ws})
+            if any(len(ws) != 1 for p in D["pairs"] for ws in p["widths"]) or T["pairs_stepped"] or C["practice"]["pairs_stepped"] \
+                    or one != [0.09] or board_w != [0.09]:
+                bad.append("RK3568 case 4: pairs with a width change %d (board %d), widths %r (board %r)" % (
+                    T["pairs_stepped"], C["practice"]["pairs_stepped"], one, board_w))
+            said.append("4: the 49 pairs each at one width (%s), none changes, on the board too" % "/".join("%g" % x for x in one))
         # issue 177: a track's width changes once at most (narrow inside, `wide` outside), so no piece of one width
         # lies between two changes (the RK3568 SoC's 0.1 mm "beads"); the check on the board finds no `steps` either.
         # Before it every piece was wide wherever clear and wide outweighed narrow; now a track is narrow up to its last
