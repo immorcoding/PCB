@@ -78,7 +78,27 @@ CASES = {"block": (BLOCK, BLOCK_VIAS, "per_via = 4\n", prefs.BOARD), "block_pv1"
 # signal balls are all connected (the survey's 342; the core board leaves 268 balls without a net), so its GND rings 1
 # to 6 are cut by L1 leads: far more pieces than the official boards. As measured with issue 179's tools:
 RK_NETS = ("GND", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "DDRPHY_VDDQ", "DDRPHY_VDDQL")
-RK179 = {}                                                   # mode -> net -> (on_lattice, ortho, thin_mm, pieces, largest, per_ball)
+# mode -> net -> (on_lattice, ortho, thin_mm, pieces, largest, per_ball)
+RK179 = {
+    True: {
+        'GND': (0.5961, 90, 46.748, 33, 118, {'1': 48, '2': 65, '3': 50, '4': 28, '5': 11, '6': 4, '7': 1, '8': 1}),
+        'VDD_CPU': (0.507, 11, 0.0, 1, 10, {'2': 1, '3': 3, '4': 3, '5': 3}),
+        'VDD_LOGIC': (0.5858, 6, 0.65, 2, 6, {'2': 6, '3': 4}),
+        'VDD_GPU': (0.6796, 2, 0.0, 1, 5, {'1': 1, '2': 3, '3': 1}),
+        'VDD_NPU': (0.614, 3, 0.65, 1, 5, {'2': 1, '3': 3, '4': 1}),
+        'DDRPHY_VDDQ': (0.3613, 4, 2.6, 1, 8, {'2': 2, '3': 6}),
+        'DDRPHY_VDDQL': (0.459, 3, 0.65, 2, 3, {'2': 4, '3': 2}),
+    },
+    'lattice': {
+        'GND': (0.9435, 0, 17.596, 36, 142, {'1': 68, '2': 69, '3': 57, '4': 14}),
+        'VDD_CPU': (1.0, 0, 0.0, 1, 10, {'2': 3, '3': 7}),
+        'VDD_LOGIC': (1.0, 0, 0.0, 2, 6, {'2': 5, '3': 2, '4': 3}),
+        'VDD_GPU': (1.0, 0, 0.0, 1, 5, {'1': 1, '2': 3, '3': 1}),
+        'VDD_NPU': (1.0, 0, 0.0, 1, 5, {'1': 1, '2': 1, '3': 3}),
+        'DDRPHY_VDDQ': (1.0, 0, 0.0, 4, 2, {'1': 2, '2': 4, '3': 2}),
+        'DDRPHY_VDDQL': (1.0, 0, 0.0, 2, 3, {'2': 3, '3': 2, '4': 1}),
+    },
+}
 
 
 def rk_folder(root, mode):
@@ -152,8 +172,15 @@ def run(root, bad):
                  ([("A3-A2", [[0.65, -0.65], [0.325, -0.325]]), ("B3-A2", [[0.65, 0.0], [0.325, -0.325]])], [["A3", "B3"]]))
         if name == "trap":                               # R7: the thin line between the two vias, 0.09
             need("trap: the thin line", [(t["pts"], t["w"]) for t in G["tracks"] if t["role"] == "link"], [([[0.0, 0.325], [0.0, -0.325]], [0.09])])
-    # mesh = true and no thin: refused with "thin" outside the lattice, the lattice with reach needs [cost] plane_via
+    # the self-check's item `lattice` (the drawing never makes either): an orthogonal tie A1-A2 and an edge from B1 to
+    # the site (1, 2) with nothing else there, in grid units (half a pitch 3250)
     from Tools.KiCadDesignTools.planning.fanout import data
+    B = data.load(os.path.join(root, "lattice179_block")).bgas["U1"]          # the folder of case 1 above
+    S = geometry.Seg
+    got = geometry.lattice_faults(B, "GND", [S("GND", "L1", (-6500, -6500), (0, -6500), 2540, "tie", "A1-A2"),
+                                             S("GND", "L1", (-6500, 0), (-3250, 3250), 2540, "lattice", "B1-#0")], [], 3250, 1500)
+    need("the item lattice", [(k, p, b) for k, _, p, b in got], [("ortho", (-6500, -6500), ["A1", "A2"]), ("loose", (-3250, 3250), ["B1"])])
+    # mesh = true and no thin: refused with "thin" outside the lattice, the lattice with reach needs [cost] plane_via
     for what, bga, top, want in (("thin without the lattice", '[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nthin = [0.127]\n', "", "thin is the lattice's"),
                                  ("reach without plane_via", PLANE % "reach = 1\n", "", "write [cost] plane_via"),
                                  ("thin below the narrowest", PLANE % "thin = [0.05]\n", "", "below the narrowest"),

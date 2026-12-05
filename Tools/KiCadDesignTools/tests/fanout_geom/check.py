@@ -915,8 +915,25 @@ def lattice179(root, bad):
     hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length") if by[t_]}
     if hit:
         bad.append("lattice179 board DRC: %r" % hit)
+    # the item `lattice` fails: the same product with an orthogonal tie A1-A2 and a stub from B1 east to (-0.3, 0) that
+    # meets nothing (on no pad or via, 0.21 from the star at the empty B2) added by hand, drawn again
+    gp = os.path.join(root, "lattice179_board_b", "fan_geom.json")
+    G = json.load(open(gp, encoding="utf-8"))
+    G["bga"]["U1"]["tracks"] += [{"role": "tie", "ball": "A1-A2", "net": "GND", "layer": "L1", "pts": [[-0.65, -0.65], [0.0, -0.65]], "w": [0.254]},
+                                 {"role": "lattice", "ball": "B1-#99", "net": "GND", "layer": "L1", "pts": [[-0.65, 0.0], [-0.3, 0.0]], "w": [0.254]}]
+    bad_geom = os.path.join(root, "lattice179_board_b", "fan_geom_bad.json")
+    json.dump(G, open(bad_geom, "w", encoding="utf-8"))
+    rc, said_ = quiet_draw(d, board, "--geom", bad_geom)
+    crc2, C2, _ = run_check(d, board)
+    got = (rc, crc2, {k: len(v) for k, v in C2["fail"].items() if v} if C2 else None,
+           sorted((f["what"], f.get("balls"), f["pos"]) for f in C2["fail"].get("lattice", [])) if C2 else None)
+    cx, cy = C2["centre"] if C2 else (0, 0)
+    want = (0, 1, {"lattice": 2}, [("loose", None, [round(cx - 0.3, 4), round(cy, 4)]), ("ortho", ["A1", "A2"], [round(cx - 0.65, 4), round(cy - 0.65, 4)])])
+    if got != want:
+        bad.append("lattice179 board, an orthogonal tie and a loose end by hand: draw, check, its failures, the lattice items %r, by hand %r" % (got, want))
     said.append("on the board GND %d piece of %d, %.0f %% on the lattice, check passes (lattice, corner), DRC clean but %d "
-                "track_angle at the lattice's nodes" % (p["pieces"], p["largest"], 100 * p["on_lattice"], by["track_angle"]))
+                "track_angle at the lattice's nodes; a hand-made orthogonal tie and loose end fail `lattice`" % (
+                    p["pieces"], p["largest"], 100 * p["on_lattice"], by["track_angle"]))
     return "; ".join(said)
 
 
