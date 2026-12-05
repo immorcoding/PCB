@@ -185,7 +185,7 @@ def rk3568(bad, full, store):
     npath = os.path.join(RK, "numbers.json")
     want = json.load(open(npath, encoding="utf-8")) if os.path.isfile(npath) else {}
     mine ={"placed": T["placed"], "wanted": T["wanted"], "in": T["in"], "touch": T["touch"], "stub": T["stub"],
-            "in_rings": T["in_rings"], "out": D["totals"]["out"], "baseline": K["baseline"]["out"]}
+            "in_rings": T["in_rings"], "out": D["solve"].get("real", {}).get("out", D["totals"]["out"]), "baseline": K["baseline"]["out"]}
     if mine["out"] < mine["baseline"]:
         bad.append("rk3568: %d balls out, %d without capacitors" % (mine["out"], mine["baseline"]))
     if not full or not store:

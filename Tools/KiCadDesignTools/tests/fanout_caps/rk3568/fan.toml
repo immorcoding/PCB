@@ -255,6 +255,9 @@ boards = ["LP4X", "EVB1"]
 edge_vias = [0, 1]
 ring1_blocked = [0, 0]
 track_gap = [0.102, 0.102]
+# issue 76: the official boards' back-side capacitors in the SoC field (job cmp_caps, off_summary.txt: C parts, pads by
+# how they join their via; "pour" and "none" pads not counted)
+caps = { placed = [66, 61], in_pad = [15, 11], touch = [57, 54], stub = [53, 50] }
 [reference.U1.planes.GND]
 vias = [179, 188]
 pieces = [14, 15]
