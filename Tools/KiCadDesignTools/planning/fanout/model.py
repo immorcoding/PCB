@@ -1059,8 +1059,9 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     # "plan": False (issue 173): the lanes as the model counts them, not kept off the placeholders' planned vias (the
     # assignment's results stay as they were); "space_first": False (issue 175): the lanes without the wide ones, as
     # the model counts the strips (track + clearance), so that the cells judged here are the ones they were; "shift":
-    # False (issue 177): no lane moved for a width
-    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False, "shift": False,
+    # False (issue 177): no lane moved for a width; "pair_one": False (issue 181): the pairs' lanes and pitch as before
+    # (a unit's at `wide` + pair_gap), so that the cells judged here are the ones they were and the assignment stays
+    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False, "shift": False, "pair_one": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
     for n, b in B.balls.items():
         r = raw.get(n, {})

@@ -50,7 +50,8 @@ Failures (each listed with its place; exit 1 when there is one):
               (a track that branches or does not get out is not judged here); per layer and kind of track (single
               signal, pair, [[track]] supply) the tracks, their changes, the most on one and the shortest run of one
               width on a track that changes are listed ("practice.steps"; analysis.compare_runs counts more changes
-              as worse)
+              as worse). Issue 181: a track of a declared pair fails on any change (a pair keeps one width inside
+              the rule area); per pair the widths of its two tracks are listed (pair_ends "widths")
   exception   a KiCad group named fanout_shared_via* (planning.fanout.draw's, issue 128) in the rule area that is not
               exactly the dog-bones of one shared via: only tracks, at least two, all of the via's net, each from the
               via's centre to the pad of a ball that shares it. The rule file's corner_shared_via lets two tracks of
@@ -830,6 +831,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     # tracks, their changes, the most on one, the shortest run of one width on a track that changes
     steps = collections.defaultdict(lambda: {"tracks": 0, "changes": 0, "max": 0, "shortest": None})
     seen_ = set()
+    pair_w = {}
     for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
         if x.kind not in ("signal", "track"):
             continue
@@ -849,16 +851,21 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                     else:
                         runs.append([tw, ln, a if runs else None])
                 n = len(runs) - 1
-                q = steps[L, "pair" if B.pair_base.get(name) else "track" if x.kind == "track" else "signal"]
+                in_pair = bool(B.pair_base.get(name))
+                if in_pair:                                      # issue 181: per pair its tracks' widths
+                    pair_w.setdefault(name, []).append([r4(r[0]) for r in runs])
+                q = steps[L, "pair" if in_pair else "track" if x.kind == "track" else "signal"]
                 q["tracks"] += 1
                 q["changes"] += n
                 q["max"] = max(q["max"], n)
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
-                if n > 1:
+                if n > 1 or (n and in_pair):                     # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
                                           "pos": pt(runs[1][2])})
+    for e in pair_info:                                          # issue 181: the widths of the pair's two tracks
+        e["widths"] = [sorted({v for ch in pair_w.get(q, []) for v in ch}) for q in e["balls"]]
     movers = [n for n, x in B.balls.items() if x.kind in ("signal", "track")]
     out = [n for n in movers if balls[n]["layers"]]
     by_layer = {L: sum(1 for n in out if L in balls[n]["layers"]) for L in cfg.signal_layers()}
@@ -886,6 +893,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                   "tied": sorted((n for n in mine if balls[n]["steps"]), key=lambda n: (B.balls[n].r, B.balls[n].c))}
     res["practice"] = practice(P, B, cu, balls, pad_item, site_via, in_area, rect)                  # issue 161
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
+    if pair_info:                                                # issue 181: the pairs with a width change (compare_runs)
+        res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
@@ -1175,7 +1184,8 @@ def report(res):
                 e["pair"], e["balls"][0], e["balls"][1], e["layer"], "%.4f" % e["pitch"] if e["pitch"] is not None else "-",
                 "中间夹着 " + "、".join(e["between"]) if e["between"] else "中间没有别的线或过孔",
                 "%.3f / %.3f mm（并上于 %s）" % (e["uncoupled"][0], e["uncoupled"][1], e["join"]) if e["uncoupled"] else "-",
-                "" if e["unit"] is None else "；分配步%s" % ("成对出" if e["unit"] else "拆开出")))
+                "" if e["unit"] is None else "；分配步%s" % ("成对出" if e["unit"] else "拆开出")) +
+              ("；线宽 %s / %s" % tuple("/".join("%g" % v for v in ws) or "-" for ws in e["widths"]) if "widths" in e else ""))   # issue 181
         w("通道：用到的 %s；正好满的 %d 条（只列出）" % ("，".join("%s %d 条" % kv for kv in sorted(D["strips_used"].items())) or "无", D["strips_full"]))
         if "via_only" in D:
             w("只要过孔的球：%d 个，接到自己过孔的 %d 个" % (D["via_only"]["balls"], D["via_only"]["with_via"]))
@@ -1202,6 +1212,8 @@ def report(res):
                     "%s %s %d 根 %d 处 最多 %d %s" % (L, K_.get(k, k), q["tracks"], q["changes"], q["max"],
                                                   "%g" % q["shortest"] if q["shortest"] is not None else "-")
                     for L, by in X["steps"].items() for k, q in by.items()))
+            if "pairs_stepped" in X:                         # issue 181
+                w("有线宽变化的差分对：%d 对" % X["pairs_stepped"])
         Rf = D.get("reference")
         if Rf:
             w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
@@ -1253,8 +1265,9 @@ def report(res):
                 elif k == "exception":
                     w("  组 %s（%s，%s）：%s" % (f["group"], f["net"], "（%.4f, %.4f）" % tuple(f["pos"]) if f["pos"] else "-", f["why"]))
                 elif k == "steps":                            # issue 177
-                    w("  %s %s %s：线宽变了 %d 次（%s），第一处（%.4f, %.4f）" % (f["ball"], f["net"], f["layer"], f["changes"],
-                                                               " → ".join("%g" % x for x in f["widths"]), f["pos"][0], f["pos"][1]))
+                    w("  %s %s %s：线宽变了 %d 次（%s），第一处（%.4f, %.4f）%s" % (
+                        f["ball"], f["net"], f["layer"], f["changes"], " → ".join("%g" % x for x in f["widths"]), f["pos"][0], f["pos"][1],
+                        "；差分对的线不得变线宽" if f["changes"] == 1 else ""))   # issue 181
                 elif k == "lattice":                          # issue 179
                     w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], "正交的球到球线 %s" % " - ".join(f["balls"])
                                                  if f["what"] == "ortho" else "断头（不在本网络的焊盘或过孔上，也不接别的线）"))

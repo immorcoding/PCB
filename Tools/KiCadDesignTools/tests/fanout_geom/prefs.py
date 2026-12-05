@@ -143,7 +143,7 @@ def run(root, bad):
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
     return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad) + \
-        "; " + issue173(root, bad) + "; " + issue175(root, bad) + "; " + issue177(root, bad)
+        "; " + issue173(root, bad) + "; " + issue175(root, bad) + "; " + issue177(root, bad) +         "; " + issue181(root, bad)
 
 
 # Issue 177 (the RK3568 SoC's "beads": 0.1 mm narrow at every via passed, wide again in between): a track's width
@@ -165,7 +165,9 @@ def run(root, bad):
 #        0.3109. Before C3 alone is 0.09 there (2 changes, C4 none; its gap to C4 0.1558: one `pair_gap` finding); now
 #        both are 0.09 from their pads up to the same place (y -0.6895, the two change points one pitch apart across),
 #        0.1016 from there: 1 change each. Narrow at the pitch of the wide tracks, the pair's gap is 0.1616 there: six
-#        `pair_gap` findings now (one before) -- a pair unit narrows only where it must, and the finding says so
+#        `pair_gap` findings now (one before) -- a pair unit narrows only where it must, and the finding says so.
+#        Issue 181 (a pair keeps one width): those two ways drawn with geometry.PAIR_ONE off (each now also a `steps`
+#        finding per track that changes); now both 0.09 from pad to track end at 0.09 + 0.15 = 0.24, no finding
 F177_ROWS = {"rows": (["GND . .", "GND . .", "GND . .", ". SX ."], {"A1": (1, 1), "B1": (1, 2), "C1": (1, 3)}, 0.103),
              "both": (["GND . GND", "GND . GND", "GND . GND", ". SX ."],
                       {"A1": (1, 1), "B1": (1, 2), "C1": (1, 3), "A3": (2, 1), "B3": (2, 2), "C3": (2, 3)}, 0.1016)}
@@ -218,18 +220,75 @@ def issue177(root, bad):
     unit = [{"pair": "CK", "balls": ["C3", "C4"], "layer": "L1", "unit": True, "why": None}]
     board = BOARD + '[[pairs.group]]\nname = "ck"\nbases = ["CK"]\nskew = 0.1\n'
     got = {}
-    for way in ("before", "now"):
-        code, G = draw("pair177_" + way, way, rows=PAIR171, bga="pair_gap = 0.15\nwide = 0.1016\n", balls=PAIR171_BALLS, pairs=unit,
-                       board=board, pad=0.34)
+    # issue 181: "before" and "177" with a pair's width as issue 177 drew it (geometry.PAIR_ONE off); "now" one width
+    for way, sw in (("before", old_way(PAIR_ONE=False)), ("177", _Switch(PAIR_ONE=False)), ("now", contextlib.nullcontext())):
+        d = folder(root, "pair177_" + way, rows=PAIR171, bga="pair_gap = 0.15\nwide = 0.1016\n", balls=PAIR171_BALLS, pairs=unit,
+                   board=board, pad=0.34)
+        with sw:
+            code, prod, _ = geometry.run(d, quiet=True)
+        G = prod["bga"]["U1"]
         at = []
         for b in ("C3", "C4"):
             t = lead_of(G, b)
             at.append([t["pts"][k + 1] for k in range(len(t["w"]) - 1) if t["w"][k] != t["w"][k + 1]])
-        got[way] = (code, sorted(p["kind"] for p in G["problems"]), [ch(lead_of(G, b)["w"]) for b in ("C3", "C4")], at)
-    need("pair", got, {"before": (1, ["pair_gap"], [2, 0], [[[-0.6666, -0.3796], [-0.6666, -0.7]], []]),
-                       "now": (1, ["pair_gap"] * 6, [1, 1], [[[-0.6666, -0.6895]], [[-0.415, -0.6895]]])})
-    said.append("pair: changes C3 / C4 %s -> %s, now both at y %g" % (got["before"][2], got["now"][2], got["now"][3][0][0][1]))
+        got[way] = (code, sorted(p["kind"] for p in G["problems"]), [ch(lead_of(G, b)["w"]) for b in ("C3", "C4")], at,
+                    G["pairs"][0]["widths"], G["pairs"][0]["gap"])
+    need("pair", got, {
+        "before": (1, ["pair_gap", "steps"], [2, 0], [[[-0.6666, -0.3796], [-0.6666, -0.7]], []], [[0.1016, 0.09, 0.1016], [0.1016]], 0.2516),
+        "177": (1, ["pair_gap"] * 6 + ["steps"] * 2, [1, 1], [[[-0.6666, -0.6895]], [[-0.415, -0.6895]]], [[0.09, 0.1016], [0.09, 0.1016]], 0.2516),
+        "now": (0, [], [0, 0], [[], []], [[0.09], [0.09]], 0.24)})
+    said.append("pair: changes C3 / C4 %s -> %s (issue 177, both at y %g) -> %s (issue 181: %g all the way, pitch %g, no finding)" % (
+        got["before"][2], got["177"][2], got["177"][3][0][0][1], got["now"][2], got["now"][4][0][0], got["now"][5]))
     return "issue 177: " + "; ".join(said)
+
+
+# Issue 181: a differential pair keeps one width inside the rule area (pair_width, else the narrow width; `wide`
+# never), at that width + pair_gap apart. Pitch 0.9 (pads 0.30, the rule area's values as above: via 0.30 / 0.15, hole
+# to copper 0.2, so a track's edge keeps 0.275 from a via's centre), rows A to C each a GND via at both ends of the
+# strip between columns 1 and 3 (sites (1, j) and (2, j)), A2 a ball without a net (only so that the array's pitch is
+# 0.9 both ways): the unit CK (D1 from its site (1, 4), D3 from (2, 4)) leaves on L4 north along column 2 through the
+# three strips, pair_gap 0.15, `wide` 0.1016. Room in such a strip for the two centres: 0.9 - 2 x (0.275 + 0.045) =
+# 0.26 at 0.09, 0.2484 at 0.1016. Issue 177 drew it (geometry.PAIR_ONE off) at the pitch 0.1016 + 0.15 = 0.2516: 0.09
+# between the vias (gap 0.1616 there: a `pair_gap` finding), 0.1016 from past row A (one change each, now a `steps`
+# finding of the pair); with pair_width 0.0965 it was 0.1016 on the first 45 degree piece and 0.0965 from the first
+# strip on. Now: 0.09 all the way at 0.24 (gap 0.15, no finding), and with pair_width 0.0965 that width all the way
+# at 0.2465 (the strip's room for 0.0965: 0.9 - 2 x (0.275 + 0.04825) = 0.2535)
+F181 = ["GND ~ GND", "GND . GND", "GND . GND", "CK_P . CK_N"]
+F181_VIAS = {"A1": (1, 1), "B1": (1, 2), "C1": (1, 3), "A3": (2, 1), "B3": (2, 2), "C3": (2, 3)}
+F181_UNIT = [{"pair": "CK", "balls": ["D1", "D3"], "layer": "L4", "unit": True, "why": None}]
+F181_BOARD = BOARD + '[[pairs.group]]\nname = "ck"\nbases = ["CK"]\nskew = 0.1\n'
+
+
+def f181_balls():
+    balls = {n: {"via": {"site": list(s)}} for n, s in F181_VIAS.items()}
+    way = [[1, 3], [1, 2], [1, 1], [1, 0], [1, -1]]
+    balls["D1"], balls["D3"] = lead("L4", way, "N", [1, 4]), lead("L4", way, "N", [2, 4])
+    return balls
+
+
+def issue181(root, bad):
+    said = []
+    got = {}
+    for name, extra in (("narrow", ""), ("pair_width", "pair_width = 0.0965\n")):
+        for way, sw in (("177", _Switch(PAIR_ONE=False)), ("now", contextlib.nullcontext())):
+            d = folder(root, "pair181_%s_%s" % (name, way), F181, bga="pair_gap = 0.15\nwide = 0.1016\n" + extra, balls=f181_balls(),
+                       pairs=F181_UNIT, board=F181_BOARD, P=0.9)
+            with sw:
+                code, prod, _ = geometry.run(d, quiet=True)
+            G = prod["bga"]["U1"]
+            got[name, way] = (code, sorted(p["kind"] for p in G["problems"]), G["pairs"][0]["widths"], G["pairs"][0]["gap"],
+                              G["pairs"][0]["unit"], G["steps"]["L4"]["pair"]["changes"], G["totals"]["pairs_stepped"])
+    want = {("narrow", "177"): (1, ["pair_gap", "steps", "steps"], [[0.09, 0.1016], [0.09, 0.1016]], 0.2516, True, 2, 1),
+            ("narrow", "now"): (0, [], [[0.09], [0.09]], 0.24, True, 0, 0),
+            ("pair_width", "177"): (1, ["steps", "steps"], [[0.1016, 0.0965], [0.1016, 0.0965]], 0.2465, True, 2, 1),
+            ("pair_width", "now"): (0, [], [[0.0965], [0.0965]], 0.2465, True, 0, 0)}
+    if got != want:
+        bad.append("issue 181: (exit, findings, widths, ends apart, unit, L4 pair changes, pairs stepped) %r, by hand %r" % (got, want))
+    for name in ("narrow", "pair_width"):
+        said.append("%s: %s -> %s (pitch %g -> %g, findings %d -> %d)" % (
+            name, "/".join("%g" % x for x in got[name, "177"][2][0]), "/".join("%g" % x for x in got[name, "now"][2][0]),
+            got[name, "177"][3], got[name, "now"][3], len(got[name, "177"][1]), len(got[name, "now"][1])))
+    return "issue 181: " + "; ".join(said)
 
 
 def _lanes_off():

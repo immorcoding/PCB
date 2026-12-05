@@ -40,7 +40,8 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (its ends 0.65 apart, the pair's pitch 0.18: this hand-made pair is two tracks, not a unit).
    Variants: `wide` 0.1016: S7's L4 track passes the GND via 0.9 um short of what 0.1016 needs; since issue 177 its
    lane moves that much west (the GND via's side has no other copper) and it is 0.1016 all the way (before: 0.09 only
-   where it passed the via, 0.1016 before and after; by hand below); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
+   where it passed the via, 0.1016 before and after; by hand below), every track end 0.1016 but the pair CK's (0.09:
+   since issue 181 `wide` never applies to a pair); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
    --check`; a crossing the assignment lists is not drawn (the second ball has no track, the check says no_exit); a
    pair leaving by two sides is a finding; the track ends through planning.fanout.read, and a routes file that
    builds on `lead` passes busroute's geometry checks; the route step of the driver draws the fan-out (dry run).
@@ -146,6 +147,15 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    board (BOARD: the block with a via per ball): the fan-out check gives the product's numbers and passes (`lattice`,
    `corner`), fails `lattice` on an orthogonal tie and a loose end added by hand; DRC without clearance, hole, short,
    crossing or short-segment findings (its track_angle at the lattice's nodes counted, K145).
+15. Issue 181 (prefs.py has the array and the numbers): a differential pair keeps one width inside the rule area
+   (pair_width, else the narrow width; `wide` never; pitch that width + pair_gap). A unit between two GND vias in each
+   of three strips (pitch 0.9, `wide` 0.1016, pair_gap 0.15): as issue 177 drew it (geometry.PAIR_ONE off) 0.09 between
+   the vias, 0.1016 past them at pitch 0.2516 (one change per track, a `pair_gap` finding and two `steps` findings);
+   now 0.09 all the way at 0.24, no finding; with pair_width 0.0965 that width all the way (issue 177: 0.1016 on the
+   first 45 degree piece); issue 177's pair case (PAIR171) now 0.09 all the way, no finding (six `pair_gap` before).
+   The RK3568 case 4: its 49 pairs each at one width, on the board too. On the board (pairs181): the check passes and
+   lists the pair's widths; with the last piece of one track set to 0.1016 by hand it fails `steps` (one change, one
+   pair with a width change); DRC without clearance, hole, short, crossing, short-segment or angle findings.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -425,7 +435,7 @@ def synthetic(root, bad):
     expect("ends in order, north on L1", [n for n in sorted(S, key=lambda n: S[n]["index"]) if S[n]["side"] == "N" and S[n]["layer"] == "L1"],
            ["A1", "A2", "A3", "A4", "A5"])
     expect("pair CK", D["pairs"], [{"pair": "CK", "balls": ["B2", "C2"], "layer": ["L3", "L3"], "side": ["W", "W"], "beside": True,
-                                    "gap": 0.65, "ok": True}])
+                                    "gap": 0.65, "ok": True, "widths": [[0.09], [0.09]]}])     # issue 181: widths
     for s in ("线头：20 / 20", "过孔 7 个（全部在过孔位上），狗骨 8 条", "画了 1 条，没画 1 条", "自查：通过"):
         if s not in text:
             bad.append("5x5 report: no %r" % s)
@@ -497,7 +507,8 @@ def synthetic(root, bad):
     expect("wide: S7 on L4", got.get(("lead", "C3", "L4")), ([site(3, 2), (-0.0009, -0.6509), (-0.0009, -2.9)], [0.1016, 0.1016]))
     expect("wide: lanes moved", D["lanes"], {"strips": 2, "tracks": 2, "max": 0.0009, "shift": 0.005})
     expect("wide: S12 on L1 (0.124 from the pads either side)", got.get(("lead", "D3", "L1")), ([ball(2, 3), (-0.325, 0.975), (-0.325, 2.9)], [0.1016, 0.1016]))
-    expect("wide: widths of the track ends", sorted({s["width"] for s in D["stubs"].values()}), [0.1016])
+    # issue 181: the pair CK (B2 / C2) keeps the narrow width, `wide` never applies to a pair; every other end 0.1016
+    expect("wide: widths of the track ends", sorted({(s["width"], s["pair"] is not None) for s in D["stubs"].values()}), [(0.09, True), (0.1016, False)])
     expect("wide: dog-bones", (got[("bone", "C3", "L1")][1], got[("bone", "B3", "L1")][1]), ([0.1016], [0.254]))
     quiet_draw(d2)
     rc, C, _ = run_check(d2)
@@ -575,7 +586,8 @@ def on_board(root, name, folder, fan, assignment, geo):
 # (mm), as measured with issue 177's tools. Before it (geometry.NECK and LANES off): 634 / 585 / 533 / 532 changes, up
 # to 14 on one track, 108 / 107 / 106 / 108 tracks with more than one; narrow / wide 397.4 / 772.8, 429.9 / 751.5,
 # 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
-RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (52, 757.4, 467.9)}
+RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (46, 786.5, 438.8)}
+# issue 181: case 4's 49 pairs keep the narrow width all the way (before 52 changes, 757.4 / 467.9 mm)
 
 
 def rk3568(root, bad):
@@ -611,6 +623,16 @@ def rk3568(root, bad):
             bad.append("RK3568 case %d: %d of %d shared vias with their dog-bones grouped" % (k, C["shared_grouped"], len(C["shared"])))
         if k == 4 and (T["pairs"] != 49 or T["pairs_split"] or len(C["pairs"]) != 49):
             bad.append("RK3568 case 4: pairs %r, on the board %d" % ((T["pairs"], T["pairs_split"]), len(C["pairs"])))
+        if k == 4:
+            # issue 181: each pair's two tracks at one width (no `pair_width` here: the narrowest, 0.09), in the product
+            # and on the board; none with a width change
+            one = sorted({w_ for p in D["pairs"] for ws in p["widths"] for w_ in ws})
+            board_w = sorted({w_ for e in C["pair_ends"] for ws in e["widths"] for w_ in ws})
+            if any(len(ws) != 1 for p in D["pairs"] for ws in p["widths"]) or T["pairs_stepped"] or C["practice"]["pairs_stepped"] \
+                    or one != [0.09] or board_w != [0.09]:
+                bad.append("RK3568 case 4: pairs with a width change %d (board %d), widths %r (board %r)" % (
+                    T["pairs_stepped"], C["practice"]["pairs_stepped"], one, board_w))
+            said.append("4: the 49 pairs each at one width (%s), none changes, on the board too" % "/".join("%g" % x for x in one))
         # issue 177: a track's width changes once at most (narrow inside, `wide` outside), so no piece of one width
         # lies between two changes (the RK3568 SoC's 0.1 mm "beads"); the check on the board finds no `steps` either.
         # Before it every piece was wide wherever clear and wide outweighed narrow; now a track is narrow up to its last
@@ -900,6 +922,49 @@ def steps177(root, bad):
     return "issue 177 on the board: " + "; ".join(said) + ", DRC clean"
 
 
+def pairs181(root, bad):
+    """Issue 181: prefs.py's pair between two vias (F181, the unit CK on L4, no pair_width) drawn onto a board: the
+    fan-out check passes (each track 0.09 alone, the pair's widths listed, no pair with a width change), DRC clean of
+    clearance, hole clearance, short, crossing, short-segment and angle findings; then by hand the product with the
+    last piece of D1's track at 0.1016, drawn again: the check fails `steps` (D1, one change, 0.09 -> 0.1016), one
+    pair with a width change."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    d = prefs.folder(root, "pairs181", prefs.F181, bga="pair_gap = 0.15\nwide = 0.1016\n", balls=prefs.f181_balls(),
+                     pairs=prefs.F181_UNIT, board=prefs.F181_BOARD, P=0.9)
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    code, D, crc, C, board = on_board(root, "pairs181_board", d, None, None, geo)
+    if C is None:
+        bad.append("pairs181: not drawn: %s" % crc)
+        return "issue 181 on the board: not drawn"
+    fails = {k: len(v) for k, v in C["fail"].items() if v}
+    e = C["pair_ends"][0] if C["pair_ends"] else {}
+    got = (code, D["problems"], crc, fails, e.get("widths"), C["practice"].get("pairs_stepped"), D["pairs"][0]["widths"])
+    want = (0, [], 0, {}, [[0.09], [0.09]], 0, [[0.09], [0.09]])
+    if got != want:
+        bad.append("pairs181: geometry, findings, check, its failures, the pair's widths on the board, pairs stepped, the "
+                   "product's %r, by hand %r" % (got, want))
+    by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+    hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t_]}
+    if hit:
+        bad.append("pairs181 DRC: %r" % hit)
+    # by hand: D1's last piece (from the last bend to the track end, outside the vias) at 0.1016
+    gp = os.path.join(root, "pairs181_board", "fan_geom.json")
+    G = json.load(open(gp, encoding="utf-8"))
+    t = next(x for x in G["bga"]["U1"]["tracks"] if x["role"] == "lead" and x["ball"] == "D1")
+    t["w"][-1] = 0.1016
+    bad_geom = os.path.join(root, "pairs181_board", "fan_geom_bad.json")
+    json.dump(G, open(bad_geom, "w", encoding="utf-8"))
+    rc, said_ = quiet_draw(d, board, "--geom", bad_geom)
+    crc2, C2, _ = run_check(d, board)
+    F = C2["fail"] if C2 else {}
+    got = (rc, crc2, {k: len(v) for k, v in F.items() if v}, [(f["ball"], f["changes"], f["widths"]) for f in F.get("steps", [])],
+           C2 and C2["pair_ends"][0]["widths"], C2 and C2["practice"].get("pairs_stepped"))
+    want = (0, 1, {"steps": 1}, [("D1", 1, [0.09, 0.1016])], [[0.09, 0.1016], [0.09]], 1)
+    if got != want:
+        bad.append("pairs181 by hand: draw, check, its failures, steps, the pair's widths, pairs stepped %r, by hand %r" % (got, want))
+    return "issue 181 on the board: CK 0.09 / 0.09, check passes, DRC clean; by hand D1 0.09 -> 0.1016: the check fails `steps` (one pair)"
+
+
 def lattice179(root, bad):
     """Issue 179: lattice.py's synthetic cases (the product), then BOARD (the block of lattice.py with a via of its own
     for every GND ball, per_via 4) drawn onto a board: the fan-out check reading the board finds what the product has
@@ -985,7 +1050,7 @@ def lattice179(root, bad):
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
