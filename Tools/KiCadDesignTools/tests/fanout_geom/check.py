@@ -136,6 +136,16 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    before fail the fan-out check's `steps` (one track, 6 changes, its widths and first place), now it passes; the
    check's per-layer count (practice.steps) equals the product's (steps); DRC without clearance, hole, short,
    crossing, short-segment or angle findings.
+14. Issue 179 (lattice.py has the arrays and the numbers): [[plane]] mesh = "lattice", the official boards' 45 degree
+   diamond lattice: a 3 x 3 GND block with the middle empty (29 edges, stars at the empty position and the three inner
+   sites, no orthogonal tie; two dog-bones to a neighbour's via with per_via 4, none with 1), a signal's L1 lead
+   through the lattice (no edge to its sites, the loose ends it leaves taken off), a GND ball walled in by other nets'
+   vias joined by a thin straight line 0.09 between two vias (thin = false: listed apart), the item `lattice` and the
+   data checks by hand; the RK3568 case 4 drawn with mesh = true and with the lattice (the same 342 ends and 42 pair
+   units; per net the share on the lattice, orthogonal ties, thin length, pieces, tracks per ball as measured). On the
+   board (BOARD: the block with a via per ball): the fan-out check gives the product's numbers and passes (`lattice`,
+   `corner`), fails `lattice` on an orthogonal tie and a loose end added by hand; DRC without clearance, hole, short,
+   crossing or short-segment findings (its track_angle at the lattice's nodes counted, K145).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
