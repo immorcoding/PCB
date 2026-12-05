@@ -53,6 +53,8 @@ Issue 161 (issue161() below, by hand): the numbers set beside a reference board 
 [reference.U1] with one far.
 Issue 167 (issue167() below): two GND tracks crossing in the rule area, and two meeting at 45 degrees outside every
 pad and via, each one `corner` failure.
+Issue 173 (issue173() below): the item `plan`: a placeholder's planned via with a GND track on L6 0.005 from its hole
+(and without: passes), its planned L1 path with a GND track 0.035 from it (and without: passes).
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
 "容量不在此判"; the route step of the driver runs the check when the board folder has a fan.toml (dry run).
@@ -330,6 +332,40 @@ def issue161(root, base, expect):
         R["far"], len(R["rows"]), 100 * X["at_min"])
 
 
+def issue173(root, base, expect):
+    """Issue 173, the item `plan` on the board of issue153's placeholders (S12's ball D3 without a net, nothing of
+    it on the board; unconnected = "plan"):
+      via   D3 planned with a via at site (2, 4) (-0.325, 0.975): nothing within the rules (the GND dog-bone of D2
+            0.34 from its hole, the stubs of E2 / E3 0.46 from its centre): passes. A GND track on L6 from D2's via
+            at site (1, 4) east to (-0.45, 0.975): its end 0.125 from the planned via's centre, the via's pad
+            0.125 - 0.045 - 0.15 = -0.07 from it, its hole 0.005 (hole to copper 0.2): plan (via, L6).
+      path  D3 planned south on L1 through E2-E3 (pass of issue153): passes; the same GND track on L1 instead: its
+            end 0.125 from the planned path's corner at site (2, 4), 0.125 - 0.045 - 0.045 = 0.035 from a track of
+            the narrow width on the path's centre line (clearance 0.09): plan (path, L1). It crosses the strip D2-E2
+            alone (room 1): no capacity failure."""
+    fails = lambda D: {k: v for k, v in D["fail"].items() if v}
+    nc = replace(base, "S12", "L1", [])
+    nc["nets"][2, 3] = None
+    planned = lambda d3: {"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": d3}}}}
+    via = {"via": {"site": [2, 4]}, "layer": None, "nodes": None}
+    south = {"via": None, "layer": "L1", "nodes": [[2, 4], [2, 5]]}
+    strap = lambda L: dict(nc, tracks=nc["tracks"] + [("GND", L, [site(1, 4), (-0.45, 0.975)])])
+    got = []
+    for name, dd, d3, want in (
+            ("via_pass", nc, via, {}),
+            ("via", strap("L6"), via, {"plan": [{"ball": "D3", "what": "via", "site": [2, 4], "pos": [19.675, 20.975], "net": "GND",
+                                                "layer": "L6", "gap": -0.07, "hole_gap": 0.005}]}),
+            ("path_pass", nc, south, {}),
+            ("path", strap("L1"), south, {"plan": [{"ball": "D3", "what": "path", "layer": "L1", "pos": [19.8375, 20.8125], "net": "GND",
+                                                   "by": "track", "gap": 0.035}]})):
+        rc, D, text = run(write(os.path.join(root, "i173_" + name), dd, fan='[bga.U1]\nunconnected = "plan"\n', assignment=planned(d3)))
+        expect("issue 173 plan %s" % name, (rc, fails(D)), (1 if want else 0, want))
+        if want and check.TITLE["plan"] not in text:
+            expect("issue 173 plan %s: the report names it" % name, False, True)
+        got.append("%s %s" % (name, "fails plan" if (D["fail"].get("plan")) else "passes"))
+    return "issue 173: the placeholders' plan on the board (%s)" % ", ".join(got)
+
+
 def issue167(root, base, expect):
     """Issue 167 (#68 of the RK3568 board: two ground ties crossing in one empty via site): two GND tracks on L1 that
     cross at (2.15, 2.15) (an X of two diagonals, 90 degrees), and two that meet at (2.2, 2.4) outside every pad and
@@ -444,6 +480,7 @@ def main():
         said.append(issue153(root, bad, expect))
         said.append(issue161(root, base, expect))
         said.append(issue167(root, base, expect))
+        said.append(issue173(root, base, expect))
 
         # ---- escape_check on the BGA says the capacity is not judged there
         r = heavy.kicad_py("Tools.KiCadDesignTools.placement.escape_check", d, os.path.join(d, "bench.kicad_pcb"), "--ref", "U1",

@@ -1056,7 +1056,9 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, here)
     if not got:
         return {}
-    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [],
+    # "plan": False (issue 173): the lanes as the model counts them, not kept off the placeholders' planned vias (the
+    # assignment's results stay as they were)
+    D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
     for n, b in B.balls.items():
         r = raw.get(n, {})
