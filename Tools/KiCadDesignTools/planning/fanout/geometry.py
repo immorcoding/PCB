@@ -144,6 +144,7 @@ PAIR_GAP_TOL = 20             # issue 171: 2 um, a pair's gap on a segment its t
 MATES = True                  # issue 171: a pair unit's two 45 degree pieces in a cell at its pitch (a test switches it off)
 PLAN = True                   # issue 173: the real copper keeps off the placeholders' plan (a test switches it off)
 PLAN_NET = "\0plan"           # issue 173: the net of a placeholder's planned via among the real copper (no net matches it)
+SPACE_FIRST = True            # issue 175: [geometry] space before `wide` (lanes, cells, widths; a test switches it off)
 SQ2 = math.sqrt(2.0)
 SIDE_DIR = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 CORNER = {1: "ne", 3: "se", 5: "sw", 7: "nw"}
@@ -541,6 +542,12 @@ def draw_bga(P, B, D):
     rect = [gi(area[1][0] - B.centre[0]), gi(area[1][1] - B.centre[1]), gi(area[1][2] - B.centre[0]), gi(area[1][3] - B.centre[1])]
     p_lane = w + s
     lane_pref = w + gi(B.space) if B.space else p_lane       # issue 161: [geometry] space, where there is room
+    # issue 175: the preferred spacing before the preferred width. With [geometry] space a strip tries its single
+    # tracks at `wide` and space apart first, then at the narrow width and space apart, then at the clearance; a cell
+    # its 45 degree pieces likewise; the width step widens a piece only where it keeps space from the other leads (a
+    # wide track at the clearance from another lead does not occur). Without space: the clearance, as before
+    spc = gi(B.space) if B.space and SPACE_FIRST else s
+    wide_first = bool(B.space and SPACE_FIRST and wide and wide > w)
     lane_pair = gi(B.pair_pitch)                             # issue 161: a pair's pitch (track + pair_gap, else w + s)
     pwid = gi(B.draw["pair_width"]) if B.draw.get("pair_width") else None     # issue 167: the pair's own width
     pair_cut, pair_field = {}, {}                            # issue 167: where a unit's pair width starts; per pair what it got
@@ -670,6 +677,9 @@ def draw_bga(P, B, D):
         # issue 167 (#69): [geometry] space is a preference. The strips of plain["strips"] (every strip with
         # plain["all"]) put their tracks at track + clearance, the cells of plain["cells"] (every cell) their bends
         plain = {"strips": set(), "cells": set(), "all": False}
+        # issue 175: the strips of nowide["strips"] (every strip with nowide["all"]) and the cells of nowide["cells"]
+        # give the wide lanes up first (narrow width, space apart), before plain gives the space up
+        nowide = {"strips": set(), "cells": set(), "all": not wide_first}
 
         def solve(n):
             """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit])."""
@@ -680,6 +690,11 @@ def draw_bga(P, B, D):
                       "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to])}
                      for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
+            if not nowide["all"] and n not in nowide["cells"] and not plain["all"] and n not in plain["cells"]:
+                # issue 175: the bends at wide + space where they fit
+                pts, bad = _cell(h, [dict(c) for c in conns], present, dict(Vc, sep=r2(wide + spc + MARGIN)))
+                if not bad:
+                    return {(c["ball"], c["i"]): [(cx + u, cy + v) for u, v in p] for c, p in zip(conns, pts)}, bad
             if lane_pref > p_lane and not plain["all"] and n not in plain["cells"]:   # issue 161: the bends at space where they fit
                 pts, bad = _cell(h, [dict(c) for c in conns], present, dict(Vc, sep=r2(lane_pref + MARGIN)))
                 if not bad:
@@ -738,6 +753,12 @@ def draw_bga(P, B, D):
                             lw = [pwid if (k and pairs_here[k - 1]) or (k < n_tracks - 1 and pairs_here[k]) else w for k in range(n_tracks)]
                             beside = lambda k, base: (lw[k] + lw[k + 1] + 1) // 2 + base - w
                             tries[:2] = [[lane_pair if pr else beside(k, base) for k, pr in enumerate(pairs_here)] for base in (pref, p_lane)]
+                        widths = [lw, lw, [w] * n_tracks]
+                        if not nowide["all"] and key not in nowide["strips"] and pref == lane_pref:
+                            # issue 175: first the single tracks at `wide`, space apart (a pair unit's at its pitch)
+                            lwide = [lw[k] if (k and pairs_here[k - 1]) or (k < n_tracks - 1 and pairs_here[k]) else wide for k in range(n_tracks)]
+                            tries.insert(0, [lane_pair if pr else (lwide[k] + lwide[k + 1] + 1) // 2 + spc for k, pr in enumerate(pairs_here)])
+                            widths.insert(0, lwide)
                         ka = kb = keep_mid
                         rim = [q for q in key if B.rim_sides(L, q)] if pad else []
                         if rim:                                  # issue 161: a track that leaves between outward vias
@@ -748,7 +769,7 @@ def draw_bga(P, B, D):
                             a_there, b_there = a_there or oa_, b_there or ob_
                         for t_, gaps in enumerate(tries):
                             span = sum(gaps)
-                            da, db = ((w - lw[0]) // 2, (w - lw[-1]) // 2) if t_ < 2 else (0, 0)     # issue 167: a narrower end lane
+                            da, db = (w - widths[t_][0]) // 2, (w - widths[t_][-1]) // 2     # issue 167: a narrower end lane (175: a wider one)
                             lo = (ka if a_there else open_) - da + (span + 1) // 2
                             hi = 2 * h - (kb if b_there else open_) + db - (span + 1) // 2
                             if lo <= hi:
@@ -810,24 +831,29 @@ def draw_bga(P, B, D):
                         if q in cells:
                             flagged.add(q)
             return flagged, full
-        flagged, full = attempt()
-        if flagged and lane_pref > p_lane:
-            # issue 167 (#69): what the layer has without the preference is not the preference's doing; a cell that is
-            # worse with it gives it up, with the strips at its sides, until none is left; where giving up every strip
-            # round such cells is not enough, the whole layer is drawn without the preference
-            plain["all"] = True
+        def relax(lvl):
+            """Issue 167 (#69): what the layer has without a preference is not the preference's doing; a cell that is
+            worse with it gives it up, with the strips at its sides, until none is left; where giving up every strip
+            round such cells is not enough, the whole layer is drawn without the preference."""
+            lvl["all"] = True
             inherent, _ = attempt()
-            plain["all"] = False
+            lvl["all"] = False
             flagged, full = attempt()
-            while flagged - inherent and not plain["all"]:
+            while flagged - inherent and not lvl["all"]:
                 worse = flagged - inherent
                 more = {member[c[0], j][0] for n in worse for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
-                plain["cells"] |= worse
-                if more - plain["strips"]:
-                    plain["strips"] |= more
+                lvl["cells"] |= worse
+                if more - lvl["strips"]:
+                    lvl["strips"] |= more
                 else:
-                    plain["all"] = True
+                    lvl["all"] = True
                 flagged, full = attempt()
+            return flagged, full
+        flagged, full = attempt()
+        if flagged and not nowide["all"]:                    # issue 175: the wide lanes first, then the space
+            flagged, full = relax(nowide)
+        if flagged and lane_pref > p_lane:
+            flagged, full = relax(plain)
         for n_tracks, a, b2, name, i in full:
             problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
                     L, gate(name, i))
@@ -943,7 +969,7 @@ def draw_bga(P, B, D):
             narrow = []
             W = prefw.get(owner) or wide                    # the width wanted here
             if W:
-                reach = max(W, wide or w, max(prefw.values() or [0])) + s + max(rpad, rvia) + h2c
+                reach = max(W, wide or w, max(prefw.values() or [0])) + max(s, spc) + max(rpad, rvia) + h2c
                 for kind, pos, rad, onet, _ in pix.near(_box(a, b2, reach)):
                     if onet == net:
                         continue
@@ -956,14 +982,14 @@ def draw_bga(P, B, D):
                         continue
                     if oo in decided:                       # issue 161: a supply's track as it was drawn
                         for c2, d3, ow in decided[oo]:
-                            iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + s + WIDE_GAP)
+                            iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + spc + WIDE_GAP)     # issue 175: space
                             if iv:
                                 narrow.append(iv)
                         continue
                     if owner in prefw or oo in prefw:
-                        iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + s + WIDE_GAP)
+                        iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + spc + WIDE_GAP)
                     else:
-                        iv = _near_seg(a, b2, c, d2, wide + s + WIDE_GAP)
+                        iv = _near_seg(a, b2, c, d2, wide + spc + WIDE_GAP)
                     if iv:
                         narrow.append(iv)
             pieces = _pieces(steps, unit, narrow, W, max(min_seg, 1), WIDE_MIN * W) if W else [(0, steps, False)]
@@ -1360,7 +1386,7 @@ def draw_bga(P, B, D):
         tracks.append({"role": role, "ball": ball, "net": items[0].net, "layer": L, "pts": [[mm(p[0]), mm(p[1])] for p in pts], "w": ws})
     extra_keys = {"mesh": mesh} if mesh_nets else {}
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
-        extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize)
+        extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize, [-B.ncol * h, -B.nrow * h, B.ncol * h, B.nrow * h])
     if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
         extra_keys["narrow"] = narrow_stats(segs, leads, exits, prefw, wide, rect,
                                             {n for n in pair_cut} if pwid else set(), pwid)
@@ -1712,14 +1738,30 @@ def _covered(ivs):
     return out
 
 
-def spacing(segs, s, space, cell):
+def _clip(a, b, rect):
+    """The part (t0, t1) of segment a-b inside rect [x0, y0, x1, y1], or None."""
+    t0, t1 = 0.0, 1.0
+    for p, q, lo, hi in ((a[0], b[0] - a[0], rect[0], rect[2]), (a[1], b[1] - a[1], rect[1], rect[3])):
+        if q == 0:
+            if p < lo or p > hi:
+                return None
+            continue
+        u, v = sorted(((lo - p) / q, (hi - p) / q))
+        t0, t1 = max(t0, u), min(t1, v)
+    return (t0, t1) if t1 > t0 else None
+
+
+def spacing(segs, s, space, cell, field=None):
     """Issue 161: the leads against the tracks of other nets on their layer (grid units in, mm out): the least gap,
-    the share of the leads' length that lies at the clearance (within 1 um of it) and below [geometry] space."""
+    the share of the leads' length that lies at the clearance (within 1 um of it) and below [geometry] space. Issue
+    175: per layer ("layers") the leads' length and the share below space, all and inside the ball field (`field`,
+    the rect of the ball positions widened by half a pitch: "field_mm", "below_space_field")."""
     ix = Index(cell)
     for x in segs:
         ix.add(x, _box(x.a, x.b))
     tot = at_min = below = 0.0
     least = None
+    per = collections.defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])     # layer -> lead, below, lead in field, below in field
     for x in segs:
         if x.role != "lead":
             continue
@@ -1737,9 +1779,21 @@ def spacing(segs, s, space, cell):
         tot += ln
         at_min += ln * _covered(i_min)
         below += ln * _covered(i_pref)
-    return {"least": mm(least) if least is not None else None, "lead_mm": round(tot / G, 3),
-            "at_min": round(at_min / tot, 4) if tot else 0.0, "below_space": round(below / tot, 4) if tot else 0.0,
-            "space": mm(space)}
+        q = per[x.layer]
+        q[0] += ln
+        q[1] += ln * _covered(i_pref)
+        part = _clip(x.a, x.b, field) if field else None
+        if part:
+            q[2] += ln * (part[1] - part[0])
+            q[3] += ln * _covered([(max(t0, part[0]), min(t1, part[1])) for t0, t1 in i_pref if min(t1, part[1]) > max(t0, part[0])])
+    out = {"least": mm(least) if least is not None else None, "lead_mm": round(tot / G, 3),
+           "at_min": round(at_min / tot, 4) if tot else 0.0, "below_space": round(below / tot, 4) if tot else 0.0,
+           "space": mm(space)}
+    if field:
+        out["layers"] = {L: {"lead_mm": round(q[0] / G, 3), "below_space": round(q[1] / q[0], 4) if q[0] else 0.0,
+                             "field_mm": round(q[2] / G, 3), "below_space_field": round(q[3] / q[2], 4) if q[2] else 0.0}
+                         for L, q in sorted(per.items())}
+    return out
 
 
 def narrow_stats(segs, leads, exits, prefw, wide, rect, pairs, pwid):
@@ -1931,6 +1985,9 @@ def report(P, prod):
             sp = D["spacing"]
             w("线到线：偏好间距 %g（[geometry] space），最小 %s；出线长度 %.3f mm 里贴着规则间距的占 %.1f%%，小于偏好间距的占 %.1f%%" % (
                 sp["space"], sp["least"], sp["lead_mm"], 100 * sp["at_min"], 100 * sp["below_space"]))
+            if sp.get("layers"):                             # issue 175
+                w("线到线小于偏好间距的长度占比（每层，球区内 / 全部）：" + "；".join(
+                    "%s %.1f%% / %.1f%%" % (L, 100 * q["below_space_field"], 100 * q["below_space"]) for L, q in sp["layers"].items()))
         if D.get("narrow"):                                  # issue 173
             w("窄段（比想要的线宽窄；差分对的 pair_width 不算）：" + "；".join(
                 "%s 占出线长度 %.1f%%，%d 根有窄段，窄段结束点到区边中位 %s mm" % (
