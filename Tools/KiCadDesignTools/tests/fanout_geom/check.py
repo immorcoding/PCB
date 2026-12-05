@@ -593,9 +593,16 @@ def rk3568(root, bad):
             bad.append("RK3568 case %d: %d of %d shared vias with their dog-bones grouped" % (k, C["shared_grouped"], len(C["shared"])))
         if k == 4 and (T["pairs"] != 49 or T["pairs_split"] or len(C["pairs"]) != 49):
             bad.append("RK3568 case 4: pairs %r, on the board %d" % ((T["pairs"], T["pairs_split"]), len(C["pairs"])))
-        if not T["lead_mm"]["wide"] > T["lead_mm"]["narrow"] > 0:
-            bad.append("RK3568 case %d: lead length narrow / wide %r" % (k, T["lead_mm"]))
-        said.append("%d: %d vias, ties %d + %d out" % (k, T["vias"], T["ties"], T["ties_skipped"]))
+        # issue 177: a track's width changes once at most (narrow inside, `wide` outside), so no piece of one width
+        # lies between two changes (the RK3568 SoC's 0.1 mm "beads"); the check on the board finds no `steps` either.
+        # Before it every piece was wide wherever clear and wide outweighed narrow; now a track is narrow up to its last
+        # tight place, and narrow outweighs wide in these dense cases (case 4: 757.4 / 467.9 mm): both lengths listed
+        most = max((q["max"] for by in D["steps"].values() for q in by.values()), default=0)
+        nchg = sum(q["changes"] for by in D["steps"].values() for q in by.values())
+        if most > 1 or not T["lead_mm"]["narrow"] > 0 or not T["lead_mm"]["wide"] > 0:
+            bad.append("RK3568 case %d: at most one width change per track: %d; lead length narrow / wide %r" % (k, most, T["lead_mm"]))
+        said.append("%d: %d vias, ties %d + %d out; %d width changes (at most 1 a track), narrow / wide %.1f / %.1f mm" % (
+            k, T["vias"], T["ties"], T["ties_skipped"], nchg, T["lead_mm"]["narrow"], T["lead_mm"]["wide"]))
         if k == 4:
             # DRC of the drawn board with the profile's rule file: clearances, hole clearance, shortest segment and
             # corner rule, none reported (the corners of the shared vias' dog-bones are corner_shared_via's, issue 128)
@@ -838,12 +845,15 @@ def space175(root, bad):
 
 
 def steps177(root, bad):
-    """Issue 177: prefs.py's three rows of vias (SX on L4, 1.6 um short of `wide` at each) drawn onto a board the way
+    """Issue 177: prefs.py's three rows of vias (SX on L4, here with `wide` 0.1016: 0.9 um short at each) drawn onto a board the way
     before (geometry.NECK and LANES off: 6 width changes) and now (none): the fan-out check fails `steps` before (SX,
     6 changes, its widths) and passes now; its per-layer count (practice.steps) equals the product's; DRC clean of
     clearance, hole clearance, short, crossing, short-segment and angle findings."""
     from Tools.KiCadDesignTools.tests.fanout_geom import prefs
-    rows, vias, wide = prefs.F177_ROWS["rows"]
+    # the rows with `wide` 0.1016 (the board's rule file has the area's widest at 0.1016 and the check refuses a
+    # wider `wide`: 0.103 as in prefs.py would stop it, exit 2): 0.9 um short at each via, the lanes move 0.9 um
+    rows, vias, _ = prefs.F177_ROWS["rows"]
+    wide = 0.1016
     balls = {n: {"via": {"site": list(s)}} for n, s in vias.items()}
     balls["D2"] = prefs.lead("L4", [[1, 3], [1, 2], [1, 1], [1, 0], [1, -1]], "N", [2, 4])
     said = []
@@ -859,7 +869,7 @@ def steps177(root, bad):
         steps = [(f["ball"], f["layer"], f["changes"], f["widths"]) for f in fails.get("steps", [])]
         mine = {L: {k: q["changes"] for k, q in by.items()} for L, by in D["steps"].items()}
         theirs = {L: {k: q["changes"] for k, q in by.items()} for L, by in C["practice"]["steps"].items()}
-        want = {"before": (1, ["steps"], [("D2", "L4", 6, [0.103, 0.09, 0.103, 0.09, 0.103, 0.09, 0.103])]), "now": (0, [], [])}[name]
+        want = {"before": (1, ["steps"], [("D2", "L4", 6, [0.1016, 0.09, 0.1016, 0.09, 0.1016, 0.09, 0.1016])]), "now": (0, [], [])}[name]
         if code != 0 or D["problems"] or (crc, sorted(fails), steps) != want or mine != theirs:
             bad.append("steps177 %s: geometry %s %r; check %s %r; product %r, board %r" % (name, code, D["problems"][:2], crc, fails, mine, theirs))
         by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
