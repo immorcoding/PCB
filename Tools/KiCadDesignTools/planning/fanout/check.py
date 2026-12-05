@@ -254,6 +254,10 @@ class Copper:
         A = self.adj(net)
         J = self._joint.get(net, {})
         others = [self.pads[k] for k in self.by_net[net]["p"] if ("p", k) != start]
+        # issue 171: a via ends the way too where two tracks meet on it (a link of issue 169 from via to via): what
+        # lies beyond is that via's copper, not the pad's
+        vias = [self.vias[k] for k in self.by_net[net]["v"]]
+        on_via = lambda at: any(math.hypot(at[0] - p[0], at[1] - p[1]) <= d / 2 + EPS for _, p, d, _h in vias)
         seen, todo = {start}, [start]
         while todo:
             x = todo.pop()
@@ -264,6 +268,8 @@ class Copper:
                     continue
                 at = J.get((x, y))
                 if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
+                    continue
+                if at is not None and x[0] == "s" and y[0] == "s" and on_via(at):
                     continue
                 seen.add(y)
                 todo.append(y)
