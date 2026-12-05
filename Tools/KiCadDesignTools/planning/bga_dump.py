@@ -8,6 +8,8 @@ rule area where busroute changes to the net class width: the fan-out's track end
 153). Coordinates are local mm
 (board-file mm - the origin of board.toml [board]). The planners and the checker read only this file.
 Defaults: the board folder's own board, <board dir>/out/plan/geo.json.
+Issue 76: also `parts`, per footprint its side, position, turn and courtyard and (at most PART_PADS pads) its pads in the
+footprint's own frame: the fan-out's back-side capacitors (planning.fanout.data, caps.py).
 """
 import json, os, sys
 
@@ -56,9 +58,61 @@ def dump(board_path, out_path, origin):
     nets = sorted(n for n in b.nets if n)
     geo["classes"] = {n: pr.net_class(n) for n in nets}
     geo["width"] = {n: pr.width(n) for n in nets}
+    geo["parts"] = parts(board_path, ORIGIN)              # issue 76
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
     json.dump(geo, open(out_path, "w", encoding="utf-8"), indent=0, default=str)
     print("wrote %s: %d pads, %d vias, %d tracks, %d zones" % (out_path, len(pads), len(geo["vias"]), len(geo["tracks"]), len(geo["zones"])))
+
+
+PART_PADS = 4         # issue 76: the pads of parts with at most this many go into `parts` (a capacitor has two)
+
+
+def parts(board_path, origin):
+    """Issue 76: per footprint {"lib", "side" (F / B), "pos" (local mm), "rot", "courtyard": [[x, y]] in the footprint's
+    own frame (top side, rotation 0; None without one), and for a part of at most PART_PADS pads "pads": [{"num",
+    "net", "pos" (own frame), "size", "angle" (the pad's own turn in that frame), "shape", "rr" (corner radius)}]}.
+    The board is read again and each footprint turned to the top side at rotation 0 in memory (nothing is saved):
+    pcbnew gives the own frame no other way. planning.fanout.data.part_xy puts a point of that frame back on the
+    board (docs/tools.md K154)."""
+    import pcbnew
+    from pcbnew import ToMM
+    b = pcbnew.LoadBoard(os.path.abspath(board_path))
+    out = {}
+    for f in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+        ref = f.GetReference()
+        back = f.GetLayer() == pcbnew.B_Cu
+        c0 = f.GetPosition()
+        rec = {"lib": f.GetFPID().GetUniStringLibId(), "side": "B" if back else "F",
+               "pos": [r4(ToMM(c0.x) - origin[0]), r4(ToMM(c0.y) - origin[1])], "rot": r4(f.GetOrientationDegrees())}
+        if back:
+            f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        f.SetOrientationDegrees(0)
+        c = f.GetPosition()
+        f.BuildCourtyardCaches()
+        cy = f.GetCourtyard(pcbnew.F_CrtYd)
+        rec["courtyard"] = None
+        if cy.OutlineCount():
+            o = cy.Outline(0)
+            rec["courtyard"] = [[r4(ToMM(o.CPoint(i).x - c.x)), r4(ToMM(o.CPoint(i).y - c.y))] for i in range(o.PointCount())]
+        pads = list(f.Pads())
+        if len(pads) <= PART_PADS:
+            rec["pads"] = []
+            for p in pads:
+                lay = p.GetLayerSet().CuStack()
+                l0 = lay[0] if len(lay) else pcbnew.F_Cu
+                shape = {pcbnew.PAD_SHAPE_RECT: "rect", pcbnew.PAD_SHAPE_ROUNDRECT: "roundrect",
+                         pcbnew.PAD_SHAPE_CIRCLE: "circle", pcbnew.PAD_SHAPE_OVAL: "oval"}.get(p.GetShape(l0), "other")
+                rr = 0.0
+                if shape == "roundrect":
+                    rr = ToMM(p.GetRoundRectCornerRadius(l0))
+                elif shape in ("circle", "oval"):
+                    rr = min(ToMM(p.GetSizeX()), ToMM(p.GetSizeY())) / 2
+                rec["pads"].append({"num": p.GetNumber(), "net": p.GetNetname(),
+                                    "pos": [r4(ToMM(p.GetPosition().x - c.x)), r4(ToMM(p.GetPosition().y - c.y))],
+                                    "size": [r4(ToMM(p.GetSizeX())), r4(ToMM(p.GetSizeY()))],
+                                    "angle": r4(p.GetOrientationDegrees()), "shape": shape, "rr": r4(rr)})
+        out[ref] = rec
+    return out
 
 
 def main(argv):

@@ -27,11 +27,15 @@ gap_from) stops it with exit 2. [shifts] adds a block's (dx, dy) to the parts it
 plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project file next to
 the board keeps its bytes (SaveBoard rewrites it).
 
+Issue 76: the parts of fan.toml [[bga.<ref>.cap]] (back-side capacitors) are the fan-out's to place (its draw step in
+the route step): this step neither places nor parks them, names them in its line ("placed by the fan-out"), and refuses
+a place.toml position for one of them.
+
 A board with a core block (board.toml [core], issue 71) places the block's parts too: core/place.toml in the block's
 coordinates (its [parts], [bodies], [rule_areas] with its own margin, [pads]), moved by [core] origin
 (core.config `cfg.placement()`); the block's parts are placed first, so a board part may stand beside one of them.
 """
-import json, math, os, sys
+import fnmatch, json, math, os, sys
 
 from Tools.KiCadDesignTools.core import config, uuids
 from Tools.KiCadDesignTools.placement import ball_field
@@ -112,6 +116,21 @@ class Plan:
                     for _ref2, _v in (_r or {}).get("placed", {}).items():
                         place[_ref2] = tuple(_v)
         self.place = place
+        # issue 76: the back-side capacitors of fan.toml [[bga.<ref>.cap]] are the fan-out's to place (its draw step):
+        # not here, and a position written for one of them in place.toml is an error
+        from Tools.KiCadDesignTools.planning.fanout import data as fan_data
+        self.by_fanout = fan_data.cap_patterns(cfg)
+        bad = sorted(r for r in d["parts"] if any(fnmatch.fnmatchcase(r, p) for p in self.by_fanout))
+        if bad:
+            raise config.ConfigError("%s: [parts] gives %s a position, but fan.toml [[bga.<ref>.cap]] has the fan-out place %s "
+                                     "(issue 76): take %s out of [parts]" % (DATA, " ".join(bad), "it" if len(bad) == 1 else "them",
+                                                                            "it" if len(bad) == 1 else "them"))
+        for r in [r for r in place if any(fnmatch.fnmatchcase(r, p) for p in self.by_fanout)]:
+            del place[r]                                     # (the [fan] block plan's caps of an earlier tool)
+
+    def fanout_parts(self, refs):
+        """Issue 76: of the board's parts, those the fan-out places (fan.toml [[bga.<ref>.cap]] refs)."""
+        return sorted(r for r in refs if any(fnmatch.fnmatchcase(r, p) for p in self.by_fanout))
 
     def size(self, ref, rot):
         """The package body (w, h) of ref at rotation rot (a multiple of 90 degrees)."""
@@ -307,7 +326,8 @@ def main(argv):
     for ref in plan.mask_zero:
         for pad in fps[ref].Pads():
             pad.SetLocalSolderMaskMargin(0)
-    park(board, [fp for ref, fp in fps.items() if ref not in PLACE and not ref.startswith(plan.park_skip)], plan)
+    by_fanout = plan.fanout_parts(fps)                       # issue 76: left where they stand, the fan-out places them
+    park(board, [fp for ref, fp in fps.items() if ref not in PLACE and ref not in by_fanout and not ref.startswith(plan.park_skip)], plan)
     # Everything that is read from the board is read above: after the first board.Remove() pcbnew's
     # collections are unusable in this process (docs/tools.md), so the old outline and rule areas are
     # listed first, removed together, and only then are the new ones added.
@@ -326,7 +346,9 @@ def main(argv):
     if keep is not None:
         with open(pro, "wb") as f:
             f.write(keep)
-    msg = "placed %d parts, parked %d; board %g x %g mm" % (len(PLACE), len(fps) - len(PLACE), plan.width, plan.height)
+    msg = "placed %d parts, parked %d; board %g x %g mm" % (len(PLACE), len(fps) - len(PLACE) - len(by_fanout), plan.width, plan.height)
+    if by_fanout:                                            # issue 76
+        msg += "; placed by the fan-out (由扇出摆放, fan.toml [[bga.<ref>.cap]]): %d (%s)" % (len(by_fanout), " ".join(by_fanout))
     for name, (x, y), r in plan.beside_parts:
         msg += "; %s at (%.2f, %.2f) rot %d" % (name, x, y, r)
     print(msg)

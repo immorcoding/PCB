@@ -38,10 +38,15 @@ nodes (docs/tools.md K145).
 Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
 tie's are (before, the number was taken for a ball and every product with links was refused).
 
+Issue 76: the back-side capacitors of fan_geom.json "capacitors" are placed first (pcbnew: each turned to its side,
+orientation and position, every pad checked against the product's (CAP_TOL) and its net; the board saved, the project
+file kept byte for byte, as the place step does), then the copper is written as above (their stubs among it, role
+"cap", no ball checked).
+
 Exit code: 0 written; 2 data (no product, another part, KiCad's lock); 3 --check: the product is not what the
 geometry step gives.
 """
-import argparse, os, re, sys
+import argparse, math, os, re, sys
 
 from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data, read
@@ -104,7 +109,7 @@ def copper(fan, board):
                 kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
             elif t["net"] in lat_group and t["layer"] == D["pad_layer"]:
                 kgroups[lat_group[t["net"]]][1].extend(range(len(segs), len(segs) + len(t["w"])))
-            for name in balls_of(t["ball"]):
+            for name in ([] if t["role"] == "cap" else balls_of(t["ball"])):      # issue 76: a capacitor's stub
                 if name not in pads or (pads[name].net or None) != t["net"]:
                     raise read.ReadError("%s.%s carries %s on the board, the fan-out was made for %s: run assign and geometry again" % (
                         ref, name, pads[name].net if name in pads else "no pad", t["net"]))
@@ -116,6 +121,68 @@ def copper(fan, board):
         for v in D["vias"]:
             vias.append((v["net"], fan.at(ref, v["pos"]), v["size"], v["drill"], False))
     return segs, vias, [g for g in kgroups if len(g[1]) > 1]
+
+
+CAP_TOL = 2e-4        # mm: a capacitor's pad on the board this near where the product puts it (issue 76)
+PARK_ABOVE, PARK_STEP = 6.0, 2.5    # mm: the capacitors not placed, in a row this far above the board's outline
+
+
+def place_caps(board_path, origin, fan, caps):
+    """Issue 76: the capacitors the fan-out placed (fan_geom.json "capacitors"), each turned to its side, orientation
+    and position (pcbnew; the board saved, the project file next to it kept byte for byte, as the place step does).
+    Each pad must then stand where the product puts it (CAP_TOL) and carry its net, else nothing is saved. -> a line."""
+    import pcbnew
+    from pcbnew import FromMM, ToMM, VECTOR2I
+    board = pcbnew.LoadBoard(os.path.abspath(board_path))
+    fps = {f.GetReference(): f for f in board.GetFootprints()}
+    moved = 0
+    for ref, c in caps:
+        f = fps.get(c["ref"])
+        if f is None:
+            raise read.ReadError("capacitor %s of %s is not on the board" % (c["ref"], ref))
+        if c.get("lib") and f.GetFPID().GetUniStringLibId() != c["lib"]:
+            raise read.ReadError("%s is %s on the board, the fan-out was made for %s: run bga_dump, assign and geometry again" % (
+                c["ref"], f.GetFPID().GetUniStringLibId(), c["lib"]))
+        back = c["side"] == "B"
+        if (f.GetLayer() == pcbnew.B_Cu) != back:
+            f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        f.SetOrientationDegrees(float(c["theta"]))
+        x, y = fan.at(ref, c["pos"])
+        f.SetPosition(VECTOR2I(FromMM(origin[0] + x), FromMM(origin[1] + y)))
+        pads = {p.GetNumber(): p for p in f.Pads()}
+        for q in c["pads"]:
+            p = pads.get(q["num"])
+            want = fan.at(ref, q["centre"])
+            if p is None or p.GetNetname() != q["net"]:
+                raise read.ReadError("%s pad %s: %s on the board, %s in the fan-out" % (c["ref"], q["num"], p.GetNetname() if p else "no pad", q["net"]))
+            got = (ToMM(p.GetPosition().x) - origin[0], ToMM(p.GetPosition().y) - origin[1])
+            if math.hypot(got[0] - want[0], got[1] - want[1]) > CAP_TOL:
+                raise read.ReadError("%s pad %s lands at (%.4f, %.4f), the fan-out has it at (%.4f, %.4f): the footprint differs from "
+                                     "the geometry's (run bga_dump, assign and geometry again)" % (c["ref"], q["num"], *got, *want))
+        moved += 1
+    # the entries' parts the fan-out did not place: off the board on the top side (a row above the board's outline; the
+    # place step parks below it), never left where an earlier draw put them (they would overlap the ones placed now)
+    parked = sorted({r for ref in fan.refs for r in fan.prod["bga"][ref].get("capacitors", {}).get("unplaced", [])}, key=data._ref_key)
+    if parked:
+        bb = board.GetBoardEdgesBoundingBox()
+        x, y = bb.GetLeft(), bb.GetTop() - FromMM(PARK_ABOVE)
+        for r in parked:
+            f = fps.get(r)
+            if f is None:
+                continue
+            if f.GetLayer() == pcbnew.B_Cu:
+                f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+            f.SetOrientationDegrees(0.0)
+            f.SetPosition(VECTOR2I(x, y))
+            x += FromMM(PARK_STEP)
+    pro = os.path.splitext(board_path)[0] + ".kicad_pro"
+    keep = open(pro, "rb").read() if os.path.isfile(pro) else None
+    pcbnew.SaveBoard(os.path.abspath(board_path), board)
+    if keep is not None:
+        with open(pro, "wb") as fh:
+            fh.write(keep)
+    return "%d capacitors placed on the %s side (%s)%s" % (moved, caps[0][1]["side"], " ".join(c["ref"] for _, c in caps),
+                                                          "; %d not placed, parked above the board (%s)" % (len(parked), " ".join(parked)) if parked else "")
 
 
 def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, log=print):
@@ -144,6 +211,13 @@ def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, lo
     board_path = board_path or cfg.pcb
     if not os.path.isfile(board_path):
         raise read.ReadError("no board %s" % board_path)
+    pre =read.load(cfg.dir, geom=path)                     # issue 76: the capacitors first (pcbnew), then the copper
+    caps = [(ref, c) for ref in pre.refs for c in pre.prod["bga"][ref].get("capacitors", {}).get("placed", [])]
+    if caps:
+        from Tools.KiCadDesignTools.core import heavy
+        if heavy.kicad_lock(os.path.dirname(os.path.abspath(board_path))) and not ignore_lock:
+            raise read.ReadError("KiCad has this project open (~*.lck next to the board): nothing was written")
+        log("fanout draw: %s" % place_caps(board_path, cfg.origin, pre, caps))
     b = Board(board_path, cfg.origin)
     if b.locked() and not ignore_lock:
         raise read.ReadError("KiCad has this project open (~*.lck next to the board): nothing was written")

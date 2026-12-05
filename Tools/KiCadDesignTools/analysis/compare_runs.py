@@ -36,7 +36,9 @@ pad layer (fanout_check.json practice.planes.<net>.pieces, fan_geom.json mesh.<n
 Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a way out (escape_*.json: every
 status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out), and (issue 179) per BGA
 and plane net the share of its pad-layer copper on the 45 degree lattice (practice.planes.<net>.on_lattice, fan_geom.json
-mesh.<net>.on_lattice). Everything else
+mesh.<net>.on_lattice), and (issue 76) the back-side capacitors placed (fanout_check.json practice.caps.placed,
+fan_assign.json capacitors.totals.placed; those reaching into the outer signal rings, in_rings, lower is better).
+Everything else
 (lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
 missing on one side counts as 0.
 On trial (listed_only(), RTE-20): lower is better, but a value that moved the wrong way is listed apart ("试行指标变差",
@@ -241,7 +243,15 @@ def direction(f, key, x, y):
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.practice\.planes\..+\.on_lattice", key):
             return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.placed", key):                                 # issue 76
+            return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.in_rings", key):
+            return LOWER
         return HIGHER if re.fullmatch(r"bga\.[^.]+\.balls_out", key) else None
+    if name == "fan_assign.json":                         # issue 76: the assignment's back-side capacitors
+        if re.fullmatch(r"bga\.[^.]+\.capacitors\.totals\.placed", key):
+            return HIGHER
+        return LOWER if re.fullmatch(r"bga\.[^.]+\.capacitors\.totals\.in_rings", key) else None
     if name == "fan_geom.json":                           # issue 175: the geometry step's product, where a run has it
         if re.fullmatch(r"bga\.[^.]+\.steps\.[^.]+\.[^.]+\.changes", key):                         # issue 177
             return LOWER

@@ -85,6 +85,14 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               end). For such a net a ball's own copper also ends where two of its tracks meet outside the pads and vias
               (the lattice's nodes: what lies beyond is the lattice's, no ball's dog-bone), and `corner` leaves out the
               lattice's nodes (its crossings and turns at the sites and positions; DRC's corner_angle still reports them)
+Issue 76, only for a BGA with [[bga.<ref>.cap]] entries:
+  caps        a capacitor of the entries standing on the side opposite the balls inside the rule area: a pad not
+              joined to a via of its net (the via's centre in the pad, its copper over the pad, or a track of its net
+              from the pad to the via), another net's track on that layer through its courtyard or via with its centre
+              in it, a pad nearer than the clearance to another net's track on that layer or via, two courtyards that
+              overlap. The capacitors' stubs are left out of the strips' count (capacity). "caps" and practice.caps
+              (placed, in_rings, in / touch / stub per pad; compare_runs: fewer placed or more in the rings is worse);
+              [reference.<ref>] caps compares placed, in_pad, touch, stub.
 Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
 45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
 in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]
@@ -121,14 +129,15 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
          "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突",
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
-         "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头"}
+         "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
+         "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -304,7 +313,11 @@ class Copper:
                 if y in seen:
                     continue
                 at = J.get((x, y))
-                if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
+                # issue 76: only a pad on the track's own layer ends the way (a back-side capacitor's pad round a via of
+                # the net is no end of a ball's dog-bone on the pad layer: K158)
+                lay = self.segs[x[1]][1] if x[0] == "s" else None
+                if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1
+                                          and (q.layers is None or lay is None or lay in q.layers)):
                     continue
                 if at is not None and x[0] == "s" and y[0] == "s" and (lattice or on_via(at)):
                     continue
@@ -360,6 +373,7 @@ def load(board_dir, board_path=None, fan=None):
            "areas": {n: {"rect": list(a["rect"])} for n, a in b.areas.items()
                      if a["is_rect"] and (pr.area_names is None or n in pr.area_names)},
            "rules": dict(pr.geo_rules(), hole_clr=pr.hole_clr)}
+    geo["parts"] = board_parts(b)                            # issue 76: the capacitors' parts, as the board has them
     P = data.load(cfg.dir, fan_path, geo=geo)
     decls = cfg.get("pairs.group", [])
     try:
@@ -368,6 +382,91 @@ def load(board_dir, board_path=None, fan=None):
     except len_rules.DataError as e:
         raise data.FanError(str(e))
     return cfg, P, b, pr, bases
+
+
+def board_parts(b):
+    """Issue 76: geo.json's `parts` from the board snapshot (the footprint's frame from its position, turn and side:
+    data.part_local), enough for data.load to find the capacitors and their nets; the check itself reads the copper."""
+    out = {}
+    for ref, f in b.fp.items():
+        back = f.get("side") == "B"
+        loc = lambda p: [round(v, 4) for v in data.part_local(p, f["pos"], f["rot"], back)]
+        pads = b.by_ref.get(ref, [])
+        out[ref] = {"lib": f["lib"], "side": f.get("side"), "pos": list(f["pos"]), "rot": f["rot"],
+                    "courtyard": [loc(p) for p in f["crt"]] if f.get("crt") else None}
+        if len(pads) <= 4:
+            out[ref]["pads"] = [{"num": p.num, "net": p.net, "pos": loc(p.pos), "size": [round(p.box[2] - p.box[0], 4), round(p.box[3] - p.box[1], 4)],
+                                 "angle": 0.0, "rr": 0.0} for p in pads]
+    return out
+
+
+def caps_item(P, B, b, cu, rect, fail):
+    """Issue 76, the item `caps`: the capacitors of the [[bga.<ref>.cap]] entries that stand on the side opposite the
+    balls within the rule area: each pad joined to a via of its net (the via's centre in the pad, its copper over the
+    pad, or a track of the pad's net on that layer from the pad to the via), no other net's track on that layer through
+    the courtyard nor via with its centre in it, a pad no nearer than the clearance to another net's track on that layer
+    or via, no two courtyards overlapping. -> (the numbers for the report and compare_runs, the indices of the
+    capacitors' stubs in cu.segs: not the strips' business)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    L, side = B.cap_layer, ("B" if B.cap_layer != "L1" else "F")
+    s = B.rules["clearance"]
+    inside = lambda p: rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
+    placed, absent, stub_segs, courts = [], [], set(), []
+    pdist = lambda p, poly: 0.0 if caps.in_poly(p, poly) else min(caps.seg_pt(p, a, c) for a, c in zip(poly, poly[1:] + poly[:1]))
+    for c in B.cap_parts:
+        f = b.fp.get(c["ref"])
+        if f is None or f.get("side") != side or not inside(f["pos"]):
+            absent.append(c["ref"])
+            continue
+        court = [tuple(p) for p in (f.get("crt") or [])]
+        courts.append((c["ref"], court))
+        rec = {"ref": c["ref"], "pos": pt(f["pos"]), "rot": f["rot"], "pads": []}
+        for p in b.by_ref.get(c["ref"], []):
+            k = cu.pad_key[id(p)]
+            poly = [tuple(q) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])])]
+            got = cu.reach(p.net, ("p", k), lambda x: x[0] == "s")
+            stub_segs |= {k_ for t, k_ in got if t == "s"}
+            way = None                                       # in, else touch, else a stub to a via
+            near = [cu.vias[k_] for k_ in cu.by_net[p.net]["v"] if abs(cu.vias[k_][1][0] - p.pos[0]) < 2 and abs(cu.vias[k_][1][1] - p.pos[1]) < 2]
+            if any(caps.in_poly(q, poly) for _, q, d, _h in near):
+                way = "in"
+            elif any(pdist(q, poly) < d / 2 - EPS for _, q, d, _h in near):
+                way = "touch"
+            elif any(t == "v" for t, _ in got):
+                way = "stub"
+            rec["pads"].append({"num": p.num, "net": p.net, "way": way})
+            if way is None:
+                fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "no via", "pos": pt(p.pos)})
+            for k_, (n, lay, a, e, w) in enumerate(cu.segs):
+                if n != p.net and lay == L and abs(a[0] - p.pos[0]) < 3 and abs(a[1] - p.pos[1]) < 3:
+                    g = min(caps.seg_seg(a, e, x, y) for x, y in zip(poly, poly[1:] + poly[:1])) if not (caps.in_poly(a, poly) or caps.in_poly(e, poly)) else 0.0
+                    if g - w / 2 < s - EPS:
+                        fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "track of %s %.4f mm" % (n, g - w / 2), "pos": pt(a)})
+            for n, q, d, _h in cu.vias:
+                if n != p.net and abs(q[0] - p.pos[0]) < 2 and abs(q[1] - p.pos[1]) < 2 and pdist(q, poly) - d / 2 < s - EPS:
+                    fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "via of %s %.4f mm" % (n, pdist(q, poly) - d / 2), "pos": pt(q)})
+        if court:
+            for n, lay, a, e, w in cu.segs:
+                if n not in (c["rail"], c["gnd"]) and lay == L and abs(a[0] - f["pos"][0]) < 3 and abs(a[1] - f["pos"][1]) < 3 \
+                        and caps.poly_seg(court, a, e) < w / 2 - EPS:
+                    fail["caps"].append({"ref": c["ref"], "what": "track of %s under the body" % n, "pos": pt(a)})
+            for n, q, d, _h in cu.vias:
+                if n not in (c["rail"], c["gnd"]) and caps.in_poly(q, court):
+                    fail["caps"].append({"ref": c["ref"], "what": "via of %s inside the courtyard" % n, "pos": pt(q)})
+        x, y = f["pos"][0] - B.centre[0], f["pos"][1] - B.centre[1]
+        depth = lambda q: min((B.ncol * B.px / 2 - abs(q[0] - B.centre[0])) / B.px, (B.nrow * B.py / 2 - abs(q[1] - B.centre[1])) / B.py)
+        rec["in_rings"] = any(depth(q) < P.caps["signal_rings"] - EPS for p in b.by_ref.get(c["ref"], [])
+                              for q in (p.poly or [p.pos]))
+        placed.append(rec)
+    for i, (ra, pa) in enumerate(courts):
+        A = caps.rect_of(pa)
+        for rb, pb in courts[i + 1:]:
+            Bx = caps.rect_of(pb)
+            if A is not None and Bx is not None and A.meets(Bx):
+                fail["caps"].append({"ref": ra, "what": "courtyard overlaps %s" % rb, "pos": pt(A.c)})
+    ways = collections.Counter(p["way"] for r in placed for p in r["pads"])
+    return ({"wanted": len(B.cap_parts), "placed": len(placed), "absent": absent, "in_rings": sum(1 for r in placed if r["in_rings"]),
+             "in": ways.get("in", 0), "touch": ways.get("touch", 0), "stub": ways.get("stub", 0), "parts": placed}, stub_segs)
 
 
 def rule_area(b, pr, B):
@@ -404,6 +503,8 @@ def used_more(B):
         kinds |= {"placeholder", "plan"}                    # issue 173: plan
     if lattice_of(B):
         kinds.add("lattice")                                # issue 179
+    if B.cap_parts:
+        kinds.add("caps")                                   # issue 76
     return tuple(k for k in MORE if k in kinds)
 
 
@@ -541,6 +642,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     pad_ball = {v: n for n, v in pad_item.items()}
     more = used_more(B)
     fail = {k: [] for k in KINDS + more}
+    cap_res = None
     balls = {}
     lattice_nets = lattice_of(B)                                 # issue 179
     own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
@@ -718,9 +820,12 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 site_via[i, j] = (k, keep)
         elif not outside(p, field):
             off_site.append({"net": cu.vias[k][0], "pos": pt(p)})
-    # strips: tracks through each against its room
+    # strips: tracks through each against its room (issue 76: the capacitors' stubs are not the strips' business)
+    cap_res, cap_segs = caps_item(P, B, b, cu, rect, fail) if B.cap_parts else (None, set())
     on_layer = collections.defaultdict(list)
     for k, (n, lay, a, c, _) in enumerate(cu.segs):
+        if k in cap_segs:
+            continue
         bx = _box(a, c)
         if bx[2] >= field[0] and bx[0] <= field[2] and bx[3] >= field[1] and bx[1] <= field[3]:
             on_layer[lay].append(k)
@@ -895,6 +1000,10 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
     if pair_info:                                                # issue 181: the pairs with a width change (compare_runs)
         res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
+    if cap_res is not None:                                  # issue 76
+        res["caps"] = cap_res
+        res["practice"]["caps"] = {"placed": cap_res["placed"], "in_rings": cap_res["in_rings"], "in": cap_res["in"],
+                                   "touch": cap_res["touch"], "stub": cap_res["stub"]}
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
@@ -1129,6 +1238,9 @@ def compare(got, ref):
                 row("%s %s" % (net, name), mine.get(k) if mine else None, d[k], count=k not in ("on_lattice", "thin_mm"))
     if "track_gap" in ref:
         row("信号线到线的最小间距", got["track_gap"], ref["track_gap"], count=False)
+    for k, name in (("placed", "背面电容摆上的颗数"), ("in_pad", "电容焊盘：孔在焊盘内"), ("touch", "电容焊盘：搭接"), ("stub", "电容焊盘：短线")):
+        if k in ref.get("caps", {}):                         # issue 76
+            row(name, (got.get("caps") or {}).get("in" if k == "in_pad" else k), ref["caps"][k])
     return {"boards": ref["boards"], "tol": ref["tol"], "rows": rows, "far": sum(1 for r in rows if r["far"])}
 
 
@@ -1189,6 +1301,11 @@ def report(res):
         w("通道：用到的 %s；正好满的 %d 条（只列出）" % ("，".join("%s %d 条" % kv for kv in sorted(D["strips_used"].items())) or "无", D["strips_full"]))
         if "via_only" in D:
             w("只要过孔的球：%d 个，接到自己过孔的 %d 个" % (D["via_only"]["balls"], D["via_only"]["with_via"]))
+        if "caps" in D:                                      # issue 76
+            Q = D["caps"]
+            w("背面电容：清单 %d 颗，在背面规则区内 %d 颗（进最外圈 %d 颗）；焊盘接过孔 孔在焊盘内 %d、搭接 %d、短线 %d%s" % (
+                Q["wanted"], Q["placed"], Q["in_rings"], Q["in"], Q["touch"], Q["stub"],
+                "；不在：" + " ".join(Q["absent"]) if Q["absent"] else ""))
         for net, s in D.get("planes", {}).items():
             w("平面网络 %s：球 %d，过孔 %d（要 >= %d），有自己狗骨 %d，经连线到过孔 %d%s" % (
                 net, s["balls"], s["vias"], s["need"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))
@@ -1233,6 +1350,8 @@ def report(res):
                                                          "经 %d 步连线才到过孔" % f["steps"] if f["steps"] else "连线也到不了过孔", f["reach"]))
                 elif k in ("no_exit", "no_via", "via_only"):
                     w("  %s %s（%.4f, %.4f）" % (f["ball"], f["net"], f["pos"][0], f["pos"][1]))
+                elif k == "caps":                            # issue 76
+                    w("  %s%s（%.4f, %.4f）：%s" % (f["ref"], " 焊盘 %s %s" % (f["pad"], f["net"]) if "pad" in f else "", f["pos"][0], f["pos"][1], f["what"]))
                 elif k == "ratio":
                     w("  %s：%d 个球，过孔 %d 个，要 %d 个（差 %d）" % (f["net"], f["balls"], f["vias"], f["need"], f["need"] - f["vias"]))
                 elif k == "per_via":

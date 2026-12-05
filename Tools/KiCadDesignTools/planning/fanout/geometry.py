@@ -132,6 +132,12 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              `lattice`: an orthogonal ball-to-ball track or a loose end of such a net; the item `corner` leaves out the
              lattice's own nodes (its crossings and 90 degree turns there, which DRC's corner_angle still reports).
              Without mesh = "lattice" the product is as before.
+  issue 76   the back-side capacitors the assignment placed: their stubs as tracks (role "cap", named "cap:<ref>", on
+             the capacitors' layer) and "capacitors" ({"layer", "side", "placed": [{"ref", "lib", "pos", "theta", "side",
+             "layer", "pads", "court"}], "stubs"}: what the draw step places); a new finding `caps`: a pad or stub nearer
+             than the clearance to another net's track on that layer or to another net's via (hole to copper; a
+             placeholder's planned via too), another net's track under a courtyard, a pad without its via, two
+             courtyards overlapping. Without capacitors the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -1471,6 +1477,8 @@ def draw_bga(P, B, D):
                     problem("hole", "%s: track of %s (%s) %.4f mm from the hole of the via of %s (%s) (hole to copper %.4f)" % (
                         x.layer, x.net, x.ball, (dist - rhole) / G, o[2], ", ".join(via_balls[o[1]]), h2c / G), x.layer, o[1],
                         [x.ball] if "-" not in x.ball else [])
+    # issue 76: the back-side capacitors (their stubs drawn, their pads and courtyards against the copper as drawn)
+    cap_tracks, cap_rec = ([], None) if not D.get("capacitors") else _caps_drawn(B, D["capacitors"], segs, via_at, plan_via, problem)
     # issue 173: the placeholders' plan against the copper as drawn (finding `plan`, as the fan-out check's item of the
     # name on the board): a planned via nearer to a track or via than the rules allow (any layer: its pad the
     # clearance, its hole the hole to copper); a dog-bone, tie, mesh dog-bone or link on the pad layer nearer to a planned
@@ -1620,7 +1628,10 @@ def draw_bga(P, B, D):
             pts.append(x.b)
             ws.append(mm(x.w))
         tracks.append({"role": role, "ball": ball, "net": items[0].net, "layer": L, "pts": [[mm(p[0]), mm(p[1])] for p in pts], "w": ws})
+    tracks += cap_tracks                                     # issue 76: role "cap", named by the capacitor
     extra_keys = {"mesh": mesh} if mesh_nets or lattice_nets else {}
+    if cap_rec is not None:
+        extra_keys["capacitors"] = cap_rec
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
         extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize, [-B.ncol * h, -B.nrow * h, B.ncol * h, B.nrow * h])
     if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
@@ -1668,6 +1679,68 @@ def draw_bga(P, B, D):
                    **({"pairs_stepped": sum(1 for p in pairs if any(len(ws_) > 1 for ws_ in p["widths"]))} if pairs else {}),    # issue 181
                    **({"pairs_unit": sum(1 for p in pairs if p.get("unit")),
                        "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}})
+
+
+def _caps_drawn(B, K, segs, via_at, plan_via, problem):
+    """Issue 76: the capacitors the assignment placed (fan_assign.json "capacitors"): their stubs as tracks (role "cap",
+    named "cap:<reference>", never a ball's name, on its layer) and the record the draw step places the parts by ("placed": ref,
+    lib, pos (the footprint's origin, BGA-centre mm), theta, side, layer, pads); finding `caps` for a pad or stub nearer
+    than the clearance to another net's track on that layer or to another net's via (its pad the clearance, its hole the
+    hole to copper; a placeholder's planned via too), another net's track on that layer through a courtyard, a pad
+    without its via at its site, two courtyards that overlap."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    R = B.rules
+    clr, rvia, rhole, h2c = R["clearance"], R["via"] / 2, R["hole"] / 2, R["hole_clearance"]
+    L = K["layer"]
+    on_layer = [(mm(x.a[0]), mm(x.a[1]), mm(x.b[0]), mm(x.b[1]), mm(x.w), x.net, x.ball) for x in segs if x.layer == L]
+    vias = [((mm(v["pos"][0]), mm(v["pos"][1])), v["net"], ", ".join(v["balls"])) for v in via_at.values()]
+    vias += [((mm(pos[0]), mm(pos[1])), None, "placeholder %s" % g) for k, (pos, g) in sorted(plan_via.items()) if k not in via_at]
+    tracks, placed = [], []
+    say = lambda text, pos: problem("caps", text, L, (gi(pos[0]), gi(pos[1])), [])
+    for r in K["placed"]:
+        court = [tuple(p) for p in r["court"]]
+        pads = []
+        for k in ("rail_pad", "gnd_pad"):
+            p = r[k]
+            box = product.cap_box(p["box"])
+            pads.append({"num": p["num"], "net": p["net"], "centre": p["box"]["centre"]})
+            if tuple(p["site"]) not in via_at or via_at[tuple(p["site"])]["net"] != p["net"]:
+                say("%s pad %s (%s): no via of its net at %s" % (r["ref"], p["num"], p["net"], p["site"]), p["box"]["centre"])
+            path = [tuple(q) for q in p["path"]] if p["path"] else []
+            if path:
+                tracks.append({"role": "cap", "ball": "cap:" + r["ref"], "net": p["net"], "layer": L, "pts": [list(q) for q in path],
+                               "w": [r["width"]] * (len(path) - 1)})
+            for x0, y0, x1, y1, w_, net, ball in on_layer:
+                if net == p["net"]:
+                    continue
+                if box.seg_dist((x0, y0), (x1, y1)) - w_ / 2 < clr - 1e-6:
+                    say("%s pad %s (%s): %.4f mm from the track of %s (%s)" % (r["ref"], p["num"], p["net"], box.seg_dist((x0, y0), (x1, y1)) - w_ / 2,
+                                                                        net, ball), (x0, y0))
+                if any(caps.seg_seg(a, b, (x0, y0), (x1, y1)) - (w_ + r["width"]) / 2 < clr - 1e-6 for a, b in zip(path, path[1:])):
+                    say("%s: the stub of pad %s (%s) too near the track of %s (%s)" % (r["ref"], p["num"], p["net"], net, ball), (x0, y0))
+            for pos, net, who in vias:
+                if net == p["net"]:
+                    continue
+                d = box.dist(pos)
+                if d - rvia < clr - 1e-6 or d - rhole < h2c - 1e-6:
+                    say("%s pad %s (%s): %.4f mm from the via of %s (%s)" % (r["ref"], p["num"], p["net"], d - rvia, net, who), pos)
+                if any(caps.seg_pt(pos, a, b) - r["width"] / 2 - rvia < clr - 1e-6 or caps.seg_pt(pos, a, b) - r["width"] / 2 - rhole < h2c - 1e-6
+                       for a, b in zip(path, path[1:])):
+                    say("%s: the stub of pad %s (%s) too near the via of %s (%s)" % (r["ref"], p["num"], p["net"], net, who), pos)
+        for x0, y0, x1, y1, w_, net, ball in on_layer:
+            if net not in (r["rail"], r["gnd"]) and caps.poly_seg(court, (x0, y0), (x1, y1)) < w_ / 2 - 1e-6:
+                say("%s: the track of %s (%s) under its body" % (r["ref"], net, ball), (x0, y0))
+        placed.append({"ref": r["ref"], "lib": r["lib"], "pos": r["pos"], "theta": r["theta"], "side": K["side"], "layer": L,
+                       "pads": pads, "court": r["court"]})
+    for i, a in enumerate(K["placed"]):
+        ba = caps.rect_of([tuple(p) for p in a["court"]])
+        for b in K["placed"][i + 1:]:
+            bb = caps.rect_of([tuple(p) for p in b["court"]])
+            if ba is not None and bb is not None and ba.meets(bb):
+                say("the courtyards of %s and %s overlap" % (a["ref"], b["ref"]), a["centre"])
+    tracks.sort(key=lambda t: (data._ref_key(t["ball"][4:]), t["net"]))
+    unplaced = sorted((r["ref"] for r in K.get("not", [])), key=data._ref_key)      # the draw step parks these
+    return tracks, {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}
 
 
 LINK_STEPS = 16       # issue 169: a link is at most this many half-pitch moves long
@@ -2801,6 +2874,10 @@ def dumps(prod):
             end = "" if k == keys[-1] else ","
             if k in ("vias", "tracks", "problems", "pairs") and D[k]:
                 o.append("   %s: [\n" % j(k) + ",\n".join("    " + j(v) for v in D[k]) + "\n   ]" + end)
+            elif k == "capacitors":                          # issue 76: one capacitor per line
+                o.append('   "capacitors": {\n' + ",\n".join(
+                    ('    %s: [\n' % j(kk) + ",\n".join("     " + j(v) for v in D[k][kk]) + "\n    ]") if kk == "placed" and D[k][kk]
+                    else '    %s: %s' % (j(kk), j(D[k][kk])) for kk in sorted(D[k])) + "\n   }" + end)
             elif k == "stubs" and D[k]:
                 o.append('   "stubs": {\n' + ",\n".join("    %s: %s" % (j(n), j(v)) for n, v in D[k].items()) + "\n   }" + end)
             else:
@@ -2814,7 +2891,7 @@ def dumps(prod):
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
         "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
         "pair_gap": "差分对的间隙不对", "plan": "挡住占位计划", "lattice": "格网有正交球到球线或断头",
-        "steps": "差分对的线变了线宽"}
+        "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜"}
 
 
 def report(P, prod):
