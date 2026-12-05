@@ -254,6 +254,10 @@ class Copper:
         A = self.adj(net)
         J = self._joint.get(net, {})
         others = [self.pads[k] for k in self.by_net[net]["p"] if ("p", k) != start]
+        # issue 171: a via ends the way too where two tracks meet on it (a link of issue 169 from via to via): what
+        # lies beyond is that via's copper, not the pad's
+        vias = [self.vias[k] for k in self.by_net[net]["v"]]
+        on_via = lambda at: any(math.hypot(at[0] - p[0], at[1] - p[1]) <= d / 2 + EPS for _, p, d, _h in vias)
         seen, todo = {start}, [start]
         while todo:
             x = todo.pop()
@@ -264,6 +268,8 @@ class Copper:
                     continue
                 at = J.get((x, y))
                 if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
+                    continue
+                if at is not None and x[0] == "s" and y[0] == "s" and on_via(at):
                     continue
                 seen.add(y)
                 todo.append(y)
@@ -599,7 +605,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             pair_info.append(_pair_ends(B, cu, base, bp[0], bn[0], lp[0], rect, pad_item, P.pairs, fail["pair"],
                                         (plan or {}).get("pairs")))
     # vias of the rule area, the via sites they stand on
-    w, s, h2c = B.rules["track"], B.rules["clearance"], B.rules["hole_clearance"]
+    w, s, h2c = B.track, B.rules["clearance"], B.rules["hole_clearance"]     # issue 171: track_min, else the narrowest
     in_area = [k for k, v in enumerate(cu.vias) if not outside(v[1], rect)]
     lo, hi = at(B.site_xy(0, 0)), at(B.site_xy(B.ncol, B.nrow))
     field = (lo[0] - EPS, lo[1] - EPS, hi[0] + EPS, hi[1] + EPS)      # the ball field out to the outermost via sites

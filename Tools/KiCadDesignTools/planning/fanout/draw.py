@@ -30,6 +30,9 @@ DRC's corner check compares the two tracks of a corner (A and B), and nothing el
 shared via from the same two tracks without the via (docs/tools.md K68). A routes file that later owns the via's net
 replaces those dog-bones with its own tracks, outside the group: their corner is reported again.
 
+Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
+tie's are (before, the number was taken for a ball and every product with links was refused).
+
 Exit code: 0 written; 2 data (no product, another part, KiCad's lock); 3 --check: the product is not what the
 geometry step gives.
 """
@@ -46,6 +49,12 @@ SHARED = "fanout_shared_via"
 
 def shared_name(ref, balls):
     return "%s_%s_%s" % (SHARED, ref, "_".join(balls))
+
+
+def balls_of(name):
+    """The balls a track of the product names: "<ball>" (a lead, a dog-bone), "<ball>-<ball>" (a tie, a mesh dog-bone)
+    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board)."""
+    return name.split("#")[0].split("-")
 
 
 def copper(fan, board):
@@ -68,7 +77,7 @@ def copper(fan, board):
             sv = shared.get(t["ball"]) if t["role"] in ("bone", "mesh") else None
             if sv and sv[0] == t["net"] and sv[1] in (tuple(t["pts"][0]), tuple(t["pts"][-1])):
                 kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
-            for name in t["ball"].split("-"):
+            for name in balls_of(t["ball"]):
                 if name not in pads or (pads[name].net or None) != t["net"]:
                     raise read.ReadError("%s.%s carries %s on the board, the fan-out was made for %s: run assign and geometry again" % (
                         ref, name, pads[name].net if name in pads else "no pad", t["net"]))

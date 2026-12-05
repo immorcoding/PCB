@@ -638,7 +638,7 @@ def edge_record(B, balls, by_site, ties):
 
 
 def _build_bga(P, B, R):
-    step = B.rules["track"] + B.rules["clearance"]
+    step = B.track + B.rules["clearance"]                    # issue 171: track_min, else the narrowest
     balls, by_site = {}, collections.defaultdict(list)
     for name, b in B.balls.items():
         r = R["balls"].get(name, {})
@@ -966,7 +966,7 @@ def verify(P, prod):
                 say("pair %s / %s: layers %s / %s" % (p, q, D["balls"][p]["layer"], D["balls"][q]["layer"]))
             elif D["balls"][p]["exit"] and D["balls"][q]["exit"] and D["balls"][p]["exit"]["side"] != D["balls"][q]["exit"]["side"]:
                 say("pair %s / %s: sides %s / %s" % (p, q, D["balls"][p]["exit"]["side"], D["balls"][q]["exit"]["side"]))
-        step = B.rules["track"] + B.rules["clearance"]
+        step = B.track + B.rules["clearance"]                # issue 171: track_min, else the narrowest
         for r in D.get("pairs", []):                         # issue 160: a unit's two tracks side by side to the end
             p, q = r["balls"]
             dp, dq = D["balls"][p], D["balls"][q]
@@ -1082,7 +1082,8 @@ def report(P, prod, problems=()):
         r = D["rules"]
         w("规则值（%s）：线 %g%s，间距 %g，过孔 %g / %g，孔到铜 %g，焊盘 %g" % (
             "规则区 %s 的" % r["area"] if r.get("area") else "各规则区相同的一套", r["track"],
-            "（最宽 %g）" % r["track_max"] if r.get("track_max", r["track"]) != r["track"] else "",
+            ("（最宽 %g）" % r["track_max"] if r.get("track_max", r["track"]) != r["track"] else "") +
+            ("；单根线窄处和通道容量按 track_min %g" % r["track_min"] if "track_min" in r else ""),     # issue 171
             r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"]))
         w("通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 %s 焊盘之间 %s，其余层过孔之间 %s" % (
             B.pad_layer, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]))
