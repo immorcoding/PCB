@@ -73,9 +73,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # references' range, and (counts) by more than 2
     rings = {"1": [87, 88]}          # signal balls straight from the pad on the pad layer, per ring
     [reference.U1.planes.GND]        # per plane net: vias of its balls, pieces of its balls on the pad layer, the
-    vias = [179, 188]                # largest piece's balls
-    pieces = [14, 15]
-    largest = [194, 193]
+    vias = [179, 188]                # largest piece's balls; issue 179: the share of its pad-layer copper in the ball
+    pieces = [14, 15]                # field on the 45 degree lines through the ball centres, the orthogonal ball-to-
+    largest = [194, 193]             # ball ties, the length of its tracks thinner than `tie` (mm)
+    on_lattice = [0.82, 0.83]
+    ortho = [2, 2]
+    thin_mm = [58.8, 48.9]
     [pairs]                          # (issue 160) how a differential pair leaves as one unit; which nets are pairs
                                      # is board.toml's [[pairs.group]] alone (any other key here is refused)
     join = 1.0                       # mm: each of the two tracks runs alone from its pad (or via) at most this far,
@@ -151,10 +154,22 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones through an empty via site (HDG p.172, p.175: the "井" pattern); nothing
                                      # assigned moves. The products and reports give each such net's pieces on the
                                      # pad layer. Needs `tie` (their width)
+                                     # (issue 179) mesh = "lattice" instead: the official boards' 45 degree diamond
+                                     # lattice (geometry.py, issue 179): half-diagonals from the net's balls and the
+                                     # positions without a ball to the corner sites that are empty or hold a via of the
+                                     # net, where clear (`tie`, then `thin`, then the narrowest); no orthogonal ball-to-
+                                     # ball tie (the assignment's ties of these nets diagonal only: with reach, [cost]
+                                     # plane_via is needed); no loose end; crossings at empty sites and positions
+    thin = [0.127, 0.1016]           # (issue 179, mesh = "lattice") the widths tried in turn where `tie` is not clear, then
+                                     # the rule area's narrowest; [] or absent: the narrowest alone; false: nothing
+                                     # thinner than `tie` for these nets (the big supplies)
     link = true                      # (issue 169, needs mesh) then links join the net's pieces through the positions
                                      # without a ball and the empty via sites (the official boards' way, K129): 45
                                      # degree and straight pieces, turns of 45 at most, no branch, clear of all other
-                                     # copper and of the placeholders' planned paths; `tie` wide, else the track
+                                     # copper and of the placeholders' planned paths; `tie` wide, else the track.
+                                     # With mesh = "lattice" (issue 179): straight 0 / 90 degree thin lines along a row
+                                     # of via sites or a column of empty positions (one 45 degree bend at most) join
+                                     # what the lattice left apart from the net's largest piece
     [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net
@@ -209,7 +224,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "tie_gain": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
-REF_PLANE = ("vias", "pieces", "largest")
+REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm")     # issue 179: the last three
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
@@ -868,21 +883,45 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link"}
+        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link", "thin"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link (%s)" % (where, ref, sorted(set(pl))))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link, thin (%s)" % (where, ref, sorted(set(pl))))
         d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
         d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
         if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
             raise FanError("%s: plane %s: ratio %g (>= 1), per_via %d (>= 1), reach %d (>= 0)" % (where, pl["nets"], d["ratio"], d["per_via"], d["reach"]))
         if d["reach"] > REACH_MAX:
             raise FanError("%s: plane %s: reach = %d is not supported (at most %d)" % (where, pl["nets"], d["reach"], REACH_MAX))
-        d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, bool(pl.get("mesh", False))
+        mesh = pl.get("mesh", False)
+        if mesh not in (True, False, "lattice"):             # issue 179: "lattice", the official boards' 45 degree lattice
+            raise FanError("%s: plane %s: mesh = %r (true, false or \"lattice\")" % (where, pl["nets"], mesh))
+        d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, mesh
         if d["mesh"] and spec.get("tie") is None:
-            raise FanError("%s: plane %s: mesh = true joins balls by ties: `tie` (their width) is missing" % (where, pl["nets"]))
+            raise FanError("%s: plane %s: mesh = %s joins balls on the pad layer: `tie` (their width) is missing" % (
+                where, pl["nets"], "\"lattice\"" if mesh == "lattice" else "true"))
         d["link"] = bool(pl.get("link", False))              # issue 169: links through empty positions and sites
         if d["link"] and not d["mesh"]:
             raise FanError("%s: plane %s: link = true is part of the mesh pass: mesh = true is missing" % (where, pl["nets"]))
+        # issue 179: the lattice's ties are diagonal only, which the model offers with [cost] plane_via alone
+        if mesh == "lattice" and d["reach"] and P.cost["plane_via"] is None:
+            raise FanError("%s: plane %s: mesh = \"lattice\" with reach = %d ties balls diagonally only (no orthogonal tie, "
+                           "issue 179), and the model offers diagonal ties with [cost] plane_via alone (issue 167): write "
+                           "[cost] plane_via (0 too)" % (where, pl["nets"], d["reach"]))
+        # issue 179: thin = [widths] tried in turn where `tie` is not clear (then the rule area's narrowest); [] = only
+        # the narrowest; false = no thinner track than `tie` for these nets
+        thin = pl.get("thin", [])
+        if "thin" in pl and mesh != "lattice":
+            raise FanError("%s: plane %s: thin is the lattice's (mesh = \"lattice\")" % (where, pl["nets"]))
+        if thin is False:
+            d["thin"] = False
+        elif isinstance(thin, list) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in thin):
+            d["thin"] = [float(v) for v in thin]
+            low = [v for v in d["thin"] if v < w - 1e-9 or v <= 0]
+            if low:
+                raise FanError("%s: plane %s: thin %s: below the narrowest track of rule area %s, %g" % (
+                    where, pl["nets"], low, hit[0] if hit else "(the one set)", w))
+        else:
+            raise FanError("%s: plane %s: thin = %r (a list of widths, or false)" % (where, pl["nets"], thin))
         B.planes.append(d)
     for b in B.balls.values():
         if b.kind == "plane":
@@ -1070,6 +1109,8 @@ def _bga(P, ref, spec, geo, fan):
     for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         b = B.balls[name]
         if b.kind != "plane" or b.policy is None or not B.planes[b.policy]["reach"]:
+            continue
+        if B.planes[b.policy]["mesh"] == "lattice":         # issue 179: no orthogonal ball-to-ball tie (R5)
             continue
         for q in ((c + 1, r), (c, r + 1)):
             o = B.balls.get(B.at.get(q))
