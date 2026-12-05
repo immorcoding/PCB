@@ -889,10 +889,41 @@ def steps177(root, bad):
     return "issue 177 on the board: " + "; ".join(said) + ", DRC clean"
 
 
+def lattice179(root, bad):
+    """Issue 179: lattice.py's synthetic cases (the product), then BOARD (the block of lattice.py with a via of its own
+    for every GND ball, per_via 4) drawn onto a board: the fan-out check reading the board finds what the product has
+    (GND one piece of 8, on the lattice 100 %, no orthogonal ball-to-ball track, the same tracks thinner than `tie`),
+    its new item `lattice` (orthogonal ball-to-ball, loose ends) and `corner` (the lattice's crossings and turns at its
+    nodes are not counted) pass, every other item too; the DRC has no clearance, hole clearance, short, crossing or
+    short-segment finding. Its track_angle reports are the lattice's turns and crossings at the empty sites and the
+    empty position (the official boards' stars; corner_angle wants 134 degrees): counted, listed in the line."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import lattice, prefs
+    said = [lattice.run(root, bad)]
+    d = prefs.folder(root, "lattice179_board", lattice.BLOCK, bga=lattice.PLANE % "per_via = 4\n", balls=lattice.BOARD_VIAS)
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    code, D, crc, C, board = on_board(root, "lattice179_board_b", d, None, None, geo)
+    if C is None:
+        bad.append("lattice179 board: not drawn: %s" % crc)
+        return said[0]
+    m, p = D["mesh"]["GND"], C["practice"]["planes"]["GND"]
+    fails = {k: len(v) for k, v in C["fail"].items() if v}
+    got = (code, D["problems"], crc, fails, (p["pieces"], p["largest"], p["on_lattice"], p["ortho"], p["thin_mm"]))
+    want = (0, [], 0, {}, (m["pieces"], m["largest"], m["on_lattice"], m["ortho"], m["thin_mm"]))
+    if got != want or "lattice" not in C["fail"]:
+        bad.append("lattice179 board: geometry, findings, check, its failures, GND on the board %r; the product %r" % (got, want))
+    by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+    hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length") if by[t_]}
+    if hit:
+        bad.append("lattice179 board DRC: %r" % hit)
+    said.append("on the board GND %d piece of %d, %.0f %% on the lattice, check passes (lattice, corner), DRC clean but %d "
+                "track_angle at the lattice's nodes" % (p["pieces"], p["largest"], 100 * p["on_lattice"], by["track_angle"]))
+    return "; ".join(said)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:

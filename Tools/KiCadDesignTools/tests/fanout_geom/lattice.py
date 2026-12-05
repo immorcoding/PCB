@@ -34,6 +34,10 @@ PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nmesh = "lattice"\n%s'
 BOARD2 = prefs.BOARD.replace('nets = ["VA"]', 'nets = ["VA", "VB"]')
 BLOCK = ["GND GND GND", "GND . GND", "GND GND GND"]
 BLOCK_VIAS = {"A1": {"via": {"site": [0, 0]}}, "A2": {"via": {"site": [2, 1]}}, "C3": {"via": {"site": [3, 3]}}}
+# check.py lattice179: the block with a via for every GND ball (the fan-out check wants each to reach one), on the
+# outermost row of sites but A2's (2, 1)
+BOARD_VIAS = {n: {"via": {"site": s}} for n, s in (("A1", [0, 0]), ("A2", [2, 1]), ("A3", [3, 0]), ("B1", [0, 2]), ("B3", [3, 2]),
+                                                    ("C1", [0, 3]), ("C2", [1, 3]), ("C3", [3, 3]))}
 TRACK = ["S1 . S3", "GND GND GND", "GND SX GND", "GND GND GND"]
 TRACK_BALLS = {"A1": lead("L1", [[0, 0]], "N"), "A3": lead("L1", [[2, 0]], "N"), "C2": lead("L1", [[1, 2], [1, 1], [1, 0]], "N"),
                "B3": {"via": {"site": [3, 1]}}, "D1": {"via": {"site": [0, 4]}}}
@@ -61,6 +65,66 @@ CASES = {"block": (BLOCK, BLOCK_VIAS, "per_via = 4\n", prefs.BOARD), "block_pv1"
          "track": (TRACK, TRACK_BALLS, "", prefs.BOARD),
          "trap": (TRAP, TRAP_VIAS, "thin = [0.127, 0.1016]\nlink = true\n", BOARD2),
          "trap_thick": (TRAP, TRAP_VIAS, "thin = false\nlink = true\n", BOARD2)}
+
+
+# 4. The RK3568 package (tests/fanout's case 4, the 49 pairs: its stored assignment, 342 signal balls, 42 pairs as one
+# unit) drawn with [[plane]] entries for GND (per_via 4, thin 0.127 / 0.1016) and the big supplies (VDD_CPU, VDD_LOGIC,
+# VDD_GPU, VDD_NPU, DDRPHY_VDDQ, DDRPHY_VDDQL; per_via 2, as the case shares two balls on a via; thin = false), reach 0
+# (the stored assignment has no ties), link = true; once with mesh = true (issues 161 - 171) and once with the lattice.
+# The assignment is the same: the track ends, the pairs and their units do not change. Per net: the share on the
+# lattice, orthogonal ball-to-ball tracks, the length thinner than `tie` (mm), pieces / largest, tracks per ball. The
+# official boards (LP4X / EVB1, the same package, issue 179): GND 82 / 83 %, 2 / 2, 58.8 / 48.9 mm, 14 / 15 pieces,
+# largest 194 / 193; the big supplies 97 - 100 %, 0, none thinner, one piece each but VDD_LOGIC (6 + 4). This case's
+# signal balls are all connected (the survey's 342; the core board leaves 268 balls without a net), so its GND rings 1
+# to 6 are cut by L1 leads: far more pieces than the official boards. As measured with issue 179's tools:
+RK_NETS = ("GND", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "DDRPHY_VDDQ", "DDRPHY_VDDQL")
+RK179 = {}                                                   # mode -> net -> (on_lattice, ortho, thin_mm, pieces, largest, per_ball)
+
+
+def rk_folder(root, mode):
+    """tests/fanout's two RK3568 folders copied, case 4's fan.toml with the [[plane]] entries of `mode` (True, "lattice")."""
+    import shutil
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fanout")
+    base = os.path.join(root, "rk179_%s" % ("lattice" if mode == "lattice" else "mesh"))
+    for d in ("bga065_636ball_6layer", "bga065_636ball_6layer_pairs"):
+        shutil.copytree(os.path.join(here, d), os.path.join(base, d))
+    f = os.path.join(base, "bga065_636ball_6layer_pairs")
+    fan = open(os.path.join(f, "fan.toml"), encoding="utf-8").read()
+    m = '"lattice"' if mode == "lattice" else "true"
+    extra = ('[[bga.U1.plane]]\nnets = ["GND"]\nper_via = 4\nmesh = %s\nlink = true\n%s\n'
+             '[[bga.U1.plane]]\nnets = ["VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "DDRPHY_VDDQ", "DDRPHY_VDDQL"]\nper_via = 2\n'
+             'mesh = %s\nlink = true\n%s\n') % (m, "thin = [0.127, 0.1016]\n" if mode == "lattice" else "", m,
+                                               "thin = false\n" if mode == "lattice" else "")
+    i = fan.index("[[group]]")
+    open(os.path.join(f, "fan.toml"), "w", encoding="utf-8").write(fan[:i] + extra + fan[i:])
+    return f
+
+
+def rk3568(root, bad):
+    out = {}
+    for mode in (True, "lattice"):
+        f = rk_folder(root, mode)
+        code, prod, _ = geometry.run(f, assignment=os.path.join(f, "expect.json"), out=os.path.join(f, "out"), quiet=True)
+        G = prod["bga"]["U1"]
+        T = G["totals"]
+        if code != 0 or G["problems"] or (T["ends"], T["pairs"], T.get("pairs_unit")) != (342, 49, 42):
+            bad.append("issue 179 RK3568 %s: exit %s, findings %r, ends / pairs / units %r" % (mode, code, G["problems"][:3], (T["ends"], T["pairs"], T.get("pairs_unit"))))
+        from Tools.KiCadDesignTools.planning.fanout import data
+        B = data.load(f).bgas["U1"]
+        gi, h = geometry.gi, geometry.gi(B.px) // 2
+        out[mode] = {}
+        for net in RK_NETS:
+            items = [(tuple(gi(v) for v in a), tuple(gi(v) for v in b), gi(w)) for t in G["tracks"] if t["net"] == net and t["layer"] == "L1"
+                     for a, b, w in zip(t["pts"], t["pts"][1:], t["w"])]
+            st = geometry.plane_stats(B, net, items, gi(0.254), h, [tuple(gi(v) for v in x["pos"]) for x in G["vias"] if x["net"] == net], gi(0.15))
+            out[mode][net] = (st["on_lattice"], st["ortho"], st["thin_mm"], st["pieces"], st["largest"], st["per_ball"])
+            if mode == "lattice" and (G["mesh"][net]["on_lattice"], G["mesh"][net]["pieces"]) != (st["on_lattice"], st["pieces"]):
+                bad.append("issue 179 RK3568 %s: the product's numbers %r, from its tracks %r" % (net, G["mesh"][net], st))
+    if out != RK179:
+        bad.append("issue 179 RK3568: per net (on lattice, ortho, thin mm, pieces, largest, per ball) %r, as measured %r" % (out, RK179))
+    g0, g1 = out[True]["GND"], out["lattice"]["GND"]
+    return "RK3568 case 4 (342 out, 42 units either way): GND on the lattice %.0f %% -> %.0f %% (official 82 / 83), orthogonal %d -> %d (2), " \
+           "pieces / largest %d / %d -> %d / %d (14 / 194)" % (100 * g0[0], 100 * g1[0], g0[1], g1[1], g0[3], g0[4], g1[3], g1[4])
 
 
 def folder(root, name):
@@ -103,4 +167,4 @@ def run(root, bad):
             if want not in str(e):
                 bad.append("issue 179 %s: %s" % (what, e))
     said = [s for s in said if s]
-    return "issue 179 lattice: " + "; ".join(said)
+    return "issue 179 lattice: " + "; ".join(said) + "; " + rk3568(root, bad)

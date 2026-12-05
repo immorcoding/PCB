@@ -73,6 +73,16 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               dog-bone to its planned via; other layers: from the planned via) taken as a track of the narrow width on
               its centre line, nearer than the clearance to a track of a plane net (ties, dog-bones, links: copper the
               strips' count does not see) or to a via off the via sites. A via on the planned site is `placeholder`'s
+  lattice     (issue 179, a BGA with a [[plane]] entry mesh = "lattice") a pad-layer track of such a net in the rule
+              area from the pad of a ball of the net to the pad of its orthogonal neighbour of the net (straight, one
+              pitch), or a track end of it on no pad and no via of the net that meets no other track of it (a loose
+              end). For such a net a ball's own copper also ends where two of its tracks meet outside the pads and vias
+              (the lattice's nodes: what lies beyond is the lattice's, no ball's dog-bone), and `corner` leaves out the
+              lattice's nodes (its crossings and turns at the sites and positions; DRC's corner_angle still reports them)
+Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
+45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
+in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]
+takes them too; compare_runs: a smaller share on the lattice and more pieces are worse.
 Issue 161, listed, not judged ("practice" in the --json): the vias on the outermost row of via sites, ring 1's slots
 with a via in front of them, the signal balls per ring that leave on the pad layer straight from their pad, each plane
 net's vias in the rule area and its balls' pieces on the pad layer (largest piece), the least gap between a signal

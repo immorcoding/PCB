@@ -116,6 +116,22 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              another lead does not occur. "spacing" has "layers": per layer the leads' length and the share below
              space, all and inside the ball field (the ball positions widened by half a pitch). Without space the
              product is as before.
+  issue 179  [[plane]] mesh = "lattice" (`_lattice`): the official boards' pad-layer ground and big supplies inside the
+             ball field, a regular 45 degree diamond lattice of half-diagonals between the ball positions and the via
+             sites (R1 - R4 of the issue: from the net's balls and the positions without a ball to the corner sites
+             that are empty or hold a via of the net, where clear at `tie`, else at each `thin` width, else at the rule
+             area's narrowest; thin = false: `tie` only; no loose end, no island; two lines of the net cross at an empty
+             site or position as a star), after everything else; no orthogonal ball-to-ball tie for these nets (R5; an
+             assignment that chose one is refused: run it again). A ball's edge to another ball's via of the net is a
+             dog-bone to it (role "mesh", within per_via, grouped with the via's dog-bones on the board as issue 164's);
+             the other edges in straight runs, role "lattice", named by the balls at the run's ends ("A1-#3", "-#7");
+             with link = true thin straight lines (R7, role "link") join what is left apart from the net's largest piece
+             along a row of via sites or a column of empty positions. "mesh" per such net: plane_stats (the share on the
+             lattice, orthogonal ball-to-ball tracks, lengths per width, thinner than `tie`, stars, tracks per ball,
+             pieces / largest) and the pass's counts (edges, to_via, loose, islands, links, unjoined). A new finding
+             `lattice`: an orthogonal ball-to-ball track or a loose end of such a net; the item `corner` leaves out the
+             lattice's own nodes (its crossings and 90 degree turns there, which DRC's corner_angle still reports).
+             Without mesh = "lattice" the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -1248,6 +1264,11 @@ def draw_bga(P, B, D):
     chosen = {frozenset(t["balls"]) for t in D.get("ties", [])}
     if chosen and not tie:
         raise data.FanError("%s: the assignment chose ties (a [[bga.%s.plane]] with reach), and `tie` is missing" % (where, B.ref))
+    for t in D.get("ties", []):                              # issue 179: the lattice has no orthogonal tie
+        p, q = (B.balls[n_] for n_ in t["balls"])
+        if p.net in lattice_nets and abs(p.c - q.c) + abs(p.r - q.r) == 1:
+            raise data.FanError("%s: the assignment chose the orthogonal tie %s - %s of %s, whose [[plane]] entry is mesh = "
+                                "\"lattice\" (diagonal ties only): run the assignment again" % (where, t["balls"][0], t["balls"][1], p.net))
     if tie:
         ix = copper()
         for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
