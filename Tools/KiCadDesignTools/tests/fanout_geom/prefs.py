@@ -48,7 +48,9 @@ def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=()):
     os.makedirs(d)
     cells = [r.split() for r in rows]
     ncol, nrow = len(cells[0]), len(cells)
-    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "net": net, "layers": ["L1"], "r": 0.15,
+    # "~": a ball without a net (KiCad's name for an unconnected pin; a placeholder under unconnected = "plan", issue 173)
+    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "layers": ["L1"], "r": 0.15,
+             "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCD"[r], c + 1) if net == "~" else net,
              "pos": [round(20 + (c - (ncol - 1) / 2) * P, 4), round(20 + (r - (nrow - 1) / 2) * P, 4)]}
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
     hx, hy = ((ncol - 1) / 2 + 2) * P, ((nrow - 1) / 2 + 2) * P
@@ -139,7 +141,101 @@ def run(root, bad):
         w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B3" for x in t["w"]})
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
-    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad)
+    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad) + \
+        "; " + issue173(root, bad)
+
+
+# Issue 173 (each case drawn with geometry.PLAN off, the way before, and on; "~" a ball without a net, a placeholder
+# under unconnected = "plan", its plan written here; nothing of it is drawn):
+#  1. the mesh pass (MESH173, GND under mesh = true): A1 / B2 GND diagonal through site (1, 1), A2 the placeholder.
+#     via:  A2 planned with a via at (1, 1): before, the diagonal A1-B2 runs over it (its pad -0.277, its hole -0.202
+#           from the tie: the self-check's new `plan` lists it twice, the via and the planned dog-bone, exit 1); now it
+#           is not drawn (GND 2 pieces, apart "placeholder"), exit 0
+#     path: A2 planned on L1 south through (1, 1), (1, 2): the same diagonal across its way (-0.172 from a 0.09 track on
+#           its centre line), now left out
+#     ortho (ORTHO173, A1 A2 GND, B1 the placeholder): B1 planned on L1 north through (1, 1), (1, 0), across the strip
+#           A1-A2: before the orthogonal tie A1-A2 lies across it (-0.172), now it is left out
+#  2. widths and lanes on L4 (the WIDTH array of issue 161, VT's [[track]] width 0.2):
+#     width: C3 the placeholder, its via planned at (2, 2), 0.325 from VT's way west along row 1: before VT is 0.2 there
+#           (its pad 0.075, its hole 0.15 from the edge: `plan`); now 0.09 beside it (0.205 to the hole), 0.2 before and
+#           after: [0.2, 0.09, 0.09, 0.2]
+#     lanes: A2 the placeholder, its via planned at (2, 1), the east end of the strip VT and S12 (C2) take north from
+#           (1, 1): before the two lanes stand in the strip's middle (VT 0.235 from the planned via: at 0.2 its pad
+#           0.075 away; at 0.09 still 0.04, its hole 0.115: the narrow width alone is not enough); now the lanes keep
+#           off it as off a real via (VT at -0.65, 0.325 from it), no finding
+#  3. narrow only where needed (NARROW173, `wide` 0.1016, [geometry] space 0.1016: lanes at 0.09 + 0.1016 = 0.1916 =
+#     wide + clearance): VT (a signal here, L4) passes west between the GND vias of A2 (2, 1) and C3 (2, 2) (0.09 only)
+#     and north beside S12 (C2) past A2's via. Before (geometry.WIDE_GAP = 1, 0.1 um beyond wide + clearance) both
+#     stay 0.09 to their track ends (L4 narrow 82.7 %, the narrow ends 0.3 outside the area); now VT is 0.1016 again
+#     once past the via (narrow 17.7 %, its narrow end 1.4287 inside the area's edge) and S12 0.1016 all the way
+MESH173 = ["GND ~", "S1 GND"]
+ORTHO173 = ["GND GND", "~ S1"]
+WIDTH173 = {"width": ["S1 . . . S5", ". . VT . .", "S11 S12 ~ S14 S15"], "lanes": ["S1 ~ . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]}
+NARROW173 = ["S1 GND . . S5", ". . VT . .", "S11 S12 GND S14 S15"]
+
+
+def issue173(root, bad):
+    said = []
+
+    def need(what, got, want):
+        if got != want:
+            bad.append("issue 173 %s: %r, by hand %r" % (what, got, want))
+    ghost = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
+    plane = 'unconnected = "plan"\n[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n'
+
+    def draw(name, rows, bga, balls, plan=True, top=""):
+        d = folder(root, name, rows, top=top, bga=bga, balls=balls)
+        geometry.PLAN = plan
+        try:
+            code, prod, _ = geometry.run(d, quiet=True)
+        finally:
+            geometry.PLAN = True
+        return code, prod["bga"]["U1"]
+    for name, rows, balls, plans in (
+            ("via", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": ghost(via={"site": [1, 1]})}, 2),
+            ("path", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": ghost(layer="L1", nodes=[[1, 1], [1, 2]], exit={"side": "S"})}, 1),
+            ("ortho", ORTHO173, {"B2": lead("L1", [[2, 1]], "E"), "B1": ghost(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"})}, 1)):
+        got = {}
+        for plan in (False, True):
+            code, G = draw("mesh173_%s_%d" % (name, plan), rows, plane, balls, plan)
+            got[plan] = (code, [p["kind"] for p in G["problems"]], sorted(t["ball"] for t in G["tracks"] if t["role"] == "tie"),
+                         G["mesh"]["GND"]["pieces"], G["mesh"]["GND"]["apart"])
+        tie = "A1-A2" if name == "ortho" else "A1-B2"
+        need("mesh %s before" % name, got[False], (1, ["plan"] * plans, [tie], 1, {}))
+        need("mesh %s now" % name, got[True], (0, [], [], 2, {"placeholder": 1}))
+        said.append("mesh %s: the %s tie over the plan before (%d plan finding(s)), left out now" % (name, tie, plans))
+    track = 'unconnected = "plan"\n[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n'
+    base = {"A1": lead("L1", [[0, 0]], "N"), "A5": lead("L1", [[4, 0]], "N"), "C1": lead("L1", [[0, 3]], "S"),
+            "C4": lead("L1", [[3, 3]], "S"), "C5": lead("L1", [[4, 3]], "S"),
+            "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1])}
+    cases = {"width": dict(base, C2=lead("L1", [[1, 3]], "S"), C3=ghost(via={"site": [2, 2]})),
+             "lanes": dict(base, C3=lead("L1", [[2, 3]], "S"), C2=lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2]), A2=ghost(via={"site": [2, 1]}))}
+    want = {"width": ((1, ["plan"], [0.2, 0.2, 0.2, 0.2]), (0, [], [0.2, 0.09, 0.09, 0.2])),
+            "lanes": ((1, ["plan"], [0.2, 0.2, 0.09, 0.09]), (0, [], [0.2, 0.09, 0.09, 0.09, 0.09, 0.09]))}
+    for name, balls in cases.items():
+        got = []
+        for plan in (False, True):
+            code, G = draw("width173_%s_%d" % (name, plan), WIDTH173[name], track, balls, plan)
+            got.append((code, [p["kind"] for p in G["problems"]], next(t["w"] for t in G["tracks"] if t["ball"] == "B3" and t["role"] == "lead")))
+        need("%s before / now" % name, tuple(got), want[name])
+        said.append("%s: VT %s before (a plan finding), %s now" % (name, "/".join("%g" % x for x in got[0][2]), "/".join("%g" % x for x in got[1][2])))
+    balls = dict({k: v for k, v in base.items()}, C2=lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2]), A2={"via": {"site": [2, 1]}},
+                 C3={"via": {"site": [2, 2]}})
+    got = []
+    for gap in (1, 0):
+        geometry.WIDE_GAP = gap
+        try:
+            code, G = draw("narrow173_%d" % gap, NARROW173, "wide = 0.1016\n", balls, top="[geometry]\nspace = 0.1016\n")
+        finally:
+            geometry.WIDE_GAP = 0
+        n4 = G["narrow"]["L4"]
+        got.append((code, G["problems"], n4["share"], n4["end_to_edge"],
+                    [next(t["w"] for t in G["tracks"] if t["ball"] == q and t["role"] == "lead") for q in ("B3", "C2")]))
+    need("narrow before / now", tuple(got), ((0, [], 0.8271, -0.3, [[0.1016, 0.09, 0.09, 0.09, 0.09, 0.09], [0.1016, 0.1016, 0.09, 0.09, 0.09]]),
+                                            (0, [], 0.1774, 1.4287, [[0.1016, 0.09, 0.09, 0.09, 0.1016, 0.1016], [0.1016, 0.1016, 0.1016, 0.1016]])))
+    said.append("narrow: L4 %.1f %% narrow to %g (outside the area) before, %.1f %% ending %g inside the edge now" % (
+        100 * got[0][2], got[0][3], 100 * got[1][2], got[1][3]))
+    return "issue 173: " + "; ".join(said)
 
 
 # Issue 171, #71 of the RK3568 core board cut down: the pair CK (C3 / C4) leaves on L1 west along the row line between

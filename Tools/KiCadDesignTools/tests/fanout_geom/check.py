@@ -117,6 +117,13 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    `pair_gap` findings; now 0.15 on every segment within 1.1 pitches, no finding) and #72 (track_min 0.1016 on the
    WIDTH array with `wide` 0.1016: no 0.09 left, the lanes 0.1916 apart, between two vias no track fits any more, a
    value outside the area's width range refused).
+11. Issue 173 (prefs.py, each before with geometry.PLAN or WIDE_GAP as they were, and now): the mesh pass over a
+   placeholder's planned via, across its planned L1 path through a site and across it through a strip (the tie drawn
+   and a `plan` finding before; left out now, reason "placeholder"); a [[track]] width 0.2 beside a planned via (0.2
+   and a `plan` finding before; 0.09 beside it now) and two lanes beside one (in the strip's middle before, 0.04 from
+   the via's pad even at 0.09; kept off it now); two lanes at track + space = wide + clearance past a tight place
+   (narrow to the track ends before, L4 82.7 %; wide again past the last via now, 17.7 %, its narrow end 1.4287 inside
+   the edge).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
