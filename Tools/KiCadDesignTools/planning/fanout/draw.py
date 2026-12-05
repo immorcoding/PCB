@@ -38,6 +38,11 @@ nodes (docs/tools.md K145).
 Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
 tie's are (before, the number was taken for a ball and every product with links was refused).
 
+Issue 76: the back-side capacitors of fan_geom.json "capacitors" are placed first (pcbnew: each turned to its side,
+orientation and position, every pad checked against the product's (CAP_TOL) and its net; the board saved, the project
+file kept byte for byte, as the place step does), then the copper is written as above (their stubs among it, role
+"cap", no ball checked).
+
 Exit code: 0 written; 2 data (no product, another part, KiCad's lock); 3 --check: the product is not what the
 geometry step gives.
 """

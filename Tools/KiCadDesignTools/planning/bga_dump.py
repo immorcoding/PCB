@@ -8,6 +8,8 @@ rule area where busroute changes to the net class width: the fan-out's track end
 153). Coordinates are local mm
 (board-file mm - the origin of board.toml [board]). The planners and the checker read only this file.
 Defaults: the board folder's own board, <board dir>/out/plan/geo.json.
+Issue 76: also `parts`, per footprint its side, position, turn and courtyard and (at most PART_PADS pads) its pads in the
+footprint's own frame: the fan-out's back-side capacitors (planning.fanout.data, caps.py).
 """
 import json, os, sys
 

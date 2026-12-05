@@ -86,6 +86,25 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # from there to the rule area's edge the pair is one track of width 2
     uncoupled = 1.0                  # mm: the fan-out check fails a pair one of whose tracks runs alone longer than
                                      # this; the assignment charges half a split for each way it estimates longer
+    caps = { placed = [66, 61], in_pad = [15, 11], touch = [57, 54], stub = [53, 50] }
+                                     # (issue 76) the back-side capacitors placed, and their pads joined to the via
+                                     # inside the pad / touching it / by a stub; compared in the reports only
+    [caps]                           # (issue 76) the back-side capacitors of every [[bga.<ref>.cap]] entry (all optional;
+                                     # without a [[cap]] entry nothing of it is read and the products stay as they were)
+    stub_max = 1.0                   # mm: a pad's stub to its via on the capacitors' layer at most this long (outside the pad)
+    stub_width = 0.254               # the stub's width; where it does not keep the clearance to the other pad, the rule
+                                     # area's narrowest track (the report counts those)
+    in_pad = true                    # a via's centre may lie in the pad (only where the via's copper fits in the pad)
+    angles = [0, 45, 90, 135]        # the capacitors' turns tried (each also + 180: both polarities)
+    per_via = { rail = 1, ground = 2 }   # capacitor pads on one via at most
+    signal_rings = 4                 # the outermost rings whose back layer is the signals': a candidate reaching into them
+                                     # pays [cost] cap_ring
+    rounds = 3                       # rounds of moving the capacitors when the signals lose balls by them
+    [cost]                           # (issue 76, read only with a [[cap]] entry)
+    cap = 250.0                      # what one capacitor placed earns: far below a ball out (or a supply via), above split
+    cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
+    cap_stub = 5.0                   # per mm of stub
+    cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -174,6 +193,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net
+    [[bga.U1.cap]]                   # (issue 76) back-side capacitors placed by the fan-out with the supply and ground
+    refs = ["C37", "C4*"]            # vias (model.py `place`), the signals after them: parts of the board (fnmatch); each
+                                     # two pads, one on ground (board.toml [power] ground), the other its rail (a supply,
+                                     # [[track]] or via-only ball of this BGA: a capacitor on a signal ball's net is listed
+                                     # as not placed, `site`); footprint, pads and courtyard from geo.json `parts`
+                                     # (planning.bga_dump). Not on the board, no ground pad, no footprint: refused naming it
+    balls = ["H12", "G11"]           # optional: these capacitors guard one of these balls each (its own via)
+    within = 1.0                     # optional: the rail pad's stub to that via at most this long (default stub_max)
+                                     # The place step leaves these parts to the fan-out (a position in place.toml for
+                                     # one of them is refused); the route step's draw places them (planning.fanout.draw)
     [[bga.U1.via_only]]              # (issue 153) signal balls that only need a via (no track end): each takes a via
     nets = ["DDR_RZQ"]               # of its own and counts as out; the geometry step draws its dog-bone alone
     [[bga.U1.block]]                 # the copper block of a plane net: its balls' vias stay inside (BGA-centre mm)

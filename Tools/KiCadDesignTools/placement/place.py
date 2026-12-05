@@ -27,6 +27,10 @@ gap_from) stops it with exit 2. [shifts] adds a block's (dx, dy) to the parts it
 plan (bga_fan.json) whose decoupling caps and placed parts replace the table's positions. The project file next to
 the board keeps its bytes (SaveBoard rewrites it).
 
+Issue 76: the parts of fan.toml [[bga.<ref>.cap]] (back-side capacitors) are the fan-out's to place (its draw step in
+the route step): this step neither places nor parks them, names them in its line ("placed by the fan-out"), and refuses
+a place.toml position for one of them.
+
 A board with a core block (board.toml [core], issue 71) places the block's parts too: core/place.toml in the block's
 coordinates (its [parts], [bodies], [rule_areas] with its own margin, [pads]), moved by [core] origin
 (core.config `cfg.placement()`); the block's parts are placed first, so a board part may stand beside one of them.

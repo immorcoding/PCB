@@ -112,6 +112,21 @@ Issue 169, only with the new keys:
               main model and the placeholders' level, not in the placing model) and each earns tie_gain: the ties are
               as many as the strips and sites the signals leave, and the solver leaves them where it costs nothing.
   [cost] ring  the placeholders' second solve weighs each placeholder via by its ring (ring k: ring[k - 1], else 1).
+
+Issue 76, only with a [[bga.<ref>.cap]] entry (without one the model is as before, byte for byte): the back-side
+capacitors are decided with the supply and ground vias, the signals after them. caps.py gives each type of capacitor
+its candidate positions (pure geometry: the vias it joins, the via sites it closes for other nets, the lattice edges of
+its layer it closes, the squares of a quarter-pitch grid its courtyard and stubs cover, its cost). `place` takes them
+in (_place_caps): c[k] <= a dog-bone of its rail at its rail site (of a guarded ball with `balls`) and of ground at its
+ground site, c[k] + a via of a net its closed sites do not allow <= 1, each type at most its parts, each square at most
+one candidate, each via at most [caps] per_via pads; the capacitors earn [cost] cap less their cost, below everything
+the placing model had (scaled so that one supply via outweighs them all). The chosen ones are fixed in the main model
+and the paths (cap_fix: their vias there, the closed sites closed, the edges closed on the capacitors' layer; the other
+layers as before) and in the placeholders' level. Back (_caps): the count without capacitors once; while the count
+with them has fewer balls out, the capacitors within two pitches of a ball that no longer gets out are banned with
+every candidate whose courtyard overlaps theirs, and both are solved again ([caps] rounds); still short, the capacitor
+nearest such a ball is taken away (one by one, the count again each time). cap_result gives every part its place or
+its reason (site, via, room, ball, time).
 """
 import collections, json, math, os, re, sys, time, warnings
 

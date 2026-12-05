@@ -53,6 +53,16 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
+Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
+{"layer", "side", "placed": [{"ref", "lib", "rail", "gnd", "pos" (the footprint's origin), "theta", "centre", "court",
+"ring" (reaches into the outer [caps] signal_rings rings), "far", "dist" (rail pad to the nearest ball of its rail),
+"stub" (mm), "width", "rail_pad" / "gnd_pad": {"num", "net", "box", "site", "via", "balls" (on that via), "kind" (in /
+touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball"}], "rails"
+(per rail: wanted, placed, dist_median, dist_max, in, touch, stub, in_rings), "totals", "rounds" (the back-off),
+"baseline" (the count without capacitors), "candidates", "banned", "values" ([caps])}; the product check holds each
+pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that
+layer under a courtyard, no two courtyards overlapping (`caps: ...`); the report lists them per rail.
+
 Issue 160, only for a BGA with pairs: "pairs": [{"pair", "balls" [P, N], "layer", "side", "unit" (leaves as one unit),
 "meet" (the node where its two tracks meet) / "meet_pos", "alone" [steps of P, N alone], "uncoupled" [the model's
 estimate of the lone lengths, mm], "pitch" (the two exits' centre distance), "between" [balls whose exits lie between

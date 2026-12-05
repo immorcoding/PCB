@@ -132,6 +132,12 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              `lattice`: an orthogonal ball-to-ball track or a loose end of such a net; the item `corner` leaves out the
              lattice's own nodes (its crossings and 90 degree turns there, which DRC's corner_angle still reports).
              Without mesh = "lattice" the product is as before.
+  issue 76   the back-side capacitors the assignment placed: their stubs as tracks (role "cap", named "cap:<ref>", on
+             the capacitors' layer) and "capacitors" ({"layer", "side", "placed": [{"ref", "lib", "pos", "theta", "side",
+             "layer", "pads", "court"}], "stubs"}: what the draw step places); a new finding `caps`: a pad or stub nearer
+             than the clearance to another net's track on that layer or to another net's via (hole to copper; a
+             placeholder's planned via too), another net's track under a courtyard, a pad without its via, two
+             courtyards overlapping. Without capacitors the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

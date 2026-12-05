@@ -4,6 +4,7 @@ the board writer and the reader of the track ends (issue 75), and the check that
     assign.py    the command: data in, the solver worker through core.heavy, product, product check, report out
     data.py      fan.toml + board.toml + geo.json -> the problem (the format of fan.toml is described there)
     model.py     the solver worker (numpy, scipy): the integer program per BGA, then one path per ball's layer
+    caps.py      (issue 76) the back-side capacitors' candidate positions, pure geometry, for model.py's placing model
     product.py   fan_assign.json (its format), all the flows of a layer laid out without crossings, the product's own
                  check, the report
     geometry.py  the command: fan_assign.json drawn (vias, dog-bones, leads, ties, track ends) -> fan_geom.json; plain
@@ -19,7 +20,8 @@ products are committed and never edited by hand; a human intervention is a `[[pi
 Since issue 153 the plane nets' vias follow per-net entries (ratio, balls per via, ties on the pad layer within a
 reach) as the vendor's guide asks, power channels may be soft, via sites may be kept for a back-side pad's net,
 signal balls may need a via alone, and balls without a net may be planned (data.py).
-Still to come: back-side capacitors (issue 76). Staggered arrays, blind and buried vias, parts that are not BGAs, arrays
+Since issue 76 the back-side capacitors of fan.toml [[bga.<ref>.cap]] are placed with the supply and ground vias (the
+signals after them); the draw step puts them on the board, the place step leaves them alone. Staggered arrays, blind and buried vias, parts that are not BGAs, arrays
 whose pitch differs in x and y (the geometry step): refused with a message, the data format leaves room for them
 (`[bga.<ref>] via`).
 """

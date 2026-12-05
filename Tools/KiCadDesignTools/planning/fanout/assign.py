@@ -45,6 +45,10 @@ Since issue 161 a ground or supply ball of ring 1 may take an outward via site (
 rule area) and every via on the outermost row of via sites costs [cost] edge_site (on by default): the report lists
 each such via with what holds its ball's other sites, and ring 1's slots with a via before or behind them.
 
+Since issue 76 the back-side capacitors of [[bga.<ref>.cap]] are placed with the supply and ground vias (model.py,
+caps.py), the signals after them, moved back when the signals lose balls by them; the product's "capacitors" lists
+each one's place or why not (product.py). A capacitor not placed does not change the exit code.
+
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
 cannot work with; 3 the product failed its own check (a defect of the tool).
