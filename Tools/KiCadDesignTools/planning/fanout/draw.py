@@ -124,6 +124,7 @@ def copper(fan, board):
 
 
 CAP_TOL = 2e-4        # mm: a capacitor's pad on the board this near where the product puts it (issue 76)
+PARK_BELOW, PARK_STEP = 12.0, 2.5   # mm: the capacitors not placed, in a row this far below the board's outline
 
 
 def place_caps(board_path, origin, fan, caps):
@@ -159,13 +160,29 @@ def place_caps(board_path, origin, fan, caps):
                 raise read.ReadError("%s pad %s lands at (%.4f, %.4f), the fan-out has it at (%.4f, %.4f): the footprint differs from "
                                      "the geometry's (run bga_dump, assign and geometry again)" % (c["ref"], q["num"], *got, *want))
         moved += 1
+    # the entries' parts the fan-out did not place: off the board on the top side (a row below the board's outline, as
+    # the place step parks), never left where an earlier draw put them (they would overlap the ones placed now)
+    parked = sorted({r for ref in fan.refs for r in fan.prod["bga"][ref].get("capacitors", {}).get("unplaced", [])})
+    if parked:
+        bb = board.GetBoardEdgesBoundingBox()
+        x, y = bb.GetLeft(), bb.GetBottom() + FromMM(PARK_BELOW)
+        for r in parked:
+            f = fps.get(r)
+            if f is None:
+                continue
+            if f.GetLayer() == pcbnew.B_Cu:
+                f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+            f.SetOrientationDegrees(0.0)
+            f.SetPosition(VECTOR2I(x, y))
+            x += FromMM(PARK_STEP)
     pro = os.path.splitext(board_path)[0] + ".kicad_pro"
     keep = open(pro, "rb").read() if os.path.isfile(pro) else None
     pcbnew.SaveBoard(os.path.abspath(board_path), board)
     if keep is not None:
         with open(pro, "wb") as fh:
             fh.write(keep)
-    return "%d capacitors placed on the %s side (%s)" % (moved, caps[0][1]["side"], " ".join(c["ref"] for _, c in caps))
+    return "%d capacitors placed on the %s side (%s)%s" % (moved, caps[0][1]["side"], " ".join(c["ref"] for _, c in caps),
+                                                          "; %d not placed, parked below the board (%s)" % (len(parked), " ".join(parked)) if parked else "")
 
 
 def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, log=print):

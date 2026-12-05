@@ -1739,7 +1739,8 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             if ba is not None and bb is not None and ba.meets(bb):
                 say("the courtyards of %s and %s overlap" % (a["ref"], b["ref"]), a["centre"])
     tracks.sort(key=lambda t: (data._ref_key(t["ball"][4:]), t["net"]))
-    return tracks, {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks)}
+    unplaced = sorted((r["ref"] for r in K.get("not", [])), key=data._ref_key)      # the draw step parks these
+    return tracks, {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}
 
 
 LINK_STEPS = 16       # issue 169: a link is at most this many half-pitch moves long
