@@ -224,6 +224,17 @@ def issue171(root, bad):
                 "between vias %s (absent %s)" % (
                     "/".join("%g" % x for x in got["none"][2]), got["none"][3], "/".join("%g" % x for x in got["tm"][2]), got["tm"][3],
                     caps["tm"][0], caps["tm"][1], caps["none"][1]))
+    # #70 on the board: a link from a ball to another ball's via is a dog-bone to it for the fan-out check (per_via).
+    # GND A1 (via at site (0, 0), outside) and B2 (via at (1, 1), the corner the two share), everything else VA: the
+    # mesh pass leaves A1 - B2 apart (per_via 1), and before issue 171 the links joined A1's pad to B2's via in one 45
+    # degree step (1 piece; the check on the board: 2 balls on B2's via); now that link is not drawn: 2 pieces, apart
+    # "per_via"
+    d = folder(root, "pervia171", ["GND VA VA", "VA GND VA", "VA VA VA"], bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nlink = true\n',
+               balls={"A1": {"via": {"site": [0, 0]}}, "B2": {"via": {"site": [1, 1]}}})
+    code, prod, _ = geometry.run(d, quiet=True)
+    m = prod["bga"]["U1"]["mesh"]["GND"]
+    need("link within per_via", (code, prod["bga"]["U1"]["problems"], m["pieces"], m["links"], m["apart"]), (0, [], 2, 0, {"per_via": 1}))
+    said.append("#70: no link from a ball to another's via beyond per_via (%d pieces, %d links)" % (m["pieces"], m["links"]))
     return "issue 171: " + "; ".join(said)
 
 
