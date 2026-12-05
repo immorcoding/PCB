@@ -109,6 +109,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the pair's pitch is the track (`wide`, else the narrowest) plus this, where the
                                      # strips have the room (geometry step), and what the check holds the two ends
                                      # to. Absent: track + clearance (as before)
+    track_min = 0.1016               # (issue 171) a single track's width in the narrow places is not below this (and
+                                     # the capacity count takes it as the track): within the area's width range, not
+                                     # above `wide`. Absent: the area's narrowest (as before). Pairs keep pair_width;
+                                     # dog-bones and ties of supplies and ground, and links, keep the area's narrowest
     pair_width = 0.0965              # (issue 167) a pair unit's two tracks at this width where they run together (from
                                      # the point before the first strip they share; the geometry step); the pitch is
                                      # then pair_width + pair_gap (else + the clearance). Not held to the rule area's
@@ -701,7 +705,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -776,12 +780,25 @@ def _bga(P, ref, spec, geo, fan):
         if k in ("bone", "tie") and v < w - 1e-9:
             raise FanError("%s: %s = %g: below the narrowest track of rule area %s, %g (place.toml [rule_areas] "
                            "width)" % (where, k, v, hit[0] if hit else "(the one set)", w))
+    # issue 171 (#72): the single tracks' width in the narrow places (and the track of the capacity count), not below
+    # this; within the rule area's width range and not above `wide`. Absent: the area's narrowest (as before). A pair
+    # unit's tracks keep pair_width; supply and ground dog-bones, ties and links keep the area's narrowest as theirs.
+    B.track = w
+    if "track_min" in spec:
+        tm = float(spec["track_min"])
+        if not (w - 1e-9 <= tm <= w_max + 1e-9):
+            raise FanError("%s: track_min = %g: a signal track's width inside rule area %s is %g to %g (place.toml "
+                           "[rule_areas] width)" % (where, tm, hit[0] if hit else "(the one set)", w, w_max))
+        if B.draw["wide"] is not None and B.draw["wide"] < tm - 1e-9:
+            raise FanError("%s: wide = %g is below track_min = %g" % (where, B.draw["wide"], tm))
+        B.track = tm
+        B.rules["track_min"] = tm
     # issue 161: the pair's pitch inside the rule area (its track + fan.toml pair_gap; else track + clearance) and the
     # geometry step's track-to-track preference ([geometry] space)
     if "pair_gap" in spec and float(spec["pair_gap"]) <= 0:
         raise FanError("%s: pair_gap = %g (> 0)" % (where, float(spec["pair_gap"])))
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
-    B.pair_pitch = round((B.draw["wide"] or w) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(w + s, 4)
+    B.pair_pitch = round((B.draw["wide"] or B.track) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(B.track + s, 4)
     # issue 167: the width of a pair unit's two tracks where they run together (geometry step); the pitch is then this
     # width + pair_gap (else + the clearance). Not held to the rule area's width range: below its narrowest the rule
     # file must allow the pairs' width (the geometry report says so)
@@ -798,8 +815,8 @@ def _bga(P, ref, spec, geo, fan):
     ra = rule_area(P.areas, centres)
     B.area_rect = None if ra is None else (ra[1][0] - B.centre[0], ra[1][1] - B.centre[1], ra[1][2] - B.centre[0], ra[1][3] - B.centre[1])
     keep = max(via / 2 + s, hole / 2 + h2c)
-    B.top_caps = {"x": strip_caps(B.px, w, s, pad / 2 + s), "y": strip_caps(B.py, w, s, pad / 2 + s)}
-    B.in_caps = {"x": strip_caps(B.px, w, s, keep), "y": strip_caps(B.py, w, s, keep)}
+    B.top_caps = {"x": strip_caps(B.px, B.track, s, pad / 2 + s), "y": strip_caps(B.py, B.track, s, pad / 2 + s)}
+    B.in_caps = {"x": strip_caps(B.px, B.track, s, keep), "y": strip_caps(B.py, B.track, s, keep)}
     # balls and their kinds
     tracks = spec.get("track", [])
     B.unconnected = spec.get("unconnected", "skip")

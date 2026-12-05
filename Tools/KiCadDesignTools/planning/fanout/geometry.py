@@ -488,9 +488,12 @@ def draw_bga(P, B, D):
     if set(D["balls"]) != set(B.balls) or any(D["balls"][n].get("net", b.net) != b.net for n, b in B.balls.items()):
         raise data.FanError("%s: the assignment's balls or nets are not the geometry's: run the assignment again" % where)
     R = B.rules
-    w, s, rvia, rhole, h2c, rpad = gi(R["track"]), gi(R["clearance"]), gi(R["via"]) // 2, gi(R["hole"]) // 2, gi(R["hole_clearance"]), gi(R["pad"]) // 2
+    w, s, rvia, rhole, h2c, rpad = gi(B.track), gi(R["clearance"]), gi(R["via"]) // 2, gi(R["hole"]) // 2, gi(R["hole_clearance"]), gi(R["pad"]) // 2
+    # issue 171 (#72): w is the single tracks' (and the lanes') width in the narrow places, [bga.<ref>] track_min; the
+    # rule area's narrowest (wn, w without the key) stays the supply and ground dog-bones', the links' fallback
+    wn = gi(R["track"])
     wide = gi(B.draw["wide"]) if B.draw["wide"] else None
-    bone = gi(B.draw["bone"]) if B.draw["bone"] else w
+    bone = gi(B.draw["bone"]) if B.draw["bone"] else wn
     tie = gi(B.draw["tie"]) if B.draw["tie"] else None
     if B.draw["stub"] is None and "extend" not in P.geo_rules:
         raise data.FanError("%s: no `stub`, and the geometry's rule values have no `extend`" % where)
@@ -955,9 +958,9 @@ def draw_bga(P, B, D):
     for sg in bones:
         if B.balls[sg.ball].kind in ("signal", "via"):
             continue
-        if sg.w > w and clear(sg, sg.w, ix, sg.net):
+        if sg.w > wn and clear(sg, sg.w, ix, sg.net):
             narrowed.append({"ball": sg.ball, "net": sg.net, "why": clear(sg, sg.w, ix, sg.net)})
-            sg.w = w
+            sg.w = wn
         segs.append(sg)
     # ---- ties between orthogonally adjacent balls of one plane net; those the assignment chose (issue 153: a ball
     # without a dog-bone of its own reaches one over them) must be drawn: one that is not clear is a finding
@@ -1093,7 +1096,7 @@ def draw_bga(P, B, D):
         for net in mesh_nets:
             pol_ = next(B.planes[b.policy] for b in B.balls.values() if b.kind == "plane" and b.net == net and b.policy is not None)
             if pol_.get("link"):
-                links[net] = _links(B, net, segs, ix, via_at, diag_at, clear, [tie, w] if w < tie else [tie], h, pad_layer, ghost_clear)
+                links[net] = _links(B, net, segs, ix, via_at, diag_at, clear, [tie, wn] if wn < tie else [tie], h, pad_layer, ghost_clear)
         parent = {}
 
         def find(x):
@@ -1266,7 +1269,7 @@ def draw_bga(P, B, D):
     return dict(extra_keys, **{
         "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
         "area": {"name": area[0], "rect": [mm(v) for v in rect]},
-        "values": {"track": mm(w), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
+        "values": {"track": mm(wn), **({"track_min": mm(w)} if "track_min" in R else {}), "wide": mm(wide) if wide else None, "clearance": mm(s), "via": mm(2 * rvia), "hole": mm(2 * rhole),
                    "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg),
                    **({"pair_width": mm(pwid), "pair_pitch": mm(lane_pair)} if pwid else {})},
         "vias": [dict({"site": list(k), "pos": [mm(v["pos"][0]), mm(v["pos"][1])], "net": v["net"], "balls": v["balls"], "role": v["role"],
@@ -1721,7 +1724,8 @@ def report(P, prod):
         w("")
         w("== %s：%d × %d 位，球距 %g；规则区 %s %s（相对 BGA 中心）" % (ref, D["cols"], D["rows"], D["pitch"], D["area"]["name"], D["area"]["rect"]))
         w("取值：线 %g%s，间距 %g，过孔 %g / %g，孔到铜 %g；狗骨（电源和地）%g，“井”字 %s；线头伸出规则区 %g，最短线段 %g" % (
-            v["track"], "（空处 %g）" % v["wide"] if v["wide"] else "", v["clearance"], v["via"], v["hole"], v["hole_clearance"], v["bone"],
+            v["track"], ("（单根线窄处 %g，track_min）" % v["track_min"] if "track_min" in v else "") +     # issue 171
+            ("（空处 %g）" % v["wide"] if v["wide"] else ""), v["clearance"], v["via"], v["hole"], v["hole_clearance"], v["bone"],
             "%g" % v["tie"] if v["tie"] else "不画", v["stub"], v["min_seg"]))
         if v.get("pair_width"):                              # issue 167
             w("差分对成对走的一段：线宽 %g，中心距 %g%s" % (v["pair_width"], v["pair_pitch"], "（低于规则区最窄的线宽 %g：规则文件要给差分对放行，"

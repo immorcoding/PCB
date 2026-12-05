@@ -599,7 +599,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             pair_info.append(_pair_ends(B, cu, base, bp[0], bn[0], lp[0], rect, pad_item, P.pairs, fail["pair"],
                                         (plan or {}).get("pairs")))
     # vias of the rule area, the via sites they stand on
-    w, s, h2c = B.rules["track"], B.rules["clearance"], B.rules["hole_clearance"]
+    w, s, h2c = B.track, B.rules["clearance"], B.rules["hole_clearance"]     # issue 171: track_min, else the narrowest
     in_area = [k for k, v in enumerate(cu.vias) if not outside(v[1], rect)]
     lo, hi = at(B.site_xy(0, 0)), at(B.site_xy(B.ncol, B.nrow))
     field = (lo[0] - EPS, lo[1] - EPS, hi[0] + EPS, hi[1] + EPS)      # the ball field out to the outermost via sites
