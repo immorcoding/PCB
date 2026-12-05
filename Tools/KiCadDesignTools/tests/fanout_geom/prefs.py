@@ -25,7 +25,7 @@ via site (i, j) the cell corner between columns i - 1, i and rows j - 1, j.
 """
 import json, os
 
-from Tools.KiCadDesignTools.planning.fanout import geometry, product
+from Tools.KiCadDesignTools.planning.fanout import data, geometry, product
 
 P = 0.65
 BOARD = """[board]
@@ -139,7 +139,92 @@ def run(root, bad):
         w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B3" for x in t["w"]})
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
-    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad)
+    return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad)
+
+
+# Issue 171, #71 of the RK3568 core board cut down: the pair CK (C3 / C4) leaves on L1 west along the row line between
+# rows B and C (sites (2, 2) -> (1, 2)), turns north in the cell of site (1, 2) (no pad at its corners), shifts its
+# lanes in the cell of (1, 1) and leaves north between A1 and the empty A2. C3 starts at its north-west site (2, 2), C4
+# at (3, 2) and runs west through (2, 2): from (2, 2) on the two share every strip, so the two 45 degree pieces of
+# each cell lie in one run. pair_gap 0.15: pitch 0.09 + 0.15 = 0.24 in the strips. Before issue 171 the cells put the
+# two pieces at track + clearance (0.18 + 1 um: gap 0.091 on the three 45 degree couples, 0.15 on the straight ones);
+# with that way switched on again (geometry.MATES = False) the self-check lists the three (`pair_gap`). Now every
+# couple within 1.1 pitches is at 0.15 (0.1501: the 45 degree intercept rounded up on the 0.1 um grid, 0.06 um); the
+# 0.235 is the two first pieces 0.325 apart, before they meet (not checked: farther than 1.1 pitches).
+PAIR171 = ["S1 . . .", ". . . S2", ". . CK_P CK_N"]
+PAIR171_BALLS = {"A1": {"layer": "L1", "nodes": [[0, 0]], "exit": {"side": "N"}, "via": None},
+                 "B4": {"layer": "L1", "nodes": [[4, 1]], "exit": {"side": "E"}, "via": None},
+                 "C3": {"layer": "L1", "nodes": [[2, 2], [1, 2], [1, 1], [1, 0]], "exit": {"side": "N"}, "via": None},
+                 "C4": {"layer": "L1", "nodes": [[3, 2], [2, 2], [1, 2], [1, 1], [1, 0]], "exit": {"side": "N"}, "via": None}}
+# #72 cut down: the 5 x 3 array of WIDTH with S12 (C2) beside the supply VT on L4 (the two 0.18 apart: 0.09 there
+# under `wide` 0.1016) and VT a signal here; track_min 0.1016 keeps both at 0.1016 all the way, the lanes then 0.1916
+# apart (track_min + clearance); the capacity count's strips with track_min; a track_min outside the area's range is
+# refused
+TM171 = ["S1 . . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]
+
+
+def gaps171(G, p, n):
+    """Every pair of parallel lead segments of balls p and n that overlap: (gap, 45 degrees or not), rounded."""
+    segs = lambda q: [(a, b, w) for t in G["tracks"] if t["ball"] == q and t["role"] == "lead" for (a, b), w in zip(zip(t["pts"], t["pts"][1:]), t["w"])]
+    out = []
+    for perp, sa, sb in geometry.pair_coupled(segs(p), segs(n), 1.0, tol=1e-6):
+        out.append((round(perp - (sa[2] + sb[2]) / 2, 4), sa[0][0] != sa[1][0] and sa[0][1] != sa[1][1]))
+    return sorted(set(out))
+
+
+def issue171(root, bad):
+    said = []
+
+    def need(what, got, want):
+        if got != want:
+            bad.append("issue 171 %s: %r, by hand %r" % (what, got, want))
+    unit = [{"pair": "CK", "balls": ["C3", "C4"], "layer": "L1", "unit": True, "why": None}]
+    board = BOARD + '[[pairs.group]]\nname = "ck"\nbases = ["CK"]\nskew = 0.1\n'
+    got = {}
+    for name, mates in (("before", False), ("after", True)):
+        d = folder(root, "pair171_" + name, PAIR171, bga="pair_gap = 0.15\n", balls=PAIR171_BALLS, pairs=unit, board=board)
+        geometry.MATES = mates
+        try:
+            code, prod, _ = geometry.run(d, quiet=True)
+        finally:
+            geometry.MATES = True
+        G = prod["bga"]["U1"]
+        got[name] = (code, sorted((p["kind"], tuple(p["balls"])) for p in G["problems"]), gaps171(G, "C3", "C4"), G["pairs"][0]["gap"])
+    need("pair before (the cell's old way)", got["before"], (1, [("pair_gap", ("C3", "C4"))] * 3, [(0.091, True), (0.15, False)], 0.24))
+    need("pair after", got["after"], (0, [], [(0.15, False), (0.1501, True), (0.235, False)], 0.24))
+    said.append("#71: the pair's 45 degree pieces at gap %.4f before (%d pair_gap findings), %.4f now" % (
+        got["before"][2][0][0], len(got["before"][1]), got["after"][2][1][0]))
+    # #72: track_min
+    base = {"A1": lead("L1", [[0, 0]], "N"), "A5": lead("L1", [[4, 0]], "N"), "C1": lead("L1", [[0, 3]], "S"),
+            "C3": lead("L1", [[2, 3]], "S"), "C4": lead("L1", [[3, 3]], "S"), "C5": lead("L1", [[4, 3]], "S"),
+            "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1]), "C2": lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2])}
+    got = {}
+    for name, extra in (("none", ""), ("tm", "track_min = 0.1016\n")):
+        d = folder(root, "tm171_" + name, TM171, bga="wide = 0.1016\n" + extra, balls=base)
+        code, prod, _ = geometry.run(d, quiet=True)
+        G = prod["bga"]["U1"]
+        w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] in ("B3", "C2") for x in t["w"]})
+        ends = round(abs(G["stubs"]["B3"]["pos"][0] - G["stubs"]["C2"]["pos"][0]), 4)
+        got[name] = (code, G["problems"], w, ends, G["values"].get("track_min"))
+    need("track_min absent", got["none"], (0, [], [0.09, 0.1016], 0.18, None))
+    need("track_min 0.1016", got["tm"], (0, [], [0.1016], 0.1916, 0.1016))
+    caps = {}
+    for name, extra in (("none", ""), ("tm", "track_min = 0.1016\n")):
+        B = data.load(folder(root, "tm171_caps_" + name, TM171, bga=extra, balls=base)).bgas["U1"]
+        caps[name] = (B.top_caps["x"], B.in_caps["x"], B.rules.get("track_min"), B.pair_pitch)
+    # between two vias (0.65 - 2 * 0.275 = 0.1) one track of 0.09 fits, none of 0.1016; a pair's pitch without
+    # pair_gap is the lanes' (track_min + clearance)
+    need("capacity", caps, {"none": ([3, 2, 1], [3, 2, 1], None, 0.18), "tm": ([3, 2, 1], [3, 2, 0], 0.1016, 0.1916)})
+    try:
+        data.load(folder(root, "tm171_bad", TM171, bga="track_min = 0.2\n", balls=base))
+        need("track_min 0.2 refused", None, "FanError")
+    except data.FanError as e:
+        need("track_min 0.2 refused", "is 0.09 to 0.1016" in str(e), True)
+    said.append("#72: track_min absent widths %s, ends %.4f apart; 0.1016: widths %s, ends %.4f; strip capacities pad layer %s, "
+                "between vias %s (absent %s)" % (
+                    "/".join("%g" % x for x in got["none"][2]), got["none"][3], "/".join("%g" % x for x in got["tm"][2]), got["tm"][3],
+                    caps["tm"][0], caps["tm"][1], caps["none"][1]))
+    return "issue 171: " + "; ".join(said)
 
 
 # Issue 167, #69 of the RK3568 core board (U1 L4 cell [25, 11] at [geometry] space 0.127, cut down): TM (B1) leaves its

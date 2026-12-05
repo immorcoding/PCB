@@ -110,6 +110,7 @@ MARGIN = 10                   # 1 um: 45 degree pieces keep this much more than 
 WIDE_MIN = 3                  # a wide piece is at least this many wide widths long (else it stays narrow)
 RESPREAD = True               # issue 156: a cell whose bends do not fit moves the tracks of its strips (a test switches it off)
 PAIR_GAP_TOL = 20             # issue 171: 2 um, a pair's gap on a segment its two tracks share may differ this much from pair_gap
+MATES = True                  # issue 171: a pair unit's two 45 degree pieces in a cell at its pitch (a test switches it off)
 SQ2 = math.sqrt(2.0)
 SIDE_DIR = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 CORNER = {1: "ne", 3: "se", 5: "sw", 7: "nw"}
@@ -612,7 +613,7 @@ def draw_bga(P, B, D):
             cells[n].sort(key=lambda c: rc(c[0]))
         partner, narrow_at = {}, {}                          # the pairs at their pitch; where the others gave it up
         Vc = dict(V, tmax=rpad if pad else rvia)
-        if pair_own:                                         # issue 171: their 45 degree pieces at the pitch too
+        if pair_own and MATES:                               # issue 171: their 45 degree pieces at the pitch too
             Vc.update(mates=partner, psep=r2(lane_pair))
         # issue 167 (#69): [geometry] space is a preference. The strips of plain["strips"] (every strip with
         # plain["all"]) put their tracks at track + clearance, the cells of plain["cells"] (every cell) their bends
