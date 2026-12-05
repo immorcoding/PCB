@@ -107,6 +107,15 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              width the product has "narrow" per layer (the share of the leads' length narrower than wanted, a pair's
              pair_width not counted; the median distance from the end of a lead's last narrow piece to the rule area's
              edge on its exit side, positive inside).
+  issue 175  [geometry] space before `wide` (#79: lanes at track + space made wide + clearance, 0.1016 wide at gap
+             0.090): a strip takes the first of wide + space (its single tracks at `wide`, a pair unit's at its pitch),
+             track + space, track + clearance that fits; a cell its 45 degree pieces at wide + space where they fit;
+             a cell worse with that (issue 167's test against the layer without any preference) gives the wide lanes
+             up with the strips at its sides before it gives the space up; the width step widens a piece (`wide`, a
+             [[track]] width) only where it keeps space from the other leads, so a wide track at the clearance from
+             another lead does not occur. "spacing" has "layers": per layer the leads' length and the share below
+             space, all and inside the ball field (the ball positions widened by half a pitch). Without space the
+             product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -546,8 +555,10 @@ def draw_bga(P, B, D):
     # tracks at `wide` and space apart first, then at the narrow width and space apart, then at the clearance; a cell
     # its 45 degree pieces likewise; the width step widens a piece only where it keeps space from the other leads (a
     # wide track at the clearance from another lead does not occur). Without space: the clearance, as before
-    spc = gi(B.space) if B.space and SPACE_FIRST else s
-    wide_first = bool(B.space and SPACE_FIRST and wide and wide > w)
+    # (model.cell_jams draws a layer as the model counts it: "space_first" False there, the assignment unchanged)
+    first = SPACE_FIRST and D.get("space_first", True)
+    spc = gi(B.space) if B.space and first else s
+    wide_first = bool(B.space and first and wide and wide > w)
     lane_pair = gi(B.pair_pitch)                             # issue 161: a pair's pitch (track + pair_gap, else w + s)
     pwid = gi(B.draw["pair_width"]) if B.draw.get("pair_width") else None     # issue 167: the pair's own width
     pair_cut, pair_field = {}, {}                            # issue 167: where a unit's pair width starts; per pair what it got
