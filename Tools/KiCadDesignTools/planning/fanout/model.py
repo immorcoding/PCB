@@ -571,7 +571,7 @@ def _fix_caps(M, B, a, u, y, z, o, ap):
 
 
 # ---------------------------------------------------------------------------------------------------- the models
-def place(P, B, share, limit, caps=None, banned=frozenset()):
+def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None):
     """Supply vias alone: as many plane and track balls as possible with a via. -> {ball: site}, info.
 
     The balls of a [[bga.<ref>.plane]] net (issue 153) count here when they have a dog-bone or a tie within their
@@ -648,6 +648,22 @@ def place(P, B, share, limit, caps=None, banned=frozenset()):
         return {}, {"vars": 0, "cons": 0, "seconds": 0.0, "status": 0, "message": "no supply ball"}
     cv, gap = {}, 0.5
     if caps is not None:
+        # issue 76, lexicographic: what the placing model without capacitors reached (keep = its {ball: site} and info)
+        # is held as constraints (the same balls with a via, the same [[plane]] balls reached, each net at least its
+        # vias), the sites free; the objective is the capacitors alone (one model with both, the supply gains scaled
+        # above them, stopped at 120 s on the RK3568 SoC with 1 capacitor and 44 supply balls fewer: K158)
+        got0, info0 = keep
+        for name in sorted(got0):
+            row = [(var, 1.0) for (n, s), var in a.items() if n == name]
+            if row:
+                M.con(row, 1.0, INF)
+        for n in info0.get("cover", []):
+            if n in cov:
+                M.lb[cov[n]] = 1.0
+        for net, k in (info0.get("vias") or {}).items():
+            if net in m:
+                M.lb[m[net]] = float(k)
+        M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
         gap = CAP_GAP
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
@@ -669,10 +685,6 @@ CAP_PLACE_TIME = 120.0  # issue 76: the placing model's time limit with capacito
 def _place_caps(M, P, B, C, banned, a, u, ap):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
     net): [vars that put a via of net there]})."""
-    n_caps = sum(len(T["refs"]) for T in C.types)
-    F = 10.0 ** math.ceil(math.log10(4.0 * n_caps * (P.cost["cap"] + 1.0) + 1.0))
-    for i in range(len(M.obj)):                              # a supply ball or via outweighs every capacitor
-        M.obj[i] *= F
     # held: the dog-bones (a ball's own via there), not u (a via of a net is there only with a dog-bone on it; u alone
     # carries no gain of its own, so without this a capacitor would buy a via no ball has)
     held, byball = collections.defaultdict(list), {}
@@ -1697,9 +1709,12 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
         return {j for j in near if a is None or C.cands[j].get("court_box") is None or a.meets(C.cands[j]["court_box"])}
     ban_for = {}                                             # candidate -> the ball it was banned for
     for rnd in range(P.caps["rounds"] + 1):
-        placed, pinfo = place(P, B, share, min(limit, CAP_PLACE_TIME), C, banned)
+        placed, pinfo = place(P, B, share, min(limit, CAP_PLACE_TIME), C, banned, keep=(placed0, pinfo0))
         chosen = pinfo.pop("caps")
         held = pinfo.pop("_held")
+        if "objective" not in pinfo:                         # no solution in time: the supply vias as before, no capacitor
+            placed, chosen, held = placed0, [], set()
+            pinfo = dict(pinfo0, caps_status=pinfo["message"])
         plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
