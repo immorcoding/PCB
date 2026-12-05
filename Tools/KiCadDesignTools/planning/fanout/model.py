@@ -547,10 +547,8 @@ def _fix_caps(M, B, a, u, y, z, o, ap):
     for var, s, net in on:
         if s in fix["closed"] and (net is None or net not in fix["closed"][s]):
             M.ub[var] = 0.0
-    holds = collections.defaultdict(list)
-    for (s, net), var in u.items():
-        holds[s, net].append(var)
-    for (n, s), var in list(y.items()) + list(o.items()):
+    holds = collections.defaultdict(list)                    # a ball's own via there (u alone could be a via of nobody)
+    for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
         holds[s, B.balls[n].net].append(var)
     for key in sorted(fix["must"]):
         if holds.get(key):
@@ -660,18 +658,18 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     F = 10.0 ** math.ceil(math.log10(4.0 * n_caps * (P.cost["cap"] + 1.0) + 1.0))
     for i in range(len(M.obj)):                              # a supply ball or via outweighs every capacitor
         M.obj[i] *= F
+    # held: the dog-bones (a ball's own via there), not u (a via of a net is there only with a dog-bone on it; u alone
+    # carries no gain of its own, so without this a capacitor would buy a via no ball has)
     held, byball = collections.defaultdict(list), {}
-    for (s, net), var in u.items():
-        held[s, net].append(var)
-    for (name, s), var in a.items():
+    for (name, s), var in list(a.items()) + list(ap.items()):
         byball[name, s] = var
-        if B.balls[name].kind in ("track", "via"):
-            held[s, B.balls[name].net].append(var)
-    for key, var in ap.items():
-        byball[key] = var
+        held[s, B.balls[name].net].append(var)
     site_net = collections.defaultdict(list)
-    for (s, net), vs in held.items():
-        site_net[s] += [(v, net) for v in vs]
+    for (s, net), var in u.items():
+        site_net[s].append((var, net))
+    for (name, s), var in a.items():
+        if B.balls[name].kind in ("track", "via"):
+            site_net[s].append((var, B.balls[name].net))
     cv = {}
     per_via = collections.defaultdict(list)
     by_cell = collections.defaultdict(list)
@@ -1676,6 +1674,12 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     for k, cs in cells_of.items():
         for c in cs:
             by_cell[c].add(k)
+
+    def overlapping(k):
+        """The candidates whose courtyard overlaps k's (exactly where both are rectangles, else by the squares)."""
+        a = C.cands[k].get("court_box")
+        near = {j for c in cells_of[k] for j in by_cell[c]}
+        return {j for j in near if a is None or C.cands[j].get("court_box") is None or a.meets(C.cands[j]["court_box"])}
     ban_for = {}                                             # candidate -> the ball it was banned for
     for rnd in range(P.caps["rounds"] + 1):
         placed, pinfo = place(P, B, share, min(limit, CAP_PLACE_TIME), C, banned)
@@ -1696,7 +1700,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
             for k in chosen:
                 cx, cy = C.cands[k]["centre"]
                 if math.hypot(cx - bx, cy - by) <= 2 * pitch + 1e-9:
-                    for j in {k} | {j for c in cells_of[k] for j in by_cell[c]}:
+                    for j in {k} | overlapping(k):
                         if j not in banned:
                             new.add(j)
                             ban_for.setdefault(j, n)

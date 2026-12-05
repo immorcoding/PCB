@@ -1,0 +1,225 @@
+"""Regression benchmark for the back-side capacitors of the BGA fan-out (issue 76): planning/fanout/caps.py (the
+candidates), model.py `place` (chosen with the supply vias) and `_caps` (fixed for the signals, the back-off),
+product.py (fan_assign.json "capacitors", its own check), geometry.py (the stubs, finding `caps`).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_caps.check [--full] [--store]
+
+Judged from outside: data files in, fan_assign.json / fan_geom.json and the exit codes out. The solves run in the
+system Python (scipy) through core.heavy, one at a time; nothing is written into the repository (without --store).
+
+1. Synthetic arrays (syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15, hole to copper 0.2; the
+   capacitors on L4, the back), each case by hand:
+   base     A S1 S2 S3 S4 / B S5 VA GND S6 / C S7 S8 S9 S10: one 0201 between VA and GND (orthogonal neighbours) is
+            placed with no stub (both pads touch their vias: a 0201's pad is smaller than the 0.30 via, so no via in
+            pad), every signal out, the product check and the geometry step clean.
+   pinned   VA's only open site (its other three reserved for VB) is the one signal ball S2 is pinned to: the
+            capacitor has no candidate, `site`, and the text names S2.
+   per_via  two 0201 on VA, which has one ball and so one via ([caps] per_via rail = 1): one placed, the other `via`.
+   tight    the same two on a block of two VA and two GND balls (B2 C2 / B3 C3): both placed, their courtyards apart.
+   diag     angles = [45]: placed at 45 or 225 degrees.
+   ball     5 x 5, row C: VA SX GND; SX (pinned to L4) has one via site left (the others reserved for VB), the site
+            every VA - GND capacitor of the row needs (VA's (2,2) to GND's (4,2) is 1.3 mm: a 0201 with a 0.3 stub).
+            With a second ground ball G2 at B1 the capacitor can stand west of VA instead (in ring 1: [caps]
+            signal_rings = 1 makes it dearer, so the row is tried first): SX out, the capacitor moved (ballok); without
+            G2 the capacitor gives way, `ball`, naming SX (ballgone). Both: SX out, as many balls out as without
+            capacitors.
+   refused  a capacitor whose pads are on VA and VB (no ground): exit 2 naming it; a pattern that finds no part: exit 2.
+2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
+   the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
+   expect.json passes the product check against the problem and holds the numbers of the docstring of rk3568/fan.toml;
+   --full solves it again (about ten minutes), --full --store rewrites expect.json.
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import json, os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, caps, data, geometry, product
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RK = os.path.join(HERE, "rk3568")
+SMALL = """
+A S1 S2 S3 S4
+B S5 VA GND S6
+C S7 S8 S9 S10
+"""
+BLOCK = """
+A S1 S2  S3  S4
+B S5 VA  GND S6
+C S7 VA  GND S8
+D S9 S10 S11 S12
+"""
+FIVE = """
+A -  -  -   -   -
+B %s -  -   -   -
+C -  VA SX  GND -
+D -  -  -   -   -
+E -  -  -   -   -
+"""
+
+
+def fan(entry='refs = ["C1"]', caps_="", bga="", cost=""):
+    return "[solve]\ntime = 60\n%s%s[bga.U1]\n%s\n[[bga.U1.cap]]\n%s\n" % (cost, caps_, bga, entry)
+
+
+def reserve(net, B_xy):
+    """A [[bga.U1.reserve]] of `net` round one via site (BGA-centre mm)."""
+    x, y = B_xy
+    return '[[bga.U1.reserve]]\nnet = "%s"\nrect = [%.4f, %.4f, %.4f, %.4f]\n' % (net, x - 0.01, y - 0.01, x + 0.01, y + 0.01)
+
+
+def site_xy(i, j, nc, nr):
+    return ((i - 0.5 - (nc - 1) / 2) * syn.PITCH, (j - 0.5 - (nr - 1) / 2) * syn.PITCH)
+
+
+def run(root, name, rows, fan_text, parts, bad, code_want=(0,)):
+    d = syn.folder(root, name, rows, fan_text, parts)
+    try:
+        code, prod, problems = assign.run(d, quiet=True)
+    except data.FanError as e:
+        return d, 2, None, str(e)
+    if code not in code_want:
+        bad.append("%s: assign exit %d (%s)" % (name, code, problems))
+    if problems:
+        bad.append("%s: product check %s" % (name, problems))
+    return d, code, prod, None
+
+
+def synthetic(root, bad):
+    got = {}
+    # base: placed, no stub, clean
+    d, code, prod, _ = run(root, "base", SMALL, fan(), {"C1": ("0201", "VA", "GND")}, bad)
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 1 or K["totals"]["stub"] or K["placed"][0]["stub"]:
+        bad.append("base: placed %d, stubs %d (want 1, 0)" % (K["totals"]["placed"], K["totals"]["stub"]))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    if gc != 0 or gp["bga"]["U1"]["problems"]:
+        bad.append("base: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"]))
+    got["base"] = "%s/%s" % (K["placed"][0]["rail_pad"]["kind"], K["placed"][0]["gnd_pad"]["kind"])
+    # pinned: VA's only open site is S2's pinned site
+    res = "".join(reserve("VB", site_xy(i, j, 4, 3)) for i, j in ((1, 1), (1, 2), (2, 2)))
+    pin = '\n[[pin]]\nbga = "U1"\nballs = ["A2"]\nsite = "SE"\nlayer = "L4"\n'
+    d, code, prod, _ = run(root, "pinned", SMALL, fan(bga=res) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    n = K["not"][0] if K["not"] else {}
+    if K["totals"]["placed"] or n.get("why") != "site" or "A2" not in n.get("text", ""):
+        bad.append("pinned: %s (want not placed, site, naming A2)" % K["not"])
+    got["pinned"] = n.get("text")
+    # per_via: two on one VA via
+    d, code, prod, _ = run(root, "per_via", SMALL, fan('refs = ["C1", "C2"]'), {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad)
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 1 or [r["why"] for r in K["not"]] != ["via"]:
+        bad.append("per_via: placed %d, not %s (want 1, via)" % (K["totals"]["placed"], K["not"]))
+    # tight: two VA and two GND balls in a block, both placed, apart
+    d, code, prod, _ = run(root, "tight", BLOCK, fan('refs = ["C1", "C2"]'),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad)
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 2:
+        bad.append("tight: placed %d (want 2): %s" % (K["totals"]["placed"], K["not"]))
+    else:
+        a, b = (caps.rect_of([tuple(p) for p in r["court"]]) for r in K["placed"])
+        if a.meets(b):
+            bad.append("tight: the two courtyards overlap")
+        got["tight"] = "%s %s" % (K["placed"][0]["rail_pad"]["site"], K["placed"][1]["rail_pad"]["site"])
+    # diag: 45 degrees only
+    d, code, prod, _ = run(root, "diag", SMALL, fan(caps_="[caps]\nangles = [45]\n"), {"C1": ("0201", "VA", "GND")}, bad)
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 1 or K["placed"][0]["theta"] % 180 != 45:
+        bad.append("diag: %s" % [(r["ref"], r["theta"]) for r in K["placed"]])
+    else:
+        got["diag"] = K["placed"][0]["theta"]
+        gc, gp, _ = geometry.run(d, quiet=True)
+        if gc != 0:
+            bad.append("diag: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"]))
+    # ball: SX's only site is the one every row capacitor needs
+    res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
+    pin = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nlayer = "L4"\n'
+    cp = "[caps]\nstub_max = 0.3\nsignal_rings = 1\n"
+    for name, g2, want in (("ballok", "GND", "placed"), ("ballgone", "-", "ball")):
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cp, bga=res) + pin, {"C1": ("0201", "VA", "GND")}, bad)
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        sx_out = bool(D["balls"]["C3"]["layer"])
+        base = K["baseline"]["out"]
+        if not sx_out or D["totals"]["out"] < base:
+            bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], base))
+        if want == "placed" and (K["totals"]["placed"] != 1 or len(K["rounds"]) < 2):
+            bad.append("%s: placed %d after %d rounds (want 1 after a round back)" % (name, K["totals"]["placed"], len(K["rounds"])))
+        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "ball" or K["not"][0].get("ball") != "C3"):
+            bad.append("%s: %s (want not placed, ball C3)" % (name, K["not"]))
+        got[name] = "%d rounds, %s" % (len(K["rounds"]), K["not"][0]["why"] if K["not"] else "placed %s" % K["placed"][0]["rail_pad"]["site"])
+    # refused
+    for name, parts, entry, word in (("noground", {"C1": ("0201", "VA", "VB")}, 'refs = ["C1"]', "C1"),
+                                     ("missing", {"C1": ("0201", "VA", "GND")}, 'refs = ["C7*"]', "C7*")):
+        d = syn.folder(root, name, SMALL, fan(entry), parts)
+        try:
+            data.load(d)
+            bad.append("%s: not refused" % name)
+        except data.FanError as e:
+            if word not in str(e):
+                bad.append("%s: refused without naming %s: %s" % (name, word, e))
+    return got
+
+
+def rk3568(bad, full, store):
+    """The stored product against the problem; --full: solved again."""
+    P = data.load(RK)
+    path = os.path.join(RK, "expect.json")
+    if full:
+        tmp = tempfile.mkdtemp(prefix="fanout_caps_rk_")
+        try:
+            code, prod, problems = assign.run(RK, out=tmp, quiet=True)
+            if store:
+                shutil.copy(os.path.join(tmp, "fan_assign.json"), path)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    else:
+        prod = json.load(open(path, encoding="utf-8"))
+        problems = product.verify(P, prod)
+    if problems:
+        bad.append("rk3568: product check %s" % problems[:5])
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    T = K["totals"]
+    want = json.load(open(os.path.join(RK, "numbers.json"), encoding="utf-8"))
+    mine = {"placed": T["placed"], "wanted": T["wanted"], "in": T["in"], "touch": T["touch"], "stub": T["stub"],
+            "in_rings": T["in_rings"], "out": D["totals"]["out"], "baseline": K["baseline"]["out"]}
+    if mine["out"] < mine["baseline"]:
+        bad.append("rk3568: %d balls out, %d without capacitors" % (mine["out"], mine["baseline"]))
+    if not full or not store:
+        for k, v in want.items():
+            if mine.get(k) != v:
+                bad.append("rk3568: %s %s, stored %s" % (k, mine.get(k), v))
+    if store:
+        json.dump(mine, open(os.path.join(RK, "numbers.json"), "w", encoding="utf-8"), indent=1)
+    return mine
+
+
+def main(argv):
+    full = "--full" in argv or os.environ.get("FANOUT_FULL") == "1"
+    store = "--store" in argv
+    bad = []
+    root = tempfile.mkdtemp(prefix="fanout_caps_")
+    try:
+        got = synthetic(root, bad)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
+    if bad:
+        print("FAIL fanout_caps: %d problems" % len(bad))
+        for b in bad:
+            print("  " + b)
+        return 1
+    print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; rk3568 %s" % (
+        got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
+        "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
+            rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
