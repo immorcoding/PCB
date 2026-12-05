@@ -1293,6 +1293,33 @@ def part_xy(local, pos, rot, back):
     return (pos[0] + x * c + y * s, pos[1] - x * s + y * c)
 
 
+def cap_patterns(cfg):
+    """Issue 76: the refs patterns of every [[bga.<ref>.cap]] entry of the board's fan.toml (or its core block's), for
+    the place step (those parts are the fan-out's to place). [] without fan.toml or entries."""
+    try:
+        path = cfg.data_path("fan.toml")
+    except config.ConfigError:
+        return []
+    if not path:
+        return []
+    try:
+        with open(path, "rb") as f:
+            fan = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    return [str(p) for spec in (fan.get("bga") or {}).values() if isinstance(spec, dict)
+            for ce in spec.get("cap", []) if isinstance(ce, dict) for p in ce.get("refs", [])]
+
+
+def part_local(p, pos, rot, back):
+    """Issue 76: the inverse of part_xy: a board point in the footprint's own frame."""
+    a = math.radians(rot)
+    c, s = math.cos(a), math.sin(a)
+    dx, dy = p[0] - pos[0], p[1] - pos[1]
+    x, y = dx * c - dy * s, dx * s + dy * c
+    return (x, -y if back else y)
+
+
 def _ref_key(r):
     """C9 before C10."""
     k = re.match(r"^(\D*)(\d*)(.*)$", r)

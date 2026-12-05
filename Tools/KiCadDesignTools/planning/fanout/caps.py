@@ -401,7 +401,11 @@ def build(P, B):
                         if L > c0["within"] + EPS:
                             break
                         k = e + L
-                        ways.append(("stub", (-d[0] * k, -d[1] * k), L, d))
+                        if d[0] and d[1]:                    # a diagonal stub exactly at 45 degrees on the 0.1 um grid
+                            q = round(k / math.sqrt(2.0), 4)
+                            ways.append(("stub", (-math.copysign(q, d[0]), -math.copysign(q, d[1])), L, d))
+                        else:
+                            ways.append(("stub", (round(-d[0] * k, 4), round(-d[1] * k, 4)), L, d))
                 for S in sorted(rail_sites):
                     sx, sy = site_xy.get(S, B.via_xy(S))
                     for kind, dp, L, d in ways:
@@ -437,7 +441,7 @@ def build(P, B):
                             if d0 < via_r - EPS:
                                 continue
                             best = None
-                            for path in octo(gp.c, q):
+                            for path in octo(_r4(gp.c), q):
                                 ol = outside_len(path, gp)
                                 if ol <= stub_max + EPS and (best is None or ol < best[0] - EPS):
                                     best = (ol, path)
