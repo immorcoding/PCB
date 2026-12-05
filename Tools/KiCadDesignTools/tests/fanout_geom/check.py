@@ -38,8 +38,9 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (y -0.65): the pair CK beside each other, 0.65 apart. On the board the fan-out check has the numbers of its own
    benchmark: 20 / 20 out, 7 vias on sites, one shared via (VA, B4 + C4); since issue 160 it fails the pair CK alone
    (its ends 0.65 apart, the pair's pitch 0.18: this hand-made pair is two tracks, not a unit).
-   Variants: `wide` 0.1016: S7's L4 track is 0.09 only where it passes the GND via and 0.1016 before and after
-   (by hand below); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
+   Variants: `wide` 0.1016: S7's L4 track passes the GND via 0.9 um short of what 0.1016 needs; since issue 177 its
+   lane moves that much west (the GND via's side has no other copper) and it is 0.1016 all the way (before: 0.09 only
+   where it passed the via, 0.1016 before and after; by hand below); two runs give the same bytes, on the board too; a product edited by hand is refused by `draw
    --check`; a crossing the assignment lists is not drawn (the second ball has no track, the check says no_exit); a
    pair leaving by two sides is a finding; the track ends through planning.fanout.read, and a routes file that
    builds on `lead` passes busroute's geometry checks; the route step of the driver draws the fan-out (dry run).
@@ -129,6 +130,12 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    gap 0.1016 now, 0.1016 and 0.2032 apart past the tight strip; #69's ends at space 0.1016 / 0.11 now wide + space.
    On the board (space175): the fan-out check's share below space on L1 inside the ball field equals the product's
    (67.2 % before, 0 now), DRC without clearance, hole, short, crossing, short-segment or angle findings.
+13. Issue 177 (prefs.py has the arrays and the numbers): a track's width changes once at most, narrow inside: three
+   rows of vias each 1.6 um short of `wide` (6 changes before, 0 now: the lanes move 1.6 um), vias on both sides (6
+   -> 1), a [[track]] width (2 -> 1), a pair unit's two at one place. On the board (steps177): the rows drawn the way
+   before fail the fan-out check's `steps` (one track, 6 changes, its widths and first place), now it passes; the
+   check's per-layer count (practice.steps) equals the product's (steps); DRC without clearance, hole, short,
+   crossing, short-segment or angle findings.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -466,16 +473,18 @@ def synthetic(root, bad):
         bad.append("driver: the route step does not draw the fan-out\n%s" % buf.getvalue())
 
     # ---- wide where the room allows: S7 on L4 passes the GND via of B3 (0.325 from its centre). At 0.1016 the track's
-    # edge would be 0.325 - 0.075 - 0.0508 = 0.1992 from the hole (0.2 needed), so it is 0.09 where its centre is nearer
-    # than 0.275 + 0.0508 to the via: 0.024 either side of y = -0.975, made 0.1 long (the shortest segment) about its
-    # middle, -0.925 .. -1.025; the 0.275 of wide track that would be left before it is shorter than three widths
-    # (0.3048), so the narrow piece starts at the bend: 0.1016 on the 45 degree piece, 0.09 to (0, -1.025), 0.1016 on.
+    # edge would be 0.325 - 0.075 - 0.0508 = 0.1992 from the hole (0.2 needed): before issue 177 it was 0.09 where its
+    # centre is nearer than 0.275 + 0.0508 to the via (0.1 long about y = -0.975, from the bend: 0.1016 on the 45 degree
+    # piece, 0.09 to (0, -1.025), 0.1016 on). Since issue 177 (lane_shift 0.005) the lanes of the two strips S7 runs
+    # straight through move 0.9 um west (0.3259 from the via: 0.275 + 0.0508 + the width step's 0.1 um), and S7 is
+    # 0.1016 all the way.
     d2 = synth_folder(root, "wide", extra="wide = 0.1016\n")
     code, prod, _ = geometry.run(d2, quiet=True)
     D = prod["bga"]["U1"]
     got = {(t["role"], t["ball"], t["layer"]): ([tuple(p) for p in t["pts"]], t["w"]) for t in D["tracks"]}
     expect("wide: exit and findings", (code, D["problems"]), (0, []))
-    expect("wide: S7 on L4", got.get(("lead", "C3", "L4")), ([site(3, 2), (0.0, -0.65), (0.0, -1.025), (0.0, -2.9)], [0.1016, 0.09, 0.1016]))
+    expect("wide: S7 on L4", got.get(("lead", "C3", "L4")), ([site(3, 2), (-0.0009, -0.6509), (-0.0009, -2.9)], [0.1016, 0.1016]))
+    expect("wide: lanes moved", D["lanes"], {"strips": 2, "tracks": 2, "max": 0.0009, "shift": 0.005})
     expect("wide: S12 on L1 (0.124 from the pads either side)", got.get(("lead", "D3", "L1")), ([ball(2, 3), (-0.325, 0.975), (-0.325, 2.9)], [0.1016, 0.1016]))
     expect("wide: widths of the track ends", sorted({s["width"] for s in D["stubs"].values()}), [0.1016])
     expect("wide: dog-bones", (got[("bone", "C3", "L1")][1], got[("bone", "B3", "L1")][1]), ([0.1016], [0.254]))
@@ -551,6 +560,13 @@ def on_board(root, name, folder, fan, assignment, geo):
     return code, prod["bga"]["U1"], crc, C, board
 
 
+# issue 177: per RK3568 case the width changes of the leads (each track at most one) and the narrow / wide lead length
+# (mm), as measured with issue 177's tools. Before it (geometry.NECK and LANES off): 634 / 585 / 533 / 532 changes, up
+# to 14 on one track, 108 / 107 / 106 / 108 tracks with more than one; narrow / wide 397.4 / 772.8, 429.9 / 751.5,
+# 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
+RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (52, 757.4, 467.9)}
+
+
 def rk3568(root, bad):
     # the fixtures of tests/fanout, copied: the rule files are written next to them
     shutil.copytree(RK, os.path.join(root, os.path.basename(RK)))
@@ -584,9 +600,18 @@ def rk3568(root, bad):
             bad.append("RK3568 case %d: %d of %d shared vias with their dog-bones grouped" % (k, C["shared_grouped"], len(C["shared"])))
         if k == 4 and (T["pairs"] != 49 or T["pairs_split"] or len(C["pairs"]) != 49):
             bad.append("RK3568 case 4: pairs %r, on the board %d" % ((T["pairs"], T["pairs_split"]), len(C["pairs"])))
-        if not T["lead_mm"]["wide"] > T["lead_mm"]["narrow"] > 0:
-            bad.append("RK3568 case %d: lead length narrow / wide %r" % (k, T["lead_mm"]))
-        said.append("%d: %d vias, ties %d + %d out" % (k, T["vias"], T["ties"], T["ties_skipped"]))
+        # issue 177: a track's width changes once at most (narrow inside, `wide` outside), so no piece of one width
+        # lies between two changes (the RK3568 SoC's 0.1 mm "beads"); the check on the board finds no `steps` either.
+        # Before it every piece was wide wherever clear and wide outweighed narrow; now a track is narrow up to its last
+        # tight place, and narrow outweighs wide in these dense cases (case 4: 757.4 / 467.9 mm): both lengths listed
+        most = max((q["max"] for by in D["steps"].values() for q in by.values()), default=0)
+        nchg = sum(q["changes"] for by in D["steps"].values() for q in by.values())
+        meas = (nchg, round(T["lead_mm"]["narrow"], 1), round(T["lead_mm"]["wide"], 1))
+        if most > 1 or meas != RK177[k]:
+            bad.append("RK3568 case %d: at most one width change per track: %d; changes, narrow / wide mm %r, as measured %r" % (
+                k, most, meas, RK177[k]))
+        said.append("%d: %d vias, ties %d + %d out; %d width changes (at most 1 a track), narrow / wide %.1f / %.1f mm" % (
+            k, T["vias"], T["ties"], T["ties_skipped"], nchg, T["lead_mm"]["narrow"], T["lead_mm"]["wide"]))
         if k == 4:
             # DRC of the drawn board with the profile's rule file: clearances, hole clearance, shortest segment and
             # corner rule, none reported (the corners of the shared vias' dog-bones are corner_shared_via's, issue 128)
@@ -828,10 +853,46 @@ def space175(root, bad):
     return "issue 175 on the board: " + "; ".join(said) + ", DRC clean"
 
 
+def steps177(root, bad):
+    """Issue 177: prefs.py's three rows of vias (SX on L4, here with `wide` 0.1016: 0.9 um short at each) drawn onto a board the way
+    before (geometry.NECK and LANES off: 6 width changes) and now (none): the fan-out check fails `steps` before (SX,
+    6 changes, its widths) and passes now; its per-layer count (practice.steps) equals the product's; DRC clean of
+    clearance, hole clearance, short, crossing, short-segment and angle findings."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    # the rows with `wide` 0.1016 (the board's rule file has the area's widest at 0.1016 and the check refuses a
+    # wider `wide`: 0.103 as in prefs.py would stop it, exit 2): 0.9 um short at each via, the lanes move 0.9 um
+    rows, vias, _ = prefs.F177_ROWS["rows"]
+    wide = 0.1016
+    balls = {n: {"via": {"site": list(s)}} for n, s in vias.items()}
+    balls["D2"] = prefs.lead("L4", [[1, 3], [1, 2], [1, 1], [1, 0], [1, -1]], "N", [2, 4])
+    said = []
+    for name, way in (("before", prefs.old_way), ("now", contextlib.nullcontext)):
+        d = prefs.folder(root, "steps177_" + name, rows, bga="wide = %g\n" % wide, balls=balls, w_max=wide)
+        geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+        with way():
+            code, D, crc, C, board = on_board(root, "steps177_%s_board" % name, d, None, None, geo)
+        if C is None:
+            bad.append("steps177 %s: not drawn: %s" % (name, crc))
+            continue
+        fails = {k: v for k, v in C["fail"].items() if v}
+        steps = [(f["ball"], f["layer"], f["changes"], f["widths"]) for f in fails.get("steps", [])]
+        mine = {L: {k: q["changes"] for k, q in by.items()} for L, by in D["steps"].items()}
+        theirs = {L: {k: q["changes"] for k, q in by.items()} for L, by in C["practice"]["steps"].items()}
+        want = {"before": (1, ["steps"], [("D2", "L4", 6, [0.1016, 0.09, 0.1016, 0.09, 0.1016, 0.09, 0.1016])]), "now": (0, [], [])}[name]
+        if code != 0 or D["problems"] or (crc, sorted(fails), steps) != want or mine != theirs:
+            bad.append("steps177 %s: geometry %s %r; check %s %r; product %r, board %r" % (name, code, D["problems"][:2], crc, fails, mine, theirs))
+        by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+        hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t_]}
+        if hit:
+            bad.append("steps177 %s DRC: %r" % (name, hit))
+        said.append("%s: check %s, L4 changes %s" % (name, "fails steps" if steps else "passes", theirs.get("L4")))
+    return "issue 177 on the board: " + "; ".join(said) + ", DRC clean"
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:

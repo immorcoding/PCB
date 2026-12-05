@@ -20,10 +20,11 @@ via site (i, j) the cell corner between columns i - 1, i and rows j - 1, j.
 3. WIDTH (5 x 3, rows A: S1 . . . S5, B: . . VT . ., C: S11 .. S15): VT (B3) a supply that leaves as a track on L4
    ([[track]] width 0.2) from its via at site (3, 1) west along the lattice row through (2, 1), (1, 1), then north
    through (1, 0). Alone on L4 it is 0.2 all the way; with S12 (C2) down a via at site (1, 2) and north beside it
-   from (1, 1) (two tracks 0.18 apart in the strips after (1, 1)) it is 0.09 where S12 runs beside it and 0.2 on the
-   way west before. No finding either way.
+   from (1, 1) (two tracks 0.18 apart in the strips after (1, 1)) it is 0.09 where S12 runs beside it, and since issue
+   177 (one width change at most, narrow inside) 0.09 on the way west before too: 0.09 all the way (before, 0.2 on
+   the way west). No finding either way.
 """
-import json, os
+import contextlib, json, os
 
 from Tools.KiCadDesignTools.planning.fanout import data, geometry, product
 
@@ -43,7 +44,7 @@ PAIR = ["S1 . S3", "S4 . S6", "CK_P CK_N S9"]
 WIDTH = ["S1 . . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]
 
 
-def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), P=P, pad=0.30):
+def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), P=P, pad=0.30, w_max=0.1016):
     d = os.path.join(root, name)
     os.makedirs(d)
     cells = [r.split() for r in rows]
@@ -54,7 +55,7 @@ def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), 
              "pos": [round(20 + (c - (ncol - 1) / 2) * P, 4), round(20 + (r - (nrow - 1) / 2) * P, 4)]}
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
     hx, hy = ((ncol - 1) / 2 + 2) * P, ((nrow - 1) / 2 + 2) * P
-    geo = {"pads": pads, "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": 0.1016, "clr": 0.09, "via": [0.30, 0.15]}},
+    geo = {"pads": pads, "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": w_max, "clr": 0.09, "via": [0.30, 0.15]}},
                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
            "areas": {"BGA_MCU": {"rect": [round(20 - hx, 4), round(20 - hy, 4), round(20 + hx, 4), round(20 + hy, 4)]}}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
@@ -134,7 +135,7 @@ def run(root, bad):
             "C3": lead("L1", [[2, 3]], "S"), "C4": lead("L1", [[3, 3]], "S"), "C5": lead("L1", [[4, 3]], "S"),
             "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1])}
     for name, extra, want in (("alone", {"C2": lead("L1", [[1, 3]], "S")}, [0.2]),
-                              ("beside", {"C2": lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2])}, [0.09, 0.2])):
+                              ("beside", {"C2": lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2])}, [0.09])):
         d = folder(root, "width_" + name, WIDTH, bga=track, balls=dict(base, **extra))
         code, prod, _ = geometry.run(d, quiet=True)
         G = prod["bga"]["U1"]
@@ -142,7 +143,114 @@ def run(root, bad):
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
     return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad) + \
-        "; " + issue173(root, bad) + "; " + issue175(root, bad)
+        "; " + issue173(root, bad) + "; " + issue175(root, bad) + "; " + issue177(root, bad)
+
+
+# Issue 177 (the RK3568 SoC's "beads": 0.1 mm narrow at every via passed, wide again in between): a track's width
+# changes once at most, and a lane that just misses its width moves. Pitch 0.65, pads 0.30, the rule area's values as
+# above; each case drawn the way before (geometry.NECK and LANES off), with the one change alone (LANES off) and now.
+#  rows: SX (D2) leaves on L4 from its via at site (2, 4) north along column 1 through the strips of rows A to C, each
+#        with a GND via at its west end (A1, B1, C1 at sites (1, 1), (1, 2), (1, 3)), nothing at the east end; `wide`
+#        0.103 (the area's widest 0.103 here): the lane in the strip's middle, 0.325 from the via's centre, where 0.103
+#        needs 0.275 + 0.0515 + 0.0001 = 0.3266: 1.6 um short at each of the three. Before 0.09 for 0.1 mm at each via,
+#        6 changes; one change alone: 0.09 from the via up to past row A's via, 0.103 from there (1); now the four
+#        strips SX runs straight through move 1.6 um east together (lane_shift 0.005): 0.103 all the way (0)
+#  both: the same with GND vias at both ends of the three strips (A3, B3, C3 at (2, 1), (2, 2), (2, 3)), `wide`
+#        0.1016: 0.9 um short on both sides, no room to move: before 6 changes, now 1 (narrow inside, wide outside)
+#  track: the WIDTH array with C3 a GND ball whose via stands at site (2, 2), 0.325 below VT's way west ([[track]]
+#        width 0.2): before 0.2, 0.09 past the via, 0.2 again (2 changes); now 0.09 from VT's via up to past it, 0.2
+#        from there (1, the cut inside a segment: five pieces)
+#  pair: PAIR171 (the unit CK, pair_gap 0.15) with `wide` 0.1016 and pads 0.34: where the two leave north between A1
+#        and the empty A2, C3 (next to A1) is 0.3084 from A1's centre and 0.1016 needs 0.17 + 0.09 + 0.0508 + 0.0001 =
+#        0.3109. Before C3 alone is 0.09 there (2 changes, C4 none; its gap to C4 0.1558: one `pair_gap` finding); now
+#        both are 0.09 from their pads up to the same place (y -0.6895, the two change points one pitch apart across),
+#        0.1016 from there: 1 change each. Narrow at the pitch of the wide tracks, the pair's gap is 0.1616 there: six
+#        `pair_gap` findings now (one before) -- a pair unit narrows only where it must, and the finding says so
+F177_ROWS = {"rows": (["GND . .", "GND . .", "GND . .", ". SX ."], {"A1": (1, 1), "B1": (1, 2), "C1": (1, 3)}, 0.103),
+             "both": (["GND . GND", "GND . GND", "GND . GND", ". SX ."],
+                      {"A1": (1, 1), "B1": (1, 2), "C1": (1, 3), "A3": (2, 1), "B3": (2, 2), "C3": (2, 3)}, 0.1016)}
+
+
+def issue177(root, bad):
+    said = []
+
+    def need(what, got, want):
+        if got != want:
+            bad.append("issue 177 %s: %r, by hand %r" % (what, got, want))
+
+    def draw(name, way, **kw):
+        d = folder(root, name, **kw)
+        with old_way() if way == "before" else _lanes_off() if way == "neck" else contextlib.nullcontext():
+            code, prod, _ = geometry.run(d, quiet=True)
+        return code, prod["bga"]["U1"]
+    ch = lambda w: sum(1 for x, y in zip(w, w[1:]) if x != y)
+    lead_of = lambda G, b: next(t for t in G["tracks"] if t["ball"] == b and t["role"] == "lead")
+    want = {"rows": {"before": (6, [0.103, 0.09, 0.103, 0.09, 0.103, 0.09, 0.103]), "neck": (1, [0.09, 0.09, 0.103]),
+                     "now": (0, [0.103, 0.103])},
+            "both": {"before": (6, [0.1016, 0.09, 0.1016, 0.09, 0.1016, 0.09, 0.1016]), "neck": (1, [0.09, 0.09, 0.1016]),
+                     "now": (1, [0.09, 0.09, 0.1016])}}
+    lanes = {"rows": {"strips": 4, "tracks": 4, "max": 0.0016, "shift": 0.005}, "both": {"strips": 0, "tracks": 0, "max": 0.0, "shift": 0.005}}
+    for case, (rows, vias, wide) in F177_ROWS.items():
+        balls = {n: {"via": {"site": list(s)}} for n, s in vias.items()}
+        balls["D2"] = lead("L4", [[1, 3], [1, 2], [1, 1], [1, 0], [1, -1]], "N", [2, 4])
+        got = {}
+        for way in ("before", "neck", "now"):
+            code, G = draw("f177_%s_%s" % (case, way), way, rows=rows, bga="wide = %g\n" % wide, balls=balls, w_max=wide)
+            w = lead_of(G, "D2")["w"]
+            got[way] = (ch(w), w)
+            need("%s %s: exit, findings, product steps" % (case, way), (code, G["problems"], G["steps"]["L4"]["signal"]["changes"]),
+                 (0, [], want[case][way][0]))
+            if way == "now":
+                need("%s lanes" % case, G["lanes"], lanes[case])
+        need("%s widths" % case, got, want[case])
+        said.append("%s: %d -> %d changes (%d with the one change alone)%s" % (
+            case, got["before"][0], got["now"][0], got["neck"][0], ", %d strips moved %g" % (lanes[case]["strips"], lanes[case]["max"]) if lanes[case]["strips"] else ""))
+    track = '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n'
+    balls = {"A1": lead("L1", [[0, 0]], "N"), "A5": lead("L1", [[4, 0]], "N"), "C1": lead("L1", [[0, 3]], "S"),
+             "C2": lead("L1", [[1, 3]], "S"), "C4": lead("L1", [[3, 3]], "S"), "C5": lead("L1", [[4, 3]], "S"),
+             "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1]), "C3": {"via": {"site": [2, 2]}}}
+    got = {}
+    for way in ("before", "now"):
+        code, G = draw("track177_" + way, way, rows=["S1 . . . S5", ". . VT . .", "S11 S12 GND S14 S15"], bga=track, balls=balls)
+        got[way] = (code, G["problems"], lead_of(G, "B3")["w"], G["steps"]["L4"]["track"]["changes"])
+    need("track", got, {"before": (0, [], [0.2, 0.09, 0.09, 0.2], 2), "now": (0, [], [0.09, 0.09, 0.09, 0.2, 0.2], 1)})
+    said.append("[[track]]: %s -> %s" % ("/".join("%g" % x for x in got["before"][2]), "/".join("%g" % x for x in got["now"][2])))
+    unit = [{"pair": "CK", "balls": ["C3", "C4"], "layer": "L1", "unit": True, "why": None}]
+    board = BOARD + '[[pairs.group]]\nname = "ck"\nbases = ["CK"]\nskew = 0.1\n'
+    got = {}
+    for way in ("before", "now"):
+        code, G = draw("pair177_" + way, way, rows=PAIR171, bga="pair_gap = 0.15\nwide = 0.1016\n", balls=PAIR171_BALLS, pairs=unit,
+                       board=board, pad=0.34)
+        at = []
+        for b in ("C3", "C4"):
+            t = lead_of(G, b)
+            at.append([t["pts"][k + 1] for k in range(len(t["w"]) - 1) if t["w"][k] != t["w"][k + 1]])
+        got[way] = (code, sorted(p["kind"] for p in G["problems"]), [ch(lead_of(G, b)["w"]) for b in ("C3", "C4")], at)
+    need("pair", got, {"before": (1, ["pair_gap"], [2, 0], [[[-0.6666, -0.3796], [-0.6666, -0.7]], []]),
+                       "now": (1, ["pair_gap"] * 6, [1, 1], [[[-0.6666, -0.6895]], [[-0.415, -0.6895]]])})
+    said.append("pair: changes C3 / C4 %s -> %s, now both at y %g" % (got["before"][2], got["now"][2], got["now"][3][0][0][1]))
+    return "issue 177: " + "; ".join(said)
+
+
+def _lanes_off():
+    """Issue 177: the one width change, no lane moved."""
+    return _Switch(LANES=False)
+
+
+class _Switch:
+    """A context: geometry's module switches set as given, back after."""
+
+    def __init__(self, **flags):
+        self.flags = flags
+
+    def __enter__(self):
+        self.was = {k: getattr(geometry, k) for k in self.flags}
+        for k, v in self.flags.items():
+            setattr(geometry, k, v)
+
+    def __exit__(self, *a):
+        for k, v in self.was.items():
+            setattr(geometry, k, v)
 
 
 # Issue 175 (#79 of the RK3568 core board cut down): [geometry] space before `wide`. Pitch 0.8, pads 0.32 (the rule
@@ -160,16 +268,19 @@ F175_BALLS = {"A1": lead("L1", [[0, 0]], "N"), "A3": lead("L1", [[2, 0]], "N"),
               "C1": lead("L1", [[1, 2], [1, 1], [1, 0]], "N"), "C2": lead("L1", [[1, 2], [1, 1], [1, 0]], "N")}
 
 
+def old_way(**flags):
+    """A context: geometry's module switches set as given and, issue 177, the width step's way before it (each segment
+    wide wherever clear, no lane moved), as the "before" of the cases of issues 173 and 175 was drawn."""
+    return _Switch(**dict(flags, NECK=False, LANES=False))
+
+
 def issue175(root, bad):
     said = []
     got = {}
     for name, first in (("before", False), ("now", True)):
-        geometry.SPACE_FIRST = first
-        try:
+        with old_way(SPACE_FIRST=False) if not first else contextlib.nullcontext():
             d = folder(root, "f175_" + name, F175, top="[geometry]\nspace = 0.1016\n", bga="wide = 0.1016\n", balls=F175_BALLS, P=0.8, pad=0.32)
             code, prod, _ = geometry.run(d, quiet=True)
-        finally:
-            geometry.SPACE_FIRST = True
         G = prod["bga"]["U1"]
         tr = {t["ball"]: t for t in G["tracks"] if t["role"] == "lead" and t["ball"] in ("C1", "C2")}
         # the two tracks where both run north through the strip between B1 and B2 (y 0.4 .. -0.4 is the row B line)
@@ -181,7 +292,8 @@ def issue175(root, bad):
                      sp["below_space"], sp["layers"]["L1"]["below_space_field"], nw["share"], nw["end_to_edge"])
     need = lambda what, g, w: bad.append("issue 175 %s: %r, by hand %r" % (what, g, w)) if g != w else None
     need("before", got["before"], (0, [], 0.1016, 0.1016, 0.09, 0.1016, 0.1016, 0.1916, 0.5793, 0.6721, 0.0, None))
-    need("now", got["now"], (0, [], 0.09, 0.09, 0.1016, 0.1016, 0.1016, 0.2032, 0.0, 0.0, 0.1752, 2.0428))
+    # issue 177: the two narrow from their site to the end of the tight strip, then wide once (0.1752 before it)
+    need("now", got["now"], (0, [], 0.09, 0.09, 0.1016, 0.1016, 0.1016, 0.2032, 0.0, 0.0, 0.2345, 2.0428))
     said.append("between two pads: %g wide / gap %g before, %g / %g now; after it %g wide, ends %g apart; below space %.1f %% -> %.1f %%" % (
         got["before"][2], got["before"][4], got["now"][2], got["now"][4], got["now"][5], got["now"][7], 100 * got["before"][8], 100 * got["now"][8]))
     return "issue 175: " + "; ".join(said)
@@ -230,11 +342,8 @@ def issue173(root, bad):
 
     def draw(name, rows, bga, balls, plan=True, top=""):
         d = folder(root, name, rows, top=top, bga=bga, balls=balls)
-        geometry.PLAN = plan
-        try:
+        with old_way(PLAN=False) if not plan else contextlib.nullcontext():
             code, prod, _ = geometry.run(d, quiet=True)
-        finally:
-            geometry.PLAN = True
         return code, prod["bga"]["U1"]
     for name, rows, balls, plans in (
             ("via", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": ghost(via={"site": [1, 1]})}, 2),
@@ -255,8 +364,10 @@ def issue173(root, bad):
             "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1])}
     cases = {"width": dict(base, C2=lead("L1", [[1, 3]], "S"), C3=ghost(via={"site": [2, 2]})),
              "lanes": dict(base, C3=lead("L1", [[2, 3]], "S"), C2=lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2]), A2=ghost(via={"site": [2, 1]}))}
-    want = {"width": ((1, ["plan"], [0.2, 0.2, 0.2, 0.2]), (0, [], [0.2, 0.09, 0.09, 0.2])),
-            "lanes": ((1, ["plan"], [0.2, 0.2, 0.09, 0.09]), (0, [], [0.2, 0.09, 0.09, 0.09, 0.09, 0.09]))}
+    # issue 177 (now): narrow from the via up to past the plan, the [[track]] width once from there (width: the cut in
+    # the middle of a segment, five pieces); lanes: narrow beside S12 to the end, so narrow all the way
+    want = {"width": ((1, ["plan"], [0.2, 0.2, 0.2, 0.2]), (0, [], [0.09, 0.09, 0.09, 0.2, 0.2])),
+            "lanes": ((1, ["plan"], [0.2, 0.2, 0.09, 0.09]), (0, [], [0.09, 0.09, 0.09, 0.09, 0.09, 0.09]))}
     for name, balls in cases.items():
         got = []
         for plan in (False, True):
@@ -268,16 +379,13 @@ def issue173(root, bad):
                  C3={"via": {"site": [2, 2]}})
     got = []
     for gap in (1, 0):
-        geometry.WIDE_GAP, geometry.SPACE_FIRST = gap, not gap      # issue 175: "before" is before it too
-        try:
+        with old_way(WIDE_GAP=1, SPACE_FIRST=False) if gap else contextlib.nullcontext():      # issue 175 (177): "before" is before it too
             code, G = draw("narrow173_%d" % gap, NARROW173, "wide = 0.1016\n", balls, top="[geometry]\nspace = 0.1016\n")
-        finally:
-            geometry.WIDE_GAP, geometry.SPACE_FIRST = 0, True
         n4 = G["narrow"]["L4"]
         got.append((code, G["problems"], n4["share"], n4["end_to_edge"],
                     [next(t["w"] for t in G["tracks"] if t["ball"] == q and t["role"] == "lead") for q in ("B3", "C2")]))
     need("narrow before / now", tuple(got), ((0, [], 0.8271, -0.3, [[0.1016, 0.09, 0.09, 0.09, 0.09, 0.09], [0.1016, 0.1016, 0.09, 0.09, 0.09]]),
-                                            (0, [], 0.1761, 1.4368, [[0.1016, 0.09, 0.09, 0.09, 0.1016, 0.1016], [0.1016, 0.1016, 0.1016, 0.1016]])))
+                                            (0, [], 0.2002, 1.7531, [[0.09, 0.09, 0.09, 0.1016, 0.1016, 0.1016], [0.1016, 0.1016, 0.1016, 0.1016]])))
     said.append("narrow: L4 %.1f %% narrow to %g (outside the area) before, %.1f %% ending %g inside the edge now" % (
         100 * got[0][2], got[0][3], 100 * got[1][2], got[1][3]))
     return "issue 173: " + "; ".join(said)
@@ -347,7 +455,7 @@ def issue171(root, bad):
         w = sorted({x for t in G["tracks"] if t["role"] == "lead" and t["ball"] in ("B3", "C2") for x in t["w"]})
         ends = round(abs(G["stubs"]["B3"]["pos"][0] - G["stubs"]["C2"]["pos"][0]), 4)
         got[name] = (code, G["problems"], w, ends, G["values"].get("track_min"))
-    need("track_min absent", got["none"], (0, [], [0.09, 0.1016], 0.18, None))
+    need("track_min absent", got["none"], (0, [], [0.09], 0.18, None))      # issue 177: narrow to the end (beside each other)
     need("track_min 0.1016", got["tm"], (0, [], [0.1016], 0.1916, 0.1016))
     caps = {}
     for name, extra in (("none", ""), ("tm", "track_min = 0.1016\n")):
