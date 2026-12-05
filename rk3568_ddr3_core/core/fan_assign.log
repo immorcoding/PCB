@@ -278,7 +278,7 @@
     "assign": {
      "vars": 58606,
      "cons": 25426,
-     "seconds": 21.3,
+     "seconds": 21.8,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 114997584.165,
@@ -1146,7 +1146,7 @@
     "count": {
      "vars": 43133,
      "cons": 21140,
-     "seconds": 9.5,
+     "seconds": 9.3,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 115.0,
@@ -2160,7 +2160,7 @@
    "bound": 268,
    "status": 0,
    "message": "Optimization terminated successfully.",
-   "seconds": 7.9,
+   "seconds": 8.0,
    "vars": 69197,
    "cons": 28231,
    "least": {
@@ -2184,9 +2184,9 @@
     },
     "kept": "least",
     "status": "optimal",
-    "seconds": 85.5,
+    "seconds": 86.2,
     "ties_status": "optimal",
-    "ties_seconds": 0.5,
+    "ties_seconds": 0.6,
     "after": {
      "vias": 130,
      "layers": {
@@ -2222,7 +2222,7 @@
     "assign": {
      "vars": 5862,
      "cons": 3300,
-     "seconds": 256.4,
+     "seconds": 254.8,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199785.280004216,
@@ -2267,6 +2267,17 @@
    {
     "vars": 494,
     "cons": 312,
+    "seconds": 0.0,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": 249995.68,
+    "bound": 249995.68000000017,
+    "layer": "L1",
+    "pairs": 1
+   },
+   {
+    "vars": 495,
+    "cons": 313,
     "seconds": 0.0,
     "status": 0,
     "message": "Optimization terminated successfully.",
@@ -2394,7 +2405,7 @@
     "assign": {
      "vars": 5859,
      "cons": 3294,
-     "seconds": 13.4,
+     "seconds": 13.2,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199788.32000086,
