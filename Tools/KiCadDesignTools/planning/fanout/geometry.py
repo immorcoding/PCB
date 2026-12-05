@@ -831,29 +831,30 @@ def draw_bga(P, B, D):
                         if q in cells:
                             flagged.add(q)
             return flagged, full
-        def relax(lvl):
-            """Issue 167 (#69): what the layer has without a preference is not the preference's doing; a cell that is
-            worse with it gives it up, with the strips at its sides, until none is left; where giving up every strip
-            round such cells is not enough, the whole layer is drawn without the preference."""
-            lvl["all"] = True
+        flagged, full = attempt()
+        if flagged and lane_pref > p_lane:
+            # issue 167 (#69): what the layer has without the preference is not the preference's doing; a cell that is
+            # worse with it gives it up, with the strips at its sides, until none is left; where giving up every strip
+            # round such cells is not enough, the whole layer is drawn without the preference. Issue 175: such a cell
+            # and its strips first give up the wide lanes alone (narrow, space apart), then the space
+            plain["all"] = True
             inherent, _ = attempt()
-            lvl["all"] = False
+            plain["all"] = False
             flagged, full = attempt()
-            while flagged - inherent and not lvl["all"]:
+            while flagged - inherent and not plain["all"]:
                 worse = flagged - inherent
                 more = {member[c[0], j][0] for n in worse for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
-                lvl["cells"] |= worse
-                if more - lvl["strips"]:
-                    lvl["strips"] |= more
+                if not nowide["all"] and (worse - nowide["cells"] or more - nowide["strips"]):
+                    nowide["cells"] |= worse
+                    nowide["strips"] |= more
+                    flagged, full = attempt()
+                    continue
+                plain["cells"] |= worse
+                if more - plain["strips"]:
+                    plain["strips"] |= more
                 else:
-                    lvl["all"] = True
+                    plain["all"] = True
                 flagged, full = attempt()
-            return flagged, full
-        flagged, full = attempt()
-        if flagged and not nowide["all"]:                    # issue 175: the wide lanes first, then the space
-            flagged, full = relax(nowide)
-        if flagged and lane_pref > p_lane:
-            flagged, full = relax(plain)
         for n_tracks, a, b2, name, i in full:
             problem("capacity", "%s: %d tracks through the strip %s-%s, more than it has room for" % (L, n_tracks, list(a), list(b2)),
                     L, gate(name, i))
