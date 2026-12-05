@@ -105,13 +105,14 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
          "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突",
-         "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）"}
+         "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
+         "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -265,10 +266,12 @@ class Copper:
         self._adj[net] = A
         return A
 
-    def own(self, net, start):
+    def own(self, net, start, lattice=False):
         """A pad's own copper: from the pad along tracks to the first via or pad. Another pad of the net ends the way,
         also where the track that arrives there (a tie between two balls) meets the next track or a via inside that
-        pad: what lies beyond is the other pad's copper."""
+        pad: what lies beyond is the other pad's copper. Issue 179, lattice: a net of a [[plane]] entry with mesh =
+        "lattice", whose tracks meet at the empty sites and positions of the ball field: two tracks meeting anywhere end
+        the way too (what lies beyond is the lattice's, no pad's own copper)."""
         A = self.adj(net)
         J = self._joint.get(net, {})
         others = [self.pads[k] for k in self.by_net[net]["p"] if ("p", k) != start]
@@ -287,7 +290,7 @@ class Copper:
                 at = J.get((x, y))
                 if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
                     continue
-                if at is not None and x[0] == "s" and y[0] == "s" and on_via(at):
+                if at is not None and x[0] == "s" and y[0] == "s" and (lattice or on_via(at)):
                     continue
                 seen.add(y)
                 todo.append(y)
@@ -383,7 +386,14 @@ def used_more(B):
         kinds.add("reserve")
     if any(x.kind == "placeholder" for x in B.balls.values()):
         kinds |= {"placeholder", "plan"}                    # issue 173: plan
+    if lattice_of(B):
+        kinds.add("lattice")                                # issue 179
     return tuple(k for k in MORE if k in kinds)
+
+
+def lattice_of(B):
+    """Issue 179: the nets of the BGA's [[plane]] entries with mesh = "lattice"."""
+    return {x.net for x in B.balls.values() if x.kind == "plane" and x.policy is not None and B.planes[x.policy]["mesh"] == "lattice"}
 
 
 def _lead(cu, net, layer, start, rect):
@@ -516,6 +526,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     more = used_more(B)
     fail = {k: [] for k in KINDS + more}
     balls = {}
+    lattice_nets = lattice_of(B)                                 # issue 179
     own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
     tied = {}                                                    # a [[plane]] ball without a via: the balls its copper reaches
     # each ball: its exits (signals) or its own vias (every ball with a net)
@@ -525,7 +536,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         if x.kind in ("nc", "placeholder"):
             continue
         start = pad_item[name]
-        first = cu.own(x.net, start)                               # along tracks to the first via or pad
+        first = cu.own(x.net, start, x.net in lattice_nets)         # along tracks to the first via or pad
         vias = sorted(k for t, k in first if t == "v")
         rec["vias"] = [pt(cu.vias[k][1]) for k in vias]
         for k in vias:
@@ -767,12 +778,19 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     plane_nets = {x.net for x in B.balls.values() if x.kind == "plane"}
     mine = [k for k, (n, lay, a, c, _) in enumerate(cu.segs) if n in plane_nets and not (outside(a, rect) and outside(c, rect))]
 
+    hg = geometry.gi(B.px) // 2                                 # issue 179: half a pitch on the geometry's grid
+
     def on_own(net, lay, p):
         if any((cu.pads[k].layers is None or lay in cu.pads[k].layers) and in_pad(p, cu.pads[k]) for k in cu.by_net[net]["p"]):
             return True
+        if net in lattice_nets and lay == B.pad_layer and \
+                geometry.lattice_node(B, (geometry.gi(p[0] - C[0]), geometry.gi(p[1] - C[1])), hg):
+            return True                                          # issue 179: the lattice's crossings and turns
         return any(math.hypot(p[0] - cu.vias[k][1][0], p[1] - cu.vias[k][1][1]) <= cu.vias[k][2] / 2 + EPS for k in cu.by_net[net]["v"])
     for c in geometry.net_corners([cu.segs[k][:4] for k in mine], TOUCH, on_own, CELL):
         fail["corner"].append({"net": c["net"], "layer": c["layer"], "pos": pt(c["pos"]), "angle": c["angle"], "crossing": c["crossing"]})
+    if lattice_nets:                                             # issue 179: no orthogonal ball-to-ball track, no loose end
+        fail["lattice"] = lattice_item(B, cu, pads, rect, lattice_nets)
     # issue 177: a ball's track changes its width once at most (narrow inside, wide outside); per layer and kind the
     # tracks, their changes, the most on one, the shortest run of one width on a track that changes
     steps = collections.defaultdict(lambda: {"tracks": 0, "changes": 0, "max": 0, "shortest": None})
@@ -904,6 +922,38 @@ def plan_item(B, cu, plan, at, site_via, w, s, h2c):
     return out
 
 
+def lattice_item(B, cu, pads, rect, nets):
+    """Issue 179, the item `lattice`: the pad-layer tracks of a net of a [[plane]] entry with mesh = "lattice" inside the
+    rule area: a track from the pad of one ball of the net to the pad of its orthogonal neighbour of the net (straight,
+    one pitch: the official boards have 2 of 140, the lattice none), and a track end that lies on no pad and no via of
+    the net and meets no other track of it (a loose end). -> [failures]."""
+    out = []
+    pitch = min(B.px, B.py)
+    for net in sorted(nets):
+        mine = [k for k in cu.by_net[net]["s"] if cu.segs[k][1] == B.pad_layer and not (outside(cu.segs[k][2], rect) and outside(cu.segs[k][3], rect))]
+        own_pads = [(n, pads[n]) for n, x in B.balls.items() if x.net == net]
+        vias = [cu.vias[k] for k in cu.by_net[net]["v"]]
+        g = Grid()
+        for k in cu.by_net[net]["s"]:
+            if cu.segs[k][1] == B.pad_layer:
+                g.add(k, _box(cu.segs[k][2], cu.segs[k][3], TOUCH))
+        pad_of = lambda e: next((n for n, p in own_pads if abs(e[0] - p.pos[0]) <= p.r + EPS and abs(e[1] - p.pos[1]) <= p.r + EPS
+                                 and in_pad(e, p)), None)
+        for k in mine:
+            _, lay, a, c, _ = cu.segs[k]
+            pa, pc = pad_of(a), pad_of(c)
+            if pa and pc and pa != pc and (abs(a[0] - c[0]) <= EPS) != (abs(a[1] - c[1]) <= EPS) and \
+                    abs(math.hypot(c[0] - a[0], c[1] - a[1]) - pitch) <= 0.01:
+                out.append({"net": net, "what": "ortho", "balls": sorted((pa, pc)), "pos": pt(a)})
+            for e, p_ in ((a, pa), (c, pc)):
+                if p_ or outside(e, rect) or any(math.hypot(e[0] - v[1][0], e[1] - v[1][1]) <= v[2] / 2 + EPS for v in vias):
+                    continue
+                if any(j != k and seg_dist(e, cu.segs[j][2], cu.segs[j][3]) <= TOUCH for j in g.near(_box(e, e, TOUCH))):
+                    continue
+                out.append({"net": net, "what": "loose", "pos": pt(e)})
+    return out
+
+
 def geometry_seg_seg(a, b, c, d):
     from Tools.KiCadDesignTools.planning.fanout import geometry
     return geometry._seg_seg(a, b, c, d)
@@ -941,6 +991,14 @@ def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
             sizes.append(len(members))
         planes[net] = {"balls": len(mine), "vias": sum(1 for k in in_area if cu.vias[k][0] == net), "pieces": len(sizes),
                        "largest": max(sizes) if sizes else 0}
+        # issue 179: the lattice's numbers as the official boards were measured (geometry.plane_stats on the board's
+        # pad-layer copper of the net, in the geometry step's grid units from the BGA centre)
+        g_, C_ = geometry.gi, B.centre
+        rel = lambda p: (g_(p[0] - C_[0]), g_(p[1] - C_[1]))
+        items = [(rel(cu.segs[k][2]), rel(cu.segs[k][3]), g_(cu.segs[k][4])) for k in cu.by_net[net]["s"] if cu.segs[k][1] == pad]
+        st = geometry.plane_stats(B, net, items, g_(B.draw["tie"]) if B.draw["tie"] else None, g_(B.px) // 2,
+                                  [rel(cu.vias[k][1]) for k in cu.by_net[net]["v"]], g_(B.rules["pad"]) // 2)
+        planes[net].update(on_lattice=st["on_lattice"], ortho=st["ortho"], thin_mm=st["thin_mm"] if B.draw["tie"] else None)
     # signal tracks against other nets' tracks, one layer, inside the rule area
     plane_nets = {x.net for x in B.balls.values() if x.kind == "plane"} | {P.ground}
     s = B.rules["clearance"]
@@ -1011,9 +1069,10 @@ def compare(got, ref):
         row("第 %s 圈从焊盘层直出的信号球" % k, got["rings"].get(k, [0, 0])[0], refs)
     for net, d in ref["planes"].items():
         mine = got["planes"].get(net)
-        for k, name in (("vias", "过孔"), ("pieces", "焊盘层上的块数"), ("largest", "最大一块的球数")):
+        for k, name in (("vias", "过孔"), ("pieces", "焊盘层上的块数"), ("largest", "最大一块的球数"),
+                        ("on_lattice", "格线上的长度占比"), ("ortho", "正交球到球连线"), ("thin_mm", "比 tie 细的线长 mm")):     # issue 179: the last three
             if k in d:
-                row("%s %s" % (net, name), mine[k] if mine else None, d[k])
+                row("%s %s" % (net, name), mine.get(k) if mine else None, d[k], count=k not in ("on_lattice", "thin_mm"))
     if "track_gap" in ref:
         row("信号线到线的最小间距", got["track_gap"], ref["track_gap"], count=False)
     return {"boards": ref["boards"], "tol": ref["tol"], "rows": rows, "far": sum(1 for r in rows if r["far"])}
@@ -1084,8 +1143,9 @@ def report(res):
                 X["edge_vias"], "（%s）" % "，".join("%s %s" % (e["net"], e["site"]) for e in X["edge_list"]) if X["edge_list"] else "",
                 X["ring1_slots"], X["ring1_blocked"]))
             w("从焊盘层直出的信号球（每圈 直出 / 信号球）：" + "，".join("第 %s 圈 %d / %d" % (k, v[0], v[1]) for k, v in X["rings"].items()))
-            w("平面网络在焊盘层：" + "；".join("%s 球 %d、区内过孔 %d、连成 %d 块、最大 %d 球" % (
-                net, p["balls"], p["vias"], p["pieces"], p["largest"]) for net, p in X["planes"].items()))
+            w("平面网络在焊盘层：" + "；".join("%s 球 %d、区内过孔 %d、连成 %d 块、最大 %d 球、格线占比 %.1f%%、正交球到球 %d 条%s" % (
+                net, p["balls"], p["vias"], p["pieces"], p["largest"], 100 * p["on_lattice"], p["ortho"],
+                "、比 tie 细 %.3f mm" % p["thin_mm"] if p.get("thin_mm") is not None else "") for net, p in X["planes"].items()))
             w("信号线到别的网络的线（同层、区内）：最小 %s mm；信号线 %.3f mm 里贴着规则间距 %g 的占 %.1f%%" % (
                 X["track_gap"], X["signal_mm"], r["clearance"], 100 * X["at_min"]))
             if X.get("space"):                               # issue 175
@@ -1150,6 +1210,9 @@ def report(res):
                 elif k == "steps":                            # issue 177
                     w("  %s %s %s：线宽变了 %d 次（%s），第一处（%.4f, %.4f）" % (f["ball"], f["net"], f["layer"], f["changes"],
                                                                " → ".join("%g" % x for x in f["widths"]), f["pos"][0], f["pos"][1]))
+                elif k == "lattice":                          # issue 179
+                    w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], "正交的球到球线 %s" % " - ".join(f["balls"])
+                                                 if f["what"] == "ortho" else "断头（不在本网络的焊盘或过孔上，也不接别的线）"))
                 elif k == "corner":                           # issue 167
                     w("  %s %s（%.4f, %.4f）：%s %.0f°" % (f["net"], f["layer"], f["pos"][0], f["pos"][1],
                                                      "两条线交叉，夹角" if f["crossing"] else "两条线相接，夹角", f["angle"]))

@@ -53,8 +53,10 @@ def shared_name(ref, balls):
 
 def balls_of(name):
     """The balls a track of the product names: "<ball>" (a lead, a dog-bone), "<ball>-<ball>" (a tie, a mesh dog-bone)
-    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board)."""
-    return name.split("#")[0].split("-")
+    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board); issue 179:
+    a lattice track or a thin line names the balls at its ends, an end without a ball (an empty site or position, a
+    via) left empty ("A1-#3", "-#4")."""
+    return [q for q in name.split("#")[0].split("-") if q]
 
 
 def copper(fan, board):
