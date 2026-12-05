@@ -76,11 +76,11 @@ per_via = 4
 reach = 1
 mesh = true                          # HDG p.172 / 175: the "井" ties wherever room is left after the assignment (issue 161 /
                                      # 164: orthogonal, diagonal through empty via sites, ball to a neighbour's via)
-link = false                         # links (issue 169, K129, K130: the pieces joined through the positions without a
-                                     # ball and the empty via sites, as the official boards do) are off: the draw step
-                                     # refuses their product ("U1.C18#28 carries no pad on the board", OPEN.md #70; a tool
-                                     # defect, reported). With link = true the geometry gave 24 pieces, the largest 182
-                                     # balls (out/stage4f/link/)
+link = true                          # links (issue 169, K129, K130: the pieces joined through the positions without a
+                                     # ball and the empty via sites, as the official boards do); drawn on the board since
+                                     # issue 171 (K132: the draw step reads the link's name, a link ending on a via keeps
+                                     # more than 90 degrees to the net's tracks there, a ball-to-via link counts in per_via;
+                                     # OPEN.md #70)
 
 # The five large supplies: one via per ball, never shared (as without an entry, HDG p.172, p.164-172), joined on L1
 # by ties (reach 1: a tie may join two balls that both have their via; with tie_gain they are worth keeping room for),
@@ -89,7 +89,7 @@ link = false                         # links (issue 169, K129, K130: the pieces 
 nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
 reach = 1
 mesh = true
-link = false                         # off for the same draw defect (OPEN.md #70)
+link = true                          # as the ground's (issue 171, OPEN.md #70)
 
 # SoC DDR_RZQ (H7): a via to R3 on the back beside the ball, no track end
 [[bga.U1.via_only]]
@@ -257,6 +257,8 @@ bone = 0.254
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
 wide = 0.1016                        # the tracks 0.1016 as before; the area's narrowest (0.0965) is the pairs' alone
+track_min = 0.1016                   # a single track never narrower than 0.1016 in the field (issue 171, OPEN.md #72; also
+                                     # the assignment's capacity width, K135); the pairs keep pair_width
 pair_width = 0.0965                  # the pairs as the official DRAM fields: 0.0965 + 0.152 = pitch 0.2485 (cmp_dram 3,
 pair_gap = 0.152                     # OPEN.md #60; issue 167): they pass a 0.6 strip with 0.127 on both sides
 
@@ -303,6 +305,8 @@ bone = 0.254
 tie = 0.254
 stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
 wide = 0.1016                        # the tracks 0.1016 as before; the area's narrowest (0.0965) is the pairs' alone
+track_min = 0.1016                   # a single track never narrower than 0.1016 in the field (issue 171, OPEN.md #72; also
+                                     # the assignment's capacity width, K135); the pairs keep pair_width
 pair_width = 0.0965                  # the pairs as the official DRAM fields: 0.0965 + 0.152 = pitch 0.2485 (cmp_dram 3,
 pair_gap = 0.152                     # OPEN.md #60; issue 167): they pass a 0.6 strip with 0.127 on both sides
 
