@@ -18,11 +18,13 @@ U3 = [8.0, 14.0]
 margin = 1.0
 # Each area's in-area values (issue 130; decision #48, DESIGN 7; OPEN.md #4): the SoC area takes tracks 0.09 to
 # 0.1016 (0.1016 by default, 0.09 only between two vias) and the profile's via 0.30 / 0.15 and clearance 0.09; the DDR3
-# areas tracks 0.1016 only, vias 0.40 / 0.20, clearance 0.127 (no 0.09 track, no 0.15 hole).
+# areas tracks 0.1016, vias 0.40 / 0.20, clearance 0.127 (no 0.09 track, no 0.15 hole); their narrowest track 0.0965
+# is the differential pairs' (core/fan.toml pair_width; the official EVB1 runs its DRAM-field pairs 0.0965 + 0.152,
+# cmp_dram; the fab's least track 0.09; issue 99, 2026-12-04), the other tracks stay 0.1016 (fan.toml wide).
 areas = [
     { name = "BGA_SOC", ref = "U1", label = "RK3568", width = [0.09, 0.1016] },
-    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A", width = [0.1016, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
-    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B", width = [0.1016, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
+    { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A", width = [0.0965, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
+    { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B", width = [0.0965, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
 ]
 
 [pads]

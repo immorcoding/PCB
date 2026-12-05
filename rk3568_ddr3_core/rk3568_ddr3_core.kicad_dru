@@ -64,7 +64,7 @@
 # Rule areas (place.toml [rule_areas]): BGA_SOC, BGA_DDR_A, BGA_DDR_B
 # In-area values by group (place.toml [rule_areas] width / via / clearance, the template's where an area gives none; issue 130); the rules of group 1 have the template's names, those of group N the suffix _gN:
 #   group 1: BGA_SOC: track 0.09-0.1016, clearance 0.09, via 0.3 / 0.15
-#   group 2: BGA_DDR_A, BGA_DDR_B: track 0.1016-0.1016, clearance 0.127, via 0.4 / 0.2
+#   group 2: BGA_DDR_A, BGA_DDR_B: track 0.0965-0.1016, clearance 0.127, via 0.4 / 0.2
 # The rules of the BGA rule areas, after the general width and via rules (they override them inside the areas) and
 # before xtal_width (which overrides them).
 #
@@ -74,7 +74,7 @@
   (constraint track_width (min 0.09mm) (opt 0.09mm) (max 2.54mm)))
 (rule "bga_width_g2"
   (condition "A.Type == 'Track' && (A.intersectsArea('BGA_DDR_A') || A.intersectsArea('BGA_DDR_B'))")
-  (constraint track_width (min 0.1016mm) (opt 0.1016mm) (max 2.54mm)))
+  (constraint track_width (min 0.0965mm) (opt 0.0965mm) (max 2.54mm)))
 
 # A signal track that lies wholly inside a rule area must be exactly 0.09. Scripts change width 0.3 mm
 # outside the area edge; DRC judges each segment, so the change has to be at least half a track width outside.
@@ -83,7 +83,7 @@
   (constraint track_width (min 0.09mm) (opt 0.09mm) (max 0.1016mm)))
 (rule "bga_width_inside_g2"
   (condition "A.Type == 'Track' && A.NetClass != 'PWR' && (A.enclosedByArea('BGA_DDR_A') || A.enclosedByArea('BGA_DDR_B'))")
-  (constraint track_width (min 0.1016mm) (opt 0.1016mm) (max 0.1016mm)))
+  (constraint track_width (min 0.0965mm) (opt 0.0965mm) (max 0.1016mm)))
 
 # Small vias only when the whole via is inside a rule area (enclosedByArea, not intersectsArea: a via
 # that straddles the edge keeps the outside limits). No small via outside: change the placement instead.
