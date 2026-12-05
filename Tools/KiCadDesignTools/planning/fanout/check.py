@@ -313,7 +313,11 @@ class Copper:
                 if y in seen:
                     continue
                 at = J.get((x, y))
-                if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1):
+                # issue 76: only a pad on the track's own layer ends the way (a back-side capacitor's pad round a via of
+                # the net is no end of a ball's dog-bone on the pad layer: K158)
+                lay = self.segs[x[1]][1] if x[0] == "s" else None
+                if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1
+                                          and (q.layers is None or lay is None or lay in q.layers)):
                     continue
                 if at is not None and x[0] == "s" and y[0] == "s" and (lattice or on_via(at)):
                     continue
