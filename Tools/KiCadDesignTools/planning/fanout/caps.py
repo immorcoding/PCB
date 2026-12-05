@@ -6,12 +6,13 @@ A capacitor's two pads: the rail pad (its supply) and the ground pad (data.py _c
 opposite the balls (B.cap_layer), turned by one of [caps] angles or that + 180 (both polarities). Its rail pad is
 aligned with a via site a ball of its rail may use (the four corners of the ball, an outward site of issue 161; with
 `balls` only those balls' sites) in one of three ways:
-  in      the via's centre at the pad's centre ([caps] in_pad)
+  in      the via's centre at the pad's centre ([caps] in_pad; only where the via's copper lies inside the pad: not
+          on a 0201's 0.25 x 0.30 pad with a 0.30 via)
   touch   the via's copper overlaps the pad's edge by OVERLAP (centre on one of the pad's two axes, outside it)
   stub    a straight track from the pad's centre in one of 8 directions to the via, its part outside the pad 0.1,
           0.2 .. [caps] stub_max long (and the via clear of the pad), at most `within` when the entry gives one
 That fixes the capacitor; its ground pad must then reach a site a ground ball may use: in (the via's centre inside
-the pad), touch (the via's copper over a straight part of the pad's edge) or stub (a track from the pad's centre to
+the pad, its copper too), touch (the via's copper over a straight part of the pad's edge) or stub (a track from the pad's centre to
 the via, straight or with one 45 degree bend, its part outside the pad at most stub_max). The two best ground ways
 (in, touch, stub; shorter first) of each position are kept. A stub is [caps] stub_width wide; where that does not keep
 the clearance to the other pad, the rule area's narrowest track (the report lists it).
@@ -36,8 +37,9 @@ import collections, heapq, math
 
 OVERLAP = 0.05        # mm: a via that touches a pad overlaps its edge this much
 STEP = 0.1            # mm: the stub lengths tried, stub_max included
-KEEP = 3              # candidates kept per (type, rail site, ground site, rail way, ground way): the cheapest
+KEEP = 2              # candidates kept per (type, rail site, ground site): the cheapest that pass
 GROUND_WAYS = 2       # ground ways kept per position
+PER_SITE = 6          # candidates kept per (type, rail site): the cheapest that pass, KEEP per ground site
 DIRS = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)]
 DIRS = [(x / math.hypot(x, y), y / math.hypot(x, y)) for x, y in DIRS]
 RANK = {"in": 0, "touch": 1, "stub": 2}
@@ -138,11 +140,22 @@ class Box:
                     t1 = min(t1, t)
         if ok and t0 <= t1:
             return 0.0
-        cs = self.corners()
-        best = min(self.dist(a), self.dist(b))
-        for p, q in zip(cs, cs[1:] + cs[:1]):
-            best = min(best, seg_seg(a, b, p, q))
+        # apart: the nearest points are an end of the segment or a corner of the rectangle
+        best = min(math.hypot(max(abs(la[0]) - self.hu, 0.0), max(abs(la[1]) - self.hv, 0.0)),
+                   math.hypot(max(abs(lb[0]) - self.hu, 0.0), max(abs(lb[1]) - self.hv, 0.0)))
+        for cu, cv in ((-self.hu, -self.hv), (self.hu, -self.hv), (self.hu, self.hv), (-self.hu, self.hv)):
+            best = min(best, seg_pt((cu, cv), la, lb))
         return best
+
+    def meets(self, o):
+        """The two rectangles' insides overlap (separating axes; touching is apart)."""
+        dx, dy = o.c[0] - self.c[0], o.c[1] - self.c[1]
+        for ax in (self.u, self.v, o.u, o.v):
+            ra = self.hu * abs(ax[0] * self.u[0] + ax[1] * self.u[1]) + self.hv * abs(ax[0] * self.v[0] + ax[1] * self.v[1])
+            rb = o.hu * abs(ax[0] * o.u[0] + ax[1] * o.u[1]) + o.hv * abs(ax[0] * o.v[0] + ax[1] * o.v[1])
+            if abs(dx * ax[0] + dy * ax[1]) >= ra + rb - 1e-9:
+                return False
+        return True
 
     def inside_len(self, a, b):
         """The length of the segment ab inside the rectangle."""
@@ -170,6 +183,21 @@ class Box:
         """p (a via centre outside) faces a straight part of the edge (not a rounded corner)."""
         lu, lv = self.local(p)
         return abs(lu) <= self.hu - self.rr + EPS or abs(lv) <= self.hv - self.rr + EPS
+
+
+def rect_of(poly):
+    """A polygon that is a rectangle (four corners, right angles) as a Box, else None."""
+    if len(poly) == 5 and math.hypot(poly[0][0] - poly[4][0], poly[0][1] - poly[4][1]) < 1e-9:
+        poly = poly[:4]
+    if len(poly) != 4:
+        return None
+    a, b, c, d = poly
+    e1, e2 = (b[0] - a[0], b[1] - a[1]), (d[0] - a[0], d[1] - a[1])
+    l1, l2 = math.hypot(*e1), math.hypot(*e2)
+    if l1 < EPS or l2 < EPS or abs(e1[0] * e2[0] + e1[1] * e2[1]) > 1e-6 * l1 * l2 \
+            or math.hypot(c[0] - (b[0] + e2[0]), c[1] - (b[1] + e2[1])) > 1e-6:
+        return None
+    return Box(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2), (e1[0] / l1, e1[1] / l1), (e2[0] / l2, e2[1] / l2), l1 / 2, l2 / 2)
 
 
 def path_len(path):
@@ -217,12 +245,15 @@ class Grid:
         h = self.c / 2 - 1e-6
         return Box((self.x0 + (i + 0.5) * self.c, self.y0 + (j + 0.5) * self.c), (1.0, 0.0), (0.0, 1.0), h, h)
 
-    def poly_cells(self, poly):
-        """The squares that meet the polygon's inside; None when it leaves the grid."""
+    def poly_cells(self, poly, box=None):
+        """The squares that meet the polygon's inside (box: the same polygon as a Box when it is a rectangle); None
+        when it leaves the grid."""
         xs, ys = [p[0] for p in poly], [p[1] for p in poly]
         i0, j0, i1, j1 = self.span(min(xs), min(ys), max(xs), max(ys))
         if i0 < 0 or j0 < 0 or i1 >= self.nx or j1 >= self.ny:
             return None
+        if box is not None:
+            return [i * self.ny + j for i in range(i0, i1 + 1) for j in range(j0, j1 + 1) if self.square(i, j).meets(box)]
         out = []
         edges = list(zip(poly, poly[1:] + poly[:1]))
         for i in range(i0, i1 + 1):
@@ -357,7 +388,7 @@ def build(P, B):
                 court0 = [place_vec(theta, back, *q) for q in c0["court"]]
                 shapes[theta] = (rp0, gp0, court0)
                 ways = []                                    # (kind, pad centre - via, stub length outside)
-                if cp["in_pad"]:
+                if cp["in_pad"] and via_r <= min(rp0.hu, rp0.hv) + EPS:      # the via's copper inside the pad
                     ways.append(("in", (0.0, 0.0), 0.0, None))
                 for d, h in ((rp0.u, rp0.hu), ((-rp0.u[0], -rp0.u[1]), rp0.hu), (rp0.v, rp0.hv), ((-rp0.v[0], -rp0.v[1]), rp0.hv)):
                     k = h + via_r - OVERLAP
@@ -397,7 +428,7 @@ def build(P, B):
                                 continue
                             d0 = gp.dist(q)
                             if d0 <= EPS:
-                                if cp["in_pad"]:
+                                if cp["in_pad"] and gp.inside(q, -via_r + EPS):          # the via's copper inside the pad
                                     gw.append((0, 0.0, S2, "in", None))
                                 continue
                             if d0 <= via_r - OVERLAP + EPS:
@@ -420,7 +451,7 @@ def build(P, B):
                         base_cost = _cost(P, rp, gp, rail_xy, depth)
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
                             cost = base_cost + P.cost["cap_stub"] * (L + glen)
-                            key = (S, S2, kind, gkind)
+                            key = (S, S2)
                             h = heaps[key]
                             n_push += 1
                             item = (-round(cost, 6), -n_push, (theta, org, S, kind, L, S2, gkind, gpath, glen, (sx, sy), pc))
@@ -428,11 +459,16 @@ def build(P, B):
                                 heapq.heappush(h, item)
                             elif item > h[0]:
                                 heapq.heapreplace(h, item)
-        for key in sorted(heaps):
-            got = 0
-            for _, _, e in sorted(heaps[key], key=lambda it: (-it[0], -it[1])):
-                if got >= KEEP:
+        per_site = collections.defaultdict(list)
+        for key in heaps:
+            per_site[key[0]] += [(-it[0], -it[1], key, it[2]) for it in heaps[key]]
+        for S0 in sorted(per_site):
+            got, per_key = 0, collections.Counter()
+            for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
+                if got >= PER_SITE:
                     break
+                if per_key[key] >= KEEP:
+                    continue
                 theta, org, S, kind, L, S2, gkind, gpath, glen, sxy, pc = e
                 rp0, gp0, court0 = shapes[theta]
                 rp, gp = rp0.moved(org), gp0.moved(org)
@@ -442,7 +478,8 @@ def build(P, B):
                              widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
                 if rec is None:
                     continue
-                cells = G.poly_cells(rec["court"])
+                rec["court_box"] = rect_of(court)
+                cells = G.poly_cells(rec["court"], rec["court_box"])
                 if cells is None:
                     why["outside the grid"] += 1
                     continue
@@ -471,6 +508,7 @@ def build(P, B):
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
                 got += 1
+                per_key[key] += 1
         if not T["cands"]:
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
@@ -559,11 +597,12 @@ def _edges(rec, edge_at, pitch, track_keep, body_keep):
     stubs = [(rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]
     out = []
     court = [tuple(p) for p in rec["court"]]
+    cb = rec.get("court_box")
     for i in range(int(math.floor(x0 / pitch)), int(math.floor(x1 / pitch)) + 1):
         for j in range(int(math.floor(y0 / pitch)), int(math.floor(y1 / pitch)) + 1):
             for e, a, b in edge_at.get((i, j), ()):
                 if any(box.seg_dist(a, b) < track_keep - EPS for box in rec["boxes"].values()) \
                         or any(seg_seg(a, b, p, q) < track_keep + w / 2 - EPS for path, w in stubs for p, q in zip(path, path[1:])) \
-                        or poly_seg(court, a, b) < body_keep - EPS:
+                        or (cb.seg_dist(a, b) if cb is not None else poly_seg(court, a, b)) < body_keep - EPS:
                     out.append(e)
     return sorted(set(out))
