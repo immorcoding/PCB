@@ -292,8 +292,8 @@ def _r4(p):
 
 
 def build(P, B):
-    """-> Cands for the capacitors of B (B.caps), or None when it has none."""
-    if not B.caps:
+    """-> Cands for the capacitors of B (B.cap_parts), or None when it has none."""
+    if not B.cap_parts:
         return None
     C = Cands()
     R = B.rules
@@ -350,7 +350,7 @@ def build(P, B):
 
     # the types: capacitors of one entry, footprint, nets and pads
     types = collections.OrderedDict()
-    for c in B.caps:
+    for c in B.cap_parts:
         key = (c["entry"], c["lib"], c["rail"], c["gnd"], repr(c["pads"]["rail"]), repr(c["pads"]["gnd"]), repr(c["court"]))
         types.setdefault(key, []).append(c)
     C.types, C.cands, C.none = [], [], {}
@@ -427,9 +427,8 @@ def build(P, B):
                             if rp.dist(q) < keep - EPS:
                                 continue
                             d0 = gp.dist(q)
-                            if d0 <= EPS:
-                                if cp["in_pad"] and gp.inside(q, -via_r + EPS):          # the via's copper inside the pad
-                                    gw.append((0, 0.0, S2, "in", None))
+                            if d0 <= EPS and cp["in_pad"] and gp.inside(q, -via_r + EPS):   # the via's copper inside the pad
+                                gw.append((0, 0.0, S2, "in", None))
                                 continue
                             if d0 <= via_r - OVERLAP + EPS:
                                 if gp.touch_ok(q):

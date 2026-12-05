@@ -740,6 +740,8 @@ def _build_bga(P, B, R):
         D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
                           "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
                          for r in B.reserves]
+    if B.cap_parts:                                               # issue 76: the back-side capacitors
+        D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     return dict(D, **{
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
         "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
@@ -749,6 +751,117 @@ def _build_bga(P, B, R):
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": channels, "pins": pins, "groups": {}, "totals": totals})
+
+
+def cap_records(P, B, C, balls, by_site):
+    """Issue 76: the product's "capacitors" of one BGA from the worker's result (model.cap_result): "layer", "side",
+    "placed" (each with its footprint, position (the footprint's origin, BGA-centre mm), turn, courtyard, and per pad
+    its box, site, via position, the ball(s) on that via, the way (in, touch, stub) and the stub's points), "not" (ref,
+    why: site / via / room / ball / time, text), "rails" (per rail: wanted, placed, ball-to-capacitor distances, ways,
+    in the signal rings) and "totals"."""
+    spec = {c["ref"]: c for c in B.cap_parts}
+    placed = []
+    for r in sorted(C.get("placed", []), key=lambda r: data._ref_key(r["ref"])):
+        c = spec[r["ref"]]
+        rec = {"ref": r["ref"], "lib": c["lib"], "rail": c["rail"], "gnd": c["gnd"], "pos": r["pos"], "theta": r["theta"],
+               "centre": r["centre"], "court": r["court"], "ring": r["ring"], "far": r["far"], "dist": r["dist"], "stub": r["stub"],
+               "width": r["width"]}
+        for side, key in (("rail", "rail"), ("gnd", "gnd")):
+            p = r[side]
+            s = tuple(p["site"])
+            rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s),
+                                 "via": list(B.via_xy(s)), "balls": sorted(by_site.get(s, [])), "kind": p["kind"],
+                                 "path": p["path"], "len": p["len"]}
+        placed.append(rec)
+    nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
+    rails = {}
+    for c in B.cap_parts:
+        d = rails.setdefault(c["rail"], {"wanted": 0, "placed": 0, "dist": [], "in": 0, "touch": 0, "stub": 0, "in_rings": 0})
+        d["wanted"] += 1
+    for r in placed:
+        d = rails[r["rail"]]
+        d["placed"] += 1
+        d["dist"].append(r["dist"])
+        for k in ("rail_pad", "gnd_pad"):
+            d[r[k]["kind"]] += 1
+        d["in_rings"] += bool(r["ring"])
+    for d in rails.values():
+        ds = sorted(d.pop("dist"))
+        d["dist_median"] = round(ds[len(ds) // 2] if len(ds) % 2 else (ds[len(ds) // 2 - 1] + ds[len(ds) // 2]) / 2, 3) if ds else None
+        d["dist_max"] = round(max(ds), 3) if ds else None
+    kinds = collections.Counter(r[k]["kind"] for r in placed for k in ("rail_pad", "gnd_pad"))
+    totals = {"wanted": len(B.cap_parts), "placed": len(placed), "in_rings": sum(1 for r in placed if r["ring"]),
+              "in": kinds.get("in", 0), "touch": kinds.get("touch", 0), "stub": kinds.get("stub", 0),
+              "narrow_stubs": sum(1 for r in placed if r["width"] < P.caps["stub_width"] - 1e-9),
+              "not": dict(sorted(collections.Counter(r["why"] for r in nots).items()))}
+    return {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
+            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
+            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": dict(P.caps)}
+
+
+def cap_box(d):
+    """A pad's box of the product as a caps.Box."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps.Box(d["centre"], d["u"], d["v"], d["half"][0], d["half"][1], d.get("rr", 0.0))
+
+
+def verify_caps(B, D, say):
+    """Issue 76, the product's own check of its capacitors: each pad joined to a via of its net at its site (the via's
+    centre in the pad, its copper over the pad's edge, or a stub from inside the pad to the via's centre); no via of
+    another net nearer a pad or stub than the rule area's clearance (hole to copper), none inside a courtyard but of
+    the capacitor's two nets (the placeholders' planned vias counted); no two courtyards overlapping; no other net's
+    path on the capacitors' layer through a courtyard."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    K = D.get("capacitors")
+    if not K:
+        return
+    R = B.rules
+    via_r = R["via"] / 2
+    keep = max(via_r + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
+    vias = [(tuple(v["pos"]), v["net"]) for v in D["vias"]]
+    for r in K["placed"]:
+        court = [tuple(p) for p in r["court"]]
+        for k in ("rail_pad", "gnd_pad"):
+            p = r[k]
+            box = cap_box(p["box"])
+            at = next((v for v in D["vias"] if v["site"] == p["site"]), None)
+            if at is None or at["net"] != p["net"]:
+                say("caps: %s pad %s: no via of %s at %s" % (r["ref"], p["num"], p["net"], p["site"]))
+                continue
+            q = tuple(at["pos"])
+            ok = {"in": lambda: box.inside(q), "touch": lambda: box.dist(q) < via_r - 1e-9,
+                  "stub": lambda: bool(p["path"]) and box.inside(tuple(p["path"][0]), 1e-6) and
+                  math.hypot(p["path"][-1][0] - q[0], p["path"][-1][1] - q[1]) < 1e-3}[p["kind"]]()
+            if not ok:
+                say("caps: %s pad %s: not joined to its via at %s (%s)" % (r["ref"], p["num"], p["site"], p["kind"]))
+            for pos, net in vias:
+                if net == p["net"]:
+                    continue
+                if box.dist(pos) < keep - 1e-6:
+                    say("caps: %s pad %s: a via of %s %.3f from it (at least %.3f)" % (r["ref"], p["num"], net, box.dist(pos), keep))
+                if p["path"] and any(caps.seg_pt(pos, a, b) < keep + r["width"] / 2 - 1e-6 for a, b in zip(p["path"], p["path"][1:])):
+                    say("caps: %s pad %s: a via of %s too near its stub" % (r["ref"], p["num"], net))
+        for pos, net in vias:
+            if net not in (r["rail"], r["gnd"]) and caps.in_poly(pos, court):
+                say("caps: %s: a via of %s inside its courtyard" % (r["ref"], net))
+        for n, d in D["balls"].items():
+            if d.get("layer") == K["layer"] and d.get("path") and B.balls[n].net not in (r["rail"], r["gnd"]):
+                pts = ([d["via"]["pos"]] if d.get("via") else []) + d["path"]
+                if any(caps.poly_seg(court, tuple(a), tuple(b)) <= 0.0 for a, b in zip(pts, pts[1:])):
+                    say("caps: %s: ball %s's path on %s runs under it" % (r["ref"], n, K["layer"]))
+            if B.balls[n].kind == "placeholder" and d.get("via") and caps.in_poly(tuple(d["via"]["pos"]), court):
+                say("caps: %s: placeholder %s's planned via inside its courtyard" % (r["ref"], n))
+    rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
+    for i, (ra, pa) in enumerate(rects):
+        ba = caps.rect_of(pa)
+        for rb, pb in rects[i + 1:]:
+            bb = caps.rect_of(pb)
+            if ba is not None and bb is not None:
+                hit = ba.meets(bb)
+            else:
+                hit = any(caps.in_poly(p, pb) for p in pa) or any(caps.in_poly(p, pa) for p in pb)
+            if hit:
+                say("caps: the courtyards of %s and %s overlap" % (ra, rb))
 
 
 def dumps(prod):
@@ -770,6 +883,15 @@ def dumps(prod):
                 o.append('   "balls": {\n' + ",\n".join('    %s: %s' % (j(n), j(D[k][n])) for n in D[k]) + "\n   }" + end)
             elif k in ("vias", "shared", "pairs") and D[k]:
                 o.append('   %s: [\n' % j(k) + ",\n".join("    " + j(v) for v in D[k]) + "\n   ]" + end)
+            elif k == "capacitors":                          # issue 76: one capacitor per line
+                K = D[k]
+                parts = []
+                for kk in sorted(K):
+                    if kk in ("placed", "not") and K[kk]:
+                        parts.append('    %s: [\n' % j(kk) + ",\n".join("     " + j(v) for v in K[kk]) + "\n    ]")
+                    else:
+                        parts.append('    %s: %s' % (j(kk), j(K[kk])))
+                o.append('   "capacitors": {\n' + ",\n".join(parts) + "\n   }" + end)
             elif k == "groups" and D[k]:
                 o.append('   "groups": {\n' + ",\n".join('    %s: %s' % (j(n), j(g)) for n, g in D[k].items()) + "\n   }" + end)
             else:
@@ -844,6 +966,8 @@ def verify(P, prod):
             say("the balls differ from the geometry")
             continue
         share = D["solve"]["share"]
+        if B.cap_parts:                                           # issue 76
+            verify_caps(B, D, say)
         ties = [t["balls"] for t in D.get("ties", [])]
         steps = steps_of(B, {n: d["via"] for n, d in D["balls"].items()}, ties) if B.planes else {}
         policy = lambda n: B.planes[B.balls[n].policy] if B.balls[n].kind == "plane" and B.balls[n].policy is not None else None
@@ -1067,6 +1191,35 @@ def _report_more(w, P, B, D):
                                          "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))
 
 
+CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per_via", "room": "和别的电容、器件或别的网络的过孔碰",
+           "ball": "让给球", "time": "摆位模型到时限"}
+CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线"}
+
+
+def _report_caps(w, P, B, D):
+    """Issue 76: the back-side capacitors, per rail, and each one not placed with its reason."""
+    K = D["capacitors"]
+    T = K["totals"]
+    w("背面电容（%s 面，%s 层）：清单 %d 颗，摆上 %d 颗；焊盘接过孔 孔在焊盘内 %d、搭接 %d、短线 %d；进到最外 %d 圈的 %d 颗；"
+      "候选位 %d 个%s" % (K["side"], K["layer"], T["wanted"], T["placed"], T["in"], T["touch"], T["stub"], P.caps["signal_rings"],
+                       T["in_rings"], K["candidates"], "；短线退到最窄线宽的 %d 颗" % T["narrow_stubs"] if T["narrow_stubs"] else ""))
+    if K.get("baseline"):
+        w("  不带电容的计数解出得去 %d 个；各轮：%s" % (K["baseline"]["out"], "；".join(
+            "%s 摆 %d、出 %d%s" % ("第 %d 轮" % r["round"] if r["round"] != "give" else "撤一颗（让给 %s）" % r["gave"], r["placed"], r["out"],
+                                "、少出 %s" % " ".join(r["lost"]) if r.get("lost") else "") for r in K["rounds"])))
+    w("  按电源路：清单 | 摆上 | 电容到球距离 中位 / 最大 | 孔在焊盘内 / 搭接 / 短线 | 进外圈")
+    for net, d in K["rails"].items():
+        w("    %-16s %2d | %2d | %s / %s | %d / %d / %d | %d" % (net, d["wanted"], d["placed"], d["dist_median"], d["dist_max"],
+                                                            d["in"], d["touch"], d["stub"], d["in_rings"]))
+    for r in K["not"]:
+        w("  没摆上 %s：%s（%s）" % (r["ref"], CAP_WHY.get(r["why"], r["why"]), r["text"]))
+    for r in K["placed"]:
+        w("  %s %s：(%.4f, %.4f) 转 %d°；电源 %s %s %s，地 %s %s %s；到球 %.3f%s" % (
+            r["ref"], r["rail"], r["centre"][0], r["centre"][1], r["theta"], r["rail_pad"]["site"], CAP_WAY[r["rail_pad"]["kind"]],
+            "+".join(r["rail_pad"]["balls"]), r["gnd_pad"]["site"], CAP_WAY[r["gnd_pad"]["kind"]], "+".join(r["gnd_pad"]["balls"]),
+            r["dist"], "，进外圈" if r["ring"] else ""))
+
+
 def report(P, prod, problems=()):
     o = []
     w = o.append
@@ -1162,6 +1315,8 @@ def report(P, prod, problems=()):
                     c["from"], c["to"], P.cost["channel"], len(c["sites"]), len(c["used"]),
                     "：" + " ".join(str(s) for s in c["used"]) if c["used"] else ""))
         _report_more(w, P, B, D)
+        if D.get("capacitors"):                              # issue 76
+            _report_caps(w, P, B, D)
         if D.get("pairs"):                                   # issue 160
             pr = D["pairs"]
             w("差分对 %d 对：成对出（一条宽 2 的路）%d 对，拆开出 %d 对；每根单独走至多 %d 步（join %g mm）后会合" % (
@@ -1195,6 +1350,7 @@ def report(P, prod, problems=()):
             w("  " + p)
     else:
         w("产物自查：通过（过孔位、通道、容量、路径、钉住项、差分对、清单和合计）")
-    w("模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行、背面电容；同一线组的线互不交叉，不同线组（各自有出口边或目标）")
+    w("模型的口径：只按格点上的通道计数；不查线序、等长、差分对并行%s；同一线组的线互不交叉，不同线组（各自有出口边或目标）" % (
+        "；背面电容按候选位和小方格摆（issue 76）" if any(B.cap_parts for B in P.bgas.values()) else "、背面电容"))
     w("之间交叉的两根在交叉点之后互换去路（双方的出口边都允许时），换不了的列出、几何步不画。板子上的结论由扇出检查读板子给。")
     return "\n".join(o) + "\n"

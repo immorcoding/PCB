@@ -1399,7 +1399,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
     B.cap_fix, B.cap_cands = None, None
-    if B.caps:                                               # issue 76: the capacitors' candidates, once per BGA
+    if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)

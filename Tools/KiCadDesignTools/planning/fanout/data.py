@@ -1171,7 +1171,7 @@ def _bga(P, ref, spec, geo, fan):
     # issue 160: how many lattice steps each track of a pair may run alone before the two meet (at least one)
     B.join = max(1, int(math.floor(P.pairs["join"] / min(B.px, B.py) + 1e-9)))
     # issue 76: the back-side capacitors' entries (their parts are read from the geometry by _cap_parts, after every BGA)
-    B.cap_entries, B.caps, B.cap_fixed = [], [], []
+    B.cap_entries, B.cap_parts, B.cap_fixed = [], [], []
     for k, ce in enumerate(spec.get("cap", [])):
         cw = "%s cap %d" % (where, k + 1)
         if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
@@ -1219,7 +1219,7 @@ def _caps_table(fan_path, t):
 def _cap_parts(P, geo):
     """Issue 76: the parts each [[bga.<ref>.cap]] entry names, from the geometry's `parts` (planning.bga_dump): per
     part its footprint, its two pads (one on ground, the other its supply: the rail) in the footprint's own frame (top
-    side, rotation 0) and its courtyard. B.caps: one record per part, in entry order then by reference. A pattern that
+    side, rotation 0) and its courtyard. B.cap_parts: one record per part, in entry order then by reference. A pattern that
     finds no part, a part named twice, a part that is not two pads with one on ground, a footprint without pads or
     courtyard in the geometry: FanError naming the part. Also B.cap_fixed: the courtyards of the other parts on the
     capacitors' side (BGA-centre mm), which no capacitor may meet."""
@@ -1266,12 +1266,12 @@ def _cap_parts(P, geo):
                              "size": [float(v) for v in q["size"]], "angle": float(q.get("angle", 0.0)),
                              "rr": float(q.get("rr", 0.0))}
             ce = B.cap_entries[k]
-            B.caps.append({"ref": r, "entry": k, "lib": p.get("lib"), "rail": rail["net"], "gnd": g[0]["net"],
+            B.cap_parts.append({"ref": r, "entry": k, "lib": p.get("lib"), "rail": rail["net"], "gnd": g[0]["net"],
                            "pads": {"rail": pad(rail), "gnd": pad(g[0])}, "court": [[float(x), float(y)] for x, y in p["courtyard"]],
                            "balls": ce["balls"], "within": ce["within"], "was": {"side": p.get("side"), "pos": p.get("pos"), "rot": p.get("rot")}})
         # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them
         B.cap_fixed = []
-        if B.caps:
+        if B.cap_parts:
             span = (B.ncol / 2 + 3) * B.px, (B.nrow / 2 + 3) * B.py
             for r, p in sorted(parts.items(), key=lambda kv: _ref_key(kv[0])):
                 if r in named or r == ref_b or p.get("side") != side or not p.get("courtyard"):
