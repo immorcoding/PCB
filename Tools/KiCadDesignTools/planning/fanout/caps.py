@@ -36,6 +36,7 @@ one type: one candidate list, the model places up to that many of it (no symmetr
 import collections, heapq, math
 
 OVERLAP = 0.05        # mm: a via that touches a pad overlaps its edge this much
+IN_MARGIN = 0.01      # mm: a via counts as in the pad with its centre this far inside the edge (on the edge: touch)
 STEP = 0.1            # mm: the stub lengths tried, stub_max included
 KEEP = 2              # candidates kept per (type, rail site, ground site): the cheapest that pass
 GROUND_WAYS = 2       # ground ways kept per position
@@ -431,7 +432,7 @@ def build(P, B):
                             if rp.dist(q) < keep - EPS:
                                 continue
                             d0 = gp.dist(q)
-                            if d0 <= EPS:                    # the via's centre in the pad: "in" (official boards' sense)
+                            if gp.inside(q, -IN_MARGIN):     # the via's centre in the pad: "in" (official boards' sense)
                                 if cp["in_pad"]:
                                     gw.append((0, 0.0, S2, "in", None))
                                 continue

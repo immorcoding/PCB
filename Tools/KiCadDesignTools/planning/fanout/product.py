@@ -839,7 +839,7 @@ def verify_caps(B, D, say):
                 say("caps: %s pad %s: no via of %s at %s" % (r["ref"], p["num"], p["net"], p["site"]))
                 continue
             q = tuple(at["pos"])
-            ok = {"in": lambda: box.inside(q), "touch": lambda: box.dist(q) < via_r - 1e-9,
+            ok = {"in": lambda: box.inside(q, 1e-6), "touch": lambda: box.dist(q) < via_r - 1e-9,
                   "stub": lambda: bool(p["path"]) and box.inside(tuple(p["path"][0]), 1e-6) and
                   math.hypot(p["path"][-1][0] - q[0], p["path"][-1][1] - q[1]) < 1e-3}[p["kind"]]()
             if not ok:
