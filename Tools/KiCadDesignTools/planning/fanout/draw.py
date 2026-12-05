@@ -30,13 +30,18 @@ DRC's corner check compares the two tracks of a corner (A and B), and nothing el
 shared via from the same two tracks without the via (docs/tools.md K68). A routes file that later owns the via's net
 replaces those dog-bones with its own tracks, outside the group: their corner is reported again.
 
+Issue 179: the pad-layer copper of each net of a [[plane]] entry with mesh = "lattice" goes into a KiCad group of its
+own, fanout_lattice_<ref>_<net> (its shared vias get no fanout_shared_via group then): the rule file's corner_lattice
+lets two tracks that are both in such groups meet at 44 degrees and more, the lattice's crossings and turns at its
+nodes (docs/tools.md K145).
+
 Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
 tie's are (before, the number was taken for a ball and every product with links was refused).
 
 Exit code: 0 written; 2 data (no product, another part, KiCad's lock); 3 --check: the product is not what the
 geometry step gives.
 """
-import argparse, os, sys
+import argparse, os, re, sys
 
 from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data, read
@@ -45,6 +50,11 @@ GROUP = "fanout"
 # The KiCad groups of the dog-bones of each shared via: "<SHARED>_<ref>_<ball>_<ball>...". The profile-C rule file's
 # exception corner_shared_via (issue 128) lets two tracks that are both in such a group meet at 90 degrees.
 SHARED = "fanout_shared_via"
+# Issue 179: the KiCad group of a lattice net's pad-layer copper, "<LATTICE>_<ref>_<net>". The profile-C rule file's
+# exception corner_lattice lets two tracks that are both in such groups meet at 44 degrees and more (the lattice's
+# crossings and turns at its nodes); planning.fanout.check holds every such group to tracks of a lattice net whose every
+# vertex is a node of the lattice (docs/tools.md K145).
+LATTICE = "fanout_lattice"
 
 
 def shared_name(ref, balls):
@@ -53,20 +63,35 @@ def shared_name(ref, balls):
 
 def balls_of(name):
     """The balls a track of the product names: "<ball>" (a lead, a dog-bone), "<ball>-<ball>" (a tie, a mesh dog-bone)
-    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board)."""
-    return name.split("#")[0].split("-")
+    or "<ball>-<ball>#<k>" (issue 169's links, numbered per net: issue 171, #70 of the RK3568 core board); issue 179:
+    a lattice track or a thin line names the balls at its ends, an end without a ball (an empty site or position, a
+    via) left empty ("A1-#3", "-#4")."""
+    return [q for q in name.split("#")[0].split("-") if q]
+
+
+def lattice_name(ref, net):
+    """Issue 179: the KiCad group of a lattice net's pad-layer fan-out copper on one BGA."""
+    return "%s_%s_%s" % (LATTICE, ref, re.sub(r"[^A-Za-z0-9_+.-]", "_", net))
 
 
 def copper(fan, board):
     """The product as busroute's writer takes it: ([(net, layer, a, b, width)], [(net, pos, diameter, drill, False)],
     KiCad groups [(name, [index into the segments])]: one per shared via (two or more balls), its balls' dog-bones of
-    the via's net that end on it."""
+    the via's net that end on it; issue 179: one per net of a [[plane]] mesh = "lattice" entry, all its pad-layer
+    tracks of the product (its shared vias get no group of their own: a track is in one group at most)."""
     segs, vias, kgroups = [], [], []
     for ref in fan.refs:
         D = fan.prod["bga"][ref]
         pads = {p.num: p for p in board.by_ref[ref]}
+        lattice = sorted(n for n, m in D.get("mesh", {}).items() if "on_lattice" in m)      # issue 179
+        lat_group = {}
+        for n in lattice:
+            kgroups.append((lattice_name(ref, n), []))
+            lat_group[n] = len(kgroups) - 1
         shared = {}                                             # ball -> its shared via, (net, pos), group index
         for v in D["vias"]:
+            if v["net"] in lat_group:
+                continue
             if len(v["balls"]) + len(v.get("mesh", [])) > 1:      # issue 164: the mesh pass's dog-bones to the via too
                 kgroups.append((shared_name(ref, v["balls"] + v.get("mesh", [])), []))
                 for name in v["balls"]:
@@ -77,6 +102,8 @@ def copper(fan, board):
             sv = shared.get(t["ball"]) if t["role"] in ("bone", "mesh") else None
             if sv and sv[0] == t["net"] and sv[1] in (tuple(t["pts"][0]), tuple(t["pts"][-1])):
                 kgroups[sv[2]][1].extend(range(len(segs), len(segs) + len(t["w"])))
+            elif t["net"] in lat_group and t["layer"] == D["pad_layer"]:
+                kgroups[lat_group[t["net"]]][1].extend(range(len(segs), len(segs) + len(t["w"])))
             for name in balls_of(t["ball"]):
                 if name not in pads or (pads[name].net or None) != t["net"]:
                     raise read.ReadError("%s.%s carries %s on the board, the fan-out was made for %s: run assign and geometry again" % (
@@ -123,9 +150,11 @@ def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, lo
     fan = read.load(cfg.dir, board=b, geom=path)
     segs, vias, kgroups = copper(fan, b)
     w = write(board_path, board_path, GROUP, segs, vias, [], cfg.origin, b.cu, shared=True, kgroups=kgroups)
+    nlat = sum(1 for g in kgroups if g[0].startswith(LATTICE))
     log("fanout draw: %s: %d segments, %d vias written (group %s; %d old items removed); %d shared vias' dog-bones "
-        "grouped (%s*); BGAs %s" % (
-        os.path.basename(board_path), w["segments"], w["vias"], GROUP, w["removed"], len(kgroups), SHARED,
+        "grouped (%s*)%s; BGAs %s" % (
+        os.path.basename(board_path), w["segments"], w["vias"], GROUP, w["removed"], len(kgroups) - nlat, SHARED,
+        ", %d lattice nets' copper grouped (%s*)" % (nlat, LATTICE) if nlat else "",
         ", ".join("%s at (%.4f, %.4f)" % (r, fan.centre[r][0], fan.centre[r][1]) for r in fan.refs)))
     return 0
 
