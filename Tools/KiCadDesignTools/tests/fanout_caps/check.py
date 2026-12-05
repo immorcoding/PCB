@@ -26,8 +26,9 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    refused  a capacitor whose pads are on VA and VB (no ground): exit 2 naming it; a pattern that finds no part: exit 2.
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
-   expect.json passes the product check against the problem and holds the numbers of the docstring of rk3568/fan.toml;
-   --full solves it again (about ten minutes), --full --store rewrites expect.json.
+   expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
+   capacitors placed of wanted, pads in / touch / stub, in the outer rings, balls out, balls out without capacitors;
+   never fewer out than without); --full solves it again (a few minutes), --full --store rewrites both.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -181,12 +182,15 @@ def rk3568(bad, full, store):
     D = prod["bga"]["U1"]
     K = D["capacitors"]
     T = K["totals"]
-    want = json.load(open(os.path.join(RK, "numbers.json"), encoding="utf-8"))
-    mine = {"placed": T["placed"], "wanted": T["wanted"], "in": T["in"], "touch": T["touch"], "stub": T["stub"],
+    npath = os.path.join(RK, "numbers.json")
+    want = json.load(open(npath, encoding="utf-8")) if os.path.isfile(npath) else {}
+    mine ={"placed": T["placed"], "wanted": T["wanted"], "in": T["in"], "touch": T["touch"], "stub": T["stub"],
             "in_rings": T["in_rings"], "out": D["totals"]["out"], "baseline": K["baseline"]["out"]}
     if mine["out"] < mine["baseline"]:
         bad.append("rk3568: %d balls out, %d without capacitors" % (mine["out"], mine["baseline"]))
     if not full or not store:
+        if not want:
+            bad.append("rk3568: no stored numbers (numbers.json: --full --store)")
         for k, v in want.items():
             if mine.get(k) != v:
                 bad.append("rk3568: %s %s, stored %s" % (k, mine.get(k), v))
