@@ -43,13 +43,13 @@ PAIR = ["S1 . S3", "S4 . S6", "CK_P CK_N S9"]
 WIDTH = ["S1 . . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]
 
 
-def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=()):
+def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), P=P, pad=0.30):
     d = os.path.join(root, name)
     os.makedirs(d)
     cells = [r.split() for r in rows]
     ncol, nrow = len(cells[0]), len(cells)
     # "~": a ball without a net (KiCad's name for an unconnected pin; a placeholder under unconnected = "plan", issue 173)
-    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "layers": ["L1"], "r": 0.15,
+    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "layers": ["L1"], "r": round(pad / 2, 4),
              "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCD"[r], c + 1) if net == "~" else net,
              "pos": [round(20 + (c - (ncol - 1) / 2) * P, 4), round(20 + (r - (nrow - 1) / 2) * P, 4)]}
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
@@ -142,7 +142,49 @@ def run(root, bad):
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
     return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad) + \
-        "; " + issue173(root, bad)
+        "; " + issue173(root, bad) + "; " + issue175(root, bad)
+
+
+# Issue 175 (#79 of the RK3568 core board cut down): [geometry] space before `wide`. Pitch 0.8, pads 0.32 (the rule
+# area's values as above, `wide` 0.1016, space 0.1016): C1 (S7) and C2 (S8) leave on L1 from the site (1, 2) north
+# through the strip between the GND pads B1 and B2, then between A1 and the empty A2. Room for the span of two tracks
+# between B1 and B2: 0.8 - 2 x (0.16 + 0.09 + 0.045) = 0.21: track + space (0.1916) fits, wide + space (0.2032 and
+# 0.0058 more at each end for the wider edge tracks: 0.2148) does not; between A1 and A2 0.415, which wide + space
+# fits. Before (geometry.SPACE_FIRST off) the lanes stand track + space apart in both strips and the width step makes
+# both 0.1016 wherever that keeps the clearance: 0.1016 wide, gap 0.09 all the way (below space 57.9 %). Now: 0.09
+# wide, gap 0.1016 between B1 and B2 (the width keeps space from the other lead), 0.1016 wide and 0.1016 apart from
+# the strip between A1 and A2 to the track ends (0.2032); nothing below space, the narrow pieces end in the cell
+# after the tight strip (2.04 inside the area's edge: the field's edge is 1.2 mm inside it)
+F175 = ["S1 . S3", "GND GND GND", "S7 S8 GND"]
+F175_BALLS = {"A1": lead("L1", [[0, 0]], "N"), "A3": lead("L1", [[2, 0]], "N"),
+              "C1": lead("L1", [[1, 2], [1, 1], [1, 0]], "N"), "C2": lead("L1", [[1, 2], [1, 1], [1, 0]], "N")}
+
+
+def issue175(root, bad):
+    said = []
+    got = {}
+    for name, first in (("before", False), ("now", True)):
+        geometry.SPACE_FIRST = first
+        try:
+            d = folder(root, "f175_" + name, F175, top="[geometry]\nspace = 0.1016\n", bga="wide = 0.1016\n", balls=F175_BALLS, P=0.8, pad=0.32)
+            code, prod, _ = geometry.run(d, quiet=True)
+        finally:
+            geometry.SPACE_FIRST = True
+        G = prod["bga"]["U1"]
+        tr = {t["ball"]: t for t in G["tracks"] if t["role"] == "lead" and t["ball"] in ("C1", "C2")}
+        # the two tracks where both run north through the strip between B1 and B2 (y 0.4 .. -0.4 is the row B line)
+        mid = lambda q: next((w for (a, b), w in zip(zip(tr[q]["pts"], tr[q]["pts"][1:]), tr[q]["w"]) if a[0] == b[0] and min(a[1], b[1]) < 0.3 < max(a[1], b[1])), None)
+        x_at = lambda q: next(a[0] for a, b in zip(tr[q]["pts"], tr[q]["pts"][1:]) if a[0] == b[0] and min(a[1], b[1]) < 0.3 < max(a[1], b[1]))
+        sp, nw = G["spacing"], G["narrow"]["L1"]
+        got[name] = (code, G["problems"], mid("C1"), mid("C2"), round(abs(x_at("C2") - x_at("C1")) - mid("C1") / 2 - mid("C2") / 2, 4),
+                     tr["C1"]["w"][-1], tr["C2"]["w"][-1], round(abs(G["stubs"]["C2"]["pos"][0] - G["stubs"]["C1"]["pos"][0]), 4),
+                     sp["below_space"], sp["layers"]["L1"]["below_space_field"], nw["share"], nw["end_to_edge"])
+    need = lambda what, g, w: bad.append("issue 175 %s: %r, by hand %r" % (what, g, w)) if g != w else None
+    need("before", got["before"], (0, [], 0.1016, 0.1016, 0.09, 0.1016, 0.1016, 0.1916, 0.5793, 0.6721, 0.0, None))
+    need("now", got["now"], (0, [], 0.09, 0.09, 0.1016, 0.1016, 0.1016, 0.2032, 0.0, 0.0, 0.1752, 2.0428))
+    said.append("between two pads: %g wide / gap %g before, %g / %g now; after it %g wide, ends %g apart; below space %.1f %% -> %.1f %%" % (
+        got["before"][2], got["before"][4], got["now"][2], got["now"][4], got["now"][5], got["now"][7], 100 * got["before"][8], 100 * got["now"][8]))
+    return "issue 175: " + "; ".join(said)
 
 
 # Issue 173 (each case drawn with geometry.PLAN off, the way before, and on; "~" a ball without a net, a placeholder
@@ -167,7 +209,10 @@ def run(root, bad):
 #     wide + clearance): VT (a signal here, L4) passes west between the GND vias of A2 (2, 1) and C3 (2, 2) (0.09 only)
 #     and north beside S12 (C2) past A2's via. Before (geometry.WIDE_GAP = 1, 0.1 um beyond wide + clearance) both
 #     stay 0.09 to their track ends (L4 narrow 82.7 %, the narrow ends 0.3 outside the area); now VT is 0.1016 again
-#     once past the via (narrow 17.7 %, its narrow end 1.4287 inside the area's edge) and S12 0.1016 all the way
+#     once past the via (narrow 17.7 %, its narrow end 1.4287 inside the area's edge) and S12 0.1016 all the way;
+#     since issue 175 the two lanes north of the via stand wide + space apart (0.2032) and VT's jog out of the via's
+#     strip is shorter: narrow 17.6 %, the end 1.4368 inside (the widths as before); "before" is drawn with
+#     geometry.SPACE_FIRST off too
 MESH173 = ["GND ~", "S1 GND"]
 ORTHO173 = ["GND GND", "~ S1"]
 WIDTH173 = {"width": ["S1 . . . S5", ". . VT . .", "S11 S12 ~ S14 S15"], "lanes": ["S1 ~ . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]}
@@ -223,16 +268,16 @@ def issue173(root, bad):
                  C3={"via": {"site": [2, 2]}})
     got = []
     for gap in (1, 0):
-        geometry.WIDE_GAP = gap
+        geometry.WIDE_GAP, geometry.SPACE_FIRST = gap, not gap      # issue 175: "before" is before it too
         try:
             code, G = draw("narrow173_%d" % gap, NARROW173, "wide = 0.1016\n", balls, top="[geometry]\nspace = 0.1016\n")
         finally:
-            geometry.WIDE_GAP = 0
+            geometry.WIDE_GAP, geometry.SPACE_FIRST = 0, True
         n4 = G["narrow"]["L4"]
         got.append((code, G["problems"], n4["share"], n4["end_to_edge"],
                     [next(t["w"] for t in G["tracks"] if t["ball"] == q and t["role"] == "lead") for q in ("B3", "C2")]))
     need("narrow before / now", tuple(got), ((0, [], 0.8271, -0.3, [[0.1016, 0.09, 0.09, 0.09, 0.09, 0.09], [0.1016, 0.1016, 0.09, 0.09, 0.09]]),
-                                            (0, [], 0.1774, 1.4287, [[0.1016, 0.09, 0.09, 0.09, 0.1016, 0.1016], [0.1016, 0.1016, 0.1016, 0.1016]])))
+                                            (0, [], 0.1761, 1.4368, [[0.1016, 0.09, 0.09, 0.09, 0.1016, 0.1016], [0.1016, 0.1016, 0.1016, 0.1016]])))
     said.append("narrow: L4 %.1f %% narrow to %g (outside the area) before, %.1f %% ending %g inside the edge now" % (
         100 * got[0][2], got[0][3], 100 * got[1][2], got[1][3]))
     return "issue 173: " + "; ".join(said)
@@ -345,7 +390,9 @@ SPACE69_TRACK = '[[bga.U1.track]]\nnets = ["TM", "TR"]\nlayers = ["L4"]\nwidth =
 # Now the cell gives the preference up with the strips at its sides (here the one east of it), the strips beyond keep
 # it: the two track ends' distance (east side) is track + space up to 0.127; at 0.15 and 0.2 the strips round the cell
 # are not enough and the layer is drawn without the preference (track + clearance, 0.18)
-SPACE69_ENDS = {"none": 0.18, "0.1016": 0.1916, "0.11": 0.2, "0.12": 0.21, "0.127": 0.217, "0.15": 0.18, "0.2": 0.18}
+# (issue 175: with `wide` 0.1016 a strip beyond takes wide + space where it has the room: at 0.1016 and 0.11 the ends
+# stand 0.2032 and 0.2116 apart now, 0.1916 and 0.2 before; at 0.12 and 0.127 the room is too small, track + space)
+SPACE69_ENDS = {"none": 0.18, "0.1016": 0.2032, "0.11": 0.2116, "0.12": 0.21, "0.127": 0.217, "0.15": 0.18, "0.2": 0.18}
 # #68: a 2 x 2 block of GND under mesh = true, no via in the middle site: one diagonal through it, never two
 DIAG68 = ["GND GND S1", "GND GND S2"]
 

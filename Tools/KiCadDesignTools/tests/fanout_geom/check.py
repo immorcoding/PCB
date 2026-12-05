@@ -123,7 +123,12 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    and a `plan` finding before; 0.09 beside it now) and two lanes beside one (in the strip's middle before, 0.04 from
    the via's pad even at 0.09; kept off it now); two lanes at track + space = wide + clearance past a tight place
    (narrow to the track ends before, L4 82.7 %; wide again past the last via now, 17.7 %, its narrow end 1.4287 inside
-   the edge).
+   the edge; since issue 175 17.6 %, 1.4368).
+12. Issue 175 (prefs.py has the array and the numbers): [geometry] space before `wide`: two tracks between two pads
+   (pitch 0.8, pads 0.32) where track + space fits and wide + space does not: 0.1016 wide at gap 0.09 before, 0.09 at
+   gap 0.1016 now, 0.1016 and 0.2032 apart past the tight strip; #69's ends at space 0.1016 / 0.11 now wide + space.
+   On the board (space175): the fan-out check's share below space on L1 inside the ball field equals the product's
+   (67.2 % before, 0 now), DRC without clearance, hole, short, crossing, short-segment or angle findings.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -788,10 +793,45 @@ def links171(root, bad):
     return "issue 171 links on the board: " + "; ".join(said)
 
 
+def space175(root, bad):
+    """Issue 175: prefs.py's fixture (two tracks between two pads that fit track + space, not wide + space) drawn onto
+    a board before (geometry.SPACE_FIRST off) and now: the fan-out check reading the board gives the share below
+    [geometry] space on L1 inside the ball field as the product does (0.6721 before, 0 now; all: the tracks in the
+    rule area), its only failures the four GND balls without a via (none drawn by hand: `no_via`), and the DRC has no
+    clearance, hole clearance, short, crossing, short-segment or angle finding."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import prefs
+    said = []
+    for name, first in (("before", False), ("now", True)):
+        d = prefs.folder(root, "space175_" + name, prefs.F175, top="[geometry]\nspace = 0.1016\n", bga="wide = 0.1016\n",
+                         balls=prefs.F175_BALLS, P=0.8, pad=0.32)
+        geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+        geometry.SPACE_FIRST = first
+        try:
+            code, D, crc, C, board = on_board(root, "space175_%s_board" % name, d, None, None, geo)
+        finally:
+            geometry.SPACE_FIRST = True
+        if C is None:
+            bad.append("space175 %s: not drawn: %s" % (name, crc))
+            continue
+        mine, theirs = D["spacing"]["layers"]["L1"], C["practice"].get("space", {}).get("layers", {}).get("L1")
+        want = {"before": 0.6721, "now": 0.0}[name]
+        fails = {k: sorted(f.get("ball", "") for f in v) for k, v in C["fail"].items() if v}
+        if code != 0 or fails != {"no_via": ["B1", "B2", "B3", "C3"]} or D["problems"] or not theirs or mine["below_space_field"] != want \
+                or abs(theirs["below_space_field"] - want) > 0.001 or (name == "now" and theirs["below_space"] != 0.0):
+            bad.append("space175 %s: geometry %s %r, check %s %r; product %r, board %r" % (name, code, D["problems"][:2], crc, fails, mine, theirs))
+        by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+        hit = {t: by[t] for t in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t]}
+        if hit:
+            bad.append("space175 %s DRC: %r" % (name, hit))
+        said.append("%s: L1 below space in the field %.1f %% (board %.1f %%, all %.1f %%)" % (
+            name, 100 * mine["below_space_field"], 100 * theirs["below_space_field"], 100 * theirs["below_space"]) if theirs else name)
+    return "issue 175 on the board: " + "; ".join(said) + ", DRC clean"
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:

@@ -71,6 +71,9 @@ with a via in front of them, the signal balls per ring that leave on the pad lay
 net's vias in the rule area and its balls' pieces on the pad layer (largest piece), the least gap between a signal
 track and another net's track on one layer and the share of the signal tracks' length at the clearance; with fan.toml
 [reference.<ref>] the same numbers of a reference board beside them, the ones that differ much marked (no failure).
+Issue 175, with fan.toml [geometry] space: per layer the share of the signal tracks' length below space, all and
+inside the ball field ("practice.space.layers.<layer>.below_space", "below_space_field"; analysis.compare_runs counts
+a larger one as worse).
 A pair's pitch is the BGA's (data.py pair_gap: track + gap, else track + clearance).
 Listed, not judged: the shared vias (one via that the own copper of two or more balls reaches) with their positions,
 how many of them have their dog-bones grouped and which do not (DRC reports their corner, docs/tools.md K68),
@@ -873,13 +876,18 @@ def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
     for k in inside:
         g.add(k, _box(cu.segs[k][2], cu.segs[k][3]))
     least, tot, at_min = None, 0.0, 0.0
+    # issue 175: with [geometry] space, per layer the share of the signal tracks' length below it, all (the tracks
+    # counted here) and inside the ball field (the ball positions widened by half a pitch)
+    space = B.space
+    field = [B.centre[0] - B.ncol * B.px / 2, B.centre[1] - B.nrow * B.py / 2, B.centre[0] + B.ncol * B.px / 2, B.centre[1] + B.nrow * B.py / 2]
+    per = collections.defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
     for k in inside:
         n, lay, a, c, w = cu.segs[k]
         if not n or n in plane_nets:
             continue
         ln = math.hypot(c[0] - a[0], c[1] - a[1])
-        ivs = []
-        for o in g.near(_box(a, c, w + 4 * s)):
+        ivs, below = [], []
+        for o in g.near(_box(a, c, w + max(4 * s, (space or 0) + w))):
             n2, lay2, a2, c2, w2 = cu.segs[o]
             if n2 == n or lay2 != lay:
                 continue
@@ -888,12 +896,29 @@ def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
             iv = geometry._near_seg(a, c, a2, c2, w / 2 + w2 / 2 + s + 0.001)
             if iv:
                 ivs.append(iv)
+            if space:
+                iv = geometry._near_seg(a, c, a2, c2, w / 2 + w2 / 2 + space - 0.00005)
+                if iv:
+                    below.append(iv)
         tot += ln
         at_min += ln * geometry._covered(ivs)
-    return {"edge_vias": len(edge), "edge_list": [{"site": list(q), "net": cu.vias[site_via[q][0]][0]} for q in edge],
-            "ring1_slots": len(slots), "ring1_blocked": sum(1 for _, r in slots if r in site_via),
-            "rings": {k: rings[k] for k in sorted(rings, key=int)}, "planes": planes,
-            "track_gap": r4(least) if least is not None else None, "signal_mm": r4(tot), "at_min": round(at_min / tot, 4) if tot else 0.0}
+        if space:
+            q = per[lay]
+            q[0] += ln
+            q[1] += ln * geometry._covered(below)
+            part = geometry._clip(a, c, field)
+            if part:
+                q[2] += ln * (part[1] - part[0])
+                q[3] += ln * geometry._covered([(max(t0, part[0]), min(t1, part[1])) for t0, t1 in below if min(t1, part[1]) > max(t0, part[0])])
+    out = {"edge_vias": len(edge), "edge_list": [{"site": list(q), "net": cu.vias[site_via[q][0]][0]} for q in edge],
+           "ring1_slots": len(slots), "ring1_blocked": sum(1 for _, r in slots if r in site_via),
+           "rings": {k: rings[k] for k in sorted(rings, key=int)}, "planes": planes,
+           "track_gap": r4(least) if least is not None else None, "signal_mm": r4(tot), "at_min": round(at_min / tot, 4) if tot else 0.0}
+    if space:
+        out["space"] = {"space": space, "layers": {L: {"signal_mm": r4(q[0]), "below_space": round(q[1] / q[0], 4) if q[0] else 0.0,
+                                                       "field_mm": r4(q[2]), "below_space_field": round(q[3] / q[2], 4) if q[2] else 0.0}
+                                                   for L, q in sorted(per.items())}}
+    return out
 
 
 def compare(got, ref):
@@ -990,6 +1015,9 @@ def report(res):
                 net, p["balls"], p["vias"], p["pieces"], p["largest"]) for net, p in X["planes"].items()))
             w("信号线到别的网络的线（同层、区内）：最小 %s mm；信号线 %.3f mm 里贴着规则间距 %g 的占 %.1f%%" % (
                 X["track_gap"], X["signal_mm"], r["clearance"], 100 * X["at_min"]))
+            if X.get("space"):                               # issue 175
+                w("信号线到线小于偏好间距 %g 的长度占比（每层，球区内 / 全部）：%s" % (X["space"]["space"], "；".join(
+                    "%s %.1f%% / %.1f%%" % (L, 100 * q["below_space_field"], 100 * q["below_space"]) for L, q in X["space"]["layers"].items())))
         Rf = D.get("reference")
         if Rf:
             w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
