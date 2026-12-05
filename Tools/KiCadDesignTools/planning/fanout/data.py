@@ -113,16 +113,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # other layers it closes the lattice point it stands on); offered only inside the
                                      # BGA's rule area, at least the via's radius plus the clearance from its edge
     pair_gap = 0.15                  # (issue 161) the gap of a differential pair's two tracks inside the rule area:
-                                     # the pair's pitch is the track (`wide`, else the narrowest) plus this, where the
-                                     # strips have the room (geometry step), and what the check holds the two ends
-                                     # to. Absent: track + clearance (as before)
+                                     # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
+                                     # issue 181: never `wide`) plus this, where the strips have the room (geometry
+                                     # step), and what the check holds the two ends to. Absent: track + clearance
     track_min = 0.1016               # (issue 171) a single track's width in the narrow places is not below this (and
                                      # the capacity count takes it as the track): within the area's width range, not
                                      # above `wide`. Absent: the area's narrowest (as before). Pairs keep pair_width;
                                      # dog-bones and ties of supplies and ground, and links, keep the area's narrowest
-    pair_width = 0.0965              # (issue 167) a pair unit's two tracks at this width where they run together (from
-                                     # the point before the first strip they share; the geometry step); the pitch is
-                                     # then pair_width + pair_gap (else + the clearance). Not held to the rule area's
+    pair_width = 0.0965              # (issue 167) a pair's two tracks at this width (issue 181: a unit's and a split
+                                     # pair's, from the pad or via to the track end, one width; absent: track_min,
+                                     # else the narrowest; `wide` never applies to a pair); the pitch is then
+                                     # pair_width + pair_gap (else + the clearance). Not held to the rule area's
                                      # width range: below its narrowest the rule file must allow it (the report says so)
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
@@ -820,7 +821,11 @@ def _bga(P, ref, spec, geo, fan):
     if "pair_gap" in spec and float(spec["pair_gap"]) <= 0:
         raise FanError("%s: pair_gap = %g (> 0)" % (where, float(spec["pair_gap"])))
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
-    B.pair_pitch = round((B.draw["wide"] or B.track) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(B.track + s, 4)
+    # issue 181: a pair keeps one width inside the rule area (pair_width, else the track; never `wide`), so its pitch
+    # is that width + pair_gap; before, `wide` + pair_gap (kept as pair_pitch_wide for model.cell_jams, which draws
+    # the assignment's layers as before so that the assignment does not change)
+    B.pair_pitch = round(B.track + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(B.track + s, 4)
+    B.pair_pitch_wide = round((B.draw["wide"] or B.track) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else B.pair_pitch
     # issue 167: the width of a pair unit's two tracks where they run together (geometry step); the pitch is then this
     # width + pair_gap (else + the clearance). Not held to the rule area's width range: below its narrowest the rule
     # file must allow the pairs' width (the geometry report says so)
@@ -828,7 +833,7 @@ def _bga(P, ref, spec, geo, fan):
     if B.draw["pair_width"] is not None:
         if B.draw["pair_width"] <= 0:
             raise FanError("%s: pair_width = %g (> 0)" % (where, B.draw["pair_width"]))
-        B.pair_pitch = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
+        B.pair_pitch = B.pair_pitch_wide = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
     B.space = P.geometry["space"]
     B.lane_shift = P.geometry["lane_shift"]                  # issue 177
     if B.space is not None and B.space <= s + 1e-9:
