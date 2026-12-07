@@ -127,6 +127,22 @@ with them has fewer balls out, the capacitors within two pitches of a ball that 
 every candidate whose courtyard overlaps theirs, and both are solved again ([caps] rounds); still short, the capacitor
 nearest such a ball is taken away (one by one, the count again each time). cap_result gives every part its place or
 its reason (site, via, room, ball, time).
+
+Issue 178, only with a [[bga.<ref>.track]] wide = "unit" entry (without one the model is as before, byte for byte): the
+small supplies run wide where the official boards run them, in the rows with room. Each such ball's track is a unit of
+an integral flow of its class and room (wide_key: ("wide", class, k), k = data.py's ceil((width + space) / (track +
+clearance))) that takes k tracks of every strip it crosses, as a pair unit takes 2: a strip between two vias that holds
+one narrow track holds no wide one, and the model moves the vias off its way by itself. zt[ball, site, layer] <= z: the
+ball leaves there narrow instead (one track of its class's flow) at [cost] thin (`_wide`). The counting solve has no zt
+(every such track narrow: the width changes no count); the placeholders' level keeps each real ball wide or narrow as
+the first level left it. An entry's layers may name a power layer (board.toml role "power"): B.layers holds it, the
+other balls' layers do not, so only these nets' flows are built there. join = true (data.py join_cands): jn[lead,
+joiner, site, site, layer] (integral, <= both z, one join per ball): the joiner's track goes to the lead's via (the two
+vias one pitch apart, straight; the strip between them filled, its capacity times jn taken) and its unit leaves with
+the lead's (its source less jn). The paths (route) take the assignment's joins as they are (their strips closed, the
+joiner without a path), keep its wide tracks above every placeholder (a kept pair unit's price) and make the others
+wide where that costs less than [cost] thin; each narrow one has its reason from its layer solved once more with it
+forced wide (why_thin): "room", "ball" (the balls it would cost, placeholders too), "time", "cost".
 """
 import collections, json, math, os, re, sys, time, warnings
 

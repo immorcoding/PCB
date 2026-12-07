@@ -63,6 +63,15 @@ touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball
 pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that
 layer under a courtyard, no two courtyards overlapping (`caps: ...`); the report lists them per rail.
 
+Issue 178, only for a BGA with a [[track]] wide = "unit" entry: each such ball has "wide" (true: its track counted and
+routed wide; false: narrow, with "thin": {"why": room / ball / time / cost / count, "balls"}; null: no track) and, when
+joined, "join" (the ball whose via its track goes to and whose track it leaves with; it has no path of its own);
+"small": {"balls", "out", "wide", "thin": [{"ball", "net", "layer", "why", "balls"}], "joined": [[lead, joined ball]],
+"layers": {layer: balls}, "power": {power layer: [balls]} (for the copper step), "k": {net: the narrow tracks' room}}; the
+product check counts a wide track k times in its strips, holds a join to its candidates (neighbours of one net, vias one
+pitch apart, the lead out on that layer) and no path through a join's strip; the report lists the narrow ones with
+their reasons and the joins.
+
 Issue 160, only for a BGA with pairs: "pairs": [{"pair", "balls" [P, N], "layer", "side", "unit" (leaves as one unit),
 "meet" (the node where its two tracks meet) / "meet_pos", "alone" [steps of P, N alone], "uncoupled" [the model's
 estimate of the lone lengths, mm], "pitch" (the two exits' centre distance), "between" [balls whose exits lie between

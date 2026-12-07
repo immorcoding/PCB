@@ -138,6 +138,17 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              than the clearance to another net's track on that layer or to another net's via (hole to copper; a
              placeholder's planned via too), another net's track under a courtyard, a pad without its via, two
              courtyards overlapping. Without capacitors the product is as before.
+  issue 178  a [[track]] wide = "unit" ball the assignment left wide ("wide" in fan_assign.json): its lane in every strip
+             and its 45 degree pieces in every cell at its width (the room the assignment counted for it: k narrow
+             tracks), so that its width (the [[track]] width, decided first, issue 161 / 177: narrow up to its last tight
+             place, wide from there) holds from its via; with exit_width, from where the track has passed the outermost
+             row of via sites (the via's keep and half the width beyond the point where it crosses that row) to its end
+             exit_width where that piece is clear of the other nets' copper (tracks at [geometry] space), else 0.05 mm
+             less at a time down to its width (_exits: a second width change, the only one allowed); a joined ball's
+             track (role "join") from its via to its lead's at the lead's first width. "practice": {"small": per net and
+             in all: balls, out, wide, thin, joined, in the ball field the length per width and layer and the share at
+             the width ("at_width") and below it, the exit widths and how many got exit_width}. Without such an entry
+             the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
