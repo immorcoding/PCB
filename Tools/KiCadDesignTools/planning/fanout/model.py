@@ -608,8 +608,8 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
     solve too) counts them narrow (kept wide there, or free in the second solve, they cost the RK3568 SoC a placeholder
     and the 600 s limit: K162); the paths make them wide where room is left. jn[(lead, joiner, lead's site, joiner's
     site, layer)] (integral): the joiner's track goes to the lead's via (B.join_cands: their two vias one pitch apart,
-    the strip between them filled) and leaves with the lead's; each ball in one join at most; `fixed`: as the first
-    level had them. -> zt, jn (empty without such balls)."""
+    the strip between them filled) and leaves with the lead's; each ball in one join at most; in the placeholders'
+    level free like those balls' sites (loose_units). -> zt, jn (empty without such balls)."""
     zt, jn = {}, {}
     if not any(b.kind == "track" and b.unit for b in B.balls.values()):
         return zt, jn
@@ -632,10 +632,6 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
                 M.con([(v, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
                 M.con([(v, 1.0), (z[joiner, sj, L], -1.0)] + ([(zt[joiner, sj, L], 1.0)] if (joiner, sj, L) in zt else []), -INF, 0.0)
                 per[lead].append((v, 1.0)), per[joiner].append((v, 1.0))
-                if F is not None and joiner in F:
-                    on = (F[joiner] or {}).get("join") == lead and tuple((F[joiner] or {}).get("site") or ()) == sj and \
-                        tuple((F.get(lead) or {}).get("site") or ()) == sl and (F[joiner] or {}).get("layer") == L
-                    M.lb[v] = M.ub[v] = 1.0 if on else 0.0
     for n, terms in sorted(per.items()):
         if len(terms) > 1:
             M.con(terms, -INF, 1.0)
@@ -644,10 +640,9 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
 
 def loose_units(B, F):
     """Issue 178: the real balls the placeholders' level may move (F: the first level's {ball: {"site", "layer"}}): the
-    [[track]] wide = "unit" balls that are out and in no join. Their via site and layer stay free there (the first level
-    chose them for wide tracks, blind to the placeholders: kept, they left the RK3568 SoC a placeholder short, K162)."""
-    joined = {r.get("join") for r in F.values() if r} | {n for n, r in F.items() if r and r.get("join")}
-    return {n for n, b in B.balls.items() if b.kind == "track" and b.unit and n in F and F[n] and F[n].get("layer") and n not in joined}
+    [[track]] wide = "unit" balls that are out. Their via site, layer and joins stay free there (the first level chose
+    them for wide tracks, blind to the placeholders, K162)."""
+    return {n for n, b in B.balls.items() if b.kind == "track" and b.unit and n in F and F[n] and F[n].get("layer")}
 
 
 def _wide_feeds(B, L, z, zt, jn):
@@ -1151,10 +1146,13 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for n, var in t.items():
                 if B.balls[n].kind == "placeholder":
                     M.lb[var] = M.ub[var] = 1.0 if F2.get(n, {}).get("layer") == pad else 0.0
+            loose_ = loose_units(B, fixed["balls"])          # issue 178: as the second solve left them too
             for (n, s_, L), var in z.items():
-                if B.balls[n].kind == "placeholder":
+                if B.balls[n].kind == "placeholder" or n in loose_:
                     on = F2.get(n, {}).get("layer") == L and tuple(F2[n].get("site") or ()) == s_
                     M.lb[var] = M.ub[var] = 1.0 if on else 0.0
+            for (lead_, joiner_, sl_, sj_, L_), var in jn.items():
+                M.lb[var] = M.ub[var] = 1.0 if F2.get(joiner_, {}).get("join") == lead_ and F2[joiner_].get("layer") == L_ else 0.0
             M.obj = [0.0] * len(M.obj)
             for var in tx.values():
                 M.obj[var] = -1.0
@@ -1173,6 +1171,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s, L), var in z.items():
             if x[var] > 0.5 and (B.balls[n].kind == "placeholder" or n in loose):
                 raw[n] = {"site": list(s), "layer": L}
+        for (lead, joiner, sl, sj, L), var in jn.items():
+            if x[var] > 0.5 and joiner in raw:
+                raw[joiner]["join"] = lead
         return raw, info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
