@@ -24,6 +24,14 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
             G2 the capacitor gives way, `ball`, naming SX (ballgone). Both: SX out, as many balls out as without
             capacitors.
    refused  a capacitor whose pads are on VA and VB (no ground): exit 2 naming it; a pattern that finds no part: exit 2.
+   Issue 186 ([caps] solve = "count"; --only186 runs these alone):
+   pkg      angles = { default = [0, 90], "0201" = [45] }: the 0201 at 45 / 225, the 0402 orthogonal (block of 2 + 2).
+   diag0/1  VA and GND diagonal neighbours: at 45 degrees with no stub; with [cost] cap_diag = 100 orthogonal (a stub).
+   sig      a 0201 between the signal ball SIG and GND with signal = true: placed on SIG's via, SIG out by that via,
+            the geometry step clean; nosig: the same without signal = true: not placed, `site`, SIG out.
+   bound    two on one VA via: one placed, the bound 1 proven, the other alone 1 and blocked by the placed one.
+   limit    40 parts on an 8 x 8 checkerboard of VA and GND, [solve] cap_time = 0.05: the bound reported, not proven,
+            at least what was placed, blockers for every part not placed.
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
