@@ -600,7 +600,7 @@ def wide_name(k):
     return "wide:%d:%d" % (k[1], k[2])
 
 
-def _wide(M, B, z, w, capacity, fixed, least=None):
+def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
     """Issue 178: the wide = "unit" balls in the main model. zt[(ball, site, layer)] (integral, <= z): the ball leaves
     there as a narrow track, at [cost] thin; z - zt (less a join) is its wide track, a unit of the wide flow
     (wide_key: k tracks of every strip it crosses). The counting solve (capacity without `fixed`) has no zt: every such
@@ -616,7 +616,7 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
         return zt, jn
     F = fixed["balls"] if fixed is not None else None
     # the counting solve and the placeholders' level: every such track narrow (K162)
-    if not capacity:
+    if not capacity and not narrow:                         # narrow: the fallback of _real (K169)
         for (n, s, L), var in list(z.items()):
             b = B.balls[n]
             if b.kind != "track" or not b.unit:
@@ -836,7 +836,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     return cv, held
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
@@ -903,7 +903,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if row:
                 M.con(row, -INF, 1.0)
     # issue 178: the wide = "unit" tracks (thin parts zt, joins jn); none without such an entry
-    zt, jn = _wide(M, B, z, w, capacity, fixed, least)
+    zt, jn = _wide(M, B, z, w, capacity, fixed, least, narrow)
     by = collections.defaultdict(list)
     for (name, s), var in a.items():
         by[s, B.balls[name].net].append((var, 1.0))
@@ -1905,6 +1905,12 @@ def _real(P, B, share_mode, limit, capacity):
             counted["out"] = out(raw_c)
         raw, info = assign(P, B, share, set(placed), limit, capacity, plan)
         kept = "count" if capacity else "cost"
+        if counted is not None and counted["out"] > out(raw) and any(b.kind == "track" and b.unit for b in B.balls.values()):
+            # issue 178 (K169): the solve with the wide tracks stopped short of the count (its time limit): the solve
+            # with the costs again, every such track narrow (the paths still make them wide where room is left)
+            raw_n, info_n = assign(P, B, share, set(placed), limit, capacity, plan, narrow=True)
+            if out(raw_n) > out(raw):
+                raw, info, kept = raw_n, info_n, "narrow"
         if counted is not None and counted["out"] > out(raw):
             raw, info, kept = raw_c, counted, "count"
         elif counted is not None and counted["status"] == 0 and "bound_out" in info:
