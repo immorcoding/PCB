@@ -201,6 +201,9 @@ class Lp:
             info["objective"] = float(-res.fun)
             if getattr(res, "mip_dual_bound", None) is not None:
                 info["bound"] = float(-res.mip_dual_bound)
+        if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
+            print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
+                                                {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
         return res.x, info
 
 
@@ -2218,6 +2221,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
 
 
 WIDEN_PASSES = 2        # issue 186: passes of unpruning the types left short (and their neighbours)
+WIDEN_MAX = 3           # issue 186: no further pass once the candidates are this many times what the build gave
 
 
 def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
@@ -2228,24 +2232,29 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
     "bound"}] per pass."""
     out = []
     done = set()
+    n0 = len(C.cands)
     for p_ in range(WIDEN_PASSES):
         chosen = pinfo["caps"]
         n_of = collections.Counter(C.cands[k]["type"] for k in chosen)
         short = [t for t, T in enumerate(C.types) if T["cands"] and n_of[t] < len(T["refs"])]
         if not short:
             break
-        rails = {C.types[t]["rail"] for t in short}
-        todo = set(short) | {t for t, T in enumerate(C.types) if T["rail"] in rails}
-        if p_:
+        todo = set(short)
+        if p_:                                               # then their rails' other types and the placed ones in the way
+            rails = {C.types[t]["rail"] for t in short}
             cells = {c for t in short for k in C.types[t]["cands"] for c in C.cands[k]["cells"]}
+            todo |= {t for t, T in enumerate(C.types) if T["rail"] in rails}
             todo |= {C.cands[k]["type"] for k in chosen if cells & set(C.cands[k]["cells"])}
         todo = sorted(t for t in todo - done if C.types[t]["cands"])
-        if not todo:
+        if not todo or len(C.cands) > WIDEN_MAX * n0:
             break
         done |= set(todo)
         t0 = time.time()
         new = sum(caps.widen(C, t) for t in todo)
         secs = round(time.time() - t0, 1)
+        if os.environ.get("FANOUT_TRACE"):
+            print("widen pass %d: types %s, %d new candidates in %.1f s (now %d)" % (p_, todo, new, secs, len(C.cands)),
+                  file=sys.stderr, flush=True)
         if not new:
             out.append({"types": todo, "new": 0, "seconds": secs})
             break

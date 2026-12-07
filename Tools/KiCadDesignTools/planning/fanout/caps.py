@@ -548,7 +548,7 @@ def build(P, B):
 
     pr = cp["prune"]
     prune = (pr["pair"] or None, pr["rail"] or None, pr["ground"] or None)     # None: keep all
-    C.members = []
+    C.members, C.prune = [], prune
     for t_i, (key, members) in enumerate(types.items()):
         c0 = members[0]
         T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
@@ -562,11 +562,13 @@ def build(P, B):
 
 
 def widen(C, t_i):
-    """Issue 186: every candidate of type t_i, none pruned (those it had stay; the new ones are appended). -> how many new."""
+    """Issue 186: more candidates of type t_i: [caps] prune's pair and ground kept, its rail (the cap per rail via site)
+    dropped, so that every ground via within reach is tried (those it had stay; the new ones are appended; dropping
+    the other two as well made the RK3568 SoC's model 10 GB, K173). -> how many new."""
     T = C.types[t_i]
     n0 = len(C.cands)
     if T["cands"]:
-        C.make(t_i, C.members[t_i], T, (None, None, None))
+        C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
     T.setdefault("widened", True)
     return len(C.cands) - n0
 
