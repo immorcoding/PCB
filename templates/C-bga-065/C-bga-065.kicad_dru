@@ -111,6 +111,18 @@
   (condition "A.memberOfGroup('fanout_shared_via*') && B.memberOfGroup('fanout_shared_via*')")
   (constraint track_angle (min 89)))
 
+# The second exception (2026-12-05, issue 179): the pad-layer ground and supplies drawn as a 45-degree lattice
+# (fan.toml [[plane]] mesh = "lattice") cross and turn by 90 or 45 degrees at the lattice's nodes (ball positions, via
+# sites); that is a mesh crossing, not a corner of a routed track. Tools.KiCadDesignTools.planning.fanout.draw puts a
+# lattice net's pad-layer fan-out copper into a group fanout_lattice_<ref>_<net>; the exception holds only when both
+# tracks are in such groups. The condition cannot see where the two meet: planning.fanout.check fails a group that
+# holds anything but tracks of a lattice net with every vertex on a lattice node, and its corner item reports two of
+# them meeting anywhere else (docs/tools.md K145). Down to 44 (a straight thin line meets a diagonal at 45), not
+# further. After corner_angle.
+(rule "corner_lattice"
+  (condition "A.memberOfGroup('fanout_lattice*') && B.memberOfGroup('fanout_lattice*')")
+  (constraint track_angle (min 44)))
+
 # --- Shortest segment (small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
 (rule "min_segment"
   (condition "A.Type == 'Track'")

@@ -58,6 +58,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # effect. Issue 167: a cell that does not fit with it (or holds a segment below the
                                      # shortest) gives it up with the strips at its sides, else the layer does: any value
                                      # draws what the layer draws without it, or better
+    lane_shift = 0.005               # (issue 177) a strip whose track at `wide` (or a [[track]] width) misses a pad or
+                                     # via at one end by at most this much moves its lanes that much the other way where
+                                     # that side has the room (absent: 0.005; 0: never). Only with `wide` or a [[track]]
+                                     # width: a BGA without them is drawn as before
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
@@ -69,9 +73,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # references' range, and (counts) by more than 2
     rings = {"1": [87, 88]}          # signal balls straight from the pad on the pad layer, per ring
     [reference.U1.planes.GND]        # per plane net: vias of its balls, pieces of its balls on the pad layer, the
-    vias = [179, 188]                # largest piece's balls
-    pieces = [14, 15]
-    largest = [194, 193]
+    vias = [179, 188]                # largest piece's balls; issue 179: the share of its pad-layer copper in the ball
+    pieces = [14, 15]                # field on the 45 degree lines through the ball centres, the orthogonal ball-to-
+    largest = [194, 193]             # ball ties, the length of its tracks thinner than `tie` (mm)
+    on_lattice = [0.82, 0.83]
+    ortho = [2, 2]
+    thin_mm = [58.8, 48.9]
     [pairs]                          # (issue 160) how a differential pair leaves as one unit; which nets are pairs
                                      # is board.toml's [[pairs.group]] alone (any other key here is refused)
     join = 1.0                       # mm: each of the two tracks runs alone from its pad (or via) at most this far,
@@ -79,6 +86,25 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # from there to the rule area's edge the pair is one track of width 2
     uncoupled = 1.0                  # mm: the fan-out check fails a pair one of whose tracks runs alone longer than
                                      # this; the assignment charges half a split for each way it estimates longer
+    caps = { placed = [66, 61], in_pad = [15, 11], touch = [57, 54], stub = [53, 50] }
+                                     # (issue 76) the back-side capacitors placed, and their pads joined to the via
+                                     # inside the pad / touching it / by a stub; compared in the reports only
+    [caps]                           # (issue 76) the back-side capacitors of every [[bga.<ref>.cap]] entry (all optional;
+                                     # without a [[cap]] entry nothing of it is read and the products stay as they were)
+    stub_max = 1.0                   # mm: a pad's stub to its via on the capacitors' layer at most this long (outside the pad)
+    stub_width = 0.254               # the stub's width; where it does not keep the clearance to the other pad, the rule
+                                     # area's narrowest track (the report counts those)
+    in_pad = true                    # a via's centre may lie in the pad (only where the via's copper fits in the pad)
+    angles = [0, 45, 90, 135]        # the capacitors' turns tried (each also + 180: both polarities)
+    per_via = { rail = 1, ground = 2 }   # capacitor pads on one via at most
+    signal_rings = 4                 # the outermost rings whose back layer is the signals': a candidate reaching into them
+                                     # pays [cost] cap_ring
+    rounds = 3                       # rounds of moving the capacitors when the signals lose balls by them
+    [cost]                           # (issue 76, read only with a [[cap]] entry)
+    cap = 250.0                      # what one capacitor placed earns: far below a ball out (or a supply via), above split
+    cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
+    cap_stub = 5.0                   # per mm of stub
+    cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -106,16 +132,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # other layers it closes the lattice point it stands on); offered only inside the
                                      # BGA's rule area, at least the via's radius plus the clearance from its edge
     pair_gap = 0.15                  # (issue 161) the gap of a differential pair's two tracks inside the rule area:
-                                     # the pair's pitch is the track (`wide`, else the narrowest) plus this, where the
-                                     # strips have the room (geometry step), and what the check holds the two ends
-                                     # to. Absent: track + clearance (as before)
+                                     # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
+                                     # issue 181: never `wide`) plus this, where the strips have the room (geometry
+                                     # step), and what the check holds the two ends to. Absent: track + clearance
     track_min = 0.1016               # (issue 171) a single track's width in the narrow places is not below this (and
                                      # the capacity count takes it as the track): within the area's width range, not
                                      # above `wide`. Absent: the area's narrowest (as before). Pairs keep pair_width;
                                      # dog-bones and ties of supplies and ground, and links, keep the area's narrowest
-    pair_width = 0.0965              # (issue 167) a pair unit's two tracks at this width where they run together (from
-                                     # the point before the first strip they share; the geometry step); the pitch is
-                                     # then pair_width + pair_gap (else + the clearance). Not held to the rule area's
+    pair_width = 0.0965              # (issue 167) a pair's two tracks at this width (issue 181: a unit's and a split
+                                     # pair's, from the pad or via to the track end, one width; absent: track_min,
+                                     # else the narrowest; `wide` never applies to a pair); the pitch is then
+                                     # pair_width + pair_gap (else + the clearance). Not held to the rule area's
                                      # width range: below its narrowest the rule file must allow it (the report says so)
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
@@ -147,13 +174,35 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones through an empty via site (HDG p.172, p.175: the "井" pattern); nothing
                                      # assigned moves. The products and reports give each such net's pieces on the
                                      # pad layer. Needs `tie` (their width)
+                                     # (issue 179) mesh = "lattice" instead: the official boards' 45 degree diamond
+                                     # lattice (geometry.py, issue 179): half-diagonals from the net's balls and the
+                                     # positions without a ball to the corner sites that are empty or hold a via of the
+                                     # net, where clear (`tie`, then `thin`, then the narrowest); no orthogonal ball-to-
+                                     # ball tie (the assignment's ties of these nets diagonal only: with reach, [cost]
+                                     # plane_via is needed); no loose end; crossings at empty sites and positions
+    thin = [0.127, 0.1016]           # (issue 179, mesh = "lattice") the widths tried in turn where `tie` is not clear, then
+                                     # the rule area's narrowest; [] or absent: the narrowest alone; false: nothing
+                                     # thinner than `tie` for these nets (the big supplies)
     link = true                      # (issue 169, needs mesh) then links join the net's pieces through the positions
                                      # without a ball and the empty via sites (the official boards' way, K129): 45
                                      # degree and straight pieces, turns of 45 at most, no branch, clear of all other
-                                     # copper and of the placeholders' planned paths; `tie` wide, else the track
+                                     # copper and of the placeholders' planned paths; `tie` wide, else the track.
+                                     # With mesh = "lattice" (issue 179): straight 0 / 90 degree thin lines along a row
+                                     # of via sites or a column of empty positions (one 45 degree bend at most) join
+                                     # what the lattice left apart from the net's largest piece
     [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net
+    [[bga.U1.cap]]                   # (issue 76) back-side capacitors placed by the fan-out with the supply and ground
+    refs = ["C37", "C4*"]            # vias (model.py `place`), the signals after them: parts of the board (fnmatch); each
+                                     # two pads, one on ground (board.toml [power] ground), the other its rail (a supply,
+                                     # [[track]] or via-only ball of this BGA: a capacitor on a signal ball's net is listed
+                                     # as not placed, `site`); footprint, pads and courtyard from geo.json `parts`
+                                     # (planning.bga_dump). Not on the board, no ground pad, no footprint: refused naming it
+    balls = ["H12", "G11"]           # optional: these capacitors guard one of these balls each (its own via)
+    within = 1.0                     # optional: the rail pad's stub to that via at most this long (default stub_max)
+                                     # The place step leaves these parts to the fan-out (a position in place.toml for
+                                     # one of them is refused); the route step's draw places them (planning.fanout.draw)
     [[bga.U1.via_only]]              # (issue 153) signal balls that only need a via (no track end): each takes a via
     nets = ["DDR_RZQ"]               # of its own and counts as out; the geometry step draws its dog-bone alone
     [[bga.U1.block]]                 # the copper block of a plane net: its balls' vias stay inside (BGA-centre mm)
@@ -202,10 +251,16 @@ CORNERS = {"NW": (0, 0), "NE": (1, 0), "SW": (0, 1), "SE": (1, 1)}
 JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
-        "tie_gain": 0.0, "ring": None}   # issue 169: 0 / None = the model as before
-GEOMETRY = {"space": None}                          # fan.toml [geometry] (issue 161)
-REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes")   # fan.toml [reference.<ref>]
-REF_PLANE = ("vias", "pieces", "largest")
+        "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
+        "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0}   # issue 76: read only with a [[cap]] entry
+CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far")
+# fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
+CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 90, 135], "per_via": {"rail": 1, "ground": 2},
+        "signal_rings": 4, "rounds": 3}
+GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
+REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps")   # fan.toml [reference.<ref>]
+REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
+REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm")     # issue 179: the last three
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
@@ -640,6 +695,9 @@ def load(board_dir, fan_path=None, geo=None):
         P.geometry["space"] = float(P.geometry["space"])
         if P.geometry["space"] <= 0:
             raise FanError("%s: [geometry] space = %g (> 0)" % (fan_path, P.geometry["space"]))
+    P.geometry["lane_shift"] = float(P.geometry["lane_shift"])
+    if not 0 <= P.geometry["lane_shift"] <= 0.05:
+        raise FanError("%s: [geometry] lane_shift = %g (0 .. 0.05 mm, issue 177)" % (fan_path, P.geometry["lane_shift"]))
     P.reference = _reference(fan_path, fan.get("reference", {}))
     P.pair_decls = list(cfg.get("pairs.group", []))
     for d in P.pair_decls:
@@ -659,9 +717,11 @@ def load(board_dir, fan_path=None, geo=None):
     P.pair_bases = pair_bases(P.pair_decls, {p.get("net") for p in geo.get("pads", []) if p.get("net")}, cfg.toml)
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
+    P.caps = _caps_table(fan_path, fan.get("caps", {}))      # issue 76
     P.bgas = {}
     for ref, spec in fan["bga"].items():
         P.bgas[ref] = _bga(P, ref, spec, geo, fan)
+    _cap_parts(P, geo)                                       # issue 76: the parts of the [[bga.<ref>.cap]] entries
     for g in fan.get("group", []):
         if _need(g, "bga", "%s: a [[group]]" % fan_path) not in P.bgas:
             raise FanError("%s: group %s names BGA %s, which has no [bga.%s] table" % (fan_path, g.get("name"), g["bga"], g["bga"]))
@@ -696,6 +756,10 @@ def _reference(fan_path, ref):
                 if not isinstance(p, dict) or set(p) - set(REF_PLANE):
                     raise FanError("%s: planes.%s takes %s" % (where, net, ", ".join(REF_PLANE)))
                 d["planes"][net] = {k: nums(v) for k, v in p.items()}
+            if "caps" in t:                                  # issue 76: placed, in_pad, touch, stub
+                if not isinstance(t["caps"], dict) or set(t["caps"]) - set(REF_CAPS):
+                    raise FanError("%s: caps takes %s" % (where, ", ".join(REF_CAPS)))
+                d["caps"] = {k: nums(v) for k, v in t["caps"].items()}
         except (TypeError, ValueError) as e:
             raise FanError("%s: %s" % (where, e))
         out[name] = d
@@ -705,7 +769,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -798,7 +862,11 @@ def _bga(P, ref, spec, geo, fan):
     if "pair_gap" in spec and float(spec["pair_gap"]) <= 0:
         raise FanError("%s: pair_gap = %g (> 0)" % (where, float(spec["pair_gap"])))
     B.draw["pair_gap"] = float(spec["pair_gap"]) if "pair_gap" in spec else None
-    B.pair_pitch = round((B.draw["wide"] or B.track) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(B.track + s, 4)
+    # issue 181: a pair keeps one width inside the rule area (pair_width, else the track; never `wide`), so its pitch
+    # is that width + pair_gap; before, `wide` + pair_gap (kept as pair_pitch_wide for model.cell_jams, which draws
+    # the assignment's layers as before so that the assignment does not change)
+    B.pair_pitch = round(B.track + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else round(B.track + s, 4)
+    B.pair_pitch_wide = round((B.draw["wide"] or B.track) + B.draw["pair_gap"], 4) if B.draw["pair_gap"] else B.pair_pitch
     # issue 167: the width of a pair unit's two tracks where they run together (geometry step); the pitch is then this
     # width + pair_gap (else + the clearance). Not held to the rule area's width range: below its narrowest the rule
     # file must allow the pairs' width (the geometry report says so)
@@ -806,8 +874,9 @@ def _bga(P, ref, spec, geo, fan):
     if B.draw["pair_width"] is not None:
         if B.draw["pair_width"] <= 0:
             raise FanError("%s: pair_width = %g (> 0)" % (where, B.draw["pair_width"]))
-        B.pair_pitch = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
+        B.pair_pitch = B.pair_pitch_wide = round(B.draw["pair_width"] + (B.draw["pair_gap"] or s), 4)
     B.space = P.geometry["space"]
+    B.lane_shift = P.geometry["lane_shift"]                  # issue 177
     if B.space is not None and B.space <= s + 1e-9:
         B.space = None                                       # the rule area's clearance is that already: nothing to prefer
     # issue 161: the BGA's rule area relative to its centre (the geometry step's choice: the smallest named area that
@@ -860,21 +929,45 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link"}
+        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link", "thin"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link (%s)" % (where, ref, sorted(set(pl))))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link, thin (%s)" % (where, ref, sorted(set(pl))))
         d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
         d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
         if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
             raise FanError("%s: plane %s: ratio %g (>= 1), per_via %d (>= 1), reach %d (>= 0)" % (where, pl["nets"], d["ratio"], d["per_via"], d["reach"]))
         if d["reach"] > REACH_MAX:
             raise FanError("%s: plane %s: reach = %d is not supported (at most %d)" % (where, pl["nets"], d["reach"], REACH_MAX))
-        d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, bool(pl.get("mesh", False))
+        mesh = pl.get("mesh", False)
+        if not isinstance(mesh, bool) and mesh != "lattice":   # issue 179: "lattice", the official boards' 45 degree lattice
+            raise FanError("%s: plane %s: mesh = %r (true, false or \"lattice\")" % (where, pl["nets"], mesh))
+        d["nets"], d["index"], d["mesh"] = list(pl["nets"]), k, mesh
         if d["mesh"] and spec.get("tie") is None:
-            raise FanError("%s: plane %s: mesh = true joins balls by ties: `tie` (their width) is missing" % (where, pl["nets"]))
+            raise FanError("%s: plane %s: mesh = %s joins balls on the pad layer: `tie` (their width) is missing" % (
+                where, pl["nets"], "\"lattice\"" if mesh == "lattice" else "true"))
         d["link"] = bool(pl.get("link", False))              # issue 169: links through empty positions and sites
         if d["link"] and not d["mesh"]:
             raise FanError("%s: plane %s: link = true is part of the mesh pass: mesh = true is missing" % (where, pl["nets"]))
+        # issue 179: the lattice's ties are diagonal only, which the model offers with [cost] plane_via alone
+        if mesh == "lattice" and d["reach"] and P.cost["plane_via"] is None:
+            raise FanError("%s: plane %s: mesh = \"lattice\" with reach = %d ties balls diagonally only (no orthogonal tie, "
+                           "issue 179), and the model offers diagonal ties with [cost] plane_via alone (issue 167): write "
+                           "[cost] plane_via (0 too)" % (where, pl["nets"], d["reach"]))
+        # issue 179: thin = [widths] tried in turn where `tie` is not clear (then the rule area's narrowest); [] = only
+        # the narrowest; false = no thinner track than `tie` for these nets
+        thin = pl.get("thin", [])
+        if "thin" in pl and mesh != "lattice":
+            raise FanError("%s: plane %s: thin is the lattice's (mesh = \"lattice\")" % (where, pl["nets"]))
+        if thin is False:
+            d["thin"] = False
+        elif isinstance(thin, list) and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in thin):
+            d["thin"] = [float(v) for v in thin]
+            low = [v for v in d["thin"] if v < w - 1e-9 or v <= 0]
+            if low:
+                raise FanError("%s: plane %s: thin %s: below the narrowest track of rule area %s, %g" % (
+                    where, pl["nets"], low, hit[0] if hit else "(the one set)", w))
+        else:
+            raise FanError("%s: plane %s: thin = %r (a list of widths, or false)" % (where, pl["nets"], thin))
         B.planes.append(d)
     for b in B.balls.values():
         if b.kind == "plane":
@@ -1063,6 +1156,8 @@ def _bga(P, ref, spec, geo, fan):
         b = B.balls[name]
         if b.kind != "plane" or b.policy is None or not B.planes[b.policy]["reach"]:
             continue
+        if B.planes[b.policy]["mesh"] == "lattice":         # issue 179: no orthogonal ball-to-ball tie (R5)
+            continue
         for q in ((c + 1, r), (c, r + 1)):
             o = B.balls.get(B.at.get(q))
             if o is not None and o.kind == "plane" and o.net == b.net:
@@ -1104,4 +1199,157 @@ def _bga(P, ref, spec, geo, fan):
         ba.layers, bb.layers = list(common), list(common)
     # issue 160: how many lattice steps each track of a pair may run alone before the two meet (at least one)
     B.join = max(1, int(math.floor(P.pairs["join"] / min(B.px, B.py) + 1e-9)))
+    # issue 76: the back-side capacitors' entries (their parts are read from the geometry by _cap_parts, after every BGA)
+    B.cap_entries, B.cap_parts, B.cap_fixed = [], [], []
+    for k, ce in enumerate(spec.get("cap", [])):
+        cw = "%s cap %d" % (where, k + 1)
+        if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
+            raise FanError("%s: a [[bga.%s.cap]] takes refs = [patterns], balls = [ball names], within (%s)" % (
+                cw, ref, sorted(ce) if isinstance(ce, dict) else ce))
+        balls = ce.get("balls")
+        if balls is not None:
+            if not isinstance(balls, list) or not balls or any(n not in B.balls for n in balls):
+                raise FanError("%s: balls = %r: names of balls of %s" % (cw, balls, ref))
+        within = ce.get("within")
+        if within is not None and (isinstance(within, bool) or not isinstance(within, (int, float)) or within <= 0):
+            raise FanError("%s: within = %r (mm > 0)" % (cw, within))
+        B.cap_entries.append({"refs": [str(p) for p in ce["refs"]], "balls": list(balls) if balls else None,
+                              "within": float(within) if within is not None else P.caps["stub_max"]})
+    # the copper layer of the side opposite the balls: the back-side capacitors' pads and stubs
+    B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     return B
+
+
+def _caps_table(fan_path, t):
+    """fan.toml [caps] (issue 76) with its defaults, checked."""
+    if not isinstance(t, dict) or set(t) - set(CAPS):
+        raise FanError("%s: [caps] takes %s" % (fan_path, ", ".join(CAPS)))
+    d = dict(CAPS, **t)
+    num = lambda v: not isinstance(v, bool) and isinstance(v, (int, float))
+    for k in ("stub_max", "stub_width"):
+        if not num(d[k]) or d[k] <= 0:
+            raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
+        d[k] = float(d[k])
+    if not isinstance(d["in_pad"], bool):
+        raise FanError("%s: [caps] in_pad = %r (true or false)" % (fan_path, d["in_pad"]))
+    if not isinstance(d["angles"], list) or not d["angles"] or any(not num(a) or a % 45 for a in d["angles"]):
+        raise FanError("%s: [caps] angles = %r (multiples of 45 degrees)" % (fan_path, d["angles"]))
+    d["angles"] = sorted({int(a) % 180 for a in d["angles"]})
+    pv = d["per_via"]
+    if not isinstance(pv, dict) or set(pv) - {"rail", "ground"} or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in pv.values()):
+        raise FanError("%s: [caps] per_via = %r ({ rail = n, ground = n }, n >= 1)" % (fan_path, pv))
+    d["per_via"] = dict(CAPS["per_via"], **pv)
+    for k in ("signal_rings", "rounds"):
+        if not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 0:
+            raise FanError("%s: [caps] %s = %r (an integer >= 0)" % (fan_path, k, d[k]))
+    return d
+
+
+def _cap_parts(P, geo):
+    """Issue 76: the parts each [[bga.<ref>.cap]] entry names, from the geometry's `parts` (planning.bga_dump): per
+    part its footprint, its two pads (one on ground, the other its supply: the rail) in the footprint's own frame (top
+    side, rotation 0) and its courtyard. B.cap_parts: one record per part, in entry order then by reference. A pattern that
+    finds no part, a part named twice, a part that is not two pads with one on ground, a footprint without pads or
+    courtyard in the geometry: FanError naming the part. Also B.cap_fixed: the courtyards of the other parts on the
+    capacitors' side (BGA-centre mm), which no capacitor may meet."""
+    if not any(B.cap_entries for B in P.bgas.values()):
+        return
+    parts = geo.get("parts")
+    if not isinstance(parts, dict):
+        raise FanError("%s: no `parts` in the geometry (planning.bga_dump writes them since issue 76): run it again" % P.geo_path)
+    named = {}
+    for ref_b, B in P.bgas.items():
+        for k, ce in enumerate(B.cap_entries):
+            for pat in ce["refs"]:
+                hit = sorted((r for r in parts if fnmatch.fnmatchcase(r, pat)), key=_ref_key)
+                if not hit:
+                    raise FanError("%s [bga.%s] cap %d: refs %s: no such part on the board" % (os.path.basename(P.fan_path), ref_b, k + 1, pat))
+                for r in hit:
+                    if r in named and named[r] != (ref_b, k):
+                        raise FanError("%s: part %s is named by two [[cap]] entries (%s cap %d, %s cap %d)" % (
+                            os.path.basename(P.fan_path), r, named[r][0], named[r][1] + 1, ref_b, k + 1))
+                    named[r] = (ref_b, k)
+    for ref_b, B in P.bgas.items():
+        side = "B" if B.pad_layer == P.all_layers[0] else "F"
+        nets = {b.net for b in B.balls.values() if b.net}
+        for r, (rb, k) in sorted(named.items(), key=lambda kv: (kv[1][1], _ref_key(kv[0]))):
+            if rb != ref_b:
+                continue
+            p = parts[r]
+            pads = [q for q in (p.get("pads") or []) if q.get("net")]
+            if len(p.get("pads") or []) != 2 or len(pads) != 2:
+                raise FanError("%s: capacitor %s: two pads with a net each needed (the geometry has %d, %d with a net)" % (
+                    P.fan_path, r, len(p.get("pads") or []), len(pads)))
+            if not p.get("courtyard") or len(p["courtyard"]) < 3:
+                raise FanError("%s: capacitor %s: its footprint %s has no courtyard in the geometry" % (P.fan_path, r, p.get("lib")))
+            g = [q for q in pads if q["net"] == P.ground]
+            if len(g) != 1:
+                raise FanError("%s: capacitor %s: %s (one pad on ground %s, the other on its supply)" % (
+                    P.fan_path, r, "neither pad is on ground (%s, %s)" % (pads[0]["net"], pads[1]["net"]) if not g
+                    else "both pads are on ground", P.ground))
+            rail = next(q for q in pads if q is not g[0])
+            for q in (rail, g[0]):
+                if q["net"] not in nets:
+                    raise FanError("%s: capacitor %s: no ball of %s carries %s" % (P.fan_path, r, ref_b, q["net"]))
+            pad = lambda q: {"num": str(q["num"]), "net": q["net"], "pos": [float(v) for v in q["pos"]],
+                             "size": [float(v) for v in q["size"]], "angle": float(q.get("angle", 0.0)),
+                             "rr": float(q.get("rr", 0.0))}
+            ce = B.cap_entries[k]
+            B.cap_parts.append({"ref": r, "entry": k, "lib": p.get("lib"), "rail": rail["net"], "gnd": g[0]["net"],
+                           "pads": {"rail": pad(rail), "gnd": pad(g[0])}, "court": [[float(x), float(y)] for x, y in p["courtyard"]],
+                           "balls": ce["balls"], "within": ce["within"], "was": {"side": p.get("side"), "pos": p.get("pos"), "rot": p.get("rot")}})
+        # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them
+        B.cap_fixed = []
+        if B.cap_parts:
+            span = (B.ncol / 2 + 3) * B.px, (B.nrow / 2 + 3) * B.py
+            for r, p in sorted(parts.items(), key=lambda kv: _ref_key(kv[0])):
+                if r in named or r == ref_b or p.get("side") != side or not p.get("courtyard"):
+                    continue
+                pts = [part_xy(q, p["pos"], p["rot"], side == "B") for q in p["courtyard"]]
+                pts = [(x - B.centre[0], y - B.centre[1]) for x, y in pts]
+                if any(abs(x) <= span[0] for x, _ in pts) and any(abs(y) <= span[1] for _, y in pts):
+                    B.cap_fixed.append({"ref": r, "poly": [[round(x, 4), round(y, 4)] for x, y in pts]})
+
+
+def part_xy(local, pos, rot, back):
+    """Issue 76: a point of a footprint's own frame (top side, rotation 0) on the board: KiCad turns by `rot` degrees
+    counter-clockwise as seen from the top (y down: x' = x cos + y sin, y' = -x sin + y cos) and, on the back, mirrors
+    the footprint's y first (a footprint flipped left-right shows the orientation 180 - its old one; measured on
+    KiCad 10.0.8, docs/tools.md K154)."""
+    x, y = local[0], (-local[1] if back else local[1])
+    a = math.radians(rot)
+    c, s = math.cos(a), math.sin(a)
+    return (pos[0] + x * c + y * s, pos[1] - x * s + y * c)
+
+
+def cap_patterns(cfg):
+    """Issue 76: the refs patterns of every [[bga.<ref>.cap]] entry of the board's fan.toml (or its core block's), for
+    the place step (those parts are the fan-out's to place). [] without fan.toml or entries."""
+    try:
+        path = cfg.data_path("fan.toml")
+    except config.ConfigError:
+        return []
+    if not path:
+        return []
+    try:
+        with open(path, "rb") as f:
+            fan = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    return [str(p) for spec in (fan.get("bga") or {}).values() if isinstance(spec, dict)
+            for ce in spec.get("cap", []) if isinstance(ce, dict) for p in ce.get("refs", [])]
+
+
+def part_local(p, pos, rot, back):
+    """Issue 76: the inverse of part_xy: a board point in the footprint's own frame."""
+    a = math.radians(rot)
+    c, s = math.cos(a), math.sin(a)
+    dx, dy = p[0] - pos[0], p[1] - pos[1]
+    x, y = dx * c - dy * s, dx * s + dy * c
+    return (x, -y if back else y)
+
+
+def _ref_key(r):
+    """C9 before C10."""
+    k = re.match(r"^(\D*)(\d*)(.*)$", r)
+    return (k.group(1), int(k.group(2)) if k.group(2) else -1, k.group(3))

@@ -10,10 +10,10 @@ file on one side only are reported, the bookkeeping files are not; empty trees g
 type, unconnected, track_shape, geometry findings, vias of a net in a group with a via limit, a lane's spread, tuning
 shortfall, decoupling over the limit, a pour piece without a via in pieces_*.json and pour_islands.txt, a rule that
 matches nothing, issue 175: the share below [geometry] space per layer, all and in the ball field, of the fan-out
-check and of the geometry product; higher is better: nets built, the verdict ok, balls with a way out; on trial, listed apart and never
+check and of the geometry product, issue 177: the width changes per layer and kind of track of both, issue 181: the pairs with a width change of both; higher is better: nets built, the verdict ok, balls with a way out; on trial, listed apart and never
 worse: the three band metrics of a busroute build, issue 88) and one of each the right way
 (better), plus plain measurements (a net length, the reference group's span, a via count in a group without a limit, a
-slot length, the fan-out check's share at the clearance): exactly the wrong-way items are listed under "变差 / worse", before the file list, exit 1; --report-only
+slot length, the fan-out check's share at the clearance, issue 177: the shortest run of one width): exactly the wrong-way items are listed under "变差 / worse", before the file list, exit 1; --report-only
 exits 0; better and plain differences alone exit 0. Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL);
 exit code 0 = pass. Nothing is written into the repository.
 """
@@ -65,10 +65,14 @@ def tree(root, length=24.5, drc_extra=0, fail_line=False, seconds=12, path="E:/x
     w("route/escape_bga.json", {"U1": {"A1": {"status": "out" if k <= 0 else "blocked", "vias": 1},
                                        "A2": {"status": "local" if k < 0 else "blocked", "vias": 0}}})
     sp = {"layers": {"L6": {"below_space": round(0.07 + 0.05 * k, 3), "below_space_field": round(0.1 + 0.05 * k, 3), "field_mm": 70.0}}}
+    st = {"L6": {"signal": {"changes": 17 + k, "max": 1, "shortest": 0.8 + (0.1 if plain else 0.0)}}}       # issue 177
+    pl = {"GND": {"pieces": 14 + k, "on_lattice": round(0.82 - 0.1 * k, 2), "largest": 194 + (1 if plain else 0)}}   # issue 179
     w("route/fanout_check.json", {"failures": 1 + k, "bga": {"U1": {"failures": 1 + k, "balls_out": 20 - k, "vias": 7,
                                                                    "fail": {"no_exit": [{}] * (1 + k), "pair": []},
-                                                                   "practice": {"at_min": 0.1 + (0.1 if plain else 0.0), "space": dict(sp, space=0.1016)}}}})
-    w("route/fan_geom.json", {"bga": {"U1": {"spacing": dict(sp, below_space=0.05), "pitch": 0.65}}})    # issue 175
+                                                                   "practice": {"at_min": 0.1 + (0.1 if plain else 0.0), "space": dict(sp, space=0.1016),
+                                                                                "steps": st, "planes": pl, "pairs_stepped": 1 + k}}}})
+    w("route/fan_geom.json", {"bga": {"U1": {"spacing": dict(sp, below_space=0.05), "pitch": 0.65, "steps": st, "mesh": pl,
+                                             "totals": {"pairs_stepped": 1 + k}}}})    # issue 175, 177, 179, 181
     w("finish/pieces_after.json", {"L1": {"0": 1 + k, "1": 5}})
     w("finish/pour_islands.txt", "cu-whole:L1_GND: 13 pieces, %d without a via or through-hole pad\n" % (1 + k))
     w("finish/dru_match.json", {"loaded": True, "rules": [{"rule": "a", "matched": 3}, {"rule": "b", "matched": 0 if k >= 0 else 2},
@@ -129,8 +133,13 @@ def main():
                       J("layout", "place_check.json"): {"decoupling.per_ic.U1.over.#", "parts.placed"},
                       J("route", "escape_bga.json"): {"escaped.U1"},
                       J("route", "fanout_check.json"): {"failures", "bga.U1.failures", "bga.U1.balls_out", "bga.U1.fail.no_exit.#",
-                                                        "bga.U1.practice.space.layers.L6.below_space", "bga.U1.practice.space.layers.L6.below_space_field"},
-                      J("route", "fan_geom.json"): {"bga.U1.spacing.layers.L6.below_space", "bga.U1.spacing.layers.L6.below_space_field"},
+                                                        "bga.U1.practice.space.layers.L6.below_space", "bga.U1.practice.space.layers.L6.below_space_field",
+                                                        "bga.U1.practice.steps.L6.signal.changes",
+                                                        "bga.U1.practice.planes.GND.pieces", "bga.U1.practice.planes.GND.on_lattice",
+                                                        "bga.U1.practice.pairs_stepped"},
+                      J("route", "fan_geom.json"): {"bga.U1.spacing.layers.L6.below_space", "bga.U1.spacing.layers.L6.below_space_field",
+                                                    "bga.U1.steps.L6.signal.changes", "bga.U1.mesh.GND.pieces", "bga.U1.mesh.GND.on_lattice",
+                                                    "bga.U1.totals.pairs_stepped"},
                       J("finish", "pieces_after.json"): {"L1.0"},
                       J("finish", "pour_islands.txt"): {"without_via.cu-whole:L1_GND"},
                       J("finish", "dru_match.json"): {"empty_rules"}}
@@ -142,8 +151,8 @@ def main():
         first_file = next((i for i, l in enumerate(lines) if "values," in l), None)
         end = next((i for i, l in enumerate(lines) if l.startswith("试行指标变差")), first_file)     # the trial items follow apart
         n_listed = len([l for l in lines[head + 1:end] if l.startswith("  ")]) if head is not None and first_file else -1
-        if rc != 1 or got != want_worse or head is None or first_file is None or head > first_file or n_listed != 25 \
-                or "变差 / worse: 25" not in out or "  ! built.nets: 10 -> 9" not in out:
+        if rc != 1 or got != want_worse or head is None or first_file is None or head > first_file or n_listed != 33 \
+                or "变差 / worse: 33" not in out or "  ! built.nets: 10 -> 9" not in out:
             bad.append("worse: exit %d, worse %s, section at line %s before the files at %s, %d listed; expected %s\n%s"
                        % (rc, got, head, first_file, n_listed, want_worse, out))
         band = {"band.trunk.L1.gap_variation", "band.trunk.L1.width_consistency", "band.trunk.L1.area_ratio"}
@@ -159,8 +168,8 @@ def main():
         if rc != 0 or "worse on trial" in out or "band.trunk.L1.gap_variation: 0.2 -> 0.1" not in out:
             bad.append("band metrics better: exit %d, expected 0, listed as differences only\n%s" % (rc, out))
         rc, out = run(p("a"), p("worse"), "--report-only")
-        if rc != 0 or "变差 / worse: 25" not in out:
-            bad.append("--report-only: exit %d, expected 0 with the 25 items listed\n%s" % (rc, out[:600]))
+        if rc != 0 or "变差 / worse: 33" not in out:
+            bad.append("--report-only: exit %d, expected 0 with the 33 items listed\n%s" % (rc, out[:600]))
         rc, out = run(p("a"), p("better"), "--json", p("better.json"))
         j = json.load(open(p("better.json"), encoding="utf-8"))
         ndiff = sum(len(v.get("differences", [])) for v in j.values())
@@ -171,7 +180,9 @@ def main():
         got = {f: {k for k, _, _ in v["differences"]} for f, v in j.items() if v.get("differences")}
         want = {J("route", "bus", "metrics.json"): {"len_drc.FMC_D0", "span.addr", "track_shape.segments"},
                 J("route", "free", "metrics.json"): {"vias.X"}, J("route", "slots.json"): {"slots[0].length"},
-                J("route", "fanout_check.json"): {"bga.U1.practice.at_min"}}
+                J("route", "fanout_check.json"): {"bga.U1.practice.at_min", "bga.U1.practice.steps.L6.signal.shortest",
+                                                  "bga.U1.practice.planes.GND.largest"},
+                J("route", "fan_geom.json"): {"bga.U1.steps.L6.signal.shortest", "bga.U1.mesh.GND.largest"}}
         if rc != 0 or "变差 / worse: 0" not in out or got != want:
             bad.append("plain measurements: exit %d, differences %s; expected 0 and %s\n%s" % (rc, got, want, out))
     finally:
@@ -181,7 +192,7 @@ def main():
         print("\n".join(bad))
         return 1
     print("OK compare_runs: times / paths / timing keys left out; DRC count, length over --tol, fixture FAIL, one-sided file found; empty trees; "
-          "25 wrong-way items of 23 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0; "
+          "33 wrong-way items of 27 kinds listed first as worse (exit 1, --report-only 0); better and plain differences exit 0; "
           "the three band metrics on trial: listed apart, never worse")
     return 0
 

@@ -46,6 +46,11 @@ class Board:
         for f in b.GetFootprints():
             ref = f.GetReference()
             self.fp[ref] = {"pos": L(f.GetPosition()), "rot": f.GetOrientationDegrees(), "lib": f.GetFPID().GetUniStringLibId(), "pads": []}
+            # issue 76: the side and the courtyard (local mm, None without one): the fan-out check's back-side capacitors
+            back = f.GetLayer() == pcbnew.B_Cu
+            self.fp[ref]["side"] = "B" if back else "F"
+            cy = f.GetCourtyard(pcbnew.B_CrtYd if back else pcbnew.F_CrtYd)
+            self.fp[ref]["crt"] = [L(cy.Outline(0).CPoint(i)) for i in range(cy.Outline(0).PointCount())] if cy.OutlineCount() else None
             for p in f.Pads():
                 q = Pad()
                 q.ref, q.num, q.net, q.pos = ref, p.GetNumber(), p.GetNetname(), L(p.GetPosition())
