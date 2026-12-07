@@ -93,6 +93,13 @@ Issue 76, only for a BGA with [[bga.<ref>.cap]] entries:
               overlap. The capacitors' stubs are left out of the strips' count (capacity). "caps" and practice.caps
               (placed, in_rings, in / touch / stub per pad; compare_runs: fewer placed or more in the rings is worse);
               [reference.<ref>] caps compares placed, in_pad, touch, stub.
+Issue 178, only for a BGA with a [[track]] wide = "unit" entry: `steps` lets such a track with exit_width change its
+width twice when the second change is wider and lies outside the via field (beyond the outermost via sites: its exit
+widening); listed, not judged ("practice.small"): per net and in all the length of its tracks on the entry's layers
+inside the ball field by width and layer, the share below the entry's width ("below"; compare_runs: larger is worse)
+and at it or wider, the widths where its tracks cross the rule area's edge (the median in all), and with the
+assignment (fan_assign.json) how many balls it left narrow ("thin"; compare_runs: more is worse); [reference.<ref>]
+small (in_field: the share at the width; exit: the exit median) beside it.
 Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
 45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
 in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]
@@ -947,7 +954,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if frozenset(chain) in seen_:
                     continue
                 seen_.add(frozenset(chain))
-                runs = []
+                runs, joints, prev = [], [], None
                 for k in chain:
                     _, _, a, c, tw = cu.segs[k]
                     ln = math.hypot(c[0] - a[0], c[1] - a[1])
@@ -955,7 +962,12 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                         runs[-1][1] += ln
                     else:
                         runs.append([tw, ln, a if runs else None])
+                        joints.append(None if prev is None else a if min(math.hypot(a[0] - e[0], a[1] - e[1]) for e in prev) <= TOUCH else c)
+                    prev = (a, c)
                 n = len(runs) - 1
+                # issue 178: a [[track]] wide = "unit" track with exit_width may change twice, the second time wider,
+                # outside the via field (its exit widening)
+                second_exit = n == 2 and x.kind == "track" and bool(x.exit_w) and runs[2][0] > runs[1][0] + WTOL and outside(joints[2], field)
                 in_pair = bool(B.pair_base.get(name))
                 if in_pair:                                      # issue 181: per pair its tracks' widths
                     pair_w.setdefault(name, []).append([r4(r[0]) for r in runs])
@@ -966,7 +978,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
-                if n > 1 or (n and in_pair):                     # issue 181: a pair's track keeps one width
+                if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
                                           "pos": pt(runs[1][2])})
     for e in pair_info:                                          # issue 181: the widths of the pair's two tracks
@@ -1004,6 +1016,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         res["caps"] = cap_res
         res["practice"]["caps"] = {"placed": cap_res["placed"], "in_rings": cap_res["in_rings"], "in": cap_res["in"],
                                    "touch": cap_res["touch"], "stub": cap_res["stub"]}
+    if any(x.kind == "track" and x.unit for x in B.balls.values()):     # issue 178: listed, not judged
+        res["practice"]["small"] = small_item(B, cu, rect, plan)
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
@@ -1215,6 +1229,56 @@ def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
     return out
 
 
+def small_item(B, cu, rect, plan=None):
+    """Issue 178, listed, not judged: the nets of the [[track]] wide = "unit" entries on the board. Per net and in all
+    ("all"): their tracks on the entry's layers inside the ball field (the ball positions widened by half a pitch) by
+    width and layer, the share below the entry's width ("below", analysis.compare_runs: larger is worse) and at it or
+    wider ("at_width"); the widths where their tracks cross the rule area's edge ("exit", the median in all); with the
+    assignment (fan_assign.json) the balls it left narrow ("thin", compare_runs: more is worse)."""
+    C = B.centre
+    field = (C[0] - B.ncol * B.px / 2, C[1] - B.nrow * B.py / 2, C[0] + B.ncol * B.px / 2, C[1] + B.nrow * B.py / 2)
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    nets = sorted({x.net for x in B.balls.values() if x.kind == "track" and x.unit})
+    per, tot = {}, {"mm": 0.0, "below": 0.0, "widths": collections.Counter(), "layers": collections.Counter(), "exit": []}
+    for net in nets:
+        W0 = next(x.width for x in B.balls.values() if x.kind == "track" and x.net == net)
+        own = {L for x in B.balls.values() if x.kind == "track" and x.net == net for L in x.layers}   # not a capacitor's stub
+        widths, layers, mm_, below, ex = collections.Counter(), collections.Counter(), 0.0, 0.0, []
+        for k in cu.by_net[net]["s"]:
+            _, lay, a, c, tw = cu.segs[k]
+            if lay == B.pad_layer or lay not in own:
+                continue
+            if outside(a, rect) != outside(c, rect):
+                ex.append(r4(tw))
+            part = geometry._clip(a, c, field)
+            if not part:
+                continue
+            ln = math.hypot(c[0] - a[0], c[1] - a[1]) * (part[1] - part[0])
+            widths["%g" % r4(tw)] += ln
+            layers[lay] += ln
+            mm_ += ln
+            below += ln if tw < W0 - WTOL else 0.0
+        per[net] = {"width": W0, "field_mm": r4(mm_), "below": round(below / mm_, 4) if mm_ else None,
+                    "at_width": round(1 - below / mm_, 4) if mm_ else None,
+                    "widths": {k: r4(v) for k, v in sorted(widths.items(), key=lambda kv: float(kv[0]))},
+                    "layers": {k: r4(v) for k, v in sorted(layers.items())}, "exit": sorted(ex)}
+        tot["mm"] += mm_
+        tot["below"] += below
+        tot["widths"].update(widths)
+        tot["layers"].update(layers)
+        tot["exit"] += ex
+    e = sorted(tot["exit"])
+    out = {"nets": per, "all": {"field_mm": r4(tot["mm"]), "below": round(tot["below"] / tot["mm"], 4) if tot["mm"] else None,
+                                "at_width": round(1 - tot["below"] / tot["mm"], 4) if tot["mm"] else None,
+                                "widths": {k: r4(v) for k, v in sorted(tot["widths"].items(), key=lambda kv: float(kv[0]))},
+                                "layers": {k: r4(v) for k, v in sorted(tot["layers"].items())},
+                                "exit_median": (e[len(e) // 2] if len(e) % 2 else r4((e[len(e) // 2 - 1] + e[len(e) // 2]) / 2)) if e else None}}
+    if plan is not None and plan.get("small") is not None:
+        out["thin"] = len(plan["small"]["thin"])
+        out["wide"] = plan["small"]["wide"]
+    return out
+
+
 def compare(got, ref):
     """Issue 161: the board's numbers beside a reference board's ([reference.<ref>]): a row per number given there, the
     references' values and whether the board's differs much (outside the references' range widened by tol, relative,
@@ -1241,6 +1305,10 @@ def compare(got, ref):
     for k, name in (("placed", "背面电容摆上的颗数"), ("in_pad", "电容焊盘：孔在焊盘内"), ("touch", "电容焊盘：搭接"), ("stub", "电容焊盘：短线")):
         if k in ref.get("caps", {}):                         # issue 76
             row(name, (got.get("caps") or {}).get("in" if k == "in_pad" else k), ref["caps"][k])
+    sm = (got.get("small") or {}).get("all") or {}
+    for k, name, ours in (("in_field", "小电源球区内达到 width 的长度占比", sm.get("at_width")), ("exit", "小电源出口线宽中位", sm.get("exit_median"))):
+        if k in ref.get("small", {}):                        # issue 178
+            row(name, ours, ref["small"][k], count=False)
     return {"boards": ref["boards"], "tol": ref["tol"], "rows": rows, "far": sum(1 for r in rows if r["far"])}
 
 
@@ -1259,8 +1327,9 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
         except FileNotFoundError:
             raise data.FanError("no %s: the check holds the board against the placeholders of the assignment (unconnected "
                                 "= \"plan\"; --assign FILE names another)" % path)
-    elif any(B.pairs for B in P.bgas.values()) and os.path.isfile(path):
+    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) for B in P.bgas.values()) and os.path.isfile(path):
         plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
+                                                                       # (issue 178: and which wide tracks narrow)
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
@@ -1331,6 +1400,16 @@ def report(res):
                     for L, by in X["steps"].items() for k, q in by.items()))
             if "pairs_stepped" in X:                         # issue 181
                 w("有线宽变化的差分对：%d 对" % X["pairs_stepped"])
+            if X.get("small"):                               # issue 178
+                A_ = X["small"]["all"]
+                w("宽线出的小电源（[[track]] wide = \"unit\"）：球区内 %.3f mm，低于 width 的占 %s；各层 %s；出口线宽中位 %s%s" % (
+                    A_["field_mm"], "%.1f%%" % (100 * A_["below"]) if A_["below"] is not None else "-",
+                    "，".join("%s %.3f mm" % kv for kv in A_["layers"].items()) or "-", A_["exit_median"],
+                    "；分配步按细线出 %d 球" % X["small"]["thin"] if "thin" in X["small"] else ""))
+                for net, r in X["small"]["nets"].items():
+                    w("  %s：球区内 %.3f mm（%s），低于 %g 的占 %s；出口 %s" % (
+                        net, r["field_mm"], "，".join("%s: %.3f" % kv for kv in r["widths"].items()) or "-", r["width"],
+                        "%.1f%%" % (100 * r["below"]) if r["below"] is not None else "-", " / ".join("%g" % v for v in r["exit"]) or "-"))
         Rf = D.get("reference")
         if Rf:
             w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
