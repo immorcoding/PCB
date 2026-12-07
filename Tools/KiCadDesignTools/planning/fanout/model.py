@@ -838,13 +838,13 @@ def _place_count(M, P, cv, limit, warm=(), fix=()):
         steps.append(dict(iw, step="warm", fixed=len(warm)))
         if xw is not None:
             best = (xw, iw)
-            floor_ = sum(xw[cv[k]] > 0.5 for k in keys)
+            floor_ = sum(1 for k in keys if xw[cv[k]] > 0.5)
             M.con(count, float(floor_), INF)                 # the full solve's floor: what the start reached
     xa, ia = M.solve(limit, seed, threads, 0.5)              # (A)
     steps.append(dict(ia, step="count"))
     n_a = None
     if xa is not None:
-        n_a = sum(xa[cv[k]] > 0.5 for k in keys)
+        n_a = sum(1 for k in keys if xa[cv[k]] > 0.5)
         if best is None or n_a >= floor_:
             best = (xa, ia)
     if best is None:
@@ -853,7 +853,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=()):
             M.lb[v] = lb
         info = dict(ia, caps_steps=steps)
         return None, info
-    n = sum(best[0][cv[k]] > 0.5 for k in keys)
+    n = sum(1 for k in keys if best[0][cv[k]] > 0.5)
     bound = len(keys) if "bound" not in ia else int(math.floor(ia["bound"] + 1e-6))
     bound = max(n, min(bound, len(keys)))
     proven = ia["status"] == 0 and xa is not None and bound == n

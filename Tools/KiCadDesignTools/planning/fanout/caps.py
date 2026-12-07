@@ -459,7 +459,7 @@ def build(P, B):
                                 if gp.touch_ok(q):
                                     gw.append((1, 0.0, S2, "touch", None))
                                 continue
-                            if d0 < via_r - EPS:
+                            if d0 < via_r - EPS or d0 > stub_max + EPS:      # a stub's outside part is at least d0
                                 continue
                             best = None
                             for path in octo(_r4(gp.c), q):
