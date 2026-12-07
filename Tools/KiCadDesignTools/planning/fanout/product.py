@@ -488,7 +488,8 @@ WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join �
 
 
 THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含占位）出不来", "time": "路径求解到时间上限",
-            "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）"}     # issue 178
+            "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）",
+            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉"}     # issue 178
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):

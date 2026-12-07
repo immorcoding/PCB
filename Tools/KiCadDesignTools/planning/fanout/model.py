@@ -642,6 +642,14 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
     return zt, jn
 
 
+def loose_units(B, F):
+    """Issue 178: the real balls the placeholders' level may move (F: the first level's {ball: {"site", "layer"}}): the
+    [[track]] wide = "unit" balls that are out and in no join. Their via site and layer stay free there (the first level
+    chose them for wide tracks, blind to the placeholders: kept, they left the RK3568 SoC a placeholder short, K162)."""
+    joined = {r.get("join") for r in F.values() if r} | {n for n, r in F.items() if r and r.get("join")}
+    return {n for n, b in B.balls.items() if b.kind == "track" and b.unit and n in F and F[n] and F[n].get("layer") and n not in joined}
+
+
 def _wide_feeds(B, L, z, zt, jn):
     """Issue 178: what the vias of layer L feed in: {(flow key, site): [(var, k)]} for the narrow class flows and the
     wide ones (wide_key), the join variables of L by the strip they fill, and the (ball, site) so fed (the others feed
@@ -1106,15 +1114,18 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
 
         def pin(var, on):
             M.lb[var] = M.ub[var] = 1.0 if on else 0.0
+        loose = loose_units(B, F)                            # issue 178: their via site and layer stay free here
         for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
-            if n in F:
+            if n in F and n not in loose:
                 pin(var, site_of(n) == s)
         for n, var in t.items():
             if n in F:
                 pin(var, layer_of(n) == pad)
         for (n, s, L), var in z.items():
-            if n in F:
+            if n in F and n not in loose:
                 pin(var, site_of(n) == s and layer_of(n) == L)
+        for n in sorted(loose):                              # ... and they leave all the same
+            M.con([(var, 1.0) for (n_, s, L), var in z.items() if n_ == n], 1.0, 1.0)
         keep = {tie_key(B, p, q) for p, q in fixed.get("ties", [])}
         for e, var in tx.items():
             if P.cost["tie_gain"] <= 0:                      # issue 169: with tie_gain the ties stay free here
@@ -1155,11 +1166,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
             info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
         raw = {}
+        loose = loose_units(B, fixed["balls"])               # issue 178: these may have moved too
         for n, var in t.items():
             if x[var] > 0.5 and B.balls[n].kind == "placeholder":
                 raw[n] = {"site": None, "layer": pad}
         for (n, s, L), var in z.items():
-            if x[var] > 0.5 and B.balls[n].kind == "placeholder":
+            if x[var] > 0.5 and (B.balls[n].kind == "placeholder" or n in loose):
                 raw[n] = {"site": list(s), "layer": L}
         return raw, info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
@@ -1346,8 +1358,9 @@ def route(P, B, raw, ties=(), coupled=()):
 def why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam=None):
     """Issue 178: why the wide = "unit" ball n leaves layer L narrow: the layer solved again with its track forced wide
     (the via sites and layers as they are). -> {"why": "room" (no wide way out with these vias), "ball" (it would cost
-    the balls named, placeholders too: "balls"), "time" (the path model stopped at its time limit), "cost" (a wide way
-    exists at no ball's expense; the costs chose the narrow one)}."""
+    the balls named, placeholders too: "balls"), "time" (the path model stopped at its time limit), "cell" (its wide
+    way passes a cell the geometry step does not draw: cell_jams), "cost" (a wide way exists at no ball's expense; the
+    costs chose the narrow one); "cross" (route: laid out, it crossed another track) comes from route itself}."""
     got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, jam=jam, force_wide=n)
     if got is None:
         return {"why": "room"}
@@ -1356,6 +1369,8 @@ def why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
         return {"why": "ball", "balls": more}
     if got[1]["status"] == 1:
         return {"why": "time"}
+    if got[1].get("jam_over", 0.0) > 0.5:
+        return {"why": "cell"}
     return {"why": "cost"}
 
 
@@ -1540,6 +1555,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
+    jam_ex = []
     for n_, lim in sorted((jam or {}).items()):              # issue 164: fewer tracks through a cell that did not draw
         terms = []
         for k_, edges in f.items():
@@ -1553,6 +1569,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         terms += [(var, float(B.balls[n].unit)) for (n, q), var in wentry.items() if q == n_]
         if terms:
             ex = M.var(ub=INF, gain=-JAM_COST)
+            jam_ex.append(ex)
             M.con(terms + [(ex, -1.0)], -INF, float(lim))
     for x_ in sorted(getattr(B, "_wblock", {}).get(L, ()) if wkeys else ()):
         # issue 178: a node where a wide track crossed another when laid out: a wide track or the others, not both
@@ -1640,6 +1657,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             ways[n] = next([list(nd) for nd in path] for v, path in U["ap"][n, None] if x[v] > 0.5)
         un[p] = {"pair": [p, q], "meet": list(m), "flow": unit_name(unit_key(B.balls[p].cls, p)), "ways": ways}
     if force is not None or force_wide is not None:
+        if force_wide is not None:                           # issue 178: tracks over what a jammed cell draws
+            info["jam_over"] = round(sum(x[v] for v in jam_ex), 3)
         return lost, info, flows, sinks, start, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
     return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
 
@@ -1808,11 +1827,15 @@ def placeholders(P, B, raw, rec, kept, limit):
                and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
     out = dict(raw)
     got = 0
+    loose = loose_units(B, fixed["balls"])                   # issue 178: moved for the placeholders
     if raw2 is not None:
         for n in ghosts:
             if n in raw2 and raw2[n]["layer"]:
                 out[n] = raw2[n]
                 got += 1
+        for n in loose:
+            if raw2.get(n, {}).get("layer"):
+                out[n] = raw2[n]
     bound = None
     if "bound_out" in info:
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
@@ -1841,6 +1864,9 @@ def placeholders(P, B, raw, rec, kept, limit):
                         out[n] = raw3[n]
                     else:
                         out.pop(n, None)
+                for n in loose:                              # issue 178
+                    if n in raw3:
+                        out[n] = raw3[n]
                 least["kept"] = "least"
                 if gain:                                     # issue 169: then the ties those placeholders leave
                     raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
