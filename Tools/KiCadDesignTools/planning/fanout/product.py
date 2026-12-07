@@ -891,9 +891,14 @@ def cap_records(P, B, C, balls, by_site):
               "in": kinds.get("in", 0), "touch": kinds.get("touch", 0), "stub": kinds.get("stub", 0),
               "narrow_stubs": sum(1 for r in placed if r["width"] < P.caps["stub_width"] - 1e-9),
               "not": dict(sorted(collections.Counter(r["why"] for r in nots).items()))}
-    return {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
-            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
-            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": dict(P.caps)}
+    out = {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
+           "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
+           "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": data.caps_values(P)}
+    if "bound" in C:                                         # issue 186: [caps] solve = "count"
+        out["bound"] = C["bound"]
+        totals["angles"] = dict(sorted(collections.Counter("%s %s" % (str(r["lib"]).split(":")[-1], "diag" if r["theta"] % 90 else "ortho")
+                                                           for r in placed).items()))
+    return out
 
 
 def cap_box(d):
@@ -1308,6 +1313,15 @@ CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per
 CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线"}
 
 
+def _cap_round(r):
+    """A round of the capacitors' back-off as the report names it."""
+    if r["round"] == "give":
+        return "撤一颗（让给 %s%s）" % (r["gave"], "，先试过别的位置 %d 个" % r["tried"] if "tried" in r else "")
+    if r["round"] == "move":                                 # issue 186
+        return "挪一颗（为 %s，试到第 %d 个位置）" % (r["for"], r["tried"])
+    return "第 %d 轮" % r["round"]
+
+
 def _report_caps(w, P, B, D):
     """Issue 76: the back-side capacitors, per rail, and each one not placed with its reason."""
     K = D["capacitors"]
@@ -1317,14 +1331,23 @@ def _report_caps(w, P, B, D):
                        T["in_rings"], K["candidates"], "；短线退到最窄线宽的 %d 颗" % T["narrow_stubs"] if T["narrow_stubs"] else ""))
     if K.get("baseline"):
         w("  不带电容的计数解出得去 %d 个；各轮：%s" % (K["baseline"]["out"], "；".join(
-            "%s 摆 %d、出 %d%s" % ("第 %d 轮" % r["round"] if r["round"] != "give" else "撤一颗（让给 %s）" % r["gave"], r["placed"], r["out"],
+            "%s 摆 %d、出 %d%s" % (_cap_round(r), r["placed"], r["out"],
                                 "、少出 %s" % " ".join(r["lost"]) if r.get("lost") else "") for r in K["rounds"])))
     w("  按电源路：清单 | 摆上 | 电容到球距离 中位 / 最大 | 孔在焊盘内 / 搭接 / 短线 | 进外圈")
     for net, d in K["rails"].items():
         w("    %-16s %2d | %2d | %s / %s | %d / %d / %d | %d" % (net, d["wanted"], d["placed"], d["dist_median"], d["dist_max"],
                                                             d["in"], d["touch"], d["stub"], d["in_rings"]))
+    if K.get("bound"):                                       # issue 186
+        b = K["bound"]
+        w("  摆位模型（先求个数）：上界 %s 颗%s；朝向 %s" % (b["count"], "，已证明" if b["proven"] else "，未证明（到时限）",
+                                                "，".join("%s %d" % kv for kv in T.get("angles", {}).items())))
     for r in K["not"]:
         w("  没摆上 %s：%s（%s）" % (r["ref"], CAP_WHY.get(r["why"], r["why"]), r["text"]))
+        if "blockers" in r:                                  # issue 186
+            k = r["blockers"]
+            w("    单独摆：%s；候选位 %d 个，空着的 %d 个，自己的过孔不在的 %d 个；挡住的电容 %s；挡住的过孔 %s" % (
+                "这一型最多 %s 颗" % r["alone"] if r.get("alone") is not None else "没解出", k["candidates"], k["free"], k["no_via"],
+                " ".join(k["caps"]) or "无", "，".join(k["vias"]) or "无"))
     for r in K["placed"]:
         w("  %s %s：(%.4f, %.4f) 转 %d°；电源 %s %s %s，地 %s %s %s；到球 %.3f%s" % (
             r["ref"], r["rail"], r["centre"][0], r["centre"][1], r["theta"], r["rail_pad"]["site"], CAP_WAY[r["rail_pad"]["kind"]],

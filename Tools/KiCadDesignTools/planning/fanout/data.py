@@ -276,14 +276,21 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
-        "thin": 150.0}                   # issue 178: read only with a [[track]] wide = "unit" entry
+        "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
+        "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join")     # a [[bga.<ref>.track]] entry (issue 178: the last three)
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit")    # issue 178: [reference.<ref>] small = {...}, compared in the fan-out check's report
-CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far")
+CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far", "cap_diag")
 # fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
 CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 90, 135], "per_via": {"rail": 1, "ground": 2},
-        "signal_rings": 4, "rounds": 3}
+        "signal_rings": 4, "rounds": 3,
+        # issue 186: the candidates kept per (rail site, ground site), per rail site and the ground ways per position
+        # (0: all), and the placing model's objective ("one": capacitors less their cost, as issue 76; "count": the most
+        # capacitors first, then their cost); the product's [caps] values carry these two only when written
+        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one"}
+CAPS_186 = ("prune", "solve")
+CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
 REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
@@ -293,7 +300,7 @@ PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
-SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count"}
+SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None}    # issue 186: cap_time
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -712,6 +719,9 @@ def load(board_dir, fan_path=None, geo=None):
     if int(P.share["balls"]) < 2:
         raise FanError("%s: share.balls is %r (2 or more; share.mode = \"never\" switches sharing off)" % (fan_path, P.share["balls"]))
     P.solve["threads"] = max(1, min(4, int(P.solve["threads"])))
+    ct = P.solve["cap_time"]                                 # issue 186
+    if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
+        raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
@@ -1244,9 +1254,11 @@ def _bga(P, ref, spec, geo, fan):
     B.cap_entries, B.cap_parts, B.cap_fixed = [], [], []
     for k, ce in enumerate(spec.get("cap", [])):
         cw = "%s cap %d" % (where, k + 1)
-        if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
-            raise FanError("%s: a [[bga.%s.cap]] takes refs = [patterns], balls = [ball names], within (%s)" % (
+        if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within", "signal"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
+            raise FanError("%s: a [[bga.%s.cap]] takes refs = [patterns], balls = [ball names], within, signal (%s)" % (
                 cw, ref, sorted(ce) if isinstance(ce, dict) else ce))
+        if not isinstance(ce.get("signal", False), bool):
+            raise FanError("%s: signal = %r (true or false)" % (cw, ce["signal"]))
         balls = ce.get("balls")
         if balls is not None:
             if not isinstance(balls, list) or not balls or any(n not in B.balls for n in balls):
@@ -1255,7 +1267,8 @@ def _bga(P, ref, spec, geo, fan):
         if within is not None and (isinstance(within, bool) or not isinstance(within, (int, float)) or within <= 0):
             raise FanError("%s: within = %r (mm > 0)" % (cw, within))
         B.cap_entries.append({"refs": [str(p) for p in ce["refs"]], "balls": list(balls) if balls else None,
-                              "within": float(within) if within is not None else P.caps["stub_max"]})
+                              "within": float(within) if within is not None else P.caps["stub_max"],
+                              "signal": bool(ce.get("signal", False))})                # issue 186
     # the copper layer of the side opposite the balls: the back-side capacitors' pads and stubs
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     B.join_cands = join_cands(B)                             # issue 178
@@ -1350,9 +1363,16 @@ def _caps_table(fan_path, t):
         d[k] = float(d[k])
     if not isinstance(d["in_pad"], bool):
         raise FanError("%s: [caps] in_pad = %r (true or false)" % (fan_path, d["in_pad"]))
-    if not isinstance(d["angles"], list) or not d["angles"] or any(not num(a) or a % 45 for a in d["angles"]):
-        raise FanError("%s: [caps] angles = %r (multiples of 45 degrees)" % (fan_path, d["angles"]))
-    d["angles"] = sorted({int(a) % 180 for a in d["angles"]})
+    angle_list = lambda v: isinstance(v, list) and v and all(num(a) and not a % 45 for a in v)
+    if isinstance(d["angles"], dict):                        # issue 186: per package, { default = [..], "0201" = [..] }
+        if not d["angles"] or any(not isinstance(k, str) or not k or not angle_list(v) for k, v in d["angles"].items()):
+            raise FanError("%s: [caps] angles = %r (a list of multiples of 45 degrees, or { default = [..], \"<package>\" = [..] })" % (
+                fan_path, d["angles"]))
+        d["angles"] = {k: sorted({int(a) % 180 for a in v}) for k, v in d["angles"].items()}
+    else:
+        if not angle_list(d["angles"]):
+            raise FanError("%s: [caps] angles = %r (multiples of 45 degrees)" % (fan_path, d["angles"]))
+        d["angles"] = sorted({int(a) % 180 for a in d["angles"]})
     pv = d["per_via"]
     if not isinstance(pv, dict) or set(pv) - {"rail", "ground"} or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in pv.values()):
         raise FanError("%s: [caps] per_via = %r ({ rail = n, ground = n }, n >= 1)" % (fan_path, pv))
@@ -1360,7 +1380,52 @@ def _caps_table(fan_path, t):
     for k in ("signal_rings", "rounds"):
         if not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 0:
             raise FanError("%s: [caps] %s = %r (an integer >= 0)" % (fan_path, k, d[k]))
+    pr = d["prune"]                                          # issue 186
+    if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
+        raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
+    d["prune"] = dict(CAPS["prune"], **pr)
+    if d["solve"] not in ("one", "count"):
+        raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
+    d["_written"] = sorted(t)
     return d
+
+
+def caps_values(P):
+    """Issue 76 / 186: the product's [caps] values: the issue-76 keys always, the issue-186 ones only when written (a
+    fan.toml without them gives the same bytes as before)."""
+    return {k: v for k, v in P.caps.items() if not k.startswith("_") and (k not in CAPS_186 or k in P.caps["_written"])}
+
+
+def cap_time(P, limit):
+    """Issue 186: the seconds of the capacitors' placing model: [solve] cap_time, else CAP_TIME at most `limit`."""
+    return float(P.solve["cap_time"]) if P.solve["cap_time"] is not None else min(limit, CAP_TIME)
+
+
+def cap_angles(P, lib):
+    """Issue 186: the turns tried for a footprint (data.py [caps] angles): the list, or with a table the entry whose key
+    names the footprint (the name after the library's ':'): a key with * ? [ is a pattern of the name (fnmatch), any
+    other key a word of it (between characters that are not letters or digits: "0201" names RK_0201 and
+    C_0201_0603Metric, not the latter's "0603"); none: `default`, else [caps]'s own default. Two keys naming one
+    footprint: FanError."""
+    a = P.caps["angles"]
+    if not isinstance(a, dict):
+        return a
+    name = str(lib or "").split(":")[-1]
+    hit = []
+    for k in a:
+        if k == "default":
+            continue
+        if any(ch in k for ch in "*?["):
+            ok = fnmatch.fnmatchcase(name, k)
+        else:
+            ok = re.search(r"(?<![0-9A-Za-z])%s(?![0-9A-Za-z])" % re.escape(k), name) is not None
+        if ok:
+            hit.append(k)
+    if len(hit) > 1:
+        raise FanError("%s: [caps] angles: footprint %s is named by %s (one key per footprint)" % (P.fan_path, lib, " and ".join(sorted(hit))))
+    if hit:
+        return a[hit[0]]
+    return a.get("default", CAPS["angles"])
 
 
 def _cap_parts(P, geo):
@@ -1416,6 +1481,9 @@ def _cap_parts(P, geo):
             B.cap_parts.append({"ref": r, "entry": k, "lib": p.get("lib"), "rail": rail["net"], "gnd": g[0]["net"],
                            "pads": {"rail": pad(rail), "gnd": pad(g[0])}, "court": [[float(x), float(y)] for x, y in p["courtyard"]],
                            "balls": ce["balls"], "within": ce["within"], "was": {"side": p.get("side"), "pos": p.get("pos"), "rot": p.get("rot")}})
+            if ce["signal"]:                                 # issue 186: may stand on its net's signal balls' vias
+                B.cap_parts[-1]["signal"] = True
+            cap_angles(P, p.get("lib"))                      # issue 186: two [caps] angles keys naming it: refused here
         # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them
         B.cap_fixed = []
         if B.cap_parts:
