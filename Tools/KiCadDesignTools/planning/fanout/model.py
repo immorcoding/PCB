@@ -815,30 +815,50 @@ WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the l
 
 LNS_TIME = 30.0         # issue 186: seconds of one neighbourhood solve
 LNS_RADIUS = 2.0        # issue 186: mm, the placed capacitors this near a short type's candidates are freed
-LNS_TRIES = 12          # issue 186: neighbourhood solves at most (per placing model)
+LNS_FREE = 15           # issue 186: a type's neighbourhood with more placed capacitors than this is not solved whole
+LNS_PER_TYPE = 8        # issue 186: insertions tried per short type (its cheapest candidates, at least a pitch apart)
+LNS_TRIES = 40          # issue 186: neighbourhood solves at most (per placing model)
+POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
 
 
 def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
-    """Issue 186 (L): for each type that has fewer placed than parts, every placed capacitor farther than LNS_RADIUS
-    from all its candidates fixed, the rest free, the count solved again (small and quick); a better count is kept and
-    the types are gone through again, at most LNS_TRIES solves."""
-
+    """Issue 186 (L): for each type that has fewer placed than parts: (1) every placed capacitor farther than
+    LNS_RADIUS from all its candidates fixed, the rest free, the count solved again, when that frees at most LNS_FREE;
+    (2) insertions: one of its candidates placed by force, the placed capacitors within reach of it (LNS_RADIUS beyond
+    its courtyard's half diagonal) free, the others fixed, LNS_PER_TYPE candidates spread over the type. A better count
+    is kept and the types are gone through again; at most LNS_TRIES solves. HiGHS's time limit does not hold in its
+    presolve of a large neighbourhood (84 s against 30 on the RK3568 SoC's widened model): hence the small ones."""
     tries = 0
     tried = set()
+    hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
     while tries < LNS_TRIES:
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
         short = [t for t, T in enumerate(C.types) if any(k in cv for k in T["cands"]) and n_t[t] < len(T["refs"])]
         better = False
+        trials = []                                          # (type, freed, forced)
         for t in short:
-            pts = [C.cands[k]["centre"] for k in C.types[t]["cands"] if k in cv]
-            free = frozenset(k for k in ch if k not in fix and min(math.hypot(C.cands[k]["centre"][0] - x, C.cands[k]["centre"][1] - y)
-                                                                   for x, y in pts) <= LNS_RADIUS)
-            if (t, free) in tried:
+            mine = [k for k in C.types[t]["cands"] if k in cv]
+            free = frozenset(k for k in ch if k not in fix and min(hyp(C.cands[k]["centre"], C.cands[j]["centre"]) for j in mine) <= LNS_RADIUS)
+            if len(free) <= LNS_FREE:
+                trials.append((t, free, None))
+            picked = []
+            for k in sorted(mine, key=lambda k: (C.cands[k]["cost"], k)):
+                if len(picked) >= LNS_PER_TYPE:
+                    break
+                if all(hyp(C.cands[k]["centre"], C.cands[j]["centre"]) >= 0.65 for j in picked):
+                    picked.append(k)
+            for k in picked:
+                court = C.cands[k]["court"]
+                reach = max(hyp(C.cands[k]["centre"], p) for p in court) + LNS_RADIUS
+                trials.append((t, frozenset(j for j in ch if j not in fix and hyp(C.cands[j]["centre"], C.cands[k]["centre"]) <= reach), k))
+        for t, free, k in trials:
+            if (t, free, k) in tried:
                 continue
-            tried.add((t, free))
+            tried.add((t, free, k))
             tries += 1
-            x_, i_ = fixed_solve([k for k in ch if k not in free], min(limit, LNS_TIME), "neighbourhood %d" % t)
+            keep_ = [j for j in ch if j not in free] + ([k] if k is not None else [])
+            x_, i_ = fixed_solve(keep_, min(limit, LNS_TIME), "neighbourhood %d%s" % (t, "" if k is None else " at %d" % k))
             if x_ is not None and n_of(x_) > n_of(best[0]):
                 best, better = (x_, i_), True
                 break
@@ -855,7 +875,8 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
     point, and a floor row "at least W's count" kept the full solve from finding any solution in 120 s on the RK3568
     SoC: docs/tools.md K170). (A) the count of capacitors (gap half a capacitor: proven when it stops before the time
     limit; its dual bound is the bound). (L) _neighbourhood from the better of W and A. (B) that count held, the
-    objective as issue 76 had it (cap less each one's cost); when B finds nothing in time the count's solution stays.
+    objective as issue 76 had it (cap less each one's cost); when B finds nothing in time (P) the same cost is solved
+    in squares of POLISH_WINDOW, the capacitors outside fixed, each better one kept.
     -> x, info (as Lp.solve: the parts' seconds added up; "caps_count", "caps_bound", "caps_proven", "caps_steps")."""
     seed, threads = P.solve["seed"], P.solve["threads"]
     cost_obj = list(M.obj)
@@ -901,17 +922,31 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         info = dict(ia, caps_steps=steps)
         return None, info
     n = n_of(best[0])
-    bound = len(keys) if a_bound is None else int(math.floor(a_bound + 1e-6))
-    bound = max(n, min(bound, len(keys)))
+    top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
+    bound = top if a_bound is None else int(math.floor(a_bound + 1e-6))     # none from A: the parts that have candidates
+    bound = max(n, min(bound, top))
     proven = ia["status"] == 0 and xa is not None and bound == n
     M.obj = cost_obj                                         # (B)
     M.con(count, float(n), INF)
     xb, ib = M.solve(limit, seed, threads, CAP_GAP)
     steps.append(dict(ib, step="cost"))
-    for v, lb in saved.items():
-        M.lb[v] = lb
     if xb is not None and n_of(xb) >= n:
         best = (xb, ib)
+    elif C is not None:                                      # (P) B found nothing: the cost window by window
+        value = lambda x_: -float(np.dot(M.obj, x_))
+        cur = value(best[0])
+        ch = [k for k in keys if best[0][cv[k]] > 0.5]
+        wins = collections.defaultdict(list)
+        for k in ch:
+            wins[int(math.floor(C.cands[k]["centre"][0] / POLISH_WINDOW)), int(math.floor(C.cands[k]["centre"][1] / POLISH_WINDOW))].append(k)
+        for w_ in sorted(wins):
+            ch = [k for k in keys if best[0][cv[k]] > 0.5]
+            inside = set(wins[w_])
+            x_, i_ = fixed_solve([k for k in ch if k not in inside], min(limit, LNS_TIME), "cost window %s" % (w_,))
+            if x_ is not None and n_of(x_) >= n and value(x_) > cur + 1e-6:
+                best, cur = (x_, i_), value(x_)
+    for v, lb in saved.items():
+        M.lb[v] = lb
     x, info = best[0], dict(best[1])
     info.update(seconds=round(sum(s["seconds"] for s in steps), 1), caps_count=n, caps_bound=bound, caps_proven=proven,
                 caps_steps=[{k: s.get(k) for k in ("step", "status", "seconds", "objective", "bound", "fixed") if k in s} for s in steps],
