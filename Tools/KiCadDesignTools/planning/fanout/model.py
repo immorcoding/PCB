@@ -201,6 +201,8 @@ class Lp:
             info["objective"] = float(-res.fun)
             if getattr(res, "mip_dual_bound", None) is not None:
                 info["bound"] = float(-res.mip_dual_bound)
+        db = getattr(res, "mip_dual_bound", None)            # issue 186: the bound also when nothing was found
+        self.last_bound = float(-db) if db is not None and np.isfinite(db) else None
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
@@ -793,7 +795,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
         gap = CAP_GAP
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
-        x, info = _place_count(M, P, cv, limit, warm, fix)
+        x, info = _place_count(M, P, cv, limit, warm, fix, caps)
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
@@ -811,11 +813,49 @@ CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([co
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
 
 
-def _place_count(M, P, cv, limit, warm=(), fix=()):
+LNS_TIME = 30.0         # issue 186: seconds of one neighbourhood solve
+LNS_RADIUS = 2.0        # issue 186: mm, the placed capacitors this near a short type's candidates are freed
+LNS_TRIES = 12          # issue 186: neighbourhood solves at most (per placing model)
+
+
+def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
+    """Issue 186 (L): for each type that has fewer placed than parts, every placed capacitor farther than LNS_RADIUS
+    from all its candidates fixed, the rest free, the count solved again (small and quick); a better count is kept and
+    the types are gone through again, at most LNS_TRIES solves."""
+
+    tries = 0
+    tried = set()
+    while tries < LNS_TRIES:
+        ch = [k for k in keys if best[0][cv[k]] > 0.5]
+        n_t = collections.Counter(C.cands[k]["type"] for k in ch)
+        short = [t for t, T in enumerate(C.types) if any(k in cv for k in T["cands"]) and n_t[t] < len(T["refs"])]
+        better = False
+        for t in short:
+            pts = [C.cands[k]["centre"] for k in C.types[t]["cands"] if k in cv]
+            free = frozenset(k for k in ch if k not in fix and min(math.hypot(C.cands[k]["centre"][0] - x, C.cands[k]["centre"][1] - y)
+                                                                   for x, y in pts) <= LNS_RADIUS)
+            if (t, free) in tried:
+                continue
+            tried.add((t, free))
+            tries += 1
+            x_, i_ = fixed_solve([k for k in ch if k not in free], min(limit, LNS_TIME), "neighbourhood %d" % t)
+            if x_ is not None and n_of(x_) > n_of(best[0]):
+                best, better = (x_, i_), True
+                break
+            if tries >= LNS_TRIES:
+                break
+        if not better:
+            break
+    return best
+
+
+def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
     """Issue 186, [caps] solve = "count": the placing model with capacitors in two objectives. (W) with `warm` given:
     those candidates fixed, the count of the others: a solution to start from (HiGHS through scipy takes no start
-    point: docs/tools.md K170). (A) the count of capacitors (gap half a capacitor: proven when it stops before the time
-    limit), at least W's. (B) the count of A held, the objective as issue 76 had it (cap less each one's cost).
+    point, and a floor row "at least W's count" kept the full solve from finding any solution in 120 s on the RK3568
+    SoC: docs/tools.md K170). (A) the count of capacitors (gap half a capacitor: proven when it stops before the time
+    limit; its dual bound is the bound). (L) _neighbourhood from the better of W and A. (B) that count held, the
+    objective as issue 76 had it (cap less each one's cost); when B finds nothing in time the count's solution stays.
     -> x, info (as Lp.solve: the parts' seconds added up; "caps_count", "caps_bound", "caps_proven", "caps_steps")."""
     seed, threads = P.solve["seed"], P.solve["threads"]
     cost_obj = list(M.obj)
@@ -829,35 +869,39 @@ def _place_count(M, P, cv, limit, warm=(), fix=()):
         if k in cv:
             saved.setdefault(cv[k], M.lb[cv[k]])
             M.lb[cv[k]] = 1.0
-    steps, best, floor_ = [], None, 0.0
+    steps, best = [], None
+    n_of = lambda x: sum(1 for k in keys if x[cv[k]] > 0.5)
+
+    def fixed_solve(ks, secs, step):
+        """The count with the candidates ks fixed (placed), the others free."""
+        old = {cv[k]: M.lb[cv[k]] for k in ks}
+        for k in ks:
+            M.lb[cv[k]] = 1.0
+        x_, i_ = M.solve(secs, seed, threads, 0.5)
+        for v, lb in old.items():
+            M.lb[v] = lb
+        steps.append(dict(i_, step=step, fixed=len(ks)))
+        return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
     if warm:                                                 # (W)
-        for k in warm:
-            saved.setdefault(cv[k], M.lb[cv[k]])
-            M.lb[cv[k]] = 1.0
-        xw, iw = M.solve(min(limit, WARM_TIME), seed, threads, 0.5)
-        for k in warm:
-            M.lb[cv[k]] = 0.0
-        steps.append(dict(iw, step="warm", fixed=len(warm)))
+        xw, iw = fixed_solve(warm, min(limit, WARM_TIME), "warm")
         if xw is not None:
             best = (xw, iw)
-            floor_ = sum(1 for k in keys if xw[cv[k]] > 0.5)
-            M.con(count, float(floor_), INF)                 # the full solve's floor: what the start reached
     xa, ia = M.solve(limit, seed, threads, 0.5)              # (A)
+    a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
-    n_a = None
-    if xa is not None:
-        n_a = sum(1 for k in keys if xa[cv[k]] > 0.5)
-        if best is None or n_a >= floor_:
-            best = (xa, ia)
+    if xa is not None and (best is None or n_of(xa) > n_of(best[0])):
+        best = (xa, ia)
+    if best is not None and C is not None:                   # (L) the types left short, their neighbourhood freed
+        best = _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix)
     if best is None:
         M.obj = cost_obj
         for v, lb in saved.items():
             M.lb[v] = lb
         info = dict(ia, caps_steps=steps)
         return None, info
-    n = sum(1 for k in keys if best[0][cv[k]] > 0.5)
-    bound = len(keys) if "bound" not in ia else int(math.floor(ia["bound"] + 1e-6))
+    n = n_of(best[0])
+    bound = len(keys) if a_bound is None else int(math.floor(a_bound + 1e-6))
     bound = max(n, min(bound, len(keys)))
     proven = ia["status"] == 0 and xa is not None and bound == n
     M.obj = cost_obj                                         # (B)
@@ -866,7 +910,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=()):
     steps.append(dict(ib, step="cost"))
     for v, lb in saved.items():
         M.lb[v] = lb
-    if xb is not None and sum(xb[cv[k]] > 0.5 for k in keys) >= n:
+    if xb is not None and n_of(xb) >= n:
         best = (xb, ib)
     x, info = best[0], dict(best[1])
     info.update(seconds=round(sum(s["seconds"] for s in steps), 1), caps_count=n, caps_bound=bound, caps_proven=proven,
