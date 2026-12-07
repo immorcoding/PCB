@@ -772,6 +772,12 @@ def draw_bga(P, B, D):
                 if not bad:
                     return {(c["ball"], c["i"]): [(cx + u, cy + v) for u, v in p] for c, p in zip(conns, pts)}, bad
             pts, bad = _cell(h, conns, present, Vc)
+            if bad and Vc.get("wx") and any(c["ball"] in Vc["wx"] for c in conns):
+                # issue 178: the wide tracks' bends as narrow ones where they do not fit wide (the width step then keeps
+                # them narrow there)
+                pts2, bad2 = _cell(h, [dict(c) for c in conns], present, dict(Vc, wx={}))
+                if not bad2:
+                    pts, bad = pts2, bad2
             return {(c["ball"], c["i"]): [(cx + u, cy + v) for u, v in p] for c, p in zip(conns, pts)}, bad
 
         def track(name):
@@ -891,7 +897,7 @@ def draw_bga(P, B, D):
             # issue 164: a track straight through a cell whose two strips put it less than a 45 degree piece of the
             # shortest segment apart (a pair's pitch beside track + clearance: 0.0115 mm) keeps its line: the second
             # strip moves by that much where its room allows
-            if lane_pair != p_lane:
+            if lane_pair != p_lane or wide_lane:             # issue 178: a wide lane beside narrow ones too
                 for name in sorted(paths, key=rc):
                     nodes = paths[name]
                     for i in range(1, len(nodes) - 1):
@@ -902,6 +908,10 @@ def draw_bga(P, B, D):
                         delta = (g0[1] - g1[1]) if S["ew"] else (g0[0] - g1[0])
                         if 0 < abs(delta) < min_seg / SQ2 and S["lo"] <= S["mid"] + delta <= S["hi"]:
                             S["mid"] += delta
+                        elif 0 < abs(delta) < min_seg / SQ2 and name in wide_lane:
+                            S0 = strips[member[name, i - 1][0]]      # issue 178: else the first strip, the other way
+                            if S0["lo"] <= S0["mid"] - delta <= S0["hi"]:
+                                S0["mid"] -= delta
             base = {k: S_["mid"] for k, S_ in strips.items()}
 
             def lay(moved):
