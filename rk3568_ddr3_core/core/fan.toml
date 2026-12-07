@@ -170,12 +170,39 @@ mode = "avoid"
 
 # The 18 small supplies (41 balls, DESIGN 4, #52): a via per ball (to the back-side capacitor), out of the ball
 # field on L4
+# as the official boards run them (issue 178): wide (0.2) in the rows with room, 0.45 past the last row of vias; the MIPI
+# and IMAGE rails may take L3 (the power layer, as on both official boards); neighbours of VDDA0V9_IMAGE, VCC_3V3 and
+# VDDA_0V9 may join (one track for two balls, as on the official boards)
 [[bga.U1.track]]
-nets = ["MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_IMAGE", "VCCA1V8_PMU",
-        "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VCC_3V3", "VDDA0V9_IMAGE",
-        "VDDA0V9_PMU", "VDDA_0V9"]
+nets = ["MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "VCCA1V8_IMAGE"]
+layers = ["L4", "L3"]
+width = 0.2
+wide = "unit"
+exit_width = 0.45
+
+[[bga.U1.track]]
+nets = ["VDDA0V9_IMAGE"]
+layers = ["L4", "L3"]
+width = 0.2
+wide = "unit"
+exit_width = 0.45
+join = true
+
+[[bga.U1.track]]
+nets = ["VCC_3V3", "VDDA_0V9"]
 layers = ["L4"]
-width = 0.2                          # wherever clear (official boards 0.2 - 0.4, cmp_soc 4e); the area's width where not
+width = 0.2
+wide = "unit"
+exit_width = 0.45
+join = true
+
+[[bga.U1.track]]
+nets = ["USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_PMU", "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH",
+        "VCCIO_SD", "VCC_1V8", "VDDA0V9_PMU"]
+layers = ["L4"]
+width = 0.2
+wide = "unit"
+exit_width = 0.45
 
 # Line groups of the SoC: bytes 0, 1 to DRAM A (west), bytes 2, 3 to DRAM B (north) (#34); the 27 nets of the T to the
 # tee via band beyond the A1 corner (#59: north between the two DRAMs' corners, then 45 degrees towards the
