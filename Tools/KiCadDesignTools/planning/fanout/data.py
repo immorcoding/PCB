@@ -118,8 +118,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # 0 keeps all (more candidates, a longer build and solve)
     solve = "one"                    # (issue 186) "one": the placing model's one objective, cap less each one's cost (as
                                      # issue 76); "count": the most capacitors first (its bound in the product: no
-                                     # choice of the candidates places more; proven or at the time limit), then their
-                                     # cost with that count held; each round starts from the last one's capacitors; a
+                                     # choice of the candidates places more; proven or at the time limit), a
+                                     # neighbourhood search round the types left short, then their cost with that
+                                     # count held; the types left short get the candidates `prune` rail cut off
+                                     # (once); each round starts from the last one's capacitors; a
                                      # part tries other positions before it gives way to a ball; each part not placed
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
