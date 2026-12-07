@@ -909,9 +909,27 @@ def draw_bga(P, B, D):
                         if 0 < abs(delta) < min_seg / SQ2 and S["lo"] <= S["mid"] + delta <= S["hi"]:
                             S["mid"] += delta
                         elif 0 < abs(delta) < min_seg / SQ2 and name in wide_lane:
-                            S0 = strips[member[name, i - 1][0]]      # issue 178: else the first strip, the other way
-                            if S0["lo"] <= S0["mid"] - delta <= S0["hi"]:
-                                S0["mid"] -= delta
+                            S0 = strips[member[name, i - 1][0]]      # issue 178: else the first strip, the other way,
+                            d0 = (nodes[i][0] - nodes[i - 1][0], nodes[i][1] - nodes[i - 1][1])
+                            ahead = [member[name, j][0] for j in range(i, len(nodes) - 1)
+                                     if all((nodes[m + 1][0] - nodes[m][0], nodes[m + 1][1] - nodes[m][1]) == d0 for m in range(i, j + 1))]
+                            back = [member[name, j][0] for j in range(i - 1, -1, -1)
+                                    if all((nodes[m + 1][0] - nodes[m][0], nodes[m + 1][1] - nodes[m][1]) == d0 for m in range(j, i))]
+                            # the straight run behind it whole, or the one ahead, or the two strips each part of the way
+                            if all(strips[k_]["lo"] <= strips[k_]["mid"] - delta <= strips[k_]["hi"] for k_ in back):
+                                for k_ in back:
+                                    strips[k_]["mid"] -= delta
+                            elif all(strips[k_]["lo"] <= strips[k_]["mid"] + delta <= strips[k_]["hi"] for k_ in ahead):
+                                for k_ in ahead:
+                                    strips[k_]["mid"] += delta
+                            else:
+                                r1 = (S["hi"] - S["mid"]) if delta > 0 else (S["mid"] - S["lo"])
+                                r0 = (S0["mid"] - S0["lo"]) if delta > 0 else (S0["hi"] - S0["mid"])
+                                if r1 >= 0 and r0 >= 0 and r1 + r0 >= abs(delta):
+                                    m1 = min(r1, abs(delta))
+                                    sg = 1 if delta > 0 else -1
+                                    S["mid"] += sg * m1
+                                    S0["mid"] -= sg * (abs(delta) - m1)
             base = {k: S_["mid"] for k, S_ in strips.items()}
 
             def lay(moved):
