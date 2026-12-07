@@ -51,6 +51,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (0.065 at 0.65 mm) if no track may take a longer way for it
     ring = [10, 10]                  # (issue 169) the placeholders' second solve: a placeholder via of ring k weighs
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
+    thin = 150.0                     # (issue 178) per ball of a [[track]] wide = "unit" entry that leaves as a narrow
+                                     # track: below split and a capacitor, above every other cost
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
@@ -89,6 +91,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     caps = { placed = [66, 61], in_pad = [15, 11], touch = [57, 54], stub = [53, 50] }
                                      # (issue 76) the back-side capacitors placed, and their pads joined to the via
                                      # inside the pad / touching it / by a stub; compared in the reports only
+    small = { in_field = [0.9, 0.8], exit = [0.45, 0.4] }
+                                     # (issue 178) the small supplies of wide = "unit" entries: the share of their length
+                                     # inside the ball field at width or wider, and the exit width (median); compared in
+                                     # the fan-out check's report only
     [caps]                           # (issue 76) the back-side capacitors of every [[bga.<ref>.cap]] entry (all optional;
                                      # without a [[cap]] entry nothing of it is read and the products stay as they were)
     stub_max = 1.0                   # mm: a pad's stub to its via on the capacitors' layer at most this long (outside the pad)
@@ -212,9 +218,26 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ("boundary") and may use any open site
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
-    layers = ["L4"]
+    layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
+                                     # (["L4", "L3"]): on it only the nets of this entry have tracks (no other ball's
+                                     # flow is built there); the reports list what runs on it (for the copper step).
+                                     # Without wide = "unit" such a layer is left out, as before
     width = 0.2                      # (issue 161) the geometry step draws the track this wide wherever it is clear of
                                      # other copper, else the rule area's track; the assignment counts it as one track
+    wide = "unit"                    # (issue 178; needs width) the assignment counts the track as wide: in every strip it
+                                     # takes k = ceil((width + space) / (track + clearance)) narrow tracks' room (space:
+                                     # [geometry] space, else the clearance; track: track_min, else the area's narrowest),
+                                     # one integral flow per k as a pair unit takes 2, so it does not pass between two
+                                     # vias that hold one narrow track. A ball whose wide track does not get out leaves as
+                                     # a narrow one, at [cost] thin, its reason listed (room, ball, time). The geometry
+                                     # step lays the lanes at width. Absent: as before (one narrow track counted, wide
+                                     # where clear)
+    exit_width = 0.45                # (issue 178, needs wide = "unit") from where the track passes the outermost row of
+                                     # via sites to its end it is this wide, else 0.05 less at a time down to width
+                                     # (a second width change of such a track, the only one allowed)
+    join = true                      # (issue 178, needs wide = "unit") two balls of one net that are neighbours (straight
+                                     # or diagonal) may join: a track between their vias one pitch apart on the layer they
+                                     # leave on, one wide track out from there; each keeps its own via
     [[group]]                        # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"
@@ -252,13 +275,17 @@ JEDEC = "ABCDEFGHJKLMNPRTUVWY"
 COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "channel": 10.0, "split": 200.0, "edge_site": 300.0,
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
-        "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0}   # issue 76: read only with a [[cap]] entry
+        "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
+        "thin": 150.0}                   # issue 178: read only with a [[track]] wide = "unit" entry
+TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join")     # a [[bga.<ref>.track]] entry (issue 178: the last three)
+EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
+REF_SMALL = ("in_field", "exit")    # issue 178: [reference.<ref>] small = {...}, compared in the fan-out check's report
 CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far")
 # fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
 CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 90, 135], "per_via": {"rail": 1, "ground": 2},
         "signal_rings": 4, "rounds": 3}
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
-REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps")   # fan.toml [reference.<ref>]
+REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
 REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
 REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm")     # issue 179: the last three
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
@@ -314,6 +341,10 @@ class Ball:
         self.pin = None             # {"layer": .., "site": ..} as written
         self.boundary = False       # a plane ball with no site inside its own block (listed; any open site)
         self.width = None           # a supply that leaves as a track: its [[track]] entry's width (issue 161)
+        self.unit = None            # issue 178, a [[track]] wide = "unit" ball: the narrow tracks' room its track takes
+        self.exit_w = None          # ... its entry's exit_width, join, and the entry's index
+        self.join = False
+        self.entry = None
 
     def corners(self):
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
@@ -644,6 +675,7 @@ def load(board_dir, fan_path=None, geo=None):
     P.power = list(cfg.get("power.nets", []))
     P.signal_layers = cfg.signal_layers()
     P.all_layers = [l.L for l in cfg.layers]
+    P.power_layers = [l.L for l in cfg.layers if l.role == "power"]     # issue 178: a [[track]] wide = "unit" entry's own
     P.solve = dict(SOLVE, **fan.get("solve", {}))
     P.share = dict(SHARE, **fan.get("share", {}))
     P.cost = dict(COST, **fan.get("cost", {}))
@@ -760,6 +792,10 @@ def _reference(fan_path, ref):
                 if not isinstance(t["caps"], dict) or set(t["caps"]) - set(REF_CAPS):
                     raise FanError("%s: caps takes %s" % (where, ", ".join(REF_CAPS)))
                 d["caps"] = {k: nums(v) for k, v in t["caps"].items()}
+            if "small" in t:                                 # issue 178: in_field, exit
+                if not isinstance(t["small"], dict) or set(t["small"]) - set(REF_SMALL):
+                    raise FanError("%s: small takes %s" % (where, ", ".join(REF_SMALL)))
+                d["small"] = {k: nums(v) for k, v in t["small"].items()}
         except (TypeError, ValueError) as e:
             raise FanError("%s: %s" % (where, e))
         out[name] = d
@@ -888,6 +924,7 @@ def _bga(P, ref, spec, geo, fan):
     B.in_caps = {"x": strip_caps(B.px, B.track, s, keep), "y": strip_caps(B.py, B.track, s, keep)}
     # balls and their kinds
     tracks = spec.get("track", [])
+    _track_entries(P, B, tracks, where)                      # issue 178: wide = "unit", exit_width, join; power layers
     B.unconnected = spec.get("unconnected", "skip")
     if B.unconnected not in ("skip", "plan"):
         raise FanError("%s: unconnected = %r (skip or plan)" % (where, B.unconnected))
@@ -903,24 +940,28 @@ def _bga(P, ref, spec, geo, fan):
         B.balls[name], B.at[c, r] = b, name
         if b.net is None:
             if B.unconnected == "plan":                     # a net of its own: a signal ball that draws nothing
-                b.kind, b.layers = "placeholder", list(B.layers)
+                b.kind, b.layers = "placeholder", list(B.sig_layers)
             continue
-        tr = next((t for t in tracks if _match(t.get("nets", []), b.net)), None)
+        k_tr = next((k for k, t in enumerate(tracks) if _match(t.get("nets", []), b.net)), None)
+        tr = tracks[k_tr] if k_tr is not None else None
         if tr is not None:
             b.kind = "track"
             if "width" in tr:
                 b.width = float(tr["width"])
                 if b.width <= 0:
                     raise FanError("%s: track %s: width = %g (> 0)" % (where, tr.get("nets"), b.width))
-            b.layers = [L for L in B.layers if L in tr.get("layers", []) and L != B.pad_layer]
+            e = B.track_entries[k_tr]                        # issue 178: a power layer only for a wide = "unit" entry
+            b.layers = [L for L in (B.layers if e["unit"] else B.sig_layers) if L in tr.get("layers", []) and L != B.pad_layer]
             if not b.layers:
                 raise FanError("%s: track %s: no allowed layer other than the pad layer in %s" % (where, tr.get("nets"), tr.get("layers")))
+            if e["unit"]:
+                b.unit, b.exit_w, b.join, b.entry = e["k"], e["exit_width"], e["join"], k_tr
         elif b.net == P.ground or _match(P.power, b.net):
             b.kind = "plane"
         elif any(_match(v["nets"], b.net) for v in via_only):
             b.kind = "via"                                  # a via of its own, no track end (issue 153)
         else:
-            b.kind, b.layers = "signal", list(B.layers)
+            b.kind, b.layers = "signal", list(B.sig_layers)
     for v in via_only:
         hit = [b for b in B.balls.values() if b.net and _match(v["nets"], b.net)]
         other = sorted("%s (%s)" % (b.name, b.kind) for b in hit if b.kind != "via")
@@ -1217,7 +1258,76 @@ def _bga(P, ref, spec, geo, fan):
                               "within": float(within) if within is not None else P.caps["stub_max"]})
     # the copper layer of the side opposite the balls: the back-side capacitors' pads and stubs
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
+    B.join_cands = join_cands(B)                             # issue 178
     return B
+
+
+def join_strip(s1, s2):
+    """Issue 178: the lattice edge (of a layer other than the pad layer) whose strip the track between the vias at the
+    neighbouring sites s1, s2 (one pitch apart, straight) fills: the edge between the two lattice points beside it."""
+    (i, j), (i2, j2) = sorted([tuple(s1), tuple(s2)])
+    return ((i, j - 1), (i, j)) if j == j2 else ((i - 1, j), (i, j))
+
+
+def join_cands(B):
+    """Issue 178: the joins a [[track]] wide = "unit" entry with join = true allows: two balls of one net, neighbours
+    (straight or diagonal), each with a via site of its own one pitch straight from one of the other's (both inside
+    the field). -> [(ball, ball, site, site)] (the first ball the one above or left)."""
+    out = []
+    for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        b = B.balls[name]
+        if b.kind != "track" or not b.join:
+            continue
+        for q in ((c + 1, r), (c - 1, r + 1), (c, r + 1), (c + 1, r + 1)):
+            o = B.balls.get(B.at.get(q))
+            if o is None or o.kind != "track" or o.net != b.net or not o.join:
+                continue
+            for s1 in b.sites:
+                for s2 in o.sites:
+                    if len(s1) == 2 and len(s2) == 2 and abs(s1[0] - s2[0]) + abs(s1[1] - s2[1]) == 1:
+                        out.append((name, o.name, tuple(s1), tuple(s2)))
+    return out
+
+
+def _track_entries(P, B, tracks, where):
+    """Issue 178: the [[bga.<ref>.track]] entries checked. B.track_entries: per entry {"unit": wide = "unit", "k" (the
+    narrow tracks' room its track takes in a strip: ceil((width + space) / (track + clearance)); space: [geometry] space,
+    else the clearance), "width", "exit_width", "join", "layers"}; B.sig_layers: the BGA's signal layers (signal and
+    placeholder balls take these); B.layers: those and the power layers a wide = "unit" entry names, in the stack's
+    order (without such an entry B.layers is B.sig_layers, as before)."""
+    B.sig_layers = list(B.layers)
+    B.track_entries, power = [], []
+    s = B.rules["clearance"]
+    for k, t in enumerate(tracks):
+        tw = "%s: track %s" % (where, t.get("nets") if isinstance(t, dict) else t)
+        if not isinstance(t, dict) or set(t) - set(TRACK_KEYS):
+            raise FanError("%s: a [[bga.%s.track]] takes %s (%s)" % (where, B.ref, ", ".join(TRACK_KEYS), sorted(t) if isinstance(t, dict) else t))
+        e = {"unit": False, "k": None, "width": None, "exit_width": None, "join": False, "layers": list(t.get("layers", []))}
+        wide = t.get("wide")
+        if wide is not None and wide != "unit":
+            raise FanError("%s: wide = %r (\"unit\", or leave it out)" % (tw, wide))
+        if wide is None and ("exit_width" in t or "join" in t):
+            raise FanError("%s: exit_width and join are wide = \"unit\"'s (issue 178)" % tw)
+        if wide == "unit":
+            if "width" not in t:
+                raise FanError("%s: wide = \"unit\" needs width (the track's width inside the field)" % tw)
+            width = float(t["width"])
+            if width <= 0:
+                raise FanError("%s: width = %g (> 0)" % (tw, width))
+            sp = B.space if B.space else s
+            e.update(unit=True, width=width, k=max(1, int(math.ceil((width + sp) / (B.track + s) - 1e-9))))
+            if "exit_width" in t:
+                xw = t["exit_width"]
+                if isinstance(xw, bool) or not isinstance(xw, (int, float)) or xw < width - 1e-9:
+                    raise FanError("%s: exit_width = %r (mm, not below width %g)" % (tw, xw, width))
+                e["exit_width"] = float(xw)
+            if not isinstance(t.get("join", False), bool):
+                raise FanError("%s: join = %r (true or false)" % (tw, t["join"]))
+            e["join"] = bool(t.get("join", False))
+            power += [L for L in e["layers"] if L in P.power_layers and L not in power]
+        B.track_entries.append(e)
+    if power:
+        B.layers = [L for L in P.all_layers if L in B.sig_layers or L in power]
 
 
 def _caps_table(fan_path, t):

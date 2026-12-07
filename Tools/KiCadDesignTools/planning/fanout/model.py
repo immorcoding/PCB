@@ -200,13 +200,16 @@ def cost_bound(P, B):
         total += P.cost["plane_via"] * sum(1 for b in B.balls.values() if b.kind == "plane" and b.policy is not None)
     if P.cost["tie_gain"]:                                   # issue 169: every tie a gain, every ball reached by the flow
         total += P.cost["tie_gain"] * (len(B.tie_cands) + len(B.diag_cands))
+    units_ = [b.unit for b in B.balls.values() if b.kind == "track" and b.unit]
+    if units_:                                               # issue 178: a wide = "unit" ball that leaves narrow, its
+        total += sum(P.cost["thin"] + (k - 1) * P.cost["length"] * span for k in units_)    # path's length k times
     return total
 
 
 def weights(P, B, capacity):
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
-                     "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None}
+                     "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None, "thin": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -570,6 +573,86 @@ def _fix_caps(M, B, a, u, y, z, o, ap):
             M.con([(v, 1.0) for v in holds[key]], 1.0, INF)
 
 
+# ---------------------------------------------------------------------------------------------------- wide tracks (issue 178)
+def wide_key(b):
+    """The flow key of a [[track]] wide = "unit" ball's wide track: one integral flow per class and room k."""
+    return ("wide", b.cls, b.unit)
+
+
+def wide_name(k):
+    """The product's name of a wide flow key."""
+    return "wide:%d:%d" % (k[1], k[2])
+
+
+def _wide(M, B, z, w, capacity, fixed):
+    """Issue 178: the wide = "unit" balls in the main model. zt[(ball, site, layer)] (integral, <= z): the ball leaves
+    there as a narrow track, at [cost] thin; z - zt (less a join) is its wide track, a unit of the wide flow
+    (wide_key: k tracks of every strip it crosses). The counting solve (capacity without `fixed`) has no zt: every such
+    track narrow, as before (the count does not depend on the width). The placeholders' level (`fixed`) keeps each
+    real ball as the first level left it ("wide" true: wide, else narrow). jn[(lead, joiner, lead's site, joiner's
+    site, layer)] (integral): the joiner's track goes to the lead's via (B.join_cands: their two vias one pitch apart,
+    the strip between them filled) and leaves with the lead's; each ball in one join at most; `fixed`: as the first
+    level had them. -> zt, jn (empty without such balls)."""
+    zt, jn = {}, {}
+    if not any(b.kind == "track" and b.unit for b in B.balls.values()):
+        return zt, jn
+    F = fixed["balls"] if fixed is not None else None
+    if not (capacity and fixed is None):
+        for (n, s, L), var in list(z.items()):
+            b = B.balls[n]
+            if b.kind != "track" or not b.unit:
+                continue
+            t = zt[n, s, L] = M.var(integer=True, gain=-w.get("thin", 0.0))
+            if F is not None and n in F:
+                M.con([(t, 1.0), (var, -1.0)], 0.0 if not (F[n] or {}).get("wide") else -INF, 0.0)
+                if (F[n] or {}).get("wide"):
+                    M.ub[t] = 0.0
+            else:
+                M.con([(t, 1.0), (var, -1.0)], -INF, 0.0)
+    per = collections.defaultdict(list)
+    for p, q, s1, s2 in B.join_cands:
+        for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
+            for L in B.balls[lead].layers:
+                if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                v = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
+                M.con([(v, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
+                M.con([(v, 1.0), (z[joiner, sj, L], -1.0)] + ([(zt[joiner, sj, L], 1.0)] if (joiner, sj, L) in zt else []), -INF, 0.0)
+                per[lead].append((v, 1.0)), per[joiner].append((v, 1.0))
+                if F is not None and joiner in F:
+                    on = (F[joiner] or {}).get("join") == lead and tuple((F[joiner] or {}).get("site") or ()) == sj and \
+                        tuple((F.get(lead) or {}).get("site") or ()) == sl and (F[joiner] or {}).get("layer") == L
+                    M.lb[v] = M.ub[v] = 1.0 if on else 0.0
+    for n, terms in sorted(per.items()):
+        if len(terms) > 1:
+            M.con(terms, -INF, 1.0)
+    return zt, jn
+
+
+def _wide_feeds(B, L, z, zt, jn):
+    """Issue 178: what the vias of layer L feed in: {(flow key, site): [(var, k)]} for the narrow class flows and the
+    wide ones (wide_key), the join variables of L by the strip they fill, and the (ball, site) so fed (the others feed
+    in as before)."""
+    narrow, wide, strips = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
+    off, done = collections.defaultdict(list), set()
+    for (lead, joiner, sl, sj, LL), v in jn.items():
+        if LL == L:
+            off[joiner, sj].append((v, -1.0))
+            strips[data.join_strip(sl, sj)].append(v)
+    for (n, s, LL), var in z.items():
+        if LL != L:
+            continue
+        b = B.balls[n]
+        if (n, s, L) in zt:
+            narrow[b.cls, s].append((zt[n, s, L], 1.0))
+            wide[wide_key(b), s] += [(var, 1.0), (zt[n, s, L], -1.0)] + off.get((n, s), [])
+            done.add((n, s))
+        elif off.get((n, s)):
+            narrow[b.cls, s] += [(var, 1.0)] + off[n, s]
+            done.add((n, s))
+    return narrow, wide, strips, done
+
+
 # ---------------------------------------------------------------------------------------------------- the models
 def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None):
     """Supply vias alone: as many plane and track balls as possible with a via. -> {ball: site}, info.
@@ -802,6 +885,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 site_terms[s].append((o[b.name, s], 1.0))
             if row:
                 M.con(row, -INF, 1.0)
+    # issue 178: the wide = "unit" tracks (thin parts zt, joins jn); none without such an entry
+    zt, jn = _wide(M, B, z, w, capacity, fixed)
     by = collections.defaultdict(list)
     for (name, s), var in a.items():
         by[s, B.balls[name].net].append((var, 1.0))
@@ -927,19 +1012,25 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             continue
         zl = collections.defaultdict(list)
         U = units.get(L)
+        nz, wz, jstrips, done = _wide_feeds(B, L, z, zt, jn) if (zt or jn) else ({}, {}, {}, set())     # issue 178
         for (n, s, LL), var in z.items():
             if LL == L:
+                if (n, s) in done:
+                    continue
                 zl[B.balls[n].cls, s].append((var, 1.0))
                 if U:                                        # a pair's track that meets the other one (issue 160)
                     zl[B.balls[n].cls, s] += [(v_, -1.0) for v_, _ in U["ap"].get((n, s), [])]
+        for key, terms in nz.items():
+            zl[key] += terms
         classes = sorted({k for k, _ in zl})
-        if not classes:
+        wkeys = sorted({k for k, _ in wz})
+        if not classes and not wkeys:
             continue
         src = collections.defaultdict(list)
-        for (k, s), terms in zl.items():
+        for (k, s), terms in list(zl.items()) + list(wz.items()):
             row = []
             for q in B.feed(L, s):
-                x = M.var()
+                x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
             M.con(row + [(var, -kk) for var, kk in terms], 0.0, 0.0)
@@ -947,6 +1038,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         rows = {}
 
         def in_cap(p, q):
+            c0, terms = in_cap0(p, q)
+            if c0 > 0 and jstrips.get((p, q)):                             # issue 178: a join fills the strip
+                terms = terms + [(v_, float(c0)) for v_ in jstrips[p, q]]
+            return c0, terms
+
+        def in_cap0(p, q):
             if cap_closed(B, L, p, q):                                     # issue 76: under a capacitor
                 return 0, []
             fl, width = B.flank(L, p, q)
@@ -964,7 +1061,13 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             keys, specs, wts, integ = unit_keys(U)
             for key, terms in U["src"].items():
                 src[key] += terms
-            f, _, _ = _flows(M, B, L, classes + keys, src, in_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"], rows=rows)
+            wspec = {k: B.classes[k[1]] for k in wkeys}                    # issue 178: the wide flows, k tracks a unit
+            f, _, _ = _flows(M, B, L, classes + keys + wkeys, src, in_cap, w, specs={**specs, **wspec},
+                             weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
+                             use=U["use"], rows=rows)
+        elif wkeys:
+            f, _, _ = _flows(M, B, L, classes + wkeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in wkeys},
+                             weight={k: k[2] for k in wkeys}, integer=set(wkeys), rows=rows)
         else:
             f, _, _ = _flows(M, B, L, classes, src, in_cap, w, rows=rows)
         for p, q, piece in extra:                                          # the second line of a concave capacity
@@ -1062,6 +1165,13 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for (n, s, L), var in z.items():
         if x[var] > 0.5:
             raw[n] = {"site": list(s), "layer": L}
+    for (n, s, L), var in zt.items():                        # issue 178: a wide = "unit" ball's track wide or not
+        if raw.get(n, {}).get("layer") == L and raw[n]["site"] == list(s):
+            raw[n]["wide"] = bool(x[var] < 0.5)
+    for (lead, joiner, sl, sj, L), var in jn.items():        # ... and the joins
+        if x[var] > 0.5:
+            raw[joiner]["join"] = lead
+            raw[joiner].pop("wide", None)
     if B.tie_cands or B.diag_cands:
         strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
         info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
@@ -1109,8 +1219,16 @@ def route(P, B, raw, ties=(), coupled=()):
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
     reasons = {}
     hard = {tuple(pq) for pq in coupled}
+    # issue 178: the tracks the assignment left wide stay so above the placeholders; its joins' strips are closed, a
+    # joined ball has no path of its own (its track is the lead's)
+    B._wide_hard = {n for n, r in raw.items() if r.get("wide")}
+    B._jblock = collections.defaultdict(set)
+    for n, r in raw.items():
+        if r.get("join"):
+            B._jblock[r["layer"]].add(data.join_strip(raw[r["join"]]["site"], r["site"]))
+    route.wide = {}
     for L in B.layers:
-        movers = [n for n, r in raw.items() if r["layer"] == L]
+        movers = [n for n, r in raw.items() if r["layer"] == L and not r.get("join")]
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
@@ -1178,8 +1296,32 @@ def route(P, B, raw, ties=(), coupled=()):
                 reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
                                        block, ban, pq, gone, jam)
                 reasons[pq[0]]["delta"] = None if free is None or reasons[pq[0]].get("obj") is None else round(free - reasons[pq[0]].pop("obj"), 3)
+        for n in movers:                                     # issue 178: each wide = "unit" track wide, or why not
+            b = B.balls[n]
+            if b.kind != "track" or not b.unit or n in gone:
+                continue
+            if str(mine.get(n, "")).startswith("wide:"):
+                route.wide[n] = {"wide": True}
+            else:
+                route.wide[n] = dict(why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam), wide=False)
     route.why = reasons
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
+
+
+def why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam=None):
+    """Issue 178: why the wide = "unit" ball n leaves layer L narrow: the layer solved again with its track forced wide
+    (the via sites and layers as they are). -> {"why": "room" (no wide way out with these vias), "ball" (it would cost
+    the balls named, placeholders too: "balls"), "time" (the path model stopped at its time limit), "cost" (a wide way
+    exists at no ball's expense; the costs chose the narrow one)}."""
+    got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, jam=jam, force_wide=n)
+    if got is None:
+        return {"why": "room"}
+    more = sorted(set(got[0]) - set(gone))
+    if more:
+        return {"why": "ball", "balls": more}
+    if got[1]["status"] == 1:
+        return {"why": "time"}
+    return {"why": "cost"}
 
 
 def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, pq, gone, jam=None):
@@ -1233,6 +1375,8 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
         D["balls"][n] = {"net": b.net, "via": {"site": list(r["site"])} if r.get("site") else None,
                          "layer": L if path else None, "nodes": [list(q) for q in path] if path else None,
                          "exit": {"side": side} if path else None}
+        if path and str(mine.get(n, "")).startswith("wide:"):   # issue 178: its lanes at its width
+            D["balls"][n]["wide"] = True
     try:
         G = geometry.draw_bga(P, B, D)
     except data.FanError:
@@ -1255,7 +1399,7 @@ JAM_COST = 5000.0       # per track more through such a cell than it had less on
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset(), force=None, jam=None):
+                 ban=frozenset(), force=None, jam=None, force_wide=None):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
@@ -1263,7 +1407,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     node no other track may pass when that pair leaves as a unit (it crossed one there when laid out); `ban`:
     {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there); `force`: a pair
     that must leave as a unit (the check of why it did not, why_split): no meeting node -> "join", no solution -> None;
-    `jam` {node: tracks}: a cell the geometry step could not draw (cell_jams), each track more through it costs JAM_COST."""
+    `jam` {node: tracks}: a cell the geometry step could not draw (cell_jams), each track more through it costs JAM_COST.
+    Issue 178: a [[track]] wide = "unit" ball leaves wide (its class's wide flow, wide_key: k tracks of every strip)
+    or narrow at [cost] thin; one the assignment left wide (B._wide_hard) narrow only at the price of a kept pair unit
+    (above every placeholder); the strips the assignment's joins fill (B._jblock) are closed; `force_wide`: a ball
+    that must leave wide (why_thin; no solution -> None)."""
     M = Lp()
     key_of = {}
     specs = {}
@@ -1277,11 +1425,15 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     on = set(movers)
     pl = [(p, q) for p, q in B.pairs if p in on and q in on and (p, q) not in apart and (p, q) not in nounit and pair_ready(B, p, q)]
     n_hard = sum(1 for pq in pl if pq in hard)
+    unit_w = [n for n in movers if B.balls[n].kind == "track" and B.balls[n].unit]     # issue 178
+    hard_w = [n for n in unit_w if n in getattr(B, "_wide_hard", ())]
+    wkeys = sorted({wide_key(B.balls[n]) for n in unit_w})
+    jblock = getattr(B, "_jblock", {}).get(L, set())
     # a ball without a path costs 1e6; a placeholder (issue 156) less than that over all of them: never a real ball
     # for any number of placeholders. Issue 160: a pair the assignment left as a unit is kept so above all the
-    # placeholders (each such pair worth less than a ball over all of them)
-    keep = 0.5e6 / (1 + n_hard)
-    ghost = (keep if n_hard else 1e6) / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
+    # placeholders (each such pair worth less than a ball over all of them); issue 178: so is a track it left wide
+    keep = 0.5e6 / (1 + n_hard + len(hard_w))
+    ghost = (keep if n_hard or hard_w else 1e6) / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
     nodes_of = {}
     for n in movers:
         b = B.balls[n]
@@ -1295,6 +1447,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if not U or force not in U["mm"]:
             return "join"
         M.con([(v, 1.0) for v in U["mm"][force].values()], 1.0, 1.0)
+    wentry = {}
     for n in movers:
         b = B.balls[n]
         slack[n] = M.var(integer=True, gain=-(ghost if b.kind == "placeholder" else 1e6))
@@ -1304,6 +1457,17 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             entry[n, q] = x
             row.append((x, 1.0))
             src[key_of.get(n, b.cls), q].append((x, 1.0))
+        if n in unit_w:                                      # issue 178: narrow at a cost, or wide
+            for q in nodes_of[n]:
+                M.gain(entry[n, q], -(keep if n in hard_w else w["thin"]))
+                if force_wide == n:
+                    M.ub[entry[n, q]] = 0.0
+                xw = M.var(integer=True)
+                wentry[n, q] = xw
+                row.append((xw, 1.0))
+                src[wide_key(b), q].append((xw, 1.0))
+            if force_wide == n:
+                M.ub[slack[n]] = 0.0
         if U:
             row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
@@ -1321,29 +1485,37 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             return 0, []
         if cap_closed(B, L, p, q):                                            # issue 76: under a capacitor
             return 0, []
+        if (p, q) in jblock:                                                  # issue 178: a join fills the strip
+            return 0, []
         return caps[sum(1 for k in fl if k in vias)], []
     n0 = len(M.lb)
+    wspec, wwt = {k: B.classes[k[1]] for k in wkeys}, {k: k[2] for k in wkeys}      # issue 178: the wide flows
     if U:
         ukeys = sorted({k for k, _ in U["src"]})
         for key, terms in U["src"].items():
             src[key] += terms
-        f, sk, _ = _flows(M, B, L, classes + ukeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}},
-                          weight={k: 2 for k in ukeys}, use=U["use"])
+        f, sk, _ = _flows(M, B, L, classes + ukeys + wkeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}, **wspec},
+                          weight={**{k: 2 for k in ukeys}, **wwt}, use=U["use"])
+    elif wkeys:
+        ukeys = []
+        f, sk, _ = _flows(M, B, L, classes + wkeys, src, cap, w, specs={**specs, **wspec}, weight=wwt)
     else:
         ukeys = []
         f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
+    tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
     for n_, lim in sorted((jam or {}).items()):              # issue 164: fewer tracks through a cell that did not draw
         terms = []
         for k_, edges in f.items():
-            wt = 2.0 if k_ in ukeys else 1.0
+            wt = tracks_of(k_)
             for (a_, b_), (f1, f2) in edges.items():
                 if b_ == n_:
                     terms.append((f1, wt))
                 elif a_ == n_:
                     terms.append((f2, wt))
         terms += [(var, 1.0) for (n, q), var in entry.items() if q == n_]
+        terms += [(var, float(B.balls[n].unit)) for (n, q), var in wentry.items() if q == n_]
         if terms:
             ex = M.var(ub=INF, gain=-JAM_COST)
             M.con(terms + [(ex, -1.0)], -INF, float(lim))
@@ -1361,11 +1533,12 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for k_, edges in f.items():
             if k_ == mine_:
                 continue
-            wt = 2.0 if k_ in ukeys else 1.0
+            wt = tracks_of(k_)
             for (a_, b_), (f1, f2) in edges.items():
                 if x_ in (a_, b_):
                     terms += [(f1, wt), (f2, wt)]
         terms += [(var, 1.0) for (n, q), var in entry.items() if q == x_ and n not in pq]
+        terms += [(var, float(B.balls[n].unit)) for (n, q), var in wentry.items() if q == x_]
         terms += [(v, 1.0) for (n, _k), ways in U["ap"].items() if n not in pq for v, path in ways if x_ in path]
         if terms:
             M.con(terms + [(var, 100.0) for var in U["mm"][pq].values()], -INF, 100.0)
@@ -1378,11 +1551,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     x, info = M.solve(max(30.0, P.solve["time"]), P.solve["seed"], P.solve["threads"], 1e-6)
     ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
-        if force is not None:
+        if force is not None or force_wide is not None:
             return None
         raise RuntimeError("%s %s: the path model gave no result (%s)" % (B.ref, L, info["message"]))
     flows, sinks, start, lost = {}, {}, {}, []
-    for k in classes + ukeys:
+    for k in classes + ukeys + wkeys:
         fl = []
         for (p, q), (f1, f2) in f[k].items():
             g = int(round(x[f1] - x[f2]))
@@ -1390,7 +1563,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
                 fl.append([list(p), list(q), g])
             elif g < 0:
                 fl.append([list(q), list(p), -g])
-        name = unit_name(k) if k in ukeys else str(k)
+        name = unit_name(k) if k in ukeys else wide_name(k) if k in wwt else str(k)
         flows[name] = fl
         sinks[name] = [[list(n), int(round(x[var]))] for n, var in sk[k].items() if x[var] > 0.5]
     for n in movers:
@@ -1399,6 +1572,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     for (n, q), var in entry.items():
         if x[var] > 0.5:
             start[n] = list(q)
+    for (n, q), var in wentry.items():                       # issue 178: a wide track: its own flow, as a split pair's
+        if x[var] > 0.5:
+            start[n] = list(q)
+            key_of[n] = wide_name(wide_key(B.balls[n]))
     chosen = {}
     for k, ys in pick.items():
         sd = next(sd for sd, v in ys.items() if x[v] > 0.5)
@@ -1413,7 +1590,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for n in (p, q):
             ways[n] = next([list(nd) for nd in path] for v, path in U["ap"][n, None] if x[v] > 0.5)
         un[p] = {"pair": [p, q], "meet": list(m), "flow": unit_name(unit_key(B.balls[p].cls, p)), "ways": ways}
-    if force is not None:
+    if force is not None or force_wide is not None:
         return lost, info, flows, sinks, start, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
     return flows, sinks, start, lost, {n: k for n, k in key_of.items() if n not in lost}, chosen, un
 
@@ -1450,6 +1627,18 @@ def solve_bga(P, B, share_mode, limit, capacity):
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "placeholder"):
             raw[n]["site"] = None
+    wide = getattr(route, "wide", {})                        # issue 178: wide or narrow as the paths left them
+    for n, r in raw.items():
+        if r.get("join") and r["join"] in lost:              # a joined ball whose lead got no path
+            lost.append(n)
+            r["layer"] = None
+            r.pop("join")
+        elif B.balls[n].kind == "track" and B.balls[n].unit and n in wide:
+            r["wide"] = wide[n]["wide"]
+            if not wide[n]["wide"]:
+                r["thin"] = {k: v for k, v in wide[n].items() if k != "wide"}
+        elif B.balls[n].kind == "track" and B.balls[n].unit:
+            r.pop("wide", None)
     out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
            "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
            "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": ROUTE_INFO[n0:],

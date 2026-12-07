@@ -437,6 +437,10 @@ WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join �
        "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）"}
 
 
+THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含占位）出不来", "time": "路径求解到时间上限",
+            "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）"}     # issue 178
+
+
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
     """One layer of the solver's result as one path per ball: each flow cut into its paths (a pair unit's flow into
     one path per unit, its two tracks each its way to the meeting node, then that path). here(ball): the ball leaves
@@ -452,8 +456,8 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
                 for name in un[p]["pair"]:
                     got[name] = unloop([tuple(q) for q in un[p]["ways"][name]] + [tuple(q) for q in path[1:]])
             continue
-        starts = {name: tuple(n) for name, n in start.items() if here(name) and
-                  (own.get(name) == k if k.startswith("pair:") else (name not in own and B.balls[name].cls == int(k)))}
+        starts = {name: tuple(n) for name, n in start.items() if here(name) and   # issue 178: "wide:", a wide track's flow
+                  (own.get(name) == k if k.startswith(("pair:", "wide:")) else (name not in own and B.balls[name].cls == int(k)))}
         for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
             got[name] = path
     ok = lambda n: [sd for sd in B.rim_sides(L, tuple(got[n][-1])) if sd in B.classes[B.balls[n].cls]["sides"]]
@@ -659,6 +663,12 @@ def _build_bga(P, B, R):
             d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
             by_site[s].append(name)
             b._site = s
+        if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
+            d["wide"] = r.get("wide")
+            if r.get("thin"):
+                d["thin"] = r["thin"]
+            if r.get("join"):
+                d["join"] = r["join"]
         balls[name] = d
     # one path per ball: each flow cut into its paths, then all the flows of a layer laid out together
     crossings = []
@@ -752,6 +762,8 @@ def _build_bga(P, B, R):
                          for r in B.reserves]
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
+    if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
+        D["small"] = small_record(B, balls)
     return dict(D, **{
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
         "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
@@ -761,6 +773,25 @@ def _build_bga(P, B, R):
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": channels, "pins": pins, "groups": {}, "totals": totals})
+
+
+def small_record(B, balls):
+    """Issue 178: the [[track]] wide = "unit" balls: {"balls", "out", "wide", "thin": [{"ball", "net", "layer", "why",
+    "balls" (for "ball")}], "joined": [[lead, joined ball]], "layers": {layer: balls}, "power": {layer: [balls]} (on a
+    power layer: the copper step keeps clear of them), "k": {net: the narrow tracks' room it takes}}."""
+    mine = [n for n, b in B.balls.items() if b.kind == "track" and b.unit]
+    key = lambda n: (B.balls[n].r, B.balls[n].c)
+    out = [n for n in mine if balls[n]["layer"]]
+    rec = {"balls": len(mine), "out": len(out), "wide": sum(1 for n in out if balls[n].get("wide")),
+           "thin": [dict({"ball": n, "net": B.balls[n].net, "layer": balls[n]["layer"]}, **(balls[n].get("thin") or {"why": "count"}))
+                    for n in sorted(out, key=key) if not balls[n].get("join") and not balls[n].get("wide")],
+           "joined": [[balls[n]["join"], n] for n in sorted(out, key=key) if balls[n].get("join")],
+           "layers": dict(sorted(collections.Counter(balls[n]["layer"] for n in out).items())),
+           "k": {B.balls[n].net: B.balls[n].unit for n in sorted(mine, key=lambda n: B.balls[n].net)}}
+    power = [L for L in B.layers if L not in B.sig_layers]
+    if power:
+        rec["power"] = {L: sorted((n for n in out if balls[n]["layer"] == L), key=key) for L in power}
+    return rec
 
 
 def cap_records(P, B, C, balls, by_site):
@@ -1006,7 +1037,18 @@ def verify(P, prod):
                     say("ball %s leaves on %s, allowed %s" % (n, d["layer"], b.layers))
                 if (d["layer"] == B.pad_layer) != (d["via"] is None):
                     say("ball %s: layer %s %s a via" % (n, d["layer"], "with" if d["via"] else "without"))
-                bad += ["%s: %s" % (ref, m) for m in _check_path(B, n, b, d)]
+                if d.get("join"):                            # issue 178: its track is its lead's, from the lead's via
+                    lead = D["balls"].get(d["join"]) or {}
+                    if not (b.join and d["via"] and lead.get("via") and lead.get("layer") == d["layer"] and lead.get("nodes")
+                            and (d["join"], tuple(lead["via"]["site"]), tuple(d["via"]["site"])) in
+                            {(p_, s1, s2) for p_, q_, s1, s2 in B.join_cands if q_ == n} |
+                            {(q_, s2, s1) for p_, q_, s1, s2 in B.join_cands if p_ == n}):
+                        say("ball %s: joined to %s, not a join it may take (neighbours of one net, vias one pitch apart, "
+                            "the lead out on the same layer)" % (n, d["join"]))
+                    elif lead.get("join"):
+                        say("ball %s: joined to %s, which is joined itself" % (n, d["join"]))
+                else:
+                    bad += ["%s: %s" % (ref, m) for m in _check_path(B, n, b, d)]
             elif b.kind in ("signal", "placeholder") and d["via"]:
                 say("ball %s is left but has a via" % n)
         for s, names in at_site.items():
@@ -1070,11 +1112,13 @@ def verify(P, prod):
         # strips: tracks through each against its capacity; no pad-layer track over a via
         vias = set(at_site)
         use = collections.Counter()
+        filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
+                  for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")}
         for n, d in D["balls"].items():
             if d["layer"] and d["nodes"]:
                 L = d["layer"]
-                for a, b2 in zip(d["nodes"], d["nodes"][1:]):
-                    use[L, min(tuple(a), tuple(b2)), max(tuple(a), tuple(b2))] += 1
+                for a, b2 in zip(d["nodes"], d["nodes"][1:]):   # issue 178: a wide track takes k tracks' room
+                    use[L, min(tuple(a), tuple(b2)), max(tuple(a), tuple(b2))] += B.balls[n].unit if d.get("wide") else 1
                 if L == B.pad_layer:
                     for q in d["nodes"]:
                         if tuple(q) in vias:
@@ -1093,6 +1137,8 @@ def verify(P, prod):
                 cap = 0                                      # issue 161: the node an outward via stands on
             if L == B.pad_layer and (a, b2) in tie_strips:
                 say("%s strip %s-%s: %d track(s) through the strip of a tie" % (L, a, b2, k))
+            elif (L, a, b2) in filled:                       # issue 178: the track between two joined vias
+                say("%s strip %s-%s: %d track(s) through the strip of a join" % (L, a, b2, k))
             elif k > cap:
                 say("%s strip %s-%s: %d tracks, room for %d" % (L, a, b2, k, cap))
         for p, q in B.pairs:
@@ -1327,6 +1373,19 @@ def report(P, prod, problems=()):
         _report_more(w, P, B, D)
         if D.get("capacitors"):                              # issue 76
             _report_caps(w, P, B, D)
+        if D.get("small"):                                   # issue 178
+            Q = D["small"]
+            w("宽线出的小电源（[[track]] wide = \"unit\"）：%d 球，出去 %d，宽线 %d，并线 %d，按细线出 %d（每个付 [cost] thin %g）；"
+              "各层 %s；占的细线位 %s" % (Q["balls"], Q["out"], Q["wide"], len(Q["joined"]), len(Q["thin"]), P.cost["thin"],
+                                     "，".join("%s %d" % kv for kv in Q["layers"].items()) or "-",
+                                     "，".join("%s %d" % kv for kv in sorted(Q["k"].items()))))
+            for t in Q["thin"]:
+                w("  细线出：%s %s %s：%s%s" % (t["ball"], t["net"], t["layer"], THIN_WHY.get(t["why"], t["why"]),
+                                           "（%s）" % "、".join(t["balls"]) if t.get("balls") else ""))
+            if Q["joined"]:
+                w("  并线（后者的过孔在走线层连到前者的过孔，一起出去）：" + "，".join("%s ← %s" % tuple(j) for j in Q["joined"]))
+            for L, names in (Q.get("power") or {}).items():
+                w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
         if D.get("pairs"):                                   # issue 160
             pr = D["pairs"]
             w("差分对 %d 对：成对出（一条宽 2 的路）%d 对，拆开出 %d 对；每根单独走至多 %d 步（join %g mm）后会合" % (
