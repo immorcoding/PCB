@@ -328,9 +328,7 @@ def build(P, B):
         elif b.net and b.kind == "signal":
             for s in b.sites:
                 sig_sites[b.net][tuple(s)].append(b.name)
-    pr = cp["prune"]
-    KEEP, PER_SITE, GROUND_WAYS = pr["pair"] or None, pr["rail"] or None, pr["ground"] or None   # None: keep all
-    pinned = {}                                              # site -> (ball, net) of a pinned signal ball
+    pinned = {}                                             # site -> (ball, net) of a pinned signal ball
     for n in B.pins:
         b = B.balls[n]
         if b.kind in ("signal", "placeholder") and b.pin and "site" in b.pin:
@@ -371,13 +369,13 @@ def build(P, B):
     C.types, C.cands, C.none = [], [], {}
     C.why = {}                                               # type index -> Counter of what took its positions
     C.guard = {}                                             # type index -> the balls its capacitors guard (`balls`)
-    for t_i, (key, members) in enumerate(types.items()):
+    C.sigs = collections.defaultdict(set)                    # issue 186: type -> the candidates it has (widen)
+
+    def make(t_i, members, T, prune):
+        """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all."""
+        KEEP, PER_SITE, GROUND_WAYS = prune
         c0 = members[0]
-        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
-             "cands": []}
-        C.types.append(T)
-        why = collections.Counter()
-        C.why[t_i] = why
+        why = C.why[t_i]
         net_sites = sites_of
         if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
             net_sites = sig_sites                            # issue 186: on its net's signal balls' vias
@@ -387,7 +385,7 @@ def build(P, B):
             for r in T["refs"]:
                 C.none[r] = "%s is on %s balls of %s: capacitors stand on supply, track and via-only balls' vias" % (
                     c0["rail"], "/".join(kinds), B.ref)
-            continue
+            return
         guard = set(c0["balls"]) if c0["balls"] else None
         if guard:
             C.guard[t_i] = sorted(guard)
@@ -498,6 +496,11 @@ def build(P, B):
                 if KEEP is not None and per_key[key] >= KEEP:
                     continue
                 theta, org, S, kind, L, S2, gkind, gpath, glen, sxy, pc = e
+                csig = (theta, _r4(org), S, S2, gkind)
+                if csig in C.sigs[t_i]:                      # issue 186: already there (a widened type)
+                    got += 1
+                    per_key[key] += 1
+                    continue
                 rp0, gp0, court0 = shapes[theta]
                 rp, gp = rp0.moved(org), gp0.moved(org)
                 court = [(org[0] + x, org[1] + y) for x, y in court0]
@@ -535,13 +538,37 @@ def build(P, B):
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
+                C.sigs[t_i].add(csig)
                 got += 1
                 per_key[key] += 1
         if not T["cands"]:
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
                 C.none[r] = text
+
+    pr = cp["prune"]
+    prune = (pr["pair"] or None, pr["rail"] or None, pr["ground"] or None)     # None: keep all
+    C.members = []
+    for t_i, (key, members) in enumerate(types.items()):
+        c0 = members[0]
+        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
+             "cands": []}
+        C.types.append(T)
+        C.why[t_i] = collections.Counter()
+        C.members.append(members)
+        make(t_i, members, T, prune)
+    C.make = make
     return C
+
+
+def widen(C, t_i):
+    """Issue 186: every candidate of type t_i, none pruned (those it had stay; the new ones are appended). -> how many new."""
+    T = C.types[t_i]
+    n0 = len(C.cands)
+    if T["cands"]:
+        C.make(t_i, C.members[t_i], T, (None, None, None))
+    T.setdefault("widened", True)
+    return len(C.cands) - n0
 
 
 def _cost(P, rp, gp, rail_xy, depth):

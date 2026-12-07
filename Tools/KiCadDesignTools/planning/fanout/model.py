@@ -2133,8 +2133,17 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     count_mode = P.caps["solve"] == "count"                  # issue 186
     t_cap = data.cap_time(P, limit)
     warm, tried = (), {}
+    widened = []
     for rnd in range(P.caps["rounds"] + 1):
         placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm)
+        if count_mode and rnd == 0 and "objective" in pinfo:    # issue 186: the types left short, unpruned
+            placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo)
+            if widened:
+                cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
+                by_cell.clear()
+                for k, cs in cells_of.items():
+                    for c in cs:
+                        by_cell[c].add(k)
         chosen = pinfo.pop("caps")
         held = pinfo.pop("_held")
         if "objective" not in pinfo:                         # no solution in time: the supply vias as before, no capacitor
@@ -2202,9 +2211,51 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
         rec["bound"] = {"count": last.get("caps_bound"), "proven": bool(last.get("caps_proven"))}
         rec["tried"] = {str(k): n for k, n in sorted(tried.items())}
         rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
+        rec["widened"] = widened
         rec["seconds"] = round(time.time() - t0, 1)
         B.cap_fix = cap_fix(C, chosen)
     return placed, pinfo, plan, raw_c, counted, rec
+
+
+WIDEN_PASSES = 2        # issue 186: passes of unpruning the types left short (and their neighbours)
+
+
+def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
+    """Issue 186, [caps] solve = "count": the types the placing model left short get every candidate ([caps] prune
+    no longer applies to them: caps.widen), with the other types of their rails; a second pass also the types of the
+    placed capacitors whose squares meet a candidate of a short type. Each pass solves the placing model again from
+    the last solution (warm) and keeps it when it places no fewer. -> placed, pinfo, [{"types", "new", "placed",
+    "bound"}] per pass."""
+    out = []
+    done = set()
+    for p_ in range(WIDEN_PASSES):
+        chosen = pinfo["caps"]
+        n_of = collections.Counter(C.cands[k]["type"] for k in chosen)
+        short = [t for t, T in enumerate(C.types) if T["cands"] and n_of[t] < len(T["refs"])]
+        if not short:
+            break
+        rails = {C.types[t]["rail"] for t in short}
+        todo = set(short) | {t for t, T in enumerate(C.types) if T["rail"] in rails}
+        if p_:
+            cells = {c for t in short for k in C.types[t]["cands"] for c in C.cands[k]["cells"]}
+            todo |= {C.cands[k]["type"] for k in chosen if cells & set(C.cands[k]["cells"])}
+        todo = sorted(t for t in todo - done if C.types[t]["cands"])
+        if not todo:
+            break
+        done |= set(todo)
+        t0 = time.time()
+        new = sum(caps.widen(C, t) for t in todo)
+        secs = round(time.time() - t0, 1)
+        if not new:
+            out.append({"types": todo, "new": 0, "seconds": secs})
+            break
+        placed2, pinfo2 = place(P, B, share, t_cap, C, set(), keep=(placed0, pinfo0), warm=chosen)
+        got = len(pinfo2.get("caps", [])) if "objective" in pinfo2 else -1
+        out.append({"types": todo, "new": new, "seconds": secs, "placed": got, "bound": pinfo2.get("caps_bound"),
+                    "proven": pinfo2.get("caps_proven")})
+        if got >= len(chosen):
+            placed, pinfo = placed2, pinfo2
+    return placed, pinfo, out
 
 
 MOVE_TRIES = 3          # issue 186: the other positions a part tries before it gives way to a ball

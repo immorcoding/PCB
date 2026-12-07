@@ -225,6 +225,19 @@ def synthetic186(root, bad):
             or (n.get("blockers") or {}).get("caps") != placed:
         bad.append("bound: placed %s, bound %s, not %s (want 1, 1 proven, the other alone 1, blocked by the placed one)" % (placed, b, n))
     got["bound"] = "%s / proven %s, %s blocked by %s" % (b.get("count"), b.get("proven"), n.get("ref"), (n.get("blockers") or {}).get("caps"))
+    # limit: many parts on a checkerboard of VA and GND, [solve] cap_time far too short to prove the count: the bound is
+    # reported (at least what was placed), not proven, and every part not placed has its blockers
+    rows = "\n".join(" ".join([chr(65 + r)] + [("VA" if (r + c) % 2 else "GND") if 0 < r < 9 and 0 < c < 9 else "S%d" % (r * 10 + c)
+                                               for c in range(10)]) for r in range(10))
+    parts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 41)}
+    d, code, prod, _ = run(root, "limit", rows, fan('refs = ["C*"]', caps_=count, solve="cap_time = 0.05\n"), parts, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    b = K.get("bound") or {}
+    if b.get("count") is None or b["count"] < K["totals"]["placed"] or b.get("proven") \
+            or any("blockers" not in r for r in K["not"]) or not K["not"]:
+        bad.append("limit: placed %d, bound %s, not %d (want a bound not proven, at least the placed, blockers for each)" % (
+            K["totals"]["placed"], b, len(K["not"])))
+    got["limit"] = "%d placed of 40, bound %s (not proven)" % (K["totals"]["placed"], b.get("count"))
     return got
 
 
@@ -282,9 +295,9 @@ def main(argv):
             print("  " + b)
         return 1
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
-          "cap_diag %s / %s, signal %s / %s, bound %s; rk3568 %s" % (
+          "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
-        got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"),
+        got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
