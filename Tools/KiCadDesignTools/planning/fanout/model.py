@@ -915,14 +915,15 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         best = (xa, ia)
     if best is not None and C is not None:                   # (L) the types left short, their neighbourhood freed
         best = _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix)
-    if best is None:
+    top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
+    if best is None:                                         # nothing in time: the bound all the same
         M.obj = cost_obj
         for v, lb in saved.items():
             M.lb[v] = lb
-        info = dict(ia, caps_steps=steps)
+        info = dict(ia, caps_steps=steps, caps_count=0, caps_proven=False,
+                    caps_bound=top if a_bound is None else max(0, min(top, int(math.floor(a_bound + 1e-6)))))
         return None, info
     n = n_of(best[0])
-    top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
     bound = top if a_bound is None else int(math.floor(a_bound + 1e-6))     # none from A: the parts that have candidates
     bound = max(n, min(bound, top))
     proven = ia["status"] == 0 and xa is not None and bound == n
@@ -2044,7 +2045,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                 if (rs in rj and T["rail"] not in rj[rs]) or (gs in rj and T["gnd"] not in rj[gs]):
                     hit.add(cand_ref.get(j, "?"))
             vh = {"%s %s" % (vias[q], "+".join(at[q])) for q, allowed in r["forbid"].items() if q in vias and vias[q] not in allowed}
-            own = (vias.get(rs) == T["rail"] or r.get("signal")) and vias.get(gs) == T["gnd"]
+            own = bool((vias.get(rs) == T["rail"] or r.get("signal")) and vias.get(gs) == T["gnd"])
             no_via += not own
             caps_n.update(hit)
             via_n.update(vh)
@@ -2230,7 +2231,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
         held = pinfo.pop("_held")
         if "objective" not in pinfo:                         # no solution in time: the supply vias as before, no capacitor
             placed, chosen, held = placed0, [], set()
-            pinfo = dict(pinfo0, caps_status=pinfo["message"])
+            pinfo = dict(pinfo0, caps_status=pinfo["message"], **{k: pinfo[k] for k in ("caps_bound", "caps_proven", "caps_steps") if k in pinfo})
         plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)

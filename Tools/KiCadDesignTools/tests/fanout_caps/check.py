@@ -227,7 +227,7 @@ def synthetic186(root, bad):
     got["bound"] = "%s / proven %s, %s blocked by %s" % (b.get("count"), b.get("proven"), n.get("ref"), (n.get("blockers") or {}).get("caps"))
     # limit: many parts on a checkerboard of VA and GND, [solve] cap_time far too short to prove the count: the bound is
     # reported (at least what was placed), not proven, and every part not placed has its blockers
-    rows = "\n".join(" ".join([chr(65 + r)] + [("VA" if (r + c) % 2 else "GND") if 0 < r < 9 and 0 < c < 9 else "S%d" % (r * 10 + c)
+    rows = "\n".join(" ".join(["ABCDEFGHJK"[r]] +[("VA" if (r + c) % 2 else "GND") if 0 < r < 9 and 0 < c < 9 else "S%d" % (r * 10 + c)
                                                for c in range(10)]) for r in range(10))
     parts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 41)}
     d, code, prod, _ = run(root, "limit", rows, fan('refs = ["C*"]', caps_=count, solve="cap_time = 0.05\n"), parts, bad, (0, 1))
@@ -284,7 +284,7 @@ def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
-        got = synthetic(root, bad)
+        got = {} if "--only186" in argv else synthetic(root, bad)
         got.update(synthetic186(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
