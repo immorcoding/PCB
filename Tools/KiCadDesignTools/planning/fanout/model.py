@@ -869,30 +869,6 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     return best
 
 
-def _rocks(M, C, cv, keys, limit, seed, threads, steps):
-    """Issue 186 (R): the count of the parts larger than the smallest package alone (the smallest's candidates held
-    at 0), as the start of the full count: a 0603 needs a free 2.5 x 1.2 mm where a 0201 needs 1.1 x 0.6, and the
-    full count, every part worth one, fills the room with the small ones first (RK3568 SoC: the three 0603 never
-    placed). -> the chosen candidates of the larger types ([] when there is only one size)."""
-    area = {}
-    for k in keys:
-        b = C.cands[k].get("court_box")
-        a_ = 4 * b.hu * b.hv if b is not None else 0.0
-        area[C.cands[k]["type"]] = max(area.get(C.cands[k]["type"], 0.0), a_)
-    if len({round(a_, 3) for a_ in area.values()}) < 2:
-        return []
-    small = min(area.values()) + 1e-6
-    off = [k for k in keys if area[C.cands[k]["type"]] <= small]
-    old = {cv[k]: M.ub[cv[k]] for k in off}
-    for k in off:
-        M.ub[cv[k]] = 0.0
-    x_, i_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5)
-    for v, ub in old.items():
-        M.ub[v] = ub
-    steps.append(dict(i_, step="larger first"))
-    return [] if x_ is None else [k for k in keys if k not in off and x_[cv[k]] > 0.5]
-
-
 def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
     """Issue 186, [caps] solve = "count": the placing model with capacitors in two objectives. (W) with `warm` given:
     those candidates fixed, the count of the others: a solution to start from (HiGHS through scipy takes no start
@@ -928,8 +904,6 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         steps.append(dict(i_, step=step, fixed=len(ks)))
         return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
-    if not warm and C is not None:                           # (R) no start: the larger packages first
-        warm = _rocks(M, C, cv, keys, limit, seed, threads, steps)
     if warm:                                                 # (W)
         xw, iw = fixed_solve(warm, min(limit, WARM_TIME), "warm")
         if xw is not None:
@@ -2363,7 +2337,7 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
         if not new:
             out.append({"types": todo, "new": 0, "seconds": secs})
             break
-        placed2, pinfo2 = place(P, B, share, t_cap, C, set(), keep=(placed0, pinfo0))      # larger first again
+        placed2, pinfo2 = place(P, B, share, t_cap, C, set(), keep=(placed0, pinfo0), warm=chosen)
         got = len(pinfo2.get("caps", [])) if "objective" in pinfo2 else -1
         out.append({"types": todo, "new": new, "seconds": secs, "placed": got, "bound": pinfo2.get("caps_bound"),
                     "proven": pinfo2.get("caps_proven")})
