@@ -741,7 +741,8 @@ def draw_bga(P, B, D):
         Vc = dict(V, tmax=rpad if pad else rvia)
         # issue 178: the tracks the assignment left wide (a [[track]] wide = "unit" entry): their lanes and their 45
         # degree pieces at their width
-        wide_lane = {n: gi(B.balls[n].width) for n in paths if D["balls"][n].get("wide") and B.balls[n].width and gi(B.balls[n].width) > w}
+        # (the lane 2 grid units wider: the width step wants its width + 1 unit clear of a via, K142)
+        wide_lane = {n: gi(B.balls[n].width) + 2 for n in paths if D["balls"][n].get("wide") and B.balls[n].width and gi(B.balls[n].width) > w}
         if wide_lane:
             Vc["wx"] = {n: r2((W_ - w) / 2.0) for n, W_ in wide_lane.items()}
         if pair_own and MATES:                               # issue 171: their 45 degree pieces at the pitch too
@@ -1156,6 +1157,7 @@ def draw_bga(P, B, D):
     # issue 161: a supply that leaves as a track with a [[track]] width: that width where it is clear (decided first,
     # against the other leads at the widest they may take), else the rule area's track
     prefw = {n: gi(B.balls[n].width) for n in leads if B.balls[n].kind == "track" and B.balls[n].width}
+    units_drawn = {n for n in leads if B.balls[n].kind == "track" and B.balls[n].unit and D["balls"][n].get("wide")}    # issue 178
     decided = collections.defaultdict(list)
     units = collections.defaultdict(list)                    # issue 177: layer -> the pair units' two tracks
     for r in D.get("pairs", []):
@@ -1188,14 +1190,16 @@ def draw_bga(P, B, D):
             for onet, c, d2, oo in ix.near(_box(a, b2, reach)):
                 if onet == net:
                     continue
+                # issue 178: two small supplies of wide = "unit" entries keep the clearance from each other, not space
+                gap_ = s if owner in units_drawn and oo in units_drawn else spc
                 if oo in decided:                       # issue 161: a supply's track as it was drawn
                     for c2, d3, ow in decided[oo]:
-                        iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + spc + WIDE_GAP)     # issue 175: space
+                        iv = _near_seg(a, b2, c2, d3, W / 2.0 + ow / 2.0 + gap_ + WIDE_GAP)     # issue 175: space
                         if iv:
                             narrow.append(iv)
                     continue
                 if owner in prefw or oo in prefw:
-                    iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + spc + WIDE_GAP)
+                    iv = _near_seg(a, b2, c, d2, W / 2.0 + (prefw.get(oo) or wide or w) / 2.0 + gap_ + WIDE_GAP)
                 elif oo[5:] in in_pair and pw > (wide or w):        # issue 181: a pair wider than `wide` beside it
                     iv = _near_seg(a, b2, c, d2, W / 2.0 + pw / 2.0 + spc + WIDE_GAP)
                 else:
