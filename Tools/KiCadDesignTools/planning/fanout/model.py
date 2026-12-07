@@ -643,6 +643,9 @@ def _wide(M, B, z, w, capacity, fixed, least=None):
     return zt, jn
 
 
+join_side = data.join_side
+
+
 def _wide_feeds(B, L, z, zt, jn):
     """Issue 178: what the vias of layer L feed in: {(flow key, site): [(var, k)]} for the narrow class flows and the
     wide ones (wide_key), the join variables of L by the strip they fill, and the (ball, site) so fed (the others feed
@@ -1041,13 +1044,19 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if not classes and not wkeys:
             continue
         src = collections.defaultdict(list)
+        feedx = collections.defaultdict(list)
         for (k, s), terms in list(zl.items()) + list(wz.items()):
             row = []
             for q in B.feed(L, s):
                 x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
+                if jn:
+                    feedx[s, q].append((x, 1.0))
             M.con(row + [(var, -kk) for var, kk in terms], 0.0, 0.0)
+        for (lead, joiner, sl, sj, LL), v_ in jn.items():           # issue 178: a lead joined leaves its via away from
+            if LL == L:                                              # the joiner's side (else a 45 degree corner there)
+                M.con([t_ for q in join_side(B, sl, sj) for t_ in feedx.get((sl, q), [])] + [(v_, 1.0)], -INF, 1.0)
         extra = []
         rows = {}
 
@@ -1237,10 +1246,11 @@ def route(P, B, raw, ties=(), coupled=()):
     # of its own (its track is the lead's)
     ghosts_ = any(b.kind == "placeholder" for b in B.balls.values())
     B._wide_hard = set() if ghosts_ else {n for n, r in raw.items() if r.get("wide")}
-    B._jblock = collections.defaultdict(set)
+    B._jblock, B._jside = collections.defaultdict(set), collections.defaultdict(set)
     for n, r in raw.items():
         if r.get("join"):
             B._jblock[r["layer"]].add(data.join_strip(raw[r["join"]]["site"], r["site"]))
+            B._jside[r["join"]] |= set(join_side(B, tuple(raw[r["join"]]["site"]), tuple(r["site"])))
     route.wide = {}
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
@@ -1477,6 +1487,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     for n in movers:
         b = B.balls[n]
         nodes_of[n] = [s for s in b.corners() if s not in vias] if L == B.pad_layer else B.feed(L, b._site)
+        if n in getattr(B, "_jside", {}):                     # issue 178: a joined lead leaves away from the join
+            nodes_of[n] = [q for q in nodes_of[n] if q not in B._jside[n]]
     U = None
     if pl:
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},

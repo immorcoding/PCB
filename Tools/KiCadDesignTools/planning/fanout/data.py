@@ -1269,6 +1269,14 @@ def join_strip(s1, s2):
     return ((i, j - 1), (i, j)) if j == j2 else ((i - 1, j), (i, j))
 
 
+def join_side(B, sl, sj):
+    """Issue 178: the two lattice points by the lead's via site sl on the side of the joiner's site sj: the lead's
+    track may not start there (the join track and the lead's first piece would meet at 45 degrees on the via, which
+    DRC's corner rule reports: K68)."""
+    d = (sj[0] - sl[0], sj[1] - sl[1])
+    return [q for q in B.feed(None, sl) if (q[0] - sl[0] + 0.5) * d[0] + (q[1] - sl[1] + 0.5) * d[1] > 0]
+
+
 def join_cands(B):
     """Issue 178: the joins a [[track]] wide = "unit" entry with join = true allows: two balls of one net, neighbours
     (straight or diagonal), each with a via site of its own one pitch straight from one of the other's (both inside

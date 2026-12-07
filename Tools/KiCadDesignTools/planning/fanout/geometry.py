@@ -687,6 +687,9 @@ def draw_bga(P, B, D):
             nodes = [tuple(q) for q in d["nodes"]]
             site = tuple(d["via"]["site"]) if d["via"] else None
             feed = set(b.corners()) if pad else set(B.feed(L, site))
+            # issue 178: a joined lead does not start on the join's side of its via (a 45 degree corner on the via)
+            feed -= {q for o, do in D["balls"].items() if do.get("join") == name and do.get("via") and site
+                     for q in data.join_side(B, site, tuple(do["via"]["site"]))}
             while len(nodes) > 1 and nodes[1] in feed:       # a first step round its own pad or via: start beyond it
                 nodes = nodes[1:]
             paths[name], sites[name] = nodes, site

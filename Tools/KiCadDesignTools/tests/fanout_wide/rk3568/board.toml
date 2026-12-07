@@ -1,0 +1,15 @@
+# The RK3568 core board (branch probe/rk3568-tools, a255e51) cut to what the fan-out of U1 reads (issue 76 fixture; issue 178 uses it too)
+[board]
+name = "rk3568_wide"
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+[power]
+ground = "GND"
+nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_IMAGE", "VCCA1V8_PMU", "VCCA_1V8", "VCCIO4", "VCCIO6", "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VCC_3V3", "VDDA0V9_IMAGE", "VDDA0V9_PMU", "VDDA_0V9"]
+[[pairs.group]]
+name = "ddr3_pair"
+bases = ["DDR_DQS*", "DDR_CK"]
+skew = 0.15
+limit = 0.3048
+gap = { L1 = 0.15, L4 = 0.2, L6 = 0.15 }
+source = "#35 (intra-pair 6 / 12 mil); #46 (gaps L1 / L6 0.15, L4 0.20); uncoupled budget pending stage 4 / 6 (OPEN.md #34)"
