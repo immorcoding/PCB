@@ -126,7 +126,8 @@ def synthetic(root, bad):
         bad.append("exit: wide %s / %s, exits %s (want 0.6, 0.5)" % (D["balls"]["A1"].get("wide"), D["balls"]["B1"].get("wide"), ex))
     got["exit"] = "%s / %s" % tuple(ex)
     # join: two neighbours of one net, one track out
-    D, G = run(root, "join", ROWS % ("VS", "VS"), fan(keys='wide = "unit"\nexit_width = 0.45\njoin = true\n'), bad)
+    D, G = run(root, "join", ROWS % ("VS", "VS"), fan(keys='wide = "unit"\nexit_width = 0.45\njoin = true\n').replace(
+        "time = 60\n", "time = 60\nprove = \"all\"\n"), bad)       # the costs solved out (a join saves one track's length)
     j = D["small"]["joined"]
     jt = [t for t in G["tracks"] if t["role"] == "join"]
     if len(j) != 1 or len(jt) != 1 or G["left"] or D["left"] or G["practice"]["small"]["all"]["joined"] != 1:

@@ -268,7 +268,7 @@ def _meeting(T, names):
     return sorted(pairs, key=lambda pr: (index[pr[0]], index[pr[1]]))
 
 
-def embed(B, L, paths, sites, swap=True, need=None, keep=()):
+def embed(B, L, paths, sites, swap=True, need=None, keep=(), weight=None, room=None):
     """Every path of one layer, all flows together, laid out without crossings.
 
     paths: {ball: [nodes]}; sites: {ball: via site} (the layers other than the pad layer). The paths of one flow never
@@ -278,8 +278,27 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=()):
     from the other one); what cannot be undone that way is returned as crossings. The
     order of the tracks in every strip and at every sink then follows from where two paths part.
     -> (paths, lanes {ball: [[m, n] per step]} = the m-th of the n tracks in that strip, 0 the northern or western
-    one; slots {ball: [m, n]} at its sink, 0 the left one seen going out; crossings [{"layer", "node", "pos", "balls"}])."""
+    one; slots {ball: [m, n]} at its sink, 0 the left one seen going out; crossings [{"layer", "node", "pos", "balls"}]).
+    Issue 178: weight {ball: tracks it takes in a strip} (a wide track: k), room(a, b): a strip's room in tracks; a
+    change of tails that involves such a ball is taken only where every strip of the two new paths keeps its room."""
     paths = {n: [tuple(q) for q in p] for n, p in paths.items()}
+    weight = weight or {}
+    load = collections.Counter()
+    if weight:
+        for n, p in paths.items():
+            for a, b in zip(p, p[1:]):
+                load[min(a, b), max(a, b)] += weight.get(n, 1)
+
+    def fits(p, r, new_p, new_r):
+        if not weight or (p not in weight and r not in weight):
+            return True
+        after = collections.Counter(load)
+        for n, old, new in ((p, paths[p], new_p), (r, paths[r], new_r)):
+            for a, b in zip(old, old[1:]):
+                after[min(a, b), max(a, b)] -= weight.get(n, 1)
+            for a, b in zip(new, new[1:]):
+                after[min(a, b), max(a, b)] += weight.get(n, 1)
+        return all(after[e] <= room(*e) for e in {(min(a, b), max(a, b)) for new in (new_p, new_r) for a, b in zip(new, new[1:])})
     names = sorted(paths, key=lambda n: (B.balls[n].r, B.balls[n].c))
     for n in names:
         if len(set(paths[n])) != len(paths[n]):
@@ -301,7 +320,13 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=()):
                     new_p, new_r = paths[p][:ib + 1] + paths[r][jb + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
                 else:                                         # opposite ways: each turns off where the other came in
                     new_p, new_r = paths[p][:ia + 1] + paths[r][ja + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
-                if allowed(p, new_p) and allowed(r, new_r):
+                if allowed(p, new_p) and allowed(r, new_r) and fits(p, r, new_p, new_r):
+                    if weight:
+                        for n, old, new in ((p, paths[p], new_p), (r, paths[r], new_r)):
+                            for a, b in zip(old, old[1:]):
+                                load[min(a, b), max(a, b)] -= weight.get(n, 1)
+                            for a, b in zip(new, new[1:]):
+                                load[min(a, b), max(a, b)] += weight.get(n, 1)
                     paths[p], paths[r] = new_p, new_r
                     T[p], T[r] = trace(B, L, p, new_p, sites.get(p)), trace(B, L, r, new_r, sites.get(r))
                     done = True
@@ -353,6 +378,22 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=()):
         for m, n in enumerate(ordered(here, q)):
             slots[n] = [m, len(here)]
     return {n: [list(q) for q in paths[n]] for n in names}, lanes, slots, crossings
+
+
+def wide_room(B, L, own, names, vias, closed=()):
+    """Issue 178: embed()'s weight and room for layer L: {ball: k} of the balls whose track is a wide flow's ("wide:" in
+    own), and a strip's room in narrow tracks with the vias at `vias` (a join's strip, `closed`, none). -> (weight, room)
+    or (None, None) when no ball of `names` is wide."""
+    weight = {n: B.balls[n].unit for n in names if str(own.get(n, "")).startswith("wide:")}
+    if not weight:
+        return None, None
+
+    def room(a, b):
+        if (a, b) in closed or (a[0], a[1], 0) in vias or (b[0], b[1], 0) in vias:
+            return 0
+        fl, width = B.flank(L, a, b)
+        return B.caps(L, width)[sum(1 for k in fl if k in vias)]
+    return weight, room
 
 
 def _side_key(B, L, n):
@@ -686,7 +727,12 @@ def _build_bga(P, B, R):
     for L, per_cls in R["flows"].items():
         got, need, keep = layer_paths(B, L, per_cls, R["sinks"][L], R["start"], own, chosen, units.get(L, {}),
                                       lambda n: balls[n]["layer"] == L)
-        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep)
+        # issue 178: a wide track changes tails only where its strips keep their room (as the paths model's own layout)
+        wt, room = wide_room(B, L, own, got, {tuple(r["site"]) for r in R["balls"].values() if r.get("site")},
+                             {data.join_strip(R["balls"][r["join"]]["site"], r["site"]) for r in R["balls"].values()
+                              if r.get("join") and r.get("layer") == L})
+        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep,
+                                           weight=wt, room=room)
         crossings += cross
         for name, path in paths.items():
             d = balls[name]
