@@ -17,6 +17,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     time = 300                       # seconds per solve (one BGA, one pass); at the limit the best found is written
     prove = "count"                  # "count": stop once no more balls can get out (the same data then give the same
                                      # product on any machine); "all": go on until the costs are minimal too
+    cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
+                                     # solves (absent: 120, at most `time`)
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -101,16 +103,32 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     stub_width = 0.254               # the stub's width; where it does not keep the clearance to the other pad, the rule
                                      # area's narrowest track (the report counts those)
     in_pad = true                    # a via's centre may lie in the pad (only where the via's copper fits in the pad)
-    angles = [0, 45, 90, 135]        # the capacitors' turns tried (each also + 180: both polarities)
+    angles = [0, 45, 90, 135]        # the capacitors' turns tried (each also + 180: both polarities). Issue 186, per
+                                     # package: angles = { default = [0, 90], "0201" = [0, 45, 90, 135] }: a key names
+                                     # the footprints (the name after the library's ':') that hold it as a word
+                                     # ("0201": RK_0201, C_0201_0603Metric; not the latter's "0603") or, with * ? [,
+                                     # that match it; the others take default (absent: [0, 45, 90, 135]); a footprint
+                                     # two keys name is refused
     per_via = { rail = 1, ground = 2 }   # capacitor pads on one via at most
     signal_rings = 4                 # the outermost rings whose back layer is the signals': a candidate reaching into them
                                      # pays [cost] cap_ring
     rounds = 3                       # rounds of moving the capacitors when the signals lose balls by them
+    prune = { pair = 2, rail = 6, ground = 2 }   # (issue 186) the candidates kept (the cheapest that pass) per pair of
+                                     # rail and ground via site, per rail via site, and the ground ways per position;
+                                     # 0 keeps all (more candidates, a longer build and solve)
+    solve = "one"                    # (issue 186) "one": the placing model's one objective, cap less each one's cost (as
+                                     # issue 76); "count": the most capacitors first (its bound in the product: no
+                                     # choice of the candidates places more; proven or at the time limit), then their
+                                     # cost with that count held; each round starts from the last one's capacitors; a
+                                     # part tries other positions before it gives way to a ball; each part not placed
+                                     # is judged alone (how many of its type fit with no other capacitor) and its
+                                     # blockers listed (the placed parts, the other nets' vias)
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                      # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
     cap_stub = 5.0                   # per mm of stub
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
+    cap_diag = 0.0                   # (issue 186) per capacitor turned by 45 degrees
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -207,6 +225,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (planning.bga_dump). Not on the board, no ground pad, no footprint: refused naming it
     balls = ["H12", "G11"]           # optional: these capacitors guard one of these balls each (its own via)
     within = 1.0                     # optional: the rail pad's stub to that via at most this long (default stub_max)
+    signal = true                    # (issue 186) optional: parts whose rail is a signal net (a reference voltage) stand
+                                     # on the via of one of its signal balls; that ball then leaves by that via or is
+                                     # left (the back-off moves the part). Absent: such a part is not placed (`site`)
                                      # The place step leaves these parts to the fan-out (a position in place.toml for
                                      # one of them is refused); the route step's draw places them (planning.fanout.draw)
     [[bga.U1.via_only]]              # (issue 153) signal balls that only need a via (no track end): each takes a via

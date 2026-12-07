@@ -432,7 +432,8 @@ def caps_item(P, B, b, cu, rect, fail):
             k = cu.pad_key[id(p)]
             poly = [tuple(q) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])])]
             got = cu.reach(p.net, ("p", k), lambda x: x[0] == "s")
-            stub_segs |= {k_ for t, k_ in got if t == "s"}
+            if not (c.get("signal") and p.net == c["rail"]):    # issue 186: a signal's own track there is no stub
+                stub_segs |= {k_ for t, k_ in got if t == "s"}
             way = None                                       # in, else touch, else a stub to a via
             near = [cu.vias[k_] for k_ in cu.by_net[p.net]["v"] if abs(cu.vias[k_][1][0] - p.pos[0]) < 2 and abs(cu.vias[k_][1][1] - p.pos[1]) < 2]
             if any(caps.in_poly(q, poly) for _, q, d, _h in near):

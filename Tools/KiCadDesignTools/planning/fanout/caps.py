@@ -33,6 +33,11 @@ Per candidate:
 A candidate that meets something fixed (a site closed for the rail or ground net, a via site of a pinned signal ball
 that it would close, another part's courtyard) is not kept. Capacitors of one entry, footprint and pair of nets are
 one type: one candidate list, the model places up to that many of it (no symmetric copies).
+
+Issue 186: the turns are data.cap_angles (per package with a [caps] angles table); [cost] cap_diag is added to a
+candidate turned by 45 degrees; the pruning is [caps] prune (0: keep all); an entry with signal = true whose rail is on
+signal balls of the BGA stands on those balls' via sites (the candidate carries "signal": the main model then makes
+that ball leave by that site).
 """
 import collections, heapq, math
 

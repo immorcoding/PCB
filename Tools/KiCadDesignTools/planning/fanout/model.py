@@ -143,6 +143,14 @@ the lead's (its source less jn). The paths (route) take the assignment's joins a
 joiner without a path), keep its wide tracks above every placeholder (a kept pair unit's price) and make the others
 wide where that costs less than [cost] thin; each narrow one has its reason from its layer solved once more with it
 forced wide (why_thin): "room", "ball" (the balls it would cost, placeholders too), "time", "cost".
+
+Issue 186, only with its keys (without them the model is as issue 76 had it, byte for byte): [caps] angles per package
+and [cost] cap_diag (caps.py), [caps] prune (caps.py, how many candidates are kept), [solve] cap_time (the placing
+model's seconds), a [[cap]] entry's signal = true (caps.py offers the via sites of its net's signal balls; `_place_caps`
+asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and [caps] solve
+= "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
+capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
+placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`).
 """
 import collections, json, math, os, re, sys, time, warnings
 
