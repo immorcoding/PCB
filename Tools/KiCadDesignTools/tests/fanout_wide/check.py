@@ -29,7 +29,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    check and the geometry step draws it with no finding; the numbers stored beside it (numbers.json: real balls out,
    pair units, placeholders out, small supplies wide / narrow / joined, on L3, the share of their length in the field
    at 0.2 or wider, the exit median) hold, and the real balls out and the pair units are not below those of the same
-   data without the new keys (`before` in numbers.json); the official boards' numbers are fan.toml [reference.U1]
+   U1 data without the new keys (`before` in numbers.json: the core board copy's U1 solved by origin/main, 115 / 115 and
+   5; its placeholders, 268, are listed, not held: K162); the official boards' numbers are fan.toml [reference.U1]
    small (listed beside ours). --full solves it again (a few minutes), --full --store rewrites both.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -192,7 +193,7 @@ def rk3568(bad, full, store):
     want = json.load(open(npath, encoding="utf-8")) if os.path.isfile(npath) else {}
     before = want.get("before") or {}
     for k in ("real", "pairs_unit"):
-        if before and (mine[k] or 0) < before.get(k, 0):
+        if before and (mine[k] or 0) < before.get(k, 0):     # (placeholders: listed beside, K162)
             bad.append("rk3568: %s %s, without the new keys %s" % (k, mine[k], before[k]))
     if mine["geometry_findings"]:
         bad.append("rk3568: geometry findings %s" % [p["text"] for p in gp["bga"]["U1"]["problems"]][:5])

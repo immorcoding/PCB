@@ -10,5 +10,10 @@
  "at_width": 0.2506,
  "exit_median": 0.45,
  "geometry_findings": 4,
- "before": {}
+ "before": {
+  "real": 115,
+  "pairs_unit": 5,
+  "placeholders": 268,
+  "source": "the same U1 data without the new keys: core board copy a255e51 + pair_width, origin/main 9c99aa1"
+ }
 }
