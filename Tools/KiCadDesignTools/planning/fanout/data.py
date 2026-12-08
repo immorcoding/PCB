@@ -802,8 +802,8 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if not isinstance(P.solve["small_first"], bool):          # issue 188
-        raise FanError("%s: [solve] small_first = %r (true or false)" % (fan_path, P.solve["small_first"]))
+    if P.solve["small_first"] not in (True, False, "after_count"):      # issue 188
+        raise FanError("%s: [solve] small_first = %r (true, false or \"after_count\")" % (fan_path, P.solve["small_first"]))
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
