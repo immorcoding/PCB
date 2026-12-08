@@ -886,6 +886,20 @@ def small_first_record(B, balls, S, ghosts=None):
     power = [L for L in B.layers if L not in B.sig_layers]
     if power:
         rec["power"] = {L: [n for n in out if balls[n]["layer"] == L] for L in power}
+    # the vias that hold each thin start (the other balls' vias at the sides of the strips it crosses thin)
+    at = collections.defaultdict(list)
+    for n, d in balls.items():
+        if d["via"]:
+            at[tuple(d["via"]["site"])].append(n)
+    for t in rec["thin"]:
+        d = balls[t["ball"]]
+        nd = [tuple(q) for q in d["nodes"] or []]
+        k = len(nd) - 1 if t["steps"] is None else t["steps"]
+        held = set()
+        for a, c in zip(nd[:k + 1], nd[1:k + 1]):
+            fl, _ = B.flank(d["layer"], min(a, c), max(a, c))
+            held |= {m for s in fl for m in at.get(s, []) if B.balls[m].net != B.balls[t["ball"]].net}
+        t["held_by"] = sorted(held, key=lambda m: (B.balls[m].r, B.balls[m].c))
     if ghosts and ghosts.get("small"):
         rec["placeholders"] = {k: ghosts["small"][k] for k in ("lost", "freed", "by", "other")}
     return rec
@@ -1599,8 +1613,14 @@ def report(P, prod, problems=()):
             if Q["joined"]:
                 w("  并线：" + "，".join("%s ← %s（%s）" % (a, b_, "同一过孔" if k == "ball" else "线到前者的过孔") for a, b_, k in Q["joined"]))
             if Q["thin"]:
-                w("  模型里细起始段（到档宽前的步数）：" + "，".join("%s %s" % (t["ball"], t["steps"] if t["steps"] is not None else "到边都细")
-                                                       for t in Q["thin"]))
+                w("  模型里细起始段（到档宽前的步数；挡它的过孔）：" + "，".join("%s %s（%s）" % (
+                    t["ball"], t["steps"] if t["steps"] is not None else "到边都细", "、".join(t.get("held_by") or []) or "-") for t in Q["thin"]))
+            G_ = lv.get("guided")
+            if G_:
+                w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (
+                    G_["ideal"]["seconds"], G_["ideal"].get("thin", "-"), G_["F"], G_["count"]["N"], G_["count"]["seconds"],
+                    G_["in_F"]["before"], G_["in_F"]["after"], (G_.get("fewest") or {}).get("seconds", "-"),
+                    "：" + "、".join(G_["in_F"]["balls"]) if G_["in_F"]["balls"] else ""))
             for L, names in (Q.get("power") or {}).items():
                 w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
             G_ = Q.get("placeholders")

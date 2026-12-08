@@ -187,6 +187,16 @@ def synthetic(root, bad):
         bad.append("after_count: placeholders %s, count with them %s, the small level's placeholders %s, at class width %s" % (
             ga, tot, lv.get("ghosts"), at_cls))
     got["after"] = "count 3 (2 real + 1 placeholder) kept, placeholder %d / 1, %s small supplies at class width" % (ga, at_cls)
+    # guided (third round): the same three rows, the placeholder kept off the sites the class width wants free
+    D, G, _ = run(root, "guided", rows3, text3.replace("small_first = \"after_count\"", "small_first = \"guided\""), bad)
+    lv = (D.get("small_first") or {}).get("level") or {}
+    gd = lv.get("guided") or {}
+    gg = D["solve"]["placeholders"]["out"]
+    at_g = (pf(G).get("all") or {}).get("at_class")
+    if gg != 1 or (gd.get("count") or {}).get("N") != 3 or not gd.get("F") or (gd.get("in_F") or {}).get("after") != 0 or at_g != 2:
+        bad.append("guided: placeholders %s, steps %s, at class width %s" % (gg, gd, at_g))
+    got["guided"] = "N 3, F %s sites, vias in F %s -> %s, placeholder %d / 1, %s at class width" % (
+        gd.get("F"), (gd.get("in_F") or {}).get("before"), (gd.get("in_F") or {}).get("after"), gg, at_g)
     # spare (D): a signal ball of a [[group]] with spare = true: planned as a placeholder, drawn as a signal
     textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\nspare = true\n'
     D, G, _ = run(root, "spare", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
@@ -228,8 +238,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; spare %s; refused %d" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["spare"], got["refused"]))
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; spare %s; refused %d" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["spare"], got["refused"]))
     return 0
 
 

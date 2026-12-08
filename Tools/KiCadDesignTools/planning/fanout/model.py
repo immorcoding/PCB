@@ -1288,7 +1288,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     return cv, held
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None, fmin=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
@@ -1683,6 +1683,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if floor:                                                # issue 188 "after_count": the real balls' count kept
         gv = _ghost_vars(B, t, z)
         M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values()) if var not in gv], float(floor["real"]), INF)
+    if fmin is not None:                                     # issue 188 "guided": the count held, the fewest vias at the
+        M.obj = [0.0] * len(M.obj)                           # sites the small supplies' class width wants free
+        M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values())], float(fmin["count"]), INF)
+        for s_ in sorted(fmin["sites"]):
+            if s_ in v:
+                M.obj[v[s_]] += 1.0
     if smode == "solve":                                     # issue 188: the small level's count and objective
         return _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, sterms)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
@@ -2535,7 +2541,7 @@ def placeholders(P, B, raw, rec, kept, limit):
                                B.ring(B.balls[n].c, B.balls[n].r) for n in ghosts if r.get(n, {}).get("layer") and r[n].get("site")).items())}}
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
-        after = P.solve["small_first"] == "after_count"      # issue 188 (C): the layers' solve runs at the time limit too
+        after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
         if raw2 is not None and (info["status"] == 0 or after):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
                                  least={"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]})
@@ -2560,6 +2566,79 @@ def placeholders(P, B, raw, rec, kept, limit):
         least["after"] = tally(out)
         res["least"] = least
     return out, res
+
+
+def want_free(B, fx, vias):
+    """Issue 188 "guided": the via sites the small supplies' class-width tracks of fx (small_fix) want free: each strip of
+    a path past its thin start whose sides would hold more vias than its width leaves room for (data.max_vias) wants its
+    empty sides free (vias: the sites that held a via in that solve; the supply's own via never counts)."""
+    F = set()
+    for n, r in fx["balls"].items():
+        if not r.get("nodes") or r["thin"] is None:
+            continue
+        nd = [tuple(q) for q in r["nodes"]]
+        own = tuple(r["site"]) if r.get("site") else None
+        for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
+            fl, width = B.flank(r["layer"], min(p_, q_), max(p_, q_))
+            m = max_vias(B, B.balls[n].width, width)
+            if m >= 2:
+                continue
+            F |= {k for k in fl if k != own and (m <= 0 or k not in vias)}
+    return F
+
+
+def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
+    """Issue 188, [solve] small_first = "guided" (third round). The placeholders never enter the small level:
+    1. the small level alone (the placeholders out of it, as small_first = true) only to learn the sites its class-width
+       tracks want free (want_free: F), nothing fixed;
+    2. the real balls and the placeholders counted together (the real balls' count held): N; then, the count held at N,
+       the fewest vias of any net at the sites of F (`fmin`);
+    3. the small level again with the placeholders held where step 2 put them (their via sites and layers pinned:
+       `hold`), so that their count holds by construction.
+    The placeholders are of kind "placeholder" during the call (the caller's). -> raw_s, info_s, the record, the
+    placeholders' pins (None without a step-3 solution)."""
+    steps = {}
+    for g in ghosts_:
+        B.balls[g].kind = "nc"
+    try:
+        raw1, info1 = assign(P, B, share, set(placed), limit, False, plan, small={"count": counted["out"]})
+    finally:
+        for g in ghosts_:
+            B.balls[g].kind = "placeholder"
+    steps["ideal"] = {k: info1[k] for k in ("status", "seconds", "vars")}
+    F = set()
+    if raw1 is not None:
+        fx = small_fix(B, raw1, info1)
+        F = want_free(B, fx, {tuple(r["site"]) for r in raw1.values() if r.get("site")})
+        steps["ideal"].update(thin=info1["small"]["thin"], thin_mm=info1["small"]["thin_mm"])
+    steps["F"] = len(F)
+    count_of = lambda r: sum(1 for n, x in (r or {}).items() if x["layer"] or (B.balls[n].kind == "via" and x["site"]))
+    raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
+    N = count_of(raw_t)
+    steps["count"] = {"N": N, "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
+                      "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
+    base = raw_t
+    if F and raw_t is not None:
+        raw_f, info_f = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]}, fmin={"sites": F, "count": N})
+        steps["fewest"] = {"status": info_f["status"], "seconds": info_f["seconds"]}
+        if raw_f is not None and count_of(raw_f) >= N:
+            base = raw_f
+    in_f = sorted(n for n, x in (base or {}).items() if x.get("site") and tuple(x["site"]) in F)
+    steps["in_F"] = {"before": sum(1 for n, x in (raw_t or {}).items() if x.get("site") and tuple(x["site"]) in F), "after": len(in_f),
+                     "balls": in_f}
+    if base is None:
+        return None, info_t, {"status": info_t["status"], "message": "no count", "seconds": info_t["seconds"], "vars": info_t["vars"],
+                              "cons": info_t["cons"], "guided": steps}, None
+    pin = {g: base.get(g) for g in ghosts_}
+    raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan, small={"count": counted["out"]}, hold=pin)
+    rec = {k: info_s[k] for k in ("status", "message", "seconds", "vars", "cons")}
+    rec["guided"] = steps
+    if raw_s is None:
+        return None, info_s, rec, None
+    B._small = small_fix(B, raw_s, info_s)
+    rec.update({k: info_s["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=out(raw_s), kept=len(B._small["balls"]),
+               ghosts=sum(1 for g in ghosts_ if (raw_s.get(g) or {}).get("layer")))
+    return raw_s, info_s, rec, pin
 
 
 def _real(P, B, share_mode, limit, capacity):
@@ -2592,20 +2671,23 @@ def _real(P, B, share_mode, limit, capacity):
             counted["out"] = out(raw_c)
         small_rec = raw_s = info_s = None
         ghosts_ = sorted(getattr(B, "_ghost_names", ()) or ())
-        after = P.solve["small_first"] == "after_count" and bool(ghosts_) and counted is not None
+        mode_ = P.solve["small_first"]
+        after = mode_ in ("after_count", "guided") and bool(ghosts_) and counted is not None
         total, pin_ = None, None
         if after:                                            # issue 188 (A): the placeholders take part from here on
             for g in ghosts_:
                 B.balls[g].kind = "placeholder"
         try:
-            if after:
+            if after and mode_ == "guided":                  # issue 188, third round
+                raw_s, info_s, small_rec, pin_ = _guided(P, B, share, placed, limit, plan, counted, ghosts_, out)
+            if after and mode_ != "guided":
                 # issue 188 (A): the count of the real balls and the placeholders together, nothing fixed (the real
                 # balls' own count held): the small level keeps it
                 raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
                 n_t = sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
                 total = {"count": n_t, "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")),
                          "status": info_t["status"], "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-            if B.small_first and counted is not None:
+            if B.small_first and counted is not None and not (after and mode_ == "guided"):
                 # issue 188: the small supplies' level: after the count, before the costs; what it decides stays (B._small)
                 raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan,
                                        small={"count": counted["out"], "total": total["count"] if total else None})
