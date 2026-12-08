@@ -171,9 +171,9 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
          "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
-         "pad_block": "垫块里有别的网络的线（issue 196 第 2 部分）",
+         "pad_block": "垫块里有别的网络的线或焊盘（issue 196 第 2 部分及后续）",
          "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔",
-         "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
+         "neck": "电源块里有过孔到球区边的最宽通路不到 neck，或块里有别的网络的线"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -440,6 +440,17 @@ def board_parts(b):
     return out
 
 
+def _depth(poly, pb, B):
+    """Issue 196 follow-up: how far a pad reaches into a pad block (the deepest corner, mm; 0 when only an edge)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    best = 0.0
+    for q in poly:
+        p = (q[0] - B.centre[0], q[1] - B.centre[1])
+        if pb["region"]._in(p, 0.0):
+            best = max(best, min(caps.seg_pt(p, a, e) for bp in pb["polys"] for a, e in zip(bp, bp[1:] + bp[:1])))
+    return best
+
+
 def caps_item(P, B, b, cu, rect, fail):
     """Issue 76, the item `caps`: the capacitors of the [[bga.<ref>.cap]] entries that stand on the side opposite the
     balls within the rule area: each pad joined to a via of its net (the via's centre in the pad, its copper over the
@@ -485,6 +496,14 @@ def caps_item(P, B, b, cu, rect, fail):
                                                       for q in poly):
                 way = "block"                                # issue 196 part 2: on its pad block (the zone joins it)
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
+            for bnet, pb_ in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 follow-up: a pad of
+                if bnet == p.net:                                                       # another net off the block
+                    continue
+                d_ = min(caps.poly_dist(poly, [(x + B.centre[0], y + B.centre[1]) for x, y in bp]) for bp in pb_["polys"])
+                if d_ < s - EPS:
+                    fail["pad_block"].append({"net": bnet, "what": "pad %s.%s of %s %s the pad block (clearance %g)" % (
+                        c["ref"], p.num, p.net, "%.3f mm inside" % _depth(poly, pb_, B) if d_ <= 0 else "%.3f mm from" % d_, s),
+                        "pos": pt(p.pos)})
             hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
                    (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
             for k_ in hit[:1]:
@@ -1692,6 +1711,8 @@ def report(res):
                     w("  %s %s：%d / %d 个过孔不到 %g，最窄 %s mm（%s），卡在 %s %s" % (
                         f["layer"], f["net"], f["below"], f["of"], f["neck"], f["least"], f["via"], " 和 ".join(f["between"]) or "-",
                         "(%.3f, %.3f)" % tuple(f["at"]) if f["at"] else ""))
+                    if f.get("tracks"):                      # issue 196 follow-up
+                        w("    块里有别的网络的线 %d 根：%s" % (len(f["tracks"]), "，".join(f["tracks"][:12])))
                 elif k == "ratio":
                     w("  %s：%d 个球，过孔 %d 个，要 %d 个（差 %d）" % (f["net"], f["balls"], f["vias"], f["need"], f["need"] - f["vias"]))
                 elif k == "per_via":

@@ -51,6 +51,10 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
                               ball on it)}},
     "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
+    "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
+    take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
+    layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
+    redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}],
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -99,7 +103,9 @@ Issue 196, only with its keys: a channel of mode "one_side" has "net", "sides" {
 with another net's via]}, "free" (the side kept free) and "left_beside" (balls left, or supplies without a via, with a
 corner on the free side; the report says they fail); the product check fails a one-sided channel with other nets'
 vias (the fill's too) on both sides. With a [[block]] that has `neck`, "power": [{"net", "layer", "neck", "vias",
-"least", "via", "at", "between", "below", "median", "outside", "values"}] (planning.fanout.neck, after the fill).
+"least", "via", "at", "between", "below", "median", "outside", "values", "tracks"}] (planning.fanout.neck, after the
+fill; since the issue 196 follow-up the other nets' tracks on the block's layer cut it as its vias do, "tracks" the
+ones with copper in it).
 
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
@@ -499,12 +505,13 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
 WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
        "room": "这些过孔位下没有成对出到规则区边的路（几何上不可能）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出",
        "ball": "成对出就有别的球出不来", "time": "路径求解到时间上限", "layout": "成对的路有，排出来仍交叉或掉头（缺陷）",
-       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）"}
+       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）", "budget": "路径一步的时间（route_time）用完，没问"}
 
 
 THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含占位）出不来", "time": "路径求解到时间上限",
             "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）",
-            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉"}     # issue 178
+            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉",       # issue 178
+            "budget": "路径一步的时间（route_time）用完，没问"}                                # issue 196 follow-up
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
@@ -830,6 +837,8 @@ def _build_bga(P, B, R):
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
+    if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
+        D["route_cut"] = R["route_cut"]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -840,6 +849,9 @@ def _build_bga(P, B, R):
         D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
                           "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
                          for r in B.reserves]
+    if getattr(B, "block_edges", None) or getattr(B, "block_open", None):    # issue 196 follow-up
+        D["blocks_closed"] = {"edges": {L: len(e) for L, e in sorted(B.block_edges.items())},
+                              "open": [{"net": k[0], "layer": k[1], "pinned": v} for k, v in sorted(B.block_open.items())]}
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
@@ -965,6 +977,8 @@ def cap_records(P, B, C, balls, by_site):
     out = {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": data.caps_values(P)}
+    if "near_block" in C:                                    # issue 196 follow-up
+        out["near_block"] = C["near_block"]
     if "bound" in C:                                         # issue 186: [caps] solve = "count"
         out["bound"] = C["bound"]
     if P.caps["gap"]:                                        # issue 186, third round: pad centre to its via centre
@@ -998,7 +1012,8 @@ def verify_caps(B, D, say):
     centre in the pad, its copper over the pad's edge, or a stub from inside the pad to the via's centre); no via of
     another net nearer a pad or stub than the rule area's clearance (hole to copper), none inside a courtyard but of
     the capacitor's two nets (the placeholders' planned vias counted); no two courtyards overlapping; no other net's
-    path on the capacitors' layer through a courtyard."""
+    path on the capacitors' layer through a courtyard; issue 196 follow-up: no pad nearer than the clearance to another
+    net's pad block."""
     from Tools.KiCadDesignTools.planning.fanout import caps
     K = D.get("capacitors")
     if not K:
@@ -1009,6 +1024,11 @@ def verify_caps(B, D, say):
     vias = [(tuple(v["pos"]), v["net"]) for v in D["vias"]]
     for r in K["placed"]:
         court = [tuple(p) for p in r["court"]]
+        hit = caps.near_block(B, {k: cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")},
+                              {k: r[k]["net"] for k in ("rail_pad", "gnd_pad")}, R["clearance"])
+        if hit is not None:                                  # issue 196 follow-up
+            say("caps: %s pad %s (%s): %.3f mm from the pad block of %s (clearance %g)" % (
+                r["ref"], r[hit[0]]["num"], r[hit[0]]["net"], hit[2], hit[1], R["clearance"]))
         for k in ("rail_pad", "gnd_pad"):
             p = r[k]
             box = cap_box(p["box"])
@@ -1481,9 +1501,19 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+    if "route_cut" in D:                                     # issue 196 follow-up
+        w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
+            "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
+                                       "why_split": "问差分对为什么拆开"}[c["what"]], " " + c["ball"] if c.get("ball") else "")
+            for c in D["route_cut"]) or "无"))
     if D.get("ties"):
         w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
             "%s-%s%s" % (t["balls"][0], t["balls"][1], "（斜，经 %s）" % t["site"] if "site" in t else "") for t in D["ties"])))
+    if D.get("blocks_closed"):                               # issue 196 follow-up
+        Q = D["blocks_closed"]
+        w("铜皮块里不许走别的网络的线：关掉的格边 %s%s" % ("，".join("%s %d 条" % kv for kv in Q["edges"].items()) or "无",
+                                           "；因钉住的球留着没关的块：" + "，".join("%s %s（%s）" % (o["net"], o["layer"], " ".join(o["pinned"]))
+                                                                  for o in Q["open"]) if Q["open"] else ""))
     for r in D.get("reserves", []):
         w("给背面焊盘留的过孔位 %s %s：%d 个位，%s" % (r["net"], r["rect"], len(r["sites"]),
                                          "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))
@@ -1516,6 +1546,8 @@ def _report_caps(w, P, B, D):
     w("背面电容（%s 面，%s 层）：清单 %d 颗，摆上 %d 颗；焊盘接过孔 孔在焊盘内 %d、搭接 %d、短线 %d；进到最外 %d 圈的 %d 颗；"
       "候选位 %d 个%s" % (K["side"], K["layer"], T["wanted"], T["placed"], T["in"], T["touch"], T["stub"], P.caps["signal_rings"],
                        T["in_rings"], K["candidates"], "；短线退到最窄线宽的 %d 颗" % T["narrow_stubs"] if T["narrow_stubs"] else ""))
+    if "near_block" in K:                                    # issue 196 follow-up
+        w("  焊盘离别的网络的垫块不到间距、不要的位置 %d 个" % K["near_block"])
     if K.get("baseline"):
         w("  不带电容的计数解出得去 %d 个；各轮：%s" % (K["baseline"]["out"], "；".join(
             "%s 摆 %d、出 %d%s" % (_cap_round(r), r["placed"], r["out"],

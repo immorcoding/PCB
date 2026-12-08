@@ -19,6 +19,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
+    route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
+                                     # of its solves at most what is left (at least 30 s while some is left); once it is
+                                     # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
+                                     # last result and the "why not wide / why split" solves are skipped ("why":
+                                     # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
                                      # after the counting solve (and the capacitors) the small supplies alone are decided
                                      # (model.py: at least the count's real balls out; most tracks at their class width,
@@ -337,12 +342,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the geometry step's self-check and the fan-out check fail it (`neck`), the fill
                                      # does not take it below (neck.py). A block entry with none of rects, layer, gap,
                                      # neck is as before
+                                     # (issue 196 follow-up) a block of rects / layer / gap / neck is closed to every
+                                     # other net's track on its layer: the lattice edges in it or nearer than a track's
+                                     # room, and the ends beyond the field's edge in it (`_block_edges`); a ball of
+                                     # another net pinned to that layer with a via site within two pitches of the block
+                                     # leaves it open (the pin wins, the product lists it, "blocks_closed"). `neck`
+                                     # counts the other nets' tracks on the layer as cut-outs too (half the track plus
+                                     # the clearance), and the check items `neck` fail a block with one in it
                                      # (issue 196 part 2) a block whose layer is the back-side capacitors' layer is a pad
                                      # block: no neck and no hold on the net's via sites; the net's [[cap]] parts may
                                      # stand with their supply pad on it (the whole pad at least `margin` inside, no via
                                      # of their own, no per_via; the ground pad as before), at least `vias` vias of the
                                      # net inside it (default 1), no other net's track on that layer through it; the
-                                     # draw step makes it a zone of the net (named fanout-pad:<net>, not filled)
+                                     # draw step makes it a zone of the net (named fanout-pad:<net>, not filled); since
+                                     # the follow-up no pad of another net nearer to it than the clearance (such
+                                     # positions are left out, counted as "near_block")
     vias = 1                         # (issue 196 part 2, pad blocks only) the net's vias inside the block at least
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
@@ -476,7 +490,8 @@ PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitc
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
-         "small_first": False}                                                          # issue 188
+         "small_first": False,                                                          # issue 188
+         "route_time": None}                                                            # issue 196 follow-up
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -907,6 +922,9 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    rt = P.solve["route_time"]                               # issue 196 follow-up
+    if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
+        raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
     if P.solve["small_first"] not in (True, False, "after_count", "guided", "must"):      # issue 188
         raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
     st_ = P.cost["small_tight"]
@@ -1471,6 +1489,7 @@ def _bga(P, ref, spec, geo, fan):
                 continue
             b.layers = [L for L in b.layers if L != cl]
             B.clear_off.append(name)
+    _block_edges(B)                                          # issue 196 follow-up: no other net's track in a block
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}
@@ -1682,6 +1701,46 @@ def ball_joins(B):
                 if len(s) == 2 and s in o.sites:
                     out.append((name, o.name, tuple(s)))
     return out
+
+
+def _block_edges(B):
+    """Issue 196 follow-up: B.block_edges {layer: {(a, b)}}, the lattice edges of each block's layer that lie in the
+    block or nearer to its edge than a track's room (half the track, the clearance and the lane a track may stand off
+    its edge's line, as caps.py closes the capacitors' layer for a pad block): no track of another net there (the
+    block's own net leaves by its plane). A block one of whose layer's [[pin]] balls (another net, pinned to that
+    layer) has a via site within two pitches of it is left open: the pin wins, listed in B.block_open
+    {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
+    as near to it, no track ends there (a via at the field's edge feeds such a node straight, without an edge)."""
+    B.block_edges, B.block_open, B.block_rims = {}, {}, {}
+    if not getattr(B, "regions", None):
+        return
+    clr, tr = B.rules["clearance"], B.track
+    pitch = min(B.px, B.py)
+    keep = clr + tr / 2 + max(0.0, pitch / 2 - tr / 2 - clr / 2)
+    for (net, L), reg in sorted(B.regions.items()):
+        x0, y0, x1, y1 = reg.box
+        m = 2 * pitch
+        pinned = sorted((n for n, b in B.balls.items() if b.net != net and b.pin and b.pin.get("layer") == L
+                         and any(x0 - m <= B.via_xy(s)[0] <= x1 + m and y0 - m <= B.via_xy(s)[1] <= y1 + m for s in b.corners())),
+                        key=_ref_key)
+        if pinned:
+            B.block_open[net, L] = pinned
+            continue
+        pos = B.site_xy if L == B.pad_layer else B.xy
+        got = B.block_edges.setdefault(L, set())
+        for a, b in B.edges(L):
+            pa, pb = pos(*a), pos(*b)
+            if max(pa[0], pb[0]) < x0 - keep - pitch or min(pa[0], pb[0]) > x1 + keep + pitch \
+                    or max(pa[1], pb[1]) < y0 - keep - pitch or min(pa[1], pb[1]) > y1 + keep + pitch:
+                continue
+            if reg._in(pa, 0.0) or reg._in(pb, 0.0) or reg.clear_seg(pa, pb) < keep - 1e-9:
+                got.add((a, b))
+        rims = B.block_rims.setdefault(L, set())
+        for n in B.nodes(L):
+            if B.rim_sides(L, n):
+                p = pos(*n)
+                if reg._in(p, 0.0) or -reg.clear(p) < keep - 1e-9:
+                    rims.add(n)
 
 
 def _caps_table(fan_path, t):
