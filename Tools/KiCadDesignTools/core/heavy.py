@@ -7,7 +7,8 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                             - priority: the calling process goes to below-normal priority on four cores
                               (low_priority); the child is created below normal (creationflags) and gets the
                               four-core affinity mask itself
-                            - one at a time: the machine-wide lock (HeavyLock) is held while it runs; re-entrant, in
+                            - at most SLOTS at a time (three since issue 190; one before): one of the machine-wide
+                              lock's slots (HeavyLock) is held while it runs, each slot on its own four cores; re-entrant, in
                               one process and across processes (a holder puts its token into the environment
                               variable PCB_HEAVY_TOKEN, so its children find the lock theirs and do not wait for
                               their own parent); waits up to WAIT seconds for another holder (below)
@@ -47,6 +48,12 @@ from Tools.KiCadDesignTools.core import paths
 
 BELOW_NORMAL = 0x00004000
 CORES = 4
+SLOTS = 3             # heavy runs at a time on this machine (issue 190, the user 2026-12-07, on trial; one before).
+                      # PCB_HEAVY_SLOTS=<n> changes it; with PCB_HEAVY_LOCK set (a benchmark's own lock) 1 unless
+                      # PCB_HEAVY_SLOTS says otherwise. Slot 0's lock file is LOCK_FILE (a holder running older code
+                      # counts as slot 0), slot k's is <LOCK_FILE stem>.<k>.lock; slot k's processes run on the
+                      # logical processors CORES * k .. CORES * k + CORES - 1 (all on the first CORES when the
+                      # machine has fewer than CORES * (k + 1)); the gap after a heavy command is kept per slot
 LOCK_FILE = os.environ.get("PCB_HEAVY_LOCK") or os.path.join(tempfile.gettempdir(), "pcb_tools_heavy.lock")
 LAST_FILE = os.path.splitext(LOCK_FILE)[0] + ".last"    # when the last heavy command ended, how long it ran
 TOKEN_VAR = "PCB_HEAVY_TOKEN"
@@ -85,9 +92,41 @@ def _kernel32():
     return k
 
 
+def slots():
+    """How many heavy runs may hold the lock at a time (SLOTS, PCB_HEAVY_SLOTS; 1 with a benchmark's PCB_HEAVY_LOCK)."""
+    try:
+        n = int(os.environ["PCB_HEAVY_SLOTS"])
+    except (KeyError, ValueError):
+        n = 1 if os.environ.get("PCB_HEAVY_LOCK") else SLOTS
+    return max(1, n)
+
+
+def slot_file(k):
+    return LOCK_FILE if k == 0 else "%s.%d.lock" % (os.path.splitext(LOCK_FILE)[0], k)
+
+
+def _last_file(k):
+    return os.path.splitext(slot_file(k))[0] + ".last"
+
+
+def _mask(cores, slot=None):
+    """The affinity mask of a slot: `cores` logical processors from cores * slot (from 0 when the machine is too small)."""
+    k = _slot if slot is None else slot
+    if cores * (k + 1) > (os.cpu_count() or cores):
+        k = 0
+    return ((1 << cores) - 1) << (cores * k)
+
+
+_slot = 0                            # the slot this process holds (or its parent holds for it); 0 before any lock
+_low = None                          # the cores low_priority() was called with in this process (None: never)
+
+
 def low_priority(cores=CORES):
-    """Below-normal priority and an affinity of `cores` logical processors for this process (inherited by children).
-    Returns a short description of what was set."""
+    """Below-normal priority and an affinity of `cores` logical processors for this process (inherited by children):
+    those of the slot this process holds, the first slot's before it holds one (HeavyLock moves a process that
+    called this to its slot's processors when it gets the lock). Returns a short description of what was set."""
+    global _low
+    _low = cores
     if os.name != "nt":
         try:
             os.nice(10)
@@ -98,7 +137,7 @@ def low_priority(cores=CORES):
     k = _kernel32()
     h = k.GetCurrentProcess()
     pr = k.SetPriorityClass(h, BELOW_NORMAL)
-    mask = (1 << cores) - 1
+    mask = _mask(cores)
     ok = k.SetProcessAffinityMask(h, mask)
     return "below-normal priority%s, affinity 0x%X%s" % ("" if pr else " (refused)", mask,
                                                          "" if ok else " (refused, error %d)" % ctypes.get_last_error())
@@ -111,7 +150,7 @@ def _limit_child(proc, cores):
     k = _kernel32()
     h = int(proc._handle)
     k.SetPriorityClass(h, BELOW_NORMAL)
-    k.SetProcessAffinityMask(h, (1 << cores) - 1)
+    k.SetProcessAffinityMask(h, _mask(cores))
 
 
 def _alive(pid):
@@ -138,11 +177,29 @@ _thread_lock = threading.RLock()     # threads of one process: one heavy command
 _depth = 0                           # HeavyLock nesting in this process
 
 
-def _holder():
+def _holder(k=0):
     try:
-        return json.load(open(LOCK_FILE, encoding="utf-8"))
+        return json.load(open(slot_file(k), encoding="utf-8"))
     except Exception:
         return {}
+
+
+def _mine(tok):
+    """The slot whose lock file holds this token with a live holder (the lock of this process's parent), else None."""
+    for k in range(slots()):
+        h = _holder(k)
+        if h.get("token") == tok and _alive(int(h.get("pid", 0) or 0)):
+            return k
+    return None
+
+
+def _take_slot(k):
+    """This process is in slot k from now on: its children's affinity, and its own when it called low_priority()."""
+    global _slot
+    _slot = k
+    if _low is not None and os.name == "nt":
+        kk = _kernel32()
+        kk.SetProcessAffinityMask(kk.GetCurrentProcess(), _mask(_low))
 
 
 def wait_seconds(wait=None):
@@ -169,7 +226,7 @@ class HeavyLock:
 
     def __init__(self, what, wait=None):
         self.what, self.wait = what, wait_seconds(wait)
-        self.owner, self.old_token = False, None
+        self.owner, self.old_token, self.path = False, None, None
 
     def __enter__(self):
         global _depth
@@ -177,9 +234,11 @@ class HeavyLock:
         try:
             if _depth == 0:
                 tok = os.environ.get(TOKEN_VAR)
-                h = _holder()
-                if not (tok and h.get("token") == tok and _alive(int(h.get("pid", 0)))):
+                k = _mine(tok) if tok else None
+                if k is None:
                     self._acquire()
+                else:
+                    _take_slot(k)
             _depth += 1
         except BaseException:
             _thread_lock.release()
@@ -190,22 +249,31 @@ class HeavyLock:
         t0, told = time.time(), None
         token = "%d:%s" % (os.getpid(), uuid.uuid4().hex[:12])
         while True:
-            try:
-                fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, json.dumps({"pid": os.getpid(), "what": self.what, "since": time.strftime("%H:%M:%S"),
-                                         "token": token}).encode())
-                os.close(fd)
-                self.owner, self.old_token = True, os.environ.get(TOKEN_VAR)
-                os.environ[TOKEN_VAR] = token                     # children inherit it: the lock is theirs too
-                return
-            except FileExistsError:
-                other = _holder()
-                if other.get("pid") and not _alive(int(other["pid"])):
-                    try:
-                        os.remove(LOCK_FILE)                      # a stale lock of a process that died
-                    except OSError:
-                        pass
+            other, stale = {}, False
+            for k in range(slots()):                              # the first free slot
+                path = slot_file(k)
+                try:
+                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                except FileExistsError:
+                    h = _holder(k)
+                    if h.get("pid") and not _alive(int(h["pid"])):
+                        try:
+                            os.remove(path)                       # a stale lock of a process that died
+                        except OSError:
+                            pass
+                        stale = True
+                    other = other or h
                     continue
+                os.write(fd, json.dumps({"pid": os.getpid(), "what": self.what, "since": time.strftime("%H:%M:%S"),
+                                         "token": token, "slot": k}).encode())
+                os.close(fd)
+                self.owner, self.old_token, self.path = True, os.environ.get(TOKEN_VAR), path
+                os.environ[TOKEN_VAR] = token                     # children inherit it: the lock is theirs too
+                _take_slot(k)
+                return
+            if stale:
+                continue
+            if True:
                 waited = time.time() - t0
                 if waited >= self.wait:
                     try:
@@ -213,7 +281,8 @@ class HeavyLock:
                     except Exception:
                         pass
                     print("no heavy lock after %.0f s: another heavy run holds %s: %s; nothing ran (exit %d)"
-                          % (waited, LOCK_FILE, _who(other), BUSY), file=sys.stderr, flush=True)
+                          % (waited, LOCK_FILE if slots() == 1 else "every one of the %d slots, the first" % slots(),
+                             _who(other), BUSY), file=sys.stderr, flush=True)
                     raise SystemExit(BUSY)
                 if told is None or time.time() - told >= TELL:
                     print("waiting for the heavy lock (%.0f of %.0f s): %s" % (waited, self.wait, _who(other)),
@@ -226,9 +295,13 @@ class HeavyLock:
         _depth -= 1
         try:
             if self.owner:
-                if _holder().get("token") == os.environ.get(TOKEN_VAR):
+                try:
+                    mine = json.load(open(self.path, encoding="utf-8")).get("token") == os.environ.get(TOKEN_VAR)
+                except Exception:
+                    mine = False
+                if mine:
                     try:
-                        os.remove(LOCK_FILE)
+                        os.remove(self.path)
                     except OSError:
                         pass
                 if self.old_token is None:
@@ -254,7 +327,7 @@ def gap_seconds(gap=None):
 def _pause(gap):
     g = gap_seconds(gap)
     try:
-        end, took = (float(x) for x in open(LAST_FILE, encoding="utf-8").read().split())
+        end, took = (float(x) for x in open(_last_file(_slot), encoding="utf-8").read().split())
     except Exception:
         return
     g = min(g, took)
@@ -266,7 +339,7 @@ def _pause(gap):
 def _ended(t0):
     try:
         t = time.time()
-        with open(LAST_FILE, "w", encoding="utf-8") as f:
+        with open(_last_file(_slot), "w", encoding="utf-8") as f:
             f.write("%.3f %.3f" % (t, t - t0))
     except OSError:
         pass

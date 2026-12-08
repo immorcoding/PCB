@@ -69,11 +69,51 @@ def main(argv):
     REG = "Tools.KiCadDesignTools.regress"
     scratch = os.path.join(paths.REPO, *SCRATCH.split("/"))
     try:
+        # S. slots (issue 190): with two slots and slot 0 held by a live holder the lock is taken at once in slot 1
+        #    (its own file, the holder's file untouched, the affinity mask of slot 1 where the machine has the cores),
+        #    released afterwards; with both held it waits and gives up
+        slock = os.path.join(tmp, "slots.lock")
+        real = heavy.LOCK_FILE
+        heavy.LOCK_FILE, os.environ["PCB_HEAVY_SLOTS"] = slock, "2"
+        try:
+            fake(slock, me)
+            t = time.time()
+            with heavy.HeavyLock("bench S", wait=0):
+                h1 = heavy._holder(1)
+                if heavy._slot != 1 or h1.get("pid") != me or h1.get("slot") != 1:
+                    fails.append("S: slot %r, holder %r, expected slot 1 held by this process" % (heavy._slot, h1))
+                want = 0xF0 if (os.cpu_count() or 0) >= 8 else 0xF
+                if heavy._mask(4) != want:
+                    fails.append("S: affinity mask 0x%X, expected 0x%X" % (heavy._mask(4), want))
+                code = None
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        heavy._depth, d = 0, heavy._depth          # a second taker (as another process would be)
+                        tok = os.environ.pop(heavy.TOKEN_VAR)
+                        try:
+                            with heavy.HeavyLock("bench S2", wait=0):
+                                fails.append("S: a third run got a lock with both slots held")
+                        finally:
+                            heavy._depth = d
+                            os.environ[heavy.TOKEN_VAR] = tok
+                except SystemExit as e:
+                    code = e.code
+                if code != heavy.BUSY:
+                    fails.append("S: exit %r with both slots held, expected %d" % (code, heavy.BUSY))
+            if os.path.exists(heavy.slot_file(1)) or not os.path.exists(slock) or time.time() - t > 2:
+                fails.append("S: slot 1 not released, the holder's file gone, or it waited (%.1f s)" % (time.time() - t))
+        finally:
+            heavy.LOCK_FILE, heavy._slot = real, 0
+            os.environ.pop("PCB_HEAVY_SLOTS", None)
+            for f in (slock, heavy.slot_file(1)):
+                if os.path.exists(f):
+                    os.remove(f)
         # A. in this process: the waiting lines at intervals, the give-up
         real, tell, poll = heavy.LOCK_FILE, heavy.TELL, heavy.POLL
         held = fake(lock, me)
         err, code, t = io.StringIO(), None, time.time()
         heavy.LOCK_FILE, heavy.TELL, heavy.POLL = lock, 0.4, 0.1
+        os.environ["PCB_HEAVY_SLOTS"] = "1"      # one holder at a time here (the children: PCB_HEAVY_LOCK does it)
         try:
             with contextlib.redirect_stderr(err):
                 with heavy.HeavyLock("bench A", wait=1.6):
@@ -82,6 +122,7 @@ def main(argv):
             code = e.code
         finally:
             heavy.LOCK_FILE, heavy.TELL, heavy.POLL = real, tell, poll
+            os.environ.pop("PCB_HEAVY_SLOTS", None)
         dt = time.time() - t
         lines = err.getvalue().strip().splitlines()
         waits = [l for l in lines if l.startswith(WAITING)]
