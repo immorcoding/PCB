@@ -997,6 +997,15 @@ def dumps(prod):
                     else:
                         parts.append('    %s: %s' % (j(kk), j(K[kk])))
                 o.append('   "capacitors": {\n' + ",\n".join(parts) + "\n   }" + end)
+            elif k == "fill":                                # issue 187: one via, one site not filled per line
+                F = D[k]
+                parts = []
+                for kk in sorted(F):
+                    if kk in ("vias", "not") and F[kk]:
+                        parts.append('    %s: [\n' % j(kk) + ",\n".join("     " + j(v) for v in F[kk]) + "\n    ]")
+                    else:
+                        parts.append('    %s: %s' % (j(kk), j(F[kk])))
+                o.append('   "fill": {\n' + ",\n".join(parts) + "\n   }" + end)
             elif k == "groups" and D[k]:
                 o.append('   "groups": {\n' + ",\n".join('    %s: %s' % (j(n), j(g)) for n, g in D[k].items()) + "\n   }" + end)
             else:
@@ -1254,6 +1263,24 @@ def verify(P, prod):
                 say("the %s totals do not match the balls" % kind)
         if any(sum(1 for n in movers if D["balls"][n]["layer"] == L) != k for L, k in T["by_layer"].items()):
             say("the per-layer totals do not match the balls")
+        if D.get("fill"):                                    # issue 187: the vias filled in last
+            from Tools.KiCadDesignTools.planning.fanout import fill
+            want = fill.wanted(B)
+            taken = {tuple(v["site"]) for v in D["vias"]}
+            seen = collections.Counter()
+            for v in D["fill"]["vias"]:
+                q = tuple(v["site"])
+                if v["net"] not in want:
+                    say("fill via at %s: %s has no [[plane]] entry with fill" % (list(q), v["net"]))
+                if q in taken or seen[q] or B.is_edge(q) or q in B.closed or q in B.avoid:
+                    say("fill via at %s: the site holds a via already, is on the outermost row or beside a channel" % list(q))
+                if not any(n is not None and B.balls[n].net == v["net"] for n in fill.corner_balls(B, q)):
+                    say("fill via at %s: no ball of %s at its corners" % (list(q), v["net"]))
+                seen[q] += 1
+            for net, s in D["fill"]["nets"].items():
+                if s["added"] != sum(1 for v in D["fill"]["vias"] if v["net"] == net) or \
+                        (s["target"] != "all" and s["after"] > max(s["target"], s["before"])):
+                    say("fill %s: the counts do not match the vias (or exceed fill = %s)" % (net, s["target"]))
     return bad
 
 
@@ -1459,6 +1486,9 @@ def report(P, prod, problems=()):
                     c["from"], c["to"], P.cost["channel"], len(c["sites"]), len(c["used"]),
                     "：" + " ".join(str(s) for s in c["used"]) if c["used"] else ""))
         _report_more(w, P, B, D)
+        if D.get("fill"):                                    # issue 187
+            from Tools.KiCadDesignTools.planning.fanout import fill
+            fill.report(w, D)
         if D.get("capacitors"):                              # issue 76
             _report_caps(w, P, B, D)
         if D.get("small"):                                   # issue 178

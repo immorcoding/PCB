@@ -93,6 +93,15 @@ Issue 76, only for a BGA with [[bga.<ref>.cap]] entries:
               overlap. The capacitors' stubs are left out of the strips' count (capacity). "caps" and practice.caps
               (placed, in_rings, in / touch / stub per pad; compare_runs: fewer placed or more in the rings is worse);
               [reference.<ref>] caps compares placed, in_pad, touch, stub.
+Issue 187, only for a BGA with a [[plane]] entry with `fill` (the assignment, fan_assign.json, is then read):
+  fill        each via the assignment filled in ("fill") is on the board at its site, keeps the clearance and the hole
+              to copper from every other net's track, via and pad, stands on no placeholder's planned via site or
+              pad-layer path node and in no part's courtyard (the BGA's aside) unless on a pad of that part of its net
+              (fill_item); a via of such a net on a via site neither the assignment nor its fill holds is a leftover of
+              an earlier draw ("stale"). per_via never counts a filled via. practice.fill (filled vias, on the board) and
+              per such net practice.planes.<net>.blocks / block_centres (2 x 2 blocks of its balls, those with a via of
+              it at the centre; also for a net whose [reference.<ref>.planes.<net>] gives block_centres); compare_runs:
+              fewer block centres is worse.
 Issue 178, only for a BGA with a [[track]] wide = "unit" entry: `steps` lets such a track with exit_width change its
 width twice when the second change is wider and lies outside the via field (beyond the outermost via sites: its exit
 widening); listed, not judged ("practice.small"): per net and in all the length of its tracks on the entry's layers
@@ -136,7 +145,7 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
@@ -144,7 +153,8 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "placeholder": "占位和板上的铜冲突",
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
-         "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交"}
+         "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
+         "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -522,7 +532,15 @@ def used_more(B):
         kinds.add("lattice")                                # issue 179
     if B.cap_parts:
         kinds.add("caps")                                   # issue 76
+    if fill_nets(B):
+        kinds.add("fill")                                   # issue 187
     return tuple(k for k in MORE if k in kinds)
+
+
+def fill_nets(B):
+    """Issue 187: the nets of the BGA's [[plane]] entries with `fill`."""
+    from Tools.KiCadDesignTools.planning.fanout import fill
+    return set(fill.wanted(B))
 
 
 def lattice_of(B):
@@ -662,6 +680,10 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     cap_res = None
     balls = {}
     lattice_nets = lattice_of(B)                                 # issue 179
+    # issue 187: the vias the assignment filled in (fan_assign.json "fill"), site -> net, and the board's vias on them
+    fill_at = {tuple(v["site"]): v["net"] for v in ((plan or {}).get("fill") or {}).get("vias", [])} if "fill" in more else {}
+    fill_idx = {k for q, net in fill_at.items() for k in cu.by_net[net]["v"]
+                if math.hypot(cu.vias[k][1][0] - at(B.site_xy(*q))[0], cu.vias[k][1][1] - at(B.site_xy(*q))[1]) <= 1e-3}
     own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
     tied = {}                                                    # a [[plane]] ball without a via: the balls its copper reaches
     # each ball: its exits (signals) or its own vias (every ball with a net)
@@ -733,6 +755,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 fail["ratio"].append({"net": net, "balls": n_balls, "vias": len(have), "need": want})
         for k, names in sorted(own_vias.items()):
             x = B.balls[names[0]]
+            if k in fill_idx:                                    # issue 187: a filled via is no fault of per_via
+                continue
             if x.kind == "plane" and x.policy is not None and len(names) > B.planes[x.policy]["per_via"]:
                 fail["per_via"].append({"via": pt(cu.vias[k][1]), "net": x.net, "balls": sorted(names), "per_via": B.planes[x.policy]["per_via"]})
     # a rectangle reserved for a back-side pad: no via of another net meets it (its diameter plus the clearance)
@@ -894,6 +918,12 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                                     "net": cu.vias[site_via[q][0]][0]})
     if "plan" in more:
         fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c)
+    fill_res = None
+    if "fill" in more:                                           # issue 187
+        if plan is None:
+            raise data.FanError("%s: fill: the check holds the board against the vias the assignment filled in "
+                                "(fan_assign.json, or --assign FILE)" % B.ref)
+        fail["fill"], fill_res = fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect)
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
@@ -1019,6 +1049,17 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                   "boned": sum(1 for n in mine if balls[n]["steps"] == 0),
                                   "tied": sorted((n for n in mine if balls[n]["steps"]), key=lambda n: (B.balls[n].r, B.balls[n].c))}
     res["practice"] = practice(P, B, cu, balls, pad_item, site_via, in_area, rect)                  # issue 161
+    # issue 187: the centres of 2 x 2 blocks of a plane net's balls holding a via of it, for a net with `fill` or one
+    # whose [reference.<ref>.planes.<net>] gives block_centres; the filled vias on the board
+    ref_blk = {net for net, d in P.reference.get(B.ref, {}).get("planes", {}).items() if "block_centres" in d}
+    for net in sorted(fill_nets(B) | ref_blk):
+        if net in res["practice"]["planes"]:
+            from Tools.KiCadDesignTools.planning.fanout import fill
+            blk = fill.blocks(B, net)
+            res["practice"]["planes"][net].update(blocks=len(blk), block_centres=sum(
+                1 for q in blk if q in site_via and cu.vias[site_via[q][0]][0] == net))
+    if fill_res is not None:
+        res["practice"]["fill"] = fill_res
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
     if pair_info:                                                # issue 181: the pairs with a width change (compare_runs)
         res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
@@ -1097,6 +1138,92 @@ def plan_item(B, cu, plan, at, site_via, w, s, h2c):
                     out.append({"ball": name, "what": "path", "layer": L, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
                                 "net": n, "by": what, "gap": r4(gap)})
     return out
+
+
+def _pad_dist(p, pad):
+    """Distance from point p to a pad's copper (0 inside)."""
+    if in_pad(p, pad):
+        return 0.0
+    if pad.shape == "circle":
+        return math.hypot(p[0] - pad.pos[0], p[1] - pad.pos[1]) - pad.r
+    if pad.poly:
+        return min(seg_dist(p, a, c) for a, c in zip(pad.poly, pad.poly[1:] + pad.poly[:1]))
+    x0, y0, x1, y1 = pad.box
+    return math.hypot(max(x0 - p[0], 0.0, p[0] - x1), max(y0 - p[1], 0.0, p[1] - y1))
+
+
+def fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect):
+    """Issue 187, the item `fill`: the vias the assignment filled in (fan_assign.json "fill") on the board. Each must be
+    there (a via of its net at its site: `missing` otherwise, the board drawn from another assignment), keep the
+    clearance (its pad) and the hole to copper (its hole) from every other net's track (any layer), via and pad, stand
+    on no placeholder's planned via site or pad-layer path node, and lie in no part's courtyard (the BGA's own aside)
+    unless on a pad of that part of its own net; and a via of a fill net on a via site that neither the assignment nor
+    its fill holds is a leftover of an earlier draw (`stale`). -> (failures, {"vias", "on_board"})."""
+    from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+    s, h2c = B.rules["clearance"], B.rules["hole_clearance"]
+    out, found = [], {}
+    for q, net in sorted(fill_at.items()):
+        p = at(B.site_xy(*q))
+        k = next((k for k in sorted(fill_idx) if math.hypot(cu.vias[k][1][0] - p[0], cu.vias[k][1][1] - p[1]) <= 1e-3), None)
+        if k is None:
+            out.append({"what": "missing", "site": list(q), "net": net, "pos": pt(p), "by": "-"})
+        else:
+            found[q] = k
+    g = Grid()
+    for k, (n, lay, a, c, tw) in enumerate(cu.segs):
+        g.add(("s", k), _box(a, c, tw / 2))
+    for k, (n, p, d, h) in enumerate(cu.vias):
+        g.add(("v", k), _box(p, p, d / 2))
+    for k, pad in enumerate(cu.pads):
+        g.add(("p", k), pad.box)
+    ghosts = {}
+    for name, d in plan.get("balls", {}).items():
+        if name in B.balls and B.balls[name].kind == "placeholder":
+            if d.get("via"):
+                ghosts[tuple(d["via"]["site"])] = name
+            if d.get("layer") == B.pad_layer:
+                for q in d.get("nodes") or []:
+                    ghosts.setdefault(tuple(q), name)
+    for q, k in sorted(found.items()):
+        net, p, dv, hv = cu.vias[k]
+        hit = []
+        for t, j in g.near(_box(p, p, dv / 2 + max(s, h2c) + 0.6)):
+            if t == "s":
+                n, lay, a, c, tw = cu.segs[j]
+                if n == net:
+                    continue
+                dist = seg_dist(p, a, c) - tw / 2
+                if dist - dv / 2 < s - EPS or dist - hv / 2 < h2c - EPS:
+                    hit.append("%s track of %s %.4f mm" % (lay, n, dist - dv / 2))
+            elif t == "v":
+                n, p2, d2, h2 = cu.vias[j]
+                if j == k or n == net:
+                    continue
+                dist = math.hypot(p2[0] - p[0], p2[1] - p[1])
+                if dist - dv / 2 - d2 / 2 < s - EPS or dist - hv / 2 - d2 / 2 < h2c - EPS or dist - dv / 2 - h2 / 2 < h2c - EPS:
+                    hit.append("via of %s %.4f mm" % (n, dist - dv / 2 - d2 / 2))
+            else:
+                pad = cu.pads[j]
+                if (pad.net or None) == net:
+                    continue
+                dist = _pad_dist(p, pad)
+                if dist - dv / 2 < s - EPS or dist - hv / 2 < h2c - EPS:
+                    hit.append("pad of %s %.4f mm" % (pad.net or "no net", dist - dv / 2))
+        if q in ghosts:
+            hit.append("placeholder %s's planned way" % ghosts[q])
+        for ref, f in sorted(b.fp.items()):
+            if ref == B.ref or not f.get("crt") or not caps_.in_poly(p, [tuple(c) for c in f["crt"]]):
+                continue
+            if not any((pd.net or None) == net and in_pad(p, pd) for pd in b.by_ref.get(ref, [])):
+                hit.append("inside the courtyard of %s" % ref)
+        for h_ in hit:
+            out.append({"what": "near", "site": list(q), "net": net, "pos": pt(p), "by": h_})
+    nets = fill_nets(B)
+    assigned = {tuple(v["site"]) for v in plan.get("vias", [])}
+    for q, (k, _keep) in sorted(site_via.items()):
+        if cu.vias[k][0] in nets and q not in assigned and q not in fill_at:
+            out.append({"what": "stale", "site": list(q), "net": cu.vias[k][0], "pos": pt(cu.vias[k][1]), "by": "-"})
+    return out, {"vias": len(fill_at), "on_board": len(found)}
 
 
 def lattice_item(B, cu, pads, rect, nets):
@@ -1307,7 +1434,8 @@ def compare(got, ref):
     for net, d in ref["planes"].items():
         mine = got["planes"].get(net)
         for k, name in (("vias", "过孔"), ("pieces", "焊盘层上的块数"), ("largest", "最大一块的球数"),
-                        ("on_lattice", "格线上的长度占比"), ("ortho", "正交球到球连线"), ("thin_mm", "比 tie 细的线长 mm")):     # issue 179: the last three
+                        ("on_lattice", "格线上的长度占比"), ("ortho", "正交球到球连线"), ("thin_mm", "比 tie 细的线长 mm"),     # issue 179: three
+                        ("block_centres", "2 × 2 块中心有孔的块数")):                                                         # issue 187
             if k in d:
                 row("%s %s" % (net, name), mine.get(k) if mine else None, d[k], count=k not in ("on_lattice", "thin_mm"))
     if "track_gap" in ref:
@@ -1324,19 +1452,19 @@ def compare(got, ref):
 
 def run(board_dir, board_path=None, fan=None, assignment=None):
     """-> the result (a dict, the --json file). assignment: fan_assign.json (default: next to fan.toml's products),
-    read only for the placeholders of a BGA with unconnected = "plan" (issue 153)."""
+    read only for the placeholders of a BGA with unconnected = "plan" (issue 153) and the filled vias (issue 187)."""
     cfg, P, b, pr, bases = load(board_dir, board_path, fan)
     cu = Copper(b)
     res = {"tool": "planning.fanout.check", "board": b.path.replace("\\", "/"), "fan": P.fan_path.replace("\\", "/"),
            "pair_bases": bases, "bga": {}}
     plan = None
     path = assignment or os.path.join(P.home, "fan_assign.json")
-    if any(x.kind == "placeholder" for B in P.bgas.values() for x in B.balls.values()):
+    if any(x.kind == "placeholder" for B in P.bgas.values() for x in B.balls.values()) or any(fill_nets(B) for B in P.bgas.values()):
         try:
             plan = json.load(open(path, encoding="utf-8"))["bga"]
         except FileNotFoundError:
-            raise data.FanError("no %s: the check holds the board against the placeholders of the assignment (unconnected "
-                                "= \"plan\"; --assign FILE names another)" % path)
+            raise data.FanError("no %s: the check holds the board against the placeholders and the filled vias of the "
+                                "assignment (unconnected = \"plan\", [[plane]] fill; --assign FILE names another)" % path)
     elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) for B in P.bgas.values()) and os.path.isfile(path):
         plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
                                                                        # (issue 178: and which wide tracks narrow)
@@ -1396,7 +1524,11 @@ def report(res):
             w("从焊盘层直出的信号球（每圈 直出 / 信号球）：" + "，".join("第 %s 圈 %d / %d" % (k, v[0], v[1]) for k, v in X["rings"].items()))
             w("平面网络在焊盘层：" + "；".join("%s 球 %d、区内过孔 %d、连成 %d 块、最大 %d 球、格线占比 %.1f%%、正交球到球 %d 条%s" % (
                 net, p["balls"], p["vias"], p["pieces"], p["largest"], 100 * p["on_lattice"], p["ortho"],
-                "、比 tie 细 %.3f mm" % p["thin_mm"] if p.get("thin_mm") is not None else "") for net, p in X["planes"].items()))
+                "、比 tie 细 %.3f mm" % p["thin_mm"] if p.get("thin_mm") is not None else "") +
+                ("、2 × 2 块中心有孔 %d / %d 块" % (p["block_centres"], p["blocks"]) if "blocks" in p else "")      # issue 187
+                for net, p in X["planes"].items()))
+            if X.get("fill"):                                # issue 187
+                w("分配步补的过孔：%d 个，板上有 %d 个" % (X["fill"]["vias"], X["fill"]["on_board"]))
             w("信号线到别的网络的线（同层、区内）：最小 %s mm；信号线 %.3f mm 里贴着规则间距 %g 的占 %.1f%%" % (
                 X["track_gap"], X["signal_mm"], r["clearance"], 100 * X["at_min"]))
             if X.get("space"):                               # issue 175
@@ -1439,6 +1571,9 @@ def report(res):
                                                          "经 %d 步连线才到过孔" % f["steps"] if f["steps"] else "连线也到不了过孔", f["reach"]))
                 elif k in ("no_exit", "no_via", "via_only"):
                     w("  %s %s（%.4f, %.4f）" % (f["ball"], f["net"], f["pos"][0], f["pos"][1]))
+                elif k == "fill":                            # issue 187
+                    w("  %s %s（%.4f, %.4f）：%s" % (f["net"], f["site"], f["pos"][0], f["pos"][1], {
+                        "missing": "分配步补的过孔板上没有", "stale": "板上的过孔不是这次分配的（上一次画的留下了）"}.get(f["what"], f["by"])))
                 elif k == "caps":                            # issue 76
                     w("  %s%s（%.4f, %.4f）：%s" % (f["ref"], " 焊盘 %s %s" % (f["pad"], f["net"]) if "pad" in f else "", f["pos"][0], f["pos"][1], f["what"]))
                 elif k == "ratio":
