@@ -1634,6 +1634,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s, L), var in z.items():
             if n in SB:
                 M.lb[var] = M.ub[var] = 1.0 if tuple(SB[n]["site"]) == s and SB[n]["layer"] == L else 0.0
+        for n, r in sorted(SB.items()):                      # no outward via on their lattice points (issue 161)
+            for q in r.get("nodes") or ():
+                if (q[0], q[1], 0) in v:
+                    M.ub[v[(q[0], q[1], 0)]] = 0.0
         for n, r in sorted(SB.items()):                      # no via beside their class width that leaves it no room
             if not r.get("nodes") or r["thin"] is None:
                 continue

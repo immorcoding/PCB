@@ -13,17 +13,18 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
 Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15, hole to copper
 0.2; signal L1 (the balls) and L4), each case by hand, every small supply leaving east (a [[group]] with sides E):
    row      VS at A1 and VT at B1 (width 0.2, beside 0.1), ground elsewhere: the two run east side by side across the
-            empty site row between rows A and B, 0.3 centre to centre (0.2 + 0.1) on their straight run, at 0.2 in the
-            field from the via (no thin start), exit 0.45.
+            empty site row between rows A and B (the ground vias pinned to the outer site rows), 0.3 centre to centre
+            (0.2 + 0.1) on their straight run, at 0.2 from the via (no thin start) to their ends (beside each other to
+            the end there is no room for exit_width).
    thin     VS at B1 of three rows, its via pinned NE, the ground vias of B2 and C2 pinned so that both ways from its via
             pass between two vias (room for one narrow track): VS leaves thin (the widest `thin` width that fits there,
             0.09), turns to 0.2 within a pitch and a half, then 0.45: widths thin -> 0.2 -> 0.45, each wider than the last.
-   exit     the row case with exit_from = 1: the exit widening starts within one pitch of the field's edge (with 3 it
-            starts further in).
+   exit     VS alone at A1 (the row case's pins): 0.2 -> 0.45, the widening starting within exit_from pitches of the
+            field's edge: within 3 with the default, within 1 with exit_from = 1 (not further in than with 3).
    join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
    balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
-   ghost    one row, VS at A1 and a ball without a net at A2 (unconnected = "plan"), only L4 to leave on: without
-            small_first both leave (the placeholder 1 / 1); with it VS takes the row's lattice points and the placeholder
+   ghost    VS at A1, VT at B1, a ball without a net at A2 (unconnected = "plan"), only L4 to leave on: without
+            small_first all leave (the placeholder 1 / 1); with it VS and VT take the two rows of lattice points, the placeholder
             is held back, listed with VS as what holds it.
    plain    the row case without small_first: no "small_first" in the products.
    refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
@@ -115,12 +116,16 @@ def synthetic(root, bad):
     ta, tb = lead(G, "A1"), lead(G, "B1")
     par = side_by_side(ta, tb, 0.3) if ta and tb else 0.0
     S = pf(G).get("balls", {})
-    if not ta or not tb or par < 1.0 or runs(ta["w"])[0] != 0.2 or runs(tb["w"])[0] != 0.2 or ta["w"][-1] != 0.45 or tb["w"][-1] != 0.45 \
+    # (side by side to their ends there is no room for exit_width beside the other: they stay 0.2)
+    if not ta or not tb or par < 1.0 or runs(ta["w"]) != [0.2] or runs(tb["w"]) != [0.2] \
             or pf(G).get("all", {}).get("at_class") != 2 or D["small_first"]["fixed"] != 2:
         bad.append("row: widths %s / %s, side by side at 0.3 %.2f mm, at class %s, fixed %s" % (
             ta and ta["w"], tb and tb["w"], par, pf(G).get("all", {}).get("at_class"), D.get("small_first", {}).get("fixed")))
     got["row"] = "%s / %s, beside 0.1 over %.2f mm" % (fmt(ta and ta["w"]), fmt(tb and tb["w"]), par)
-    exit3 = (S.get("A1") or {}).get("exit", {}).get("inside")
+    # exit: one small supply alone, exit_from 3, then 1
+    D, G, _ = run(root, "exit3", TWO % ("VS", "GND"), fan([('nets = ["VS"]', KEYS)], more=ROWPINS), bad)
+    t3 = lead(G, "A1")
+    exit3 = (pf(G).get("balls", {}).get("A1") or {}).get("exit", {}).get("inside")
     # thin: both ways from the via between two vias
     D, G, _ = run(root, "thin", THREE % "VS", fan([('nets = ["VS"]', KEYS)], more=pin("B1", "NE") + pin("A2", "NE") + pin("B2", "NE") +
                                                   pin("C2", "NE") + pin("C3", "SW")), bad)
@@ -131,11 +136,13 @@ def synthetic(root, bad):
         bad.append("thin: widths %s, thin start %s" % (t and t["w"], b.get("thin")))
     got["thin"] = "%s (thin %s mm)" % (fmt(t and t["w"]), b.get("thin", {}).get("mm"))
     # exit: exit_from = 1 starts the widening within a pitch of the edge
-    D, G, _ = run(root, "exit", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', KEYS + "exit_from = 1\n")], group=("VS", "VT"), more=ROWPINS), bad)
+    D, G, _ = run(root, "exit1", TWO % ("VS", "GND"), fan([('nets = ["VS"]', KEYS + "exit_from = 1\n")], more=ROWPINS), bad)
+    t1 = lead(G, "A1")
     e1 = (pf(G).get("balls", {}).get("A1") or {}).get("exit", {}).get("inside")
-    if e1 is None or e1 > 1.0 + 1e-6 or exit3 is None or exit3 <= e1:
-        bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3" % (e1, exit3))
-    got["exit"] = "%s / %s pitches inside" % (e1, exit3)
+    if e1 is None or e1 > 1.0 + 1e-6 or exit3 is None or exit3 > 3.0 + 1e-6 or exit3 < e1 - 1e-6 or not t3 or runs(t3["w"]) != [0.2, 0.45] \
+            or not t1 or runs(t1["w"]) != [0.2, 0.45]:
+        bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3; widths %s / %s" % (e1, exit3, t1 and t1["w"], t3 and t3["w"]))
+    got["exit"] = "0.2 -> 0.45 from %s / %s pitches inside (exit_from 3 / 1)" % (exit3, e1)
     # join on one via
     D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), bad)
     j = D["small_first"]["joined"]
@@ -152,13 +159,14 @@ def synthetic(root, bad):
         bad.append("balls: classes %s / %s, A1 widths %s" % (ca, cb, wa))
     got["balls"] = "A1 %s, B1 %s" % (ca, cb)
     # ghost: the placeholder held back by the small supply's row
-    rows1 = "\nA VS - GND GND GND GND\n"
-    text = lambda first: fan([('nets = ["VS"]', KEYS)], first=first, layers='["L4"]').replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\n")
+    rows1 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\n"
+    text = lambda first: fan([('nets = ["VS", "VT"]', KEYS if first else "width = 0.2\n")], first=first, layers='["L4"]', group=("VS", "VT")).replace(
+        "[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\nsides = [\"E\"]\n")     # the placeholder east too
     D0, _, _ = run(root, "ghost0", rows1, text(False), bad)
     D1, _, _ = run(root, "ghost1", rows1, text(True), bad)
     g0, g1 = D0["solve"]["placeholders"]["out"], D1["solve"]["placeholders"]["out"]
     hold = (D1.get("small_first") or {}).get("placeholders") or {}
-    if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or hold.get("by", {}).get("A2") != ["A1"]:
+    if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or "A1" not in hold.get("by", {}).get("A2", []):
         bad.append("ghost: placeholders %s without, %s with small_first; held %s" % (g0, g1, hold))
     got["ghost"] = "placeholder %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
     # plain: no small_first, no new keys
