@@ -1,0 +1,10 @@
+# L3 power territories, draft 3 (2026-12-08). BGA-centre mm, x east, y south; rects [x0, y0, x1, y1].
+# Each supply: one big block covering its own balls' vias and reaching the field edge on its exit side
+# (DESIGN.md section 4). Edges lie 0.1 mm off the ball-row lines (0.225 mm off the via-site lines, K191);
+# 0.2 mm between blocks. The corridors of run F (reserve runs, neck >= 0.6) stay inside these blocks.
+# Checked against trial run15: all 44 big-supply vias inside their own block, smallest gap 0.2.
+VCC_DDR   = [[-9.5, -9.5, 0.875, -3.675], [-9.5, -3.675, 0.225, -2.375], [-9.5, -2.375, -2.375, -1.725]]
+VDD_CPU   = [[1.075, -9.5, 9.5, -3.475], [0.425, -3.475, 9.5, -1.725]]
+VDD_NPU   = [[2.375, -1.525, 9.5, 0.225]]
+VDD_LOGIC = [[-2.175, -2.175, -1.075, 0.875], [-1.075, -2.175, -0.225, 0.225], [-0.225, -2.175, 0.225, 0.875], [0.225, -1.525, 0.425, 0.875], [0.425, -1.525, 2.175, 2.175], [2.175, 0.425, 9.5, 2.175]]
+VDD_GPU   = [[-0.875, 0.425, -0.425, 1.075], [-2.825, 1.075, 0.225, 9.5]]
