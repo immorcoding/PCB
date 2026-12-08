@@ -135,12 +135,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # again with every other part held; a ball pinned to the capacitors' layer keeps
                                      # the via site and an open lattice edge it had without capacitors from the start
     culprits = 3                     # (issue 186, backoff = "path") the most placed parts taken away together
+    per_via_free = { rail = 1, ground = 2 }   # (issue 186) pads a via takes before [cost] cap_share is paid for each
+                                     # one more (per_via stays the hard limit; absent: per_via, nothing paid)
+    rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
+                                     # cap_ring (as issue 76); "ban": no such candidate
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
     cap_stub = 5.0                   # per mm of stub
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     cap_diag = 0.0                   # (issue 186) per capacitor turned by 45 degrees
+    cap_share = 0.0                  # (issue 186) per capacitor pad on a via beyond [caps] per_via_free
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -327,8 +332,9 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
         "backoff": "overlap", "culprits": 3,
         # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
-        "per_via_free": None}
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free")
+        "per_via_free": None,
+        "rings": "cost"}             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -1431,6 +1437,8 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    if d["rings"] not in ("cost", "ban"):
+        raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
     if d["backoff"] not in ("overlap", "path"):
         raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
     if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:

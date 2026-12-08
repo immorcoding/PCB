@@ -509,6 +509,9 @@ def build(P, B):
                              widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
                 if rec is None:
                     continue
+                if rec["ring"] and cp["rings"] == "ban":    # issue 186: the outer signal_rings rings are the signals'
+                    why["in the outer signal rings"] += 1
+                    continue
                 rec["court_box"] = rect_of(court)
                 cells = G.poly_cells(rec["court"], rec["court_box"])
                 if cells is None:
