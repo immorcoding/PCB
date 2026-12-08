@@ -168,6 +168,10 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              piece under WIDEN_MIN; the must balls first, then the others, each by name, a ball taken earlier at its new
              width; not on the capacitors' layer); its pieces may then change width any number of times
              ("practice.small_first": per ball "widths" in the field, "widened" what changed).
+  issue 206  [bga.<ref>] empty_sites: a via on an empty ball position at its centre, its straight dog-bone; on the pad
+             layer it keeps the lanes off as a pad there would; a fixed small supply's strip whose model kept only the
+             side beside two empty positions free (data.ext_side) has its lane at its class width, off the other side's
+             via towards the empty positions (a via assumed there, half a pitch beyond the free site).
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

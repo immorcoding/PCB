@@ -219,7 +219,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the field's sites and closes none of ring 1's slots on the pad layer; on the
                                      # other layers it closes the lattice point it stands on); offered only inside the
                                      # BGA's rule area, at least the via's radius plus the clearance from its edge
-    pair_gap = 0.15                  # (issue 161) the gap of a differential pair's two tracks inside the rule area:
+    empty_sites = true               # (issue 206) a position of the field without a ball is a via site (c, r, 0) for
+                                     # the plane and via-only balls straight beside it (a straight dog-bone, one via
+                                     # there at most; the via a pad there on the pad layer, its lattice point closed on
+                                     # the others); a must track's strip that wants no via at its sides (0.4 at 0.65
+                                     # mm) may keep only the side beside two empty positions free, the other side's
+                                     # via then 1.5 pitches from them (ext_side; their strip takes nothing else).
+                                     # Absent / false: as before
+    pair_gap = 0.15                 # (issue 161) the gap of a differential pair's two tracks inside the rule area:
                                      # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
                                      # issue 181: never `wide`) plus this, where the strips have the room (geometry
                                      # step), and what the check holds the two ends to. Absent: track + clearance

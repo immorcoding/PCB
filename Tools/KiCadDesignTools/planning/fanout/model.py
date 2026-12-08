@@ -191,6 +191,12 @@ balls with that site among their candidates (lane_weights: real balls, placehold
 1), so that two must tracks on two layers over one row of sites pay for it once. Objective (LANE_W): tracks thin at the
 field's edge, then the thin length, then the sites, then the length; the record's "lane" (sites held, cost, per must
 track its layer, side and sites). 0: as before.
+Issue 206, [bga.<ref>] empty_sites: an empty ball position (c, r, 0) is a via site of the plane and via-only balls
+straight beside it (data); a via there closes its lattice point on the other layers (_outward), stands as a pad beside
+the pad-layer strips round it (top_cap), and the straight dog-bone to it fills the pad-layer strip between the two
+positions (data.empty_cross). The small level's strip that leaves no via at its sides (m 0) may keep only the side
+beside two empty positions free (data.ext_side), the other side's via then stands 1.5 pitches from them; with a via
+there the empty positions' strip takes nothing else; the later solves with the must tracks fixed keep the same.
 """
 import collections, itertools, json, math, os, re, sys, time, warnings
 
