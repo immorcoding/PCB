@@ -440,6 +440,7 @@ def caps_item(P, B, b, cu, rect, fail):
     s = B.rules["clearance"]
     inside = lambda p: rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
     placed, absent, stub_segs, courts = [], [], set(), []
+    on_via = collections.defaultdict(list)                   # issue 186: (via, role) -> the pads joined to it
     pdist = lambda p, poly: 0.0 if caps.in_poly(p, poly) else min(caps.seg_pt(p, a, c) for a, c in zip(poly, poly[1:] + poly[:1]))
     for c in B.cap_parts:
         f = b.fp.get(c["ref"])
@@ -447,6 +448,10 @@ def caps_item(P, B, b, cu, rect, fail):
             absent.append(c["ref"])
             continue
         court = [tuple(p) for p in (f.get("crt") or [])]
+        if P.caps["gap"]:                                    # issue 186, third round: the body is the pads' envelope
+            pp_ = [q for p in b.by_ref.get(c["ref"], []) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[3])])]
+            if pp_:
+                court = caps.hull_box(pp_)
         courts.append((c["ref"], court))
         rec = {"ref": c["ref"], "pos": pt(f["pos"]), "rot": f["rot"], "pads": []}
         for p in b.by_ref.get(c["ref"], []):
@@ -464,6 +469,10 @@ def caps_item(P, B, b, cu, rect, fail):
             elif any(t == "v" for t, _ in got):
                 way = "stub"
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
+            hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
+                   (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
+            for k_ in hit[:1]:
+                on_via[k_, "ground" if p.net == c["gnd"] else "rail"].append("%s.%s" % (c["ref"], p.num))
             if way is None:
                 fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "no via", "pos": pt(p.pos)})
             for k_, (n, lay, a, e, w) in enumerate(cu.segs):
@@ -487,6 +496,22 @@ def caps_item(P, B, b, cu, rect, fail):
         rec["in_rings"] = any(depth(q) < P.caps["signal_rings"] - EPS for p in b.by_ref.get(c["ref"], [])
                               for q in (p.poly or [p.pos]))
         placed.append(rec)
+    for (k_, role), pads in sorted(on_via.items()):          # issue 186: at most [caps] per_via pads on one via
+        if len(pads) > P.caps["per_via"][role]:
+            fail["caps"].append({"ref": pads[0].split(".")[0], "what": "%d capacitor pads on one %s via (per_via %d): %s" % (
+                len(pads), role, P.caps["per_via"][role], " ".join(pads)), "pos": pt(cu.vias[k_][1])})
+    if P.caps["gap"]:                                        # issue 186, third round: pad copper gap apart instead
+        box4 = lambda p: [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])]
+        pads_of = {c["ref"]: [[tuple(q) for q in (p.poly or box4(p))] for p in b.by_ref.get(c["ref"], [])]
+                   for c in B.cap_parts if c["ref"] not in absent}
+        refs_ = sorted(pads_of)
+        for i, ra in enumerate(refs_):
+            for rb in refs_[i + 1:]:
+                d = min((caps.poly_dist(x, y) for x in pads_of[ra] for y in pads_of[rb]), default=9.0)
+                if d < P.caps["gap"] - 1e-3:
+                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, P.caps["gap"]),
+                                         "pos": pt(pads_of[ra][0][0])})
+        courts = []
     for i, (ra, pa) in enumerate(courts):
         A = caps.rect_of(pa)
         for rb, pb in courts[i + 1:]:

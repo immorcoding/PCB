@@ -956,6 +956,12 @@ def cap_records(P, B, C, balls, by_site):
            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": data.caps_values(P)}
     if "bound" in C:                                         # issue 186: [caps] solve = "count"
         out["bound"] = C["bound"]
+    if P.caps["gap"]:                                        # issue 186, third round: pad centre to its via centre
+        pv = sorted(math.hypot(r[k]["box"]["centre"][0] - r[k]["via"][0], r[k]["box"]["centre"][1] - r[k]["via"][1])
+                    for r in placed for k in ("rail_pad", "gnd_pad"))
+        totals["pad_via"] = [round(pv[len(pv) // 2], 3), round(pv[min(len(pv) - 1, int(0.9 * len(pv)))], 3)] if pv else None
+    if P.caps["clear"] is not None:                          # issue 186, third round
+        out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
         if k in C:
             out[k] = C[k]
@@ -1016,6 +1022,16 @@ def verify_caps(B, D, say):
                     say("caps: %s: ball %s's path on %s runs under it" % (r["ref"], n, K["layer"]))
             if B.balls[n].kind == "placeholder" and d.get("via") and caps.in_poly(tuple(d["via"]["pos"]), court):
                 say("caps: %s: placeholder %s's planned via inside its courtyard" % (r["ref"], n))
+    gap = (K.get("values") or {}).get("gap")
+    if gap:                                                  # issue 186, third round: the pads of two parts gap apart
+        boxes = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in K["placed"]]
+        for i, (ra, pa) in enumerate(boxes):
+            for rb, pb in boxes[i + 1:]:
+                if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) > 4.0:
+                    continue
+                d = min(x.seg_dist(q0, q1) for x in pa for y in pb for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
+                if d < gap - 1e-6:
+                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, gap))
     rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
     for i, (ra, pa) in enumerate(rects):
         ba = caps.rect_of(pa)
@@ -1471,6 +1487,13 @@ def _report_caps(w, P, B, D):
         w("  不带电容的计数解出得去 %d 个；各轮：%s" % (K["baseline"]["out"], "；".join(
             "%s 摆 %d、出 %d%s" % (_cap_round(r), r["placed"], r["out"],
                                 "、少出 %s" % " ".join(r["lost"]) if r.get("lost") else "") for r in K["rounds"])))
+    if T.get("pad_via"):                                     # issue 186, third round
+        ref = (P.reference.get(B.ref, {}).get("caps") or {}).get("pad_via")
+        w("  焊盘心到孔心 中位 %.3f、九成位 %.3f%s" % (T["pad_via"][0], T["pad_via"][1], "（参考 %s）" % ref if ref else ""))
+    if K.get("clear"):
+        cl = K["clear"]
+        w("  中心 ±%g mm 内不在 %s 层出线的球 %d 个%s" % (cl["mm"], K["layer"], len(cl["off"]),
+                                                    "；钉在该层、照钉子的：%s" % " ".join(cl["pinned"]) if cl["pinned"] else ""))
     w("  按电源路：清单 | 摆上 | 电容到球距离 中位 / 最大 | 孔在焊盘内 / 搭接 / 短线 | 进外圈")
     for net, d in K["rails"].items():
         w("    %-16s %2d | %2d | %s / %s | %d / %d / %d | %d" % (net, d["wanted"], d["placed"], d["dist_median"], d["dist_max"],
