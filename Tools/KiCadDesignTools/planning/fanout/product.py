@@ -956,6 +956,9 @@ def cap_records(P, B, C, balls, by_site):
            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": data.caps_values(P)}
     if "bound" in C:                                         # issue 186: [caps] solve = "count"
         out["bound"] = C["bound"]
+    for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
+        if k in C:
+            out[k] = C[k]
         totals["angles"] = dict(sorted(collections.Counter("%s %s" % (str(r["lib"]).split(":")[-1], "diag" if r["theta"] % 90 else "ortho")
                                                            for r in placed).items()))
     return out
@@ -1448,6 +1451,12 @@ def _cap_round(r):
         return "撤一颗（让给 %s%s）" % (r["gave"], "，先试过别的位置 %d 个" % r["tried"] if "tried" in r else "")
     if r["round"] == "move":                                 # issue 186
         return "挪一颗（为 %s，试到第 %d 个位置）" % (r["for"], r["tried"])
+    if "ball" in r:                                          # issue 186, backoff = "path"
+        return "第 %d 轮（%s 出不去：%s %s，禁候选位 %s，试 %d 次，重摆后 %s 颗）" % (
+            r["round"], r["ball"], "最近的" if r.get("nearest") else "罪魁", " ".join(str(x) for x in r.get("culprit", [])),
+            " ".join(str(x) for x in r.get("banned", [])), r.get("tests", 0), r.get("after"))
+    if r.get("placeholders"):
+        return "第 %d 轮（占位 %d / %d）" % (r["round"], r["placeholders"]["out"], r["placeholders"]["of"])
     return "第 %d 轮" % r["round"]
 
 

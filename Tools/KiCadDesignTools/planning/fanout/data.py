@@ -31,7 +31,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # keeps both counts (the placeholders free to move, counted only) and takes what
                                      # width is left; the solve with the costs holds the placeholders where the small
                                      # level put them; the placeholders' own level decides them again, and its layer
-                                     # solve ([cost] layer) runs at its time limit too
+                                     # solve ([cost] layer) runs at its time limit too.
+                                     # "guided" (third round): the placeholders never enter the small level: the small
+                                     # level alone first (only to learn the via sites its class width wants free, a must
+                                     # track's weighing more), then the count of real balls and placeholders (N) and, N
+                                     # held, the fewest vias at those sites; then the small level again with the
+                                     # placeholders and the signal balls held where that left them (model.py _guided)
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -186,6 +191,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # else the narrowest; `wide` never applies to a pair); the pitch is then
                                      # pair_width + pair_gap (else + the clearance). Not held to the rule area's
                                      # width range: below its narrowest the rule file must allow it (the report says so)
+    unused = ["M4", "P1"]            # balls without a net that are left out altogether: no via, no path, no track end,
+                                     # not a placeholder (with unconnected = "plan" too), not counted as out or left;
+                                     # no check asks anything of them (kind "nc"). A listed ball with a net is refused
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
                                      # the ball), counted among the balls out and in the strips' capacity; the product
@@ -376,8 +384,11 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 186: the candidates kept per (rail site, ground site), per rail site and the ground ways per position
         # (0: all), and the placing model's objective ("one": capacitors less their cost, as issue 76; "count": the most
         # capacitors first, then their cost); the product's [caps] values carry these two only when written
-        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one"}
-CAPS_186 = ("prune", "solve")
+        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
+        # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
+        # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
+        "backoff": "overlap", "culprits": 3}
+CAPS_186 = ("prune", "solve", "backoff", "culprits")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -915,7 +926,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1050,11 +1061,22 @@ def _bga(P, ref, spec, geo, fan):
     if miss or len(named) != len(set(named)):                # issue 188: [[track]] balls
         raise FanError("%s: a [[bga.%s.track]] names %s" % (where, ref, "balls with no net or no ball: %s" % ", ".join(miss) if miss else
                                                              "a ball twice: %s" % ", ".join(sorted({n for n in named if named.count(n) > 1}))))
+    # balls left out altogether (user 2026-12-08): no net, no via, no path; never a placeholder
+    unused = spec.get("unused", [])
+    if not isinstance(unused, list) or not all(isinstance(n, str) for n in unused):
+        raise FanError("%s: unused = %r (a list of ball names)" % (where, unused))
+    bad = sorted(n for n in unused if n not in net_of)
+    if bad:
+        raise FanError("%s: unused names %s, no ball of %s" % (where, ", ".join(bad), ref))
+    wired = sorted("%s (%s)" % (n, net_of[n]) for n in unused if net_of[n] is not None)
+    if wired:
+        raise FanError("%s: unused names balls that carry a net: %s" % (where, ", ".join(wired)))
+    B.unused = sorted(set(unused), key=lambda n: (len(n), n))
     for (c, r), name in sorted(at.items()):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name
         if b.net is None:
-            if B.unconnected == "plan":                     # a net of its own: a signal ball that draws nothing
+            if B.unconnected == "plan" and name not in unused:   # a net of its own: a signal ball that draws nothing
                 b.kind, b.layers = "placeholder", list(B.sig_layers)
             continue
         # issue 188: the first entry that names the ball in `balls`, else the first whose nets match its net
@@ -1601,8 +1623,14 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    if d["backoff"] not in ("overlap", "path"):
+        raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
+    if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:
+        raise FanError("%s: [caps] culprits = %r (an integer >= 1)" % (fan_path, d["culprits"]))
     if d["solve"] not in ("one", "count"):
         raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
+    if d["backoff"] == "path" and d["solve"] != "count":
+        raise FanError("%s: [caps] backoff = \"path\" needs solve = \"count\" (the placing model with parts held)" % fan_path)
     d["_written"] = sorted(t)
     return d
 
