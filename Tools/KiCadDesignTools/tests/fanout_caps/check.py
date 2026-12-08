@@ -297,28 +297,39 @@ D S13 S14 S15 S16 S17 S18
 
 
 def synthetic196(root, bad):
-    """Issue 196 part 2: a pad block of VA on L4 (the capacitors' layer) round the four VA balls: two 0201 stand with
-    their VA pad on it (no VA via of their own), at least one VA via inside it, no signal track through it (the
-    signals leave on L4 only), the product's and the geometry step's checks clean; without the block both need VA
-    vias."""
+    """Issue 196 part 2: a pad block of VA on L4 (the capacitors' layer) round the four VA balls, its east edge at x =
+    -0.25: two 0201 stand with their VA pad on it (no VA via of their own), at least one VA via inside it, no signal
+    track through it (the signals leave on L4 only), the product's and the geometry step's checks clean. Issue 196
+    follow-up ("padnear"): the same block with its east edge at x = -0.1, 0.1 from the GND vias' column (x = 0): a
+    0201's GND pad on or touching such a via comes nearer to the block than the clearance (0.09), so no position with
+    the VA pad on the block is left (`near_block` counts them) and the two stand on VA vias instead; no pad of GND
+    within the clearance of the block."""
     got = {}
     cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
-    blk = 'layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.2, -0.55, -0.1, 0.55]\nmargin = 0.05\nvias = 1\n'
-    d, code, prod, _ = run(root, "padblock", PADMAP, fan('refs = ["C1", "C2"]', caps_=cp, bga=blk),
-                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
-    D = prod["bga"]["U1"]
-    K = D["capacitors"]
-    on = [r["ref"] for r in K["placed"] if r["rail_pad"]["kind"] == "block"]
-    inside = [v for v in D["vias"] if v["net"] == "VA" and -1.2 < v["pos"][0] < -0.1 and -0.55 < v["pos"][1] < 0.55]
-    left = D["totals"]["left"]
-    if K["totals"]["placed"] != 2 or not on or not inside or left:
-        bad.append("padblock: placed %d, on the block %s, VA vias inside %d, left %d (want 2, some, >= 1, 0)" % (
-            K["totals"]["placed"], on, len(inside), left))
-    gc, gp, _ = geometry.run(d, quiet=True)
-    probs = gp["bga"]["U1"]["problems"]
-    if gc != 0 or probs:
-        bad.append("padblock: geometry exit %d %s" % (gc, probs[:3]))
-    got["padblock"] = "%d placed, %s on the block, %d VA via(s) inside" % (K["totals"]["placed"], " ".join(on), len(inside))
+    for name, x1 in (("padblock", -0.25), ("padnear", -0.1)):
+        blk = ('layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.2, -0.55, %g, 0.55]\nmargin = 0.05\n'
+               'vias = 1\n') % x1
+        d, code, prod, _ = run(root, name, PADMAP, fan('refs = ["C1", "C2"]', caps_=cp, bga=blk),
+                               {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        on = [r["ref"] for r in K["placed"] if r["rail_pad"]["kind"] == "block"]
+        inside = [v for v in D["vias"] if v["net"] == "VA" and -1.2 < v["pos"][0] < x1 and -0.55 < v["pos"][1] < 0.55]
+        left = D["totals"]["left"]
+        near = [r["ref"] for r in K["placed"] for k in ("rail_pad", "gnd_pad") if r[k]["net"] == "GND" and
+                caps.poly_dist(product.cap_box(r[k]["box"]).corners(), [(-1.2, -0.55), (x1, -0.55), (x1, 0.55), (-1.2, 0.55)]) < 0.09 - 1e-6]
+        if name == "padblock" and (K["totals"]["placed"] != 2 or not on or not inside or left or near):
+            bad.append("padblock: placed %d, on the block %s, VA vias inside %d, left %d, GND pads near %s (want 2, some, >= 1, 0, none)" % (
+                K["totals"]["placed"], on, len(inside), left, near))
+        if name == "padnear" and (K["totals"]["placed"] != 2 or on or near or not K.get("near_block") or left):
+            bad.append("padnear: placed %d, on the block %s, GND pads near %s, near_block %s, left %d (want 2, none, none, > 0, 0)" % (
+                K["totals"]["placed"], on, near, K.get("near_block"), left))
+        gc, gp, _ = geometry.run(d, quiet=True)
+        probs = gp["bga"]["U1"]["problems"]
+        if gc != 0 or probs:
+            bad.append("%s: geometry exit %d %s" % (name, gc, probs[:3]))
+        got[name] = "%d placed, %s on the block, %d VA via(s) inside, %s position(s) near another net's block" % (
+            K["totals"]["placed"], " ".join(on) or "none", len(inside), K.get("near_block"))
     return got
 
 
@@ -433,10 +444,10 @@ def main(argv):
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
-          "clear with a pin (%s); pad block (%s); rk3568 %s" % (
+          "clear with a pin (%s); pad block (%s), near another net's block (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

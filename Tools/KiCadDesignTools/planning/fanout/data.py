@@ -1471,6 +1471,7 @@ def _bga(P, ref, spec, geo, fan):
                 continue
             b.layers = [L for L in b.layers if L != cl]
             B.clear_off.append(name)
+    _block_edges(B)                                          # issue 196 follow-up: no other net's track in a block
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}
@@ -1682,6 +1683,46 @@ def ball_joins(B):
                 if len(s) == 2 and s in o.sites:
                     out.append((name, o.name, tuple(s)))
     return out
+
+
+def _block_edges(B):
+    """Issue 196 follow-up: B.block_edges {layer: {(a, b)}}, the lattice edges of each block's layer that lie in the
+    block or nearer to its edge than a track's room (half the track, the clearance and the lane a track may stand off
+    its edge's line, as caps.py closes the capacitors' layer for a pad block): no track of another net there (the
+    block's own net leaves by its plane). A block one of whose layer's [[pin]] balls (another net, pinned to that
+    layer) has a via site within two pitches of it is left open: the pin wins, listed in B.block_open
+    {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
+    as near to it, no track ends there (a via at the field's edge feeds such a node straight, without an edge)."""
+    B.block_edges, B.block_open, B.block_rims = {}, {}, {}
+    if not getattr(B, "regions", None):
+        return
+    clr, tr = B.rules["clearance"], B.track
+    pitch = min(B.px, B.py)
+    keep = clr + tr / 2 + max(0.0, pitch / 2 - tr / 2 - clr / 2)
+    for (net, L), reg in sorted(B.regions.items()):
+        x0, y0, x1, y1 = reg.box
+        m = 2 * pitch
+        pinned = sorted((n for n, b in B.balls.items() if b.net != net and b.pin and b.pin.get("layer") == L
+                         and any(x0 - m <= B.via_xy(s)[0] <= x1 + m and y0 - m <= B.via_xy(s)[1] <= y1 + m for s in b.corners())),
+                        key=_ref_key)
+        if pinned:
+            B.block_open[net, L] = pinned
+            continue
+        pos = B.site_xy if L == B.pad_layer else B.xy
+        got = B.block_edges.setdefault(L, set())
+        for a, b in B.edges(L):
+            pa, pb = pos(*a), pos(*b)
+            if max(pa[0], pb[0]) < x0 - keep - pitch or min(pa[0], pb[0]) > x1 + keep + pitch \
+                    or max(pa[1], pb[1]) < y0 - keep - pitch or min(pa[1], pb[1]) > y1 + keep + pitch:
+                continue
+            if reg._in(pa, 0.0) or reg._in(pb, 0.0) or reg.clear_seg(pa, pb) < keep - 1e-9:
+                got.add((a, b))
+        rims = B.block_rims.setdefault(L, set())
+        for n in B.nodes(L):
+            if B.rim_sides(L, n):
+                p = pos(*n)
+                if reg._in(p, 0.0) or -reg.clear(p) < keep - 1e-9:
+                    rims.add(n)
 
 
 def _caps_table(fan_path, t):

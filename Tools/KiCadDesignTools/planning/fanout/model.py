@@ -336,8 +336,9 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
     weight, use = weight or {}, use or {}
+    shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
     for a, b in edges:
-        cap0, terms = cap_terms(a, b)
+        cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
             if use.get((a, b)):
                 M.con(use[a, b], -INF, 0.0)                  # no pair's lone track through a closed strip either
@@ -356,11 +357,12 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         if rows is not None:
             rows[a, b] = both
         M.con(both + terms, -INF, cap0)                      # both directions and every class share the strip
+    rims = (getattr(B, "block_rims", None) or {}).get(layer, ())       # issue 196 follow-up: an end in a block
     for k in classes:
         c = (specs or {}).get(k) or B.classes[k]
         for n in B.nodes(layer):
             sides = B.rim_sides(layer, n)
-            if sides and any(s in c["sides"] for s in sides):
+            if sides and any(s in c["sides"] for s in sides) and n not in rims:
                 d = math.hypot(*(p - q for p, q in zip(B.node_xy(layer, n), c["target"]))) if c["target"] else 0.0
                 sink[k][n] = M.var(ub=INF, gain=-w["target"] * d)
                 bal[k, n].append((sink[k][n], -1.0))
@@ -2610,6 +2612,9 @@ def cap_result(P, B, C, rec, raw):
             nots.append(d)
     out = {"placed": placed, "not": nots, "rounds": rec["rounds"], "baseline": rec["baseline"], "seconds": rec.get("seconds", 0.0),
            "candidates": len(C.cands), "build_seconds": getattr(C, "seconds", 0.0), "banned": rec.get("banned", 0)}
+    if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block
+        from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+        out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
