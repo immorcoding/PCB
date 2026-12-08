@@ -724,6 +724,8 @@ SMALL_W = (1000.0, 5.0, 0.02)   # the small level's objective: per track that re
                                 # class width), per mm of thin start, per mm of small-supply track (lexicographic in effect:
                                 # 41 thin starts of a few mm stay below one ball, 200 mm of length below one mm thin)
 SMALL_GAP = 0.01                # the small level's absolute gap (half a mm of track length)
+SMALL_MUST = 100.0              # third round: a must = true track thin at the field's edge weighs this many times more
+SMALL_F_MUST = 100.0            # "guided": a via at a site a must track's class width wants free costs this, another 1
 SMALL_GHOST = 1e5               # "after_count": per placeholder out on the small level (above 100 tracks thin at the edge)
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
 
@@ -825,8 +827,9 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
             acc["len"] += [(f1, ln), (f2, ln)]
             if k[0] == "sthin":
                 acc["thin_len"] += [(f1, ln), (f2, ln)]
-        if k[0] == "sthin":
-            acc["thin_sink"] += list(sinks[k].values())
+        if k[0] == "sthin":                                  # third round: a must = true class weighs SMALL_MUST times
+            must = any(b.small and b.must and b.cls == k[1] and abs(b.width - k[2]) < 1e-9 for b in B.balls.values())
+            acc["thin_sink"] += [(v_, SMALL_MUST if must else 1.0) for v_ in sinks[k].values()]
     acc["layers"][L] = {"f": {k: f[k] for k in skeys}, "sx": sx, "conv": conv, "skeys": skeys}
 
 
@@ -844,8 +847,8 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     "thin", "thin_mm", "mm"}."""
     A_, B_, C_ = SMALL_W
     M.obj = [0.0] * len(M.obj)
-    for var in sterms["thin_sink"]:
-        M.obj[var] += A_
+    for var, f_ in sterms["thin_sink"]:
+        M.obj[var] += A_ * f_
     for var, ln in sterms["thin_len"]:
         M.obj[var] += B_ * ln
     for var, ln in sterms["len"]:
@@ -892,7 +895,7 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
         for n, p in _small_paths(B, L, x, d["f"], starts, d["conv"], d["skeys"]).items():
             paths[n] = dict(p, layer=L)
     info["out"] = sum(1 for n, r in raw.items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
-    info["small"] = {"paths": paths, "thin": int(round(sum(x[v_] for v_ in sterms["thin_sink"]))),
+    info["small"] = {"paths": paths, "thin": int(round(sum(x[v_] for v_, _ in sterms["thin_sink"]))),
                      "thin_mm": round(sum(x[v_] * ln for v_, ln in sterms["thin_len"]), 3),
                      "mm": round(sum(x[v_] * ln for v_, ln in sterms["len"]), 3), "count": small["count"]}
     return raw, info
@@ -1686,9 +1689,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if fmin is not None:                                     # issue 188 "guided": the count held, the fewest vias at the
         M.obj = [0.0] * len(M.obj)                           # sites the small supplies' class width wants free
         M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values())], float(fmin["count"]), INF)
-        for s_ in sorted(fmin["sites"]):
+        for s_, f_ in sorted(fmin["sites"].items()):
             if s_ in v:
-                M.obj[v[s_]] += 1.0
+                M.obj[v[s_]] += f_
     if smode == "solve":                                     # issue 188: the small level's count and objective
         return _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, sterms)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
@@ -2572,10 +2575,11 @@ def want_free(B, fx, vias):
     """Issue 188 "guided": the via sites the small supplies' class-width tracks of fx (small_fix) want free: each strip of
     a path past its thin start whose sides would hold more vias than its width leaves room for (data.max_vias) wants its
     empty sides free (vias: the sites that held a via in that solve; the supply's own via never counts)."""
-    F = set()
+    F = {}
     for n, r in fx["balls"].items():
         if not r.get("nodes") or r["thin"] is None:
             continue
+        f_ = SMALL_F_MUST if B.balls[n].must else 1.0        # third round: a must track's sites first
         nd = [tuple(q) for q in r["nodes"]]
         own = tuple(r["site"]) if r.get("site") else None
         for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
@@ -2584,9 +2588,13 @@ def want_free(B, fx, vias):
             if m >= 2:
                 continue
             if m <= 0:
-                F |= {k for k in fl if k != own}
+                keep = [k for k in fl if k != own]
             elif sum(1 for k in fl if k in vias or k == own) == 1:   # one side taken: the other one must stay free
-                F |= {k for k in fl if k not in vias and k != own}
+                keep = [k for k in fl if k not in vias and k != own]
+            else:
+                keep = []
+            for k in keep:
+                F[k] = max(F.get(k, 0.0), f_)
     return F
 
 
@@ -2609,7 +2617,7 @@ def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
         for g in ghosts_:
             B.balls[g].kind = "placeholder"
     steps["ideal"] = {k: info1[k] for k in ("status", "seconds", "vars")}
-    F = set()
+    F = {}
     if raw1 is not None:
         fx = small_fix(B, raw1, info1)
         F = want_free(B, fx, {tuple(r["site"]) for r in raw1.values() if r.get("site")})

@@ -123,7 +123,9 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                              **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
                    for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
-    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values()) for D in prod["bga"].values())
+    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values())
+               + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
+               for D in prod["bga"].values())
     code = 3 if problems else 1 if left else 0
     if not quiet:
         for ref, D in prod["bga"].items():

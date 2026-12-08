@@ -309,6 +309,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # above width); the second and last width change
     beside = 0.1                     # two small supplies across one empty via site run this far apart (edge to edge; at
                                      # least the clearance, which is also their gap to the other tracks)
+    must = true                      # (third round) the class width is required: the small level weighs such a track
+                                     # thin at the field's edge SMALL_MUST times, "guided" keeps vias off its free sides
+                                     # first, and the product lists every such track not at its width with the vias that
+                                     # hold it. Absent: as wide as it gets
                                      # join = "ball": two neighbours of the net with a corner in common on one via there
                                      # (both dog-bones, one track; the official V17 + V18); "via" (= true): the joiner's
                                      # track to the lead's via one pitch away (neighbours, or across one empty position:
@@ -358,7 +362,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
         "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
-              "balls", "thin", "settle", "exit_from", "beside")                # issue 188
+              "balls", "thin", "settle", "exit_from", "beside", "must")        # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
 SMALL = {"thin": [0.18, 0.15, 0.13], "settle": 0.3, "exit_from": 3.0, "beside": 0.1}   # issue 188: a [[track]] entry's defaults
@@ -442,6 +446,7 @@ class Ball:
         self.settle = None          # exit_from (pitches), beside (mm); join is then "ball", "via" or False
         self.exit_from = None
         self.beside = None
+        self.must = False           # issue 188, third round: a small supply whose class width is required
         self.spare = False          # issue 188 (D): a signal ball of a [[group]] with spare = true: the solver plans it as
                                     # a placeholder (its own levels, never in the solve with the costs); drawn and checked
                                     # as a signal
@@ -1072,6 +1077,7 @@ def _bga(P, ref, spec, geo, fan):
             if e["small"]:                                   # issue 188: the small supplies' level
                 b.small, b.exit_w, b.join, b.entry = True, e["exit_width"], e["join"], k_tr
                 b.thin, b.settle, b.exit_from, b.beside = list(e["thin"]), e["settle"], e["exit_from"], e["beside"]
+                b.must = e["must"]
         elif b.net == P.ground or _match(P.power, b.net):
             b.kind = "plane"
         elif any(_match(v["nets"], b.net) for v in via_only):
@@ -1463,7 +1469,7 @@ def _track_entries(P, B, tracks, where):
             power += [L for L in e["layers"] if L in P.power_layers and L not in power]
             B.track_entries.append(e)
             continue
-        new = [x for x in ("thin", "settle", "exit_from", "beside") if x in t]
+        new = [x for x in ("thin", "settle", "exit_from", "beside", "must") if x in t]
         if new:
             raise FanError("%s: %s belong to the small supplies' level: [solve] small_first = true and width (issue 188)" % (tw, ", ".join(new)))
         if wide is None and ("exit_width" in t or "join" in t):
@@ -1524,8 +1530,11 @@ def _small_entry(P, B, t, e, tw):
     beside = t.get("beside", max(SMALL["beside"], s))
     if not num(beside) or beside < s - 1e-9:
         raise FanError("%s: beside = %r (mm, not below the rule area's clearance %g)" % (tw, beside, s))
+    must = t.get("must", False)
+    if not isinstance(must, bool):
+        raise FanError("%s: must = %r (true: the class width required; absent / false: as wide as it gets)" % (tw, must))
     e.update(small=True, width=width, thin=thin, settle=float(settle), exit_from=float(frm),
-             exit_width=float(xw) if xw is not None else None, join=join, beside=float(beside))
+             exit_width=float(xw) if xw is not None else None, join=join, beside=float(beside), must=must)
 
 
 def max_vias(B, width, strip):

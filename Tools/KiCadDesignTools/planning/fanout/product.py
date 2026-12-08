@@ -900,6 +900,11 @@ def small_first_record(B, balls, S, ghosts=None):
             fl, _ = B.flank(d["layer"], min(a, c), max(a, c))
             held |= {m for s in fl for m in at.get(s, []) if B.balls[m].net != B.balls[t["ball"]].net}
         t["held_by"] = sorted(held, key=lambda m: (B.balls[m].r, B.balls[m].c))
+    must = [n for n in mine if B.balls[n].must]              # third round: the tracks whose class width is required
+    if must:
+        rec["must"] = {"balls": must, "short": [t for t in rec["thin"] if t["steps"] is None and B.balls[t["ball"]].must]
+                       + [{"ball": n, "steps": None, "held_by": [], "why": "no fixed path"} for n in must
+                          if balls[n]["layer"] and not balls[n].get("join") and not balls[n]["small"]["fixed"]]}
     if ghosts and ghosts.get("small"):
         rec["placeholders"] = {k: ghosts["small"][k] for k in ("lost", "freed", "by", "other")}
     return rec
@@ -1615,6 +1620,10 @@ def report(P, prod, problems=()):
             if Q["thin"]:
                 w("  模型里细起始段（到档宽前的步数；挡它的过孔）：" + "，".join("%s %s（%s）" % (
                     t["ball"], t["steps"] if t["steps"] is not None else "到边都细", "、".join(t.get("held_by") or []) or "-") for t in Q["thin"]))
+            if Q.get("must"):                                # third round: a must track not at its class width fails
+                w("  必保（must）%d 球：%s" % (len(Q["must"]["balls"]), "全部到本级线宽" if not Q["must"]["short"] else "没到本级线宽的：" + "，".join(
+                    "%s（%s）" % (t["ball"], "挡它的过孔 " + "、".join(t["held_by"]) if t.get("held_by") else t.get("why", "-"))
+                    for t in Q["must"]["short"])))
             G_ = lv.get("guided")
             if G_:
                 w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (
