@@ -126,7 +126,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # part tries other positions before it gives way to a ball; each part not placed
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
-    backoff = "overlap"              # (issue 186) "overlap": a ball the capacitors keep out bans every candidate within
+    backoff = "local"                # (issue 186) the default: "local" with solve = "count", else "overlap". "local": as
+                                     # "path" below (one lost ball a round, real balls first, then the required
+                                     # placeholders counted on the real count; its culprit banned), but the parts are
+                                     # placed again with one count (the others held), not the whole placing model;
+                                     # all of it within 8 x [solve] cap_time, a placeholders' count 2 x cap_time.
+                                     # "overlap": a ball the capacitors keep out bans every candidate within
                                      # two pitches of it and every one whose courtyard meets those (issue 76); "path"
                                      # (needs solve = "count"): each round takes one lost ball (real balls first, then
                                      # the placeholders' level counted on the real count), finds its culprit (the
@@ -382,7 +387,7 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
         # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
         # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
-        "backoff": "overlap", "culprits": 3,
+        "backoff": None, "culprits": 3,             # backoff None: "local" with solve = "count", else "overlap"
         # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
         "per_via_free": None,
         "rings": "cost",             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
@@ -1531,13 +1536,15 @@ def _caps_table(fan_path, t):
             d[k] = float(d[k])
     if d["rings"] not in ("cost", "ban"):
         raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
-    if d["backoff"] not in ("overlap", "path"):
+    if d["backoff"] is None:                                 # issue 186: the default by the placing model's objective
+        d["backoff"] = "local" if d["solve"] == "count" else "overlap"
+    if d["backoff"] not in ("overlap", "path", "local"):
         raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
     if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:
         raise FanError("%s: [caps] culprits = %r (an integer >= 1)" % (fan_path, d["culprits"]))
     if d["solve"] not in ("one", "count"):
         raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
-    if d["backoff"] == "path" and d["solve"] != "count":
+    if d["backoff"] in ("path", "local") and d["solve"] != "count":
         raise FanError("%s: [caps] backoff = \"path\" needs solve = \"count\" (the placing model with parts held)" % fan_path)
     d["_written"] = sorted(t)
     return d

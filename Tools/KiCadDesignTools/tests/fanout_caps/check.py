@@ -298,9 +298,11 @@ def synthetic186b(root, bad):
     cp = '[caps]\nstub_max = 0.3\nsignal_rings = 1\nsolve = "count"\nbackoff = "path"\nrounds = 12\n'
     pin_site = ""                                            # SX not pinned: [bga.U1] layers = ["L4"] sends it down
     pin_layer = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nlayer = "L4"\n'
-    for name, g2, pin in (("path1", "GND", pin_site), ("pathgone", "-", pin_site), ("pathpin", "GND", pin_layer), ("pathpingone", "-", pin_layer)):
+    local = cp.replace('backoff = "path"\n', "")             # the default with solve = "count": backoff = "local"
+    for name, g2, pin, cpx in (("path1", "GND", pin_site, cp), ("pathgone", "-", pin_site, cp), ("pathpin", "GND", pin_layer, cp),
+                               ("pathpingone", "-", pin_layer, cp), ("local1", "GND", pin_site, local), ("localgone", "-", pin_site, local)):
         bga = ('layers = ["L4"]\n' if not pin else "") + res
-        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cp, bga=bga) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cpx, bga=bga) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
         D = prod["bga"]["U1"]
         K = D["capacitors"]
         sx_out = bool(D["balls"]["C3"]["layer"])
@@ -308,10 +310,10 @@ def synthetic186b(root, bad):
         n = K["not"][0] if K["not"] else {}
         if not sx_out or D["totals"]["out"] < K["baseline"]["out"]:
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], K["baseline"]["out"]))
-        if name == "path1" and (K["totals"]["placed"] != 1 or not culprits or len(culprits[0]["culprit"]) != 1
+        if name in ("path1", "local1") and (K["totals"]["placed"] != 1 or not culprits or len(culprits[0]["culprit"]) != 1
                                 or culprits[0].get("nearest") or culprits[0]["after"] != 1):
             bad.append("path1: placed %d, rounds %s (want a single culprit, then placed again)" % (K["totals"]["placed"], K["rounds"]))
-        if name == "pathgone" and (K["totals"]["placed"] or n.get("why") != "ball" or not n.get("tried")):
+        if name in ("pathgone", "localgone") and (K["totals"]["placed"] or n.get("why") != "ball" or not n.get("tried")):
             bad.append("pathgone: %s, rounds %s (want ball, its positions banned)" % (K["not"], K["rounds"]))
         if name == "pathpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
             bad.append("pathpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
@@ -392,10 +394,11 @@ def main(argv):
         return 1
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
-          "pinned gone (%s); cap_share %s / %s; gap (%s), clear (%s), clear with a pin (%s); rk3568 %s" % (
+          "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
+          "clear with a pin (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
