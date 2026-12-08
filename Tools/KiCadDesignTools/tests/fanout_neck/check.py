@@ -47,6 +47,12 @@ via sites. Nothing is written into the repository.
 8. CHECK with a track (5.'s board, VA's block on L3, neck 0.6): a 0.09 track of S7 on L3 along the top edge of VA's
    first strip (y = 0, x 1.3 .. 3.0): its copper is in the block, the strip's lattice line (y = -0.325) keeps 0.325 -
    0.135 = 0.19 to it, so 0.38; the item `neck` fails (least 0.38) and names the track.
+9. GUARD (issue 213; 6 x 6 with GND at A1 A6 B1 B2 C1 C2 F1 F6 and VA at C3, each GND ball a via of its own (no
+   [[plane]] entry); VA's block a strip 1.3 high along site row 2 from beyond the west edge to i = 3, margin 0.3 (so
+   VA's via is on the strip's middle row): the pinch pairs (neck.pinches) hold VA's site (2, 2) with a via at (1, 2)
+   (0.65 - 0.275 = 0.375 each side of it); solved without `neck` a GND via lands at (2, 3) beside VA's via and its way
+   out is 0.369 (judged afterwards with neck 0.6); solved with `neck = 0.6` at least 0.6, no ball left or without a
+   via, and the guard's record (`neck_rounds`) ends clean.
 And without the new keys nothing changes: the other fan-out benchmarks' expected numbers (tests/fanout,
 fanout_geom, fanout_fill, fanout_check, fanout_caps, fanout_wide) are the ones before issue 196.
 
@@ -246,6 +252,34 @@ def filled(root, bad, said):
     said.append("fill: (1, 2) neck, S side channel, VA 0.75")
 
 
+def guard(root, bad, said):
+    """9. GUARD."""
+    from Tools.KiCadDesignTools.planning.fanout import assign
+    rows = ["GND . . . . GND", "GND GND . . . .", "GND GND VA . . .", ". . . . . .", ". . . . . .", "GND . . . . GND"]
+    probe = folder(root, "guard_probe", rows)
+    B = data.load(probe).bgas["U1"]
+    y1, y3, x3 = B.site_xy(0, 1)[1], B.site_xy(0, 3)[1], B.site_xy(3, 0)[0]
+    blk = '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, %g, %g, %g]\ngap = 0.0\nmargin = 0.3\n' % (y1, x3, y3)   # gap: a block of issue 196
+    got = {}
+    for name, nk in (("guard_off", ""), ("guard_on", "neck = 0.6\n")):
+        d = folder(root, name, rows, bga=blk + nk)
+        code, prod, _ = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        P = data.load(d)
+        B = P.bgas["U1"]
+        R = neck.keep_of(B)
+        vias = [(tuple(v["pos"]), v["net"], R, v["net"]) for v in D["vias"]]
+        r = neck.judge(B, B.regions, {k: 0.6 for k in B.regions if k[0] == "VA"}, vias, B.rules["via"] / 2)[0]
+        got[name] = (r["least"], len(D.get("no_via", [])) + len(D.get("left", [])), [len(x["found"]) for x in D.get("neck_rounds", [])])
+        if name == "guard_on":
+            pairs = neck.pinches(B)
+    if not (got["guard_off"][0] < 0.6 and got["guard_on"][0] >= 0.6 and got["guard_on"][1] == 0 and got["guard_on"][2][-1:] == [0]
+            and (1, 2) in pairs.get(("VA", (2, 2)), [])):
+        bad.append("guard: %r, pair (2, 2) / (1, 2) %s; by hand: off below 0.6, on >= 0.6 with no supply ball without a via, "
+                   "the last round clean" % (got, (1, 2) in pairs.get(("VA", (2, 2)), [])))
+    said.append("guard: without neck %.3f, with neck %.3f, rounds %s" % (got["guard_off"][0], got["guard_on"][0], got["guard_on"][2]))
+
+
 def board(root, bad, said):
     from Tools.KiCadDesignTools.tests.fanout_check import check as cb
     import contextlib, io
@@ -280,7 +314,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="fanout_neck_")
     bad, said = [], []
     try:
-        for step in (widths, tracks, closed, refused, filled, board, solved):
+        for step in (widths, tracks, closed, refused, filled, board, solved, guard):
             try:
                 step(tmp, bad, said)
             except Exception as e:                           # a step that breaks is a finding, the others still run

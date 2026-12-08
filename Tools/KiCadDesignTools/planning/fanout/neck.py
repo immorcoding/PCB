@@ -660,6 +660,7 @@ def pinches(B):
     if has_neck(B):
         R, rpad = keep_of(B), B.rules["via"] / 2
         every = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1)]
+        every += sorted({tuple(s) for b in B.balls.values() for s in b.sites if len(s) == 3})     # issue 161: outward vias
         for key in sorted(B.necks):
             net, nk = key[0], B.necks[key]
             F = Field(B, B.regions[key], [])

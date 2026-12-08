@@ -662,8 +662,9 @@ def _one_side(M, B, site_terms, *owned):
 def _neck_pairs(M, B, site_terms, u, *owned):
     """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
     (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
-    _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. Extra pairs found by the guard (B.neck_extra: [(net, s, [t...])], every t
-    together) are rows too: own(s) + sum other(t) <= len(t)."""
+    _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
+    guard found (B.neck_extra: [(net, s, [t...])]) is banned as issue 213 asks: the site s for the net's vias, each t
+    for every other net's (a placeholder's too)."""
     from Tools.KiCadDesignTools.planning.fanout import neck
     pairs = neck.pinches(B)
     extra = getattr(B, "neck_extra", None) or []
@@ -688,9 +689,12 @@ def _neck_pairs(M, B, site_terms, u, *owned):
                 M.con(o + ot, -INF, 1.0)
     for net, s, ts in extra:
         o = own(tuple(s), net)
-        ot = [x for t in ts for x in other(tuple(t), net)]
-        if o and (ot or not ts):                             # no t: the site alone is too narrow, closed to the net
-            M.con(o + ot, -INF, float(len(ts)))
+        if o:
+            M.con(o, -INF, 0.0)
+        for t in ts:
+            ot = other(tuple(t), net)
+            if ot:
+                M.con(ot, -INF, 0.0)
 
 
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
@@ -2485,12 +2489,20 @@ def solve_bga(P, B, share_mode, limit, capacity):
     if not neck.has_neck(B):
         return _solve_bga(P, B, share_mode, limit, capacity)
     rounds, nf = [], len(FAULTS)
+    best = None
+    worse = lambda o: (len(o["lost"]) + len(o["no_via"]), len(o.get("caps", {}).get("not", [])))
     while True:
         t0 = time.time()
         del FAULTS[nf:]
         out = _solve_bga(P, B, share_mode, limit, capacity)
         low = _neck_low(B, out["balls"])
         rounds.append({"round": len(rounds), "found": low, "seconds": round(time.time() - t0, 1)})
+        if best is not None and worse(out) > worse(best[0]):
+            # a round that loses a ball, a supply's via or a capacitor is not kept: the round before stands
+            rounds[-1]["kept"] = False
+            out = best[0]
+            break
+        best = (out, low)
         key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
         had = {key(*e) for e in B.neck_extra}
         new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had]
@@ -2510,13 +2522,13 @@ def _neck_low(B, raw):
     for n, r in sorted(raw.items()):
         if r.get("site"):
             at.setdefault(tuple(r["site"]), B.balls[n].net)
-    vias = [(B.via_xy(s), net, R, "%d,%d" % s[:2]) for s, net in sorted(at.items()) if len(s) == 2]
+    vias = [(B.via_xy(s), net, R, ",".join(str(x) for x in s)) for s, net in sorted(at.items())]
     out = []
     for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2):
         if not r["below"] or not r["via"]:
             continue
         site = [int(v) for v in r["via"].split(",")]
-        pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab[:1].isdigit()]
+        pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab != "the block's edge"]
         out.append({"net": r["net"], "least": r["least"], "site": site, "pinch": pinch})
     return out
 
