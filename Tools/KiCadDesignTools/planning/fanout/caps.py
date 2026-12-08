@@ -33,15 +33,21 @@ Per candidate:
 A candidate that meets something fixed (a site closed for the rail or ground net, a via site of a pinned signal ball
 that it would close, another part's courtyard) is not kept. Capacitors of one entry, footprint and pair of nets are
 one type: one candidate list, the model places up to that many of it (no symmetric copies).
+
+Issue 186: the turns are data.cap_angles (per package with a [caps] angles table); [cost] cap_diag is added to a
+candidate turned by 45 degrees; the pruning is [caps] prune (0: keep all); an entry with signal = true whose rail is on
+signal balls of the BGA stands on those balls' via sites (the candidate carries "signal": the main model then makes
+that ball leave by that site).
 """
 import collections, heapq, math
+
+from Tools.KiCadDesignTools.planning.fanout import data
 
 OVERLAP = 0.05        # mm: a via that touches a pad overlaps its edge this much
 IN_MARGIN = 0.01      # mm: a via counts as in the pad with its centre this far inside the edge (on the edge: touch)
 STEP = 0.1            # mm: the stub lengths tried, stub_max included
-KEEP = 2              # candidates kept per (type, rail site, ground site): the cheapest that pass
-GROUND_WAYS = 2       # ground ways kept per position
-PER_SITE = 6          # candidates kept per (type, rail site): the cheapest that pass, KEEP per ground site
+# issue 186: the pruning is fan.toml [caps] prune (pair = 2 candidates kept per (type, rail site, ground site), rail = 6
+# per (type, rail site), ground = 2 ground ways per position; 0 keeps all), the issue-76 numbers its default
 DIRS = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)]
 DIRS = [(x / math.hypot(x, y), y / math.hypot(x, y)) for x, y in DIRS]
 RANK = {"in": 0, "touch": 1, "stub": 2}
@@ -314,11 +320,15 @@ def build(P, B):
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
+    sig_sites = collections.defaultdict(lambda: collections.defaultdict(list))  # issue 186: the signal balls' sites
     for b in B.balls.values():
         if b.net and b.kind in ("plane", "track", "via"):
             for s in b.sites:
                 sites_of[b.net][tuple(s)].append(b.name)
-    pinned = {}                                              # site -> (ball, net) of a pinned signal ball
+        elif b.net and b.kind == "signal":
+            for s in b.sites:
+                sig_sites[b.net][tuple(s)].append(b.name)
+    pinned = {}                                             # site -> (ball, net) of a pinned signal ball
     for n in B.pins:
         b = B.balls[n]
         if b.kind in ("signal", "placeholder") and b.pin and "site" in b.pin:
@@ -359,23 +369,27 @@ def build(P, B):
     C.types, C.cands, C.none = [], [], {}
     C.why = {}                                               # type index -> Counter of what took its positions
     C.guard = {}                                             # type index -> the balls its capacitors guard (`balls`)
-    for t_i, (key, members) in enumerate(types.items()):
+    C.sigs = collections.defaultdict(set)                    # issue 186: type -> the candidates it has (widen)
+
+    def make(t_i, members, T, prune):
+        """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all."""
+        KEEP, PER_SITE, GROUND_WAYS = prune
         c0 = members[0]
-        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
-             "cands": []}
-        C.types.append(T)
-        why = collections.Counter()
-        C.why[t_i] = why
-        if not sites_of.get(c0["rail"]):
+        why = C.why[t_i]
+        net_sites = sites_of
+        if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
+            net_sites = sig_sites                            # issue 186: on its net's signal balls' vias
+            T["signal"] = True
+        if not net_sites.get(c0["rail"]):
             kinds = sorted({b.kind for b in B.balls.values() if b.net == c0["rail"]})
             for r in T["refs"]:
                 C.none[r] = "%s is on %s balls of %s: capacitors stand on supply, track and via-only balls' vias" % (
                     c0["rail"], "/".join(kinds), B.ref)
-            continue
+            return
         guard = set(c0["balls"]) if c0["balls"] else None
         if guard:
             C.guard[t_i] = sorted(guard)
-        rail_sites = {s: ns for s, ns in sites_of[c0["rail"]].items() if guard is None or set(ns) & guard}
+        rail_sites = {s: ns for s, ns in net_sites[c0["rail"]].items() if guard is None or set(ns) & guard}
         gsites = sites_of.get(c0["gnd"], {})
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
@@ -384,7 +398,8 @@ def build(P, B):
         shapes = {}
         seen = set()
         n_push = 0
-        for base in cp["angles"]:
+        diag = P.cost["cap_diag"]                            # issue 186: per capacitor at 45 degrees
+        for base in data.cap_angles(P, c0["lib"]):           # issue 186: per package with a table
             for theta in (base, base + 180):
                 rp0 = _pad_box(c0["pads"]["rail"], theta, back)
                 gp0 = _pad_box(c0["pads"]["gnd"], theta, back)
@@ -442,7 +457,7 @@ def build(P, B):
                                 if gp.touch_ok(q):
                                     gw.append((1, 0.0, S2, "touch", None))
                                 continue
-                            if d0 < via_r - EPS:
+                            if d0 < via_r - EPS or d0 > stub_max + EPS:      # a stub's outside part is at least d0
                                 continue
                             best = None
                             for path in octo(_r4(gp.c), q):
@@ -458,13 +473,15 @@ def build(P, B):
                             continue
                         gw.sort(key=lambda g: (g[0], g[1], g[2]))
                         base_cost = _cost(P, rp, gp, rail_xy, depth)
+                        if diag and theta % 90:
+                            base_cost += diag
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
                             cost = base_cost + P.cost["cap_stub"] * (L + glen)
                             key = (S, S2)
                             h = heaps[key]
                             n_push += 1
                             item = (-round(cost, 6), -n_push, (theta, org, S, kind, L, S2, gkind, gpath, glen, (sx, sy), pc))
-                            if len(h) < KEEP * 4:
+                            if KEEP is None or len(h) < KEEP * 4:
                                 heapq.heappush(h, item)
                             elif item > h[0]:
                                 heapq.heapreplace(h, item)
@@ -474,11 +491,16 @@ def build(P, B):
         for S0 in sorted(per_site):
             got, per_key = 0, collections.Counter()
             for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
-                if got >= PER_SITE:
+                if PER_SITE is not None and got >= PER_SITE:
                     break
-                if per_key[key] >= KEEP:
+                if KEEP is not None and per_key[key] >= KEEP:
                     continue
                 theta, org, S, kind, L, S2, gkind, gpath, glen, sxy, pc = e
+                csig = (theta, _r4(org), S, S2, gkind)
+                if csig in C.sigs[t_i]:                      # issue 186: already there (a widened type)
+                    got += 1
+                    per_key[key] += 1
+                    continue
                 rp0, gp0, court0 = shapes[theta]
                 rp, gp = rp0.moved(org), gp0.moved(org)
                 court = [(org[0] + x, org[1] + y) for x, y in court0]
@@ -516,13 +538,39 @@ def build(P, B):
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
+                C.sigs[t_i].add(csig)
                 got += 1
                 per_key[key] += 1
         if not T["cands"]:
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
                 C.none[r] = text
+
+    pr = cp["prune"]
+    prune = (pr["pair"] or None, pr["rail"] or None, pr["ground"] or None)     # None: keep all
+    C.members, C.prune = [], prune
+    for t_i, (key, members) in enumerate(types.items()):
+        c0 = members[0]
+        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
+             "cands": []}
+        C.types.append(T)
+        C.why[t_i] = collections.Counter()
+        C.members.append(members)
+        make(t_i, members, T, prune)
+    C.make = make
     return C
+
+
+def widen(C, t_i):
+    """Issue 186: more candidates of type t_i: [caps] prune's pair and ground kept, its rail (the cap per rail via site)
+    dropped, so that every ground via within reach is tried (those it had stay; the new ones are appended; dropping
+    the other two as well made the RK3568 SoC's model 10 GB, K173). -> how many new."""
+    T = C.types[t_i]
+    n0 = len(C.cands)
+    if T["cands"]:
+        C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
+    T.setdefault("widened", True)
+    return len(C.cands) - n0
 
 
 def _cost(P, rp, gp, rail_xy, depth):
@@ -579,8 +627,8 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
         if q in pinned and pinned[q][1] not in allowed:
             why["pinned %s" % pinned[q][0]] += 1
             return None
-    if S in pinned or S2 in pinned:
-        why["pinned %s" % pinned[S if S in pinned else S2][0]] += 1
+    if (S in pinned and not (T.get("signal") and pinned[S][1] == rail)) or S2 in pinned:    # issue 186: its own signal ball's pin
+        why["pinned %s" % pinned[S if (S in pinned and S2 not in pinned) or (S in pinned and not T.get("signal")) else S2][0]] += 1
         return None
     cp, cost = P.caps, P.cost
     corners = rp.corners() + gp.corners()
@@ -590,12 +638,15 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
     dist = min(math.hypot(rp.c[0] - x, rp.c[1] - y) for x, y in rail_xy)
     stub_mm = L + glen
     c = cost["cap_ring"] * ring + cost["cap_stub"] * stub_mm + cost["cap_far"] * far
-    pad = lambda box, net, site, k, path, ln: {"centre": list(_r4(box.c)), "net": net, "site": list(site), "kind": k,
+    if cost["cap_diag"] and theta % 90:                      # issue 186
+        c += cost["cap_diag"]
+    pad =lambda box, net, site, k, path, ln: {"centre": list(_r4(box.c)), "net": net, "site": list(site), "kind": k,
                                                 "path": [list(_r4(p)) for p in path] if path else None, "len": round(ln, 4)}
     return {"theta": theta % 360, "pos": list(_r4(org)), "centre": list(_r4(centre)), "court": [tuple(_r4(p)) for p in court],
             "rail": pad(rp, rail, S, kind, rpath, L), "gnd": pad(gp, gnd, S2, gkind, gpath, glen),
             "boxes": {"rail": rp, "gnd": gp}, "forbid": forbid, "width": width, "ring": ring, "far": round(far, 4),
-            "dist": round(dist, 4), "stub": round(stub_mm, 4), "cost": round(c, 6), "guard": sorted(rail_sites[S])}
+            "dist": round(dist, 4), "stub": round(stub_mm, 4), "cost": round(c, 6), "guard": sorted(rail_sites[S]),
+            **({"signal": True} if T.get("signal") else {})}
 
 
 def _edges(rec, edge_at, pitch, track_keep, body_keep):
