@@ -257,6 +257,7 @@ class State:
         self.edges = collections.defaultdict(set)            # layer -> the lanes' lattice edges
         self.strips = collections.defaultdict(set)           # layer -> edges closed (joins, the strips beside a 206 lane)
         self.want = collections.Counter(G.want)
+        self.done = set()                                    # the small balls with a lane
         self.universe = set(G.want) | set(B.empty_sites) | set(getattr(B, "out_sites", {}) or {})
 
 
@@ -300,6 +301,7 @@ class Planner:
         self.nodes = {L: set(B.nodes(L)) for L in B.layers if L != B.pad_layer}
         self.shut = {}
         self.groups = self._groups()
+        self.group_of = {n: g for g in self.groups for n in g["balls"]}
 
     # ---- groups
     def _groups(self):
@@ -404,7 +406,7 @@ class Planner:
 
         def enter(b):
             """Entering lattice point b: (cost, the site freed there) or None."""
-            if b not in nodes or b in used:
+            if b not in nodes or b in used or ("node", b) in hard:
                 return None
             c, need = (NODE if signal else 0.0), ()
             rim = B.rim_sides(L, b)
@@ -524,7 +526,7 @@ class Planner:
         """One group (or one ball of it) laid on S with the guard. -> its lane (committed) or None, the balls that
         held it."""
         bump, hard, held = {}, set(), []
-        balls = [part] if part else g["balls"]
+        B = self.B
         for attempt in range(RETRIES + HARD_TRIES):
             r = self._best(S, g, bump, hard, part)
             if r is None:
@@ -532,10 +534,32 @@ class Planner:
             o = r["opt"]
             members = [n for n in (o["lead"], o["joiner"]) if n]
             sites = set(r["free"]) | set(o["sites"])
+            snap = self._snapshot(S)
             ok, why = S.G.take(sites, [("b", n) for n in members])
             if ok:
                 self._commit(S, g, r)
-                return r, held
+                lost = self._stranded(S, g, r)
+                if not lost:
+                    return r, held
+                # a small supply still without a lane has no way left (this lane took the lattice points or the sites
+                # round its ball): the lane is searched again without those; a ball that had no way before is not its
+                self._restore(S, snap)
+                lost = [n for n in lost if self._best(S, self.group_of[n], {}, set(), part=n) is not None]
+                block = set()
+                for n in lost:
+                    b_ = B.balls[n]
+                    feeds = {q for L_ in b_.layers if L_ != B.pad_layer for s_ in b_.sites for q in B.feed(L_, s_)}
+                    block |= {("node", q) for q in r["nodes"] if q in feeds} | {s_ for s_ in sites if s_ in b_.sites}
+                block -= hard
+                if not lost or not block:
+                    S.G.take(sites, [("b", n) for n in members])
+                    self._commit(S, g, r)
+                    return r, held
+                held.append({"ball": lost[0], "with": lost[:8], "way": True,
+                             "sites": sorted((list(x) for x in block if x[0] != "node"), key=lambda x: (len(x), x)),
+                             "nodes": sorted(list(x[1]) for x in block if x[0] == "node")})
+                hard |= block
+                continue
             clash = why.pop("sites")
             held.append(dict(why, sites=[list(s) for s in clash]))
             if not clash:
@@ -547,8 +571,22 @@ class Planner:
                     hard.add(s)
         return None, held
 
+    def _stranded(self, S, g, r):
+        """The small supplies still without a lane, within NEAR lattice steps of lane r, that have no way out on S."""
+        B, out = self.B, []
+        for n in self.small:
+            if n in S.done or n in g["balls"]:
+                continue
+            b = B.balls[n]
+            if min(max(abs(q[0] - b.c), abs(q[1] - b.r)) for q in r["nodes"]) > NEAR:
+                continue
+            if self._best(S, self.group_of[n], {}, set(), part=n) is None:
+                out.append(n)
+        return out
+
     def _commit(self, S, g, r):
         o, L = r["opt"], r["opt"]["layer"]
+        S.done |= {n for n in (o["lead"], o["joiner"]) if n}
         for s in r["free"]:
             S.freed.setdefault(s, set()).add(g["id"])
         for s in o["sites"]:
@@ -593,10 +631,12 @@ class Planner:
 
     def _snapshot(self, S):
         return (S.G.snap(), {s: set(v) for s, v in S.freed.items()}, dict(S.occupied), {L: dict(v) for L, v in S.used.items()},
-                {L: set(v) for L, v in S.edges.items()}, {L: set(v) for L, v in S.strips.items()}, collections.Counter(S.want))
+                {L: set(v) for L, v in S.edges.items()}, {L: set(v) for L, v in S.strips.items()}, collections.Counter(S.want),
+                set(S.done))
 
     def _restore(self, S, snap):
-        g_, freed, occ, used, edges, strips, want = snap
+        g_, freed, occ, used, edges, strips, want, done = snap
+        S.done = set(done)
         S.G.restore((dict(g_[0]), dict(g_[1]), set(g_[2]), set(g_[3])))
         S.freed = {s: set(v) for s, v in freed.items()}
         S.occupied = dict(occ)
