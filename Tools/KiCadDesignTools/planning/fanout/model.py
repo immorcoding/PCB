@@ -2657,7 +2657,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}
-    rec["bound"] = {"count": first.get("caps_bound"), "proven": bool(first.get("caps_proven")), "before_widening": pre}
+    rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
