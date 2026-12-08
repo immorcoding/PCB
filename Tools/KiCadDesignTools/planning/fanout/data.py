@@ -126,7 +126,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # part tries other positions before it gives way to a ball; each part not placed
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
-    backoff = "overlap"              # (issue 186) "overlap": a ball the capacitors keep out bans every candidate within
+    backoff = "local"                # (issue 186) the default: "local" with solve = "count", else "overlap". "local": as
+                                     # "path" below (one lost ball a round, real balls first, then the required
+                                     # placeholders counted on the real count; its culprit banned), but the parts are
+                                     # placed again with one count (the others held), not the whole placing model;
+                                     # all of it within 8 x [solve] cap_time, a placeholders' count 2 x cap_time.
+                                     # "overlap": a ball the capacitors keep out bans every candidate within
                                      # two pitches of it and every one whose courtyard meets those (issue 76); "path"
                                      # (needs solve = "count"): each round takes one lost ball (real balls first, then
                                      # the placeholders' level counted on the real count), finds its culprit (the
