@@ -257,10 +257,11 @@ def synthetic186b(root, bad):
     got = {}
     res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
     cp = '[caps]\nstub_max = 0.3\nsignal_rings = 1\nsolve = "count"\nbackoff = "path"\nrounds = 12\n'
-    pin_site = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nsite = "NW"\n'
+    pin_site = ""                                            # SX not pinned: [bga.U1] layers = ["L4"] sends it down
     pin_layer = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nlayer = "L4"\n'
-    for name, g2, pin in (("path1", "GND", pin_site), ("pathgone", "-", pin_site), ("pinned", "GND", pin_layer), ("pinnedgone", "-", pin_layer)):
-        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cp, bga=res) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+    for name, g2, pin in (("path1", "GND", pin_site), ("pathgone", "-", pin_site), ("pathpin", "GND", pin_layer), ("pathpingone", "-", pin_layer)):
+        bga = ('layers = ["L4"]\n' if not pin else "") + res
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cp, bga=bga) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
         D = prod["bga"]["U1"]
         K = D["capacitors"]
         sx_out = bool(D["balls"]["C3"]["layer"])
@@ -273,10 +274,10 @@ def synthetic186b(root, bad):
             bad.append("path1: placed %d, rounds %s (want a single culprit, then placed again)" % (K["totals"]["placed"], K["rounds"]))
         if name == "pathgone" and (K["totals"]["placed"] or n.get("why") != "ball" or not n.get("tried")):
             bad.append("pathgone: %s, rounds %s (want ball, its positions banned)" % (K["not"], K["rounds"]))
-        if name == "pinned" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
-            bad.append("pinned: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
-        if name == "pinnedgone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
-            bad.append("pinnedgone: %s (want site naming C3)" % K["not"])
+        if name == "pathpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
+            bad.append("pathpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
+        if name == "pathpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
+            bad.append("pathpingone: %s (want site naming C3)" % K["not"])
         got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
             (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
     return got
@@ -342,7 +343,7 @@ def main(argv):
           "pinned gone (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pinned"), got.get("pinnedgone"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

@@ -1969,8 +1969,12 @@ def cap_result(P, B, C, rec, raw):
             if k in ban_for:
                 why["ball"] = "ball %s" % ban_for[k]
             if str(k) in rec.get("keep_exit", {}):         # issue 186: a pinned ball's exit on the capacitors' layer
-                why["site"] = "it closes the exit of %s (pinned to %s)" % (rec["keep_exit"][str(k)], C.layer)
-            elif vias.get(rs) != T["rail"] or vias.get(gs) != T["gnd"]:
+                why = {"site": "it closes the exit of %s (pinned to %s)" % (rec["keep_exit"][str(k)], C.layer)}
+                key = (len(why), CAP_WHY.index("site"), k)
+                if best is None or key < best[0]:
+                    best = (key, why)
+                continue
+            if vias.get(rs) != T["rail"] or vias.get(gs) != T["gnd"]:
                 why["site"] = "no via of %s at %s" % (T["rail"] if vias.get(rs) != T["rail"] else T["gnd"], list(rs if vias.get(rs) != T["rail"] else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
