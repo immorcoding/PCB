@@ -1,0 +1,206 @@
+"""Regression benchmark for the small supplies' level of the BGA fan-out (issue 188): data.py ([solve] small_first;
+[[bga.<ref>.track]] balls, width as the class width, thin, settle, exit_from, exit_width, join = "ball" | "via", beside),
+model.py (the small level after the count: its flows, its nodes alone, the class width only through strips with room,
+fixed for the later solves; the placeholders it holds back), product.py (fan_assign.json balls' "small" / "join_kind",
+"small_first", its own check), geometry.py (the thin start, the class width `settle` past the last tight place, the exit
+widening within exit_from of the field's edge, two small supplies `beside` apart, "practice.small_first").
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_small.check
+
+Judged from outside: data files in, fan_assign.json / fan_geom.json and the exit codes out. The solves run in the
+system Python (scipy) through core.heavy, one at a time; nothing is written into the repository.
+
+Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15, hole to copper
+0.2; signal L1 (the balls) and L4), each case by hand, every small supply leaving east (a [[group]] with sides E):
+   row      VS at A1 and VT at B1 (width 0.2, beside 0.1), ground elsewhere: the two run east side by side across the
+            empty site row between rows A and B, 0.3 centre to centre (0.2 + 0.1) on their straight run, at 0.2 in the
+            field from the via (no thin start), exit 0.45.
+   thin     VS at B1 of three rows, its via pinned NE, the ground vias of B2 and C2 pinned so that both ways from its via
+            pass between two vias (room for one narrow track): VS leaves thin (the widest `thin` width that fits there,
+            0.09), turns to 0.2 within a pitch and a half, then 0.45: widths thin -> 0.2 -> 0.45, each wider than the last.
+   exit     the row case with exit_from = 1: the exit widening starts within one pitch of the field's edge (with 3 it
+            starts further in).
+   join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
+   balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
+   ghost    one row, VS at A1 and a ball without a net at A2 (unconnected = "plan"), only L4 to leave on: without
+            small_first both leave (the placeholder 1 / 1); with it VS takes the row's lattice points and the placeholder
+            is held back, listed with VS as what holds it.
+   plain    the row case without small_first: no "small_first" in the products.
+   refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+TWO = """
+A %s GND GND GND GND GND GND
+B %s GND GND GND GND GND GND
+"""
+THREE = """
+A GND GND GND GND GND GND
+B %s GND GND GND GND GND
+C GND GND GND GND GND GND
+"""
+
+
+def pin(ball, site=None, layer=None):
+    return '[[pin]]\nbga = "U1"\nballs = ["%s"]\n%s%s' % (ball, 'site = "%s"\n' % site if site else "", 'layer = "%s"\n' % layer if layer else "")
+
+
+def fan(entries, first=True, layers='["L1", "L4"]', more="", group=("VS",)):
+    """entries: [(selector line, keys)]."""
+    text = "[solve]\ntime = 60\n%s[bga.U1]\nlayers = %s\n" % ("small_first = true\n" if first else "", layers)
+    for sel, keys in entries:
+        text += '[[bga.U1.track]]\n%s\nlayers = ["L4"]\n%s' % (sel, keys)
+    text += '[[group]]\nname = "s"\nbga = "U1"\nnets = [%s]\nsides = ["E"]\n' % ", ".join('"%s"' % n for n in group)
+    return text + more
+
+
+KEYS = "width = 0.2\nexit_width = 0.45\n"
+# the ground vias of rows A and B on the outer site rows: the site row between A and B stays empty
+ROWPINS = "".join(pin("A%d" % k, "NE") + pin("B%d" % k, "SE") for k in range(2, 8))
+
+
+def run(root, name, rows, text, bad):
+    d = syn.folder(root, name, rows, text, {})
+    code, prod, problems = assign.run(d, quiet=True)
+    if problems:
+        bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    G = gp["bga"]["U1"]
+    if gc != 0 or G["problems"]:
+        bad.append("%s: geometry exit %d %s" % (name, gc, [p["text"] for p in G["problems"]][:3]))
+    return prod["bga"]["U1"], G, code
+
+
+def lead(G, ball):
+    t = [t for t in G["tracks"] if t["role"] == "lead" and t["ball"] == ball]
+    return t[0] if t else None
+
+
+def runs(ws):
+    out = []
+    for x in ws:
+        if not out or out[-1] != x:
+            out.append(x)
+    return out
+
+
+def fmt(ws):
+    return " -> ".join("%g" % x for x in runs(ws)) if ws else "-"
+
+
+def side_by_side(ta, tb, want, tol=0.002):
+    """The length (mm) over which a straight east-west piece of ta runs parallel to one of tb at `want` centre to centre."""
+    got = 0.0
+    for (a1, b1) in zip(ta["pts"], ta["pts"][1:]):
+        if abs(a1[1] - b1[1]) > 1e-6:
+            continue
+        for (a2, b2) in zip(tb["pts"], tb["pts"][1:]):
+            if abs(a2[1] - b2[1]) > 1e-6 or abs(abs(a1[1] - a2[1]) - want) > tol:
+                continue
+            lo, hi = max(min(a1[0], b1[0]), min(a2[0], b2[0])), min(max(a1[0], b1[0]), max(a2[0], b2[0]))
+            got += max(0.0, hi - lo)
+    return got
+
+
+def synthetic(root, bad):
+    got = {}
+    pf = lambda G: (G.get("practice") or {}).get("small_first") or {}
+    # row: two small supplies side by side across the empty site row
+    D, G, _ = run(root, "row", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', KEYS + "beside = 0.1\n")], group=("VS", "VT"), more=ROWPINS), bad)
+    ta, tb = lead(G, "A1"), lead(G, "B1")
+    par = side_by_side(ta, tb, 0.3) if ta and tb else 0.0
+    S = pf(G).get("balls", {})
+    if not ta or not tb or par < 1.0 or runs(ta["w"])[0] != 0.2 or runs(tb["w"])[0] != 0.2 or ta["w"][-1] != 0.45 or tb["w"][-1] != 0.45 \
+            or pf(G).get("all", {}).get("at_class") != 2 or D["small_first"]["fixed"] != 2:
+        bad.append("row: widths %s / %s, side by side at 0.3 %.2f mm, at class %s, fixed %s" % (
+            ta and ta["w"], tb and tb["w"], par, pf(G).get("all", {}).get("at_class"), D.get("small_first", {}).get("fixed")))
+    got["row"] = "%s / %s, beside 0.1 over %.2f mm" % (fmt(ta and ta["w"]), fmt(tb and tb["w"]), par)
+    exit3 = (S.get("A1") or {}).get("exit", {}).get("inside")
+    # thin: both ways from the via between two vias
+    D, G, _ = run(root, "thin", THREE % "VS", fan([('nets = ["VS"]', KEYS)], more=pin("B1", "NE") + pin("A2", "NE") + pin("B2", "NE") +
+                                                  pin("C2", "NE") + pin("C3", "SW")), bad)
+    t = lead(G, "B1")
+    r_ = runs(t["w"]) if t else []
+    b = pf(G).get("balls", {}).get("B1") or {}
+    if len(r_) != 3 or not (r_[0] < r_[1] < r_[2]) or r_[1] != 0.2 or r_[2] != 0.45 or not b.get("thin", {}).get("mm") or b["thin"]["mm"] > 1.5:
+        bad.append("thin: widths %s, thin start %s" % (t and t["w"], b.get("thin")))
+    got["thin"] = "%s (thin %s mm)" % (fmt(t and t["w"]), b.get("thin", {}).get("mm"))
+    # exit: exit_from = 1 starts the widening within a pitch of the edge
+    D, G, _ = run(root, "exit", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', KEYS + "exit_from = 1\n")], group=("VS", "VT"), more=ROWPINS), bad)
+    e1 = (pf(G).get("balls", {}).get("A1") or {}).get("exit", {}).get("inside")
+    if e1 is None or e1 > 1.0 + 1e-6 or exit3 is None or exit3 <= e1:
+        bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3" % (e1, exit3))
+    got["exit"] = "%s / %s pitches inside" % (e1, exit3)
+    # join on one via
+    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), bad)
+    j = D["small_first"]["joined"]
+    via = [v for v in G["vias"] if v["net"] == "VS"]
+    bones = [t for t in G["tracks"] if t["role"] == "bone" and t["net"] == "VS"]
+    if j != [["A1", "B1", "ball"]] or len(via) != 1 or len(bones) != 2 or D["left"] or G["left"]:
+        bad.append("join: joined %s, VS vias %d, bones %d, left %s / %s" % (j, len(via), len(bones), D["left"], G["left"]))
+    got["join"] = "%s <- %s on one via" % tuple(j[0][:2]) if j else "-"
+    # balls before nets
+    D, G, _ = run(root, "balls", TWO % ("VS", "VS"), fan([('balls = ["A1"]', "width = 0.3\nexit_width = 0.45\n"), ('nets = ["VS"]', KEYS)]), bad)
+    ca, cb = D["balls"]["A1"].get("small", {}).get("width"), D["balls"]["B1"].get("small", {}).get("width")
+    wa = runs((lead(G, "A1") or {}).get("w", []))
+    if (ca, cb) != (0.3, 0.2) or 0.3 not in wa:
+        bad.append("balls: classes %s / %s, A1 widths %s" % (ca, cb, wa))
+    got["balls"] = "A1 %s, B1 %s" % (ca, cb)
+    # ghost: the placeholder held back by the small supply's row
+    rows1 = "\nA VS - GND GND GND GND\n"
+    text = lambda first: fan([('nets = ["VS"]', KEYS)], first=first, layers='["L4"]').replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\n")
+    D0, _, _ = run(root, "ghost0", rows1, text(False), bad)
+    D1, _, _ = run(root, "ghost1", rows1, text(True), bad)
+    g0, g1 = D0["solve"]["placeholders"]["out"], D1["solve"]["placeholders"]["out"]
+    hold = (D1.get("small_first") or {}).get("placeholders") or {}
+    if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or hold.get("by", {}).get("A2") != ["A1"]:
+        bad.append("ghost: placeholders %s without, %s with small_first; held %s" % (g0, g1, hold))
+    got["ghost"] = "placeholder %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
+    # plain: no small_first, no new keys
+    D, G, _ = run(root, "plain", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', "width = 0.2\n")], first=False, group=("VS", "VT")), bad)
+    if "small_first" in D or "small" in D["balls"]["A1"] or "small_first" in (G.get("practice") or {}):
+        bad.append("plain: new keys in the products")
+    # refused
+    n_ref = 0
+    for name, text_ in (("thin_alone", fan([('nets = ["VS"]', "width = 0.2\nthin = [0.13]\n")], first=False)),
+                        ("badjoin", fan([('nets = ["VS"]', KEYS + 'join = "x"\n')])),
+                        ("unit", fan([('nets = ["VS"]', KEYS + 'wide = "unit"\n')])),
+                        ("twice", fan([('balls = ["A1"]', KEYS), ('balls = ["A1"]', KEYS)]))):
+        d = syn.folder(root, name, TWO % ("VS", "GND"), text_, {})
+        try:
+            data.load(d)
+            bad.append("%s: not refused" % name)
+        except data.FanError:
+            n_ref += 1
+    got["refused"] = n_ref
+    return got
+
+
+def main(argv):
+    bad = []
+    root = tempfile.mkdtemp(prefix="fanout_small_")
+    try:
+        got = synthetic(root, bad)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_small: %d problems" % len(bad))
+        for b in bad:
+            print("  " + b)
+        return 1
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; refused %d" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["refused"]))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
