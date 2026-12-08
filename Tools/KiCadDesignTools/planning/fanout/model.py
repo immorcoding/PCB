@@ -3084,7 +3084,8 @@ def _lanes_first(P, B, share, limit, out):
         placed, pinfo = place(P, B, share, min(limit, 60.0))
         raw1, c1 = assign(P, B, share, set(placed), limit, True, plan_of(pinfo))
         c1["out"] = out(raw1)
-        short = sorted(set(n for n, r in (raw0 or {}).items() if r.get("layer") and not (raw1 or {}).get(n, {}).get("layer"))
+        gets = lambda raw_, n: bool((raw_ or {}).get(n, {}).get("layer") or ((raw_ or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+        short = sorted(set(n for n in (raw0 or {}) if gets(raw0, n) and not gets(raw1, n))      # (a via-only ball: its site)
                        | (set(placed0) - set(placed)) | (set(pinfo0.get("cover", ())) - set(pinfo.get("cover", ()))))
         v0, v1 = pinfo0.get("vias") or {}, pinfo.get("vias") or {}
         fewer = {net: v0[net] - v1.get(net, 0) for net in sorted(v0) if v1.get(net, 0) < v0[net]}
