@@ -171,6 +171,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # else the narrowest; `wide` never applies to a pair); the pitch is then
                                      # pair_width + pair_gap (else + the clearance). Not held to the rule area's
                                      # width range: below its narrowest the rule file must allow it (the report says so)
+    unused = ["M4", "P1"]            # balls without a net that are left out altogether: no via, no path, no track end,
+                                     # not a placeholder (with unconnected = "plan" too), not counted as out or left;
+                                     # no check asks anything of them (kind "nc"). A listed ball with a net is refused
     unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
                                      # (issue 153): each takes part like a signal ball of a net of its own (named by
                                      # the ball), counted among the balls out and in the strips' capacity; the product
@@ -858,7 +861,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -988,11 +991,22 @@ def _bga(P, ref, spec, geo, fan):
     B.balls, B.at = {}, {}
     # KiCad names the net of a pin that connects to nothing "unconnected-(<ref>-<pin>-Pad<num>)": a ball without a net
     net_of = {p["num"]: None if (p.get("net") or "").startswith("unconnected-") else p.get("net") or None for p in pads}
+    # balls left out altogether (user 2026-12-08): no net, no via, no path; never a placeholder
+    unused = spec.get("unused", [])
+    if not isinstance(unused, list) or not all(isinstance(n, str) for n in unused):
+        raise FanError("%s: unused = %r (a list of ball names)" % (where, unused))
+    bad = sorted(n for n in unused if n not in net_of)
+    if bad:
+        raise FanError("%s: unused names %s, no ball of %s" % (where, ", ".join(bad), ref))
+    wired = sorted("%s (%s)" % (n, net_of[n]) for n in unused if net_of[n] is not None)
+    if wired:
+        raise FanError("%s: unused names balls that carry a net: %s" % (where, ", ".join(wired)))
+    B.unused = sorted(set(unused), key=lambda n: (len(n), n))
     for (c, r), name in sorted(at.items()):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name
         if b.net is None:
-            if B.unconnected == "plan":                     # a net of its own: a signal ball that draws nothing
+            if B.unconnected == "plan" and name not in unused:   # a net of its own: a signal ball that draws nothing
                 b.kind, b.layers = "placeholder", list(B.sig_layers)
             continue
         k_tr = next((k for k, t in enumerate(tracks) if _match(t.get("nets", []), b.net)), None)

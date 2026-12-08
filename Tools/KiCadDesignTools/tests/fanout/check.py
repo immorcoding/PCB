@@ -94,7 +94,8 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
    one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K97).
 
-4. Issue 156, placeholders in two levels (planes.TWO, planes.two_level): four small arrays with balls without a net,
+4. Issue 156, placeholders in two levels (planes.TWO, planes.two_level; and planes.unused, `unused` of 2026-12-08: t_room
+   with two of its balls without a net left out, 4 placeholders, the real balls unchanged, two refusals): four small arrays with balls without a net,
    each solved with unconnected = "plan" and without it. The real balls' via sites and layers are the same in both
    runs (the first level is the run without placeholders), the run without them equals the enumeration's best for the
    real balls, and the placeholders out equal the enumeration's maximum for the very real level the solver chose
@@ -701,6 +702,7 @@ def issue156(root, bad, full, store):
     636-ball package with GND by ratio and 255 placeholders (fan_plan.toml; stored product expect_plan.json, --full
     solves it again, --full --store rewrites it)."""
     got, said = planes.two_level(root, bad)
+    said.append(planes.unused(root, bad, got["t_room"][1]))     # [bga.<ref>] unused (user 2026-12-08)
     d = plan_folder(root)
     fan, exp = os.path.join(d, PLAN_CASE[1]), os.path.join(PLAN_CASE[0], PLAN_CASE[2])
     P = data.load(d, fan)
