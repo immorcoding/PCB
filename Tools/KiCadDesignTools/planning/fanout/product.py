@@ -1680,6 +1680,11 @@ def report(P, prod, problems=()):
                 w("  必保（must）%d 球：%s" % (len(Q["must"]["balls"]), "全部到本级线宽" if not Q["must"]["short"] else "没到本级线宽的：" + "，".join(
                     "%s（%s）" % (t["ball"], "挡它的过孔 " + "、".join(t["held_by"]) if t.get("held_by") else t.get("why", "-"))
                     for t in Q["must"]["short"])))
+            if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
+                LN = lv["lane"]
+                w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(
+                    "%s %s 朝 %s 空 %d 个（%s）" % (n, t["layer"], t["side"] or "-", len(t["sites"]), " ".join("(%d,%d)" % tuple(s) for s in t["sites"]) or "-")
+                    for n, t in LN["tracks"].items()))
             G_ = lv.get("guided")
             if G_:
                 w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (

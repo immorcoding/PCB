@@ -313,7 +313,7 @@ def weights(P, B, capacity):
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
                      "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None, "thin": 0.0,
-                     "small_tight": 0.0}
+                     "small_tight": 0.0, "lane_site": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -799,6 +799,9 @@ SMALL_MUST = 100.0              # third round: a must = true track thin at the f
 SMALL_F_MUST = 100.0            # "guided": a via at a site a must track's class width wants free costs this, another 1
 SMALL_GHOST = 1e5               # "after_count": per placeholder out on the small level (above 100 tracks thin at the edge)
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
+LANE_W = (0.01, 1e-4, 1e-3)     # issue 202, with [cost] lane_site: per unit of lane_site times a site's candidates (a
+                                # few hundred units stay below one strip of thin start, 3.25), per mm of track (below one
+                                # unit), the level's absolute gap; the thin start stays above the sites (K220)
 
 
 def small_keys(b):
@@ -867,6 +870,7 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
     # the vias the capacitors already need (issue 76's cap_fix "must"), where no ball of this model decides them (the
     # fourth round's must level has no plane ball in it): they stand there whatever this level does
     fixed = {tuple(s_) for s_, _ in (getattr(B, "cap_fix", None) or {}).get("must", ())} - set(v)
+    must_k = {("swide", b.cls, b.width) for b in B.balls.values() if b.small and b.must}     # issue 202
     for k in skeys:
         if k[0] != "swide":
             continue
@@ -882,6 +886,17 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
             elif m == 0:
                 for x in vq:
                     M.con([(f1, 1.0), (f2, 1.0), (x, 1.0)], -INF, 1.0)
+            if acc.get("lane") is not None and k in must_k and 0 <= m < 2 and nf <= m:
+                # issue 202: the sites this strip needs free (m 0: both sides; m 1: one of two that could hold a via),
+                # one 0/1 per site over every layer (lane_z), a via there and the site free never both
+                free = [s for s in fl if s not in fixed]
+                if m == 0:
+                    for s in free:
+                        M.con([(f1, 1.0), (f2, 1.0), (_lane_z(M, acc, v, s), -1.0)], -INF, 0.0)
+                elif len(free) == 2 and nf == 0:
+                    M.con([(f1, 1.0), (f2, 1.0)] + [(_lane_z(M, acc, v, s), -1.0) for s in free], -INF, 0.0)
+                elif len(free) == 1 and nf == 1:
+                    M.con([(f1, 1.0), (f2, 1.0), (_lane_z(M, acc, v, free[0]), -1.0)], -INF, 0.0)
     sin, oin = collections.defaultdict(list), collections.defaultdict(list)
     for k, edges in f.items():
         to = sin if k in skeys else oin
@@ -908,6 +923,29 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
     acc["layers"][L] = {"f": {k: f[k] for k in skeys}, "sx": sx, "conv": conv, "skeys": skeys}
 
 
+def _lane_z(M, acc, v, s):
+    """Issue 202: the 0/1 "a must track needs via site s free" (one per site over all layers; a via at s excludes it)."""
+    if s not in acc["lane_z"]:
+        z_ = acc["lane_z"][s] = M.var(integer=True)
+        M.ub[z_] = 1.0
+        if s in v:
+            M.con([(z_, 1.0), (v[s], 1.0)], -INF, 1.0)
+    return acc["lane_z"][s]
+
+
+def lane_weights(B, must, ghosts=()):
+    """Issue 202: per via site the number of balls other than `must` with that site among their candidates: the real
+    balls, the placeholders (`ghosts`, kind "nc" while the must level runs), the supply and ground balls (their sites,
+    else their corners that are not closed)."""
+    w = collections.Counter()
+    for n, b in B.balls.items():
+        if n in must or (b.kind == "nc" and n not in ghosts):
+            continue
+        for s in (b.sites or [s_ for s_ in b.corners() if s_ not in B.closed]):
+            w[s] += 1
+    return w
+
+
 def _ghost_vars(B, t, z):
     """Issue 188: the variables of the placeholders' ways out (t, z)."""
     return {var for n, var in t.items() if B.balls[n].kind == "placeholder"} | \
@@ -922,8 +960,14 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     "thin", "thin_mm", "mm"}."""
     A_, B_, C_ = SMALL_W
     M.obj = [0.0] * len(M.obj)
+    lane = sterms.get("lane")
+    gap = SMALL_GAP
+    if lane is not None:                                     # issue 202: the sites between the thin start and the length
+        C_, gap = LANE_W[1], LANE_W[2]
     for var, f_ in sterms["thin_sink"]:
         M.obj[var] += A_ * f_
+    for s, z_ in (sterms.get("lane_z") or {}).items():      # issue 202: the sites the must tracks need free
+        M.obj[z_] += LANE_W[0] * lane["coef"] * max(1, lane["w"].get(s, 0))
     for var, ln in sterms["thin_len"]:
         M.obj[var] += B_ * ln
     for var, ln in sterms["len"]:
@@ -938,7 +982,7 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
         # the RK3568 copy (K207); the result says how many it kept beside N
         for var in gv:
             M.obj[var] -= SMALL_GHOST
-    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], SMALL_GAP)
+    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     if x is None:
         return None, info
     raw = {}
@@ -973,6 +1017,10 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     info["small"] = {"paths": paths, "thin": int(round(sum(x[v_] for v_, _ in sterms["thin_sink"]))),
                      "thin_mm": round(sum(x[v_] * ln for v_, ln in sterms["thin_len"]), 3),
                      "mm": round(sum(x[v_] * ln for v_, ln in sterms["len"]), 3), "count": small["count"]}
+    if lane is not None:                                     # issue 202: the sites held free
+        held = {s for s, z_ in sterms["lane_z"].items() if x[z_] > 0.5}
+        info["small"]["lane"] = {"coef": lane["coef"], "sites": sorted(list(s) for s in held),
+                                 "cost": round(sum(max(1, lane["w"].get(s, 0)) for s in held) * lane["coef"], 3)}
     return raw, info
 
 
@@ -1614,7 +1662,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(terms + [(var, big) for var in xd[s]], -INF, big)
 
     # the other layers: tracks between the vias, from lattice point to lattice point
-    sterms = {"thin_sink": [], "thin_len": [], "len": [], "layers": {}}      # issue 188: the small level's
+    sterms = {"thin_sink": [], "thin_len": [], "len": [], "layers": {},      # issue 188: the small level's
+              "lane": getattr(B, "_lane", None) if smode == "solve" else None, "lane_z": {}}       # issue 202
     for L in B.layers:
         if L == pad:
             continue
@@ -2736,6 +2785,24 @@ def placeholders(P, B, raw, rec, kept, limit):
     return out, res
 
 
+def lane_record(B, info, lane):
+    """Issue 202: the must level's sites held free (info["small"]["lane"]) per must track: its layer, the side it leaves
+    by, the held sites beside its strips at its class width, their cost (a site two tracks share counted with each)."""
+    held = {tuple(s) for s in info["small"]["lane"]["sites"]}
+    tracks = {}
+    for n, p in sorted(info["small"]["paths"].items()):
+        if not B.balls[n].must or not p.get("nodes"):
+            continue
+        nd = [tuple(q) for q in p["nodes"]]
+        start = p["thin"] if p.get("thin") is not None else len(nd)
+        mine = set()
+        for a, b in zip(nd[start:], nd[start + 1:]):
+            mine |= {s for s in B.flank(p["layer"], min(a, b), max(a, b))[0] if s in held}
+        tracks[n] = {"layer": p["layer"], "side": B.rim_sides(p["layer"], nd[-1]) or None, "sites": sorted(list(s) for s in mine),
+                     "cost": round(sum(max(1, lane["w"].get(s, 0)) for s in mine) * lane["coef"], 3)}
+    return dict(info["small"]["lane"], held=len(held), tracks=tracks)
+
+
 def want_free(B, fx, vias):
     """Issue 188 "guided": the via sites the small supplies' class-width tracks of fx (small_fix) want free: each strip of
     a path past its thin start whose sides would hold more vias than its width leaves room for (data.max_vias) wants its
@@ -2784,6 +2851,9 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     # every other real ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
     # takes part as a via-only ball: it keeps a corner site of its own, which the must tracks' sides then do not take
     # (without them the count with the must tracks fixed had no solution at all on the RK3568 copy: K209)
+    lane = None
+    if P.cost.get("lane_site"):                              # issue 202: the sites' weights before the kinds change
+        lane = {"coef": P.cost["lane_site"], "w": lane_weights(B, must, set(ghosts_ or ()))}
     saved, vianeed = {}, []
     for n, b in B.balls.items():
         if n in must or b.kind == "plane":
@@ -2793,10 +2863,12 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
             vianeed.append(n)
         elif b.kind in ("signal", "placeholder"):
             saved[n], b.kind = b.kind, "nc"
+    B._lane = lane
     try:
         raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan,
                                small={"count": len(must & set(placed)) + len(vianeed)})
     finally:
+        B._lane = None
         for n, k in saved.items():
             B.balls[n].kind = k
     rec.update({k: info_m[k] for k in ("status", "message", "seconds", "vars", "cons")}, must=len(must))
@@ -2805,6 +2877,8 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     B._small = small_fix(B, {n: r for n, r in raw_m.items() if n in must}, info_m)      # the must supplies alone are kept
     rec.update({k: info_m["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=len([n for n in must if (raw_m.get(n) or {}).get("layer")]),
                kept=len(B._small["balls"]))
+    if lane is not None:
+        rec["lane"] = lane_record(B, info_m, lane)
     raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
     c2["out"] = out(raw_c2)
     rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"], "status": c2["status"],
