@@ -2178,7 +2178,7 @@ def widen_small(tracks, segs, vias, pads, pad_layer, K):
                     elif o[0] == "via":
                         if o[2] == x.net:
                             continue
-                        iv = _near_circle(x.a, x.b, o[1], c / 2.0 + via_need + 2)
+                        iv = _near_circle(x.a, x.b, o[1], c / 2.0 + via_need + 1)
                     else:
                         if x.layer != pad_layer or o[3] == x.net:
                             continue

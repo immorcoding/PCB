@@ -464,6 +464,9 @@ class Planner:
         heap, best, parent = [], {}, {}
         first = B.feed(L, o["sites"][0])
         d0 = math.hypot(B.px, B.py) / 2 if len(o["sites"][0]) == 2 else 0.0
+        R_ = B.rules
+        keep_ = max(R_["via"] / 2 + R_["clearance"], R_["hole"] / 2 + R_["hole_clearance"])
+        tight = len(o["sites"][0]) == 2 and W / 2 + keep_ > min(B.px, B.py) / math.sqrt(2) + 1e-9
         for q in first:
             if q in o["skip"]:
                 continue
@@ -472,9 +475,21 @@ class Planner:
                 continue
             st = (q, -1, 0, 2)
             c = start_cost + e[0] + LENGTH * d0
+            beside0 = ()
+            if tight:
+                # from a corner via into its first cell at class width: the two corner sites of that cell next to
+                # the via stand nearer the 45 degree piece than the width allows (0.4 on a 0.65 pitch): free
+                s0 = o["sites"][0]
+                beside0 = tuple(x for x in ((q[0], q[1]), (q[0] + 1, q[1]), (q[0] + 1, q[1] + 1), (q[0], q[1] + 1))
+                                if x != s0 and (x[0] == s0[0] or x[1] == s0[1]) and x not in own and x in S.universe)
+                if any(blocked(x) for x in beside0):         # (not to be had: the piece from the via stays thin)
+                    beside0 = ()
+                    c += thin_w * d0
+                else:
+                    c += sum(c_free(x) for x in beside0)
             if c < best.get(st, INF):
                 best[st] = c
-                parent[st] = (None, tuple(e[1]) + jfree, (), None, False)
+                parent[st] = (None, tuple(e[1]) + jfree + beside0, (), None, False)
                 heapq.heappush(heap, (c, st))
         goal = None
         while heap:

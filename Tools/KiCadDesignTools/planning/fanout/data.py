@@ -1609,6 +1609,7 @@ def _bga(P, ref, spec, geo, fan):
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     B.join_cands = join_cands(B)                             # issue 178
     B.small_first = any(b.small for b in B.balls.values())   # issue 188: the small supplies' level
+    B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
     return B
 
@@ -1769,9 +1770,9 @@ def ext_side(B, layer, a, b, width):
     flank's via and a via at those empty positions (1.5 pitches: the strip and half a pitch more, less what each via
     keeps from a track's edge) with that flank site free. -> [(the flank site that must stay free, the strip between
     the two empty positions)] (none, one or two)."""
-    if not B.empty_sites or layer == B.pad_layer:
-        return []
-    R = B.rules
+    if (not B.empty_sites and not getattr(B, "ext_empty", False)) or layer == B.pad_layer:
+        return []                                            # (issue 211: the lanes use the room beside empty positions
+    R = B.rules                                              # without empty_sites too: no via can stand there at all)
     keep = max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
     fl, w_ = B.flank(layer, a, b)
     if 1.5 * w_ - 2 * keep < width - 1e-9:

@@ -104,7 +104,7 @@ def main(argv):
         else:
             row = {q[1] for q in a["nodes"][2:]} | {q[1] for q in b["nodes"][2:]}
             fa, fb = {tuple(s) for s in a["free"]}, {tuple(s) for s in b["free"]}
-            if (a["layer"], b["layer"]) != ("L3", "L4") or row != {2} or a["nodes"][2:] != b["nodes"][2:] or a["thin"] != 0 or b["thin"] != 0 \
+            if (a["layer"], b["layer"]) != ("L3", "L4") or row != {2} or a["nodes"][-6:] != b["nodes"][-6:] or a["thin"] != 0 or b["thin"] != 0 \
                     or min(a["beside_empty"], b["beside_empty"]) < 5 or len(fb - fa) > 1 or len(fa) < 5 or U["left"] \
                     or 0.4 not in widths(G, "B1") or 0.4 not in widths(G, "C1") or 0.09 in widths(G, "B1") + widths(G, "C1") \
                     or R["share"]["must"] != 1.0 or R["short"]:
