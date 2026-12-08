@@ -338,32 +338,6 @@ def widen(bad):
     return "by a via %s; neighbours %g / %g, %g / %g" % (" -> ".join("%g x %.2f" % x for x in a), both[0][0], both[0][1], both[1][0], both[1][1])
 
 
-def main(argv):
-    bad = []
-    root = tempfile.mkdtemp(prefix="fanout_small_")
-    try:
-        got = synthetic(root, bad)
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-    if bad:
-        print("FAIL fanout_small: %d problems" % len(bad))
-        for b in bad:
-            print("  " + b)
-        return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
-        got["widen"], got["lane"], got["empty"]))
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
-    sys.exit(main(sys.argv[1:]))
-
-
 def empty(root, bad):
     """Issue 206: rows A (VB, a supply pinned to its south-west corners: the site row between A and B full), B (VA, a
     must supply 0.4 wide at B1, then ground), C without balls, D ground. VA's way east along row B passes between the
@@ -401,3 +375,29 @@ def empty(root, bad):
             ev0, ev1, short0, short1, left1, G and [p_["text"] for p_ in G["problems"]][:3], lead_ and lead_["w"]))
     return "VA thin %s steps without, %s with empty_sites (%s), %d vias on empty positions (%s)" % (
         "all" if short0 is None else short0, short1, fmt(lead_ and lead_["w"]), len(ev1), " ".join(ev1))
+
+
+def main(argv):
+    bad = []
+    root = tempfile.mkdtemp(prefix="fanout_small_")
+    try:
+        got = synthetic(root, bad)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_small: %d problems" % len(bad))
+        for b in bad:
+            print("  " + b)
+        return 1
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
+        got["widen"], got["lane"], got["empty"]))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
