@@ -579,7 +579,20 @@ def _clean(pts):
 
 def draw_bga(P, B, D, pick=False):
     """One BGA of the assignment D -> its part of the product. pick (issue 187, the assignment step's fill): the vias
-    filled in are picked here (planning.fanout.fill) and returned as "fill_pick" too."""
+    filled in are picked here (planning.fanout.fill) and returned as "fill_pick" too. Issue 188 (D): the balls of a
+    [[group]] with spare = true, planned as placeholders, are drawn as signals."""
+    spare = [b for b in B.balls.values() if b.spare and b.kind == "placeholder"]
+    for b in spare:
+        b.kind = "signal"
+    try:
+        return _draw_bga(P, B, D, pick)
+    finally:
+        for b in spare:
+            b.kind = "placeholder"
+
+
+def _draw_bga(P, B, D, pick=False):
+    """draw_bga's body."""
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), B.ref)
     if abs(B.px - B.py) > 1e-9:
         raise data.FanError("%s: pitch %g x %g: the geometry step draws square arrays only" % (where, B.px, B.py))

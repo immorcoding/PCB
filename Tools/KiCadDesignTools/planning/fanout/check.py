@@ -399,6 +399,10 @@ def load(board_dir, board_path=None, fan=None):
            "rules": dict(pr.geo_rules(), hole_clr=pr.hole_clr)}
     geo["parts"] = board_parts(b)                            # issue 76: the capacitors' parts, as the board has them
     P = data.load(cfg.dir, fan_path, geo=geo)
+    for B in P.bgas.values():                                # issue 188 (D): spare balls are on the board as signals
+        for x in B.balls.values():
+            if x.spare:
+                x.kind = "signal"
     decls = cfg.get("pairs.group", [])
     try:
         len_rules.check_pairs(decls, [l.L for l in cfg.layers])

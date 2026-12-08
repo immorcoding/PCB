@@ -169,6 +169,28 @@ def synthetic(root, bad):
     if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or "A1" not in hold.get("by", {}).get("A2", []):
         bad.append("ghost: placeholders %s without, %s with small_first; held %s" % (g0, g1, hold))
     got["ghost"] = "placeholder %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
+    # after_count (A): three rows, the small level must keep the placeholder's count: VS and VT take two rows, A2 the third
+    rows3 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\nC GND GND GND GND GND GND\n"
+    text3 = fan([('nets = ["VS", "VT"]', KEYS)], layers='["L4"]', group=("VS", "VT")).replace(
+        "small_first = true\n", "small_first = \"after_count\"\n").replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\nsides = [\"E\"]\n")
+    D, G, _ = run(root, "after", rows3, text3, bad)
+    lv = (D.get("small_first") or {}).get("level") or {}
+    tot = lv.get("total") or {}
+    ga = D["solve"]["placeholders"]["out"]
+    at_cls = (pf(G).get("all") or {}).get("at_class")
+    if ga != 1 or tot.get("count") != 3 or lv.get("ghosts") != 1 or at_cls != 2 or D["solve"]["real"]["out"] != 2:
+        bad.append("after_count: placeholders %s, count with them %s, the small level's placeholders %s, at class width %s" % (
+            ga, tot, lv.get("ghosts"), at_cls))
+    got["after"] = "count 3 (2 real + 1 placeholder) kept, placeholder %d / 1, %s small supplies at class width" % (ga, at_cls)
+    # spare (D): a signal ball of a [[group]] with spare = true: planned as a placeholder, drawn as a signal
+    textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\nspare = true\n'
+    D, G, _ = run(root, "spare", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
+        "[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\n"), bad)
+    sp = D["balls"]["A2"]
+    ls = lead(G, "A2")
+    if sp["kind"] != "placeholder" or D["solve"]["placeholders"]["out"] != 1 or not ls or "A2" in G["left"]:
+        bad.append("spare: kind %s, placeholders %s, drawn %s, left %s" % (sp["kind"], D["solve"].get("placeholders"), bool(ls), G["left"]))
+    got["spare"] = "SP1 planned as a placeholder (%s), drawn on %s" % (sp["kind"], ls and ls["layer"])
     # plain: no small_first, no new keys
     D, G, _ = run(root, "plain", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', "width = 0.2\n")], first=False, group=("VS", "VT")), bad)
     if "small_first" in D or "small" in D["balls"]["A1"] or "small_first" in (G.get("practice") or {}):
@@ -201,8 +223,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; refused %d" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["refused"]))
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; spare %s; refused %d" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["spare"], got["refused"]))
     return 0
 
 

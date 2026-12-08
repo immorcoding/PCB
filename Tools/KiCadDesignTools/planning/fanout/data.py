@@ -432,6 +432,9 @@ class Ball:
         self.settle = None          # exit_from (pitches), beside (mm); join is then "ball", "via" or False
         self.exit_from = None
         self.beside = None
+        self.spare = False          # issue 188 (D): a signal ball of a [[group]] with spare = true: the solver plans it as
+                                    # a placeholder (its own levels, never in the solve with the costs); drawn and checked
+                                    # as a signal
 
     def corners(self):
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
@@ -1176,14 +1179,16 @@ def _bga(P, ref, spec, geo, fan):
         if g.get("bga") != ref:
             continue
         gw = "%s group %s" % (os.path.basename(P.fan_path), g.get("name"))
-        bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap"}
+        bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap", "spare"}
         if bad:
             raise FanError("%s: unknown key(s) %s" % (gw, sorted(bad)))
         _need(g, "name", gw), _need(g, "nets", gw)
         if set(g.get("sides", [])) - set(SIDES) or [L for L in g.get("layers", []) if L not in P.signal_layers]:
             raise FanError("%s: sides %s / layers %s" % (gw, g.get("sides"), g.get("layers")))
         gd = {"name": g["name"], "nets": list(g["nets"]), "layers": g.get("layers"), "order": g.get("order"),
-              "peer": g.get("peer"), "swap": list(g.get("swap", [])), "cls": 0}
+              "peer": g.get("peer"), "swap": list(g.get("swap", [])), "cls": 0, "spare": g.get("spare", False)}
+        if not isinstance(gd["spare"], bool):
+            raise FanError("%s: spare = %r (true or false)" % (gw, gd["spare"]))
         if "sides" in g or "target" in g:
             gd["cls"] = len(B.classes)
             B.classes.append({"name": g["name"], "sides": [s for s in SIDES if s in g.get("sides", B.sides)],
@@ -1197,6 +1202,8 @@ def _bga(P, ref, spec, geo, fan):
             b.group, b.cls = g["name"], g["cls"]
             if g["layers"] is not None and b.kind == "signal":
                 b.layers = [L for L in b.layers if L in g["layers"]]
+            if g["spare"] and b.kind == "signal":           # issue 188 (D): solved as a placeholder, drawn as a signal
+                b.kind, b.spare = "placeholder", True
     # via sites: the four corners, without the channels and the sites reserved for another net; a plane ball inside
     # its block
     outward = spec.get("outward", True)
