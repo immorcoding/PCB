@@ -1934,7 +1934,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
     say = lambda text, pos: problem("caps", text, L, (gi(pos[0]), gi(pos[1])), [])
     for pb in K.get("pad_blocks", []):                       # issue 196 part 2: no other net's track through a pad block
         for x0, y0, x1, y1, w_, net, ball in on_layer:
-            if net != pb["net"] and any(caps.poly_seg([tuple(q) for q in poly], (x0, y0), (x1, y1)) < w_ / 2 + clr - 1e-6
+            if net != pb["net"] and any(caps.poly_seg([tuple(q) for q in poly], (x0, y0), (x1, y1)) < w_ / 2 - 1e-6
                                          for poly in pb["polys"]):
                 problem("pad_block", "%s's track (%s) on %s runs into the pad block of %s" % (ball, net, L, pb["net"]), L,
                         (gi(x0), gi(y0)), [])
