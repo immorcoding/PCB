@@ -156,7 +156,10 @@ its culprit by taking placed parts away one at a time, then in pairs (`_culprit`
 placing model solved again with every other part held; balls pinned to the capacitors' layer keep their exit from the
 start (`_pinned_exits`); the product's rounds name the ball, the culprit, the candidate banned and the parts placed after.
 
-Issue 188, only with [solve] small_first (without it the model is as before, byte for byte): the small supplies' level.
+Issue 196, only with a channel of mode = "one_side" (without one the model is as before, byte for byte): each such
+channel has a 0/1 variable that picks the side; on one side every site's vias of other nets sum to at most it, on the
+other to at most one less it (`_one_side`: the net's own vias at a site are left out of that sum). In the placing
+model and in the main model (and so in the placeholders' level, which is the main model with the real balls fixed).
 After the counting solve (with capacitors: after their back-off) the main model is solved once more (`assign(...,
 small=...)`): every real ball as there, at least as many out as the count had; the small supplies' tracks (the [[track]]
 entries with width) in flows of their own on their layers, per class and class width an integral thin flow and one at
@@ -632,6 +635,28 @@ def _diagonals(M, B, x, site_terms, u):
     return at
 
 
+def _one_side(M, B, site_terms, *owned):
+    """Issue 196: each one-sided channel (data.py, neck.py) gets a 0/1 variable that picks the side whose sites may
+    hold vias of other nets; the other side holds none but the channel's net's own. owned: dicts whose keys start with
+    a ball name (or, u, are (site, net)) and whose values are the via variables at the key's site. None: as before."""
+    if not getattr(B, "one_side", None):
+        return
+    mine = collections.defaultdict(set)
+    for d in owned:
+        for key, var in d.items():
+            if isinstance(key[0], str):
+                mine[key[1], B.balls[key[0]].net].add(var)
+            else:
+                mine[key].add(var)
+    for ch in B.one_side:
+        z = M.var(integer=True)
+        for k, side in enumerate(sorted(ch["sides"])):
+            for s in ch["sides"][side]:
+                other = [(v, c) for v, c in site_terms.get(s, []) if v not in mine[s, ch["net"]]]
+                if other:                                    # side 0: other <= z; side 1: other <= 1 - z
+                    M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
+
+
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
@@ -1099,6 +1124,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
+    _one_side(M, B, site_terms, u, a)                        # issue 196
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1154,6 +1180,8 @@ CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
 CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
 ROUND_TIME = 60.0       # issue 186: seconds of each solve of a round's placing model (the other parts held)
 BACKOFF_BUDGET = 2400.0  # issue 186: seconds of the "path" back-off's rounds; past it the nearest parts give way
+LOCAL_BUDGET = 8.0      # issue 186: the "local" back-off (placing included) in [solve] cap_time units
+GHOST_TIME = 2.0        # issue 186: a placeholders' count in the "local" back-off, in cap_time units
 POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
 
 
@@ -1168,7 +1196,8 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     tried = set()
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
     t0 = time.time()
-    while tries < LNS_TRIES and time.time() - t0 < LNS_BUDGET:
+    budget = min(LNS_BUDGET, 2.0 * limit)                   # issue 186: twice the placing model's limit at most
+    while tries < LNS_TRIES and time.time() - t0 < budget:
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
         short = [t for t, T in enumerate(C.types) if any(k in cv for k in T["cands"]) and n_t[t] < len(T["refs"])]
@@ -1199,7 +1228,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
             if x_ is not None and n_of(x_) > n_of(best[0]):
                 best, better = (x_, i_), True
                 break
-            if tries >= LNS_TRIES or time.time() - t0 >= LNS_BUDGET:
+            if tries >= LNS_TRIES or time.time() - t0 >= budget:
                 break
         if not better:
             break
@@ -1307,7 +1336,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             wins[int(math.floor(C.cands[k]["centre"][0] / POLISH_WINDOW)), int(math.floor(C.cands[k]["centre"][1] / POLISH_WINDOW))].append(k)
         tp = time.time()
         for w_ in sorted(wins):
-            if time.time() - tp >= POLISH_BUDGET:
+            if time.time() - tp >= min(POLISH_BUDGET, limit):
                 break
             ch = [k for k in keys if best[0][cv[k]] > 0.5]
             inside = set(wins[w_])
@@ -1504,6 +1533,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     _fix_caps(M, B, a, u, y, z, o, ap, t)                      # issue 76: the capacitors the placing model chose
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
+    _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -2979,8 +3009,9 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     B.cap_fix = None
     base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
     base = {n for n in want if is_out(base_raw, n)}
-    if P.caps["backoff"] == "path":                          # issue 186, second round
-        return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
+    if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
+        return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0,
+                          local=P.caps["backoff"] == "local")
     banned, rounds, given = set(), [], {}
     pitch = min(B.px, B.py)
     cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
@@ -3097,7 +3128,8 @@ def cap_refs(C, chosen):
 
 def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties):
     """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
-    has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out."""
+    has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
+    None when the solve found nothing in its time (unknown, not all lost)."""
     ghosts = list(getattr(B, "_ghosts", []))
     if not ghosts:
         return set()
@@ -3109,7 +3141,9 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties):
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
-    return {n for n in ghosts if raw2 and (raw2.get(n) or {}).get("layer")}
+    if raw2 is None:
+        return None
+    return {n for n in ghosts if (raw2.get(n) or {}).get("layer")}
 
 
 def _pinned_exits(B, C, base_raw):
@@ -3179,7 +3213,7 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
             B.cap_fix = cap_fix(C, ch2)
             raw2, info2 = assign(P, B, share, set(placed), lim, True, plan)
             if ghost:
-                back = X in _ghost_count(P, B, share, lim, placed, plan, raw2 or {}, info2.get("ties", []))
+                back = X in (_ghost_count(P, B, share, lim, placed, plan, raw2 or {}, info2.get("ties", [])) or set())
             else:
                 back = is_out(raw2, X)
             if back:
@@ -3189,7 +3223,7 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
     return [], tests, cand
 
 
-def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False):
     """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
     capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
@@ -3201,7 +3235,10 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     base = {n for n in want if is_out(base_raw, n)}
     ghosts = list(getattr(B, "_ghosts", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
-    gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", [])) if ghosts else set()
+    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
+    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", [])) if ghosts else set()
+    if gbase is None:                                        # no count of them in time: the placeholders are not watched
+        ghosts, gbase = [], set()
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
@@ -3231,13 +3268,16 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                "place": first if rnd == 0 else {}, "count": {k: counted[k] for k in ("status", "seconds")}}
         glost = []
         if not lost and ghosts:
-            gout = _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", []))
-            glost = sorted(gbase - gout, key=lambda n: (B.balls[n].r, B.balls[n].c))
-            row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
+            gout = _ghost_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+            if gout is None:
+                row["placeholders"] = {"unknown": True}
+            else:
+                glost = sorted(gbase - gout, key=lambda n: (B.balls[n].r, B.balls[n].c))
+                row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
         rounds.append(row)
         glost = [n for n in glost if n not in unresolved]    # a placeholder no part keeps out: left to its level
         X = lost[0] if lost else (glost[0] if glost else None)
-        if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= BACKOFF_BUDGET:
+        if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
             break
@@ -3282,7 +3322,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         for k in ban:
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
-        placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others)
+        placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others,
+                                quick=local)                 # "local": one count with the others held, nothing more
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
@@ -3292,8 +3333,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
             lost = sorted(base - {n for n in want if is_out(raw_c, n)})
             if which == "placeholder" and not lost and ghosts:   # only a placeholder a culprit was found for
-                lost = sorted(n for n in gbase - _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", []))
-                              if n in blame)
+                gout = _ghost_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+                lost = [] if gout is None else sorted(n for n in gbase - gout if n in blame)
             elif which == "placeholder":
                 lost = []
             if not lost:
@@ -3318,7 +3359,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}
-    rec["bound"] = {"count": first.get("caps_bound"), "proven": bool(first.get("caps_proven")), "before_widening": pre}
+    rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
@@ -3424,7 +3465,7 @@ def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):
             continue
         mine = set(T["cands"])
         ban = set(banned) | {k for k in range(len(C.cands)) if k not in mine}
-        if time.time() - t0 > ALONE_BUDGET:                 # issue 186: out of time, not judged
+        if time.time() - t0 > min(ALONE_BUDGET, t_cap):     # issue 186: out of time, not judged
             out[str(t_i)] = None
             continue
         _, pinfo = place(P, B, share, min(t_cap, WARM_TIME), C, ban, keep=(placed0, pinfo0), quick=True)
