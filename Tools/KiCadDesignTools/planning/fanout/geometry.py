@@ -206,6 +206,9 @@ NECK = True                   # issue 177: a track changes its width once at mos
                               # switches it off: every piece wide where clear, as before)
 LANES = True                  # issue 177: a strip whose track just misses the wide width moves (a test switches it off)
 BESIDE = True                 # issue 188: two small supplies across one empty via site `beside` apart (a test switches it off)
+WIDEN = True                  # issue 188 (fifth round): with small_first = "must", the small supplies' pieces below their
+                              # class width widened after everything is drawn (widen_small; a test switches it off)
+WIDEN_MIN = 0.3               # issue 188: mm, the shortest piece widen_small splits off a segment
 PAIR_ONE = True               # issue 181: a pair's two tracks at one width from the pad or via to the track end (a test
                               # switches it off: `wide` and the narrow width on a pair as issue 177 drew them)
 SQ2 = math.sqrt(2.0)
@@ -1627,6 +1630,20 @@ def _draw_bga(P, B, D, pick=False):
     # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
     from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
     power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem)
+    # ---- issue 188, fifth round: with small_first = "must" the small supplies' pieces below their class width as
+    # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
+    # not on the capacitors' layer, whose pads are placed after this)
+    widened = None
+    if WIDEN and P.solve["small_first"] == "must":
+        mine_ = sorted((n for n in leads if B.balls[n].small), key=lambda n: (not B.balls[n].must, _ball_key(B, n)))
+        small_ = {n for n, b in B.balls.items() if b.small}
+        segs[:], widened = widen_small(
+            [(n, sorted({gi(t_) for t_ in B.balls[n].thin} | {gi(B.balls[n].width)})) for n in mine_], segs,
+            via_list + [(pos, PLAN_NET) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at],
+            pads, pad_layer,
+            dict(s=s, rvia=rvia, rhole=rhole, h2c=h2c, min_len=max(gi(WIDEN_MIN), min_seg), cell=cellsize,
+                 skip={(D.get("capacitors") or {}).get("layer")} - {None},
+                 gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -1852,6 +1869,8 @@ def _draw_bga(P, B, D, pick=False):
                                                                       [(v["pos"], v["net"], v["balls"]) for v in via_at.values()]
                                                                       + [(p_, PLAN_NET, [g_]) for p_, g_ in held.values()],
                                                                       dict(s=s, rvia=rvia))}
+        if widened is not None:                              # issue 188, fifth round: what widen_small changed
+            extra_keys["practice"]["small_first"]["widened"] = {n: widened[n] for n in sorted(widened, key=lambda n: _ball_key(B, n))}
     by_layer = collections.Counter(v["layer"] for v in stubs.values())
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
@@ -1984,13 +2003,14 @@ def small_first_practice(B, segs, stubs, exits_, cuts, joined, h, D, vias=(), K=
         items = [x for x in segs if x.ball == n and x.role in ("lead", "join")]
         lead = [x for x in items if x.role == "lead"]
         side = stubs[n]["side"]
-        cls, fmm, class_mm = collections.Counter(), 0.0, 0.0
+        cls, fmm, class_mm, by_w = collections.Counter(), 0.0, 0.0, collections.Counter()
         for x in items:
             part = _clip(x.a, x.b, field)
             if not part:
                 continue
             ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) * (part[1] - part[0]) / G
             cls[width_class(mm(x.w))] += ln
+            by_w[mm(x.w)] += ln
             fmm += ln
             if x.w == W:
                 class_mm += ln
@@ -2027,12 +2047,131 @@ def small_first_practice(B, segs, stubs, exits_, cuts, joined, h, D, vias=(), K=
                   "exit": {"width": mm(ex["got"]) if ex.get("got") else None, "inside": round(ex["inside"] / pitch, 2) if ex.get("got") else None},
                   "edge": at_edge, "end": stubs[n]["width"], "at_class": ok, "field_mm": round(fmm, 3),
                   "classes": {k: round(v, 3) for k, v in sorted(cls.items(), key=lambda kv: CLASSES.index(kv[0]))}}
+        if any(x.must for x in B.balls.values()):            # fifth round: in the field, mm per width
+            per[n]["widths"] = {"%g" % k: round(v, 3) for k, v in sorted(by_w.items())}
     tot = sum(classes.values())
     share = {k: round(classes.get(k, 0.0) / tot, 4) if tot else None for k in CLASSES}
     return {"balls": per, "all": {"balls": len(mine), "out": n_out, "tracks": sum(1 for r in per.values() if "joined" not in r),
                                   "field_mm": round(tot, 3), "mm": {k: round(classes.get(k, 0.0), 3) for k in CLASSES}, "share": share,
                                   "at_02": round(sum(classes.get(k, 0.0) for k in CLASSES[2:]) / tot, 4) if tot else None,
                                   "at_class": at_class, "edge04": edge04}}
+
+
+def widen_small(tracks, segs, vias, pads, pad_layer, K):
+    """Issue 188, fifth round: a post-pass over copper already drawn. tracks: [(ball, steps)] in the order they are
+    taken, steps its widths on the grid (its `thin` widths and its class width); every "lead" segment of the ball
+    narrower than its class width is set to the widest step that is clear of the other nets' copper as it stands
+    (tracks at their width, a ball taken earlier at its new width; vias: their pad the clearance, their hole the hole
+    to copper; pads on the pad layer the clearance; two small supplies `gap`), never below its present width. A
+    segment at least twice K["min_len"] long is cut where that widest step changes, no piece shorter than min_len (a
+    short piece takes its narrower neighbour's width, a short narrow one grows into the next piece). vias: [(pos, net)]
+    (a placeholder's planned via with PLAN_NET); pads: [(pos, radius, net, name)]; K: s, rvia, rhole, h2c, min_len,
+    cell, gap(ball, ball) the clearance between two leads (grid units), skip: layers left as they are.
+    -> (segs with the cut pieces in place, {ball: [[old width, new width, mm], ...]} its pieces that changed)."""
+    s, rvia, rhole, h2c, min_len = K["s"], K["rvia"], K["rhole"], K["h2c"], K["min_len"]
+    via_need = max(rvia + s, rhole + h2c)
+    ix = Index(K["cell"])
+    for x in segs:
+        ix.add(("seg", x), _box(x.a, x.b))
+    for pos, net in vias:
+        ix.add(("via", pos, net), _box(pos, pos))
+    for pd in pads:
+        ix.add(("pad",) + tuple(pd), _box(pd[0], pd[0]))
+    reach = max([via_need] + [pd[1] + s for pd in pads] + [x.w / 2.0 + max(s, K["gap"](x.ball, x.ball)) for x in segs]) + 4
+    dead, put, rec = set(), {}, {}
+    for ball, steps in tracks:
+        for x in [x for x in segs if x.role == "lead" and x.ball == ball]:
+            top = steps[-1]
+            if x.w >= top or x.layer in K.get("skip", ()):
+                continue
+            cands = [c for c in steps if c > x.w]
+            ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
+            if not cands or ln == 0:
+                continue
+            ivs = {}
+            for c in cands:
+                got = []
+                for o in ix.near(_box(x.a, x.b, c / 2.0 + reach)):
+                    if o[0] == "seg":
+                        y = o[1]
+                        if id(y) in dead or y.net == x.net or y.layer != x.layer:
+                            continue
+                        iv = _near_seg(x.a, x.b, y.a, y.b, c / 2.0 + y.w / 2.0 + K["gap"](x.ball, y.ball) + 2)
+                    elif o[0] == "via":
+                        if o[2] == x.net:
+                            continue
+                        iv = _near_circle(x.a, x.b, o[1], c / 2.0 + via_need + 2)
+                    else:
+                        if x.layer != pad_layer or o[3] == x.net:
+                            continue
+                        iv = _near_circle(x.a, x.b, o[1], c / 2.0 + o[2] + s + 2)
+                    if iv:
+                        got.append(iv)
+                ivs[c] = got
+            cuts = sorted({0.0, 1.0} | {min(1.0, max(0.0, t)) for iv_ in ivs.values() for iv in iv_ for t in iv})
+            pieces = []                                      # [t0, t1, width]: the widest step clear over the piece
+            for t0, t1 in zip(cuts, cuts[1:]):
+                if t1 <= t0:
+                    continue
+                m = (t0 + t1) / 2.0
+                best = max([c for c in cands if not any(lo < m < hi for lo, hi in ivs[c])] or [x.w])
+                if pieces and pieces[-1][2] == best:
+                    pieces[-1][1] = t1
+                else:
+                    pieces.append([t0, t1, best])
+            if ln < 2 * min_len:
+                pieces = [[0.0, 1.0, min(p[2] for p in pieces)]]
+            short = lambda p: (p[1] - p[0]) * ln < min_len - 0.5
+            for _round in range(4 * len(pieces) + 4):
+                bad = [i for i, p in enumerate(pieces) if short(p)]
+                if not bad or len(pieces) == 1:
+                    break
+                i = min(bad, key=lambda i: (pieces[i][1] - pieces[i][0], i))
+                nb = [j for j in (i - 1, i + 1) if 0 <= j < len(pieces)]
+                lower = [j for j in nb if pieces[j][2] < pieces[i][2]]
+                if lower:                                    # a short wide piece: its narrower neighbour's width
+                    j = max(lower, key=lambda j: (pieces[j][2], -j))
+                    lo, hi = min(i, j), max(i, j)
+                    pieces[lo:hi + 1] = [[pieces[lo][0], pieces[hi][1], pieces[j][2]]]
+                else:                                        # a short narrow piece grows into the next one
+                    j = i + 1 if i + 1 < len(pieces) else i - 1
+                    more = min_len / ln - (pieces[i][1] - pieces[i][0])
+                    if (pieces[j][1] - pieces[j][0]) - more < min_len / ln:
+                        lo, hi = min(i, j), max(i, j)
+                        pieces[lo:hi + 1] = [[pieces[lo][0], pieces[hi][1], pieces[i][2]]]
+                    elif j > i:
+                        pieces[i][1] = pieces[j][0] = pieces[i][1] + more
+                    else:
+                        pieces[i][0] = pieces[j][1] = pieces[i][0] - more
+                merged = []
+                for p in pieces:
+                    if merged and merged[-1][2] == p[2]:
+                        merged[-1][1] = p[1]
+                    else:
+                        merged.append(p)
+                pieces = merged
+            if len(pieces) == 1 and pieces[0][2] == x.w:
+                continue
+            steps_ = max(abs(x.b[0] - x.a[0]), abs(x.b[1] - x.a[1]))
+            at = lambda t: (x.a[0] + (x.b[0] - x.a[0]) * int(round(t * steps_)) // steps_,
+                            x.a[1] + (x.b[1] - x.a[1]) * int(round(t * steps_)) // steps_)
+            new = []
+            for t0, t1, wd in pieces:
+                pa, pb = at(t0), at(t1)
+                if pa != pb:
+                    new.append(Seg(x.net, x.layer, pa, pb, wd, "lead", ball))
+            if not new:
+                continue
+            dead.add(id(x))
+            put[id(x)] = new
+            for y in new:
+                ix.add(("seg", y), _box(y.a, y.b))
+                if y.w != x.w:
+                    rec.setdefault(ball, []).append([mm(x.w), mm(y.w), round(math.hypot(y.b[0] - y.a[0], y.b[1] - y.a[1]) / G, 3)])
+    out = []
+    for x in segs:
+        out.extend(put.get(id(x), [x]))
+    return out, rec
 
 
 def small_first_lines(S):

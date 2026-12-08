@@ -256,7 +256,38 @@ def synthetic(root, bad):
         except data.FanError:
             n_ref += 1
     got["refused"] = n_ref
+    got["widen"] = widen(bad)
     return got
+
+
+def widen(bad):
+    """Fifth round: geometry.widen_small on segments laid by hand (mm -> grid), clearance 0.09, via 0.30 / hole 0.15,
+    hole to copper 0.2, steps 0.13 / 0.15 / 0.18 / 0.2, pieces at least 0.3 mm."""
+    g = geometry.gi
+    steps = sorted(g(t) for t in (0.13, 0.15, 0.18, 0.2))
+    K = dict(s=g(0.09), rvia=g(0.15), rhole=g(0.075), h2c=g(0.2), min_len=g(0.3), cell=g(1.3), gap=lambda p, q: g(0.09))
+    seg = lambda net, y, ball, x0=0.0, x1=3.0: geometry.Seg(net, "L4", (g(x0), g(y)), (g(x1), g(y)), g(0.09), "lead", ball)
+    ws = lambda segs, ball: [(geometry.mm(x.w), round(geometry.mm(x.b[0] - x.a[0]), 3)) for x in segs if x.ball == ball]
+    # one segment, a via of another net 0.36 off its centre line at 0.2 along it (its hole the nearer rule: 0.275 from
+    # the centre line plus half the width): 0.2 and 0.18 do not fit beside it, 0.15 does; the piece by the via 0.15
+    # (the short pieces beside it take that width), the rest 0.2
+    out, rec = geometry.widen_small([("A1", steps)], [seg("VS", 0.0, "A1")], [((g(0.2), g(0.36)), "GND")], [], "L1", K)
+    a = ws(out, "A1")
+    if [w for w, _ in a] != [0.15, 0.2] or not (0.3 <= a[0][1] <= 0.4) or abs(sum(l for _, l in a) - 3.0) > 1e-6:
+        bad.append("widen (via): pieces %s" % a)
+    # two tracks of two nets 0.285 apart: the one taken first gets 0.2, the other 0.18 beside it (0.2 would need 0.29);
+    # in the other order the other way round
+    both = []
+    for order in (("A1", "B1"), ("B1", "A1")):
+        out, rec = geometry.widen_small([(n, steps) for n in order], [seg("VS", 0.0, "A1"), seg("VT", 0.285, "B1")], [], [], "L1", K)
+        wa, wb = ws(out, "A1"), ws(out, "B1")
+        gap = geometry._seg_seg(out[0].a, out[0].b, out[-1].a, out[-1].b) - out[0].w / 2.0 - out[-1].w / 2.0
+        both.append((wa[0][0], wb[0][0]))
+        if len(wa) != 1 or len(wb) != 1 or gap < g(0.09):
+            bad.append("widen (neighbour, %s first): %s / %s, gap %.4f" % (order[0], wa, wb, geometry.mm(gap)))
+    if both != [(0.2, 0.18), (0.18, 0.2)]:
+        bad.append("widen (neighbour): widths %s (A1 first, B1 first)" % both)
+    return "by a via %s; neighbours %g / %g, %g / %g" % (" -> ".join("%g x %.2f" % x for x in a), both[0][0], both[0][1], both[1][0], both[1][1])
 
 
 def main(argv):
@@ -271,8 +302,9 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"]))
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
+        got["widen"]))
     return 0
 
 

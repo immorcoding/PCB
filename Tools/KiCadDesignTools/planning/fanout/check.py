@@ -119,7 +119,9 @@ assignment (fan_assign.json) how many balls it left narrow ("thin"; compare_runs
 small (in_field: the share at the width; exit: the exit median) beside it.
 Issue 188, only with [solve] small_first: `steps` lets a small supply of that level change its width twice when each
 change is wider and the second lies within its entry's exit_from pitches of the ball field's edge (or outside it: its
-thin start, its class width, its exit widening); listed, not judged ("practice.small_first"): the length of their
+thin start, its class width, its exit widening); with small_first = "must" a small supply's track may change its
+width any number of times (the geometry's post-pass widen_small widens each piece as far as the copper beside it
+allows); listed, not judged ("practice.small_first"): the length of their
 tracks inside the ball field per width class (< 0.12, 0.12-0.2, 0.2-0.3, 0.3-0.5, > 0.5) and its share, the share at
 0.2 or wider ("at_02"; compare_runs: smaller is worse; the share below 0.12 larger is worse), the pieces crossing the
 field's edge and those at least 0.4 wide ("edge04"; compare_runs: fewer is worse); [reference.<ref>] small = {share,
@@ -1068,6 +1070,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
+                if x.small and P.solve["small_first"] == "must":     # issue 188, fifth round: widen_small's pieces
+                    second_exit = True
                 if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
                                           "pos": pt(runs[1][2])})
