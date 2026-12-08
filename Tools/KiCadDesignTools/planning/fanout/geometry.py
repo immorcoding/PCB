@@ -1983,7 +1983,10 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
                 say("the courtyards of %s and %s overlap" % (a["ref"], b["ref"]), a["centre"])
     tracks.sort(key=lambda t: (data._ref_key(t["ball"][4:]), t["net"]))
     unplaced = sorted((r["ref"] for r in K.get("not", [])), key=data._ref_key)      # the draw step parks these
-    return tracks, {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}
+    rec = {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}
+    if K.get("pad_blocks"):                                  # issue 196 part 2: the draw step makes them zones
+        rec["pad_blocks"] = [{k: pb[k] for k in ("net", "layer", "polys")} for pb in K["pad_blocks"]]
+    return tracks, rec
 
 
 LINK_STEPS = 16       # issue 169: a link is at most this many half-pitch moves long

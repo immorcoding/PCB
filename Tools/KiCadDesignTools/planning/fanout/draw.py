@@ -175,14 +175,50 @@ def place_caps(board_path, origin, fan, caps):
             f.SetOrientationDegrees(0.0)
             f.SetPosition(VECTOR2I(x, y))
             x += FromMM(PARK_STEP)
+    nz = _pad_zones(board, origin, fan)                       # issue 196 part 2
     pro = os.path.splitext(board_path)[0] + ".kicad_pro"
     keep = open(pro, "rb").read() if os.path.isfile(pro) else None
     pcbnew.SaveBoard(os.path.abspath(board_path), board)
     if keep is not None:
         with open(pro, "wb") as fh:
             fh.write(keep)
-    return "%d capacitors placed on the %s side (%s)%s" % (moved, caps[0][1]["side"], " ".join(c["ref"] for _, c in caps),
-                                                          "; %d not placed, parked above the board (%s)" % (len(parked), " ".join(parked)) if parked else "")
+    return "%d capacitors placed on the %s side (%s)%s%s" % (moved, caps[0][1]["side"], " ".join(c["ref"] for _, c in caps),
+                                                          "; %d not placed, parked above the board (%s)" % (len(parked), " ".join(parked)) if parked else "",
+                                                          "; %d pad-block zones (%s*)" % (nz, PAD_ZONE) if nz else "")
+
+
+PAD_ZONE = "fanout-pad:"   # issue 196 part 2: the name of a pad block's zone (net after the colon)
+
+
+def _pad_zones(board, origin, fan):
+    """Issue 196 part 2: each pad block of fan_geom.json ("capacitors" "pad_blocks") as a zone of its net on its layer
+    (one per rectangle, named PAD_ZONE + net); the zones of an earlier draw removed first. Not filled here. -> count."""
+    import pcbnew
+    from pcbnew import FromMM
+    for z in list(board.Zones()):
+        if z.GetZoneName().startswith(PAD_ZONE):
+            board.Remove(z)
+    n = 0
+    ncu = board.GetCopperLayerCount()
+    for ref in fan.refs:
+        for pb in fan.prod["bga"][ref].get("capacitors", {}).get("pad_blocks", []):
+            k = int(pb["layer"][1:])
+            lid = board.GetLayerID("F.Cu" if k == 1 else "B.Cu" if k == ncu else "In%d.Cu" % (k - 1))
+            net = board.FindNet(pb["net"])
+            for poly in pb["polys"]:
+                z = pcbnew.ZONE(board)
+                z.SetLayer(lid)
+                if net is not None:
+                    z.SetNet(net)
+                z.SetZoneName(PAD_ZONE + pb["net"])
+                ol = z.Outline()
+                ol.NewOutline()
+                for x, y in poly:
+                    bx, by = fan.at(ref, (x, y))
+                    ol.Append(FromMM(origin[0] + bx), FromMM(origin[1] + by))
+                board.Add(z)
+                n += 1
+    return n
 
 
 def run(board_dir, board_path=None, geom=None, check=None, ignore_lock=False, log=print):
