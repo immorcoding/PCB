@@ -2481,9 +2481,11 @@ def solve_bga(P, B, share_mode, limit, capacity):
     every model (_neck_pairs); after the solve each block's widest way out is judged with the vias as assigned
     (neck.judge, the rule area's via, no fill yet); where one is below its neck, the pinch (the own via's site and the
     other nets' via sites beside the narrowest step, or the site alone where only the block's edges pinch) joins
-    B.neck_extra and the BGA is solved again, at most NECK_ROUNDS rounds. out["neck_rounds"]: [{"round", "found":
-    [{"net", "least", "site", "pinch"}], "seconds"}] (the last entry with found = [] when the guard ends clean);
-    without a neck nothing of this runs and the product is as before."""
+    B.neck_extra (the own site banned for its net, each pinching site for every other net) and the whole BGA is solved
+    again, at most NECK_ROUNDS rounds; a round that loses a ball, a supply's via or a capacitor is not kept ("kept":
+    false), the round before stands. out["neck_rounds"]: [{"round", "found": [{"net", "least", "site", "pinch"}],
+    "seconds"}] (the last entry with found = [] when the guard ends clean); without a neck nothing of this runs and
+    the product is as before."""
     from Tools.KiCadDesignTools.planning.fanout import neck
     B.neck_extra = []
     if not neck.has_neck(B):

@@ -346,9 +346,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # other net's track on its layer: the lattice edges in it or nearer than a track's
                                      # room, and the ends beyond the field's edge in it (`_block_edges`); a ball of
                                      # another net pinned to that layer with a via site within two pitches of the block
-                                     # leaves it open (the pin wins, the product lists it, "blocks_closed"). `neck`
-                                     # counts the other nets' tracks on the layer as cut-outs too (half the track plus
-                                     # the clearance), and the check items `neck` fail a block with one in it
+                                     # gets one way out through it opened (issue 213; the pin wins, the product lists
+                                     # it, "blocks_closed"). `neck` counts the other nets' tracks on the layer as
+                                     # cut-outs too (half the track plus the clearance), and the check items `neck`
+                                     # fail a block with one in it. Issue 213: `neck` binds the solve: every pair of a
+                                     # via site of the net and another net's that alone pinches that via below `neck`
+                                     # is kept apart in the models (neck.pinches), and after the solve a guard bans what
+                                     # still pinches and solves again, at most 3 rounds (model.solve_bga, product
+                                     # "neck_rounds")
+                                     # (issue 213) a capacitor's own stub keeps the clearance from another net's pad
+                                     # block as its pads do
                                      # (issue 196 part 2) a block whose layer is the back-side capacitors' layer is a pad
                                      # block: no neck and no hold on the net's via sites; the net's [[cap]] parts may
                                      # stand with their supply pad on it (the whole pad at least `margin` inside, no via
