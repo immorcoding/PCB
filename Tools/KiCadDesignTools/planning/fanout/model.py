@@ -717,6 +717,7 @@ SMALL_W = (1000.0, 5.0, 0.02)   # the small level's objective: per track that re
                                 # class width), per mm of thin start, per mm of small-supply track (lexicographic in effect:
                                 # 41 thin starts of a few mm stay below one ball, 200 mm of length below one mm thin)
 SMALL_GAP = 0.01                # the small level's absolute gap (half a mm of track length)
+SMALL_GHOST = 1e5               # "after_count": per placeholder out on the small level (above 100 tracks thin at the edge)
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
 
 
@@ -846,8 +847,12 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     gv = _ghost_vars(B, t, z)
     real = [(var, k) for var, k in outs if var not in gv]
     M.con(real, float(small["count"]), INF)
-    if small.get("total") is not None:                       # "after_count": the placeholders counted too (real + them)
-        M.con(outs, float(small["total"]), INF)
+    if small.get("total") is not None:
+        # "after_count": the placeholders count above everything the small level weighs (SMALL_GHOST each, more than
+        # every small supply thin at the edge), not as a hard row: with "at least N" HiGHS found no solution in 300 s on
+        # the RK3568 copy (K187); the result says how many it kept beside N
+        for var in gv:
+            M.obj[var] -= SMALL_GHOST
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], SMALL_GAP)
     if x is None:
         return None, info
@@ -2607,6 +2612,9 @@ def _real(P, B, share_mode, limit, capacity):
                     if after:                                # the placeholders where the small level put them, held
                         pin_ = {g: raw_s.get(g) for g in ghosts_}
                         small_rec["ghosts"] = sum(1 for g in ghosts_ if (raw_s.get(g) or {}).get("layer"))
+            if after and pin_ is None:                       # no small level: the solve with the costs as before
+                for g in ghosts_:
+                    B.balls[g].kind = "nc"
             raw, info = assign(P, B, share, set(placed), limit, capacity, plan, hold=pin_)
         finally:
             for g in ghosts_ if after else ():
