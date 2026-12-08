@@ -328,8 +328,11 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 186: the candidates kept per (rail site, ground site), per rail site and the ground ways per position
         # (0: all), and the placing model's objective ("one": capacitors less their cost, as issue 76; "count": the most
         # capacitors first, then their cost); the product's [caps] values carry these two only when written
-        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one"}
-CAPS_186 = ("prune", "solve")
+        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
+        # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
+        # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
+        "backoff": "overlap", "culprits": 3}
+CAPS_186 = ("prune", "solve", "backoff", "culprits")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -1430,8 +1433,14 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    if d["backoff"] not in ("overlap", "path"):
+        raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
+    if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:
+        raise FanError("%s: [caps] culprits = %r (an integer >= 1)" % (fan_path, d["culprits"]))
     if d["solve"] not in ("one", "count"):
         raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
+    if d["backoff"] == "path" and d["solve"] != "count":
+        raise FanError("%s: [caps] backoff = \"path\" needs solve = \"count\" (the placing model with parts held)" % fan_path)
     d["_written"] = sorted(t)
     return d
 
