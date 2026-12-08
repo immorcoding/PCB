@@ -739,7 +739,7 @@ def _wide_feeds(B, L, z, zt, jn):
 
 
 # ---------------------------------------------------------------------------------------------------- the models
-def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=()):
+def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=(), quick=False):
     """Supply vias alone: as many plane and track balls as possible with a via. -> {ball: site}, info.
 
     The balls of a [[bga.<ref>.plane]] net (issue 153) count here when they have a dog-bone or a tie within their
@@ -840,7 +840,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
         gap = CAP_GAP
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
-        x, info = _place_count(M, P, cv, limit, warm, fix, caps)
+        x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
@@ -921,7 +921,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     return best
 
 
-def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
+def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     """Issue 186, [caps] solve = "count": the placing model with capacitors in two objectives. (W) with `warm` given:
     those candidates fixed, the count of the others: a solution to start from (HiGHS through scipy takes no start
     point, and a floor row "at least W's count" kept the full solve from finding any solution in 120 s on the RK3568
@@ -956,6 +956,12 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         steps.append(dict(i_, step=step, fixed=len(ks)))
         return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
+    if quick:                                                # issue 186: the count alone (_alone)
+        xq, iq = M.solve(limit, seed, threads, 0.5, hard=True)
+        M.obj = cost_obj
+        for v, lb in saved.items():
+            M.lb[v] = lb
+        return xq, dict(iq, caps_steps=[{"step": "quick", "status": iq["status"], "seconds": iq["seconds"]}])
     if warm:                                                 # (W)
         xw, iw = fixed_solve(warm, min(limit, WARM_TIME), "warm")
         if xw is not None:
@@ -2320,7 +2326,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     widened = []
     for rnd in range(P.caps["rounds"] + 1):
         placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm)
-        if count_mode and rnd == 0 and "objective" in pinfo:    # issue 186: the types left short, unpruned
+        if count_mode and rnd == 0 and "objective" in pinfo and not P.caps["gap"]:    # issue 186: the short types, unpruned
             placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo)
             if widened:
                 cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
@@ -2529,7 +2535,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
-    if "objective" in pinfo:
+    if "objective" in pinfo and not P.caps["gap"]:
         placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned)
 
     def take(placed_, pinfo_, fallback):
@@ -2693,6 +2699,7 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned=frozens
     return placed, pinfo, out
 
 
+ALONE_BUDGET = 180.0    # issue 186: seconds of all the "alone" counts together
 MOVE_TRIES = 3          # issue 186: the other positions a part tries before it gives way to a ball
 
 
@@ -2733,14 +2740,19 @@ def _move_cap(P, B, share, limit, t_cap, C, k, ball, chosen, banned, placed0, pi
 
 def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):
     """Issue 186: each type with parts not placed, by itself: the placing model with only its candidates (the banned
-    ones left out), the supply vias held as before. -> {type index: how many of it fit with no other capacitor}."""
+    ones left out), the supply vias held as before (the count only, ALONE_BUDGET for all). -> {type index: how many of
+    it fit with no other capacitor, None when not judged}."""
     out = {}
+    t0 = time.time()
     for t_i, T in enumerate(C.types):
         if not T["cands"] or sum(1 for k in chosen if C.cands[k]["type"] == t_i) >= len(T["refs"]):
             continue
         mine = set(T["cands"])
         ban = set(banned) | {k for k in range(len(C.cands)) if k not in mine}
-        _, pinfo = place(P, B, share, min(t_cap, WARM_TIME), C, ban, keep=(placed0, pinfo0))
+        if time.time() - t0 > ALONE_BUDGET:                 # issue 186: out of time, not judged
+            out[str(t_i)] = None
+            continue
+        _, pinfo = place(P, B, share, min(t_cap, WARM_TIME), C, ban, keep=(placed0, pinfo0), quick=True)
         out[str(t_i)] = len(pinfo.get("caps", [])) if "objective" in pinfo else None
     return out
 
