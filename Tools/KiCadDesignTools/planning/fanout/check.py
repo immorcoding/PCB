@@ -523,8 +523,8 @@ def caps_item(P, B, b, cu, rect, fail):
                 fail["caps"].append({"ref": ra, "what": "courtyard overlaps %s" % rb, "pos": pt(A.c)})
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2
         polys = [[(x + B.centre[0], y + B.centre[1]) for x, y in poly] for poly in pb["polys"]]
-        for n, lay, a, e, w in cu.segs:
-            if n != net and lay == L and any(caps.poly_seg(poly, a, e) < w / 2 - EPS for poly in polys):
+        for k_, (n, lay, a, e, w) in enumerate(cu.segs):
+            if k_ not in stub_segs and n != net and lay == L and any(caps.poly_seg(poly, a, e) < w / 2 - EPS for poly in polys):
                 fail["pad_block"].append({"net": net, "what": "track of %s in the pad block" % n, "pos": pt(a)})
     ways = collections.Counter(p["way"] for r in placed for p in r["pads"])
     return ({"wanted": len(B.cap_parts), "placed": len(placed), "absent": absent, "in_rings": sum(1 for r in placed if r["in_rings"]),
