@@ -337,12 +337,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the geometry step's self-check and the fan-out check fail it (`neck`), the fill
                                      # does not take it below (neck.py). A block entry with none of rects, layer, gap,
                                      # neck is as before
+                                     # (issue 196 follow-up) a block of rects / layer / gap / neck is closed to every
+                                     # other net's track on its layer: the lattice edges in it or nearer than a track's
+                                     # room, and the ends beyond the field's edge in it (`_block_edges`); a ball of
+                                     # another net pinned to that layer with a via site within two pitches of the block
+                                     # leaves it open (the pin wins, the product lists it, "blocks_closed"). `neck`
+                                     # counts the other nets' tracks on the layer as cut-outs too (half the track plus
+                                     # the clearance), and the check items `neck` fail a block with one in it
                                      # (issue 196 part 2) a block whose layer is the back-side capacitors' layer is a pad
                                      # block: no neck and no hold on the net's via sites; the net's [[cap]] parts may
                                      # stand with their supply pad on it (the whole pad at least `margin` inside, no via
                                      # of their own, no per_via; the ground pad as before), at least `vias` vias of the
                                      # net inside it (default 1), no other net's track on that layer through it; the
-                                     # draw step makes it a zone of the net (named fanout-pad:<net>, not filled)
+                                     # draw step makes it a zone of the net (named fanout-pad:<net>, not filled); since
+                                     # the follow-up no pad of another net nearer to it than the clearance (such
+                                     # positions are left out, counted as "near_block")
     vias = 1                         # (issue 196 part 2, pad blocks only) the net's vias inside the block at least
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
