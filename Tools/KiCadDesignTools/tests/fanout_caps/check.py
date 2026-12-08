@@ -280,6 +280,17 @@ def synthetic186b(root, bad):
             bad.append("pathpingone: %s (want site naming C3)" % K["not"])
         got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
             (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
+    # cap_share: per_via rail = 2 with one free and [cost] cap_share: two parts share the one VA via only where nothing
+    # else fits (SMALL: one VA ball), on two vias where two are there (BLOCK)
+    cp = '[caps]\nsolve = "count"\nper_via = { rail = 2, ground = 2 }\nper_via_free = { rail = 1, ground = 2 }\n'
+    for name, rows, want in (("share", SMALL, 1), ("noshare", BLOCK, 2)):
+        d, code, prod, _ = run(root, name, rows, fan('refs = ["C1", "C2"]', caps_=cp, cost="[cost]\ncap_share = 100\n"),
+                               {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        sites = {tuple(r["rail_pad"]["site"]) for r in K["placed"]}
+        if K["totals"]["placed"] != 2 or len(sites) != want:
+            bad.append("%s: placed %d on %d rail vias (want 2 on %d)" % (name, K["totals"]["placed"], len(sites), want))
+        got[name] = "2 on %d rail via(s)" % len(sites)
     return got
 
 
@@ -340,10 +351,10 @@ def main(argv):
         return 1
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
-          "pinned gone (%s); rk3568 %s" % (
+          "pinned gone (%s); cap_share %s / %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("share"), got.get("noshare"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

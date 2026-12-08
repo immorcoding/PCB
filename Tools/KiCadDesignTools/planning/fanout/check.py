@@ -419,6 +419,7 @@ def caps_item(P, B, b, cu, rect, fail):
     s = B.rules["clearance"]
     inside = lambda p: rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
     placed, absent, stub_segs, courts = [], [], set(), []
+    on_via = collections.defaultdict(list)                   # issue 186: (via, role) -> the pads joined to it
     pdist = lambda p, poly: 0.0 if caps.in_poly(p, poly) else min(caps.seg_pt(p, a, c) for a, c in zip(poly, poly[1:] + poly[:1]))
     for c in B.cap_parts:
         f = b.fp.get(c["ref"])
@@ -443,6 +444,10 @@ def caps_item(P, B, b, cu, rect, fail):
             elif any(t == "v" for t, _ in got):
                 way = "stub"
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
+            hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
+                   (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
+            for k_ in hit[:1]:
+                on_via[k_, "ground" if p.net == c["gnd"] else "rail"].append("%s.%s" % (c["ref"], p.num))
             if way is None:
                 fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "no via", "pos": pt(p.pos)})
             for k_, (n, lay, a, e, w) in enumerate(cu.segs):
@@ -466,6 +471,10 @@ def caps_item(P, B, b, cu, rect, fail):
         rec["in_rings"] = any(depth(q) < P.caps["signal_rings"] - EPS for p in b.by_ref.get(c["ref"], [])
                               for q in (p.poly or [p.pos]))
         placed.append(rec)
+    for (k_, role), pads in sorted(on_via.items()):          # issue 186: at most [caps] per_via pads on one via
+        if len(pads) > P.caps["per_via"][role]:
+            fail["caps"].append({"ref": pads[0].split(".")[0], "what": "%d capacitor pads on one %s via (per_via %d): %s" % (
+                len(pads), role, P.caps["per_via"][role], " ".join(pads)), "pos": pt(cu.vias[k_][1])})
     for i, (ra, pa) in enumerate(courts):
         A = caps.rect_of(pa)
         for rb, pb in courts[i + 1:]:

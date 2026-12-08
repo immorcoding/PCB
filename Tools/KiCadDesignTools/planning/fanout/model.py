@@ -1009,6 +1009,10 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     for (s, net, role), terms in sorted(per_via.items()):
         if len(terms) > P.caps["per_via"][role]:
             M.con(terms, -INF, float(P.caps["per_via"][role]))
+        free = P.caps["per_via_free"][role]                  # issue 186: [cost] cap_share per pad beyond the free ones
+        if P.cost["cap_share"] and len(terms) > free:
+            e = M.var(ub=float(len(terms) - free), integer=True, gain=-P.cost["cap_share"])
+            M.con(terms + [(e, -1.0)], -INF, float(free))
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms, -INF, 1.0)

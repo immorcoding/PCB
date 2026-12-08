@@ -310,6 +310,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
+        "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join")     # a [[bga.<ref>.track]] entry (issue 178: the last three)
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
@@ -324,8 +325,10 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
         # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
         # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
-        "backoff": "overlap", "culprits": 3}
-CAPS_186 = ("prune", "solve", "backoff", "culprits")
+        "backoff": "overlap", "culprits": 3,
+        # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
+        "per_via_free": None}
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -1413,6 +1416,14 @@ def _caps_table(fan_path, t):
     if not isinstance(pv, dict) or set(pv) - {"rail", "ground"} or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in pv.values()):
         raise FanError("%s: [caps] per_via = %r ({ rail = n, ground = n }, n >= 1)" % (fan_path, pv))
     d["per_via"] = dict(CAPS["per_via"], **pv)
+    pf = d["per_via_free"]                                   # issue 186
+    if pf is None:
+        d["per_via_free"] = dict(d["per_via"])
+    elif not isinstance(pf, dict) or set(pf) - {"rail", "ground"} or any(
+            not isinstance(v, int) or isinstance(v, bool) or v < 1 or v > d["per_via"][k] for k, v in pf.items()):
+        raise FanError("%s: [caps] per_via_free = %r ({ rail = n, ground = n }, 1 <= n <= per_via)" % (fan_path, pf))
+    else:
+        d["per_via_free"] = dict(d["per_via"], **pf)
     for k in ("signal_rings", "rounds"):
         if not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 0:
             raise FanError("%s: [caps] %s = %r (an integer >= 0)" % (fan_path, k, d[k]))
