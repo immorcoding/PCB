@@ -776,7 +776,7 @@ def _draw_bga(P, B, D, pick=False):
         # issue 188: a small supply's lane at its class width in each strip whose vias leave that width its room (the small
         # level's strips are its own), its bends too where they fit (else narrow, as issue 178's)
         small_lane = {n: gi(B.balls[n].width) + 2 for n in paths if B.balls[n].small and gi(B.balls[n].width) > w
-                      and ((D["balls"][n].get("small") or {}).get("fixed") or B.balls[n].must is False and P.solve["small_first"] == "must")}
+                      and (D["balls"][n].get("small") or {}).get("fixed")}
         if wide_lane or small_lane:
             Vc["wx"] = {n: r2((W_ - w) / 2.0) for n, W_ in list(wide_lane.items()) + list(small_lane.items())}
         if pair_own and MATES:                               # issue 171: their 45 degree pieces at the pitch too

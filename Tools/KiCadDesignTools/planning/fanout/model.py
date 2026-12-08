@@ -2751,12 +2751,21 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
         rec["total"] = {"count": sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"])),
                         "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
                         "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-    saved = {}
+    # every other real ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
+    # takes part as a via-only ball: it keeps a corner site of its own, which the must tracks' sides then do not take
+    # (without them the count with the must tracks fixed had no solution at all on the RK3568 copy: K209)
+    saved, vianeed = {}, []
     for n, b in B.balls.items():
-        if n not in must and b.kind in ("signal", "track", "via", "placeholder"):
+        if n in must or b.kind == "plane":
+            continue
+        if b.kind in ("track", "via") or (b.kind == "signal" and B.pad_layer not in b.layers and b.sites):
+            saved[n], b.kind = b.kind, "via"
+            vianeed.append(n)
+        elif b.kind in ("signal", "placeholder"):
             saved[n], b.kind = b.kind, "nc"
     try:
-        raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan, small={"count": len(must & set(placed))})
+        raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan,
+                               small={"count": len(must & set(placed)) + len(vianeed)})
     finally:
         for n, k in saved.items():
             B.balls[n].kind = k
