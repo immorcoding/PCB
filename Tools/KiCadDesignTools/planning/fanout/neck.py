@@ -156,15 +156,15 @@ class Region:
 
     def clear(self, p):
         """Distance from p to the region's edge (with the gaps); <= 0 outside."""
-        if not self._in(p):
-            return -1.0
+        if not self._in(p):                                  # outside: minus the distance to the nearest shape
+            return -min(pt_seg(p, q1, q2) for poly in self.shapes for q1, q2 in zip(poly, poly[1:] + poly[:1]))
         return min([pt_seg(p, a, b) - off for a, b, off in self.pieces] + [CAP / 2])
 
     def clear_seg(self, p, q):
         return min([seg_seg(p, q, a, b) - off for a, b, off in self.pieces] + [CAP / 2])
 
     def contains(self, p, margin=0.0):
-        return self.clear(p) >= margin - 1e-9
+        return self._in(p) and self.clear(p) >= margin - 1e-9
 
 
 def blocks(P, B, entries, where):
@@ -441,16 +441,21 @@ class Field:
 
     def via_value(self, pos, rpad, best):
         """The widest way out of an own via at pos: (width, the node it starts from) or (0.0, None)."""
-        if self.region.clear(pos) < -1e-9:
+        if self.region.clear(pos) <= -rpad + 1e-9:           # its pad does not reach its block
             return 0.0, None
+        # the join: a node within the pad plus half a step (the via's pad is its net's copper, poured round; the gap
+        # to the next block is the plane's, not the pad's), as wide as the other nets' holes beside that short way
         top = (0.0, None)
-        reach = max(self.hx, self.hy) * 2.01
+        reach = rpad + max(self.hx, self.hy) * 1.5 + 1e-9
+        hs = self.near(pos, reach + CAP)
         for k, p in self.nodes.items():
             d = math.hypot(p[0] - pos[0], p[1] - pos[1])
             if d > reach or k not in best:
                 continue
-            if d <= rpad + best[k] / 2 + 1e-9 and (best[k], k) > (top[0], top[1] or (0, 0)):
-                top = (best[k], k)
+            join = 2 * min([CAP / 2] + [pt_seg(v[0], pos, p) - v[2] for v in hs])
+            w = min(best[k], join)
+            if (w, k) > (top[0], top[1] or (0, 0)):
+                top = (w, k)
         return top
 
     def neck_of(self, start, nxt, ew):
@@ -498,7 +503,7 @@ def _record(F, key, nk, own, rpad, best, nxt, ew):
     for v in own:
         if not (F.region.rect[0] - 1e-9 < v[0][0] < F.region.rect[2] + 1e-9 and F.region.rect[1] - 1e-9 < v[0][1] < F.region.rect[3] + 1e-9):
             continue                                     # beyond the field's edge: in the open plane
-        if F.region.clear(v[0]) < -1e-9:
+        if F.region.clear(v[0]) <= -rpad + 1e-9:
             outside.append(v[3])
         w, k = F.via_value(v[0], rpad, best)
         vals.append((round(min(w, CAP), 4), v[3], k))

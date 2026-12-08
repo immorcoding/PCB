@@ -157,7 +157,10 @@ The product's own check (every finding listed with its place; any of them is exi
 different nets (track, pad, via; the rule area's clearance), via hole to track of another net (hole to copper),
 segments shorter than the rule files' shortest segment, corners other than 45 degrees, a strip with more tracks than
 room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing), and (issue 167,
-`corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias. Each finding of
+`corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias, and (issue
+196, `neck`, only with a [[block]] that has `neck`) a supply one of whose vias has no way out through its block to the
+field's edge at least that wide, every via drawn (the fill's too) and the placeholders' planned ones holed out
+(planning.fanout.neck; the product's "power" lists each supply, a report line each). Each finding of
 copper names the nets and balls on both sides, the place and the distance. The strip count of the assignment does not
 see everything (a turn and a lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives
 way): what cannot be drawn clean is listed here, to be pinned in fan.toml, never left for the DRC to find.

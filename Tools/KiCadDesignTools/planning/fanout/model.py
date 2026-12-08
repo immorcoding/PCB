@@ -151,6 +151,11 @@ asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or
 = "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
 capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
 placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`).
+
+Issue 196, only with a channel of mode = "one_side" (without one the model is as before, byte for byte): each such
+channel has a 0/1 variable that picks the side; on one side every site's vias of other nets sum to at most it, on the
+other to at most one less it (`_one_side`: the net's own vias at a site are left out of that sum). In the placing
+model and in the main model (and so in the placeholders' level, which is the main model with the real balls fixed).
 """
 import collections, json, math, os, re, sys, time, warnings
 

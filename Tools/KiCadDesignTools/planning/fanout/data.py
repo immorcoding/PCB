@@ -183,7 +183,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
                                      # ones too; a supply ball on the channel itself is refused)
     mode = "closed"                  # (issue 153) "closed" as above, or "avoid": the sites stay open, each one that
-                                     # holds a via costs [cost] channel, and the report lists them
+                                     # holds a via costs [cost] channel, and the report lists them; or (issue 196)
+                                     # "one_side" with net: of the two rows of via sites beside it (N / S of a row,
+                                     # W / E of a column) one holds no via of another net (real balls, placeholders,
+                                     # plane balls, [[track]] supplies, the fill; the net's own do not count), the
+                                     # other may; the solver picks which (hard). Refused when both sides hold a ball
+                                     # of another net that needs a via and has no site but there (planning.fanout.neck).
+                                     # The product's channel record: "free" (the side kept free), "held" (the sites of
+                                     # each side with another net's via), "left_beside" (balls left with a corner on
+                                     # the free side); the fill keeps off the free side
+    net = "VDD_CPU"                  # (issue 196, one_side only) the supply the channel is for
     [[bga.U1.plane]]                 # (issue 153) the vias of plane nets, per net: the first entry whose patterns
     nets = ["GND"]                   # match a plane ball's net holds for it; the plane balls of no entry keep one
                                      # via each ([share] as before)
@@ -227,7 +236,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # layer is left with less room than its tracks, it is no placeholder's planned
                                      # site, path node or strip room, no back-side part's courtyard holds it (except on
                                      # a pad of its own net), it is not on the outermost row of via sites and not
-                                     # beside a power channel, and the net's copper reaches it (mesh = "lattice": the
+                                     # beside a power channel (issue 196: on the free side of a one_side channel), it
+                                     # takes no supply's via below its block's neck, and the net's copper reaches it (mesh = "lattice": the
                                      # half-diagonals to the net's balls and to the lattice's positions as the lattice
                                      # draws them; else a dog-bone to one neighbouring ball of the net). Order: the
                                      # centres of 2 x 2 blocks of the net's balls, then more of its balls at the four
@@ -256,6 +266,19 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     poly = [[x, y], ...]             # or rect = [x0, y0, x1, y1]
     margin = 0.1                     # via centre to the block's edge; a ball with no site inside is listed
                                      # ("boundary") and may use any open site
+    rects = [[x0, y0, x1, y1], ...]  # (issue 196) several rectangles (with rect and poly: their union); a net's entries
+                                     # on one layer are one block (planning.fanout.neck)
+    layer = "L3"                     # (issue 196) the block's layer (default: board.toml's one layer of role power;
+                                     # with none or several it must be written)
+    gap = 0.2                        # (issue 196) mm between this block and another net's block of the layer where
+                                     # they share an edge: each keeps half (of the larger gap of the two) off it
+    neck = 0.6                       # (issue 196) mm: every via of the net reaches the field's edge (the rectangle
+                                     # through the outermost row of via sites) through the block with copper at least
+                                     # this wide, the other nets' vias holed out (pad + clearance or hole + hole to
+                                     # copper, the larger, the rule area's values). The assignment lists it ("power"),
+                                     # the geometry step's self-check and the fan-out check fail it (`neck`), the fill
+                                     # does not take it below (neck.py). A block entry with none of rects, layer, gap,
+                                     # neck is as before
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too

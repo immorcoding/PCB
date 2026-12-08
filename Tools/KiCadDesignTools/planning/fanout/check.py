@@ -102,6 +102,14 @@ Issue 187, only for a BGA with a [[plane]] entry with `fill` (the assignment, fa
               per such net practice.planes.<net>.blocks / block_centres (2 x 2 blocks of its balls, those with a via of
               it at the centre; also for a net whose [reference.<ref>.planes.<net>] gives block_centres); compare_runs:
               fewer block centres is worse.
+Issue 196, only for a BGA with a [[block]] that has `neck`:
+  neck        a supply whose block (its region on the block's layer, planning.fanout.neck) leaves one of its vias in
+              the rule area without a way to the field's edge at least `neck` wide, the other nets' vias on the board
+              holed out at their own size (pad + clearance or hole + hole to copper) and the placeholders' planned
+              vias at the rule area's; one failure per supply (least width, which via, where, between what); "power"
+              lists every supply (a report line each).
+  placeholder also a placeholder the assignment left without a way out (user 2026-12-07: placeholders count like
+              signals).
 Issue 178, only for a BGA with a [[track]] wide = "unit" entry: `steps` lets such a track with exit_width change its
 width twice when the second change is wider and lies outside the via field (beyond the outermost via sites: its exit
 widening); listed, not judged ("practice.small"): per net and in all the length of its tracks on the entry's layers

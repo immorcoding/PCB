@@ -95,6 +95,12 @@ tie of "ties" has "site" (the via site it passes; the product check holds that s
 one diagonal per site). With [cost] layer "solve.placeholders" has "least": {"before", "after" ({"vias", "layers"}),
 "status", "seconds", "kept": "least" | "count"} (the second solve with the count fixed).
 
+Issue 196, only with its keys: a channel of mode "one_side" has "net", "sides" {side: [sites]}, "held" {side: [sites
+with another net's via]}, "free" (the side kept free) and "left_beside" (balls left, or supplies without a via, with a
+corner on the free side; the report says they fail); the product check fails a one-sided channel with other nets'
+vias (the fill's too) on both sides. With a [[block]] that has `neck`, "power": [{"net", "layer", "neck", "vias",
+"least", "via", "at", "between", "below", "median", "outside", "values"}] (planning.fanout.neck, after the fill).
+
 Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "solve" also has "real": {"out", "of",
 "bound"} (the first level: the real balls as with unconnected = "skip") and "placeholders": {"out", "of", "bound" (no
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"
