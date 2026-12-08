@@ -517,7 +517,7 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
                     got[name] = unloop([tuple(q) for q in un[p]["ways"][name]] + [tuple(q) for q in path[1:]])
             continue
         starts = {name: tuple(n) for name, n in start.items() if here(name) and   # issue 178: "wide:", a wide track's flow
-                  (own.get(name) == k if k.startswith(("pair:", "wide:", "small:")) else    # issue 188: a small supply's path
+                  (own.get(name) == k if k.startswith(("pair:", "wide:", "small:", "tight:")) else    # issue 188: a small supply's path
                    (name not in own and B.balls[name].cls == int(k)))}
         for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
             got[name] = path

@@ -775,8 +775,8 @@ def _draw_bga(P, B, D, pick=False):
         wide_lane = {n: gi(B.balls[n].width) + 2 for n in paths if D["balls"][n].get("wide") and B.balls[n].width and gi(B.balls[n].width) > w}
         # issue 188: a small supply's lane at its class width in each strip whose vias leave that width its room (the small
         # level's strips are its own), its bends too where they fit (else narrow, as issue 178's)
-        small_lane = {n: gi(B.balls[n].width) + 2 for n in paths if B.balls[n].small and (D["balls"][n].get("small") or {}).get("fixed")
-                      and gi(B.balls[n].width) > w}
+        small_lane = {n: gi(B.balls[n].width) + 2 for n in paths if B.balls[n].small and gi(B.balls[n].width) > w
+                      and ((D["balls"][n].get("small") or {}).get("fixed") or B.balls[n].must is False and P.solve["small_first"] == "must")}
         if wide_lane or small_lane:
             Vc["wx"] = {n: r2((W_ - w) / 2.0) for n, W_ in list(wide_lane.items()) + list(small_lane.items())}
         if pair_own and MATES:                               # issue 171: their 45 degree pieces at the pitch too
@@ -1840,7 +1840,9 @@ def _draw_bga(P, B, D, pick=False):
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the small supplies as drawn
         extra_keys["practice"] = {"small": small_practice(B, segs, stubs, small_exit, joined, h, D)}
     if B.small_first:                                        # issue 188: the small level's supplies as drawn
-        extra_keys["practice"] = {"small_first": small_first_practice(B, segs, stubs, small_out, small_cut, joined, h, D)}
+        extra_keys["practice"] = {"small_first": small_first_practice(B, segs, stubs, small_out, small_cut, joined, h, D,
+                                                                      [(v["pos"], v["net"], v["balls"]) for v in via_at.values()],
+                                                                      dict(s=s, rvia=rvia))}
     by_layer = collections.Counter(v["layer"] for v in stubs.values())
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
@@ -1944,7 +1946,7 @@ def width_class(x):
 CLASSES = ("<0.12", "0.12-0.2", "0.2-0.3", "0.3-0.5", ">0.5")
 
 
-def small_first_practice(B, segs, stubs, exits_, cuts, joined, h, D):
+def small_first_practice(B, segs, stubs, exits_, cuts, joined, h, D, vias=(), K=None):
     """Issue 188: the small level's supplies as drawn. Per ball (one line in the report): its class width, layer, the
     thin start (its width, how long from the via), where it turns to its class width (the point, the lattice node and
     how many pitches inside the ball field's edge), the exit widening (width, pitches inside the edge), the width where
@@ -1997,7 +1999,19 @@ def small_first_practice(B, segs, stubs, exits_, cuts, joined, h, D):
             edge04 += 1
         ok = up is not None and (class_mm > 0 or not thin_mm)
         at_class += ok
-        per[n] = {"net": b.net, "layer": stubs[n]["layer"], "class": b.width, "thin": {"width": mm(min(x.w for x in lead)) if thin_mm else None,
+        held = set()                                         # fourth round: what holds its pieces below the class width
+        for x in lead:
+            if x.w >= W or not K:
+                continue
+            for pos, net, names in vias:
+                if net != b.net and _pt_seg(pos, x.a, x.b) < W / 2.0 + K["s"] + K["rvia"]:
+                    held.add("via " + ",".join(names))
+            for y in segs:
+                if y.net != b.net and y.layer == x.layer and y.role in ("lead", "join") and \
+                        _seg_seg(x.a, x.b, y.a, y.b) < W / 2.0 + y.w / 2.0 + K["s"]:
+                    held.add("track " + y.ball)
+        per[n] = {"net": b.net, "layer": stubs[n]["layer"], "class": b.width, "must": b.must, "held_by": sorted(held),
+                  "thin": {"width": mm(min(x.w for x in lead)) if thin_mm else None,
                                                                                     "mm": round(thin_mm, 3)},
                   "up": None if up is None else {"pos": [mm(up[0]), mm(up[1])], "node": [int(round((up[0] / h + B.ncol - 1) / 2)), int(round((up[1] / h + B.nrow - 1) / 2))],
                                                  "inside": round(inside(up, side) / pitch, 2)},

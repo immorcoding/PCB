@@ -1396,6 +1396,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     W, w = weights(P, B, capacity)
     M = Lp()
     smode = "solve" if small is not None else None           # issue 188
+    tight_on = P.solve["small_first"] == "must" and P.cost["small_tight"] > 0 and smode is None
     sfix = getattr(B, "_small", None) if smode is None else None
     defer = {n for lead, joiner, _ in B.ball_joins for n in (lead, joiner)} if smode == "solve" else set()
     pad = B.pad_layer
@@ -1584,6 +1585,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if L == pad:
             continue
         zl = collections.defaultdict(list)
+        tz = collections.defaultdict(list)                   # issue 188, fourth round: the best-effort small supplies
         U = units.get(L)
         nz, wz, jstrips, done = _wide_feeds(B, L, z, zt, jn) if (zt or jn) else ({}, {}, {}, set())     # issue 178
         # issue 188: the small supplies' tracks are the small level's flows (smode) or fixed (sfix: their nodes closed)
@@ -1594,6 +1596,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if LL == L:
                 if (n, s) in done or (n, s) in sdone:
                     continue
+                if tight_on and B.balls[n].small and not B.balls[n].must:      # issue 188: a flow of their own
+                    tz[("tight", B.balls[n].cls), s].append((var, 1.0))
+                    continue
                 zl[B.balls[n].cls, s].append((var, 1.0))
                 if U:                                        # a pair's track that meets the other one (issue 160)
                     zl[B.balls[n].cls, s] += [(v_, -1.0) for v_, _ in U["ap"].get((n, s), [])]
@@ -1601,6 +1606,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             zl[key] += terms
         classes = sorted({k for k, _ in zl})
         wkeys = sorted({k for k, _ in wz})
+        tkeys = sorted({k for k, _ in tz})                    # issue 188, fourth round ([cost] small_tight)
+        tspec = {k: B.classes[k[1]] for k in tkeys}
         sstart = []                                          # issue 188: [(ball, site, var, tier)] the small tracks' starts
         if smode == "solve":
             off = collections.defaultdict(list)
@@ -1614,11 +1621,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 if LL == L:
                     sstart.append((lead, s, [(var, 1.0)], B.balls[lead].width))
         skeys = sorted({(kind, B.balls[n].cls, T) for n, _, _, T in sstart for kind in ("sthin", "swide")})
-        if not classes and not wkeys and not skeys:
+        if not classes and not wkeys and not skeys and not tkeys:
             continue
         src = collections.defaultdict(list)
         feedx = collections.defaultdict(list)
-        for (k, s), terms in list(zl.items()) + list(wz.items()):
+        for (k, s), terms in list(zl.items()) + list(wz.items()) + list(tz.items()):
             row = []
             for q in B.feed(L, s):
                 if blk and q in blk:                                 # issue 188: a small supply's node
@@ -1680,7 +1687,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for key, terms in U["src"].items():
                 src[key] += terms
             wspec = {k: B.classes[k[1]] for k in wkeys}                    # issue 178: the wide flows, k tracks a unit
-            f, _, _ = _flows(M, B, L, classes + keys + wkeys, src, in_cap, w, specs={**specs, **wspec},
+            f, _, _ = _flows(M, B, L, classes + keys + wkeys + tkeys, src, in_cap, w, specs={**specs, **wspec, **tspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
                              use=U["use"], rows=rows)
         elif wkeys:
@@ -1696,7 +1703,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                     M.con(rows[e] + [(v_, c0)], -INF, c0)
         else:
-            f, _, _ = _flows(M, B, L, classes, src, in_cap, w, rows=rows)
+            f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
+        if tkeys and w.get("small_tight"):                                 # issue 188: a best-effort small supply
+            for k in tkeys:                                                # between two vias pays small_tight
+                for (a_, b_), (f1, f2) in f[k].items():
+                    vq = [v[q] for q in B.flank(L, a_, b_)[0] if q in v]
+                    if len(vq) == 2:
+                        y_ = M.var(ub=INF, gain=-w["small_tight"])
+                        M.con([(f1, 1.0), (f2, 1.0)] + [(x_, 1.0) for x_ in vq] + [(y_, -1.0)], -INF, 2.0)
         for p, q, piece in extra:                                          # the second line of a concave capacity
             caps = B.caps(L, B.flank(L, p, q)[1])
             rhs = caps[1] + (caps[1] - caps[2])
@@ -2133,6 +2147,12 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         k = "pair:%s:%s" % (p, q)
         key_of[p] = key_of[q] = k
         specs[k] = B.classes[B.balls[p].cls]
+    if P.solve["small_first"] == "must" and P.cost["small_tight"] > 0:      # issue 188: the best-effort small supplies'
+        for n in movers:                                                      # flows of their own (small_tight)
+            b = B.balls[n]
+            if b.small and not b.must and n not in key_of:
+                key_of[n] = "tight:%d" % b.cls
+                specs[key_of[n]] = B.classes[b.cls]
     classes = sorted({B.balls[n].cls for n in movers if n not in key_of}) + sorted(specs)
     src = collections.defaultdict(list)
     entry, slack = {}, {}
@@ -2225,6 +2245,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     else:
         ukeys = []
         f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
+    for k_, edges in f.items():                              # issue 188: small_tight between two vias
+        if str(k_).startswith("tight:") and L != B.pad_layer:
+            for (a_, b_), (f1, f2) in edges.items():
+                if all(q in vias for q in B.flank(L, a_, b_)[0]):
+                    M.gain(f1, -P.cost["small_tight"]), M.gain(f2, -P.cost["small_tight"])
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
@@ -2282,7 +2307,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if terms:
             M.con(terms + [(var, 100.0) for var in U["mm"][pq].values()], -INF, 100.0)
     pick = {}
-    for k, c in specs.items():                               # the pair's two tracks end on the one side it picks
+    for k, c in [(k, c) for k, c in specs.items() if k.startswith("pair:")]:     # the pair's two tracks end on one side
         pick[k] = {sd: M.var(integer=True) for sd in c["sides"]}
         M.con([(v, 1.0) for v in pick[k].values()], 1.0, 1.0)
         for n, var in sk[k].items():
@@ -2704,6 +2729,46 @@ def want_free(B, fx, vias):
     return F
 
 
+def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
+    """Issue 188, [solve] small_first = "must" (fourth round): the small level with the must = true supplies alone (every
+    other ball out of the model), fixed like the first round's (B._small); before it the real balls and the placeholders
+    counted together without it (N, to hold the result against), after it the real balls' count again with it fixed.
+    -> the record, the count's raw and info with the must supplies fixed (None, None without a solution)."""
+    rec = {}
+    must = {n for n, b in B.balls.items() if b.small and b.must}
+    if ghosts_:
+        for g in ghosts_:
+            B.balls[g].kind = "placeholder"
+        try:
+            raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
+        finally:
+            for g in ghosts_:
+                B.balls[g].kind = "nc"
+        rec["total"] = {"count": sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"])),
+                        "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
+                        "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
+    saved = {}
+    for n, b in B.balls.items():
+        if n not in must and b.kind in ("signal", "track", "via", "plane", "placeholder"):
+            saved[n], b.kind = b.kind, "nc"
+    try:
+        raw_m, info_m = assign(P, B, share, set(placed) & must, limit, False, None, small={"count": len(must & set(placed))})
+    finally:
+        for n, k in saved.items():
+            B.balls[n].kind = k
+    rec.update({k: info_m[k] for k in ("status", "message", "seconds", "vars", "cons")}, must=len(must))
+    if raw_m is None:
+        return rec, None, None
+    B._small = small_fix(B, raw_m, info_m)
+    rec.update({k: info_m["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=len([n for n in must if (raw_m.get(n) or {}).get("layer")]),
+               kept=len(B._small["balls"]))
+    raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
+    c2["out"] = out(raw_c2)
+    rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"],
+                    "short": sorted(n for n, r in (raw_c or {}).items() if r.get("layer") and not (raw_c2 or {}).get(n, {}).get("layer"))}
+    return rec, raw_c2, c2
+
+
 def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
     """Issue 188, [solve] small_first = "guided" (third round). The placeholders never enter the small level:
     1. the small level alone (the placeholders out of it, as small_first = true) only to learn the sites its class-width
@@ -2807,7 +2872,12 @@ def _real(P, B, share_mode, limit, capacity):
                 n_t = sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
                 total = {"count": n_t, "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")),
                          "status": info_t["status"], "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-            if B.small_first and counted is not None and not (after and mode_ == "guided"):
+            if B.small_first and counted is not None and mode_ == "must":
+                # issue 188, fourth round: the must = true supplies alone, fixed; the count again with them fixed
+                small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
+                if counted2 is not None:
+                    raw_c, counted = raw_c2, counted2
+            if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ != "must":
                 # issue 188: the small supplies' level: after the count, before the costs; what it decides stays (B._small)
                 raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan,
                                        small={"count": counted["out"], "total": total["count"] if total else None})
