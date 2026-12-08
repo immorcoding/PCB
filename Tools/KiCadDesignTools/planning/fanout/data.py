@@ -24,7 +24,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (model.py: at least the count's real balls out; most tracks at their class width,
                                      # then the shortest thin starts, then the shortest tracks; each lattice point theirs or
                                      # the others'), and their vias, layers, paths and widths stay through the solve with
-                                     # the costs, the placeholders' levels and the paths. Absent / false: as before
+                                     # the costs, the placeholders' levels and the paths. Absent / false: as before.
+                                     # "after_count" (issue 188, second round): the placeholders (and spare balls) count
+                                     # as much as the real balls: first the count of the real balls and the placeholders
+                                     # together (nothing fixed, the real balls' own count held) gives N; the small level
+                                     # keeps both counts (the placeholders free to move, counted only) and takes what
+                                     # width is left; the solve with the costs holds the placeholders where the small
+                                     # level put them; the placeholders' own level decides them again, and its layer
+                                     # solve ([cost] layer) runs at its time limit too
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -317,6 +324,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     order = ["DDR_DQ0", ...]         # the far end's order, clockwise round this BGA (or peer = "U2": that BGA's stubs
                                      # of the same nets, read counter-clockwise): the report counts the inversions
     swap = ["DDR_DQ[0-7]"]           # nets that may swap among themselves (the report's swap table)
+    spare = true                     # (issue 188) its signal balls are spare nets (named only to be brought out): the
+                                     # solver plans them as placeholders (their own levels, never in the solve with the
+                                     # costs); the geometry step, the board and the fan-out check take them as signals
     [[pin]]                          # a pinned item: the only human intervention
     bga = "U1"
     balls = ["C3"]                   # or nets = [patterns], with rings = [1, 2] as a filter (1 = outermost)
