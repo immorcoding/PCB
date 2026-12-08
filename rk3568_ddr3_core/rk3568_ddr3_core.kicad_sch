@@ -142,6 +142,17 @@
 		)
 		(uuid "c59b5014-45c9-51f1-8852-d790c91eccb6")
 	)
+	(text "17  SoC balls with a back-side part (issue 99)"
+		(exclude_from_sim no)
+		(at 27.94 201.93 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d152f37b-4e28-5274-a0a3-b6bf7699ef34")
+	)
 	(text "2  RK3568 (U1): all 636 balls (2)"
 		(exclude_from_sim no)
 		(at 91.44 49.53 0)
@@ -497,6 +508,51 @@
 			(project "rk3568_ddr3_core"
 				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e"
 					(page "14")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 25.4 190.5)
+		(size 50.8 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "27289d31-6979-5512-8087-b43bf8cd9ff0")
+		(property "Sheetname" "soc_aux"
+			(at 25.4 189.7884 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "rk3568_ddr3_core_soc_aux.kicad_sch"
+			(at 25.4 211.4046 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "rk3568_ddr3_core"
+				(path "/edb63aea-73f9-50a6-8b24-e9caa4e59a6e"
+					(page "17")
 				)
 			)
 		)
