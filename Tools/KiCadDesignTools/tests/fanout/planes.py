@@ -369,6 +369,30 @@ def two_level(root, bad):
     return got, said
 
 
+def unused(root, bad, skip):
+    """[bga.<ref>] unused (user 2026-12-08): t_room with unconnected = "plan" and B2, B3 (two of its six balls without a
+    net) left out: they stay kind "nc" (no via, no layer, not left), four placeholders are planned, the real balls are
+    those of the run without placeholders (`skip`: that run's BGA), the product check passes; a listed ball that carries
+    a net (S1) and a name that is no ball (Z9) are refused. -> summary."""
+    rows = TWO[1][1]
+    d = folder(root, "un_t_room", rows, 'unconnected = "plan"\nunused = ["B2", "B3"]\n')
+    code, prod, problems = assign.run(d, quiet=True)
+    D = prod["bga"]["U1"]
+    real = lambda D_: {n: json.dumps([x["via"] and x["via"]["site"], x["layer"]]) for n, x in D_["balls"].items()
+                       if x["kind"] not in ("placeholder", "nc")}
+    got = ([D["balls"][n]["kind"] for n in ("B2", "B3")], [D["balls"][n]["via"] or D["balls"][n]["layer"] for n in ("B2", "B3")],
+           D["solve"]["placeholders"]["of"], D["totals"]["placeholder"], sorted(set(D["left"]) & {"B2", "B3"}), problems, real(D) == real(skip))
+    if got != (["nc", "nc"], [None, None], 4, 4, [], [], True):
+        bad.append("unused: %r, by hand (nc, no via or layer, 4 placeholders, not left, no problem, real balls as without placeholders)" % (got,))
+    for name, key in (("net", '"S1"'), ("none", '"Z9"')):
+        try:
+            data.load(folder(root, "un_" + name, rows, 'unconnected = "plan"\nunused = [%s]\n' % key))
+            bad.append("unused = [%s] was accepted" % key)
+        except data.FanError:
+            pass
+    return "unused: B2, B3 left out (4 placeholders planned, real balls unchanged), a ball with a net and an unknown name refused"
+
+
 # Issue 167, the placeholders' second solve ([cost] layer): name, rows, layers, fan.toml [cost] layer, the board's
 # signal layers. With the count proven the same number again with the fewest placeholder vias, then the fewest on the
 # layers that cost. The real balls as without the key.
