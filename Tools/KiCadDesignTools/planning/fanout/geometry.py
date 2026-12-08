@@ -1945,7 +1945,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             p = r[k]
             box = product.cap_box(p["box"])
             pads.append({"num": p["num"], "net": p["net"], "centre": p["box"]["centre"]})
-            if p["kind"] == "block":                         # issue 196 part 2: on its pad block (the product checks it)
+            if p.get("kind") == "block":                     # issue 196 part 2: on its pad block (the product checks it)
                 pass
             elif tuple(p["site"]) not in via_at or via_at[tuple(p["site"])]["net"] != p["net"]:
                 say("%s pad %s (%s): no via of its net at %s" % (r["ref"], p["num"], p["net"], p["site"]), p["box"]["centre"])
