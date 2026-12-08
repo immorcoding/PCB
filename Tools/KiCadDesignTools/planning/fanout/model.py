@@ -2487,12 +2487,19 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         r_ = base_raw.get(X) or {}
         xy = B.via_xy(tuple(r_["site"])) if r_.get("site") else B.xy(B.balls[X].c, B.balls[X].r)
         pitch = min(B.px, B.py)
+        near = lambda q: math.hypot(q[0] - xy[0], q[1] - xy[1]) <= pitch + 1e-9
+        net = B.balls[X].net
         for k in culprit:                                    # the same type again for the same ball: every candidate of
-            t_ = C.cands[k]["type"]                          # that type within two pitches of it (K178)
+            t_ = C.cands[k]["type"]                          # that type that closes what this one closed next to it (K178)
             blame[X] = t_
             if seen[X, t_]:
-                ban |= {j for j in C.types[t_]["cands"] if j not in banned and
-                        math.hypot(C.cands[j]["centre"][0] - xy[0], C.cands[j]["centre"][1] - xy[1]) <= 2 * pitch + 1e-9}
+                ck = C.cands[k]
+                sites = {q for q, al in ck["forbid"].items() if net not in al and near(B.via_xy(q))}
+                edges = {e for e in ck["edges"] if any(near(B.xy(*q)) for q in e)} if r_.get("layer") == C.layer else set()
+                for j in C.types[t_]["cands"]:
+                    cj = C.cands[j]
+                    if j not in banned and (any(q in sites and net not in al for q, al in cj["forbid"].items()) or edges & set(cj["edges"])):
+                        ban.add(j)
                 row["escalated"] = len(ban) - len(culprit)
             seen[X, t_] += 1
         banned |= ban
