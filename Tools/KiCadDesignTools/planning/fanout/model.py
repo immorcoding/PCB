@@ -150,7 +150,11 @@ model's seconds), a [[cap]] entry's signal = true (caps.py offers the via sites 
 asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and [caps] solve
 = "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
 capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
-placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`).
+placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`). [caps] backoff = "path" (second
+round, `_caps_path`): one lost ball a round (the real count first, then the placeholders' level on it: `_ghost_count`),
+its culprit by taking placed parts away one at a time, then in pairs (`_culprit`), only that candidate banned and the
+placing model solved again with every other part held; balls pinned to the capacitors' layer keep their exit from the
+start (`_pinned_exits`); the product's rounds name the ball, the culprit, the candidate banned and the parts placed after.
 """
 import collections, itertools, json, math, os, re, sys, time, warnings
 

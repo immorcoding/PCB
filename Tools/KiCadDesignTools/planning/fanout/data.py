@@ -125,8 +125,18 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # part tries other positions before it gives way to a ball; each part not placed
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
+    backoff = "overlap"              # (issue 186) "overlap": a ball the capacitors keep out bans every candidate within
+                                     # two pitches of it and every one whose courtyard meets those (issue 76); "path"
+                                     # (needs solve = "count"): each round takes one lost ball (real balls first, then
+                                     # the placeholders' level counted on the real count), finds its culprit (the
+                                     # placed parts that close its via site, then its layer's edges near it, then the
+                                     # others within two pitches; each taken away alone and the count solved again,
+                                     # then pairs, up to `culprits` together), bans only that candidate and places
+                                     # again with every other part held; a ball pinned to the capacitors' layer keeps
+                                     # the via site and an open lattice edge it had without capacitors from the start
+    culprits = 3                     # (issue 186, backoff = "path") the most placed parts taken away together
     [cost]                           # (issue 76, read only with a [[cap]] entry)
-    cap = 250.0                      # what one capacitor placed earns: far below a ball out (or a supply via), above split
+    cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
     cap_stub = 5.0                   # per mm of stub
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
