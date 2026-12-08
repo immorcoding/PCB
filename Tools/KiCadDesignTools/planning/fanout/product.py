@@ -118,7 +118,7 @@ neighbours of a join = "ball" entry. The report lists them.
 """
 import collections, functools, math
 
-from Tools.KiCadDesignTools.planning.fanout import data
+from Tools.KiCadDesignTools.planning.fanout import data, lanes
 
 VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
@@ -919,7 +919,8 @@ def small_first_record(B, balls, S, ghosts=None):
         t["held_by"] = sorted(held, key=lambda m: (B.balls[m].r, B.balls[m].c))
     must = [n for n in mine if B.balls[n].must]              # third round: the tracks whose class width is required
     if must:
-        rec["must"] = {"balls": must, "short": [t for t in rec["thin"] if t["steps"] is None and B.balls[t["ball"]].must]
+        laid = bool((S.get("level") or {}).get("lanes"))     # issue 211: a planned lane that starts thin is short too
+        rec["must"] = {"balls": must, "short": [t for t in rec["thin"] if (t["steps"] is None or laid) and B.balls[t["ball"]].must]
                        + [{"ball": n, "steps": None, "held_by": [], "why": "no fixed path"} for n in must
                           if balls[n]["layer"] and not balls[n].get("join") and not balls[n]["small"]["fixed"]]}
     if ghosts and ghosts.get("small"):
@@ -1710,6 +1711,8 @@ def report(P, prod, problems=()):
                 w("  必保（must）%d 球：%s" % (len(Q["must"]["balls"]), "全部到本级线宽" if not Q["must"]["short"] else "没到本级线宽的：" + "，".join(
                     "%s（%s）" % (t["ball"], "挡它的过孔 " + "、".join(t["held_by"]) if t.get("held_by") else t.get("why", "-"))
                     for t in Q["must"]["short"])))
+            for line_ in lanes.lines(lv["lanes"]) if lv.get("lanes") else ():      # issue 211
+                w("  " + line_)
             if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
                 LN = lv["lane"]
                 w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(

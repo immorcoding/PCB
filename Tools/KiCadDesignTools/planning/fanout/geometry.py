@@ -1662,7 +1662,7 @@ def _draw_bga(P, B, D, pick=False):
     # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
     # not on the capacitors' layer, whose pads are placed after this)
     widened = None
-    if WIDEN and P.solve["small_first"] == "must":
+    if WIDEN and P.solve["small_first"] in ("must", "lanes"):
         mine_ = sorted((n for n in leads if B.balls[n].small), key=lambda n: (not B.balls[n].must, _ball_key(B, n)))
         small_ = {n for n, b in B.balls.items() if b.small}
         segs[:], widened = widen_small(

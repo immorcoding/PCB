@@ -43,6 +43,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the other small supplies are best effort, routed as tracks. Fifth round: the
                                      # geometry step widens every small supply's pieces below its class width after
                                      # everything is drawn, as far as the copper beside them allows (geometry.widen_small)
+                                     # "lanes" (issue 211): no small level is solved: lanes.py lays every small supply's
+                                     # via site, layer and way out group by group (must first, the wider class first)
+                                     # before the solves, keeps the via sites its class width needs free and checks by a
+                                     # matching that every other ball keeps a site; the solves take that as fixed (a
+                                     # group whose lane costs a real ball its way out is released: a track like others);
+                                     # the geometry step widens as with "must"
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -924,7 +930,7 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if P.solve["small_first"] not in (True, False, "after_count", "guided", "must"):      # issue 188
+    if P.solve["small_first"] not in (True, False, "after_count", "guided", "must", "lanes"):      # issue 188, 211
         raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
     st_ = P.cost["small_tight"]
     if isinstance(st_, bool) or not isinstance(st_, (int, float)) or st_ < 0:

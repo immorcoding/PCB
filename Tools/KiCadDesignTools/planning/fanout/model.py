@@ -204,7 +204,7 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-from Tools.KiCadDesignTools.planning.fanout import caps, data
+from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes
 
 INF = float("inf")
 
@@ -1947,6 +1947,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 elif m <= 0:
                     for x_ in vq:
                         M.ub[x_] = 0.0
+        for s_ in sorted(sfix.get("free") or (), key=lambda s: (len(s), s)) if not sfix.get("open") else ():
+            if s_ in v:                                      # issue 211: the sites the lanes keep free
+                M.ub[v[s_]] = 0.0
     if hold:                                                 # issue 188 "after_count": the placeholders where the small
         for n, var in t.items():                             # level left them (the solve with the costs keeps their room)
             if n in hold:
@@ -2987,6 +2990,64 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     return rec, raw_c2, c2
 
 
+LANE_ROUNDS = 3               # issue 211: counts with groups released before the plan is dropped
+
+
+def _lanes_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
+    """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve), fixed like the
+    small level's (B._small, with "free": the sites no via may take); then the real balls counted with them fixed. A
+    count short of the one before: the group whose lane lies nearest each ball lost is released (its balls are tracks
+    like others again) and the count runs again, LANE_ROUNDS times; still short, or no count at all: the best-effort
+    groups, then every group. -> the record, the count's raw and info (None, None: nothing kept)."""
+    res = lanes.plan(P, B, placed=set(placed), targets=plan["target"] if plan else None, cover=plan["cover"] if plan else None,
+                     cap_fix=B.cap_fix, ghosts=ghosts_)
+    fix, R = res["fix"], res["record"]
+    rec = {"status": 0, "message": "lanes", "seconds": R["seconds"], "vars": 0, "cons": 0, "lanes": R,
+           "must": sum(1 for b in B.balls.values() if b.small and b.must)}
+    B._small = fix
+    rounds, raw_c2, c2 = [], None, None
+    for k in range(LANE_ROUNDS + 3):
+        if not fix["balls"]:
+            B._small = None
+            break
+        raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
+        c2["out"] = out(raw_c2)
+        short = sorted(n for n, r in (raw_c or {}).items() if r.get("layer") and not (raw_c2 or {}).get(n, {}).get("layer"))
+        rounds.append({"out": c2["out"], "seconds": c2["seconds"], "status": c2["status"], "short": short})
+        if raw_c2 is not None and c2["out"] >= counted["out"]:
+            break
+        groups = sorted(set(fix["groups"].values()))
+        if raw_c2 is not None and short and k < LANE_ROUNDS:
+            pick = set()
+            for n in short:                                  # the lane nearest the ball (its lattice point)
+                b = B.balls[n]
+                dist = {}
+                for m, r in fix["balls"].items():
+                    if r.get("nodes"):
+                        d = min(max(abs(q[0] - b.c), abs(q[1] - b.r)) for q in r["nodes"])
+                        dist[fix["groups"][m]] = min(d, dist.get(fix["groups"][m], 1e9))
+                if dist:
+                    pick.add(min(dist, key=lambda g: (dist[g], g)))
+            why = "count %d < %d" % (c2["out"], counted["out"])
+        else:                                                # nothing to go by: the best-effort groups, then all
+            best = [g for g in groups if not any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)]
+            pick, why = set(best or groups), "no count" if raw_c2 is None else "count %d < %d, all" % (c2["out"], counted["out"])
+        for g in sorted(pick):
+            lanes.release(fix, R, g, short, why)
+    rec["count"] = {"before": counted["out"], "after": c2["out"] if c2 else None, "rounds": rounds,
+                    "seconds": round(sum(r["seconds"] for r in rounds), 1), "status": c2["status"] if c2 else None,
+                    "short": rounds[-1]["short"] if rounds else []}
+    rec.update(kept=len(fix["balls"]), thin=sum(1 for r in fix["balls"].values() if r.get("nodes") and r["thin"] is None),
+               thin_mm=round(sum(ln["thin_mm"] for g in R["groups"] if not g.get("released") for ln in g["lanes"]), 3),
+               mm=round(sum(ln["mm"] for g in R["groups"] if not g.get("released") for ln in g["lanes"]), 3), count=counted["out"])
+    if B._small is None or raw_c2 is None or c2["out"] < counted["out"]:
+        if raw_c2 is None or B._small is None:
+            B._small = None
+            rec["kept"] = 0
+            return rec, None, None
+    return rec, raw_c2, c2
+
+
 def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
     """Issue 188, [solve] small_first = "guided" (third round). The placeholders never enter the small level:
     1. the small level alone (the placeholders out of it, as small_first = true) only to learn the sites its class-width
@@ -3095,7 +3156,12 @@ def _real(P, B, share_mode, limit, capacity):
                 small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
                 if counted2 is not None:
                     raw_c, counted = raw_c2, counted2
-            if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ != "must":
+            if B.small_first and counted is not None and mode_ == "lanes":
+                # issue 211: the lanes laid without a solve, fixed; the count again with them fixed
+                small_rec, raw_c2, counted2 = _lanes_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
+                if counted2 is not None and counted2["out"] >= counted["out"]:
+                    raw_c, counted = raw_c2, counted2
+            if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ not in ("must", "lanes"):
                 # issue 188: the small supplies' level: after the count, before the costs; what it decides stays (B._small)
                 raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan,
                                        small={"count": counted["out"], "total": total["count"] if total else None})

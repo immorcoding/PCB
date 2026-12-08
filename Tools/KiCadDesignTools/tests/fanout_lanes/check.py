@@ -1,0 +1,163 @@
+"""Regression benchmark for the small supplies' lanes of the BGA fan-out (issue 211): lanes.py (the planner: groups,
+the search over the strips between via sites, the sites kept free, the matching that guards the other balls' sites,
+the pass that lays each group again), model.py (`[solve] small_first = "lanes"`: the plan fixed like the small level's,
+the sites it keeps free closed to every via, the count with it fixed), product.py (fan_assign.json
+`small_first.level.lanes`, the report's lines), geometry.py (the lanes drawn at their class width).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_lanes.check
+
+Judged from outside: data files in, fan_assign.json / fan_geom.json and the exit codes out. The solves run in the
+system Python (scipy) through core.heavy, one at a time; nothing is written into the repository.
+
+Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15, hole to copper
+0.2: a track 0.4 wide passes a strip only with both via sites at its sides free, or beside two empty ball positions
+with that side free), no outward vias, every small supply leaving east:
+   stack    rows A (ground), B (VA at B1, then signals), C (VB at C1, then signals), D without balls, E (ground);
+            VA 0.4 on L3, VB 0.4 on L4, both required. Both lanes run along row C beside the
+            empty row D, on top of each other on their two layers (the same lattice points past their starts), the
+            sites the second needs free already free for the first; both at 0.4 from the via, every ball out, the
+            geometry clean.
+   guard    rows A (VA at A1, its via pinned to its north-east corner, then ground), B and C balls without a net; [cost]
+            lane_site = 0.01 (length first): the straight way along row A would keep both site rows of row A's ground
+            balls free and leave them without a via site: the matching refuses it, the lane goes down and runs along a
+            lower row at 0.4 from the via (row A's ground keeps its northern sites), every ball out.
+   degrade  two rows of ground, VA 0.4 required at A1: every way at 0.4 takes all the sites of some ground ball: the lane
+            stays thin up to the last step, the group is listed as short with the ground balls that held it, the
+            product lists it under the required tracks not at their width (the assignment's exit code 1), every ball out.
+   same     the stack case in a second folder: fan_assign.json byte for byte the same (the times aside).
+   plain    the stack case with small_first = "must": no "lanes" in the product.
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import os, re, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, geometry
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+
+def ent(net, layer, width=0.4):
+    return '[[bga.U1.track]]\nnets = ["%s"]\nlayers = ["%s"]\nwidth = %g\nexit_width = 0.45\nmust = true\n' % (net, layer, width)
+
+
+def fan(mode, body, more=""):
+    return ('[solve]\ntime = 60\nsmall_first = "%s"\n%s[bga.U1]\nlayers = ["L1", "L4"]\nempty_sites = true\noutward = false\n%s'
+            % (mode, more, body))
+
+
+STACK_ROWS = ("\nA GND GND GND GND GND GND GND GND\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD . . . . . . . .\n"
+              "E GND GND GND GND GND GND GND GND\n")
+STACK = (ent("VA", "L3") + ent("VB", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VB"]\nsides = ["E"]\n'
+         '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\n')
+GUARD_ROWS = "\nA VA GND GND GND GND GND GND\nB - - - - - - -\nC - - - - - - -\n"
+GUARD = (ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
+         '[[pin]]\nbga = "U1"\nballs = ["A1"]\nsite = "NE"\n')
+DEG_ROWS = "\nA VA GND GND GND GND GND\nB GND GND GND GND GND GND\n"
+DEG = ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
+
+
+def run(root, name, rows, text, bad, geom=True, fail=False):
+    d = syn.folder(root, name, rows, text, {})
+    code, prod, problems = assign.run(d, quiet=True)
+    if (code != 0 or bool(problems)) != fail:
+        bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
+    G = None
+    if geom:
+        gc, gp, _ = geometry.run(d, quiet=True)
+        G = gp["bga"]["U1"]
+        if gc != 0 or G["problems"]:
+            bad.append("%s: geometry exit %d %s" % (name, gc, [p["text"] for p in G["problems"]][:3]))
+    text = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
+    return prod["bga"]["U1"], G, code, text
+
+
+def record(U):
+    return ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
+
+
+def lane_of(R, ball):
+    for g in R.get("groups", []):
+        for ln in g["lanes"]:
+            if ln["lead"] == ball:
+                return dict(ln, refused=g.get("refused", 0))
+    return None
+
+
+def widths(G, ball):
+    t = [t for t in (G or {}).get("tracks", []) if t["role"] == "lead" and t["ball"] == ball]
+    out = []
+    for x in (t[0]["w"] if t else []):
+        if not out or out[-1] != x:
+            out.append(x)
+    return out
+
+
+def main(argv):
+    bad, got = [], {}
+    root = tempfile.mkdtemp(prefix="fanout_lanes_")
+    try:
+        # stack
+        U, G, _, text1 = run(root, "stack", STACK_ROWS, fan("lanes", STACK), bad)
+        R = record(U)
+        a, b = lane_of(R, "B1"), lane_of(R, "C1")
+        if not a or not b:
+            bad.append("stack: lanes %s" % R.get("groups"))
+        else:
+            row = {q[1] for q in a["nodes"][2:]} | {q[1] for q in b["nodes"][2:]}
+            fa, fb = {tuple(s) for s in a["free"]}, {tuple(s) for s in b["free"]}
+            if (a["layer"], b["layer"]) != ("L3", "L4") or row != {2} or a["nodes"][2:] != b["nodes"][2:] or a["thin"] != 0 or b["thin"] != 0 \
+                    or min(a["beside_empty"], b["beside_empty"]) < 5 or len(fb) > 1 or len(fa) < 5 or U["left"] \
+                    or 0.4 not in widths(G, "B1") or 0.4 not in widths(G, "C1") or 0.09 in widths(G, "B1") + widths(G, "C1") \
+                    or R["share"]["must"] != 1.0 or R["short"]:
+                bad.append("stack: layers %s / %s, rows %s, nodes %s / %s, thin %s / %s, beside %s / %s, free %d / %d, left %s, widths %s / %s, share %s" % (
+                    a["layer"], b["layer"], sorted(row), a["nodes"], b["nodes"], a["thin"], b["thin"], a["beside_empty"], b["beside_empty"],
+                    len(fa), len(fb), U["left"], widths(G, "B1"), widths(G, "C1"), R["share"]))
+            got["stack"] = "VA on %s and VB on %s along row C beside the empty row (%d / %d steps beside it), %d sites free for the first, %d more for the second, 0.4 from the via" % (
+                a["layer"], b["layer"], a["beside_empty"], b["beside_empty"], len(fa), len(fb))
+        # same
+        _, _, _, text2 = run(root, "same", STACK_ROWS, fan("lanes", STACK), bad, geom=False)
+        if text1 != text2:
+            bad.append("same: fan_assign.json differs between two runs of the same data")
+        # plain
+        Up, _, _, _ = run(root, "plain", STACK_ROWS, fan("must", STACK), bad, geom=False)
+        if record(Up):
+            bad.append("plain: a lanes record without small_first = \"lanes\"")
+        # guard
+        U, G, _, _ = run(root, "guard", GUARD_ROWS, fan("lanes", GUARD, "[cost]\nlane_site = 0.01\n"), bad)
+        R = record(U)
+        a = lane_of(R, "A1")
+        if not a or not a["refused"] or a["thin"] != 0 or a["nodes"][-1][1] == 0 or U["left"] or widths(G, "A1")[:1] != [0.4] \
+                or any(s[1] == 0 for s in a["free"]):
+            bad.append("guard: lane %s, left %s, widths %s" % (a, U["left"], widths(G, "A1")))
+        else:
+            got["guard"] = "the way along row A refused %d time(s) (row A's ground without a site), the lane down to row %s and along it at 0.4" % (
+                a["refused"], "ABC"[a["nodes"][-1][1]])
+        # degrade
+        U, G, code, _ = run(root, "degrade", DEG_ROWS, fan("lanes", DEG), bad, fail=True)
+        R = record(U)
+        a = lane_of(R, "A1")
+        sh = [s for s in R.get("short", []) if "A1" in s["balls"]]
+        held = sorted({h["ball"] for s in sh for h in s.get("guard", [])})
+        must = ((U.get("small_first") or {}).get("must") or {}).get("short") or []
+        if not a or a["thin"] in (0,) or not sh or not sh[0]["must"] or not held or not all(U["balls"][n]["net"] == "GND" for n in held) \
+                or U["left"] or code != 1 or [t["ball"] for t in must] != ["A1"]:
+            bad.append("degrade: lane %s, short %s, left %s, exit %d, product's short %s" % (a, sh, U["left"], code, must))
+        else:
+            got["degrade"] = "VA thin %s of %d steps, held by %s, listed as short (exit 1)" % (
+                "all" if a["thin"] is None else a["thin"], a["steps"], " ".join(held))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_lanes: %d problems" % len(bad))
+        for b_ in bad:
+            print("  " + b_)
+        return 1
+    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s" % (got["stack"], got["guard"], got["degrade"]))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
