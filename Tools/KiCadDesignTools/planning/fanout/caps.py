@@ -634,6 +634,12 @@ def build(P, B):
         C.members.append(members)
         make(t_i, members, T, prune)
     C.make = make
+    C.block_edges = set()                                    # issue 196 part 2: the capacitors' layer's edges a pad
+    for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # block closes to every track
+        reg = pb["region"]
+        for e, a, b in edges:
+            if reg._in(a) or reg._in(b) or reg.clear_seg(a, b) < track_keep - EPS:
+                C.block_edges.add(e)
     return C
 
 

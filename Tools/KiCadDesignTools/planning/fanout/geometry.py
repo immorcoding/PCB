@@ -1932,6 +1932,12 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
     vias += [((mm(pos[0]), mm(pos[1])), None, "placeholder %s" % g) for k, (pos, g) in sorted(plan_via.items()) if k not in via_at]
     tracks, placed = [], []
     say = lambda text, pos: problem("caps", text, L, (gi(pos[0]), gi(pos[1])), [])
+    for pb in K.get("pad_blocks", []):                       # issue 196 part 2: no other net's track through a pad block
+        for x0, y0, x1, y1, w_, net, ball in on_layer:
+            if net != pb["net"] and any(caps.poly_seg([tuple(q) for q in poly], (x0, y0), (x1, y1)) < w_ / 2 + clr - 1e-6
+                                         for poly in pb["polys"]):
+                problem("pad_block", "%s's track (%s) on %s runs into the pad block of %s" % (ball, net, L, pb["net"]), L,
+                        (gi(x0), gi(y0)), [])
     for r in K["placed"]:
         court = [tuple(p) for p in r["court"]]
         pads = []
@@ -1939,7 +1945,9 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             p = r[k]
             box = product.cap_box(p["box"])
             pads.append({"num": p["num"], "net": p["net"], "centre": p["box"]["centre"]})
-            if tuple(p["site"]) not in via_at or via_at[tuple(p["site"])]["net"] != p["net"]:
+            if p["kind"] == "block":                         # issue 196 part 2: on its pad block (the product checks it)
+                pass
+            elif tuple(p["site"]) not in via_at or via_at[tuple(p["site"])]["net"] != p["net"]:
                 say("%s pad %s (%s): no via of its net at %s" % (r["ref"], p["num"], p["net"], p["site"]), p["box"]["centre"])
             path = [tuple(q) for q in p["path"]] if p["path"] else []
             if path:

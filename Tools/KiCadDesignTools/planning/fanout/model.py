@@ -641,12 +641,13 @@ def cap_fix(C, chosen):
     for k in chosen:
         r = C.cands[k]
         T = C.types[r["type"]]
-        fix["must"] |= {(tuple(r["rail"]["site"]), T["rail"]), (tuple(r["gnd"]["site"]), T["gnd"])}
+        fix["must"] |= {(tuple(r["gnd"]["site"]), T["gnd"])} | ({(tuple(r["rail"]["site"]), T["rail"])} if r["rail"]["site"] is not None else set())
         if r.get("signal"):                                  # issue 186: the signal ball leaves by that via or not at all
             fix.setdefault("signal", {})[r["guard"][0]] = tuple(r["rail"]["site"])
         for q, allowed in r["forbid"].items():
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
+    fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
     return fix
 
 
@@ -1095,10 +1096,11 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
             if k in banned:
                 continue
             r = C.cands[k]
-            rs, gs = tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])
-            rt = [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
+            rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
+            rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             gt = held.get((gs, T["gnd"]), [])
-            if (not rt and not T.get("signal")) or not gt:   # issue 186: a signal ball's via is the main model's
+            if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
+                continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
             var = M.var(integer=True, gain=P.cost["cap"] - r["cost"])
             cv[k] = var
@@ -1110,12 +1112,18 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
                 other = [(v, 1.0) for v, net in site_net.get(q, []) if net not in allowed]
                 if other:
                     M.con([(var, 1.0)] + other, -INF, 1.0)
-            per_via[rs, T["rail"], "rail"].append((var, 1.0))
+            if rs is not None:
+                per_via[rs, T["rail"], "rail"].append((var, 1.0))
             per_via[gs, T["gnd"], "ground"].append((var, 1.0))
             for c in r["cells"]:
                 by_cell[c].append((var, 1.0))
         if mine:
             M.con(mine, -INF, float(len(T["refs"])))
+    for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2: a pad block's own vias
+        inside = [v for (s, nn), vs in held.items() if nn == net and len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])
+                  for v in vs]
+        if pb["vias"] and inside:
+            M.con([(v, 1.0) for v in inside], float(pb["vias"]), INF)
     for (s, net, role), terms in sorted(per_via.items()):
         if len(terms) > P.caps["per_via"][role]:
             M.con(terms, -INF, float(P.caps["per_via"][role]))
@@ -2054,7 +2062,8 @@ def cap_result(P, B, C, rec, raw):
     cells = set()
     for k in chosen:
         r = C.cands[k]
-        used[tuple(r["rail"]["site"]), "rail"] += 1
+        if r["rail"]["site"] is not None:
+            used[tuple(r["rail"]["site"]), "rail"] += 1
         used[tuple(r["gnd"]["site"]), "ground"] += 1
         cells |= set(r["cells"])
     placed, nots = [], []
@@ -2083,7 +2092,7 @@ def cap_result(P, B, C, rec, raw):
         best = None
         for k in T["cands"]:
             r = C.cands[k]
-            rs, gs = tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])
+            rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             why = {}
             if k in ban_for:
                 why["ball"] = "ball %s" % ban_for[k]
@@ -2093,8 +2102,9 @@ def cap_result(P, B, C, rec, raw):
                 if best is None or key < best[0]:
                     best = (key, why)
                 continue
-            if vias.get(rs) != T["rail"] or vias.get(gs) != T["gnd"]:
-                why["site"] = "no via of %s at %s" % (T["rail"] if vias.get(rs) != T["rail"] else T["gnd"], list(rs if vias.get(rs) != T["rail"] else gs))
+            r_off = rs is not None and vias.get(rs) != T["rail"]
+            if r_off or vias.get(gs) != T["gnd"]:
+                why["site"] = "no via of %s at %s" % (T["rail"] if r_off else T["gnd"], list(rs if r_off else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
             if set(r["cells"]) & cells:
@@ -2150,7 +2160,8 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
     use = collections.defaultdict(list)
     for j in chosen:
         r = C.cands[j]
-        use[tuple(r["rail"]["site"]), "rail"].append(j)
+        if r["rail"]["site"] is not None:
+            use[tuple(r["rail"]["site"]), "rail"].append(j)
         use[tuple(r["gnd"]["site"]), "ground"].append(j)
     by_cell = collections.defaultdict(list)
     for j in chosen:
@@ -2168,7 +2179,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                 continue
             n_c += 1
             r = C.cands[k]
-            rs, gs = tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])
+            rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             hit = set()
             box = r.get("court_box")
             for j in {j for c in r["cells"] for j in by_cell.get(c, ())}:

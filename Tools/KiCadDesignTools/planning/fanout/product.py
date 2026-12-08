@@ -874,22 +874,24 @@ def cap_records(P, B, C, balls, by_site):
                "width": r["width"]}
         for side, key in (("rail", "rail"), ("gnd", "gnd")):
             p = r[side]
-            s = tuple(p["site"])
-            rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s),
-                                 "via": list(B.via_xy(s)), "balls": sorted(by_site.get(s, [])), "kind": p["kind"],
-                                 "path": p["path"], "len": p["len"]}
+            s = tuple(p["site"]) if p["site"] is not None else None      # issue 196 part 2: None on a pad block
+            rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s) if s else None,
+                                 "via": list(B.via_xy(s)) if s else None, "balls": sorted(by_site.get(s, [])) if s else [],
+                                 "kind": p["kind"], "path": p["path"], "len": p["len"]}
         placed.append(rec)
     nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
     rails = {}
     for c in B.cap_parts:
         d = rails.setdefault(c["rail"], {"wanted": 0, "placed": 0, "dist": [], "in": 0, "touch": 0, "stub": 0, "in_rings": 0})
+        if (getattr(B, "pad_blocks", None) or {}).get(c["rail"]):
+            d.setdefault("block", 0)                         # issue 196 part 2
         d["wanted"] += 1
     for r in placed:
         d = rails[r["rail"]]
         d["placed"] += 1
         d["dist"].append(r["dist"])
         for k in ("rail_pad", "gnd_pad"):
-            d[r[k]["kind"]] += 1
+            d[r[k]["kind"]] = d.get(r[k]["kind"], 0) + 1
         d["in_rings"] += bool(r["ring"])
     for d in rails.values():
         ds = sorted(d.pop("dist"))
@@ -907,8 +909,14 @@ def cap_records(P, B, C, balls, by_site):
         out["bound"] = C["bound"]
     if P.caps["gap"]:                                        # issue 186, third round: pad centre to its via centre
         pv = sorted(math.hypot(r[k]["box"]["centre"][0] - r[k]["via"][0], r[k]["box"]["centre"][1] - r[k]["via"][1])
-                    for r in placed for k in ("rail_pad", "gnd_pad"))
+                    for r in placed for k in ("rail_pad", "gnd_pad") if r[k]["via"])
         totals["pad_via"] = [round(pv[len(pv) // 2], 3), round(pv[min(len(pv) - 1, int(0.9 * len(pv)))], 3)] if pv else None
+    if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
+        totals["block"] = kinds.get("block", 0)
+        out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "polys": [[list(map(float, q)) for q in poly] for poly in pb["polys"]],
+                              "margin": pb["margin"], "vias": pb["vias"],
+                              "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block")}
+                             for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
@@ -944,6 +952,14 @@ def verify_caps(B, D, say):
         for k in ("rail_pad", "gnd_pad"):
             p = r[k]
             box = cap_box(p["box"])
+            if p["kind"] == "block":                         # issue 196 part 2: on its pad block, no via of its own
+                pb = (getattr(B, "pad_blocks", None) or {}).get(p["net"])
+                if pb is None or not all(pb["region"].contains(q, pb["margin"]) for q in box.corners()):
+                    say("caps: %s pad %s: not inside the pad block of %s" % (r["ref"], p["num"], p["net"]))
+                for pos, net in vias:
+                    if net != p["net"] and box.dist(pos) < keep - 1e-6:
+                        say("caps: %s pad %s: a via of %s %.3f from it (at least %.3f)" % (r["ref"], p["num"], net, box.dist(pos), keep))
+                continue
             at = next((v for v in D["vias"] if v["site"] == p["site"]), None)
             if at is None or at["net"] != p["net"]:
                 say("caps: %s pad %s: no via of %s at %s" % (r["ref"], p["num"], p["net"], p["site"]))
@@ -1373,7 +1389,7 @@ def _report_more(w, P, B, D):
 
 CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per_via", "room": "和别的电容、器件或别的网络的过孔碰",
            "ball": "让给球", "time": "摆位模型到时限"}
-CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线"}
+CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线", "block": "在垫块上"}
 
 
 def _cap_round(r):
