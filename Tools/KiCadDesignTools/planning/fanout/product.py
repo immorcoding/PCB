@@ -508,7 +508,8 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
                     got[name] = unloop([tuple(q) for q in un[p]["ways"][name]] + [tuple(q) for q in path[1:]])
             continue
         starts = {name: tuple(n) for name, n in start.items() if here(name) and   # issue 178: "wide:", a wide track's flow
-                  (own.get(name) == k if k.startswith(("pair:", "wide:")) else (name not in own and B.balls[name].cls == int(k)))}
+                  (own.get(name) == k if k.startswith(("pair:", "wide:", "small:")) else    # issue 188: a small supply's path
+                   (name not in own and B.balls[name].cls == int(k)))}
         for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
             got[name] = path
     ok = lambda n: [sd for sd in B.rim_sides(L, tuple(got[n][-1])) if sd in B.classes[B.balls[n].cls]["sides"]]
@@ -720,6 +721,11 @@ def _build_bga(P, B, R):
                 d["thin"] = r["thin"]
             if r.get("join"):
                 d["join"] = r["join"]
+        if b.small:                                          # issue 188: its class width, the model's thin start, its join
+            fx = (R.get("small_first") or {}).get("balls", {}).get(name)
+            d["small"] = {"width": b.width, "fixed": fx is not None, "thin": fx["thin"] if fx else None}
+            if r.get("join"):
+                d["join"], d["join_kind"] = r["join"], r.get("join_kind", "via")
         balls[name] = d
     # one path per ball: each flow cut into its paths, then all the flows of a layer laid out together
     crossings = []
@@ -820,6 +826,8 @@ def _build_bga(P, B, R):
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
         D["small"] = small_record(B, balls)
+    if B.small_first:                                        # issue 188: the small supplies' level
+        D["small_first"] = small_first_record(B, balls, R.get("small_first") or {}, R.get("placeholders"))
     return dict(D, **{
         "pitch": [B.px, B.py], "cols": B.ncol, "rows": B.nrow, "pad_layer": B.pad_layer, "layers": B.layers, "sides": B.sides,
         "centre": list(B.data_centre), "rules": B.rules, "caps": {"pad_layer": B.top_caps, "other": B.in_caps},
@@ -847,6 +855,30 @@ def small_record(B, balls):
     power = [L for L in B.layers if L not in B.sig_layers]
     if power:
         rec["power"] = {L: sorted((n for n in out if balls[n]["layer"] == L), key=key) for L in power}
+    return rec
+
+
+def small_first_record(B, balls, S, ghosts=None):
+    """Issue 188: the small supplies' level. {"level": the solve (status, seconds, vars, cons, count: the real balls it
+    had to keep out, out, thin: tracks it left thin to the field's edge, thin_mm, mm), "kept": which solve the
+    assignment is from, "balls", "out", "fixed" (paths the later solves kept), "joined": [[lead, joined ball, "ball" |
+    "via"]], "classes": {width: balls}, "layers": {layer: balls}, "power": {power layer: [balls]}, "thin": [{"ball",
+    "steps"}] the model's thin starts (steps before the class width; null: thin to the edge), "placeholders": {"lost",
+    "freed", "by", "other"} (model.py _small_blockers: the placeholders that get out only with the small supplies'
+    paths opened, and whose paths hold them)}."""
+    mine = sorted((n for n, b in B.balls.items() if b.kind == "track" and b.small), key=lambda n: (B.balls[n].r, B.balls[n].c))
+    out = [n for n in mine if balls[n]["layer"]]
+    rec = {"level": S.get("level"), "kept": S.get("kept"), "balls": len(mine), "out": len(out),
+           "fixed": sum(1 for n in mine if balls[n]["small"]["fixed"]),
+           "joined": [[balls[n]["join"], n, balls[n]["join_kind"]] for n in out if balls[n].get("join")],
+           "classes": {"%g" % w: k for w, k in sorted(collections.Counter(B.balls[n].width for n in mine).items())},
+           "layers": dict(sorted(collections.Counter(balls[n]["layer"] for n in out).items())),
+           "thin": [{"ball": n, "steps": balls[n]["small"]["thin"]} for n in out if balls[n]["small"]["fixed"] and balls[n]["small"]["thin"] != 0]}
+    power = [L for L in B.layers if L not in B.sig_layers]
+    if power:
+        rec["power"] = {L: [n for n in out if balls[n]["layer"] == L] for L in power}
+    if ghosts and ghosts.get("small"):
+        rec["placeholders"] = {k: ghosts["small"][k] for k in ("lost", "freed", "by", "other")}
     return rec
 
 
@@ -1098,7 +1130,13 @@ def verify(P, prod):
                     say("ball %s leaves on %s, allowed %s" % (n, d["layer"], b.layers))
                 if (d["layer"] == B.pad_layer) != (d["via"] is None):
                     say("ball %s: layer %s %s a via" % (n, d["layer"], "with" if d["via"] else "without"))
-                if d.get("join"):                            # issue 178: its track is its lead's, from the lead's via
+                if d.get("join_kind") == "ball":             # issue 188: on its lead's via, a neighbour of its net
+                    lead = D["balls"].get(d["join"]) or {}
+                    if not (d["via"] and lead.get("via") and lead["via"]["site"] == d["via"]["site"] and lead.get("layer") == d["layer"]
+                            and lead.get("nodes") and (d["join"], n, tuple(d["via"]["site"])) in set(B.ball_joins)):
+                        say("ball %s: joined to %s on one via, not a join it may take (neighbours of one net, join = \"ball\", "
+                            "their common corner, the lead out on the same layer)" % (n, d["join"]))
+                elif d.get("join"):                          # issue 178: its track is its lead's, from the lead's via
                     lead = D["balls"].get(d["join"]) or {}
                     if not (b.join and d["via"] and lead.get("via") and lead.get("layer") == d["layer"] and lead.get("nodes")
                             and (d["join"], tuple(lead["via"]["site"]), tuple(d["via"]["site"])) in
@@ -1120,12 +1158,14 @@ def verify(P, prod):
             if pl is not None:
                 if len(names) > pl["per_via"]:
                     say("site %s: %d balls of %s on one via, per_via %d" % (s, len(names), B.balls[names[0]].net, pl["per_via"]))
+            elif len(names) == 2 and any(D["balls"][n].get("join_kind") == "ball" for n in names):
+                pass                                         # issue 188: a join on one via (checked with the ball)
             elif len(names) > 1 and (any(B.balls[n].kind != "plane" for n in names) or len(names) > share):
                 say("site %s is shared by %s (%d ball(s) per via allowed, plane balls only)" % (s, names, share))
         shared = sorted(tuple(v["site"]) for v in D["shared"])
         if shared != sorted(s for s, names in at_site.items() if len(names) > 1):
             say("the list of shared vias does not match the vias")
-        capped = [s for s in shared if policy(at_site[s][0]) is None]
+        capped = [s for s in shared if policy(at_site[s][0]) is None and not any(D["balls"][n].get("join_kind") == "ball" for n in at_site[s])]
         if P.share["max"] is not None and len(capped) > P.share["max"]:
             say("%d shared vias, share.max is %s" % (len(capped), P.share["max"]))
         # issue 153: the ties, the plane nets' numbers, the soft channels, the reserved rectangles
@@ -1174,7 +1214,8 @@ def verify(P, prod):
         vias = set(at_site)
         use = collections.Counter()
         filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
-                  for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")}
+                  for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")
+                  and d.get("join_kind") != "ball"}
         for n, d in D["balls"].items():
             if d["layer"] and d["nodes"]:
                 L = d["layer"]
@@ -1202,6 +1243,9 @@ def verify(P, prod):
                 say("%s strip %s-%s: %d track(s) through the strip of a join" % (L, a, b2, k))
             elif k > cap:
                 say("%s strip %s-%s: %d tracks, room for %d" % (L, a, b2, k, cap))
+        if B.small_first:                                    # issue 188: a small supply's nodes are its own, its strips
+            for m in verify_small(B, D, vias):              # after the thin start leave its class width its room
+                say(m)
         for p, q in B.pairs:
             if D["balls"][p]["layer"] != D["balls"][q]["layer"]:
                 say("pair %s / %s: layers %s / %s" % (p, q, D["balls"][p]["layer"], D["balls"][q]["layer"]))
@@ -1252,6 +1296,36 @@ def verify(P, prod):
         if any(sum(1 for n in movers if D["balls"][n]["layer"] == L) != k for L, k in T["by_layer"].items()):
             say("the per-layer totals do not match the balls")
     return bad
+
+
+def verify_small(B, D, vias):
+    """Issue 188: the small supplies the small level fixed: no other path through a node of theirs (on that layer), and
+    from where the model turned it to its class width every strip it crosses with no more vias at its sides than that
+    width allows (data.max_vias). -> [problems]."""
+    out = []
+    at = collections.defaultdict(list)
+    for n, d in D["balls"].items():
+        if d["layer"] and d["layer"] != B.pad_layer and d["nodes"]:
+            for q in d["nodes"]:
+                at[d["layer"], tuple(q)].append(n)
+    for n, d in sorted(D["balls"].items()):
+        sm = d.get("small")
+        if not sm or not sm["fixed"] or not d["layer"] or not d["nodes"] or d.get("join"):
+            continue
+        L, nodes = d["layer"], [tuple(q) for q in d["nodes"]]
+        for q in nodes:
+            other = sorted(set(at[L, q]) - {n})
+            if other:
+                out.append("small supply %s: %s pass its node %s on %s" % (n, ", ".join(other), list(q), L))
+        if sm["thin"] is None:
+            continue
+        for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
+            fl, width = B.flank(L, a, c)
+            k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
+            if k > most:
+                out.append("small supply %s: at %g through %s-%s on %s between %d vias (its width has room beside %d)" % (
+                    n, sm["width"], list(a), list(c), L, k, most))
+    return out
 
 
 def _check_path(B, n, b, d):

@@ -301,9 +301,12 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
         "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
-TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join")     # a [[bga.<ref>.track]] entry (issue 178: the last three)
+TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
+              "balls", "thin", "settle", "exit_from", "beside")                # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
-REF_SMALL = ("in_field", "exit")    # issue 178: [reference.<ref>] small = {...}, compared in the fan-out check's report
+REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
+SMALL = {"thin": [], "settle": 0.3, "exit_from": 3.0, "beside": None}    # issue 188: a [[track]] entry's defaults with small_first
+SHARE_CLASSES = (0.12, 0.2, 0.3, 0.5)     # issue 188: the small supplies' width classes (< 0.12, 0.12-0.2, ..., > 0.5)
 CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far", "cap_diag")
 # fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
 CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 90, 135], "per_via": {"rail": 1, "ground": 2},
@@ -323,7 +326,8 @@ PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
-SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None}    # issue 186: cap_time
+SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
+         "small_first": False}                                                          # issue 188
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -375,6 +379,11 @@ class Ball:
         self.exit_w = None          # ... its entry's exit_width, join, and the entry's index
         self.join = False
         self.entry = None
+        self.small = False          # issue 188, a [[track]] ball with width under [solve] small_first: the small supplies'
+        self.thin = None            # level; its thin start widths (widest first, the area's narrowest last), settle,
+        self.settle = None          # exit_from (pitches), beside (mm); join is then "ball", "via" or False
+        self.exit_from = None
+        self.beside = None
 
     def corners(self):
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
@@ -745,6 +754,8 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    if not isinstance(P.solve["small_first"], bool):          # issue 188
+        raise FanError("%s: [solve] small_first = %r (true or false)" % (fan_path, P.solve["small_first"]))
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
@@ -968,6 +979,11 @@ def _bga(P, ref, spec, geo, fan):
     B.balls, B.at = {}, {}
     # KiCad names the net of a pin that connects to nothing "unconnected-(<ref>-<pin>-Pad<num>)": a ball without a net
     net_of = {p["num"]: None if (p.get("net") or "").startswith("unconnected-") else p.get("net") or None for p in pads}
+    named = [n for t in tracks if isinstance(t, dict) for n in t.get("balls", [])]
+    miss = sorted({n for n in named if n not in net_of or net_of[n] is None})
+    if miss or len(named) != len(set(named)):                # issue 188: [[track]] balls
+        raise FanError("%s: a [[bga.%s.track]] names %s" % (where, ref, "balls with no net or no ball: %s" % ", ".join(miss) if miss else
+                                                             "a ball twice: %s" % ", ".join(sorted({n for n in named if named.count(n) > 1}))))
     for (c, r), name in sorted(at.items()):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name
@@ -975,7 +991,10 @@ def _bga(P, ref, spec, geo, fan):
             if B.unconnected == "plan":                     # a net of its own: a signal ball that draws nothing
                 b.kind, b.layers = "placeholder", list(B.sig_layers)
             continue
-        k_tr = next((k for k, t in enumerate(tracks) if _match(t.get("nets", []), b.net)), None)
+        # issue 188: the first entry that names the ball in `balls`, else the first whose nets match its net
+        k_tr = next((k for k, t in enumerate(tracks) if name in t.get("balls", [])), None)
+        if k_tr is None:
+            k_tr = next((k for k, t in enumerate(tracks) if _match(t.get("nets", []), b.net)), None)
         tr = tracks[k_tr] if k_tr is not None else None
         if tr is not None:
             b.kind = "track"
@@ -984,11 +1003,14 @@ def _bga(P, ref, spec, geo, fan):
                 if b.width <= 0:
                     raise FanError("%s: track %s: width = %g (> 0)" % (where, tr.get("nets"), b.width))
             e = B.track_entries[k_tr]                        # issue 178: a power layer only for a wide = "unit" entry
-            b.layers = [L for L in (B.layers if e["unit"] else B.sig_layers) if L in tr.get("layers", []) and L != B.pad_layer]
+            b.layers = [L for L in (B.layers if e["unit"] or e["small"] else B.sig_layers) if L in tr.get("layers", []) and L != B.pad_layer]
             if not b.layers:
                 raise FanError("%s: track %s: no allowed layer other than the pad layer in %s" % (where, tr.get("nets"), tr.get("layers")))
             if e["unit"]:
                 b.unit, b.exit_w, b.join, b.entry = e["k"], e["exit_width"], e["join"], k_tr
+            if e["small"]:                                   # issue 188: the small supplies' level
+                b.small, b.exit_w, b.join, b.entry = True, e["exit_width"], e["join"], k_tr
+                b.thin, b.settle, b.exit_from, b.beside = list(e["thin"]), e["settle"], e["exit_from"], e["beside"]
         elif b.net == P.ground or _match(P.power, b.net):
             b.kind = "plane"
         elif any(_match(v["nets"], b.net) for v in via_only):
@@ -1295,6 +1317,8 @@ def _bga(P, ref, spec, geo, fan):
     # the copper layer of the side opposite the balls: the back-side capacitors' pads and stubs
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     B.join_cands = join_cands(B)                             # issue 178
+    B.small_first = any(b.small for b in B.balls.values())   # issue 188: the small supplies' level
+    B.ball_joins = ball_joins(B)
     return B
 
 
@@ -1320,11 +1344,11 @@ def join_cands(B):
     out = []
     for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         b = B.balls[name]
-        if b.kind != "track" or not b.join:
+        if b.kind != "track" or b.join not in (True, "via"):        # issue 188: a small supply's join = "via" too
             continue
         for q in ((c + 1, r), (c - 1, r + 1), (c, r + 1), (c + 1, r + 1)):
             o = B.balls.get(B.at.get(q))
-            if o is None or o.kind != "track" or o.net != b.net or not o.join:
+            if o is None or o.kind != "track" or o.net != b.net or o.join not in (True, "via"):
                 continue
             for s1 in b.sites:
                 for s2 in o.sites:
@@ -1342,16 +1366,34 @@ def _track_entries(P, B, tracks, where):
     B.sig_layers = list(B.layers)
     B.track_entries, power = [], []
     s = B.rules["clearance"]
+    first = P.solve["small_first"]                            # issue 188
     for k, t in enumerate(tracks):
-        tw = "%s: track %s" % (where, t.get("nets") if isinstance(t, dict) else t)
+        tw = "%s: track %s" % (where, (t.get("nets") or t.get("balls")) if isinstance(t, dict) else t)
         if not isinstance(t, dict) or set(t) - set(TRACK_KEYS):
             raise FanError("%s: a [[bga.%s.track]] takes %s (%s)" % (where, B.ref, ", ".join(TRACK_KEYS), sorted(t) if isinstance(t, dict) else t))
-        e = {"unit": False, "k": None, "width": None, "exit_width": None, "join": False, "layers": list(t.get("layers", []))}
+        e = {"unit": False, "k": None, "width": None, "exit_width": None, "join": False, "layers": list(t.get("layers", [])),
+             "small": False}
+        for key in ("nets", "balls"):                         # issue 188: balls = [names] beside or instead of nets
+            if key in t and (not isinstance(t[key], list) or not all(isinstance(x, str) for x in t[key])):
+                raise FanError("%s: %s = %r (a list of %s)" % (tw, key, t[key], "patterns" if key == "nets" else "ball names"))
+        if not t.get("nets") and not t.get("balls"):
+            raise FanError("%s: neither nets nor balls" % tw)
         wide = t.get("wide")
         if wide is not None and wide != "unit":
             raise FanError("%s: wide = %r (\"unit\", or leave it out)" % (tw, wide))
+        if first and "width" in t:                            # issue 188: the small supplies' level
+            if wide is not None:
+                raise FanError("%s: wide = \"unit\" is issue 178's way; [solve] small_first takes such an entry into the small "
+                               "supplies' level instead: leave one of the two out" % tw)
+            _small_entry(P, B, t, e, tw)
+            power += [L for L in e["layers"] if L in P.power_layers and L not in power]
+            B.track_entries.append(e)
+            continue
+        new = [x for x in ("thin", "settle", "exit_from", "beside") if x in t]
+        if new:
+            raise FanError("%s: %s belong to the small supplies' level: [solve] small_first = true and width (issue 188)" % (tw, ", ".join(new)))
         if wide is None and ("exit_width" in t or "join" in t):
-            raise FanError("%s: exit_width and join are wide = \"unit\"'s (issue 178)" % tw)
+            raise FanError("%s: exit_width and join are wide = \"unit\"'s (issue 178) or, with width, [solve] small_first's (issue 188)" % tw)
         if wide == "unit":
             if "width" not in t:
                 raise FanError("%s: wide = \"unit\" needs width (the track's width inside the field)" % tw)
@@ -1372,6 +1414,77 @@ def _track_entries(P, B, tracks, where):
         B.track_entries.append(e)
     if power:
         B.layers = [L for L in P.all_layers if L in B.sig_layers or L in power]
+
+
+def _small_entry(P, B, t, e, tw):
+    """Issue 188: a [[track]] entry with width under [solve] small_first, checked into e: "small", "width" (the class
+    width from the via outward), "thin" (the thin start's widths, widest first, ending with the rule area's narrowest),
+    "settle" (mm past the last tight place before the class width), "exit_width" (or None), "exit_from" (pitches from the
+    field's edge), "join" ("ball", "via" or False), "beside" (two small supplies side by side, centre distance less the
+    widths; not below the clearance)."""
+    num = lambda v: not isinstance(v, bool) and isinstance(v, (int, float))
+    width = t["width"]
+    narrow = B.rules["track"]
+    if not num(width) or width < narrow - 1e-9:
+        raise FanError("%s: width = %r (mm, not below the rule area's narrowest track %g)" % (tw, width, narrow))
+    width = float(width)
+    thin = t.get("thin", SMALL["thin"])
+    if not isinstance(thin, list) or not all(num(v) for v in thin) or any(v < narrow - 1e-9 or v > width + 1e-9 for v in thin):
+        raise FanError("%s: thin = %r (widths from %g, the rule area's narrowest, to width %g)" % (tw, thin, narrow, width))
+    thin = sorted({round(float(v), 4) for v in thin if v < width - 1e-9} | {round(narrow, 4)}, reverse=True)
+    settle, frm = t.get("settle", SMALL["settle"]), t.get("exit_from", SMALL["exit_from"])
+    if not num(settle) or settle < 0:
+        raise FanError("%s: settle = %r (mm >= 0)" % (tw, settle))
+    if not num(frm) or frm < 0:
+        raise FanError("%s: exit_from = %r (pitches >= 0)" % (tw, frm))
+    xw = t.get("exit_width")
+    if xw is not None and (not num(xw) or xw < width - 1e-9):
+        raise FanError("%s: exit_width = %r (mm, not below width %g)" % (tw, xw, width))
+    join = t.get("join", False)
+    if join is True:
+        join = "via"
+    if join not in (False, "ball", "via"):
+        raise FanError("%s: join = %r (\"ball\": two neighbours on one via, \"via\": a track to the other's via, true = "
+                       "\"via\", or false)" % (tw, join))
+    s = B.rules["clearance"]
+    beside = t.get("beside", SMALL["beside"])
+    if beside is None:
+        beside = s
+    if not num(beside) or beside < s - 1e-9:
+        raise FanError("%s: beside = %r (mm, not below the rule area's clearance %g)" % (tw, beside, s))
+    e.update(small=True, width=width, thin=thin, settle=float(settle), exit_from=float(frm),
+             exit_width=float(xw) if xw is not None else None, join=join, beside=float(beside))
+
+
+def max_vias(B, width, strip):
+    """Issue 188: the most vias at the sides of a strip `strip` mm wide (other layers than the pad layer) with which a
+    track `width` wide still has its room there: the strip less what each via keeps from a track's edge (its copper and
+    the clearance, or its hole and the hole to copper), half the clearance on an open side. -> 2, 1, 0 or -1 (never)."""
+    R = B.rules
+    keep, s = max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"]), R["clearance"]
+    for n in (2, 1, 0):
+        if strip - n * keep - (2 - n) * s / 2 >= width - 1e-9:
+            return n
+    return -1
+
+
+def ball_joins(B):
+    """Issue 188: the joins on one via a small supplies' entry with join = "ball" allows: two balls of one net, both of
+    such entries, neighbours (straight or diagonal) with a corner site in common. -> [(lead, joiner, site)] (the lead
+    the one above or left; each common site once)."""
+    out = []
+    for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        b = B.balls[name]
+        if b.kind != "track" or not b.small or b.join != "ball":
+            continue
+        for q in ((c + 1, r), (c - 1, r + 1), (c, r + 1), (c + 1, r + 1)):
+            o = B.balls.get(B.at.get(q))
+            if o is None or o.kind != "track" or not o.small or o.net != b.net or o.join != "ball":
+                continue
+            for s in b.sites:
+                if len(s) == 2 and s in o.sites:
+                    out.append((name, o.name, tuple(s)))
+    return out
 
 
 def _caps_table(fan_path, t):
