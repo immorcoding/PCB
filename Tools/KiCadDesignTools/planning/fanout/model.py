@@ -2556,6 +2556,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             if seen[X, t_]:                                  # what this one and the last culprit both closed there
                 (s1, e1), (s0, e0) = feats(C.cands[k]), feats(C.cands[seen_k[X, t_]])
                 sites, edges = s1 & s0, e1 & e0
+                if sites:                                    # a via site both closed: that alone (edges are many)
+                    edges = set()
                 for j in C.types[t_]["cands"]:
                     cj = C.cands[j]
                     if j not in banned and (any(q in sites and net not in al for q, al in cj["forbid"].items()) or edges & set(cj["edges"])):
