@@ -70,8 +70,10 @@ project.spec_check 拿它和数据文件互相核对；全文约 200 行以内�
 |---|---|---|
 | 字节组对应 | SoC 字节组 0、1 → 颗粒 A；2、3 → 颗粒 B | #34 |
 | 换位 | 只做字节组内 DQ 对调（写进 `swap.csv`）；DM、DQS 随字节组整体换、两颗之间换字节组不做；地址命令不换 | [#51](https://github.com/immorcoding/PCB/issues/51)；if-ddr3 |
-| 网络名 | DDR：SoC 引脚名里的 DDR3 别名、前缀 `DDR_`（`DDR_DQ0`…`DDR_DQ31`、`DDR_DM0`…`3`、`DDR_DQS0_P` / `_N`…、`DDR_A0`…`DDR_A14`、`DDR_BA0`…`2`、`DDR_RASN`、`DDR_CASN`、`DDR_WEN`、`DDR_CKE`、`DDR_CS0N`、`DDR_ODT0`、`DDR_RESETN`、`DDR_CK_P` / `_N`）；不连：`DDR3_A15`、`DDR3_CS1n`、`DDR3_ODT1`、ECC 11 球。电源照官方 AIoT 参考原理图球侧的名字（23 个供电网络加 `VDD_CPU_COM`、`GND`；#52 写的 22 路见 `OPEN.md` #36）；6 个 `DDRPHY_VDDQL` 接 `VCC_DDR`，`AB24 TVSS` 接 `GND`；颗粒 VDD、VDDQ 接 `VCC_DDR`，VSS、VSSQ 接 `GND` | #65；#52；#97 网络名口径 |
+| 网络名 | DDR：SoC 引脚名里的 DDR3 别名、前缀 `DDR_`（`DDR_DQ0`…`DDR_DQ31`、`DDR_DM0`…`3`、`DDR_DQS0_P` / `_N`…、`DDR_A0`…`DDR_A14`、`DDR_BA0`…`2`、`DDR_RASN`、`DDR_CASN`、`DDR_WEN`、`DDR_CKE`、`DDR_CS0N`、`DDR_ODT0`、`DDR_RESETN`、`DDR_CK_P` / `_N`）；不连：ECC 11 球（`DDR3_A15`、`DDR3_CS1n`、`DDR3_ODT1` 和其余没用到的球不再是空网络，见表后一段）。电源照官方 AIoT 参考原理图球侧的名字（23 个供电网络加 `VDD_CPU_COM`、`GND`；#52 写的 22 路见 `OPEN.md` #36）；6 个 `DDRPHY_VDDQL` 接 `VCC_DDR`，`AB24 TVSS` 接 `GND`；颗粒 VDD、VDDQ 接 `VCC_DDR`，VSS、VSSQ 接 `GND` | #65；#52；#97 网络名口径 |
 | 数据位对应 | 颗粒的 DQ0–7、LDM、LDQS 接本颗的低字节组，DQ8–15、UDM、UDQS 接高字节组，组内先按直连（`swap.csv`，列 `ref,sdram,net`）；扇出后组内对调同时改 `swap.csv` 和 `nets_u2.csv` / `nets_u3.csv` | #34；#51；#97 |
+
+没用到的球（#99，2026-12-08）：U1 原来 268 个球没有网络（空网络，画不连接标记）；用户定扇出要把每个球都引出球区，没用到的接口的球也画在板上并带网络名。现在其中 257 个球各有一个以引脚名命名的网络，每个网络只有这一个引脚，在 U1 的符号上用全局标签引出，扇出（`core/fan.toml` 的占位设置，这次没改）随后按带网络的球处理、画成线头加过孔；只有 11 个 ECC 球（M4、M5、M7、P1、P2、P4、P5、P7、R4、R5、R7，`DDR_ECC_*`）仍不连接、不起网络（厂商：悬空）。命名规则：取引脚名里第一个 `/` 之前的功能名，转大写，不是字母数字下划线的字符换成 `_`；与已有网络或彼此重名时加 `_<球号>`（实际没有重名）。逐球对照表在 `review/stage4k/nc_nets.txt`（球、引脚名、网络）。单引脚网络的 ERC 提示（`single_global_label`）工程里本来就设为忽略，没有新增 ERC 信息。
 
 ### 2.4 连接器
 
