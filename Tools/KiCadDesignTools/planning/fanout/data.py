@@ -83,6 +83,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     on_lattice = [0.82, 0.83]
     ortho = [2, 2]
     thin_mm = [58.8, 48.9]
+    block_centres = [14, 14]         # (issue 187) the centres of 2 x 2 blocks of the net's balls that hold a via of it
     [pairs]                          # (issue 160) how a differential pair leaves as one unit; which nets are pairs
                                      # is board.toml's [[pairs.group]] alone (any other key here is refused)
     join = 1.0                       # mm: each of the two tracks runs alone from its pad (or via) at most this far,
@@ -216,7 +217,23 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # With mesh = "lattice" (issue 179): straight 0 / 90 degree thin lines along a row
                                      # of via sites or a column of empty positions (one 45 degree bend at most) join
                                      # what the lattice left apart from the net's largest piece
-    [[bga.U1.reserve]]               # (issue 153) room for a back-side pad: a via site whose via (the rule area's
+    fill = true                      # (issue 187) after everything else is decided (the real balls, both placeholder
+                                     # levels, the capacitors, the small supplies, the paths), the empty via sites of
+                                     # these nets take a via wherever it fits (planning.fanout.fill: geometric, no
+                                     # solve): true = every one that can, N = up to N vias of each such net on this
+                                     # BGA, false (default) = none (the products as before). A site qualifies when on
+                                     # no layer another net's copper (tracks, track ends, joins, pads, vias) comes
+                                     # nearer than the clearance and the hole to copper, no strip beside it on another
+                                     # layer is left with less room than its tracks, it is no placeholder's planned
+                                     # site, path node or strip room, no back-side part's courtyard holds it (except on
+                                     # a pad of its own net), it is not on the outermost row of via sites and not
+                                     # beside a power channel, and the net's copper reaches it (mesh = "lattice": the
+                                     # half-diagonals to the net's balls and to the lattice's positions as the lattice
+                                     # draws them; else a dog-bone to one neighbouring ball of the net). Order: the
+                                     # centres of 2 x 2 blocks of the net's balls, then more of its balls at the four
+                                     # corners, then nearer the field's centre. The vias are listed apart (product
+                                     # `fill`, geometry role "fill"); ratio and per_via never count them as faults
+    [[bga.U1.reserve]]              # (issue 153) room for a back-side pad: a via site whose via (the rule area's
     net = "VDD_GPU"                  # diameter plus its clearance) meets the rectangle holds a via of this net or none
     rect = [x0, y0, x1, y1]          # BGA-centre mm; the report says whether each rectangle got a via of its net
     [[bga.U1.cap]]                   # (issue 76) back-side capacitors placed by the fan-out with the supply and ground
@@ -317,7 +334,7 @@ CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds 
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
 REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
-REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm")     # issue 179: the last three
+REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm", "block_centres")     # issue 179: three; 187: block_centres
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
@@ -1003,9 +1020,9 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link", "thin"}
+        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link", "thin", "fill"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link, thin (%s)" % (where, ref, sorted(set(pl))))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link, thin, fill (%s)" % (where, ref, sorted(set(pl))))
         d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
         d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
         if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
@@ -1042,6 +1059,12 @@ def _bga(P, ref, spec, geo, fan):
                     where, pl["nets"], low, hit[0] if hit else "(the one set)", w))
         else:
             raise FanError("%s: plane %s: thin = %r (a list of widths, or false)" % (where, pl["nets"], thin))
+        # issue 187: the vias filled in after everything else (planning.fanout.fill): true = every empty site that
+        # can take one, N = up to N vias of each such net on this BGA, false (default) = none
+        fill = pl.get("fill", False)
+        if not (isinstance(fill, bool) or (isinstance(fill, int) and fill >= 1)):
+            raise FanError("%s: plane %s: fill = %r (true, false or a number of vias >= 1)" % (where, pl["nets"], fill))
+        d["fill"] = fill
         B.planes.append(d)
     for b in B.balls.values():
         if b.kind == "plane":

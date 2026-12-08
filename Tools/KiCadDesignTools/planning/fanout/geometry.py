@@ -564,8 +564,9 @@ def _clean(pts):
     return out
 
 
-def draw_bga(P, B, D):
-    """One BGA of the assignment D -> its part of the product."""
+def draw_bga(P, B, D, pick=False):
+    """One BGA of the assignment D -> its part of the product. pick (issue 187, the assignment step's fill): the vias
+    filled in are picked here (planning.fanout.fill) and returned as "fill_pick" too."""
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), B.ref)
     if abs(B.px - B.py) > 1e-9:
         raise data.FanError("%s: pitch %g x %g: the geometry step draws square arrays only" % (where, B.px, B.py))
@@ -1519,6 +1520,15 @@ def draw_bga(P, B, D):
             for kind_, text_, pos_, balls_ in lattice_faults(B, net, [x for x in segs if x.net == net and x.layer == pad_layer],
                                                              [v["pos"] for v in via_at.values() if v["net"] == net], h, rpad):
                 problem("lattice", "%s %s: %s" % (pad_layer, net, text_), pad_layer, pos_, balls_)
+    # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+    # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
+    from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
+    import types
+    fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
+        B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
+        plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
+        rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
+        lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -1699,7 +1709,7 @@ def draw_bga(P, B, D):
         pairs.append(rec)
     # ---- the product
     tracks = []
-    order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4, "lattice": 5, "join": 6}
+    order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4, "lattice": 5, "join": 6, "fill": 7}     # issue 187: fill
     chains = collections.OrderedDict()
     for x in segs:
         chains.setdefault((x.role, x.ball, x.layer), []).append(x)
@@ -1713,6 +1723,10 @@ def draw_bga(P, B, D):
     extra_keys = {"mesh": mesh} if mesh_nets or lattice_nets else {}
     if cap_rec is not None:
         extra_keys["capacitors"] = cap_rec
+    if fill_geo is not None:                                 # issue 187
+        extra_keys["fill"] = fill_geo
+    if pick:
+        extra_keys["fill_pick"] = fill_pick
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
         extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize, [-B.ncol * h, -B.nrow * h, B.ncol * h, B.nrow * h])
     if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
@@ -1747,7 +1761,8 @@ def draw_bga(P, B, D):
                    "hole_clearance": mm(h2c), "bone": mm(bone), "tie": mm(tie) if tie else None, "stub": mm(stub), "min_seg": mm(min_seg),
                    **({"pair_width": mm(pwid), "pair_pitch": mm(lane_pair)} if pwid else {})},
         "vias": [dict({"site": list(k), "pos": [mm(v["pos"][0]), mm(v["pos"][1])], "net": v["net"], "balls": v["balls"], "role": v["role"],
-                       "size": mm(2 * rvia), "drill": mm(2 * rhole)}, **({"mesh": v["mesh"]} if v.get("mesh") else {}))
+                       "size": mm(2 * rvia), "drill": mm(2 * rhole)}, **({"mesh": v["mesh"]} if v.get("mesh") else {}),
+                      **({"fill": v["fill"]} if "fill" in v else {}))           # issue 187: the balls it joins
                  for k, v in sorted(via_at.items())],
         "tracks": tracks, "stubs": {n: stubs[n] for n in sorted(stubs, key=lambda n: _ball_key(B, n))},
         "pairs": pairs, "ties": {"drawn": ties_drawn, "skipped": ties_skipped}, "bones_narrowed": narrowed,
@@ -3103,7 +3118,7 @@ def dumps(prod):
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
         "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
         "pair_gap": "差分对的间隙不对", "plan": "挡住占位计划", "lattice": "格网有正交球到球线或断头",
-        "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜"}
+        "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜", "fill": "补的过孔放不下"}
 
 
 def report(P, prod):
@@ -3128,7 +3143,10 @@ def report(P, prod):
         w("过孔 %d 个（全部在过孔位上），狗骨 %d 条%s；“井”字连线画了 %d 条，没画 %d 条" % (
             T["vias"], T["bones"], "（%d 条因间距改用线宽）" % len(D["bones_narrowed"]) if D["bones_narrowed"] else "", T["ties"], T["ties_skipped"]))
         w("出线长度：窄线 %.3f mm，宽线 %.3f mm；线段 %d 段" % (T["lead_mm"]["narrow"], T["lead_mm"]["wide"], T["segments"]))
-        if "ties_chosen" in T:                               # issue 153
+        for net, f in (D.get("fill") or {}).get("nets", {}).items():      # issue 187
+            w("补的过孔（fill）%s：%d 个（过孔 %d → %d）；2 × 2 块中心有孔 %d → %d / %d 块" % (
+                net, f["added"], f["before"], f["after"], f["blocks_before"], f["blocks_after"], f["blocks"]))
+        if "ties_chosen" in T:                             # issue 153
             w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；占位的球 %d 个（不画）" % (
                 T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["placeholders"]))
         if D.get("spacing"):                                 # issue 161
