@@ -888,7 +888,7 @@ SMALL_GHOST = 1e5               # "after_count": per placeholder out on the smal
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
 LANE_W = (0.01, 1e-4, 1e-3)     # issue 202, with [cost] lane_site: per unit of lane_site times a site's candidates (a
                                 # few hundred units stay below one strip of thin start, 3.25), per mm of track (below one
-                                # unit), the level's absolute gap; the thin start stays above the sites (K220)
+                                # unit), the level's absolute gap; the thin start stays above the sites (K222)
 
 
 def small_keys(b):
@@ -3766,6 +3766,16 @@ def _pinned_exits(B, C, base_raw):
                 continue
             closed = set(c["edges"])
             if feeds and all(all(e in closed for e in inc[q]) for q in feeds):
+                out.setdefault(k, n)
+    for n in sorted(B.pins):                                 # issue 211: a via-only ball pinned to a site keeps that site
+        b = B.balls[n]                                       # (a part that closes it for its net is never right: with
+        r = base_raw.get(n) or {}                            # the lanes' vias fixed two parts closed U19's, the search
+        if b.kind != "via" or not b.pin or not b.pin.get("site") or not r.get("site"):     # for one found none, K249)
+            continue
+        s = tuple(r["site"])
+        for k, c in enumerate(C.cands):
+            f = c["forbid"].get(s)
+            if f is not None and b.net not in f:
                 out.setdefault(k, n)
     return out
 
