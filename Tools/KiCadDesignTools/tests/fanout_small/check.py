@@ -30,12 +30,16 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
             with the placeholder is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
             the placeholder 1 / 1, both small supplies at class width.
    must     (fourth round) VS must = true at A1, VT best effort at B1, small_first = "must": VS alone in its level and
-            fixed at 0.2, VT not fixed, both out (the count with VS fixed still 2), VT as wide as the geometry step gets it.
+            fixed at 0.2, VT not fixed, both out (the count with VS fixed still 2), VT as wide as the geometry step gets it
+            (fifth round: widen_small takes it to 0.2 where clear).
    tight    (fourth round) VS best effort whose straight way crosses a strip between two vias (column 3 pinned): with
             [cost] small_tight = 200 it goes one step round (strips between two vias on its way 1 -> 0).
    spare    (D) a signal ball SP1 of a [[group]] with spare = true: kind "placeholder" in the assignment (its own level),
             drawn by the geometry step as a lead.
    plain    the row case without small_first: no "small_first" in the products.
+   widen    (fifth round) geometry.widen_small alone on segments laid by hand: a segment with another net's via
+            beside it 0.15 by the via (0.2 does not fit there), 0.2 beyond it; two tracks of two nets 0.285 apart: the one
+            taken first 0.2, the other 0.18 beside it, and the other way round in the other order, the gap kept.
    refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -208,7 +212,7 @@ def synthetic(root, bad):
     sa, sb = D["balls"]["A1"].get("small") or {}, D["balls"]["B1"].get("small") or {}
     lv = (D.get("small_first") or {}).get("level") or {}
     wa, wb = runs((lead(G, "A1") or {}).get("w", [])), runs((lead(G, "B1") or {}).get("w", []))
-    if not sa.get("fixed") or sb.get("fixed") or lv.get("must") != 1 or 0.2 not in wa or not wb or (lv.get("count") or {}).get("after") != 2 or (D["small_first"].get("must") or {}).get("short"):
+    if not sa.get("fixed") or sb.get("fixed") or lv.get("must") != 1 or 0.2 not in wa or 0.2 not in wb or (lv.get("count") or {}).get("after") != 2 or (D["small_first"].get("must") or {}).get("short"):
         bad.append("must: VS fixed %s, VT fixed %s, level %s, widths %s / %s" % (sa.get("fixed"), sb.get("fixed"), lv, wa, wb))
     got["must"] = "VS must (fixed, %s), VT best effort (%s)" % (fmt(wa), fmt(wb))
     # small_tight (fourth round): a best-effort supply whose straight way passes between two vias goes round
