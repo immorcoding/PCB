@@ -960,6 +960,28 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         xw, iw = fixed_solve(warm, min(limit, WARM_TIME), "warm")
         if xw is not None:
             best = (xw, iw)
+    elif C is not None and P.caps["gap"] and not fix:       # (S) issue 186, third round: the supply vias of the model
+        capv = {cv[k] for k in keys}                         # without capacitors held, the capacitors alone packed
+        old_ub = {v: M.ub[v] for v in capv}
+        for v in capv:
+            M.ub[v] = 0.0
+        x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True)
+        for v, ub in old_ub.items():
+            M.ub[v] = ub
+        steps.append(dict(i0, step="supply"))
+        if x0 is not None:
+            old = {}
+            for v in range(len(M.lb)):
+                if v not in capv:
+                    old[v] = (M.lb[v], M.ub[v])
+                    val = float(round(x0[v])) if M.integ[v] else float(x0[v])
+                    M.lb[v] = M.ub[v] = min(max(val, M.lb[v]), M.ub[v])
+            xs, is_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5, hard=True)
+            for v, (lb, ub) in old.items():
+                M.lb[v], M.ub[v] = lb, ub
+            steps.append(dict(is_, step="packed on the supply vias"))
+            if xs is not None:
+                best = (xs, is_)
     xa, ia = M.solve(limit, seed, threads, 0.5, hard=True)              # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
