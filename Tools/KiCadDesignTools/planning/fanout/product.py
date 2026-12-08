@@ -752,6 +752,8 @@ def _build_bga(P, B, R):
         if b.small:                                          # issue 188: its class width, the model's thin start, its join
             fx = (R.get("small_first") or {}).get("balls", {}).get(name)
             d["small"] = {"width": b.width, "fixed": fx is not None, "thin": fx["thin"] if fx else None}
+            if fx and fx.get("wide") is not None:            # issue 211: the lanes' steps at class width
+                d["small"]["wide"] = list(fx["wide"])
             if r.get("join"):
                 d["join"], d["join_kind"] = r["join"], r.get("join_kind", "via")
         balls[name] = d
@@ -1459,7 +1461,8 @@ def verify_small(B, D, vias):
                 out.append("small supply %s: %s pass its node %s on %s" % (n, ", ".join(other), list(q), L))
         if sm["thin"] is None:
             continue
-        for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
+        steps_ = list(zip(nodes, nodes[1:]))
+        for a, c in ([e for e, w_ in zip(steps_, sm["wide"]) if w_] if sm.get("wide") is not None else steps_[sm["thin"]:]):
             fl, width = B.flank(L, min(a, c), max(a, c))
             k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
             if k > most and most == 0 and any(s_ not in vias for s_, _ in data.ext_side(B, L, min(a, c), max(a, c), sm["width"])):

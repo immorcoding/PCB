@@ -47,6 +47,9 @@ SWITCH = 2.0          # per change of the free side along a straight run
 NODE = 0.3            # per lattice point of a signal layer
 THIN = 200.0          # per mm of thin start (a must track's MUST times that)
 MUST = 100.0
+THIN_BEST = 10.0      # per mm of a best-effort lane's thin stretch (anywhere along it: it gives way to a part or a ball)
+CHANGE = 1.0          # per change from class width to thin along a lane
+PART_SITE = 12.0      # a via site a back-side part's position needs (the placing model's capacitors without lanes)
 OPTIONAL = 0.25       # the weight of a ball that may leave on the pad layer (it needs no via)
 VIA_RING = 3          # signals and balls without a net from this ring in need a via (rings 1, 2 leave from the pad)
 RETRIES = 6           # searches with the refused sites' cost raised before they are closed to the group
@@ -290,8 +293,9 @@ def _shut(B, L, W, net):
 
 
 class Planner:
-    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None):
+    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
         self.P, self.B = P, B
+        self.demand = {tuple(s_): net for s_, net in (demand or {}).items()}      # site -> the net of the part's via there
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
         self.small = sorted((n for n, b in B.balls.items() if b.small), key=_key)
         cap_fix = cap_fix or {}
@@ -384,7 +388,8 @@ class Planner:
             for s in S.G.sites_of.get(n, ((), 0))[0]:
                 mine[s] += S.G.sites_of[n][1]
         sides = set(B.classes[B.balls[o["lead"]].cls]["sides"])
-        thin_w = THIN * (MUST if g["must"] else 1.0)
+        thin_w = THIN * MUST if g["must"] else THIN_BEST
+        dem = self.demand
         signal = L in B.sig_layers
 
         def blocked(s):
@@ -396,13 +401,18 @@ class Planner:
         def c_free(s):
             if is_free(s):
                 return 0.0
-            return self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0)
+            return self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0) + (PART_SITE if s in dem else 0.0)
 
         start_cost = 0.0
         for s in o["sites"]:
             if s in hard:
                 return None
             start_cost += self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0)
+            if s in dem and dem[s] != net:                   # a part's via of another net stands there
+                start_cost += PART_SITE
+        for n_ in members:                                   # a part's via of its net at another of its sites: there
+            if any(dem.get(s_) == net for s_ in B.balls[n_].sites) and not any(dem.get(s_) == net for s_ in o["sites"]):
+                start_cost += PART_SITE
 
         def enter(b):
             """Entering lattice point b: (cost, the site freed there) or None."""
@@ -437,7 +447,7 @@ class Planner:
             c = start_cost + e[0] + LENGTH * d0
             if c < best.get(st, INF):
                 best[st] = c
-                parent[st] = (None, e[1], None, False)
+                parent[st] = (None, e[1], (), None, False)
                 heapq.heappush(heap, (c, st))
         goal = None
         while heap:
@@ -460,12 +470,12 @@ class Planner:
                     continue
                 ln = B.px if dx else B.py
                 base = c + e[0] + LENGTH * ln + (BEND if d >= 0 and k != d else 0.0)
-                if mode == 0:                                # thin goes on thin
+                if mode == 0 or not g["must"]:               # thin goes on thin; a best-effort lane may turn thin
                     st2 = (b, k, 0, 2)
-                    c2 = base + thin_w * ln
+                    c2 = base + thin_w * ln + (CHANGE if mode else 0.0)
                     if c2 < best.get(st2, INF) - 1e-12:
                         best[st2] = c2
-                        parent[st2] = (st, e[1], None, False)
+                        parent[st2] = (st, e[1], (), None, False)
                         heapq.heappush(heap, (c2, st2))
                 fl, width = B.flank(L, key[0], key[1])
                 m = data.max_vias(B, W, width)
@@ -492,27 +502,30 @@ class Planner:
                     c2 = base + wc + turn
                     if c2 < best.get(st2, INF) - 1e-12:
                         best[st2] = c2
-                        parent[st2] = (st, e[1] + need, par, True)
+                        parent[st2] = (st, e[1], need, par, True)
                         heapq.heappush(heap, (c2, st2))
         if goal is None:
             return None
-        path, free, pars, wide = [], set(), set(), []
+        path, free, pars, wide, under, beside = [], set(), set(), [], set(), []
         st = goal
         while st is not None:
-            prev, need, par, w_ = parent[st]
+            prev, nneed, sneed, par, w_ = parent[st]
             path.append(st[0])
-            free |= set(need)
+            free |= set(nneed) | set(sneed)
+            under |= set(nneed)
+            beside.append(sorted(set(sneed) - own, key=lambda x: (len(x), x)))
             if par is not None:
                 pars.add(par)
             wide.append(w_)
             st = prev
         path.reverse()
         wide.reverse()                                       # wide[i]: the step into path[i] was at class width
+        beside.reverse()
         thin = next((i - 1 for i in range(1, len(path)) if wide[i]), None) if len(path) > 1 else 0
-        k = len(path) - 1 if thin is None else thin
         steps = [B.px if p[0] != q[0] else B.py for p, q in zip(path, path[1:])]
         return {"cost": best[goal], "nodes": path, "thin": thin, "free": free - own, "pars": pars,
-                "thin_mm": round(sum(steps[:k]), 4), "mm": round(sum(steps), 4), "opt": o}
+                "wide": wide[1:], "under": under - own, "beside": beside[1:],
+                "thin_mm": round(sum(x for x, w_ in zip(steps, wide[1:]) if not w_), 4), "mm": round(sum(steps), 4), "opt": o}
 
     def _best(self, S, g, bump, hard, part=None):
         got = None
@@ -671,11 +684,12 @@ class Planner:
                 if s in seen or s in S.freed or s not in S.universe:
                     continue
                 seen.add(s)
-                total += self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0))
+                total += self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + (PART_SITE if s in self.demand else 0.0)
             nd = r["nodes"]
             k = len(nd) - 1 if r["thin"] is None else r["thin"]
             total += LENGTH * (r["mm"] + (math.hypot(B.px, B.py) / 2 if len(o["sites"][0]) == 2 else 0.0))
-            total += THIN * (MUST if g["must"] else 1.0) * r["thin_mm"]
+            total += (THIN * MUST if g["must"] else THIN_BEST) * r["thin_mm"]
+            total += CHANGE * sum(1 for x, y in zip(r["wide"], r["wide"][1:]) if x and not y)
             total += NODE * sum(1 for q in nd if not B.rim_sides(L, q)) if L in B.sig_layers else 0.0
             dirs = [(q[0] - p[0], q[1] - p[1]) for p, q in zip(nd, nd[1:])]
             total += BEND * sum(1 for x, y in zip(dirs, dirs[1:]) if x != y)
@@ -731,6 +745,8 @@ class Planner:
                     dist[h["id"]] = min(d)
             for hid in sorted(dist, key=lambda k: (dist[k], k)):
                 h = self.groups[hid]
+                if h["must"] and not g["must"]:              # a required lane stays where it is
+                    continue
                 trial = dict(laid)
                 trial[g["id"]], trial[hid] = [], []
                 S = self._replay(trial, None)
@@ -764,7 +780,8 @@ class Planner:
             for r in lanes:
                 o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
                 tracks += 1
-                fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"]}
+                fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"],
+                                           "wide": list(r["wide"])}
                 fix["nodes"][L] |= set(nd)
                 if o["kind"] == "ball":
                     fix["balls"][o["joiner"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": None, "thin": None,
@@ -781,16 +798,20 @@ class Planner:
                 side = B.rim_sides(L, nd[-1])
                 k = len(nd) - 1 if r["thin"] is None else r["thin"]
                 tier = "must" if g["must"] else "best"
+                parts = sorted((list(s_) for s_ in set(r["free"]) | set(o["sites"]) if s_ in self.demand
+                                and not (s_ in o["sites"] and self.demand[s_] == B.balls[o["lead"]].net)), key=lambda x: (len(x), x))
                 mm[tier][0] += r["mm"] - r["thin_mm"]
                 mm[tier][1] += r["mm"]
                 lane = {"lead": o["lead"], "joiner": o["joiner"], "join": o["kind"], "layer": L, "site": list(o["sites"][0]),
                         "nodes": [list(q) for q in nd], "thin": r["thin"], "thin_mm": r["thin_mm"], "mm": r["mm"], "side": side,
                         "free": sorted((list(s) for s in r["free"]), key=lambda s: (len(s), s)), "cost": round(r["cost"], 3),
-                        "beside_empty": self._beside(L, nd), "steps": len(nd) - 1}
+                        "beside_empty": self._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
+                        "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
+                        "parts": parts}
                 if o["kind"] == "via":
                     lane["joiner_site"] = list(o["sites"][1])
                 rec["lanes"].append(lane)
-                if r["thin"] != 0:
+                if r["thin"] != 0 and (g["must"] or r["thin"] is None):
                     why = {"balls": [n for n in (o["lead"], o["joiner"]) if n], "must": g["must"], "thin": r["thin"],
                            "thin_mm": r["thin_mm"], "why": "guard" if held.get(g["id"]) else "vias",
                            "held_by": self._holders(S, L, nd, k, g["width"], o)}
@@ -839,12 +860,52 @@ class Planner:
         return sorted(out)
 
 
-def plan(P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None):
+def plan(P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
     """The lanes of B's small supplies. placed: the balls the placing model gave a via (None: all); targets: {net:
     vias} of the [[plane]] nets (None: what their ratio asks); cover: the balls of those nets the placing model reached
     (None: all); cap_fix: model.cap_fix (the capacitors' vias "must" and the sites they close to other nets "closed");
     ghosts: the balls without a net that are planned (placeholders)."""
-    return Planner(P, B, placed, targets, cap_fix, ghosts, cover).run()
+    return Planner(P, B, placed, targets, cap_fix, ghosts, cover, demand).run()
+
+
+def _refree(fix, record):
+    """The sites the lanes still planned keep free: under their lattice points, and beside their steps at class width."""
+    keep = set()
+    for g in record["groups"]:
+        for ln in g["lanes"]:
+            if ln["lead"] in fix["balls"]:
+                keep |= {tuple(s) for s in ln["under"]}
+                for w_, b_ in zip(ln["wide"], ln["beside"]):
+                    if w_:
+                        keep |= {tuple(s) for s in b_}
+    fix["free"] = keep
+    record["free"] = sorted((list(s) for s in keep), key=lambda s: (len(s), s))
+
+
+def thin_out(fix, record, group, at, reach, by, why):
+    """A group's lanes run thin near `at` (a lattice point; None: all the way): the steps within `reach` lattice steps
+    of it are no longer at class width, the sites only they kept free are given back; the lattice points stay the
+    lane's. -> the steps made thin (0: nothing to give there)."""
+    n_ = 0
+    for g in record["groups"]:
+        for ln in g["lanes"]:
+            if fix["groups"].get(ln["lead"]) != group or ln["lead"] not in fix["balls"]:
+                continue
+            nd = ln["nodes"]
+            for i in range(len(nd) - 1):
+                near = at is None or min(max(abs(q[0] - at[0]), abs(q[1] - at[1])) for q in (nd[i], nd[i + 1])) <= reach
+                if ln["wide"][i] and near:
+                    ln["wide"][i] = False
+                    n_ += 1
+            first = next((i for i, w_ in enumerate(ln["wide"]) if w_), None)
+            ln["thin"] = first
+            fix["balls"][ln["lead"]]["wide"] = list(ln["wide"])
+            fix["balls"][ln["lead"]]["thin"] = first
+    if n_:
+        _refree(fix, record)
+        record.setdefault("thinned", []).append({"group": group, "balls": sorted(n for n, k in fix["groups"].items() if k == group),
+                                                 "at": list(at) if at else None, "steps": n_, "by": by, "why": why})
+    return n_
 
 
 def release(fix, record, group, by, why):
@@ -864,14 +925,7 @@ def release(fix, record, group, by, why):
                 if ln.get("joiner") == n:
                     fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
         del fix["groups"][n]
-    keep = set()
-    for g in record["groups"]:
-        if any(n in fix["balls"] for n in g["balls"]):
-            for ln in g["lanes"]:
-                if ln["lead"] in fix["balls"]:
-                    keep |= {tuple(s) for s in ln["free"]}
-    fix["free"] &= keep
-    record["free"] = sorted((list(s) for s in fix["free"]), key=lambda s: (len(s), s))
+    _refree(fix, record)
     for g in record["groups"]:
         if set(g["balls"]) & set(balls):
             g["released"] = True
@@ -891,13 +945,15 @@ def lines(R):
             out.append("  %s%s %s %g%s：%s 孔位 (%s) 朝 %s，%d 步%s，贴空球位 %d 步，清空 %d 个，代价 %g" % (
                 ln["lead"], " + %s（%s）" % (ln["joiner"], "同一过孔" if ln["join"] == "ball" else "线到前者的过孔") if ln["joiner"] else "",
                 g["net"], g["width"], "（必保）" if g["must"] else "", ln["layer"], ",".join(str(x) for x in ln["site"]), ln["side"] or "-",
-                ln["steps"], "" if ln["thin"] == 0 else "（细到边）" if ln["thin"] is None else "（前 %d 步细）" % ln["thin"],
-                ln["beside_empty"], len(ln["free"]), ln["cost"]))
+                ln["steps"], "" if all(ln["wide"]) else "（细到边）" if not any(ln["wide"]) else "（其中 %d 步细）" % sum(1 for w_ in ln["wide"] if not w_),
+                ln["beside_empty"], len(ln["free"]), ln["cost"]) + ("；占了器件要的孔位 %d 个" % len(ln["parts"]) if ln.get("parts") else ""))
     for s in R["short"]:
         out.append("  没到档宽：%s%s：%s%s%s" % ("、".join(s["balls"]), "（必保）" if s["must"] else "",
                                          {"guard": "守卫（别的球要这些孔位）", "vias": "已有的过孔挡着", "no way": "没有路"}[s["why"]],
                                          "；挡它的：" + "、".join(s["held_by"]) if s.get("held_by") else "",
                                          "；卡住它的球：" + "；".join("%s（同 %s）" % (h["ball"], "、".join(h["with"][:4])) for h in s.get("guard", [])) if s.get("guard") else ""))
+    for r in R.get("thinned", []):
+        out.append("  让路走细（线路不动）：%s，%d 步，因为 %s（%s）" % ("、".join(r["balls"]), r["steps"], "、".join(r["by"]), r["why"]))
     for r in R["released"]:
         out.append("  放开（改回普通走线）：%s，因为 %s（%s）" % ("、".join(r["balls"]), "、".join(r["by"]), r["why"]))
     if R["unmatched"]:
