@@ -659,7 +659,7 @@ def _one_side(M, B, site_terms, *owned):
                     M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
 
 
-def _neck_pairs(M, B, site_terms, u, *owned, parts=None):
+def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
     """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
     (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
     _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
@@ -667,7 +667,10 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None):
     for every other net's (a placeholder's too).
     Issue 213, second round (A): a capacitor's own ground via does not count: parts {(net, s, t): [candidate vars]} in
     the placing model (the row is own + other <= 1 + the parts with their supply via at s and ground via at t), and
-    in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row."""
+    in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row.
+    Second round (B): soft (the placing model with the capacitors): each row a cost instead, `soft` per pinch (below
+    one capacitor's gain: a part is never given up for a pair); in the models after it a pair that involves a placed
+    part's via (its supply via at s, or any of its vias at t: B.cap_fix["must"]) takes no row."""
     from Tools.KiCadDesignTools.planning.fanout import neck
     pairs = neck.pinches(B)
     extra = getattr(B, "neck_extra", None) or []
@@ -682,6 +685,7 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None):
                 mine[key].add(var)
     own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
     fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set())
+    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())}
     other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
     for (net, s), ts in sorted(pairs.items()):
         o = own(s, net)
@@ -689,9 +693,13 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None):
             continue
         for t in ts:
             ot = other(t, net)
-            if not ot or (net, s, t) in fixed:
+            if not ot or (net, s, t) in fixed or s in must or t in must:
                 continue
-            M.con(o + ot + [(v, -1.0) for v in (parts or {}).get((net, s, t), [])], -INF, 1.0)
+            row = o + ot + [(v, -1.0) for v in (parts or {}).get((net, s, t), [])]
+            if soft:                                         # (B): a cost, not a rule
+                pv = M.var(ub=1.0, gain=-soft)
+                row.append((pv, -1.0))
+            M.con(row, -INF, 1.0)
     for net, s, ts in extra:
         o = own(tuple(s), net)
         if o:
@@ -1208,7 +1216,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             r = caps.cands[k]
             if r["rail"]["site"] is not None:
                 own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
-        _neck_pairs(M, B, site_terms, u, u, a, parts=own_g)
+        _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
@@ -2491,6 +2499,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 # ---------------------------------------------------------------------------------------------------- one BGA
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
 
 
 def solve_bga(P, B, share_mode, limit, capacity):
