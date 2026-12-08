@@ -1920,6 +1920,19 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     return raw, info
 
 
+ROUTE_END = None      # issue 196 follow-up: time.time() when [solve] route_time runs out (None: no limit)
+
+
+def _route_limit(P):
+    """One path solve's time limit: [solve] time, at most what route_time has left (at least 30 s)."""
+    t = max(30.0, P.solve["time"])
+    return t if ROUTE_END is None else min(t, max(30.0, ROUTE_END - time.time()))
+
+
+def _route_spent():
+    return ROUTE_END is not None and time.time() >= ROUTE_END
+
+
 def route(P, B, raw, ties=(), coupled=()):
     """Vias and layers fixed: each layer's tracks as an integral least-cost flow. -> {layer: {flow: [[a, b, n]]}},
     {layer: {flow: [[node, n]]}} sinks, {ball: node} where each path starts, [balls that found no way], {ball: flow}
@@ -1965,6 +1978,10 @@ def route(P, B, raw, ties=(), coupled=()):
             B._jblock[r["layer"]].add(data.join_strip(raw[r["join"]]["site"], r["site"]))
             B._jside[r["join"]] |= set(join_side(B, tuple(raw[r["join"]]["site"]), tuple(r["site"])))
     route.wide = {}
+    global ROUTE_END
+    rt = P.solve.get("route_time")
+    ROUTE_END = time.time() + float(rt) if rt else None     # issue 196 follow-up: the path step's budget
+    route.cut = []                                           # ... and what it cut off
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' paths, as fixed
@@ -1984,7 +2001,10 @@ def route(P, B, raw, ties=(), coupled=()):
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
         apart, nounit, block, ban, jam = [], set(), set(), set(), {}
         n_w = sum(1 for n in movers if B.balls[n].kind == "track" and B.balls[n].unit)      # issue 178: rounds for crossings
-        for _ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+        for round_ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+            if round_ and _route_spent():                    # issue 196 follow-up: the last layout stands
+                route.cut.append({"layer": L, "what": "rounds", "after": round_})
+                break
             fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
                                                               jam=jam)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
@@ -2059,7 +2079,10 @@ def route(P, B, raw, ties=(), coupled=()):
         made = {tuple(u["pair"]) for u in (un or {}).values()}
         free = ROUTE_INFO[-1].get("objective") if ROUTE_INFO else None
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
-            if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
+            if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)) and _route_spent():
+                reasons[pq[0]] = {"why": "budget", "delta": None}            # issue 196 follow-up
+                route.cut.append({"layer": L, "what": "why_split", "ball": pq[0]})
+            elif pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
                 reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
                                        block, ban, pq, gone, jam)
                 reasons[pq[0]]["delta"] = None if free is None or reasons[pq[0]].get("obj") is None else round(free - reasons[pq[0]].pop("obj"), 3)
@@ -2071,9 +2094,13 @@ def route(P, B, raw, ties=(), coupled=()):
                 route.wide[n] = {"wide": True}
             elif n in B._nowide:
                 route.wide[n] = {"wide": False, "why": "cross"}
+            elif _route_spent():                             # issue 196 follow-up: not asked why
+                route.wide[n] = {"wide": False, "why": "budget"}
+                route.cut.append({"layer": L, "what": "why_thin", "ball": n})
             else:
                 route.wide[n] = dict(why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam), wide=False)
     route.why = reasons
+    ROUTE_END = None
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
@@ -2356,7 +2383,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         M.con([(v, 1.0) for v in pick[k].values()], 1.0, 1.0)
         for n, var in sk[k].items():
             M.con([(var, 1.0)] + [(pick[k][sd], -2.0) for sd in B.rim_sides(L, n) if sd in pick[k]], -INF, 0.0)
-    x, info = M.solve(max(30.0, P.solve["time"]), P.solve["seed"], P.solve["threads"], 1e-6)
+    x, info = M.solve(_route_limit(P), P.solve["seed"], P.solve["threads"], 1e-6)
     ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
         if force is not None or force_wide is not None:
@@ -2463,6 +2490,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(route, "why", {})          # issue 164
+    if P.solve.get("route_time"):                            # issue 196 follow-up
+        out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["placeholders"] = level2
     if getattr(B, "cap_cands", None) is not None:            # issue 76

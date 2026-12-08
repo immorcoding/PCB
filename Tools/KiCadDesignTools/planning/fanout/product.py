@@ -53,7 +53,8 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
-    layer},
+    layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
+    redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}],
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -504,12 +505,13 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
 WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
        "room": "这些过孔位下没有成对出到规则区边的路（几何上不可能）", "cross": "成对排出来会和别的线交叉或两根换边，拆开出",
        "ball": "成对出就有别的球出不来", "time": "路径求解到时间上限", "layout": "成对的路有，排出来仍交叉或掉头（缺陷）",
-       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）"}
+       "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）", "budget": "路径一步的时间（route_time）用完，没问"}
 
 
 THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含占位）出不来", "time": "路径求解到时间上限",
             "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）",
-            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉"}     # issue 178
+            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉",       # issue 178
+            "budget": "路径一步的时间（route_time）用完，没问"}                                # issue 196 follow-up
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
@@ -835,6 +837,8 @@ def _build_bga(P, B, R):
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
+    if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
+        D["route_cut"] = R["route_cut"]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -1497,6 +1501,11 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+    if "route_cut" in D:                                     # issue 196 follow-up
+        w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
+            "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
+                                       "why_split": "问差分对为什么拆开"}[c["what"]], " " + c["ball"] if c.get("ball") else "")
+            for c in D["route_cut"]) or "无"))
     if D.get("ties"):
         w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
             "%s-%s%s" % (t["balls"][0], t["balls"][1], "（斜，经 %s）" % t["site"] if "site" in t else "") for t in D["ties"])))

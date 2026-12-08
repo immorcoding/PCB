@@ -19,6 +19,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
+    route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
+                                     # of its solves at most what is left (at least 30 s while some is left); once it is
+                                     # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
+                                     # last result and the "why not wide / why split" solves are skipped ("why":
+                                     # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
                                      # after the counting solve (and the capacitors) the small supplies alone are decided
                                      # (model.py: at least the count's real balls out; most tracks at their class width,
@@ -485,7 +490,8 @@ PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitc
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
-         "small_first": False}                                                          # issue 188
+         "small_first": False,                                                          # issue 188
+         "route_time": None}                                                            # issue 196 follow-up
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -916,6 +922,9 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    rt = P.solve["route_time"]                               # issue 196 follow-up
+    if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
+        raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
     if P.solve["small_first"] not in (True, False, "after_count", "guided", "must"):      # issue 188
         raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
     st_ = P.cost["small_tight"]
