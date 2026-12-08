@@ -728,6 +728,8 @@ def _build_bga(P, B, R):
         if r.get("site"):
             s = tuple(r["site"])
             d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
+            if s in B.empty_sites:                           # issue 206: on an empty ball position
+                d["via"]["empty"] = True
             by_site[s].append(name)
             b._site = s
         if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
@@ -793,6 +795,8 @@ def _build_bga(P, B, R):
               "nc": sum(b.kind == "nc" for b in B.balls.values()), "out": len(movers) - len(left), "left": len(left),
               "by_layer": {L: by_layer.get(L, 0) for L in B.layers}, "vias": len(vias),
               "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}
+    if B.empty_sites:                                        # issue 206: the vias on empty ball positions
+        totals["empty_vias"] = sum(1 for s in by_site if s in B.empty_sites)
     channels = []
     for c in B.channels:
         rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
@@ -1192,7 +1196,7 @@ def verify(P, prod):
             if d["via"]:
                 s = tuple(d["via"]["site"])
                 at_site[s].append(n)
-                if s not in b.corners() and B.out_sites.get(s) != n:
+                if s not in b.corners() and B.out_sites.get(s) != n and n not in B.empty_sites.get(s, ()):
                     say("ball %s: via site %s is not at one of its corners (nor its outward site)" % (n, s))
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
@@ -1429,6 +1433,8 @@ def verify_small(B, D, vias):
         for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
             fl, width = B.flank(L, min(a, c), max(a, c))
             k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
+            if k > most and most == 0 and any(s_ not in vias for s_, _ in data.ext_side(B, L, min(a, c), max(a, c), sm["width"])):
+                continue                                     # issue 206: beside empty positions, that side free
             if k > most:
                 out.append("small supply %s: at %g through %s-%s on %s between %d vias (its width has room beside %d)" % (
                     n, sm["width"], list(a), list(c), L, k, most))

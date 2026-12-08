@@ -749,7 +749,8 @@ def _draw_bga(P, B, D, pick=False):
                 return {"nw": (n[0] - 1, n[1] - 1), "ne": (n[0], n[1] - 1), "se": (n[0], n[1]), "sw": (n[0] - 1, n[1])}
             return {"nw": (n[0], n[1]), "ne": (n[0] + 1, n[1]), "se": (n[0] + 1, n[1] + 1), "sw": (n[0], n[1] + 1)}
         # issue 173: a placeholder's planned via is there for the lanes as a real via is (the assignment counted it so)
-        there = (lambda k: k in B.at) if pad else (lambda k: k in via_at or k in held)
+        there = (lambda k: k in B.at or (k[0], k[1], 0) in via_at) if pad else (lambda k: k in via_at or k in held)    # 206: a via
+                                                             # on an empty position stands where a pad would
         keep_edge = rpad + s if pad else via_keep            # to a track's edge
         keep_mid = keep_edge + (w + 1) // 2                  # to a track's centre
 
@@ -904,9 +905,17 @@ def _draw_bga(P, B, D, pick=False):
                                 tries[t_] = [g_ if pairs_here[k] else g_ - (old[k] + old[k + 1] + 1) // 2 + (new[k] + new[k + 1] + 1) // 2
                                              for k, g_ in enumerate(tries[t_])]
                                 widths[t_] = new
+                        ext_ab = None                            # issue 206: the side beside empty positions
                         if small_lane and n_tracks == 1 and who.get(0) in small_lane and \
                                 int(a_there) + int(b_there) <= data.max_vias(B, B.balls[who[0]].width, mm(2 * h)):
                             widths = [[small_lane[who[0]]] for _ in widths]      # issue 188: its strip, its width
+                        elif small_lane and n_tracks == 1 and who.get(0) in small_lane and not pad and a_there != b_there:
+                            fl_ = B.flank(L, *key)[0]
+                            for s_, _par in data.ext_side(B, L, key[0], key[1], B.balls[who[0]].width):
+                                if fl_.index(s_) == (1 if a_there else 0):
+                                    ext_ab = fl_.index(s_)
+                            if ext_ab is not None:               # its width, standing off the via towards the empty
+                                widths = [[small_lane[who[0]]] for _ in widths]  # positions (half a pitch beyond the site)
                         ka = kb = keep_mid
                         rim = [q for q in key if B.rim_sides(L, q)] if pad else []
                         if rim:                                  # issue 161: a track that leaves between outward vias
@@ -915,6 +924,10 @@ def _draw_bga(P, B, D, pick=False):
                             ka = max(ka, via_keep + (w + 1) // 2) if oa_ else ka
                             kb = max(kb, via_keep + (w + 1) // 2) if ob_ else kb
                             a_there, b_there = a_there or oa_, b_there or ob_
+                        if ext_ab == 1:                          # issue 206: a via there may stand on the empty
+                            b_there, kb = True, keep_mid - h     # positions, half a pitch beyond the free site
+                        elif ext_ab == 0:
+                            a_there, ka = True, keep_mid - h
                         for t_, gaps in enumerate(tries):
                             span = sum(gaps)
                             da, db = (w - widths[t_][0]) // 2, (w - widths[t_][-1]) // 2     # issue 167: a narrower end lane (175: a wider one)
@@ -939,6 +952,8 @@ def _draw_bga(P, B, D, pick=False):
                                        # issue 177: what the pad or via at each end keeps from a track's edge, the gaps
                                        "ea": ka - (w + 1) // 2 if a_there else None, "eb": kb - (w + 1) // 2 if b_there else None,
                                        "gaps": gaps, "n": n_tracks}
+                        if ext_ab is not None:                   # issue 206: no via at that end
+                            strips[key]["ea" if ext_ab == 0 else "eb"] = None
                         if lo > hi:
                             full.append((n_tracks, a, b2, name, i))
                 if not narrow:

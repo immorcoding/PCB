@@ -425,6 +425,14 @@ def _outward(M, B, L, rows, v):
     between the outward vias beside it (out_caps); on the other layers an outward via stands on the rim node it
     closes."""
     keys = [k for k in B.out_sites if k in v]
+    if L != B.pad_layer:                                     # issue 206: a via on an empty ball position closes its point
+        for k in sorted(k_ for k_ in B.empty_sites if k_ in v):
+            n_ = (k[0], k[1])
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                e = (min(n_, (n_[0] + d[0], n_[1] + d[1])), max(n_, (n_[0] + d[0], n_[1] + d[1])))
+                if rows.get(e):
+                    c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
+                    M.con(rows[e] + [(v[k], c0)], -INF, c0)
     if not keys:
         return
     if L == B.pad_layer:
@@ -887,14 +895,29 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
             m = max_vias(B, k[2], width)
             vq = [v[s] for s in fl if s in v]
             nf = sum(1 for s in fl if s in fixed)
-            if m < 0 or nf > m:
+            ext = [(s_, par) for s_, par in data.ext_side(B, L, a, b, k[2]) if s_ not in fixed] if m == 0 else []
+            if ext:
+                # issue 206: one flank beside empty positions free (of the ones that have such), the other may hold a via;
+                # with a via there the track stands off it towards the empty positions: their strip takes nothing else
+                evs = [v[s_] for s_, _ in ext if s_ in v]
+                if len(evs) == len(ext):                     # (a side no via can take is free anyway)
+                    M.con([(f1, 1.0), (f2, 1.0)] + [(x_, 1.0) for x_ in evs], -INF, float(len(evs)))
+                for s_, par in ext:
+                    other = [q for q in fl if q != s_]
+                    rr = (acc.get("rows") or {}).get(par)
+                    if rr and other and (other[0] in v or other[0] in fixed):
+                        c0 = float(B.caps(L, B.flank(L, *par)[1])[0])
+                        M.con(rr + [(f1, c0), (f2, c0)] + ([(v[other[0]], c0)] if other[0] in v else []), -INF, c0 * (2.0 if other[0] in v else 1.0))
+            elif m < 0 or nf > m:
                 M.ub[f1] = M.ub[f2] = 0.0
             elif m == 1 and len(vq) + nf == 2:
                 M.con([(f1, 1.0), (f2, 1.0)] + [(x, 1.0) for x in vq], -INF, 2.0 - nf)
             elif m == 0:
                 for x in vq:
                     M.con([(f1, 1.0), (f2, 1.0), (x, 1.0)], -INF, 1.0)
-            if acc.get("lane") is not None and k in must_k and 0 <= m < 2 and nf <= m:
+            if acc.get("lane") is not None and k in must_k and ext:          # issue 206: the side beside empty positions
+                M.con([(f1, 1.0), (f2, 1.0)] + [(_lane_z(M, acc, v, s_), -1.0) for s_, _ in ext], -INF, 0.0)
+            elif acc.get("lane") is not None and k in must_k and 0 <= m < 2 and nf <= m:
                 # issue 202: the sites this strip needs free (m 0: both sides; m 1: one of two that could hold a via),
                 # one 0/1 per site over every layer (lane_z), a via there and the site free never both
                 free = [s for s in fl if s not in fixed]
@@ -1653,10 +1676,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
 
         def top_cap(p, q):
             fl, width = B.flank(pad, p, q)
-            cap = B.caps(pad, width)[sum(1 for k in fl if k in B.at)]
+            n_at = sum(1 for k in fl if k in B.at)
+            cap = B.caps(pad, width)[n_at]
+            # issue 206: a via on an empty position beside the strip as a pad there
+            ev = [v[(k[0], k[1], 0)] for k in fl if (k[0], k[1], 0) in B.empty_sites and (k[0], k[1], 0) in v]
+            more = [(x_, float(cap - B.caps(pad, width)[min(2, n_at + 1)])) for x_ in ev]
             if (p, q) in tx:                                               # a chosen tie takes the strip (issue 153)
-                return cap, [(tx[p, q], float(cap))]
-            return cap, []
+                return cap, [(tx[p, q], float(cap))] + more
+            return cap, more
         pad_rows = {}
         if U:
             keys, specs, wts, integ = unit_keys(U)
@@ -1669,6 +1696,17 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         else:
             _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
         _outward(M, B, pad, pad_rows, v)
+        if B.empty_sites:                                    # issue 206: a dog-bone to an empty position fills the strip
+            by_ns = collections.defaultdict(list)             # it crosses on the pad layer
+            for d_ in (a, y, o, ap):
+                for (n_, s_), var in d_.items():
+                    if len(s_) == 3 and s_ in B.empty_sites:
+                        by_ns[n_, s_].append((var, 1.0))
+            for (n_, s_), terms in sorted(by_ns.items()):
+                e = data.empty_cross(B, n_, s_)
+                if pad_rows.get(e):
+                    c0 = float(B.caps(pad, B.flank(pad, *e)[1])[0])
+                    M.con(pad_rows[e] + [(var, c0) for var, _ in terms], -INF, c0)
         big = 4.0 * max(B.top_caps["x"][0], B.top_caps["y"][0])
         for s, terms in arrive.items():
             if s in v:
@@ -1794,6 +1832,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         elif skeys:                                                        # issue 188: the small level
             f, sk_, _ = _flows(M, B, L, classes + skeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in skeys},
                                integer=set(skeys), rows=rows)
+            sterms["rows"] = rows                                          # issue 206: the strips' tracks
             _small_layer(M, B, L, f, sk_, src, skeys, sx, conv, v, sterms)
             for (lead, joiner, sl, sj, LL), v_ in sjn.items():            # a join to the lead's via fills its strip
                 e = data.join_strip(sl, sj)
@@ -1818,6 +1857,21 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                 M.con(rows[e] + [(v_, c0) for v_ in js], -INF, c0)
         _outward(M, B, L, rows, v)
+        if sfix and B.empty_sites and not sfix.get("open"):  # issue 206: a fixed small path beside empty positions with a
+            for n_, r_ in sorted(sfix["balls"].items()):     # via on its other side: their strip takes nothing
+                if r_.get("layer") != L or not r_.get("nodes") or r_["thin"] is None:
+                    continue
+                nd = [tuple(q) for q in r_["nodes"]]
+                for p_, q_ in zip(nd[r_["thin"]:], nd[r_["thin"] + 1:]):
+                    e_ = (min(p_, q_), max(p_, q_))
+                    fl_, width_ = B.flank(L, *e_)
+                    if max_vias(B, B.balls[n_].width, width_) != 0:
+                        continue
+                    for s_, par in data.ext_side(B, L, e_[0], e_[1], B.balls[n_].width):
+                        other = [q for q in fl_ if q != s_ and q in v]
+                        if rows.get(par) and other:
+                            c0 = float(B.caps(L, B.flank(L, *par)[1])[0])
+                            M.con(rows[par] + [(v[other[0]], c0)], -INF, c0)
 
     # a pair leaves on one layer, or neither ball leaves
     for p, q in B.pairs:
@@ -1870,7 +1924,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
                 fl, width = B.flank(r["layer"], min(p_, q_), max(p_, q_))
                 m, vq = max_vias(B, B.balls[n].width, width), [v[k] for k in fl if k in v]
-                if m == 1 and len(vq) == 2:
+                ext = data.ext_side(B, r["layer"], min(p_, q_), max(p_, q_), B.balls[n].width) if m == 0 else []
+                if ext:                                      # issue 206: a side beside empty positions free
+                    ev = [v[s_] for s_, _ in ext if s_ in v]
+                    if len(ev) == len(ext):
+                        M.con([(x_, 1.0) for x_ in ev], -INF, float(len(ev) - 1))
+                elif m == 1 and len(vq) == 2:
                     M.con([(x_, 1.0) for x_ in vq], -INF, 1.0)
                 elif m <= 0:
                     for x_ in vq:

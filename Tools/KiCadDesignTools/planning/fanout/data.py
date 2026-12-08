@@ -1017,7 +1017,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1336,10 +1336,29 @@ def _bga(P, ref, spec, geo, fan):
     if not isinstance(outward, bool):
         raise FanError("%s: outward = %r (true or false)" % (where, outward))
     B.out_sites = {}                                         # issue 161: outward site -> its ball
+    # issue 206: an empty ball position of the field (no ball of any kind there) as a via site (c, r, 0) for the plane
+    # and via-only balls straight beside it (one pitch, a straight dog-bone); one via at most
+    es_ = spec.get("empty_sites", False)
+    if not isinstance(es_, bool):
+        raise FanError("%s: empty_sites = %r (true or false)" % (where, es_))
+    B.empty_sites = {}                                       # (c, r, 0) -> the balls that may use it
+    if es_:
+        for c_ in range(B.ncol):
+            for r_ in range(B.nrow):
+                if (c_, r_) in B.at:
+                    continue
+                who = sorted(B.at[(c_ + dx, r_ + dy)] for dx, dy in OUT.values() if (c_ + dx, r_ + dy) in B.at and
+                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via"))
+                if who:
+                    B.empty_sites[(c_, r_, 0)] = who
+    e_of = {}
+    for k_, who in sorted(B.empty_sites.items()):
+        for n_ in who:
+            e_of.setdefault(n_, []).append(k_)
     for b in B.balls.values():
         if b.kind == "nc":
             continue
-        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}]
+        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}] + e_of.get(b.name, [])
         if b.kind == "plane" and outward and B.area_rect is not None and B.ring(b.c, b.r) == 1:
             for side, (dx, dy) in OUT.items():
                 q = (b.c + dx, b.r + dy)
@@ -1367,7 +1386,7 @@ def _bga(P, ref, spec, geo, fan):
     # via: its copper and the clearance, or its hole and the hole to copper)
     need = max(via + s, via / 2 + hole / 2 + h2c)
     B.clash = []
-    outs = sorted(B.out_sites)
+    outs = sorted(set(B.out_sites) | set(B.empty_sites))      # issue 206: the empty positions' sites too
     for k, o in enumerate(outs):
         ox, oy = B.via_xy(o)
         near = [(i, j) for i in range(o[0] - 1, o[0] + 3) for j in range(o[1] - 1, o[1] + 3) if 0 <= i <= B.ncol and 0 <= j <= B.nrow]
@@ -1674,6 +1693,42 @@ def max_vias(B, width, strip):
         if strip - n * keep - (2 - n) * s / 2 >= width - 1e-9:
             return n
     return -1
+
+
+def ext_side(B, layer, a, b, width):
+    """Issue 206: a strip (a, b) of an inner layer beside a row (column) of empty ball positions: when the two
+    positions beyond one of its flank sites hold no ball (empty_sites on), a track `width` wide fits between the other
+    flank's via and a via at those empty positions (1.5 pitches: the strip and half a pitch more, less what each via
+    keeps from a track's edge) with that flank site free. -> [(the flank site that must stay free, the strip between
+    the two empty positions)] (none, one or two)."""
+    if not B.empty_sites or layer == B.pad_layer:
+        return []
+    R = B.rules
+    keep = max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
+    fl, w_ = B.flank(layer, a, b)
+    if 1.5 * w_ - 2 * keep < width - 1e-9:
+        return []
+    if b[0] != a[0]:                                         # east-west: the sites above and below
+        sides = [(fl[0], (a[0], a[1] - 1), (a[0] + 1, a[1] - 1)), (fl[1], (a[0], a[1] + 1), (a[0] + 1, a[1] + 1))]
+    else:                                                    # north-south: the sites left and right
+        sides = [(fl[0], (a[0] - 1, a[1]), (a[0] - 1, a[1] + 1)), (fl[1], (a[0] + 1, a[1]), (a[0] + 1, a[1] + 1))]
+    out = []
+    for s_, p, q in sides:
+        if all(0 <= x[0] < B.ncol and 0 <= x[1] < B.nrow and x not in B.at for x in (p, q)):
+            out.append((s_, (min(p, q), max(p, q))))
+    return out
+
+
+def empty_cross(B, name, s):
+    """Issue 206: the pad-layer strip a straight dog-bone from ball `name` to the empty position s = (c, r, 0) beside it
+    crosses (the side the two positions' cells share), as (lower, higher)."""
+    b = B.balls[name]
+    dc, dr = s[0] - b.c, s[1] - b.r
+    if dc:
+        i = b.c + 1 if dc > 0 else b.c
+        return ((i, b.r), (i, b.r + 1))
+    j = b.r + 1 if dr > 0 else b.r
+    return ((b.c, j), (b.c + 1, j))
 
 
 def ball_joins(B):
