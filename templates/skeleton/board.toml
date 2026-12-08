@@ -62,7 +62,7 @@ name = "skeleton"
 # single_pin_nets = "<file>.csv" # optional: the named nets allowed one pin (columns net, ref, pin; ref and pin may be
 #                                # empty): sch_check fails on any other single-pin net and on a listed one that is not;
 #                                # the project step then sets ERC's isolated_pin_label to ignore (issue 205)
-# erc_expected = "<file>.csv"    # optional: the ERC messages expected (columns type, ref, pin, e.g. pin_not_driven,U1,AH27);
+# erc_expected = "<file>.csv"    # optional: the ERC messages expected (columns type, ref, pin: an ERC check name, a reference, a pin number);
 #                                # the sch step's ERC gate wants exactly these; without the key, no message at all
 
 [schematic.footprints]           # short name -> library footprint, for the pages (sheet.FP) and cap_sizes
