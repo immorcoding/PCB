@@ -429,7 +429,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
         "small_tight": 0.0}              # issue 188, fourth round: per strip between two vias a best-effort small supply
-                                         # passes (small_first = "must"; 0: none)
+                                         # passes (small_first = "must"; 0: none, no flow of their own; on the
+                                         # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must")        # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
