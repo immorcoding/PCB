@@ -193,7 +193,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # check only holds the board's copper against those placeholders. Solved after
                                      # the real balls (issue 156): those first as with "skip", then the placeholders
                                      # alone, counted, with every real ball's via site and layer fixed
-    skip = ["M4", "M5"]              # (issue 188) balls without a net left out of "plan" (no via, no path: as "skip")
     [[bga.U1.channel]]              # a power channel: an empty row or column; no via on either side of it (hard):
     from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
@@ -911,7 +910,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "skip"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1034,9 +1033,6 @@ def _bga(P, ref, spec, geo, fan):
     B.unconnected = spec.get("unconnected", "skip")
     if B.unconnected not in ("skip", "plan"):
         raise FanError("%s: unconnected = %r (skip or plan)" % (where, B.unconnected))
-    skip = spec.get("skip", [])                              # issue 188: balls without a net left out of "plan"
-    if not isinstance(skip, list) or not all(isinstance(n, str) for n in skip):
-        raise FanError("%s: skip = %r (a list of ball names)" % (where, skip))
     via_only = spec.get("via_only", [])
     for v in via_only:
         if set(v) - {"nets"} or not isinstance(v.get("nets"), list):
@@ -1044,9 +1040,6 @@ def _bga(P, ref, spec, geo, fan):
     B.balls, B.at = {}, {}
     # KiCad names the net of a pin that connects to nothing "unconnected-(<ref>-<pin>-Pad<num>)": a ball without a net
     net_of = {p["num"]: None if (p.get("net") or "").startswith("unconnected-") else p.get("net") or None for p in pads}
-    bad_skip = sorted(n for n in skip if net_of.get(n, "x") is not None)
-    if bad_skip:
-        raise FanError("%s: skip names %s: not balls without a net" % (where, ", ".join(bad_skip)))
     named = [n for t in tracks if isinstance(t, dict) for n in t.get("balls", [])]
     miss = sorted({n for n in named if n not in net_of or net_of[n] is None})
     if miss or len(named) != len(set(named)):                # issue 188: [[track]] balls
@@ -1056,7 +1049,7 @@ def _bga(P, ref, spec, geo, fan):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name
         if b.net is None:
-            if B.unconnected == "plan" and name not in skip:     # a net of its own: a signal ball that draws nothing
+            if B.unconnected == "plan":                     # a net of its own: a signal ball that draws nothing
                 b.kind, b.layers = "placeholder", list(B.sig_layers)
             continue
         # issue 188: the first entry that names the ball in `balls`, else the first whose nets match its net
