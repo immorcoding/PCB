@@ -155,7 +155,7 @@ def overlay(K):
     if neck_.has_neck(B):
         held_ = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], keep_n, "%s %s" % (v["net"], list(q))) for q, v in sorted(K.via_at.items())]
         held_ += [((pos[0] / G, pos[1] / G), None, keep_n, "placeholder %s" % g) for q, (pos, g) in sorted(K.plan_via.items()) if q not in K.via_at]
-        guard = neck_.Guard(B, B.regions, B.necks, held_, B.rules["via"] / 2)
+        guard = neck_.Guard(B, B.regions, B.necks, held_, B.rules["via"] / 2, tracks=neck_.seg_tracks(B, K.segs, G))
     reach = rvia + s_ + h2c + max([x.w for x in K.segs] + [w]) + max(rpad, rvia)
     from Tools.KiCadDesignTools.planning.fanout import caps, product
 
