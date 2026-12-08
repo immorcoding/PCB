@@ -1634,12 +1634,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s, L), var in z.items():
             if n in SB:
                 M.lb[var] = M.ub[var] = 1.0 if tuple(SB[n]["site"]) == s and SB[n]["layer"] == L else 0.0
-        for n, r in sorted(SB.items()):                      # no outward via on their lattice points (issue 161)
-            for q in r.get("nodes") or ():
+        for n, r in sorted(SB.items()) if not sfix.get("open") else ():   # (open: _small_blockers' count)
+            for q in r.get("nodes") or ():                   # no outward via on their lattice points (issue 161)
                 if (q[0], q[1], 0) in v:
                     M.ub[v[(q[0], q[1], 0)]] = 0.0
-        for n, r in sorted(SB.items()):                      # no via beside their class width that leaves it no room
-            if not r.get("nodes") or r["thin"] is None:
+        for n, r in sorted(SB.items()) if not sfix.get("open") else ():
+            if not r.get("nodes") or r["thin"] is None:      # no via beside their class width that leaves it no room
                 continue
             nd = [tuple(q) for q in r["nodes"]]
             for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
@@ -2276,7 +2276,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
 
 def _small_blockers(P, B, raw, rec, kept, limit):
     """Issue 188: the placeholders the small level's paths hold back: the placeholders' count solved once more with the
-    small supplies' nodes and join strips open to them (their vias and layers as before); each one that gets out only so
+    small supplies' nodes and join strips open to them and no via kept off their class width's strips (their own vias
+    and layers as before); each one that gets out only so
     is listed with the small supplies whose paths pass within one lattice step of its via's corners on the layer it took
     (else the nearest such path). -> {"lost", "freed": [ghost], "by": {ghost: [small balls]}, "other": lost and not
     freed, "seconds", "status"}."""
@@ -2285,7 +2286,7 @@ def _small_blockers(P, B, raw, rec, kept, limit):
                   key=lambda n: (B.balls[n].r, B.balls[n].c))
     fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}
-    B._small = dict(sfix, nodes={}, strips={})
+    B._small = dict(sfix, nodes={}, strips={}, open=True)
     try:
         raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
     finally:
@@ -2295,10 +2296,12 @@ def _small_blockers(P, B, raw, rec, kept, limit):
     for n in freed:
         r = raw2[n]
         L = r["layer"]
-        near = set(B.feed(L, tuple(r["site"]))) if r.get("site") and L != B.pad_layer else {(B.balls[n].c, B.balls[n].r)}
+        # where it stands: its ball's lattice point and, with a via, that via's corners (the small supplies' layers are
+        # not the pad layer: a placeholder that now leaves on another layer was held by their points on theirs)
+        near = {(B.balls[n].c, B.balls[n].r)} | (set(B.feed(L, tuple(r["site"]))) if r.get("site") and len(r["site"]) == 2 else set())
         dist = {}
         for m, s in sfix["balls"].items():
-            if s.get("nodes") and s["layer"] == L:
+            if s.get("nodes"):
                 dist[m] = min(max(abs(q[0] - p[0]), abs(q[1] - p[1])) for q in s["nodes"] for p in near)
         close = sorted(m for m, d in dist.items() if d <= 1)
         by[n] = close or sorted(dist, key=lambda m: (dist[m], m))[:1]
