@@ -26,6 +26,11 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    ghost    VS at A1, VT at B1, a ball without a net at A2 (unconnected = "plan"), only L4 to leave on: without
             small_first all leave (the placeholder 1 / 1); with it VS and VT take the two rows of lattice points, the placeholder
             is held back, listed with VS as what holds it.
+   after    (second round, A) three rows, VS at A1, VT at B1, a placeholder at A2, small_first = "after_count": the count
+            with the placeholder is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
+            the placeholder 1 / 1, both small supplies at class width.
+   spare    (D) a signal ball SP1 of a [[group]] with spare = true: kind "placeholder" in the assignment (its own level),
+            drawn by the geometry step as a lead.
    plain    the row case without small_first: no "small_first" in the products.
    refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
 
