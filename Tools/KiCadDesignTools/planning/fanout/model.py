@@ -2448,6 +2448,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
+    seen_k = {}                                              # (ball, type) -> the last culprit candidate
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
@@ -2497,16 +2498,18 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         for k in culprit:                                    # the same type again for the same ball: every candidate of
             t_ = C.cands[k]["type"]                          # that type that closes what this one closed next to it (K178)
             blame[X] = t_
-            if seen[X, t_]:
-                ck = C.cands[k]
-                sites = {q for q, al in ck["forbid"].items() if net not in al and near(B.via_xy(q))}
-                edges = {e for e in ck["edges"] if any(near(B.xy(*q)) for q in e)} if r_.get("layer") == C.layer else set()
+            feats = lambda c_: ({q for q, al in c_["forbid"].items() if net not in al and near(B.via_xy(q))},
+                                {e for e in c_["edges"] if any(near(B.xy(*q)) for q in e)} if r_.get("layer") == C.layer else set())
+            if seen[X, t_]:                                  # what this one and the last culprit both closed there
+                (s1, e1), (s0, e0) = feats(C.cands[k]), feats(C.cands[seen_k[X, t_]])
+                sites, edges = s1 & s0, e1 & e0
                 for j in C.types[t_]["cands"]:
                     cj = C.cands[j]
                     if j not in banned and (any(q in sites and net not in al for q, al in cj["forbid"].items()) or edges & set(cj["edges"])):
                         ban.add(j)
                 row["escalated"] = len(ban) - len(culprit)
             seen[X, t_] += 1
+            seen_k[X, t_] = k
         banned |= ban
         for k in ban:
             ban_for.setdefault(k, X)
