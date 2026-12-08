@@ -157,7 +157,7 @@ channel has a 0/1 variable that picks the side; on one side every site's vias of
 other to at most one less it (`_one_side`: the net's own vias at a site are left out of that sum). In the placing
 model and in the main model (and so in the placeholders' level, which is the main model with the real balls fixed).
 """
-import collections, json, math, os, re, sys, time, warnings
+import collections, itertools, json, math, os, re, sys, time, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -1879,6 +1879,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
     ghosts = [b for b in B.balls.values() if b.kind == "placeholder"]
+    B._ghosts = [b.name for b in ghosts]                    # issue 186: the back-off "path" counts them
     for b in ghosts:
         b.kind = "nc"
     try:
@@ -1996,7 +1997,9 @@ def cap_result(P, B, C, rec, raw):
             why = {}
             if k in ban_for:
                 why["ball"] = "ball %s" % ban_for[k]
-            if vias.get(rs) != T["rail"] or vias.get(gs) != T["gnd"]:
+            if str(k) in rec.get("keep_exit", {}):         # issue 186: a pinned ball's exit on the capacitors' layer
+                why["site"] = "it closes the exit of %s (pinned to %s)" % (rec["keep_exit"][str(k)], C.layer)
+            elif vias.get(rs) != T["rail"] or vias.get(gs) != T["gnd"]:
                 why["site"] = "no via of %s at %s" % (T["rail"] if vias.get(rs) != T["rail"] else T["gnd"], list(rs if vias.get(rs) != T["rail"] else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
@@ -2025,6 +2028,17 @@ def cap_result(P, B, C, rec, raw):
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
+    if rec.get("backoff") == "path":                         # issue 186, second round
+        out["backoff"] = "path"
+        out["keep_exit"] = len(rec.get("keep_exit", {}))
+        if "placeholders" in rec:
+            out["placeholders"] = rec["placeholders"]
+        for d in nots:
+            t_i = type_of.get(d["ref"])
+            n = int(rec.get("tried_type", {}).get(str(t_i), 0)) if t_i is not None else 0
+            d["tried"] = n
+            if d["why"] == "ball":
+                d["text"] += " (%d position%s of its type banned for balls)" % (n, "" if n == 1 else "s")
     return out
 
 
@@ -2228,6 +2242,8 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     B.cap_fix = None
     base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
     base = {n for n in want if is_out(base_raw, n)}
+    if P.caps["backoff"] == "path":                          # issue 186, second round
+        return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
     banned, rounds, given = set(), [], {}
     pitch = min(B.px, B.py)
     cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
@@ -2329,11 +2345,215 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     return placed, pinfo, plan, raw_c, counted, rec
 
 
+CULPRIT_LIST = 6        # issue 186, back-off "path": the placed capacitors tried as a lost ball's culprit
+CULPRIT_TESTS = 24      # issue 186: counting solves at most per lost ball in the culprit search
+
+
+def cap_refs(C, chosen):
+    """The refs the chosen candidates stand for (cap_result's order: per type the cheapest first). -> {candidate: ref}."""
+    out = {}
+    for t_i, T in enumerate(C.types):
+        mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
+        out.update(zip(mine, T["refs"]))
+    return out
+
+
+def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties):
+    """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
+    has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out."""
+    ghosts = list(getattr(B, "_ghosts", []))
+    if not ghosts:
+        return set()
+    for n in ghosts:
+        B.balls[n].kind = "placeholder"
+    try:
+        fixed = {"balls": {n: raw_real.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": ties or [], "coupled": []}
+        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
+    finally:
+        for n in ghosts:
+            B.balls[n].kind = "nc"
+    return {n for n in ghosts if raw2 and (raw2.get(n) or {}).get("layer")}
+
+
+def _pinned_exits(B, C, base_raw):
+    """Issue 186, back-off "path" (5): a signal ball pinned to the capacitors' layer keeps the exit it had without
+    capacitors: a candidate that closes that via site for its net, or closes every lattice edge at all four nodes the
+    via feeds, or stands (signal = true) on another site of that ball, is left out from the start. -> {candidate: ball}."""
+    L = C.layer
+    inc = collections.defaultdict(list)
+    for e in B.edges(L) if L in B.layers else []:
+        inc[e[0]].append(e)
+        inc[e[1]].append(e)
+    out = {}
+    for n in sorted(B.pins):
+        b = B.balls[n]
+        r = base_raw.get(n) or {}
+        if b.kind != "signal" or not b.pin or b.pin.get("layer") != L or r.get("layer") != L or not r.get("site"):
+            continue
+        s = tuple(r["site"])
+        feeds = [q for q in B.feed(L, s) if inc.get(q)]
+        for k, c in enumerate(C.cands):
+            if c.get("signal") and n in c["guard"] and tuple(c["rail"]["site"]) != s:
+                out.setdefault(k, n)
+                continue
+            f = c["forbid"].get(s)
+            if f is not None and b.net not in f:
+                out.setdefault(k, n)
+                continue
+            closed = set(c["edges"])
+            if feeds and all(all(e in closed for e in inc[q]) for q in feeds):
+                out.setdefault(k, n)
+    return out
+
+
+def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ties, is_out):
+    """Issue 186, back-off "path" (1): which placed capacitor keeps X out. The candidates: those that close X's via site
+    of the count without capacitors for its net, then those that close lattice edges of that layer within a pitch of
+    it, then the others within two pitches (nearest first), CULPRIT_LIST at most; each one taken away alone, the count
+    (for a placeholder: the real count and then the placeholders' level) solved again; none brings X back: pairs, then
+    up to [caps] culprits together. -> (the culprit candidates or [], the solves tried, the list)."""
+    b = B.balls[X]
+    r = base_raw.get(X) or {}
+    s = tuple(r["site"]) if r.get("site") else None
+    xy = B.via_xy(s) if s else B.xy(b.c, b.r)
+    pitch = min(B.px, B.py)
+    near = []
+    for k in chosen:
+        c = C.cands[k]
+        d = math.hypot(c["centre"][0] - xy[0], c["centre"][1] - xy[1])
+        if s is not None and s in c["forbid"] and b.net not in c["forbid"][s]:
+            near.append((0, d, k))
+        elif r.get("layer") == C.layer and any(min(math.hypot(B.xy(*q)[0] - xy[0], B.xy(*q)[1] - xy[1]) for q in e) <= pitch + 1e-9
+                                              for e in c["edges"]):
+            near.append((1, d, k))
+        elif d <= 2 * pitch + 1e-9:
+            near.append((2, d, k))
+    cand = [k for _, _, k in sorted(near)][:CULPRIT_LIST]
+    tests = 0
+    for size in range(1, min(P.caps["culprits"], len(cand)) + 1):
+        for combo in itertools.combinations(cand[:CULPRIT_LIST - (size - 1)], size):
+            if tests >= CULPRIT_TESTS:
+                return [], tests, cand
+            tests += 1
+            ch2 = [k for k in chosen if k not in combo]
+            B.cap_fix = cap_fix(C, ch2)
+            raw2, info2 = assign(P, B, share, set(placed), limit, True, plan)
+            if ghost:
+                back = X in _ghost_count(P, B, share, limit, placed, plan, raw2 or {}, info2.get("ties", []))
+            else:
+                back = is_out(raw2, X)
+            if back:
+                B.cap_fix = cap_fix(C, chosen)
+                return list(combo), tests, cand
+    B.cap_fix = cap_fix(C, chosen)
+    return [], tests, cand
+
+
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
+    """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
+    capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
+    culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
+    placed capacitor held (a part whose candidates are all banned is not placed: "ball", the positions banned listed).
+    The balls pinned to the capacitors' layer keep their exit from the start (_pinned_exits). Rounds up to [caps] rounds;
+    still short after them: the nearest capacitor gives way, as before. -> as _caps."""
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    t_cap = data.cap_time(P, limit)
+    base = {n for n in want if is_out(base_raw, n)}
+    ghosts = list(getattr(B, "_ghosts", []))
+    plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
+    gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", [])) if ghosts else set()
+    keep_exit = _pinned_exits(B, C, base_raw)
+    banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    widened = []
+    if "objective" in pinfo:
+        placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned)
+
+    def take(placed_, pinfo_, fallback):
+        ch = pinfo_.pop("caps", [])
+        hd = pinfo_.pop("_held", set())
+        if "objective" not in pinfo_:
+            return fallback
+        pl = {"cover": set(pinfo_["cover"]), "target": dict(pinfo_["vias"])} if "cover" in pinfo_ else None
+        return placed_, pinfo_, pl, ch, hd
+    placed, pinfo, plan, chosen, held = take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
+    first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
+    for rnd in range(P.caps["rounds"] + 1):
+        B.cap_fix = cap_fix(C, chosen)
+        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+        got = {n for n in want if is_out(raw_c, n)}
+        lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
+        row = {"round": rnd, "placed": len(chosen), "out": len(got), "of": len(base), "lost": lost,
+               "place": first if rnd == 0 else {}, "count": {k: counted[k] for k in ("status", "seconds")}}
+        glost = []
+        if not lost and ghosts:
+            gout = _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", []))
+            glost = sorted(gbase - gout, key=lambda n: (B.balls[n].r, B.balls[n].c))
+            row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
+        rounds.append(row)
+        X = lost[0] if lost else (glost[0] if glost else None)
+        if X is None or rnd == P.caps["rounds"]:
+            break
+        refs = cap_refs(C, chosen)
+        culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
+        row.update(ball=X, tests=tests, listed=[refs.get(k) for k in listed])
+        if not culprit:                                      # none found: the nearest placed one
+            if not listed:
+                break
+            culprit = listed[:1]
+            row["nearest"] = True
+        row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
+        banned |= set(culprit)
+        for k in culprit:
+            ban_for[k] = X
+        others = [k for k in chosen if k not in culprit]
+        placed2, pinfo2 = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), fix=others)
+        placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
+        row["after"] = len(chosen)
+    for which in ("real", "placeholder"):                    # still short after the rounds: give way, nearest first
+        while chosen:
+            B.cap_fix = cap_fix(C, chosen)
+            raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+            lost = sorted(base - {n for n in want if is_out(raw_c, n)})
+            if which == "placeholder" and not lost and ghosts:
+                lost = sorted(gbase - _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", [])))
+            elif which == "placeholder":
+                lost = []
+            if not lost:
+                break
+            bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
+            k = min(chosen, key=lambda k: (math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
+            chosen = [j for j in chosen if j != k]
+            given[k] = lost[0]
+            rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0]})
+    B.cap_fix = cap_fix(C, chosen)
+    raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+    got = {n for n in want if is_out(raw_c, n)}
+    for r_ in rounds:
+        if r_["round"] == "give":
+            r_["out"] = len(got)
+    by_type = collections.Counter(C.cands[k]["type"] for k in ban_for)
+    rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
+           "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
+           "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
+           "backoff": "path", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
+    if ghosts:
+        rec["placeholders"] = {"baseline": len(gbase)}
+    rec["bound"] = {"count": first.get("caps_bound"), "proven": bool(first.get("caps_proven"))}
+    rec["tried"] = {}
+    rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
+    rec["widened"] = widened
+    rec["seconds"] = round(time.time() - t0, 1)
+    B.cap_fix = cap_fix(C, chosen)
+    return placed, pinfo, plan, raw_c, counted, rec
+
+
 WIDEN_PASSES = 2        # issue 186: passes of unpruning the types left short (and their neighbours)
 WIDEN_MAX = 3           # issue 186: no further pass once the candidates are this many times what the build gave
 
 
-def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
+def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned=frozenset()):
     """Issue 186, [caps] solve = "count": the types the placing model left short get every candidate ([caps] prune
     no longer applies to them: caps.widen), with the other types of their rails; a second pass also the types of the
     placed capacitors whose squares meet a candidate of a short type. Each pass solves the placing model again from
@@ -2367,7 +2587,7 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo):
         if not new:
             out.append({"types": todo, "new": 0, "seconds": secs})
             break
-        placed2, pinfo2 = place(P, B, share, t_cap, C, set(), keep=(placed0, pinfo0), warm=chosen)
+        placed2, pinfo2 = place(P, B, share, t_cap, C, set(banned), keep=(placed0, pinfo0), warm=[k for k in chosen if k not in banned])
         got = len(pinfo2.get("caps", [])) if "objective" in pinfo2 else -1
         out.append({"types": todo, "new": new, "seconds": secs, "placed": got, "bound": pinfo2.get("caps_bound"),
                     "proven": pinfo2.get("caps_proven")})
