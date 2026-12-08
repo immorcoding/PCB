@@ -2443,6 +2443,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", [])) if ghosts else set()
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
+    seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
     widened = []
     if "objective" in pinfo:
@@ -2482,10 +2483,22 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             culprit = listed[:1]
             row["nearest"] = True
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
-        banned |= set(culprit)
-        for k in culprit:
-            ban_for[k] = X
-        others = [k for k in chosen if k not in culprit]
+        ban = set(culprit)
+        r_ = base_raw.get(X) or {}
+        xy = B.via_xy(tuple(r_["site"])) if r_.get("site") else B.xy(B.balls[X].c, B.balls[X].r)
+        pitch = min(B.px, B.py)
+        for k in culprit:                                    # the same type again for the same ball: every candidate of
+            t_ = C.cands[k]["type"]                          # that type within two pitches of it (K178)
+            blame[X] = t_
+            if seen[X, t_]:
+                ban |= {j for j in C.types[t_]["cands"] if j not in banned and
+                        math.hypot(C.cands[j]["centre"][0] - xy[0], C.cands[j]["centre"][1] - xy[1]) <= 2 * pitch + 1e-9}
+                row["escalated"] = len(ban) - len(culprit)
+            seen[X, t_] += 1
+        banned |= ban
+        for k in ban:
+            ban_for.setdefault(k, X)
+        others = [k for k in chosen if k not in ban]
         placed2, pinfo2 = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), fix=others)
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
         row["after"] = len(chosen)
@@ -2501,7 +2514,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             if not lost:
                 break
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
-            k = min(chosen, key=lambda k: (math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
+            pool = [j for j in chosen if C.cands[j]["type"] == blame.get(lost[0])] or chosen     # its culprit's type first
+            k = min(pool, key=lambda k: (math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
             chosen = [j for j in chosen if j != k]
             given[k] = lost[0]
             rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0]})
