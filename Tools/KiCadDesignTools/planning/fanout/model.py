@@ -2518,7 +2518,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
         return _solve_bga(P, B, share_mode, limit, capacity)
     rounds, nf = [], len(FAULTS)
     best = None
-    worse = lambda o: (len(o["lost"]) + len(o["no_via"]), len(o.get("caps", {}).get("not", [])))
+    worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["placeholders"]["of"] - o["placeholders"]["out"] if o.get("placeholders") else 0),
+                       len(o.get("caps", {}).get("not", [])))            # a required no-net ball counts as a ball
     while True:
         t0 = time.time()
         del FAULTS[nf:]
