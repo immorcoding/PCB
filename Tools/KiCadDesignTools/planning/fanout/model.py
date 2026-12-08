@@ -170,6 +170,13 @@ small supplies' paths as flows of their own (small_name). The solve with the cos
 own assignment is kept ("kept": "small"). With placeholders left, their count is solved once more with the small
 supplies' points open (`_small_blockers`): those that get out only so are listed with the small supplies whose paths
 pass within one step of their via's corners.
+[solve] small_first = "after_count" (issue 188, second round; the placeholders, spare balls among them, count like the
+real balls): after the real balls' count, the real balls and the placeholders are counted together, nothing fixed, the
+real balls' own count held (`floor`): N. The small level then has the placeholders in it too, free to move, each out
+worth SMALL_GHOST (above every small-supply term; a hard row "at least N" gave HiGHS no solution in 300 s, K187); the
+solve with the costs holds them where the small level put them (`hold`: their room is kept), and their own level
+decides them again; its layer solve ([cost] layer) runs at its time limit too (C). Without a small-level solution the
+solve with the costs runs as before (no placeholders in it) and the small supplies are routed like other tracks.
 """
 import collections, json, math, os, re, sys, time, warnings
 

@@ -1587,6 +1587,15 @@ def report(P, prod, problems=()):
                   "最优" if lv.get("status") == 0 else "到时限" if lv.get("status") == 1 else lv.get("message", "-"),
                   lv.get("seconds", "-"), lv.get("vars", "-"), lv.get("count", "-"), lv.get("thin", "-"), lv.get("thin_mm", "-"),
                   lv.get("mm", "-"), {"cost": "带代价的解", "small": "小电源一级自己的解（带代价的解没够数）", "count": "计数解"}.get(Q.get("kept"), Q.get("kept"))))
+            if lv.get("total"):                              # "after_count": N and what is short of it, said aloud
+                T_ = lv["total"]
+                ph = (D["solve"].get("placeholders") or {})
+                n_ph = T_["count"] - (D["solve"].get("real") or {}).get("out", 0)
+                w("  after_count：真实球和无网络球一起的个数 N = %d（其中无网络球 %d；%s，%s s）；小电源一级里留下无网络球 %s；"
+                  "最后无网络球出去 %s / %s%s" % (
+                      T_["count"], T_["ghosts"], "已证明" if T_["status"] == 0 else "到时限，界 %s" % T_.get("bound"), T_["seconds"],
+                      lv.get("ghosts", "-（这一级没有解）"), ph.get("out"), ph.get("of"),
+                      "，比 N 少 %d 个：%s" % (n_ph - ph["out"], "、".join(ph.get("left") or [])) if ph.get("out") is not None and ph["out"] < n_ph else ""))
             if Q["joined"]:
                 w("  并线：" + "，".join("%s ← %s（%s）" % (a, b_, "同一过孔" if k == "ball" else "线到前者的过孔") for a, b_, k in Q["joined"]))
             if Q["thin"]:
