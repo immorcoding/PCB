@@ -368,7 +368,9 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
-        "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
+        "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
+        "small_tight": 0.0}              # issue 188, fourth round: per strip between two vias a best-effort small supply
+                                         # passes (small_first = "must"; 0: none)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must")        # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
@@ -831,8 +833,12 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if P.solve["small_first"] not in (True, False, "after_count", "guided"):      # issue 188
-        raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\" or \"guided\")" % (fan_path, P.solve["small_first"]))
+    if P.solve["small_first"] not in (True, False, "after_count", "guided", "must"):      # issue 188
+        raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
+    st_ = P.cost["small_tight"]
+    if isinstance(st_, bool) or not isinstance(st_, (int, float)) or st_ < 0:
+        raise FanError("%s: [cost] small_tight = %r (a number >= 0)" % (fan_path, st_))
+    P.cost["small_tight"] = float(st_)
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
