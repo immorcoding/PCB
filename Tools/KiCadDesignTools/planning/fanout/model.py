@@ -189,9 +189,12 @@ class Lp:
                 self.rows.append(m), self.cols.append(v), self.vals.append(k)
         self.lo.append(lo), self.hi.append(hi)
 
-    def solve(self, limit, seed, threads, abs_gap, hard=False):
+    def solve(self, limit, seed, threads, abs_gap, hard=None):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
-        limit in the presolve of a large model (K172)."""
+        limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
+        same solve, only stopped from outside when it overruns)."""
+        if hard is None:
+            hard = float(limit) >= HARD_MIN
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
@@ -231,6 +234,7 @@ def _milp_child(args, q):
 
 
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
+HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
 
 def _milp_hard(args, limit):

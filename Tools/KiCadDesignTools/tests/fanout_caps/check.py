@@ -254,6 +254,40 @@ def synthetic186(root, bad):
     return got
 
 
+def synthetic186c(root, bad):
+    """Issue 186, third round: [caps] gap (pad copper gap instead of courtyards: both parts placed closer than their
+    courtyards allow, the pads at least gap apart, pad centre to via reported), [caps] clear (no signal leaves on the
+    capacitors' layer L4 in the centre square; a [[pin]] to L4 wins and is listed)."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nstub_max = 0.75\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    d, code, prod, _ = run(root, "gap", BLOCK, fan('refs = ["C1", "C2"]', caps_=cp),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 2 or not K["totals"].get("pad_via"):
+        bad.append("gap: placed %d, pad_via %s (want 2, reported)" % (K["totals"]["placed"], K["totals"].get("pad_via")))
+    else:
+        a, b = ([caps.Box(p["box"]["centre"], p["box"]["u"], p["box"]["v"], *p["box"]["half"]) for p in (r["rail_pad"], r["gnd_pad"])]
+                for r in K["placed"])
+        dmin = min(x.seg_dist(q0, q1) for x in a for y in b for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
+        if dmin < 0.15 - 1e-6:
+            bad.append("gap: pads %.3f apart (gap 0.15)" % dmin)
+        gc, gp, _ = geometry.run(d, quiet=True)
+        if gc != 0 or gp["bga"]["U1"]["problems"]:
+            bad.append("gap: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+        got["gap"] = "pads %.3f apart, pad to via %s" % (dmin, K["totals"]["pad_via"])
+    cl = '[caps]\nsolve = "count"\nclear = 5.0\n'
+    for name, pin in (("clear", ""), ("clearpin", '\n[[pin]]\nbga = "U1"\nballs = ["A2"]\nlayer = "L4"\n')):
+        d, code, prod, _ = run(root, name, SMALL, fan(caps_=cl) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        c_ = D["capacitors"].get("clear") or {}
+        on4 = sorted(n for n, r in D["balls"].items() if r.get("layer") == "L4" and r.get("kind") == "signal")
+        want = ["A2"] if pin else []
+        if on4 != want or not c_.get("off") or c_.get("pinned", []) != want or D["totals"]["left"]:
+            bad.append("%s: on L4 %s, clear %s, left %d (want %s on L4, the rest off, none left)" % (name, on4, c_, D["totals"]["left"], want))
+        got[name] = "%d off L4, pinned %s" % (len(c_.get("off", [])), c_.get("pinned"))
+    return got
+
+
 def synthetic186b(root, bad):
     """Issue 186, second round: [caps] backoff = "path" on the `ball` arrays (FIVE): SX's one open via site is the one
     the row capacitor needs. One culprit banned brings SX back (path1, a ground ball west lets the part move); without
@@ -345,7 +379,9 @@ def main(argv):
         got = {} if "--only186" in argv else synthetic(root, bad)
         if "--path" not in argv:
             got.update(synthetic186(root, bad))
-        got.update(synthetic186b(root, bad))
+        if "--third" not in argv:
+            got.update(synthetic186b(root, bad))
+        got.update(synthetic186c(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -356,10 +392,10 @@ def main(argv):
         return 1
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
-          "pinned gone (%s); cap_share %s / %s; rk3568 %s" % (
+          "pinned gone (%s); cap_share %s / %s; gap (%s), clear (%s), clear with a pin (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), "-", got.get("noshare"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
