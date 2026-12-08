@@ -452,8 +452,10 @@ class Field:
             d = math.hypot(p[0] - pos[0], p[1] - pos[1])
             if d > reach or k not in best:
                 continue
-            join = 2 * min([CAP / 2] + [pt_seg(v[0], pos, p) - v[2] for v in hs])
-            w = min(best[k], join)
+            if d <= rpad + best[k] / 2 + 1e-9:               # the strip itself reaches the pad
+                w = best[k]
+            else:                                            # else a short way to it, narrowed by holes beside it
+                w = min(best[k], 2 * min([CAP / 2] + [pt_seg(v[0], pos, p) - v[2] for v in hs]))
             if (w, k) > (top[0], top[1] or (0, 0)):
                 top = (w, k)
         return top
