@@ -2649,6 +2649,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
                     break
                 raw, level2 = placeholders(P, B, raw_real, rec, kept, limit)
                 gave.append({"round": rnd, "out": level2["out"], "changed": n_})
+                _say("placeholders round %d: %d / %d out after %d changes" % (rnd, level2["out"], level2["of"], n_))
                 if level2["out"] < level2["of"]:
                     level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
             if gave:
@@ -3102,8 +3103,14 @@ def _lane_holders(B, fix, R, fewer):
     return pick
 
 
+def _say(text):
+    """A progress line of the lanes' steps (stderr; the products do not hold it)."""
+    print("[lanes %s] %s" % (time.strftime("%H:%M:%S"), text), file=sys.stderr, flush=True)
+
+
 LANE_REACH = 2           # a lane gives way: its steps within this many lattice steps of the ball run thin
 LANE_GIVE = 3            # ... the groups tried per ball (thin first, then released, the nearest first)
+LANE_GIVE_TIME = 120.0   # ... seconds of counts in all for the real balls (each ball tried once)
 LANE_GHOST_ROUNDS = 3    # ... rounds of the placeholders' level with lanes giving way
 
 
@@ -3127,11 +3134,14 @@ def _lanes_give(P, B, lost, test, why):
     if not fix or R is None or fix.get("free") is None:
         return []
     back = []
+    st = B.__dict__.setdefault("_lane_gave", {"tried": set(), "seconds": 0.0})
     for X in lost[:LANE_GIVE]:
         at = (B.balls[X].c, B.balls[X].r)
         near = _lane_groups_near(B, fix, at, LANE_NEAR)
-        if not near:
+        if not near or X in st["tried"] or st["seconds"] >= LANE_GIVE_TIME:      # each ball once, within the time
             continue
+        st["tried"].add(X)
+        t_x = time.time()
         saved = copy.deepcopy((fix, R))
         ok = bool(sum(lanes.thin_out(fix, R, g, at, LANE_REACH, [X], why) for g in near)) and test(X)
         for g in near[:LANE_GIVE] if not ok else ():
@@ -3145,6 +3155,8 @@ def _lanes_give(P, B, lost, test, why):
             for old, new in zip((fix, R), saved):
                 old.clear()
                 old.update(new)
+        st["seconds"] += time.time() - t_x
+        _say("lanes give way for %s: %s, %.0f s" % (X, "back" if ok else "no", time.time() - t_x))
     return back
 
 
@@ -3170,7 +3182,9 @@ def _lanes_first(P, B, share, limit, out):
         chosen_d = pinfo_d.get("caps", [])
         demand = {tuple(s_): net for s_, net in sorted(cap_fix(C, chosen_d)["must"], key=str)}
         parts0 = {"placed": len(chosen_d), "sites": len(demand), "seconds": round(time.time() - t_d, 1)}
+    _say("parts without lanes: %s" % parts0)
     res = lanes.plan(P, B, ghosts=ghosts_, demand=demand)
+    _say("planned: %s" % {k: res["record"][k] for k in ("planned", "tracks", "share")})
     fix, R = res["fix"], res["record"]
     B._lane_record = R
     rec = {"status": 0, "message": "lanes", "seconds": R["seconds"], "vars": 0, "cons": 0, "lanes": R,
@@ -3708,6 +3722,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         if gave_l:
             row["lanes_gave"] = gave_l
         rounds.append(row)
+        if getattr(B, "_lane_record", None) is not None:
+            _say("parts round %s: %s" % (rnd, {k: row[k] for k in ("placed", "out", "of", "lost", "placeholders") if k in row}))
         glost = [n for n in glost if n not in unresolved]    # a placeholder no part keeps out: left to its level
         X = lost[0] if lost else (glost[0] if glost else None)
         if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
