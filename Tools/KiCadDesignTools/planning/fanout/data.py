@@ -1072,18 +1072,22 @@ def _bga(P, ref, spec, geo, fan):
     if any(d["reach"] for d in B.planes) and spec.get("tie") is None:
         raise FanError("%s: a [[bga.%s.plane]] with reach >= 1 joins balls by ties: `tie` (their width) is missing" % (where, ref))
     # power channels
-    B.closed, B.channels, B.avoid = set(), [], set()
+    B.closed, B.channels, B.avoid, B.one_side = set(), [], set(), []
     for ch in spec.get("channel", []):
         a, e = B.pos(_need(ch, "from", where + " channel")), B.pos(_need(ch, "to", where + " channel"))
         if a[0] != e[0] and a[1] != e[1]:
             raise FanError("%s: channel %s-%s is neither a row nor a column" % (where, ch["from"], ch["to"]))
         mode = ch.get("mode", "closed")
-        if mode not in ("closed", "avoid"):
-            raise FanError("%s: channel %s-%s: mode %r (closed or avoid)" % (where, ch["from"], ch["to"], mode))
+        if mode not in ("closed", "avoid", "one_side"):
+            raise FanError("%s: channel %s-%s: mode %r (closed, avoid or one_side)" % (where, ch["from"], ch["to"], mode))
         cells = [(c, r) for c in range(min(a[0], e[0]), max(a[0], e[0]) + 1) for r in range(min(a[1], e[1]), max(a[1], e[1]) + 1)]
         sites = sorted({(c + di, r + dj) for c, r in cells for di, dj in CORNERS.values()})
         rec = {"from": ch["from"], "to": ch["to"], "cells": cells, "sites": sites, "balls": sorted(B.at[q] for q in cells if q in B.at)}
-        if mode == "avoid":                                 # soft (issue 153): open, at a cost per site with a via
+        if mode == "one_side":                              # issue 196: one side of its two rows of sites (neck.py)
+            from Tools.KiCadDesignTools.planning.fanout import neck
+            rec.update(neck.one_side(B, ch, cells, sites, where))
+            B.one_side.append(rec)
+        elif mode == "avoid":                                 # soft (issue 153): open, at a cost per site with a via
             B.avoid |= set(sites)
             rec["mode"] = "avoid"
         else:
@@ -1107,16 +1111,9 @@ def _bga(P, ref, spec, geo, fan):
                     hit.append((i, j))
                     B.reserved.setdefault((i, j), set()).add(rv_["net"])
         B.reserves.append({"net": rv_["net"], "rect": [x0_, y0_, x1_, y1_], "sites": hit})
-    # blocks of the plane nets
-    B.blocks = []
-    for bl in spec.get("block", []):
-        net = _need(bl, "net", where + " block")
-        if "rect" in bl:
-            x0_, y0_, x1_, y1_ = bl["rect"]
-            poly = [(x0_, y0_), (x1_, y0_), (x1_, y1_), (x0_, y1_)]
-        else:
-            poly = [tuple(p) for p in _need(bl, "poly", where + " block")]
-        B.blocks.append({"net": net, "poly": poly, "margin": float(bl.get("margin", 0.0))})
+    # blocks of the plane nets (issue 196: several shapes, layer, gap, neck; neck.py)
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    B.blocks, B.regions, B.necks = neck.blocks(P, B, spec.get("block", []), where)
     # line groups -> flow classes (a group with sides or a target of its own is a flow of its own)
     B.groups, B.classes = [], [{"name": "", "sides": list(B.sides), "target": None}]
     for g in fan.get("group", []):
@@ -1172,7 +1169,7 @@ def _bga(P, ref, spec, geo, fan):
         if b.kind == "plane":
             bl = [k for k in B.blocks if k["net"] == b.net]
             if bl and b.sites:
-                ins = [s for s in b.sites if any(_inside(k["poly"], B.via_xy(s), k["margin"]) for k in bl)]
+                ins = [s for s in b.sites if any(neck.in_block(k, B.via_xy(s)) for k in bl)]
                 if ins:
                     b.sites = ins
                 else:
@@ -1239,6 +1236,8 @@ def _bga(P, ref, spec, geo, fan):
                     if not b.layers:
                         raise FanError("%s: ball %s: a via site but only the pad layer to leave on" % (pw, b.name))
             B.pins.append(b.name)
+    if B.one_side:                                           # issue 196: a one-sided channel needed on both sides
+        neck.must(B, where)
     # what cannot work at all (a ball of a [[plane]] net without a site may be tied to a neighbour, or is listed)
     for b in B.balls.values():
         if b.kind in ("plane", "track") and not b.sites and not (b.kind == "plane" and b.policy is not None):

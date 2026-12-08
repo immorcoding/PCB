@@ -1,0 +1,231 @@
+"""Regression benchmark for issue 196: the supplies' copper blocks under a BGA (planning/fanout/neck.py), the
+one-sided power channel (data.py, model.py, product.py), the widest way out as the geometry step's self-check item and
+the fan-out check's item `neck`, and the fill (fill.py) that keeps to both.
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_neck.check
+
+Self-contained: small arrays written to a temp folder; pitch 0.65, pads 0.30, the rule area's values track 0.09,
+clearance 0.09, via 0.30 / 0.15, hole to copper 0.2, so a hole round another net's via is max(0.15 + 0.09, 0.075 + 0.2)
+= 0.275 (from the rule values, not written in the tool). Ball (c, r) is "<row letter><c + 1>", a via site (i, j) the
+cell corner between columns i - 1, i and rows j - 1, j; the field's edge is the rectangle through the outermost row of
+via sites. Nothing is written into the repository.
+
+1. WIDTHS (8 x 7 array, all GND but VA at C6; VA's via at site (6, 3); its block the whole field; GND vias by hand,
+   neck.judge):
+     both    GND vias on every site of rows j = 2 and 5 (i = 1 .. 7): VA's via sits in a channel whose two rows of
+             sites (j = 3, 4) are empty: 3 pitches between the vias, 1.95 - 2 x 0.275 = 1.3 + 0.65 - 0.55 = 1.40
+     one     rows j = 2 and 4: one row of sites empty, 1.3 - 0.55 = 0.75
+     ring    the eight sites round VA's via: out between two vias one pitch apart, 0.65 - 0.55 = 0.10
+     gap     no via; VA's block two rectangles (one strip 1.3 high along row j = 3 from beyond the west edge to i = 7,
+             cut in two at i = 4: the cut is no edge), VB's block above it and VC's below, each sharing an edge with
+             it, gap 0.2: VA keeps 0.1 off each, 1.3 - 0.2 = 1.10
+2. ONE_SIDE refused: row D (8 x 7, D2-D7) one_side for VA with a GND ball above it pinned to its SE site and one below
+   pinned to its NE site (both on the channel's sides, plane balls of no [[plane]] entry: each needs its via there):
+   data refused (exit 2) naming the channel and both balls.
+3. ONE_SIDE solved (tests/fanout's 8 x 8 with row D one_side for VA instead of closed, row G closed): the product
+   check passes (no channel with other nets' vias on both sides), 18 / 18 out, no shared via (VA's balls take their
+   own row of sites south of the channel), the S side free (only VA's vias there), and the record lists no ball left
+   beside it.
+4. FILL (6 x 6, GND but VA at C3 with its via at (2, 2); VA's block a strip 1.3 high along site row 2 from beyond the
+   west edge to i = 3, neck 0.6; row D2-D5 one_side for VA, the assignment's free side S; GND [[plane]] fill = true):
+   (1, 2) between VA's via and the edge is not filled (`neck`: VA would keep 0.65 - 0.275 = 0.375 beside it); the S
+   side (j = 4) not (`channel`); (1, 1) and (1, 3) on the strip's two edges are filled (VA keeps 1.3 - 2 x 0.275 =
+   0.75 between them); the geometry step draws it with no finding and gives VA 0.75.
+5. CHECK (tests/fanout_check's 5 x 5 board, VA's two vias at (4, 2) and (4, 4); VA's block two strips 0.65 high
+   round them from x = 0.65 to beyond the east edge, `rects`): each via 0.65 (the strip), so neck 0.6 passes and neck
+   0.7 fails the item `neck` with both vias listed (least 0.65).
+And without the new keys nothing changes: the other fan-out benchmarks' expected numbers (tests/fanout,
+fanout_geom, fanout_fill, fanout_check, fanout_caps, fanout_wide) are the ones before issue 196.
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import json, os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import data, fill, geometry, neck, product
+
+P_ = 0.65
+BOARD = """[board]
+name = "neck"
+[layers]
+roles = ["signal", "ground", "signal", "signal", "power", "signal"]
+[power]
+ground = "GND"
+nets = ["VA", "VB", "VC"]
+"""
+FAN = 'geo = "geo.json"\n[bga.U1]\nbone = 0.254\ntie = 0.254\nstub = 0.3\n%s'
+ROWS = "ABCDEFGH"
+
+
+def folder(root, name, rows, bga="", balls=None, channels=None):
+    """A folder with a hand-written assignment (as tests/fanout_geom/prefs.py, more rows)."""
+    d = os.path.join(root, name)
+    os.makedirs(d)
+    cells = [r.split() for r in rows]
+    ncol, nrow = len(cells[0]), len(cells)
+    pads = [{"ref": "U1", "num": "%s%d" % (ROWS[r], c + 1), "layers": ["L1"], "r": 0.15, "net": net,
+             "pos": [round(20 + (c - (ncol - 1) / 2) * P_, 4), round(20 + (r - (nrow - 1) / 2) * P_, 4)]}
+            for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
+    hx, hy = ((ncol - 1) / 2 + 2) * P_, ((nrow - 1) / 2 + 2) * P_
+    geo = {"pads": pads, "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": 0.1016, "clr": 0.09, "via": [0.30, 0.15]}},
+                                   "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+           "areas": {"BGA_MCU": {"rect": [round(20 - hx, 4), round(20 - hy, 4), round(20 + hx, 4), round(20 + hy, 4)]}}}
+    json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
+    open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(BOARD)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(FAN % bga)
+    B = {p["num"]: {"via": None, "layer": None, "nodes": None, "exit": None} for p in pads}
+    for n, d_ in (balls or {}).items():
+        B[n].update(d_)
+    D = {"balls": B, "no_via": [], "crossings": [], "pairs": []}
+    if channels is not None:
+        D["channels"] = channels
+    json.dump({"tool": "planning.fanout.assign", "version": product.VERSION, "bga": {"U1": D}},
+              open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
+    return d
+
+
+def widths(root, bad, said):
+    grid = ["GND " * 8] * 7
+    grid = [r.split() for r in grid]
+    grid[2][5] = "VA"
+    rows = [" ".join(r) for r in grid]
+    whole = '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, -9, 9, 9]\nneck = 0.6\n'
+    d = folder(root, "widths", rows, bga=whole)
+    P = data.load(d)
+    B = P.bgas["U1"]
+    R = neck.keep_of(B)
+    va = [(B.site_xy(6, 3), "VA", R, "VA C6")]
+    g = lambda sites: [(B.site_xy(*s), "GND", R, "GND %s" % list(s)) for s in sites]
+    got = {}
+    for name, sites in (("both", [(i, j) for i in range(1, 8) for j in (2, 5)]),
+                        ("one", [(i, j) for i in range(1, 8) for j in (2, 4)]),
+                        ("ring", [(6 + di, 3 + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj])):
+        r = neck.judge(B, B.regions, B.necks, va + g(sites), B.rules["via"] / 2)[0]
+        got[name] = r["least"]
+    if (got["both"], got["one"], got["ring"]) != (1.4, 0.75, 0.1):
+        bad.append("widths both / one / ring: %r, by hand 1.40 / 0.75 / 0.10" % got)
+    # the gap: VA's strip (rows j = 2 .. 4 of sites, 1.3 high) in two pieces, VB above, VC below, gap 0.2
+    y2, y4 = B.site_xy(0, 2)[1], B.site_xy(0, 4)[1]
+    xc, x7 = B.site_xy(4, 0)[0], B.site_xy(7, 0)[0]
+    blocks = ('[[bga.U1.block]]\nnet = "VA"\nrects = [[-9, %g, %g, %g], [%g, %g, %g, %g]]\ngap = 0.2\nneck = 0.6\n'
+              '[[bga.U1.block]]\nnet = "VB"\nrect = [-9, -9, 9, %g]\ngap = 0.2\n'
+              '[[bga.U1.block]]\nnet = "VC"\nrect = [-9, %g, 9, 9]\ngap = 0.2\n') % (y2, xc, y4, xc, y2, x7, y4, y2, y4)
+    d = folder(root, "gap", rows, bga=blocks)
+    P = data.load(d)
+    B = P.bgas["U1"]
+    r = [x for x in neck.judge(B, B.regions, B.necks, va, B.rules["via"] / 2) if x["net"] == "VA"][0]
+    got["gap"] = r["least"]
+    if r["least"] != 1.1:
+        bad.append("gap: %r, by hand 1.10 (%r)" % (r["least"], r))
+    said.append("widths %.2f / %.2f / %.2f, gap %.2f" % (got["both"], got["one"], got["ring"], got["gap"]))
+
+
+def refused(root, bad, said):
+    grid = [r.split() for r in ["GND " * 8] * 7]
+    for c in range(8):
+        grid[3][c] = "."
+    grid[2][1] = "VA"
+    rows = [" ".join(r) for r in grid]
+    fan = ('[[bga.U1.channel]]\nfrom = "D2"\nto = "D7"\nmode = "one_side"\nnet = "VA"\n'
+           '[[pin]]\nbga = "U1"\nballs = ["C4"]\nsite = "SE"\n[[pin]]\nbga = "U1"\nballs = ["E5"]\nsite = "NE"\n')
+    d = folder(root, "refused", rows, bga=fan)
+    try:
+        data.load(d)
+        bad.append("one_side with balls that need both sides was accepted")
+    except data.FanError as e:
+        t = str(e)
+        if not all(k in t for k in ("D2-D7", "one_side", "N side C4", "S side E5")):
+            bad.append("one_side refused, but the text does not name the channel and both balls: %s" % t)
+    said.append("one_side needed on both sides refused")
+
+
+def solved(root, bad, said):
+    from Tools.KiCadDesignTools.planning.fanout import assign
+    from Tools.KiCadDesignTools.tests.fanout import check as fan_bench
+    ch = ('[[bga.U1.channel]]\nfrom = "D1"\nto = "D8"\nmode = "one_side"\nnet = "VA"\n'
+          '[[bga.U1.channel]]\nfrom = "G1"\nto = "G8"\n')
+    code, prod, problems = assign.run(fan_bench.folder(root, "one_side", channels=ch), quiet=True)
+    D = prod["bga"]["U1"]
+    c = D["channels"][0]
+    T = D["totals"]
+    got = (code, problems, T["out"], T["left"], T["shared"], c["mode"], c["net"], c["free"], c["held"]["S"], c["left_beside"])
+    if got != (0, [], 18, 0, 0, "one_side", "VA", "S", [], []):
+        bad.append("one_side solved: %r, by hand (0, [], 18, 0, 0, one_side, VA, S, [], [])" % (got,))
+    said.append("one_side solved: free %s, %d out, shared %d" % (c["free"], T["out"], T["shared"]))
+
+
+def filled(root, bad, said):
+    grid = [r.split() for r in ["GND " * 6] * 6]
+    grid[2][2] = "VA"
+    rows = [" ".join(r) for r in grid]
+    probe = folder(root, "fill_probe", rows)
+    B = data.load(probe).bgas["U1"]
+    y1, y3, x3 = B.site_xy(0, 1)[1], B.site_xy(0, 3)[1], B.site_xy(3, 0)[0]
+    fan = ('[[bga.U1.plane]]\nnets = ["GND"]\nfill = true\n'
+           '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, %g, %g, %g]\nneck = 0.6\n'
+           '[[bga.U1.channel]]\nfrom = "D2"\nto = "D5"\nmode = "one_side"\nnet = "VA"\n') % (y1, x3, y3)
+    chans = [{"from": "D2", "to": "D5", "mode": "one_side", "net": "VA", "free": "S"}]
+    d = folder(root, "fill", rows, bga=fan, balls={"C3": {"via": {"site": [2, 2]}}}, channels=chans)
+    path = os.path.join(d, "fan_assign.json")
+    A = json.load(open(path, encoding="utf-8"))
+    P = data.load(d)
+    fill.apply(P, A)
+    neck.apply(P, A)
+    json.dump(A, open(path, "w", encoding="utf-8"))
+    F = A["bga"]["U1"]["fill"]
+    why = {tuple(x["site"]): x["why"] for x in F["not"]}
+    sites = {tuple(v["site"]) for v in F["vias"]}
+    S = [(i, 4) for i in range(1, 6)]
+    got = (why.get((1, 2)), sorted({why.get(q) for q in S}, key=str), (1, 1) in sites, (1, 3) in sites, A["bga"]["U1"]["power"][0]["least"])
+    if got != ("neck", ["channel"], True, True, 0.75):
+        bad.append("fill: %r, by hand (neck, [channel], True, True, 0.75)" % (got,))
+    code, prod, _ = geometry.run(d, quiet=True, write=False)
+    G = prod["bga"]["U1"]
+    if (code, G["problems"], G["power"][0]["least"]) != (0, [], 0.75):
+        bad.append("fill: geometry %r, by hand (0, [], 0.75)" % ((code, G["problems"], G["power"][0]["least"]),))
+    said.append("fill: (1, 2) neck, S side channel, VA 0.75")
+
+
+def board(root, bad, said):
+    from Tools.KiCadDesignTools.tests.fanout_check import check as cb
+    import contextlib, io
+    from Tools.KiCadDesignTools.planning.fanout import check
+    got = []
+    for nk in (0.6, 0.7):
+        fan = ('[bga.U1]\n[[bga.U1.block]]\nnet = "VA"\nrects = [[0.65, -0.65, 3.0, 0.0], [0.65, 0.65, 3.0, 1.3]]\nneck = %g\n' % nk)
+        d = cb.write(os.path.join(root, "board%g" % nk), cb.design(), fan=fan)
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = check.run(d)
+        R = res["bga"]["U1"] if "bga" in res else res[1]["bga"]["U1"]
+        f = R["fail"].get("neck")
+        got.append((R["power"][0]["least"], R["power"][0]["vias"], len(f), f[0]["below"] if f else 0))
+    if got != [(0.65, 2, 0, 0), (0.65, 2, 1, 2)]:
+        bad.append("check: %r, by hand [(0.65, 2, 0, 0), (0.65, 2, 1, 2)]" % got)
+    said.append("check: 0.65, neck 0.6 passes, 0.7 fails")
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="fanout_neck_")
+    bad, said = [], []
+    try:
+        for step in (widths, refused, filled, board, solved):
+            try:
+                step(tmp, bad, said)
+            except Exception as e:                           # a step that breaks is a finding, the others still run
+                import traceback
+                bad.append("%s: %s\n%s" % (step.__name__, e, traceback.format_exc()))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_neck: %d finding(s)" % len(bad))
+        print("\n".join(bad))
+        return 1
+    print("OK fanout_neck: " + "; ".join(said))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main())

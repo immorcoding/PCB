@@ -51,6 +51,9 @@ each one's place or why not (product.py). A capacitor not placed does not change
 
 Since issue 187 a [[plane]] entry with `fill` has its empty via sites filled last, after everything above is decided
 (planning.fanout.fill: geometric, no solve; the product's "fill"); without the key nothing changes.
+Issue 196: a [[block]] with `neck` gives the product "power", each supply's widest way out through its block after
+the fill (planning.fanout.neck; listed here, judged by the geometry step and the fan-out check); a channel with mode =
+"one_side" keeps one of its two rows of sites free of other nets' vias (the solver picks which; record "free").
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
@@ -59,7 +62,7 @@ cannot work with; 3 the product failed its own check (a defect of the tool).
 import json, os, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
-from Tools.KiCadDesignTools.planning.fanout import data, fill, product
+from Tools.KiCadDesignTools.planning.fanout import data, fill, neck, product
 
 WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
 
@@ -112,6 +115,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
             os.remove(raw_path)
     prod = product.build(P, raw)
     fill.apply(P, prod)                 # issue 187: the vias filled in last (only with a [[plane]] fill entry)
+    neck.apply(P, prod)                 # issue 196: the supplies' widest way out (only with a block's neck)
     problems = product.verify(P, prod)
     text = product.report(P, prod, problems)
     with open(os.path.join(out, "fan_assign.json"), "w", encoding="utf-8", newline="\n") as f:

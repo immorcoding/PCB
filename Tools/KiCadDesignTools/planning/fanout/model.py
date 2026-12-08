@@ -560,6 +560,28 @@ def _diagonals(M, B, x, site_terms, u):
     return at
 
 
+def _one_side(M, B, site_terms, *owned):
+    """Issue 196: each one-sided channel (data.py, neck.py) gets a 0/1 variable that picks the side whose sites may
+    hold vias of other nets; the other side holds none but the channel's net's own. owned: dicts whose keys start with
+    a ball name (or, u, are (site, net)) and whose values are the via variables at the key's site. None: as before."""
+    if not getattr(B, "one_side", None):
+        return
+    mine = collections.defaultdict(set)
+    for d in owned:
+        for key, var in d.items():
+            if isinstance(key[0], str):
+                mine[key[1], B.balls[key[0]].net].add(var)
+            else:
+                mine[key].add(var)
+    for ch in B.one_side:
+        z = M.var(integer=True)
+        for k, side in enumerate(sorted(ch["sides"])):
+            for s in ch["sides"][side]:
+                other = [(v, c) for v, c in site_terms.get(s, []) if v not in mine[s, ch["net"]]]
+                if other:                                    # side 0: other <= z; side 1: other <= 1 - z
+                    M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
+
+
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
@@ -769,6 +791,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
+    _one_side(M, B, site_terms, u, a)                        # issue 196
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1120,6 +1143,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     _fix_caps(M, B, a, u, y, z, o, ap, t)                      # issue 76: the capacitors the placing model chose
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
+    _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])

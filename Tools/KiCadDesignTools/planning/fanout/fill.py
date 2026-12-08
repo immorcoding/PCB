@@ -13,7 +13,8 @@ How a site is judged (the copper as the geometry step draws the assignment: the 
 the assignment step with `pick`, so the two never disagree). Candidates: every via site of the field without a via
 (any net) with at least one ball of the net at its four corners. Each is judged, first failing reason named:
   edge         the outermost row of via sites (the assignment's edge_site rule; data.Bga.is_edge)
-  channel      a site beside a power channel (closed or "avoid": the sites kept for the supply copper, #52)
+  channel      a site beside a power channel (closed or "avoid": the sites kept for the supply copper, #52); issue
+               196: a site of the free side of a one-sided channel (the product's "free"; the other side may be filled)
   part         a rectangle [[reserve]]d for another net's back-side pad; a back-side capacitor's courtyard holding the
                site (unless the site lies on a pad of the capacitor of the via's own net, its ground pad); a capacitor's
                pad or stub of another net nearer than the clearance (the via's pad) or the hole to copper (its hole)
@@ -26,6 +27,8 @@ the assignment step with `pick`, so the two never disagree). Candidates: every v
                signal layer whose tracks would no longer fit with the via (the fan-out check's `capacity` count:
                data.strip_cap with the BGA's track and clearance beside the vias on the strip's two sites); and a site
                the net's copper cannot reach (no half-diagonal or dog-bone of the net clear)
+  neck         (issue 196, a [[block]] with `neck`) the via would take a supply's via below its block's neck, and below
+               what it had (planning.fanout.neck: every via so far, the placeholders' planned ones, each filled one)
 Order (where `fill = N` stops at N vias of the net on the BGA): the centres of 2 x 2 blocks of the net's balls first,
 then by the number of the net's balls at the four corners (more first), then nearer the field's centre, then by row
 and column. Each via taken is copper for the next ones.
@@ -47,8 +50,9 @@ import collections, json, math, os, sys, time
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
-WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "placeholder": "占位", "track": "线"}
-ORDER = ("edge", "channel", "part", "block", "placeholder", "track")
+WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "placeholder": "占位", "track": "线",
+       "neck": "电源块通路"}
+ORDER = ("edge", "channel", "part", "block", "placeholder", "track", "neck")
 CHANNELS = True       # the sites beside a power channel stay empty (a trial switches it off to measure what they cost)
 
 
@@ -144,6 +148,14 @@ def overlay(K):
         if x.layer in other_layers:
             by_layer[x.layer].append(x)
     ix = K.copper()                                          # every seg, pad, via and planned via as drawn so far
+    # issue 196: the free side of each one-sided channel, and the supplies' widest ways out (neck.Guard)
+    from Tools.KiCadDesignTools.planning.fanout import neck as neck_
+    shut = neck_.closed_sites(B, D)
+    guard, keep_n = None, neck_.keep_of(B)
+    if neck_.has_neck(B):
+        held_ = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], keep_n, "%s %s" % (v["net"], list(q))) for q, v in sorted(K.via_at.items())]
+        held_ += [((pos[0] / G, pos[1] / G), None, keep_n, "placeholder %s" % g) for q, (pos, g) in sorted(K.plan_via.items()) if q not in K.via_at]
+        guard = neck_.Guard(B, B.regions, B.necks, held_, B.rules["via"] / 2)
     reach = rvia + s_ + h2c + max([x.w for x in K.segs] + [w]) + max(rpad, rvia)
     from Tools.KiCadDesignTools.planning.fanout import caps, product
 
@@ -181,10 +193,12 @@ def overlay(K):
             return "edge", "the outermost row of via sites"
         if CHANNELS and (q in B.closed or q in B.avoid):
             return "channel", "beside a power channel"
+        if q in shut:                                        # issue 196
+            return "channel", "the free side of the one-sided channel %s" % shut[q]
         if B.reserved.get(q, {net}) != {net}:
             return "part", "reserved for a back-side pad of %s" % "/".join(sorted(B.reserved[q]))
         bl = [k for k in B.blocks if k["net"] == net]
-        if bl and not any(data._inside(k["poly"], (p[0] / G, p[1] / G), k["margin"]) for k in bl):
+        if bl and not any(neck_.in_block(k, (p[0] / G, p[1] / G)) for k in bl):
             return "block", "outside the net's [[block]]"
         # the placeholders
         if q in ph_sites:
@@ -350,6 +364,8 @@ def overlay(K):
     def judge_take(q, net, k0):
         p = vpos(q)
         bad = placed_ok(q, net, p)
+        if not bad and guard is not None:                    # issue 196: no supply's via below its neck
+            bad = guard.judge((p[0] / G, p[1] / G), net, keep_n)
         if bad:
             return bad
         got = joins(q, net, p, k0)
@@ -357,6 +373,8 @@ def overlay(K):
             return got
         new, have, on = got
         v = take(q, net, p, new, on)
+        if guard is not None:
+            guard.take((p[0] / G, p[1] / G), net, keep_n, "%s fill %s" % (net, list(q)))
         balls = sorted(set(have) | {n for n, _ in new if n}, key=lambda n: (B.balls[n].r, B.balls[n].c))
         v["fill"] = balls
         return {"site": list(q), "pos": [mm(p[0]), mm(p[1])], "net": net, "balls": balls, "new": len(new)}, len(new)
@@ -485,6 +503,8 @@ def main(argv):
         for D in prod["bga"].values():
             D.pop("fill", None)
         apply(P, prod)
+        from Tools.KiCadDesignTools.planning.fanout import neck
+        neck.apply(P, prod)                                  # issue 196: the widest ways out after the fill
     except data.FanError as e:
         print("fan.toml: %s" % e)
         return 2

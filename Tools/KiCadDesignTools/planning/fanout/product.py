@@ -777,6 +777,9 @@ def _build_bga(P, B, R):
         rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
         if c.get("mode") == "avoid":                         # a soft channel (issue 153): the sites that got a via
             rec.update(mode="avoid", used=[list(s) for s in c["sites"] if s in by_site and s not in B.closed])
+        elif c.get("mode") == "one_side":                    # issue 196: the side kept free, what was left beside it
+            from Tools.KiCadDesignTools.planning.fanout import neck
+            rec.update(neck.channel_record(B, c, {s_: B.balls[ns[0]].net for s_, ns in by_site.items()}, left + no_via))
         channels.append(rec)
     S = {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
          "share": used["share"], "out": len(movers) - len(left),
@@ -1176,6 +1179,14 @@ def verify(P, prod):
         for c, rec in zip(B.channels, D.get("channels", [])):
             if c.get("mode") == "avoid" and sorted(rec.get("used", [])) != sorted(list(s) for s in c["sites"] if s in at_site):
                 say("soft channel %s-%s: the list of its sites with a via does not match the vias" % (c["from"], c["to"]))
+            if c.get("mode") == "one_side":                  # issue 196: one side free of other nets' vias, the fill too
+                from Tools.KiCadDesignTools.planning.fanout import neck
+                at_net = {s: B.balls[ns[0]].net for s, ns in at_site.items()}
+                at_net.update({tuple(v["site"]): v["net"] for v in (D.get("fill") or {}).get("vias", [])})
+                held = neck.foreign(c, at_net)
+                if all(held.values()):
+                    say("one-sided channel %s-%s (%s): vias of other nets on both sides (%s)" % (
+                        c["from"], c["to"], c["net"], "; ".join("%s %s" % (k, v) for k, v in held.items())))
         for r, rec in zip(B.reserves, D.get("reserves", [])):
             if sorted(rec["vias"]) != sorted(list(s) for s in r["sites"] if s in at_site and B.balls[at_site[s][0]].net == r["net"]):
                 say("reserved rectangle of %s: its list of vias does not match the vias" % r["net"])
@@ -1468,7 +1479,7 @@ def report(P, prod, problems=()):
         w("共用过孔（%d 处，逐处）：%s" % (len(D["shared"]), "" if D["shared"] else "无"))
         for v in D["shared"]:
             w("  %s：%s 共用位 %s（%.4f, %.4f）" % (v["net"], " + ".join(v["balls"]), v["site"], v["pos"][0], v["pos"][1]))
-        hard = [c for c in D["channels"] if c.get("mode") != "avoid"]
+        hard = [c for c in D["channels"] if not c.get("mode")]
         if hard:
             w("电源通道（两侧过孔背离通道，硬约束）：" + "；".join("%s–%s 关掉 %d 个过孔位" % (c["from"], c["to"], len(c["sites"])) for c in hard))
         for c in D["channels"]:
@@ -1476,10 +1487,17 @@ def report(P, prod, problems=()):
                 w("软通道 %s–%s（过孔尽量不落在两侧，每用一个位代价 %g）：%d 个位里用了 %d 个%s" % (
                     c["from"], c["to"], P.cost["channel"], len(c["sites"]), len(c["used"]),
                     "：" + " ".join(str(s) for s in c["used"]) if c["used"] else ""))
+            elif c.get("mode") == "one_side":                # issue 196
+                w("单侧通道 %s–%s（%s）：空 %s 侧（%s）%s" % (
+                    c["from"], c["to"], c["net"], c["free"] or "无", "，".join("%s 侧 %d 个位有别的网络的过孔" % (k, len(v)) for k, v in c["held"].items()),
+                    "；空侧旁没出去的球（判失败）：" + "，".join(c["left_beside"]) if c["left_beside"] else "；空侧旁没有没出去的球"))
         _report_more(w, P, B, D)
         if D.get("fill"):                                    # issue 187
             from Tools.KiCadDesignTools.planning.fanout import fill
             fill.report(w, D)
+        if D.get("power"):                                   # issue 196: the supplies' widest way out
+            from Tools.KiCadDesignTools.planning.fanout import neck
+            neck.report(w, D["power"])
         if D.get("capacitors"):                              # issue 76
             _report_caps(w, P, B, D)
         if D.get("small"):                                   # issue 178
