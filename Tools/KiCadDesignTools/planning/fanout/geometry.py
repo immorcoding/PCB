@@ -844,6 +844,13 @@ def _draw_bga(P, B, D, pick=False):
                 pts += inner.get((name, i), [])
                 if i < len(nodes) - 1:
                     pts.append(gate(name, i))
+            if not pad and len(sites[name]) == 3 and len(nodes) > 1:
+                # issue 211: from a via on an empty position (its own lattice point, no cell there) to its first strip,
+                # where its lane stands off the lattice line: a 45 degree piece from the via, then straight
+                ex, ey = pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]
+                if ex and ey and abs(ex) != abs(ey):
+                    k_ = min(abs(ex), abs(ey))
+                    pts.insert(1, (pts[0][0] + (k_ if ex > 0 else -k_), pts[0][1] + (k_ if ey > 0 else -k_)))
             dx, dy = SIDE_DIR[D["balls"][name]["exit"]["side"]]
             last = pts[-1]
             end = (rect[0] - stub if dx < 0 else rect[2] + stub if dx > 0 else last[0],

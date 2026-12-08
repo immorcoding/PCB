@@ -122,10 +122,13 @@ class Guard:
             self.sites_of[n] = (cs, w)
             for s in cs:
                 self.want[s] += w
+        blocks = getattr(B, "pad_blocks", None) or {}         # issue 196: a pad block's own vias stand inside it
         for net, k in sorted(tokens.items()):
             cs = tuple(sorted(set(by_net.get(net, ())), key=lambda s: (len(s), s)))
+            pb = blocks.get(net)
+            ins = tuple(s for s in cs if len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])) if pb and pb.get("vias") else ()
             for i in range(k):
-                self.cands["n", net, i] = cs
+                self.cands["n", net, i] = ins if i < (pb["vias"] if ins else 0) else cs
         # the vias that are there already (the capacitors'): the site is taken, its net's demand met
         for s, net in sorted(held, key=lambda x: (len(x[0]), x[0], str(x[1]))):
             s = tuple(s)

@@ -1159,6 +1159,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     M = Lp()
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
+    lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
+    lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
     if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part
         rails = {T["rail"] for T in caps.types}
         for b in B.balls.values():
@@ -1184,11 +1186,15 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.con([(a[b.name, s], 1.0), (u[s, b.net], -1.0)], -INF, 0.0)
             M.con(row, -INF, 1.0)
         elif b.kind == "track":
+            if lfix is not None and b.name in lfix["on_lead"]:
+                continue                                     # issue 211: on its lead's via (the lanes' join)
             row = []
             for s in b.sites:
                 a[b.name, s] = M.var(integer=True, gain=1.0)
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
+                if lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
+                    M.lb[a[b.name, s]] = M.ub[a[b.name, s]] = 1.0 if tuple(lfix["balls"][b.name]["site"]) == s else 0.0
             M.con(row, -INF, 1.0)
     by = collections.defaultdict(list)
     for (name, s), v in a.items():
@@ -1211,7 +1217,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _keep_off(M, B, tx, site_terms, u)
         _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
-        M.con(terms, -INF, 1.0)
+        M.con(terms, -INF, 0.0 if lfix is not None and s in lfix["free"] else 1.0)
     _one_side(M, B, site_terms, u, a)                        # issue 196
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
@@ -1243,6 +1249,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
+    for n in sorted(lfix["on_lead"]) if lfix is not None and x is not None else ():      # issue 211: on its lead's via
+        if lfix["balls"][n]["join"] in got:
+            got[n] = tuple(lfix["balls"][n]["site"])
     if pol:
         info["cover"] = sorted(n for n, var in cov.items() if x is not None and x[var] > 0.5)
         info["vias"] = {net: min(want, sum(1 for (s, nn), var in u.items() if nn == net and x is not None and x[var] > 0.5))
@@ -2993,31 +3002,44 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
 LANE_ROUNDS = 3               # issue 211: counts with groups released before the plan is dropped
 
 
-def _lanes_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
-    """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve), fixed like the
-    small level's (B._small, with "free": the sites no via may take); then the real balls counted with them fixed. A
-    count short of the one before: the group whose lane lies nearest each ball lost is released (its balls are tracks
-    like others again) and the count runs again, LANE_ROUNDS times; still short, or no count at all: the best-effort
-    groups, then every group. -> the record, the count's raw and info (None, None: nothing kept)."""
-    res = lanes.plan(P, B, placed=set(placed), targets=plan["target"] if plan else None, cover=plan["cover"] if plan else None,
-                     cap_fix=B.cap_fix, ghosts=ghosts_)
+def _lanes_first(P, B, share, limit, out):
+    """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve) before
+    anything else, fixed like the small level's (B._small, with "free": the sites no via may take): the placing model
+    (and with it the capacitors), the counts and the solve with the costs all take them as given. Checked once against
+    the same without lanes: the supply vias placed and the real balls counted with no lane (the base), then with the
+    lanes; while that is short of the base (a supply ball without a via, a [[plane]] ball no longer reached, a ball that
+    no longer gets out), the group whose lane lies nearest each ball lost is released (its balls are tracks like others
+    again) and both run again, LANE_ROUNDS times; still short, or no count at all: the best-effort groups, then every
+    group. -> the record, placed, pinfo, (the count's raw, its info)."""
+    ghosts_ = sorted(getattr(B, "_ghost_names", ()) or ())
+    res = lanes.plan(P, B, ghosts=ghosts_)
     fix, R = res["fix"], res["record"]
     rec = {"status": 0, "message": "lanes", "seconds": R["seconds"], "vars": 0, "cons": 0, "lanes": R,
            "must": sum(1 for b in B.balls.values() if b.small and b.must)}
-    B._small = fix
-    rounds, raw_c2, c2 = [], None, None
+    plan_of = lambda pinfo: {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
+    score = lambda placed, pinfo: (len(placed), len(pinfo.get("cover", ())), sum((pinfo.get("vias") or {}).values()))
+    placed0, pinfo0 = place(P, B, share, min(limit, 60.0))
+    raw0, c0 = assign(P, B, share, set(placed0), limit, True, plan_of(pinfo0))
+    c0["out"] = out(raw0)
+    rounds = []
+    placed, pinfo, raw1, c1 = placed0, pinfo0, raw0, c0
     for k in range(LANE_ROUNDS + 3):
         if not fix["balls"]:
             B._small = None
+            placed, pinfo, raw1, c1 = placed0, pinfo0, raw0, c0
             break
-        raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
-        c2["out"] = out(raw_c2)
-        short = sorted(n for n, r in (raw_c or {}).items() if r.get("layer") and not (raw_c2 or {}).get(n, {}).get("layer"))
-        rounds.append({"out": c2["out"], "seconds": c2["seconds"], "status": c2["status"], "short": short})
-        if raw_c2 is not None and c2["out"] >= counted["out"]:
+        B._small = fix
+        placed, pinfo = place(P, B, share, min(limit, 60.0))
+        raw1, c1 = assign(P, B, share, set(placed), limit, True, plan_of(pinfo))
+        c1["out"] = out(raw1)
+        short = sorted(set(n for n, r in (raw0 or {}).items() if r.get("layer") and not (raw1 or {}).get(n, {}).get("layer"))
+                       | (set(placed0) - set(placed)) | (set(pinfo0.get("cover", ())) - set(pinfo.get("cover", ()))))
+        rounds.append({"out": c1["out"], "supply": list(score(placed, pinfo)), "seconds": round(c1["seconds"] + pinfo["seconds"], 1),
+                       "status": c1["status"], "short": short[:12], "lanes": len(fix["balls"])})
+        if raw1 is not None and c1["out"] >= c0["out"] and all(x >= y for x, y in zip(score(placed, pinfo), score(placed0, pinfo0))):
             break
         groups = sorted(set(fix["groups"].values()))
-        if raw_c2 is not None and short and k < LANE_ROUNDS:
+        if raw1 is not None and short and k < LANE_ROUNDS:
             pick = set()
             for n in short:                                  # the lane nearest the ball (its lattice point)
                 b = B.balls[n]
@@ -3028,24 +3050,22 @@ def _lanes_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
                         dist[fix["groups"][m]] = min(d, dist.get(fix["groups"][m], 1e9))
                 if dist:
                     pick.add(min(dist, key=lambda g: (dist[g], g)))
-            why = "count %d < %d" % (c2["out"], counted["out"])
+            why = "short of the count without lanes (%d < %d, supply %s < %s)" % (c1["out"], c0["out"], list(score(placed, pinfo)),
+                                                                                    list(score(placed0, pinfo0)))
         else:                                                # nothing to go by: the best-effort groups, then all
             best = [g for g in groups if not any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)]
-            pick, why = set(best or groups), "no count" if raw_c2 is None else "count %d < %d, all" % (c2["out"], counted["out"])
+            pick, why = set(best or groups), "no count" if raw1 is None else "still short (%d < %d)" % (c1["out"], c0["out"])
         for g in sorted(pick):
-            lanes.release(fix, R, g, short, why)
-    rec["count"] = {"before": counted["out"], "after": c2["out"] if c2 else None, "rounds": rounds,
-                    "seconds": round(sum(r["seconds"] for r in rounds), 1), "status": c2["status"] if c2 else None,
-                    "short": rounds[-1]["short"] if rounds else []}
-    rec.update(kept=len(fix["balls"]), thin=sum(1 for r in fix["balls"].values() if r.get("nodes") and r["thin"] is None),
-               thin_mm=round(sum(ln["thin_mm"] for g in R["groups"] if not g.get("released") for ln in g["lanes"]), 3),
-               mm=round(sum(ln["mm"] for g in R["groups"] if not g.get("released") for ln in g["lanes"]), 3), count=counted["out"])
-    if B._small is None or raw_c2 is None or c2["out"] < counted["out"]:
-        if raw_c2 is None or B._small is None:
-            B._small = None
-            rec["kept"] = 0
-            return rec, None, None
-    return rec, raw_c2, c2
+            lanes.release(fix, R, g, short[:8], why)
+    live = [g for g in R["groups"] if not g.get("released")]
+    rec["count"] = {"before": c0["out"], "after": c1["out"], "supply": [list(score(placed0, pinfo0)), list(score(placed, pinfo))],
+                    "rounds": rounds, "seconds": round(sum(r["seconds"] for r in rounds) + c0["seconds"] + pinfo0["seconds"], 1),
+                    "status": c1["status"], "short": rounds[-1]["short"] if rounds and B._small is not None else []}
+    rec.update(kept=len(fix["balls"]) if B._small is not None else 0,
+               thin=sum(1 for r in fix["balls"].values() if r.get("nodes") and r["thin"] is None),
+               thin_mm=round(sum(ln["thin_mm"] for g in live for ln in g["lanes"]), 3),
+               mm=round(sum(ln["mm"] for g in live for ln in g["lanes"]), 3), count=c0["out"])
+    return rec, placed, pinfo, (raw1, c1)
 
 
 def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
@@ -3112,10 +3132,14 @@ def _real(P, B, share_mode, limit, capacity):
     def one(share):
         B.cap_fix = None
         B._small = None                                      # issue 188: set by the small level of this pass
-        placed, pinfo = place(P, B, share, min(limit, 60.0))
         want = [b.name for b in B.balls.values() if b.kind in data.MOVERS]
         out = lambda r: sum(1 for n in want if (r or {}).get(n, {}).get("layer")
                             or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+        lane_rec = lane_count = None
+        if B.small_first and P.solve["small_first"] == "lanes" and not capacity:
+            lane_rec, placed, pinfo, lane_count = _lanes_first(P, B, share, limit, out)      # issue 211
+        else:
+            placed, pinfo = place(P, B, share, min(limit, 60.0))
         plan = None
         if "cover" in pinfo:                                 # [[bga.<ref>.plane]] nets (issue 153)
             plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])}
@@ -3131,7 +3155,7 @@ def _real(P, B, share_mode, limit, capacity):
         elif not capacity:
             # count first: how many balls get out at all. The objective with the costs is much harder to solve and may
             # stop at its time limit a ball short (docs/tools.md K63); then the counting solve's assignment is kept
-            raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+            raw_c, counted = lane_count if lane_count is not None else assign(P, B, share, set(placed), limit, True, plan)
             counted["out"] = out(raw_c)
         small_rec = raw_s = info_s = None
         ghosts_ = sorted(getattr(B, "_ghost_names", ()) or ())
@@ -3156,11 +3180,8 @@ def _real(P, B, share_mode, limit, capacity):
                 small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
                 if counted2 is not None:
                     raw_c, counted = raw_c2, counted2
-            if B.small_first and counted is not None and mode_ == "lanes":
-                # issue 211: the lanes laid without a solve, fixed; the count again with them fixed
-                small_rec, raw_c2, counted2 = _lanes_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
-                if counted2 is not None and counted2["out"] >= counted["out"]:
-                    raw_c, counted = raw_c2, counted2
+            if mode_ == "lanes":                             # issue 211: laid before everything (_lanes_first)
+                small_rec = lane_rec
             if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ not in ("must", "lanes"):
                 # issue 188: the small supplies' level: after the count, before the costs; what it decides stays (B._small)
                 raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan,
