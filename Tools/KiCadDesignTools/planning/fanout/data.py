@@ -31,6 +31,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
                                      # last result and the "why not wide / why split" solves are skipped ("why":
                                      # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
+    lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
+                                     # required ones only (the others are tracks like any other, widened at the end as
+                                     # without lanes), "all" every small supply (trial only: K244-K248)
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
                                      # after the counting solve (and the capacitors) the small supplies alone are decided
                                      # (model.py: at least the count's real balls out; most tracks at their class width,
@@ -526,7 +529,8 @@ BEND_TOL = 1.1        # two tracks count as together within this many pitches: a
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
          "small_first": False,                                                          # issue 188
          "route_time": None,                                                            # issue 196 follow-up
-         "pinch": "hard"}                                                               # issue 213
+         "pinch": "hard",                                                               # issue 213
+         "lanes": "must"}                                                               # issue 211
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -960,6 +964,8 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    if P.solve["lanes"] not in ("must", "all"):             # issue 211
+        raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up

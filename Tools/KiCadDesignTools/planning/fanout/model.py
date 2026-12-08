@@ -3324,7 +3324,7 @@ def _lanes_first(P, B, share, limit, out):
     # the back-side parts placed once without lanes: the via sites that placement uses are dear to a lane (it goes round
     # them or passes them thin), a small supply's via where its part's stands
     C, demand, parts0 = getattr(B, "cap_cands", None), {}, None
-    if C is not None:
+    if C is not None and P.solve["lanes"] == "all":         # ("must": the few required lanes are laid without it)
         t_d = time.time()
         _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))
         chosen_d = pinfo_d.get("caps", [])

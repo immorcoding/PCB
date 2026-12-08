@@ -50,6 +50,7 @@ MUST = 100.0
 THIN_BEST = 10.0      # per mm of a best-effort lane's thin stretch (anywhere along it: it gives way to a part or a ball)
 CHANGE = 1.0          # per change from class width to thin along a lane
 RESERVED = 12.0       # a via site inside a corridor reserved for another net's way out, kept free by a lane
+PINCH = 40.0          # a lane's via at a site that pinches another net's way out of its block (neck.pinches)
 PART_SITE = 12.0      # a via site a back-side part's position needs (the placing model's capacitors without lanes)
 OPTIONAL = 0.25       # the weight of a ball that may leave on the pad layer (it needs no via)
 VIA_RING = 3          # signals and balls without a net from this ring in need a via (rings 1, 2 leave from the pad)
@@ -307,6 +308,16 @@ class Planner:
         self.shut = {}
         self.groups = self._groups()
         self.group_of = {n: g for g in self.groups for n in g["balls"]}
+        # [solve] lanes: the groups laid ("must": the required ones; the others stay tracks like any other, and keep a way)
+        self.todo = [g for g in self.groups if g["must"] or P.solve.get("lanes", "must") == "all"]
+        from Tools.KiCadDesignTools.planning.fanout import neck
+        self.pinch_t = collections.defaultdict(set)          # site -> the nets whose way out a via there pinches
+        for (net_, s_), ts in neck.pinches(B).items():
+            for t in ts:
+                self.pinch_t[tuple(t)].add(net_)
+        ghosts_ = set(ghosts)
+        self.others = sorted((n for n, b in B.balls.items() if n not in ghosts_ and not b.small
+                              and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 
     # ---- groups
     def _groups(self):
@@ -419,6 +430,8 @@ class Planner:
             start_cost += self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0)
             if s in dem and dem[s] != net:                   # a part's via of another net stands there
                 start_cost += PART_SITE
+            if self.pinch_t.get(s, set()) - {net}:           # its via would pinch a block's way out (issue 213)
+                start_cost += PINCH
         jfree = tuple(o.get("beside", ()))
         for s in jfree:
             if s in hard:
@@ -571,11 +584,13 @@ class Planner:
                 # a small supply still without a lane has no way left (this lane took the lattice points or the sites
                 # round its ball): the lane is searched again without those; a ball that had no way before is not its
                 self._restore(S, snap)
-                lost = [n for n in lost if self._best(S, self.group_of[n], {}, set(), part=n) is not None]
+                lost = [n for n in lost if self._has_way(S, n)]
                 block = set()
                 for n in lost:
                     b_ = B.balls[n]
                     feeds = {q for L_ in b_.layers if L_ != B.pad_layer for s_ in b_.sites for q in B.feed(L_, s_)}
+                    if not b_.small:                         # (another ball: the lattice points round it too)
+                        feeds |= {q for q in r["nodes"] if max(abs(q[0] - b_.c), abs(q[1] - b_.r)) <= 1}
                     block |= {("node", q) for q in r["nodes"] if q in feeds} | {s_ for s_ in sites if s_ in b_.sites}
                 block -= hard
                 if not lost or not block:
@@ -601,15 +616,44 @@ class Planner:
     def _stranded(self, S, g, r):
         """The small supplies still without a lane, within NEAR lattice steps of lane r, that have no way out on S."""
         B, out = self.B, []
-        for n in self.small:
+        for n in self.small + self.others:
             if n in S.done or n in g["balls"]:
                 continue
             b = B.balls[n]
             if min(max(abs(q[0] - b.c), abs(q[1] - b.r)) for q in r["nodes"]) > NEAR:
                 continue
-            if self._best(S, self.group_of[n], {}, set(), part=n) is None:
+            if not self._has_way(S, n):
                 out.append(n)
         return out
+
+    def _has_way(self, S, n):
+        """A ball not (yet) laid keeps a way: a small supply a lane of its own (thin counts for a best-effort one); a
+        via-only ball a via site; any other track ball a via site and from it, on one of its layers, lattice points
+        no lane holds as far as the field's edge (or the pad layer from the two outer rings)."""
+        B, b = self.B, self.B.balls[n]
+        if b.small:
+            return self._best(S, self.group_of[n], {}, set(), part=n) is not None
+        sites = [s for s in b.sites if s not in S.freed and S.occupied.get(s) is None]
+        if b.kind == "via":
+            return bool(sites)
+        if B.pad_layer in b.layers and B.ring(b.c, b.r) <= 2:
+            return True
+        for L in b.layers:
+            if L == B.pad_layer:
+                continue
+            used, nodes = S.used[L], self.nodes[L]
+            todo = [q for s in sites for q in B.feed(L, s) if q in nodes and q not in used]
+            seen = set(todo)
+            while todo:
+                q = todo.pop()
+                if B.rim_sides(L, q):
+                    return True
+                for dx, dy in DIRS:
+                    p = (q[0] + dx, q[1] + dy)
+                    if p in nodes and p not in used and p not in seen:
+                        seen.add(p)
+                        todo.append(p)
+        return False
 
     def _commit(self, S, g, r):
         o, L = r["opt"], r["opt"]["layer"]
@@ -713,14 +757,14 @@ class Planner:
         t0 = time.time()
         S = self.fresh()
         unmatched = [d[1] for d in S.G.unmatched]
-        laid, held = {}, {}
-        for g in self.groups:
+        laid, held = {g["id"]: [] for g in self.groups}, {}
+        for g in self.todo:
             laid[g["id"]], held[g["id"]] = self._group(S, g)
         rescued = self._rescue(laid, held)
         passes = []
         for p in range(PASSES):
             moved = []
-            for g in self.groups:
+            for g in self.todo:
                 old = laid[g["id"]]
                 S2 = self._replay(laid, g["id"])
                 before = self._price(S2, g, old) if len(old) == self._tracks(g, old) else INF
@@ -747,11 +791,11 @@ class Planner:
         that one again; kept when both then have their lanes and the other is no thinner than before (the nearest
         such group first). -> [{"group", "moved"}]."""
         B, out = self.B, []
-        for g in self.groups:
+        for g in self.todo:
             if self._whole(g, laid[g["id"]]):
                 continue
             dist = {}
-            for h in self.groups:
+            for h in self.todo:
                 if h["id"] == g["id"]:
                     continue
                 d = [max(abs(q[0] - B.balls[n].c), abs(q[1] - B.balls[n].r)) for r in laid[h["id"]] for q in r["nodes"] for n in g["balls"]]
@@ -787,7 +831,7 @@ class Planner:
         groups, short = [], []
         mm = {"must": [0.0, 0.0], "best": [0.0, 0.0]}
         tracks = 0
-        for g in self.groups:
+        for g in self.todo:
             lanes = laid.get(g["id"], [])
             done = {n for r in lanes for n in (r["opt"]["lead"], r["opt"]["joiner"]) if n}
             rec = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "must": g["must"], "width": g["width"], "lanes": []}
@@ -841,7 +885,8 @@ class Planner:
             groups.append(rec)
         share = lambda a: round(a[0] / a[1], 4) if a[1] else None
         both = [mm["must"][0] + mm["best"][0], mm["must"][1] + mm["best"][1]]
-        record = {"groups": groups, "tracks": tracks, "balls": len(self.small), "planned": len(fix["balls"]),
+        record = {"groups": groups, "tracks": tracks, "balls": sum(len(g["balls"]) for g in self.todo), "planned": len(fix["balls"]),
+                  "scope": self.P.solve.get("lanes", "must"),
                   "free": sorted((list(s) for s in fix["free"]), key=lambda s: (len(s), s)),
                   "share": {"must": share(mm["must"]), "best": share(mm["best"]), "all": share(both)},
                   "mm": {"must": [round(x, 3) for x in mm["must"]], "best": [round(x, 3) for x in mm["best"]]},

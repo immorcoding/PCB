@@ -855,11 +855,7 @@ def _draw_bga(P, B, D, pick=False):
                 k_ = min(abs(ex), abs(ey))
                 if abs(ex) != abs(ey) and k_ * SQ2 >= min_seg:
                     pts.insert(1, (pts[0][0] + (k_ if ex > 0 else -k_), pts[0][1] + (k_ if ey > 0 else -k_)))
-                elif abs(ex) != abs(ey) and k_:
-                    # a step too small for a 45 degree piece of the shortest segment (a via beside the first strip keeps
-                    # the track 0.9 um off the lattice line): the track starts that far off the via's centre, inside
-                    # its pad, and runs straight
-                    pts[0] = (pts[1][0], pts[0][1]) if abs(ex) < abs(ey) else (pts[0][0], pts[1][1])
+                # (a smaller step stays as it was and is reported: the track always starts on the via's centre)
             dx, dy = SIDE_DIR[D["balls"][name]["exit"]["side"]]
             last = pts[-1]
             end = (rect[0] - stub if dx < 0 else rect[2] + stub if dx > 0 else last[0],
