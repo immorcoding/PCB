@@ -1029,6 +1029,30 @@ def _draw_bga(P, B, D, pick=False):
                                     sg = 1 if delta > 0 else -1
                                     S["mid"] += sg * m1
                                     S0["mid"] -= sg * (abs(delta) - m1)
+            # issue 211: a track from a via on an empty position starts on that position's lattice point (no cell there):
+            # its first straight run moves onto the via's line where the strips' room allows (else the first strip alone)
+            if not pad and B.empty_sites:
+                for name in sorted(paths, key=rc):
+                    nodes = paths[name]
+                    if len(nodes) < 2 or tuple(sites[name]) not in B.empty_sites:
+                        continue
+                    S = strips[member[name, 0][0]]
+                    v0, g0 = vpos(sites[name]), gate(name, 0)
+                    delta = (v0[1] - g0[1]) if S["ew"] else (v0[0] - g0[0])
+                    if not delta:
+                        continue
+                    d0 = (nodes[1][0] - nodes[0][0], nodes[1][1] - nodes[0][1])
+                    run = []
+                    for j in range(len(nodes) - 1):
+                        if (nodes[j + 1][0] - nodes[j][0], nodes[j + 1][1] - nodes[j][1]) != d0:
+                            break
+                        if member[name, j][0] not in run:
+                            run.append(member[name, j][0])
+                    for ks in (run, run[:1]):
+                        if all(strips[k_]["lo"] <= strips[k_]["mid"] + delta <= strips[k_]["hi"] for k_ in ks):
+                            for k_ in ks:
+                                strips[k_]["mid"] += delta
+                            break
             base = {k: S_["mid"] for k, S_ in strips.items()}
 
             def lay(moved):

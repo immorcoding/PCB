@@ -1870,6 +1870,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 if LL == L and rows.get(e):
                     c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                     M.con(rows[e] + [(v_, c0)], -INF, c0)
+                for q_ in e if LL == L else ():               # issue 211: no via on an empty position beside it
+                    if (q_[0], q_[1], 0) in v and (q_[0], q_[1], 0) in B.empty_sites:
+                        M.con([(v[q_[0], q_[1], 0], 1.0), (v_, 1.0)], -INF, 1.0)
         else:
             f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
         if tkeys and w.get("small_tight"):                                 # issue 188: a best-effort small supply
@@ -1887,6 +1890,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if rows.get(e):
                 c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                 M.con(rows[e] + [(v_, c0) for v_ in js], -INF, c0)
+            for q_ in e:                                     # issue 211: no via on an empty position beside it
+                if (q_[0], q_[1], 0) in v and (q_[0], q_[1], 0) in B.empty_sites:
+                    M.con([(v[q_[0], q_[1], 0], 1.0)] + [(v_, 1.0) for v_ in js], -INF, 1.0)
         own_e = collections.defaultdict(list)                # issue 206: the tracks that start on an empty position
         for (n_, s_, LL), var in z.items():
             if LL == L and len(s_) == 3 and s_ in B.empty_sites:
@@ -2113,6 +2119,9 @@ def route(P, B, raw, ties=(), coupled=()):
             blocked |= {((i - 1, j), (i, j)), ((i, j), (i + 1, j)), ((i, j - 1), (i, j)), ((i, j), (i, j + 1))}
         else:
             blocked.add(k)
+    for n, r in sorted(raw.items()):                         # issue 211: a dog-bone to an empty position fills the
+        if r["site"] and len(r["site"]) == 3 and tuple(r["site"]) in B.empty_sites:      # pad-layer strip it crosses
+            blocked.add(data.empty_cross(B, n, tuple(r["site"])))
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
     reasons = {}
     hard = {tuple(pq) for pq in coupled}
@@ -2443,7 +2452,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if L == B.pad_layer:
             if p in vias or q in vias or (p, q) in blocked:
                 return 0, []
-            c = caps[sum(1 for k in fl if k in B.at)]
+            c = caps[min(2, sum(1 for k in fl if k in B.at or ((k[0], k[1], 0) in vias and (k[0], k[1], 0) in B.empty_sites)))]
             near = [k for n in (p, q) for k in B.rim_out(n) if k in vias]       # issue 161: between outward vias
             return (min(c, out_caps(B, width)[len(near)]) if near else c), []
         if ((p[0], p[1], 0) in vias and p not in estart) or ((q[0], q[1], 0) in vias and q not in estart):   # issue 161: an

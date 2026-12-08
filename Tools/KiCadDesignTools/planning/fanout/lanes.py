@@ -358,6 +358,10 @@ class Planner:
                         o["skip"] = tuple(data.join_side(B, sl, sj))
                         if o["strip"] in S.strips[L] or o["strip"] in S.edges[L]:
                             continue
+                        # the join track passes beside these empty positions: no via there
+                        o["beside"] = tuple((q[0], q[1], 0) for q in o["strip"] if (q[0], q[1], 0) in S.universe)
+                        if any(s_ in S.occupied for s_ in o["beside"]):
+                            continue
                     out.append(o)
             return out
         n = part or g["balls"][0]
@@ -392,8 +396,10 @@ class Planner:
         dem = self.demand
         signal = L in B.sig_layers
 
-        def blocked(s):
-            return s in own or s in hard or (s in S.occupied)
+        resv = getattr(B, "reserved", None) or {}
+
+        def blocked(s):                                      # (a site reserved for another net's way out stays its)
+            return s in own or s in hard or (s in S.occupied) or bool(resv.get(s, {net}) - {net})
 
         def is_free(s):
             return s in S.freed or s not in S.universe
@@ -410,6 +416,11 @@ class Planner:
             start_cost += self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0)
             if s in dem and dem[s] != net:                   # a part's via of another net stands there
                 start_cost += PART_SITE
+        jfree = tuple(o.get("beside", ()))
+        for s in jfree:
+            if s in hard:
+                return None
+            start_cost += c_free(s)
         for n_ in members:                                   # a part's via of its net at another of its sites: there
             if any(dem.get(s_) == net for s_ in B.balls[n_].sites) and not any(dem.get(s_) == net for s_ in o["sites"]):
                 start_cost += PART_SITE
@@ -447,7 +458,7 @@ class Planner:
             c = start_cost + e[0] + LENGTH * d0
             if c < best.get(st, INF):
                 best[st] = c
-                parent[st] = (None, e[1], (), None, False)
+                parent[st] = (None, tuple(e[1]) + jfree, (), None, False)
                 heapq.heappush(heap, (c, st))
         goal = None
         while heap:
