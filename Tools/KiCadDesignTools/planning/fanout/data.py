@@ -19,6 +19,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
+    pinch = "hard"                   # (issue 213, with a block's neck) "hard": a via of the net and another net's via that
+                                     # alone pinch its way out below neck never stand together, in every model (the
+                                     # supply's width before the back-side parts: on the RK3568 copy 55 parts, not 58);
+                                     # "cost": in the placing model with the capacitors such a pair costs a quarter of
+                                     # [cost] cap (a part is never given up for it), a capacitor's own ground via is no
+                                     # pinch of its supply via, and the later models keep apart only the pairs that
+                                     # touch no placed part's via; the guard after the solve either way
     route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
                                      # of its solves at most what is left (at least 30 s while some is left); once it is
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
@@ -498,7 +505,8 @@ BEND_TOL = 1.1        # two tracks count as together within this many pitches: a
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
          "small_first": False,                                                          # issue 188
-         "route_time": None}                                                            # issue 196 follow-up
+         "route_time": None,                                                            # issue 196 follow-up
+         "pinch": "hard"}                                                               # issue 213
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -929,6 +937,8 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
+        raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
         raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
@@ -1785,6 +1795,17 @@ def _open_way(B, L, b, closed, rims):
         q = prev[q][0]
     if end is not None:
         rims.discard(end)
+
+
+def join_in_block(B, s1, s2, L, net, w):
+    """Issue 213 (K221): a join between the vias at s1 and s2 on layer L (half its width w plus the clearance each side)
+    reaches into another net's block on that layer; such a join is not offered (model.py)."""
+    a, b = B.via_xy(s1), B.via_xy(s2)
+    keep = w / 2 + B.rules["clearance"]
+    for (bnet, lay), reg in (getattr(B, "regions", None) or {}).items():
+        if lay == L and bnet != net and (reg._in(a, 0.0) or reg._in(b, 0.0) or reg.clear_seg(a, b) < keep - 1e-9):
+            return True
+    return False
 
 
 def _caps_table(fan_path, t):

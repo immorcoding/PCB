@@ -684,8 +684,9 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
             else:
                 mine[key].add(var)
     own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
-    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set())
-    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())}
+    cost = getattr(B, "_pinch", "hard") == "cost"              # [solve] pinch
+    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set()) if cost else set()
+    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())} if cost else set()
     other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
     for (net, s), ts in sorted(pairs.items()):
         o = own(s, net)
@@ -808,6 +809,8 @@ def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
                     continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
+                    continue
                 v = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
                 M.con([(v, 1.0), (z[joiner, sj, L], -1.0)] + ([(zt[joiner, sj, L], 1.0)] if (joiner, sj, L) in zt else []), -INF, 0.0)
@@ -906,6 +909,8 @@ def _small_rows(M, B, y, z, site_terms, mode):
         for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
                     continue
                 v_ = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v_, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
@@ -1184,6 +1189,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
     _one_side(M, B, site_terms, u, a)                        # issue 196
+    B._pinch = P.solve["pinch"]
     if caps is None:
         _neck_pairs(M, B, site_terms, u, u, a)               # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
@@ -1216,7 +1222,11 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             r = caps.cands[k]
             if r["rail"]["site"] is not None:
                 own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
-        _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+        B._pinch = P.solve["pinch"]
+        if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
+            _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+        else:
+            _neck_pairs(M, B, site_terms, u, u, a)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
@@ -2534,7 +2544,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
         best = (out, low)
         key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
         had = {key(*e) for e in B.neck_extra}
-        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had and not x.get("part")]   # (A): not banned
+        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had
+               and not (x.get("part") and P.solve["pinch"] == "cost")]   # "cost": a part's own ground via is not banned
         if not new or len(rounds) > NECK_ROUNDS:             # round 0 is the solve itself
             break
         B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
