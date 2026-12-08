@@ -49,6 +49,7 @@ from Tools.KiCadDesignTools.planning.fanout import data
 
 WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "placeholder": "占位", "track": "线"}
 ORDER = ("edge", "channel", "part", "block", "placeholder", "track")
+CHANNELS = True       # the sites beside a power channel stay empty (a trial switches it off to measure what they cost)
 
 
 def wanted(B):
@@ -178,7 +179,7 @@ def overlay(K):
         """The via of `net` at site q (position p, grid units) against everything but its joins. -> (why, text) or None."""
         if B.is_edge(q):
             return "edge", "the outermost row of via sites"
-        if q in B.closed or q in B.avoid:
+        if CHANNELS and (q in B.closed or q in B.avoid):
             return "channel", "beside a power channel"
         if B.reserved.get(q, {net}) != {net}:
             return "part", "reserved for a back-side pad of %s" % "/".join(sorted(B.reserved[q]))
