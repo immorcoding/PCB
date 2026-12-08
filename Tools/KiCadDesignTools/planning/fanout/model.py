@@ -184,6 +184,13 @@ worth SMALL_GHOST (above every small-supply term; a hard row "at least N" gave H
 solve with the costs holds them where the small level put them (`hold`: their room is kept), and their own level
 decides them again; its layer solve ([cost] layer) runs at its time limit too (C). Without a small-level solution the
 solve with the costs runs as before (no placeholders in it) and the small supplies are routed like other tracks.
+Issue 202, [cost] lane_site (> 0, only with small_first = "must"): in the must level each via site that some must
+track's class width needs free (a strip with room for no via: both its sides; with room for one: one of two that could
+hold a via) has one 0/1 over all layers (_lane_z; a via there excludes it), weighed lane_site times the number of other
+balls with that site among their candidates (lane_weights: real balls, placeholders, supply and ground balls; at least
+1), so that two must tracks on two layers over one row of sites pay for it once. Objective (LANE_W): tracks thin at the
+field's edge, then the thin length, then the sites, then the length; the record's "lane" (sites held, cost, per must
+track its layer, side and sites). 0: as before.
 """
 import collections, itertools, json, math, os, re, sys, time, warnings
 
