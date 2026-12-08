@@ -79,5 +79,6 @@ Next id: RUL-14
 - 2026-11-20 · RUL-7 · 起作用：LCD 座按“座的第 k 号焊盘接面板第 41 − k 脚”画，符号上两个号都有，页上贴了 40 行的表。
 - 2026-11-20 · RUL-8 · 起作用：`kisch` 的 `text()` 现在把换行转义；偶数个引脚的符号要放在半格上才对得上网格。
 - 2026-12-03 · cite · RUL-6 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：多单元 BGA 符号按引脚表生成，`schematic.check` 按“球 → 网络”表逐球核对网表（对调两个球的夹具正好点名这两个球）；封装内引线长度写进焊盘的 `die_length`，KiCad 的 `length` 约束和 `core.netlength` 都计入（实测）。
+- 2026-12-08 · cite · RUL-6 · [issue 205](https://github.com/immorcoding/PCB/issues/205)：不用的球起了网络名以后（用户定，issue 99），“ERC 干净”按板子的名单判：`board.toml [schematic] erc_expected` 列出预期的 ERC 消息，报告和名单逐条相等才过，没有名单仍然要求 0 条；单引脚网络由 `schematic.check` 对照 `single_pin_nets` 把关，`isolated_pin_label` 只在写了名单的板子上忽略。规则的写法要不要加上“名单里的例外”，待提给用户。
 - 2026-12-03 · friction · RUL-1 · [issue 136](https://github.com/immorcoding/PCB/issues/136)：板子自己手画的封装放哪里没有写明：`make_project`、`net2pcb` 只认 `<板子>/<lib>.pretty`，RK3568 板的 BGA-636 放在 `lib/` 下（`docs/tools.md` K77），阶段 2 挪。
 - 2026-12-03 · cite · RUL-13 · [issue 97](https://github.com/immorcoding/PCB/issues/97)：规则由来。两次独立复核逐颗对 AIoT 原理图（SoC 76 颗、每颗颗粒 9 颗），都没有发现删减；第一次复核时去耦是照决定票的个数画的，检查全过而表本身是错的（AB24 没接地、容值全 100 nF）。
