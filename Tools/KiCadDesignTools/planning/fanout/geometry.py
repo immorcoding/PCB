@@ -3202,7 +3202,7 @@ def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
     combos += sorted(([(k1, v1), (k2, v2)] for x, k1 in enumerate(keys) for k2 in keys[x + 1:] for v1 in opts[k1] for v2 in opts[k2]),
                      key=moved)    # what a move can change: the cells at the ends of these strips and the tracks through them; held against the
     # copper near those cells that stays where it is
-    near = sorted({q for k in keys for q in k})
+    near = sorted({q for k in keys for q in k if q in cells})      # (issue 211: an empty position's via has no cell)
     names = sorted({c[0] for q in near for c in cells[q]})
     xs = [K["centre"](q)[0] for q in near]
     ys = [K["centre"](q)[1] for q in near]
@@ -3241,7 +3241,7 @@ def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
         old = {k: strips[k]["mid"] for k, _ in combo}
         for k, v in combo:
             strips[k]["mid"] = v
-        touched = sorted({q for k, _ in combo for q in k})
+        touched = sorted({q for k, _ in combo for q in k if q in cells})
         got, fine = {}, True
         for q in touched:
             got_q, bad = solve(q)
