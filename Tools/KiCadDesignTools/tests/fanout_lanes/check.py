@@ -105,14 +105,14 @@ def main(argv):
             row = {q[1] for q in a["nodes"][2:]} | {q[1] for q in b["nodes"][2:]}
             fa, fb = {tuple(s) for s in a["free"]}, {tuple(s) for s in b["free"]}
             if (a["layer"], b["layer"]) != ("L3", "L4") or row != {2} or a["nodes"][2:] != b["nodes"][2:] or a["thin"] != 0 or b["thin"] != 0 \
-                    or min(a["beside_empty"], b["beside_empty"]) < 5 or len(fb) > 1 or len(fa) < 5 or U["left"] \
+                    or min(a["beside_empty"], b["beside_empty"]) < 5 or len(fb - fa) > 1 or len(fa) < 5 or U["left"] \
                     or 0.4 not in widths(G, "B1") or 0.4 not in widths(G, "C1") or 0.09 in widths(G, "B1") + widths(G, "C1") \
                     or R["share"]["must"] != 1.0 or R["short"]:
                 bad.append("stack: layers %s / %s, rows %s, nodes %s / %s, thin %s / %s, beside %s / %s, free %d / %d, left %s, widths %s / %s, share %s" % (
                     a["layer"], b["layer"], sorted(row), a["nodes"], b["nodes"], a["thin"], b["thin"], a["beside_empty"], b["beside_empty"],
                     len(fa), len(fb), U["left"], widths(G, "B1"), widths(G, "C1"), R["share"]))
             got["stack"] = "VA on %s and VB on %s along row C beside the empty row (%d / %d steps beside it), %d sites free for the first, %d more for the second, 0.4 from the via" % (
-                a["layer"], b["layer"], a["beside_empty"], b["beside_empty"], len(fa), len(fb))
+                a["layer"], b["layer"], a["beside_empty"], b["beside_empty"], len(fa), len(fb - fa))
         # same
         _, _, _, text2 = run(root, "same", STACK_ROWS, fan("lanes", STACK), bad, geom=False)
         if text1 != text2:

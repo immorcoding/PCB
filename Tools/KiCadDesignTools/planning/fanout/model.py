@@ -3036,6 +3036,23 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
 LANE_ROUNDS = 3               # issue 211: counts with groups released before the plan is dropped
 
 
+def _lane_holders(B, fix, R, fewer):
+    """Issue 211: per [[plane]] net of , the group still planned whose lanes keep most of its balls' via sites
+    free (a best-effort group before a must one). -> {group ids}."""
+    pick = set()
+    for net in sorted(fewer):
+        sites = {s for b in B.balls.values() if b.net == net for s in b.sites}
+        rank = []
+        for g in R["groups"]:
+            live = [n for n in g["balls"] if n in fix["balls"]]
+            k = len({tuple(s) for ln in g["lanes"] for s in ln["free"]} & sites) if live else 0
+            if k:
+                rank.append((g["must"], -k, fix["groups"][live[0]]))
+        if rank:
+            pick.add(min(rank)[2])
+    return pick
+
+
 def _lanes_first(P, B, share, limit, out):
     """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve) before
     anything else, fixed like the small level's (B._small, with "free": the sites no via may take): the placing model
@@ -3068,8 +3085,10 @@ def _lanes_first(P, B, share, limit, out):
         c1["out"] = out(raw1)
         short = sorted(set(n for n, r in (raw0 or {}).items() if r.get("layer") and not (raw1 or {}).get(n, {}).get("layer"))
                        | (set(placed0) - set(placed)) | (set(pinfo0.get("cover", ())) - set(pinfo.get("cover", ()))))
+        v0, v1 = pinfo0.get("vias") or {}, pinfo.get("vias") or {}
+        fewer = {net: v0[net] - v1.get(net, 0) for net in sorted(v0) if v1.get(net, 0) < v0[net]}
         rounds.append({"out": c1["out"], "supply": list(score(placed, pinfo)), "seconds": round(c1["seconds"] + pinfo["seconds"], 1),
-                       "status": c1["status"], "short": short[:12], "lanes": len(fix["balls"])})
+                       "status": c1["status"], "short": short[:12], "vias": fewer, "lanes": len(fix["balls"])})
         if raw1 is not None and c1["out"] >= c0["out"] and all(x >= y for x, y in zip(score(placed, pinfo), score(placed0, pinfo0))):
             break
         groups = sorted(set(fix["groups"].values()))
@@ -3086,6 +3105,9 @@ def _lanes_first(P, B, share, limit, out):
                     pick.add(min(dist, key=lambda g: (dist[g], g)))
             why = "short of the count without lanes (%d < %d, supply %s < %s)" % (c1["out"], c0["out"], list(score(placed, pinfo)),
                                                                                     list(score(placed0, pinfo0)))
+        elif raw1 is not None and fewer and k < LANE_ROUNDS and _lane_holders(B, fix, R, fewer):
+            pick = _lane_holders(B, fix, R, fewer)           # a [[plane]] net with fewer vias: the group that keeps most
+            why = "fewer vias of %s than without lanes" % ", ".join("%s (%d)" % kv for kv in sorted(fewer.items()))   # of its sites free
         else:                                                # nothing to go by: the best-effort groups, then all
             best = [g for g in groups if not any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)]
             pick, why = set(best or groups), "no count" if raw1 is None else "still short (%d < %d)" % (c1["out"], c0["out"])

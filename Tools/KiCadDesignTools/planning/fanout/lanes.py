@@ -417,9 +417,9 @@ class Planner:
                 return (c, ())
             if es in S.occupied or es in hard:
                 return None
-            if es in S.universe and es not in S.freed:
-                c += c_free(es)
-                need = (es,)
+            if es in S.universe:                             # an empty position's via site under the lane: free
+                c += c_free(es)                              # (named even when an earlier lane keeps it free
+                need = (es,)                                 # already: that lane may be released)
             return (c, need)
 
         heap, best, parent = [], {}, {}
@@ -473,17 +473,17 @@ class Planner:
                 elif m == 1:
                     for i, s in enumerate(fl):
                         if not blocked(s):
-                            ways.append((c_free(s), i, () if is_free(s) else (s,), None))
+                            ways.append((c_free(s), i, (s,), None))
                 elif m == 0:
                     if not blocked(fl[0]) and not blocked(fl[1]):
-                        ways.append((c_free(fl[0]) + c_free(fl[1]), 2, tuple(s for s in fl if not is_free(s)), None))
+                        ways.append((c_free(fl[0]) + c_free(fl[1]), 2, tuple(fl), None))
                     for s_, par in data.ext_side(B, L, key[0], key[1], W):
                         other = fl[1 - fl.index(s_)]
                         if blocked(s_) or (is_free(other) and not blocked(other)):
                             continue
                         if par in strips or par in S.edges[L] or par[0] in used or par[1] in used:
                             continue
-                        ways.append((c_free(s_), fl.index(s_), () if is_free(s_) else (s_,), par))
+                        ways.append((c_free(s_), fl.index(s_), (s_,), par))
                 for wc, sd, need, par in ways:
                     turn = SWITCH if (d == k and side in (0, 1) and sd in (0, 1) and sd != side) else 0.0
                     st2 = (b, k, 1, sd)
