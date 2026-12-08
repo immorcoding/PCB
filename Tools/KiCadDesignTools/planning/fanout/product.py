@@ -1713,6 +1713,11 @@ def report(P, prod, problems=()):
                     for t in Q["must"]["short"])))
             for line_ in lanes.lines(lv["lanes"]) if lv.get("lanes") else ():      # issue 211
                 w("  " + line_)
+            if lv.get("check"):                              # issue 211: the lanes against the same without them
+                ck = lv["check"]
+                w("    和不带通道比：出得去的真实球 %s → %s；电源球有过孔 / [[plane]] 球够得着 / [[plane]] 过孔数 %s → %s；核对 %d 轮，%s s" % (
+                    ck["before"], ck["after"], " / ".join(str(x) for x in ck["supply"][0]), " / ".join(str(x) for x in ck["supply"][1]),
+                    len(ck["rounds"]), ck["seconds"]))
             if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
                 LN = lv["lane"]
                 w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(

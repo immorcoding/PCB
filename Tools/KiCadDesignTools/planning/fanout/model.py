@@ -3058,7 +3058,7 @@ def _lanes_first(P, B, share, limit, out):
         for g in sorted(pick):
             lanes.release(fix, R, g, short[:8], why)
     live = [g for g in R["groups"] if not g.get("released")]
-    rec["count"] = {"before": c0["out"], "after": c1["out"], "supply": [list(score(placed0, pinfo0)), list(score(placed, pinfo))],
+    rec["check"] = {"before": c0["out"], "after": c1["out"], "supply": [list(score(placed0, pinfo0)), list(score(placed, pinfo))],
                     "rounds": rounds, "seconds": round(sum(r["seconds"] for r in rounds) + c0["seconds"] + pinfo0["seconds"], 1),
                     "status": c1["status"], "short": rounds[-1]["short"] if rounds and B._small is not None else []}
     rec.update(kept=len(fix["balls"]) if B._small is not None else 0,
