@@ -684,6 +684,58 @@ def _one_side(M, B, site_terms, *owned):
                     M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
 
 
+def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
+    """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
+    (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
+    _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
+    guard found (B.neck_extra: [(net, s, [t...])]) is banned as issue 213 asks: the site s for the net's vias, each t
+    for every other net's (a placeholder's too).
+    Issue 213, second round (A): a capacitor's own ground via does not count: parts {(net, s, t): [candidate vars]} in
+    the placing model (the row is own + other <= 1 + the parts with their supply via at s and ground via at t), and
+    in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row.
+    Second round (B): soft (the placing model with the capacitors): each row a cost instead, `soft` per pinch (below
+    one capacitor's gain: a part is never given up for a pair); in the models after it a pair that involves a placed
+    part's via (its supply via at s, or any of its vias at t: B.cap_fix["must"]) takes no row."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    pairs = neck.pinches(B)
+    extra = getattr(B, "neck_extra", None) or []
+    if not pairs and not extra:
+        return
+    mine = collections.defaultdict(set)
+    for d in owned:
+        for key, var in d.items():
+            if isinstance(key[0], str):
+                mine[key[1], B.balls[key[0]].net].add(var)
+            else:
+                mine[key].add(var)
+    own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
+    cost = getattr(B, "_pinch", "hard") == "cost"              # [solve] pinch
+    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set()) if cost else set()
+    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())} if cost else set()
+    other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
+    for (net, s), ts in sorted(pairs.items()):
+        o = own(s, net)
+        if not o:
+            continue
+        for t in ts:
+            ot = other(t, net)
+            if not ot or (net, s, t) in fixed or s in must or t in must:
+                continue
+            row = o + ot + [(v, -1.0) for v in (parts or {}).get((net, s, t), [])]
+            if soft:                                         # (B): a cost, not a rule
+                pv = M.var(ub=1.0, gain=-soft)
+                row.append((pv, -1.0))
+            M.con(row, -INF, 1.0)
+    for net, s, ts in extra:
+        o = own(tuple(s), net)
+        if o:
+            M.con(o, -INF, 0.0)
+        for t in ts:
+            ot = other(tuple(t), net)
+            if ot:
+                M.con(ot, -INF, 0.0)
+
+
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
@@ -700,6 +752,11 @@ def cap_fix(C, chosen):
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
     fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
+    fix["pairs"] = set()                                     # issue 213 (A): a part's supply via and its own ground via
+    for k in chosen:
+        r = C.cands[k]
+        if r["rail"]["site"] is not None:
+            fix["pairs"].add((C.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])))
     return fix
 
 
@@ -776,6 +833,8 @@ def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
         for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
                     continue
                 v = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
@@ -878,6 +937,8 @@ def _small_rows(M, B, y, z, site_terms, mode):
         for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
                     continue
                 v_ = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v_, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
@@ -1232,6 +1293,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     for s, terms in site_terms.items():
         M.con(terms, -INF, 0.0 if lfix is not None and s in lfix["free"] else 1.0)
     _one_side(M, B, site_terms, u, a)                        # issue 196
+    B._pinch = P.solve["pinch"]
+    if caps is None:
+        _neck_pairs(M, B, site_terms, u, u, a)               # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1257,6 +1321,16 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
         gap = CAP_GAP
+        own_g = collections.defaultdict(list)               # issue 213 (A): a part's own ground via is no pinch
+        for k, var in cv.items():
+            r = caps.cands[k]
+            if r["rail"]["site"] is not None:
+                own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
+        B._pinch = P.solve["pinch"]
+        if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
+            _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+        else:
+            _neck_pairs(M, B, site_terms, u, u, a)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
@@ -1651,6 +1725,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
     _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
+    _neck_pairs(M, B, site_terms, u, u, y, z, o)             # issue 213
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -2599,7 +2674,80 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 
 # ---------------------------------------------------------------------------------------------------- one BGA
+NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
+
+
 def solve_bga(P, B, share_mode, limit, capacity):
+    """Issue 213, the neck guard: with a [[block]] that has `neck` the pinching pairs of via sites are kept apart in
+    every model (_neck_pairs); after the solve each block's widest way out is judged with the vias as assigned
+    (neck.judge, the rule area's via, no fill yet); where one is below its neck, the pinch (the own via's site and the
+    other nets' via sites beside the narrowest step, or the site alone where only the block's edges pinch) joins
+    B.neck_extra (the own site banned for its net, each pinching site for every other net) and the whole BGA is solved
+    again, at most NECK_ROUNDS rounds; a round that loses a ball, a supply's via or a capacitor is not kept ("kept":
+    false), the round before stands. out["neck_rounds"]: [{"round", "found": [{"net", "least", "site", "pinch"}],
+    "seconds"}] (the last entry with found = [] when the guard ends clean); without a neck nothing of this runs and
+    the product is as before."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    B.neck_extra = []
+    if not neck.has_neck(B):
+        return _solve_bga(P, B, share_mode, limit, capacity)
+    rounds, nf = [], len(FAULTS)
+    best = None
+    worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["placeholders"]["of"] - o["placeholders"]["out"] if o.get("placeholders") else 0),
+                       len(o.get("caps", {}).get("not", [])))            # a required no-net ball counts as a ball
+    while True:
+        t0 = time.time()
+        del FAULTS[nf:]
+        out = _solve_bga(P, B, share_mode, limit, capacity)
+        low = _neck_low(B, out["balls"])
+        rounds.append({"round": len(rounds), "found": low, "seconds": round(time.time() - t0, 1)})
+        if best is not None and worse(out) > worse(best[0]):
+            # a round that loses a ball, a supply's via or a capacitor is not kept: the round before stands
+            rounds[-1]["kept"] = False
+            out = best[0]
+            break
+        best = (out, low)
+        key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
+        had = {key(*e) for e in B.neck_extra}
+        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had
+               and not (x.get("part") and P.solve["pinch"] == "cost")]   # "cost": a part's own ground via is not banned
+        if not new or len(rounds) > NECK_ROUNDS:             # round 0 is the solve itself
+            break
+        B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
+    out["neck_rounds"] = rounds
+    return out
+
+
+def _neck_low(B, raw):
+    """Issue 213: the blocks whose widest way out is below neck with the vias of raw (each a via of the rule area's
+    size): [{"net", "least", "site": the own via's site, "pinch": the other nets' sites beside the narrowest step,
+    "ball": the balls on that via ([]: a capacitor's own), "part": the pinching sites that are the ground via of a
+    capacitor placed on that via (second round, A: listed, not banned)}]."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    R = neck.keep_of(B)
+    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set())
+    at = {}
+    for n, r in sorted(raw.items()):
+        if r.get("site"):
+            at.setdefault(tuple(r["site"]), B.balls[n].net)
+    vias = [(B.via_xy(s), net, R, ",".join(str(x) for x in s)) for s, net in sorted(at.items())]
+    out = []
+    for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2):
+        if not r["below"] or not r["via"]:
+            continue
+        site = [int(v) for v in r["via"].split(",")]
+        pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab != "the block's edge"]
+        rec = {"net": r["net"], "least": r["least"], "site": site, "pinch": pinch,
+               "ball": sorted(n for n, x in raw.items() if x.get("site") and list(x["site"]) == site)}
+        part = [t for t in pinch if (r["net"], tuple(site), tuple(t)) in fixed]
+        if part:                                             # issue 213 (A): its own capacitor's ground via
+            rec["part"] = [list(t) for t in part]
+        out.append(rec)
+    return out
+
+
+def _solve_bga(P, B, share_mode, limit, capacity):
     """One BGA. With placeholders (unconnected = "plan", issue 156) in two levels: first the real balls as if there
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""

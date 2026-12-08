@@ -54,7 +54,8 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
     layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
-    redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}],
+    redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
+    with a block's neck): the guard's rounds, model.solve_bga,
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -849,6 +850,8 @@ def _build_bga(P, B, R):
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
     if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
         D["route_cut"] = R["route_cut"]
+    if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
+        D["neck_rounds"] = R["neck_rounds"]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -1036,7 +1039,8 @@ def verify_caps(B, D, say):
     for r in K["placed"]:
         court = [tuple(p) for p in r["court"]]
         hit = caps.near_block(B, {k: cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")},
-                              {k: r[k]["net"] for k in ("rail_pad", "gnd_pad")}, R["clearance"])
+                              {k: r[k]["net"] for k in ("rail_pad", "gnd_pad")}, R["clearance"],
+                              [(k, [tuple(q) for q in r[k]["path"]], r["width"]) for k in ("rail_pad", "gnd_pad") if r[k].get("path")])
         if hit is not None:                                  # issue 196 follow-up
             say("caps: %s pad %s (%s): %.3f mm from the pad block of %s (clearance %g)" % (
                 r["ref"], r[hit[0]]["num"], r[hit[0]]["net"], hit[2], hit[1], R["clearance"]))
@@ -1519,6 +1523,11 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+    if "neck_rounds" in D:                                   # issue 213
+        w("电源块最窄通路的守卫（neck）：%s" % "；".join(
+            "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
+                f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
+            for r in D["neck_rounds"]))
     if "route_cut" in D:                                     # issue 196 follow-up
         w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
             "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
