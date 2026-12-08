@@ -1329,7 +1329,7 @@ def verify_small(B, D, vias):
         if sm["thin"] is None:
             continue
         for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
-            fl, width = B.flank(L, a, c)
+            fl, width = B.flank(L, min(a, c), max(a, c))
             k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
             if k > most:
                 out.append("small supply %s: at %g through %s-%s on %s between %d vias (its width has room beside %d)" % (

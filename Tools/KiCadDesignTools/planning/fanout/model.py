@@ -1643,7 +1643,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 continue
             nd = [tuple(q) for q in r["nodes"]]
             for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
-                fl, width = B.flank(r["layer"], p_, q_)
+                fl, width = B.flank(r["layer"], min(p_, q_), max(p_, q_))
                 m, vq = max_vias(B, B.balls[n].width, width), [v[k] for k in fl if k in v]
                 if m == 1 and len(vq) == 2:
                     M.con([(x_, 1.0) for x_ in vq], -INF, 1.0)
