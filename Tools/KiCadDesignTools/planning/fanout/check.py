@@ -162,7 +162,7 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill", "neck")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill", "neck", "pad_block")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
@@ -171,6 +171,7 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
          "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
+         "pad_block": "垫块里有别的网络的线（issue 196 第 2 部分）",
          "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔",
          "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
 
@@ -479,6 +480,10 @@ def caps_item(P, B, b, cu, rect, fail):
                 way = "touch"
             elif any(t == "v" for t, _ in got):
                 way = "stub"
+            pb = (getattr(B, "pad_blocks", None) or {}).get(p.net)
+            if way is None and pb is not None and all(pb["region"].contains((q[0] - B.centre[0], q[1] - B.centre[1]), pb["margin"] - 1e-3)
+                                                      for q in poly):
+                way = "block"                                # issue 196 part 2: on its pad block (the zone joins it)
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
             hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
                    (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
@@ -529,6 +534,11 @@ def caps_item(P, B, b, cu, rect, fail):
             Bx = caps.rect_of(pb)
             if A is not None and Bx is not None and A.meets(Bx):
                 fail["caps"].append({"ref": ra, "what": "courtyard overlaps %s" % rb, "pos": pt(A.c)})
+    for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2
+        polys = [[(x + B.centre[0], y + B.centre[1]) for x, y in poly] for poly in pb["polys"]]
+        for k_, (n, lay, a, e, w) in enumerate(cu.segs):
+            if k_ not in stub_segs and n != net and lay == L and any(caps.poly_seg(poly, a, e) < w / 2 - EPS for poly in polys):
+                fail["pad_block"].append({"net": net, "what": "track of %s in the pad block" % n, "pos": pt(a)})
     ways = collections.Counter(p["way"] for r in placed for p in r["pads"])
     return ({"wanted": len(B.cap_parts), "placed": len(placed), "absent": absent, "in_rings": sum(1 for r in placed if r["in_rings"]),
              "in": ways.get("in", 0), "touch": ways.get("touch", 0), "stub": ways.get("stub", 0), "parts": placed}, stub_segs)
@@ -570,6 +580,8 @@ def used_more(B):
         kinds.add("lattice")                                # issue 179
     if B.cap_parts:
         kinds.add("caps")                                   # issue 76
+        if getattr(B, "pad_blocks", None):
+            kinds.add("pad_block")                          # issue 196 part 2
     if fill_nets(B):
         kinds.add("fill")                                   # issue 187
     if getattr(B, "necks", None):
@@ -1720,6 +1732,8 @@ def report(res):
                 elif k == "lattice":                          # issue 179
                     w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], "正交的球到球线 %s" % " - ".join(f["balls"])
                                                  if f["what"] == "ortho" else "断头（不在本网络的焊盘或过孔上，也不接别的线）"))
+                elif k == "pad_block":                        # issue 196 part 2
+                    w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], f["what"]))
                 elif k == "corner":                           # issue 167
                     w("  %s %s（%.4f, %.4f）：%s %.0f°" % (f["net"], f["layer"], f["pos"][0], f["pos"][1],
                                                      "两条线交叉，夹角" if f["crossing"] else "两条线相接，夹角", f["angle"]))
