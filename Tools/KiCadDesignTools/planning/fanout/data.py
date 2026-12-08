@@ -19,6 +19,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
+    pinch = "hard"                   # (issue 213, with a block's neck) "hard": a via of the net and another net's via that
+                                     # alone pinch its way out below neck never stand together, in every model (the
+                                     # supply's width before the back-side parts: on the RK3568 copy 55 parts, not 58);
+                                     # "cost": in the placing model with the capacitors such a pair costs a quarter of
+                                     # [cost] cap (a part is never given up for it), a capacitor's own ground via is no
+                                     # pinch of its supply via, and the later models keep apart only the pairs that
+                                     # touch no placed part's via; the guard after the solve either way
     route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
                                      # of its solves at most what is left (at least 30 s while some is left); once it is
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
@@ -346,9 +353,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # other net's track on its layer: the lattice edges in it or nearer than a track's
                                      # room, and the ends beyond the field's edge in it (`_block_edges`); a ball of
                                      # another net pinned to that layer with a via site within two pitches of the block
-                                     # leaves it open (the pin wins, the product lists it, "blocks_closed"). `neck`
-                                     # counts the other nets' tracks on the layer as cut-outs too (half the track plus
-                                     # the clearance), and the check items `neck` fail a block with one in it
+                                     # gets one way out through it opened (issue 213; the pin wins, the product lists
+                                     # it, "blocks_closed"). `neck` counts the other nets' tracks on the layer as
+                                     # cut-outs too (half the track plus the clearance), and the check items `neck`
+                                     # fail a block with one in it. Issue 213: `neck` binds the solve: every pair of a
+                                     # via site of the net and another net's that alone pinches that via below `neck`
+                                     # is kept apart in the models (neck.pinches), and after the solve a guard bans what
+                                     # still pinches and solves again, at most 3 rounds (model.solve_bga, product
+                                     # "neck_rounds")
+                                     # (issue 213) a capacitor's own stub keeps the clearance from another net's pad
+                                     # block as its pads do
                                      # (issue 196 part 2) a block whose layer is the back-side capacitors' layer is a pad
                                      # block: no neck and no hold on the net's via sites; the net's [[cap]] parts may
                                      # stand with their supply pad on it (the whole pad at least `margin` inside, no via
@@ -435,7 +449,7 @@ the geometry step and the check); since issue 160 as one unit where they can (fa
 declares no pairs (`[[bga.<ref>.pair]]` and any `[pairs]` key but join and uncoupled, as issue 74 had them,
 are refused with a pointer to board.toml).
 """
-import fnmatch, itertools, json, math, os, re, tomllib
+import collections, fnmatch, itertools, json, math, os, re, tomllib
 
 from Tools.KiCadDesignTools.core import config
 
@@ -491,7 +505,8 @@ BEND_TOL = 1.1        # two tracks count as together within this many pitches: a
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
          "small_first": False,                                                          # issue 188
-         "route_time": None}                                                            # issue 196 follow-up
+         "route_time": None,                                                            # issue 196 follow-up
+         "pinch": "hard"}                                                               # issue 213
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -922,6 +937,8 @@ def load(board_dir, fan_path=None, geo=None):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
+    if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
+        raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
         raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
@@ -1707,9 +1724,10 @@ def _block_edges(B):
     """Issue 196 follow-up: B.block_edges {layer: {(a, b)}}, the lattice edges of each block's layer that lie in the
     block or nearer to its edge than a track's room (half the track, the clearance and the lane a track may stand off
     its edge's line, as caps.py closes the capacitors' layer for a pad block): no track of another net there (the
-    block's own net leaves by its plane). A block one of whose layer's [[pin]] balls (another net, pinned to that
-    layer) has a via site within two pitches of it is left open: the pin wins, listed in B.block_open
-    {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
+    block's own net leaves by its plane). A ball of another net pinned to that layer whose via sites lie within two
+    pitches of a block gets one way out through it (issue 213; was: the whole block left open): the fewest closed edges
+    from the nodes its sites feed to the field's edge (then the fewest edges) are opened, its rim end too; the pin wins,
+    listed in B.block_open {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
     as near to it, no track ends there (a via at the field's edge feeds such a node straight, without an edge)."""
     B.block_edges, B.block_open, B.block_rims = {}, {}, {}
     if not getattr(B, "regions", None):
@@ -1723,9 +1741,6 @@ def _block_edges(B):
         pinned = sorted((n for n, b in B.balls.items() if b.net != net and b.pin and b.pin.get("layer") == L
                          and any(x0 - m <= B.via_xy(s)[0] <= x1 + m and y0 - m <= B.via_xy(s)[1] <= y1 + m for s in b.corners())),
                         key=_ref_key)
-        if pinned:
-            B.block_open[net, L] = pinned
-            continue
         pos = B.site_xy if L == B.pad_layer else B.xy
         got = B.block_edges.setdefault(L, set())
         for a, b in B.edges(L):
@@ -1741,6 +1756,56 @@ def _block_edges(B):
                 p = pos(*n)
                 if reg._in(p, 0.0) or -reg.clear(p) < keep - 1e-9:
                     rims.add(n)
+        if pinned:                                           # issue 213: one way for each pinned ball
+            B.block_open[net, L] = pinned
+            for n in pinned:
+                _open_way(B, L, B.balls[n], got, rims)
+
+
+def _open_way(B, L, b, closed, rims):
+    """Issue 213: from the nodes b's via sites feed on layer L to the nearest rim node, the way with the fewest closed
+    edges (then the fewest edges; 0-1 weights as 1000 / 1); its closed edges and rim end are opened (removed from
+    closed / rims)."""
+    import heapq
+    adj = collections.defaultdict(list)
+    for a, c in B.edges(L):
+        adj[a].append((c, (a, c)))
+        adj[c].append((a, (a, c)))
+    start = {q for s in b.sites for q in (B.feed(L, s) if L != B.pad_layer else [s])}
+    dist, prev, heap = {}, {}, []
+    for q in sorted(start):
+        dist[q] = 0
+        heapq.heappush(heap, (0, q))
+    end = None
+    while heap:
+        d, q = heapq.heappop(heap)
+        if d > dist.get(q, 1e18):
+            continue
+        if B.rim_sides(L, q) and q not in start:
+            end = q
+            break
+        for r, e in adj[q]:
+            nd = d + (1000 if e in closed else 1)
+            if nd < dist.get(r, 1e18):
+                dist[r], prev[r] = nd, (q, e)
+                heapq.heappush(heap, (nd, r))
+    q = end
+    while q is not None and q in prev:
+        closed.discard(prev[q][1])
+        q = prev[q][0]
+    if end is not None:
+        rims.discard(end)
+
+
+def join_in_block(B, s1, s2, L, net, w):
+    """Issue 213 (K221): a join between the vias at s1 and s2 on layer L (half its width w plus the clearance each side)
+    reaches into another net's block on that layer; such a join is not offered (model.py)."""
+    a, b = B.via_xy(s1), B.via_xy(s2)
+    keep = w / 2 + B.rules["clearance"]
+    for (bnet, lay), reg in (getattr(B, "regions", None) or {}).items():
+        if lay == L and bnet != net and (reg._in(a, 0.0) or reg._in(b, 0.0) or reg.clear_seg(a, b) < keep - 1e-9):
+            return True
+    return False
 
 
 def _caps_table(fan_path, t):

@@ -577,7 +577,8 @@ def build(P, B):
                 if S == BLK:                                 # issue 196 part 2: no via of its own, the pad block joins it
                     rec["rail"]["site"] = None
                     rec["block"] = True
-                if near_block(B, rec["boxes"], {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}, clr) is not None:
+                if near_block(B, rec["boxes"], {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}, clr,
+                              [(k, rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]) is not None:
                     why[NEAR_BLOCK] += 1                     # issue 196 follow-up
                     continue
                 if rec["ring"] and cp["rings"] == "ban":    # issue 186: the outer signal_rings rings are the signals'
@@ -649,12 +650,19 @@ def build(P, B):
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
 
 
-def near_block(B, boxes, nets, clr):
+def near_block(B, boxes, nets, clr, stubs=()):
     """Issue 196 follow-up: the first pad (of boxes {pad: Box}, nets {pad: net}) nearer than clr to another net's pad
-    block: (pad, that block's net, the distance), else None."""
+    block: (pad, that block's net, the distance), else None. Issue 213: stubs [(pad, path, width)] too, each piece of
+    a pad's stub no nearer than half its width plus clr."""
     pbs = getattr(B, "pad_blocks", None)
     if not pbs:
         return None
+    for pad, path, w in stubs:
+        for net, pb in sorted(pbs.items()):
+            if net != nets[pad] and path:
+                d = min(poly_seg(poly, a, b) for poly in pb["polys"] for a, b in zip(path, path[1:])) - w / 2
+                if d < clr - EPS:
+                    return pad, net, d
     for pad in sorted(boxes):
         cs = boxes[pad].corners()
         bx = (min(p[0] for p in cs) - clr, min(p[1] for p in cs) - clr, max(p[0] for p in cs) + clr, max(p[1] for p in cs) + clr)
