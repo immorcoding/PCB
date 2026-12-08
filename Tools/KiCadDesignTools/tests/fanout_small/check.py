@@ -197,6 +197,35 @@ def synthetic(root, bad):
         bad.append("guided: placeholders %s, steps %s, at class width %s" % (gg, gd, at_g))
     got["guided"] = "N 3, F %s sites, vias in F %s -> %s, placeholder %d / 1, %s at class width" % (
         gd.get("F"), (gd.get("in_F") or {}).get("before"), (gd.get("in_F") or {}).get("after"), gg, at_g)
+    # must (fourth round): VS must = true alone in its level and fixed, VT best effort widened by the geometry step
+    textm = fan([('nets = ["VS"]', KEYS + "must = true\n"), ('nets = ["VT"]', KEYS)], group=("VS", "VT"), more=ROWPINS).replace(
+        "small_first = true\n", "small_first = \"must\"\n")
+    D, G, _ = run(root, "must", TWO % ("VS", "VT"), textm, bad)
+    sa, sb = D["balls"]["A1"].get("small") or {}, D["balls"]["B1"].get("small") or {}
+    lv = (D.get("small_first") or {}).get("level") or {}
+    wa, wb = runs((lead(G, "A1") or {}).get("w", [])), runs((lead(G, "B1") or {}).get("w", []))
+    if not sa.get("fixed") or sb.get("fixed") or lv.get("must") != 1 or 0.2 not in wa or 0.2 not in wb or (D["small_first"].get("must") or {}).get("short"):
+        bad.append("must: VS fixed %s, VT fixed %s, level %s, widths %s / %s" % (sa.get("fixed"), sb.get("fixed"), lv, wa, wb))
+    got["must"] = "VS must (fixed, %s), VT best effort (%s)" % (fmt(wa), fmt(wb))
+    # small_tight (fourth round): a best-effort supply whose straight way passes between two vias goes round
+    # (column 3's three strips: two between two vias, the one on row C one step round)
+    tight_pins = pin("B1", "NE") + pin("A3", "NE") + pin("B3", "NE") + pin("C3", "NE") + pin("B4", "NE") + pin("C4", "SE")
+    twos = []
+    for st in (0, 200):
+        textt = fan([('nets = ["VS"]', KEYS)], more=tight_pins).replace("small_first = true\n", "small_first = \"must\"\n")
+        textt += "[cost]\nsmall_tight = %d\n" % st
+        D, G, _ = run(root, "tight%d" % st, THREE % "VS", textt, bad)
+        vias = {tuple(v["site"]) for v in D["vias"]}
+        nd = [tuple(q) for q in D["balls"]["B1"]["nodes"] or []]
+        two = 0
+        for a_, c_ in zip(nd, nd[1:]):
+            a_, c_ = min(a_, c_), max(a_, c_)
+            fl = [(a_[0] + 1, a_[1]), (a_[0] + 1, a_[1] + 1)] if c_[0] != a_[0] else [(a_[0], a_[1] + 1), (a_[0] + 1, a_[1] + 1)]
+            two += all(q in vias for q in fl)
+        twos.append(two)
+    if twos[1] != 0 or twos[0] < 1:
+        bad.append("small_tight: strips between two vias on VS's way %s (0 / 200)" % twos)
+    got["tight"] = "strips between two vias on the way %d -> %d" % tuple(twos)
     # spare (D): a signal ball of a [[group]] with spare = true: planned as a placeholder, drawn as a signal
     textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\nspare = true\n'
     D, G, _ = run(root, "spare", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
@@ -238,8 +267,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; spare %s; refused %d" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["spare"], got["refused"]))
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"]))
     return 0
 
 

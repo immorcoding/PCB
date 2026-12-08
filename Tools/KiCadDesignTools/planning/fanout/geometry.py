@@ -1841,7 +1841,8 @@ def _draw_bga(P, B, D, pick=False):
         extra_keys["practice"] = {"small": small_practice(B, segs, stubs, small_exit, joined, h, D)}
     if B.small_first:                                        # issue 188: the small level's supplies as drawn
         extra_keys["practice"] = {"small_first": small_first_practice(B, segs, stubs, small_out, small_cut, joined, h, D,
-                                                                      [(v["pos"], v["net"], v["balls"]) for v in via_at.values()],
+                                                                      [(v["pos"], v["net"], v["balls"]) for v in via_at.values()]
+                                                                      + [(p_, PLAN_NET, [g_]) for p_, g_ in held.values()],
                                                                       dict(s=s, rvia=rvia))}
     by_layer = collections.Counter(v["layer"] for v in stubs.values())
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
@@ -2037,12 +2038,12 @@ def small_first_lines(S):
         if "joined" in r:
             out.append("  %s：并到 %s（%s）" % (n, r["joined"], "同一过孔" if r["kind"] == "ball" else "线到它的过孔"))
             continue
-        out.append("  %s %s %s：档宽 %g；细起始段 %s；%s；出口 %s；球区边 %s，线头 %s" % (
-            n, r["net"], r["layer"], r["class"],
+        out.append("  %s %s %s：档宽 %g%s；细起始段 %s；%s；出口 %s；球区边 %s，线头 %s%s" % (
+            n, r["net"], r["layer"], r["class"], "（必保）" if r.get("must") else "",
             "%g 宽 %.2f mm" % (r["thin"]["width"], r["thin"]["mm"]) if r["thin"]["width"] else "无",
             "在 %s（格 %s，离边 %.1f 个球距）升到档宽" % (r["up"]["pos"], r["up"]["node"], r["up"]["inside"]) if r["up"] else "没升到档宽",
             "%g（离边 %.1f 个球距起）" % (r["exit"]["width"], r["exit"]["inside"]) if r["exit"]["width"] else "不放宽",
-            r["edge"] if r["edge"] is not None else "-", r["end"]))
+            r["edge"] if r["edge"] is not None else "-", r["end"], "；细段旁：" + "、".join(r["held_by"]) if r.get("held_by") else ""))
     return out
 
 
