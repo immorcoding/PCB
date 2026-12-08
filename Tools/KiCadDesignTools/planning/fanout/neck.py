@@ -645,6 +645,45 @@ class Guard:
                 rec[3] = {v[3]: F.via_value(v[0], self.rpad, best)[0] for v in rec[2]}
 
 
+# ---------------------------------------------------------------------------------------------------- pinches (issue 213)
+def pinches(B):
+    """Issue 213: the pairs of via sites that pinch a supply's way out below its block's neck, for the models to keep
+    apart: {(net, s): [t, ...]}: a via of `net` at s and a via of any other net at t (and no other hole) leave that via
+    less than `neck` to the field's edge through its block, while s alone leaves at least `neck`. Every site of the
+    net's balls whose pad reaches the block is an s; every via site whose hole (the rule area's via) reaches into the
+    block is a t. One widest-way search per t (the Field with that one hole). Cached on B (the models call it once
+    per BGA). Without a block with `neck`: {}."""
+    got = getattr(B, "_pinches", None)
+    if got is not None:
+        return got
+    out = {}
+    if has_neck(B):
+        R, rpad = keep_of(B), B.rules["via"] / 2
+        every = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1)]
+        for key in sorted(B.necks):
+            net, nk = key[0], B.necks[key]
+            F = Field(B, B.regions[key], [])
+            nw, ew = F.widths()
+            best, _ = F.widest(nw, ew)
+            own = sorted({tuple(s) for b in B.balls.values() if b.net == net for s in b.sites})
+            own = [s for s in own if F.region.clear(B.via_xy(s)) > -rpad + 1e-9]
+            alone = {s: F.via_value(B.via_xy(s), rpad, best)[0] for s in own}
+            judged = [s for s in own if alone[s] >= nk - 1e-9]
+            if not judged:
+                continue
+            for t in every:
+                p = B.via_xy(t)
+                if F.region.clear(p) <= -R + 1e-9:
+                    continue                                 # its hole does not reach the block
+                nw, ew = F.widths((p, None, R, "t"))
+                best_t, _ = F.widest(nw, ew)
+                for s in judged:
+                    if s != t and F.via_value(B.via_xy(s), rpad, best_t)[0] < nk - 1e-9:
+                        out.setdefault((net, s), []).append(t)
+    B._pinches = out
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------- the three users
 def has_neck(B):
     return bool(getattr(B, "necks", None))

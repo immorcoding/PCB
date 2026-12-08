@@ -659,6 +659,40 @@ def _one_side(M, B, site_terms, *owned):
                     M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
 
 
+def _neck_pairs(M, B, site_terms, u, *owned):
+    """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
+    (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
+    _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. Extra pairs found by the guard (B.neck_extra: [(net, s, [t...])], every t
+    together) are rows too: own(s) + sum other(t) <= len(t)."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    pairs = neck.pinches(B)
+    extra = getattr(B, "neck_extra", None) or []
+    if not pairs and not extra:
+        return
+    mine = collections.defaultdict(set)
+    for d in owned:
+        for key, var in d.items():
+            if isinstance(key[0], str):
+                mine[key[1], B.balls[key[0]].net].add(var)
+            else:
+                mine[key].add(var)
+    own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
+    other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
+    for (net, s), ts in sorted(pairs.items()):
+        o = own(s, net)
+        if not o:
+            continue
+        for t in ts:
+            ot = other(t, net)
+            if ot:
+                M.con(o + ot, -INF, 1.0)
+    for net, s, ts in extra:
+        o = own(tuple(s), net)
+        ot = [x for t in ts for x in other(tuple(t), net)]
+        if o and (ot or not ts):                             # no t: the site alone is too narrow, closed to the net
+            M.con(o + ot, -INF, float(len(ts)))
+
+
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
@@ -1128,6 +1162,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
     _one_side(M, B, site_terms, u, a)                        # issue 196
+    _neck_pairs(M, B, site_terms, u, u, a)                   # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1544,6 +1579,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
     _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
+    _neck_pairs(M, B, site_terms, u, u, y, z, o)             # issue 213
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -2433,7 +2469,59 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 
 # ---------------------------------------------------------------------------------------------------- one BGA
+NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+
+
 def solve_bga(P, B, share_mode, limit, capacity):
+    """Issue 213, the neck guard: with a [[block]] that has `neck` the pinching pairs of via sites are kept apart in
+    every model (_neck_pairs); after the solve each block's widest way out is judged with the vias as assigned
+    (neck.judge, the rule area's via, no fill yet); where one is below its neck, the pinch (the own via's site and the
+    other nets' via sites beside the narrowest step, or the site alone where only the block's edges pinch) joins
+    B.neck_extra and the BGA is solved again, at most NECK_ROUNDS rounds. out["neck_rounds"]: [{"round", "found":
+    [{"net", "least", "site", "pinch"}], "seconds"}] (the last entry with found = [] when the guard ends clean);
+    without a neck nothing of this runs and the product is as before."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    B.neck_extra = []
+    if not neck.has_neck(B):
+        return _solve_bga(P, B, share_mode, limit, capacity)
+    rounds, nf = [], len(FAULTS)
+    while True:
+        t0 = time.time()
+        del FAULTS[nf:]
+        out = _solve_bga(P, B, share_mode, limit, capacity)
+        low = _neck_low(B, out["balls"])
+        rounds.append({"round": len(rounds), "found": low, "seconds": round(time.time() - t0, 1)})
+        key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
+        had = {key(*e) for e in B.neck_extra}
+        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had]
+        if not new or len(rounds) > NECK_ROUNDS:             # round 0 is the solve itself
+            break
+        B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
+    out["neck_rounds"] = rounds
+    return out
+
+
+def _neck_low(B, raw):
+    """Issue 213: the blocks whose widest way out is below neck with the vias of raw (each a via of the rule area's
+    size): [{"net", "least", "site": the own via's site, "pinch": the other nets' sites beside the narrowest step}]."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    R = neck.keep_of(B)
+    at = {}
+    for n, r in sorted(raw.items()):
+        if r.get("site"):
+            at.setdefault(tuple(r["site"]), B.balls[n].net)
+    vias = [(B.via_xy(s), net, R, "%d,%d" % s[:2]) for s, net in sorted(at.items()) if len(s) == 2]
+    out = []
+    for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2):
+        if not r["below"] or not r["via"]:
+            continue
+        site = [int(v) for v in r["via"].split(",")]
+        pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab[:1].isdigit()]
+        out.append({"net": r["net"], "least": r["least"], "site": site, "pinch": pinch})
+    return out
+
+
+def _solve_bga(P, B, share_mode, limit, capacity):
     """One BGA. With placeholders (unconnected = "plan", issue 156) in two levels: first the real balls as if there
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
