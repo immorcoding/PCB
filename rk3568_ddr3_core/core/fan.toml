@@ -26,8 +26,9 @@ geo = "out/plan/geo.json"            # planning.bga_dump of the placed board (bo
 cap_time = 45                        # the capacitors' placing model per solve; that part at most 8 x cap_time (K196, K197)
 seed = 1
 threads = 4
-time = 180                           # at most 180 s per solve (600 before; the whole assignment within about 20 minutes,
-                                     # K197); a proven solve stops earlier
+time = 600                           # at most 600 s per solve; a proven solve stops earlier. 180 (the trial's, K197) left
+                                     # U2 at its limit with DQS1 split (OPEN.md #80); with 600 U2 is optimal in about
+                                     # 255 s and the whole assignment takes about 14 minutes
 route_time = 300                     # the path step's solve (issue 196 follow-up, K218)
 prove = "count"
 
