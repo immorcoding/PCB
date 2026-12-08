@@ -817,6 +817,10 @@ def _draw_bga(P, B, D, pick=False):
                       "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to])}
                      for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
+            if pad and B.empty_sites:                        # issue 211: a via on an empty position keeps a via's room
+                for k, q in corners(n).items():
+                    if q not in B.at and (q[0], q[1], 0) in via_at:
+                        present[k] = max(keep_mid, via_keep + (w + 1) // 2)
             if not nowide["all"] and n not in nowide["cells"] and not plain["all"] and n not in plain["cells"]:
                 # issue 175: the bends at wide + space where they fit
                 pts, bad = _cell(h, [dict(c) for c in conns], present, dict(Vc, sep=r2(wide + spc + MARGIN)))
@@ -849,8 +853,13 @@ def _draw_bga(P, B, D, pick=False):
                 # where its lane stands off the lattice line: a 45 degree piece from the via, then straight
                 ex, ey = pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]
                 k_ = min(abs(ex), abs(ey))
-                if abs(ex) != abs(ey) and k_ * SQ2 >= min_seg:   # (a smaller step stays as it was: no segment below the shortest)
+                if abs(ex) != abs(ey) and k_ * SQ2 >= min_seg:
                     pts.insert(1, (pts[0][0] + (k_ if ex > 0 else -k_), pts[0][1] + (k_ if ey > 0 else -k_)))
+                elif abs(ex) != abs(ey) and k_:
+                    # a step too small for a 45 degree piece of the shortest segment (a via beside the first strip keeps
+                    # the track 0.9 um off the lattice line): the track starts that far off the via's centre, inside
+                    # its pad, and runs straight
+                    pts[0] = (pts[1][0], pts[0][1]) if abs(ex) < abs(ey) else (pts[0][0], pts[1][1])
             dx, dy = SIDE_DIR[D["balls"][name]["exit"]["side"]]
             last = pts[-1]
             end = (rect[0] - stub if dx < 0 else rect[2] + stub if dx > 0 else last[0],
@@ -930,6 +939,12 @@ def _draw_bga(P, B, D, pick=False):
                             if ext_ab is not None:               # its width, standing off the via towards the empty
                                 widths = [[small_lane[who[0]]] for _ in widths]  # positions (half a pitch beyond the site)
                         ka = kb = keep_mid
+                        if pad and B.empty_sites:                # issue 211: a via on an empty position keeps what a via
+                            qa, qb = (cn["ne"], cn["se"]) if ew else (cn["sw"], cn["se"])      # keeps (its hole too)
+                            if qa not in B.at and (qa[0], qa[1], 0) in via_at:
+                                ka = max(ka, via_keep + (w + 1) // 2)
+                            if qb not in B.at and (qb[0], qb[1], 0) in via_at:
+                                kb = max(kb, via_keep + (w + 1) // 2)
                         rim = [q for q in key if B.rim_sides(L, q)] if pad else []
                         if rim:                                  # issue 161: a track that leaves between outward vias
                             oa, ob = (B.rim_out(rim[0]) + [None, None])[:2]
@@ -1048,11 +1063,19 @@ def _draw_bga(P, B, D, pick=False):
                             break
                         if member[name, j][0] not in run:
                             run.append(member[name, j][0])
-                    for ks in (run, run[:1]):
-                        if all(strips[k_]["lo"] <= strips[k_]["mid"] + delta <= strips[k_]["hi"] for k_ in ks):
-                            for k_ in ks:
-                                strips[k_]["mid"] += delta
-                            break
+                    # onto the line; else, where the step off it is too small for a 45 degree piece of the shortest
+                    # segment (a via beside the strip keeps the track 0.9 um off the middle), far enough off for one
+                    need = int(math.ceil(min_seg / SQ2)) if min_seg else 0
+                    far = (delta - (need if delta > 0 else -need)) if 0 < abs(delta) < need else None
+                    for sh in [delta] + ([far] if far is not None else []):
+                        for ks in ((run, run[:1]) if sh == delta else (run,)):      # (the larger step: the whole run only)
+                            if all(strips[k_]["lo"] <= strips[k_]["mid"] + sh <= strips[k_]["hi"] for k_ in ks):
+                                for k_ in ks:
+                                    strips[k_]["mid"] += sh
+                                break
+                        else:
+                            continue
+                        break
             base = {k: S_["mid"] for k, S_ in strips.items()}
 
             def lay(moved):
