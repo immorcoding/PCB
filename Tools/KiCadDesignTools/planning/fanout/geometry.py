@@ -2835,9 +2835,9 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
                 v = via_at.get(s)
                 if (v is not None and v["net"] != net) or s in held or frozenset((P, S)) in must[net]:
                     continue
-                if v is not None:
-                    cls = 0 if mine else 3
-                elif mine:
+                if v is not None:                            # (issue 206: a via of the net on an empty position is an
+                    cls = 0 if mine and P in ball_at else 3  # anchor, not a ball: no dog-bone from it)
+                elif mine and P in ball_at:
                     far = (S[0] + d[0], S[1] + d[1])
                     cls = 1 if far in anchor[net] and far in ball_at else 2
                 else:
