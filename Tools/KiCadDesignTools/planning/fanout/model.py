@@ -2583,7 +2583,10 @@ def want_free(B, fx, vias):
             m = max_vias(B, B.balls[n].width, width)
             if m >= 2:
                 continue
-            F |= {k for k in fl if k != own and (m <= 0 or k not in vias)}
+            if m <= 0:
+                F |= {k for k in fl if k != own}
+            elif sum(1 for k in fl if k in vias or k == own) == 1:   # one side taken: the other one must stay free
+                F |= {k for k in fl if k not in vias and k != own}
     return F
 
 
@@ -2630,7 +2633,10 @@ def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
         return None, info_t, {"status": info_t["status"], "message": "no count", "seconds": info_t["seconds"], "vars": info_t["vars"],
                               "cons": info_t["cons"], "guided": steps}, None
     pin = {g: base.get(g) for g in ghosts_}
-    raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan, small={"count": counted["out"]}, hold=pin)
+    # the signal balls held too (the solve with the costs decides them again): only the small supplies and the supply
+    # and ground vias move here (with every signal free HiGHS found no solution in 300 s on the RK3568 copy, K188)
+    sig = {n: base.get(n) for n, b in B.balls.items() if b.kind in ("signal", "via")}
+    raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan, small={"count": counted["out"]}, hold=dict(pin, **sig))
     rec = {k: info_s[k] for k in ("status", "message", "seconds", "vars", "cons")}
     rec["guided"] = steps
     if raw_s is None:
