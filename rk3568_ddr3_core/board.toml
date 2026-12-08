@@ -135,17 +135,23 @@ pages = [
     { name = "ddr_b", number = 0, title = "DDR3L B (U3): SoC bytes 2, 3" },
     { name = "ddr_soc", number = 0, title = "DDR parts at the SoC and the T" },
     { name = "decoupling", number = 0, title = "SoC decoupling, power flags" },
+    { name = "soc_aux", number = 0, title = "SoC balls with a back-side part (issue 99)" },
 ]
 date = "2026-12-03"
 power_symbols = ["GND"]          # every other rail is a global label with the AIoT schematic's ball-side name (#52)
 review = true                    # kicad-happy's schematic analyzer in the sch step (RUL-9)
 cap_sizes = [[0.1, "C0201"], [4.7, "C0402"], [inf, "C0603"]]   # by value when a page gives none (the pages name each)
+# Issue 205: the named nets that may have one pin (net,ref,pin) and the ERC messages expected (type,ref,pin); the check and
+# the ERC gate compare the netlist and the report with these lists, one for one (DESIGN 2.3)
+single_pin_nets = "single_pin_nets.csv"
+erc_expected = "erc_expected.csv"
 
 [schematic.footprints]           # short name -> library footprint, for the pages (sheet.FP) and cap_sizes
 C0201 = "rk3568_ddr3_core:RK_0201"   # Rockchip's lands ([[footprints.made]] above; OPEN.md #42)
 C0402 = "rk3568_ddr3_core:RK_0402"
 C0603 = "rk3568_ddr3_core:RK_0603"
 R0402 = "rk3568_ddr3_core:RK_0402"
+R0201 = "rk3568_ddr3_core:RK_0201"
 BGA636 = "rk3568_ddr3_core:BGA-636_19x19mm_Layout28x28_P0.65mm"
 FBGA96 = "rk3568_ddr3_core:FBGA-96_8x14mm_Layout9x16_P0.8mm_Pad0.38mm"
 

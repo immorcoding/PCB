@@ -3,8 +3,8 @@
 The symbol RK3568 is made from lib/rk3568_pins.csv (board.toml [[schematic.table_symbols]]: 23 units, the official
 pin-out list's parts A..W); the nets come from ../nets_u1.csv (ball -> net, conventions of issue 97): the DDR3 balls
 on the DDR_ nets, every supply and ground ball on the AIoT schematic's ball-side net (lib/rk3568_power_balls.csv), the 11 ECC
-balls an empty net, i.e. a no-connect mark, every other ball (also DDR3_A15, DDR3_CS1n, DDR3_ODT1) a net of its own named
-after its pin: the pin name's first function name, upper case, `_` for other characters (issue 99; the list is
+balls an empty net, i.e. a no-connect mark, every other ball a net of its own named
+after its pin: the pin name's first function name, upper case, `_` for other characters (issue 99; the DDR3 balls DDR3_A15, DDR3_ODT1, DDR3_CS1N too; the list is
 review/stage4k/nc_nets.txt). Two units to a page: this page and soc_2 .. soc_12.
 
 VDD_CPU_COM (M15) is the VDD_CPU feedback ball, its own net (issue 97); with no regulator on this board nothing drives
