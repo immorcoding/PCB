@@ -1,4 +1,4 @@
-# Fixture of tests/table_symbol and tests/pad_to_die: a 4 x 4 ball BGA (bench.pretty, saved by KiCad 10.0.8) drawn as a
+# Fixture of tests/table_symbol, tests/pad_to_die and tests/erc_gate (which edits its copies): a 4 x 4 ball BGA (bench.pretty, saved by KiCad 10.0.8) drawn as a
 # three-unit symbol from its pin table (pins.csv) and placed by Sheet.table_part from its ball -> net table (nets.csv),
 # two units on the page `main`, the third on `main_2`; ten of its sixteen balls have a package length (lengths.json).
 

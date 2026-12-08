@@ -24,6 +24,14 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
             G2 the capacitor gives way, `ball`, naming SX (ballgone). Both: SX out, as many balls out as without
             capacitors.
    refused  a capacitor whose pads are on VA and VB (no ground): exit 2 naming it; a pattern that finds no part: exit 2.
+   Issue 186 ([caps] solve = "count"; --only186 runs these alone):
+   pkg      angles = { default = [0, 90], "0201" = [45] }: the 0201 at 45 / 225, the 0402 orthogonal (block of 2 + 2).
+   diag0/1  VA and GND diagonal neighbours: at 45 degrees with no stub; with [cost] cap_diag = 100 orthogonal (a stub).
+   sig      a 0201 between the signal ball SIG and GND with signal = true: placed on SIG's via, SIG out by that via,
+            the geometry step clean; nosig: the same without signal = true: not placed, `site`, SIG out.
+   bound    two on one VA via: one placed, the bound 1 proven, the other alone 1 and blocked by the placed one.
+   limit    40 parts on an 8 x 8 checkerboard of VA and GND, [solve] cap_time = 0.05: the bound reported, not proven,
+            at least what was placed, blockers for every part not placed.
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -59,8 +67,26 @@ E -  -  -   -   -
 """
 
 
-def fan(entry='refs = ["C1"]', caps_="", bga="", cost=""):
-    return "[solve]\ntime = 60\n%s%s[bga.U1]\n%s\n[[bga.U1.cap]]\n%s\n" % (cost, caps_, bga, entry)
+DIAG = """
+A S1 S2  S3  S4
+B S5 VA  S6  S7
+C S8 S9  GND S10
+D S11 S12 S13 S14
+"""
+SHARE = """
+A S1 S2  S3  S4
+B S5 VA  GND S6
+C S7 GND S8  S9
+"""
+SIG = """
+A S1 S2  S3  S4
+B S5 SIG GND S6
+C S7 S8  S9  S10
+"""
+
+
+def fan(entry='refs = ["C1"]', caps_="", bga="", cost="", solve=""):
+    return "[solve]\ntime = 60\n%s%s%s[bga.U1]\n%s\n[[bga.U1.cap]]\n%s\n" % (solve, cost, caps_, bga, entry)
 
 
 def reserve(net, B_xy):
@@ -162,6 +188,187 @@ def synthetic(root, bad):
     return got
 
 
+def synthetic186(root, bad):
+    """Issue 186: the turns per package, [cost] cap_diag, signal = true, the placing model's bound (solve = "count")."""
+    got = {}
+    count = '[caps]\nsolve = "count"\n'
+    # pkg: a 0201 only at 45 degrees, the 0402 by the default (orthogonal)
+    cp = count + 'angles = { default = [0, 90], "0201" = [45] }\n'
+    d, code, prod, _ = run(root, "pkg", BLOCK, fan('refs = ["C1", "C2"]', caps_=cp),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0402", "VA", "GND")}, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    th = {r["ref"]: r["theta"] for r in K["placed"]}
+    if th.get("C1", 0) % 180 != 45 or "C2" not in th or th["C2"] % 90:
+        bad.append("pkg: turns %s (want C1 at 45 / 225, C2 at 0 / 90 / 180 / 270); not %s" % (th, K["not"]))
+    got["pkg"] = " ".join("%s %d" % kv for kv in sorted(th.items()))
+    # cap_diag: VA and GND diagonal neighbours; a 45 degree part touches both vias, an orthogonal one needs stubs
+    for name, cost, want in (("diag0", "", 45), ("diag1", "[cost]\ncap_diag = 100\n", 0)):
+        d, code, prod, _ = run(root, name, DIAG, fan(caps_=count, cost=cost), {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        if K["totals"]["placed"] != 1 or K["placed"][0]["theta"] % 90 != want % 90:
+            bad.append("%s: %s (want placed at %s degrees mod 90)" % (name, [(r["ref"], r["theta"]) for r in K["placed"]] or K["not"], want))
+        else:
+            got[name] = "%d (stub %.2f)" % (K["placed"][0]["theta"], K["placed"][0]["stub"])
+    # signal: a capacitor between a signal ball and ground stands on the signal's via with signal = true
+    for name, entry, want in (("sig", 'refs = ["C1"]\nsignal = true', "placed"), ("nosig", 'refs = ["C1"]', "site")):
+        d, code, prod, _ = run(root, name, SIG, fan(entry, caps_=count), {"C1": ("0201", "SIG", "GND")}, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        sig = D["balls"]["B2"]
+        if want == "placed":
+            if K["totals"]["placed"] != 1 or not sig["layer"] or not sig.get("via") or sig["via"]["site"] != K["placed"][0]["rail_pad"]["site"]:
+                bad.append("sig: placed %d, SIG %s (want placed on SIG's via, SIG out)" % (K["totals"]["placed"], sig))
+            else:
+                gc, gp, _ = geometry.run(d, quiet=True)
+                if gc != 0 or gp["bga"]["U1"]["problems"]:
+                    bad.append("sig: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+                got[name] = "on %s via %s, SIG on %s" % (K["placed"][0]["rail_pad"]["kind"], sig["via"]["site"], sig["layer"])
+        elif K["totals"]["placed"] or [r["why"] for r in K["not"]] != ["site"] or not sig["layer"]:
+            bad.append("nosig: %s, SIG %s (want not placed, site; SIG out)" % (K["not"], sig["layer"]))
+        else:
+            got[name] = K["not"][0]["why"]
+    # bound: two on one VA via (per_via rail = 1): one placed, the bound 1 proven, the other blocked by the first
+    d, code, prod, _ = run(root, "bound", SMALL, fan('refs = ["C1", "C2"]', caps_=count),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad)
+    K = prod["bga"]["U1"]["capacitors"]
+    n = K["not"][0] if K["not"] else {}
+    b = K.get("bound") or {}
+    placed = [r["ref"] for r in K["placed"]]
+    if K["totals"]["placed"] != 1 or b.get("count") != 1 or not b.get("proven") or n.get("alone") != 1 \
+            or (n.get("blockers") or {}).get("caps") != placed:
+        bad.append("bound: placed %s, bound %s, not %s (want 1, 1 proven, the other alone 1, blocked by the placed one)" % (placed, b, n))
+    got["bound"] = "%s / proven %s, %s blocked by %s" % (b.get("count"), b.get("proven"), n.get("ref"), (n.get("blockers") or {}).get("caps"))
+    # limit: many parts on a checkerboard of VA and GND, [solve] cap_time far too short to prove the count: the bound is
+    # reported (at least what was placed), not proven, and every part not placed has its blockers
+    rows = "\n".join(" ".join(["ABCDEFGHJK"[r]] +[("VA" if (r + c) % 2 else "GND") if 0 < r < 9 and 0 < c < 9 else "S%d" % (r * 10 + c)
+                                               for c in range(10)]) for r in range(10))
+    parts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 41)}
+    d, code, prod, _ = run(root, "limit", rows, fan('refs = ["C*"]', caps_=count, solve="cap_time = 0.05\n"), parts, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    b = K.get("bound") or {}
+    if b.get("count") is None or b["count"] < K["totals"]["placed"] or b.get("proven") \
+            or any("blockers" not in r for r in K["not"]) or not K["not"]:
+        bad.append("limit: placed %d, bound %s, not %d (want a bound not proven, at least the placed, blockers for each)" % (
+            K["totals"]["placed"], b, len(K["not"])))
+    got["limit"] = "%d placed of 40, bound %s (not proven)" % (K["totals"]["placed"], b.get("count"))
+    return got
+
+
+def synthetic186c(root, bad):
+    """Issue 186, third round: [caps] gap (pad copper gap instead of courtyards: both parts placed closer than their
+    courtyards allow, the pads at least gap apart, pad centre to via reported), [caps] clear (no signal leaves on the
+    capacitors' layer L4 in the centre square; a [[pin]] to L4 wins and is listed)."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nstub_max = 0.75\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    d, code, prod, _ = run(root, "gap", BLOCK, fan('refs = ["C1", "C2"]', caps_=cp),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    if K["totals"]["placed"] != 2 or not K["totals"].get("pad_via"):
+        bad.append("gap: placed %d, pad_via %s (want 2, reported)" % (K["totals"]["placed"], K["totals"].get("pad_via")))
+    else:
+        a, b = ([caps.Box(p["box"]["centre"], p["box"]["u"], p["box"]["v"], *p["box"]["half"]) for p in (r["rail_pad"], r["gnd_pad"])]
+                for r in K["placed"])
+        dmin = min(x.seg_dist(q0, q1) for x in a for y in b for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
+        if dmin < 0.15 - 1e-6:
+            bad.append("gap: pads %.3f apart (gap 0.15)" % dmin)
+        gc, gp, _ = geometry.run(d, quiet=True)
+        if gc != 0 or gp["bga"]["U1"]["problems"]:
+            bad.append("gap: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+        got["gap"] = "pads %.3f apart, pad to via %s" % (dmin, K["totals"]["pad_via"])
+    cl = '[caps]\nsolve = "count"\nclear = 5.0\n'
+    for name, pin in (("clear", ""), ("clearpin", '\n[[pin]]\nbga = "U1"\nballs = ["A2"]\nlayer = "L4"\n')):
+        d, code, prod, _ = run(root, name, SMALL, fan(caps_=cl) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        c_ = D["capacitors"].get("clear") or {}
+        on4 = sorted(n for n, r in D["balls"].items() if r.get("layer") == "L4" and r.get("kind") == "signal")
+        want = ["A2"] if pin else []
+        if on4 != want or not c_.get("off") or c_.get("pinned", []) != want or D["totals"]["left"]:
+            bad.append("%s: on L4 %s, clear %s, left %d (want %s on L4, the rest off, none left)" % (name, on4, c_, D["totals"]["left"], want))
+        got[name] = "%d off L4, pinned %s" % (len(c_.get("off", [])), c_.get("pinned"))
+    return got
+
+
+PADMAP = """
+A S1  S2  S3  S4  S5  S6
+B S7  VA  VA  GND S8  S9
+C S10 VA  VA  GND S11 S12
+D S13 S14 S15 S16 S17 S18
+"""
+
+
+def synthetic196(root, bad):
+    """Issue 196 part 2: a pad block of VA on L4 (the capacitors' layer) round the four VA balls: two 0201 stand with
+    their VA pad on it (no VA via of their own), at least one VA via inside it, no signal track through it (the
+    signals leave on L4 only), the product's and the geometry step's checks clean; without the block both need VA
+    vias."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    blk = 'layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.2, -0.55, -0.1, 0.55]\nmargin = 0.05\nvias = 1\n'
+    d, code, prod, _ = run(root, "padblock", PADMAP, fan('refs = ["C1", "C2"]', caps_=cp, bga=blk),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    on = [r["ref"] for r in K["placed"] if r["rail_pad"]["kind"] == "block"]
+    inside = [v for v in D["vias"] if v["net"] == "VA" and -1.2 < v["pos"][0] < -0.1 and -0.55 < v["pos"][1] < 0.55]
+    left = D["totals"]["left"]
+    if K["totals"]["placed"] != 2 or not on or not inside or left:
+        bad.append("padblock: placed %d, on the block %s, VA vias inside %d, left %d (want 2, some, >= 1, 0)" % (
+            K["totals"]["placed"], on, len(inside), left))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    probs = gp["bga"]["U1"]["problems"]
+    if gc != 0 or probs:
+        bad.append("padblock: geometry exit %d %s" % (gc, probs[:3]))
+    got["padblock"] = "%d placed, %s on the block, %d VA via(s) inside" % (K["totals"]["placed"], " ".join(on), len(inside))
+    return got
+
+
+def synthetic186b(root, bad):
+    """Issue 186, second round: [caps] backoff = "path" on the `ball` arrays (FIVE): SX's one open via site is the one
+    the row capacitor needs. One culprit banned brings SX back (path1, a ground ball west lets the part move); without
+    the ground ball every candidate is banned before it gives way (pathgone); SX pinned to L4, the capacitors' layer:
+    its exit is kept from the start (pinned / pinnedgone, no round)."""
+    got = {}
+    res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
+    cp = '[caps]\nstub_max = 0.3\nsignal_rings = 1\nsolve = "count"\nbackoff = "path"\nrounds = 12\n'
+    pin_site = ""                                            # SX not pinned: [bga.U1] layers = ["L4"] sends it down
+    pin_layer = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nlayer = "L4"\n'
+    local = cp.replace('backoff = "path"\n', "")             # the default with solve = "count": backoff = "local"
+    for name, g2, pin, cpx in (("path1", "GND", pin_site, cp), ("pathgone", "-", pin_site, cp), ("pathpin", "GND", pin_layer, cp),
+                               ("pathpingone", "-", pin_layer, cp), ("local1", "GND", pin_site, local), ("localgone", "-", pin_site, local)):
+        bga = ('layers = ["L4"]\n' if not pin else "") + res
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_=cpx, bga=bga) + pin, {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        sx_out = bool(D["balls"]["C3"]["layer"])
+        culprits = [r for r in K["rounds"] if r.get("culprit")]
+        n = K["not"][0] if K["not"] else {}
+        if not sx_out or D["totals"]["out"] < K["baseline"]["out"]:
+            bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], K["baseline"]["out"]))
+        if name in ("path1", "local1") and (K["totals"]["placed"] != 1 or not culprits or len(culprits[0]["culprit"]) != 1
+                                or culprits[0].get("nearest") or culprits[0]["after"] != 1):
+            bad.append("path1: placed %d, rounds %s (want a single culprit, then placed again)" % (K["totals"]["placed"], K["rounds"]))
+        if name in ("pathgone", "localgone") and (K["totals"]["placed"] or n.get("why") != "ball" or not n.get("tried")):
+            bad.append("pathgone: %s, rounds %s (want ball, its positions banned)" % (K["not"], K["rounds"]))
+        if name == "pathpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
+            bad.append("pathpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
+        if name == "pathpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
+            bad.append("pathpingone: %s (want site naming C3)" % K["not"])
+        got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
+            (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
+    # cap_share: per_via rail = 2 with one free and [cost] cap_share: two parts on two VA vias where two are there (BLOCK)
+    cp = '[caps]\nsolve = "count"\nstub_max = 1.5\nper_via = { rail = 2, ground = 2 }\nper_via_free = { rail = 1, ground = 2 }\n'
+    for name, rows, want in (("noshare", BLOCK, 2),):        # a case where two must share: not found on a small array (two
+                                                             # 0201 on one via overlap or close each other's sites)
+        d, code, prod, _ = run(root, name, rows, fan('refs = ["C1", "C2"]', caps_=cp, cost="[cost]\ncap_share = 100\n"),
+                               {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        sites = {tuple(r["rail_pad"]["site"]) for r in K["placed"]}
+        if K["totals"]["placed"] != 2 or len(sites) != want:
+            bad.append("%s: placed %d on %d rail vias (want 2 on %d)" % (name, K["totals"]["placed"], len(sites), want))
+        got[name] = "2 on %d rail via(s)" % len(sites)
+    return got
+
+
 def rk3568(bad, full, store):
     """The stored product against the problem; --full: solved again."""
     P = data.load(RK)
@@ -205,7 +412,16 @@ def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
-        got = synthetic(root, bad)
+        got = {} if ("--only186" in argv or "--pad" in argv) else synthetic(root, bad)
+        got.update(synthetic196(root, bad))
+        if "--pad" in argv:
+            pass
+        elif "--path" not in argv:
+            got.update(synthetic186(root, bad))
+        if "--third" not in argv:
+            got.update(synthetic186b(root, bad))
+        if "--pad" not in argv:
+            got.update(synthetic186c(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -214,8 +430,13 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; rk3568 %s" % (
+    print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
+          "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
+          "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
+          "clear with a pin (%s); pad block (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
+        got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

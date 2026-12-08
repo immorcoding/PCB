@@ -33,15 +33,22 @@ Per candidate:
 A candidate that meets something fixed (a site closed for the rail or ground net, a via site of a pinned signal ball
 that it would close, another part's courtyard) is not kept. Capacitors of one entry, footprint and pair of nets are
 one type: one candidate list, the model places up to that many of it (no symmetric copies).
+
+Issue 186: the turns are data.cap_angles (per package with a [caps] angles table); [cost] cap_diag is added to a
+candidate turned by 45 degrees; the pruning is [caps] prune (0: keep all); an entry with signal = true whose rail is on
+signal balls of the BGA stands on those balls' via sites (the candidate carries "signal": the main model then makes
+that ball leave by that site).
 """
 import collections, heapq, math
+
+from Tools.KiCadDesignTools.planning.fanout import data
 
 OVERLAP = 0.05        # mm: a via that touches a pad overlaps its edge this much
 IN_MARGIN = 0.01      # mm: a via counts as in the pad with its centre this far inside the edge (on the edge: touch)
 STEP = 0.1            # mm: the stub lengths tried, stub_max included
-KEEP = 2              # candidates kept per (type, rail site, ground site): the cheapest that pass
-GROUND_WAYS = 2       # ground ways kept per position
-PER_SITE = 6          # candidates kept per (type, rail site): the cheapest that pass, KEEP per ground site
+BLK = (-99, -99)      # issue 196 part 2: the "rail site" of a candidate whose supply pad stands on its pad block
+# issue 186: the pruning is fan.toml [caps] prune (pair = 2 candidates kept per (type, rail site, ground site), rail = 6
+# per (type, rail site), ground = 2 ground ways per position; 0 keeps all), the issue-76 numbers its default
 DIRS = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)]
 DIRS = [(x / math.hypot(x, y), y / math.hypot(x, y)) for x, y in DIRS]
 RANK = {"in": 0, "touch": 1, "stub": 2}
@@ -202,6 +209,20 @@ def rect_of(poly):
     return Box(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2), (e1[0] / l1, e1[1] / l1), (e2[0] / l2, e2[1] / l2), l1 / 2, l2 / 2)
 
 
+def poly_dist(a, b):
+    """Issue 186: the distance between two polygons (0 when they meet)."""
+    if any(in_poly(p, b) for p in a) or any(in_poly(p, a) for p in b):
+        return 0.0
+    return min(seg_seg(p, q, r, t) for p, q in zip(a, a[1:] + a[:1]) for r, t in zip(b, b[1:] + b[:1]))
+
+
+def hull_box(pts):
+    """Issue 186: the axis-aligned rectangle round points (four corners)."""
+    x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
 def path_len(path):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
 
@@ -231,8 +252,8 @@ def octo(c, s):
 class Grid:
     """The squares (a quarter pitch) over the ball field and two pitches round it, BGA-centre mm."""
 
-    def __init__(self, B):
-        self.c = min(B.px, B.py) / 4.0
+    def __init__(self, B, cell=None):
+        self.c = cell or min(B.px, B.py) / 4.0
         self.x0 = -(B.ncol / 2.0 + 2) * B.px
         self.y0 = -(B.nrow / 2.0 + 2) * B.py
         self.nx = int(math.ceil(-2 * self.x0 / self.c))
@@ -310,15 +331,20 @@ def build(P, B):
     lane = max(0.0, min(B.px, B.py) / 2 - B.track / 2 - clr / 2)     # the farthest a lane stands from its edge's line
     track_keep = clr + B.track / 2 + lane
     pitch = min(B.px, B.py)
-    G = Grid(B)
+    gap = cp["gap"]                                          # issue 186, third round: pad-copper gap, not courtyards
+    G = Grid(B, min(min(B.px, B.py) / 4.0, gap / 2.0) if gap else None)
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
+    sig_sites = collections.defaultdict(lambda: collections.defaultdict(list))  # issue 186: the signal balls' sites
     for b in B.balls.values():
         if b.net and b.kind in ("plane", "track", "via"):
             for s in b.sites:
                 sites_of[b.net][tuple(s)].append(b.name)
-    pinned = {}                                              # site -> (ball, net) of a pinned signal ball
+        elif b.net and b.kind == "signal":
+            for s in b.sites:
+                sig_sites[b.net][tuple(s)].append(b.name)
+    pinned = {}                                             # site -> (ball, net) of a pinned signal ball
     for n in B.pins:
         b = B.balls[n]
         if b.kind in ("signal", "placeholder") and b.pin and "site" in b.pin:
@@ -359,23 +385,27 @@ def build(P, B):
     C.types, C.cands, C.none = [], [], {}
     C.why = {}                                               # type index -> Counter of what took its positions
     C.guard = {}                                             # type index -> the balls its capacitors guard (`balls`)
-    for t_i, (key, members) in enumerate(types.items()):
+    C.sigs = collections.defaultdict(set)                    # issue 186: type -> the candidates it has (widen)
+
+    def make(t_i, members, T, prune):
+        """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all."""
+        KEEP, PER_SITE, GROUND_WAYS = prune
         c0 = members[0]
-        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
-             "cands": []}
-        C.types.append(T)
-        why = collections.Counter()
-        C.why[t_i] = why
-        if not sites_of.get(c0["rail"]):
+        why = C.why[t_i]
+        net_sites = sites_of
+        if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
+            net_sites = sig_sites                            # issue 186: on its net's signal balls' vias
+            T["signal"] = True
+        if not net_sites.get(c0["rail"]):
             kinds = sorted({b.kind for b in B.balls.values() if b.net == c0["rail"]})
             for r in T["refs"]:
                 C.none[r] = "%s is on %s balls of %s: capacitors stand on supply, track and via-only balls' vias" % (
                     c0["rail"], "/".join(kinds), B.ref)
-            continue
+            return
         guard = set(c0["balls"]) if c0["balls"] else None
         if guard:
             C.guard[t_i] = sorted(guard)
-        rail_sites = {s: ns for s, ns in sites_of[c0["rail"]].items() if guard is None or set(ns) & guard}
+        rail_sites = {s: ns for s, ns in net_sites[c0["rail"]].items() if guard is None or set(ns) & guard}
         gsites = sites_of.get(c0["gnd"], {})
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
@@ -384,7 +414,8 @@ def build(P, B):
         shapes = {}
         seen = set()
         n_push = 0
-        for base in cp["angles"]:
+        diag = P.cost["cap_diag"]                            # issue 186: per capacitor at 45 degrees
+        for base in data.cap_angles(P, c0["lib"]):           # issue 186: per package with a table
             for theta in (base, base + 180):
                 rp0 = _pad_box(c0["pads"]["rail"], theta, back)
                 gp0 = _pad_box(c0["pads"]["gnd"], theta, back)
@@ -442,7 +473,7 @@ def build(P, B):
                                 if gp.touch_ok(q):
                                     gw.append((1, 0.0, S2, "touch", None))
                                 continue
-                            if d0 < via_r - EPS:
+                            if d0 < via_r - EPS or d0 > stub_max + EPS:      # a stub's outside part is at least d0
                                 continue
                             best = None
                             for path in octo(_r4(gp.c), q):
@@ -458,37 +489,104 @@ def build(P, B):
                             continue
                         gw.sort(key=lambda g: (g[0], g[1], g[2]))
                         base_cost = _cost(P, rp, gp, rail_xy, depth)
+                        if diag and theta % 90:
+                            base_cost += diag
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
                             cost = base_cost + P.cost["cap_stub"] * (L + glen)
-                            key = (S, S2)
+                            key = (S, S2, kind) if gap else (S, S2)   # with gap: the stubs kept beside the rest
                             h = heaps[key]
                             n_push += 1
                             item = (-round(cost, 6), -n_push, (theta, org, S, kind, L, S2, gkind, gpath, glen, (sx, sy), pc))
-                            if len(h) < KEEP * 4:
+                            if KEEP is None or len(h) < KEEP * 4:
                                 heapq.heappush(h, item)
                             elif item > h[0]:
                                 heapq.heapreplace(h, item)
+        blk = (getattr(B, "pad_blocks", None) or {}).get(c0["rail"])
+        if blk is not None:                                  # issue 196 part 2: the supply pad on its pad block
+            reg, mg = blk["region"], blk["margin"]
+            rail_sites[BLK] = []
+            reach = max(stub_max, 0.5) + 1.5
+            for theta, (rp0, gp0, court0) in sorted(shapes.items()):
+                gways = [("in", (0.0, 0.0), 0.0)] if cp["in_pad"] else []
+                for d, h in ((gp0.u, gp0.hu), ((-gp0.u[0], -gp0.u[1]), gp0.hu), (gp0.v, gp0.hv), ((-gp0.v[0], -gp0.v[1]), gp0.hv)):
+                    k = h + via_r - OVERLAP
+                    gways.append(("touch", (-d[0] * k, -d[1] * k), 0.0))
+                for d in DIRS:
+                    e = gp0.exit(d)
+                    for m in range(1, int(math.floor(stub_max / STEP + 1e-6)) + 1):
+                        k = e + m * STEP
+                        if d[0] and d[1]:
+                            q_ = round(k / math.sqrt(2.0), 4)
+                            gways.append(("stub", (-math.copysign(q_, d[0]), -math.copysign(q_, d[1])), m * STEP))
+                        else:
+                            gways.append(("stub", (round(-d[0] * k, 4), round(-d[1] * k, 4)), m * STEP))
+                for S2 in sites_near(reg.box[0] - reach, reg.box[1] - reach, reg.box[2] + reach, reg.box[3] + reach):
+                    if S2 not in gsites:
+                        continue
+                    q = site_xy[S2]
+                    for gk, dp, Lg in gways:
+                        gc = (q[0] + dp[0], q[1] + dp[1])
+                        org = (gc[0] - gp0.c[0], gc[1] - gp0.c[1])
+                        rp, gp = rp0.moved(org), gp0.moved(org)
+                        if gk == "stub" and gp.dist(q) < via_r - EPS:
+                            continue
+                        if gk == "in" and not gp.inside(q, -IN_MARGIN):
+                            continue
+                        if rp.dist(q) < keep - EPS or not all(reg.contains(c_, mg) for c_ in rp.corners()):
+                            continue
+                        sig = (theta, _r4(org), BLK, S2)
+                        if sig in seen:
+                            continue
+                        seen.add(sig)
+                        cost = _cost(P, rp, gp, rail_xy, depth) + P.cost["cap_stub"] * Lg + (diag if diag and theta % 90 else 0.0)
+                        key = (BLK, S2, "block")
+                        h = heaps[key]
+                        n_push += 1
+                        item = (-round(cost, 6), -n_push, (theta, org, BLK, "block", 0.0, S2, gk, [gc, q] if gk == "stub" else None,
+                                                          Lg, None, rp.c))
+                        if KEEP is None or len(h) < KEEP * 4:
+                            heapq.heappush(h, item)
+                        elif item > h[0]:
+                            heapq.heapreplace(h, item)
         per_site = collections.defaultdict(list)
         for key in heaps:
             per_site[key[0]] += [(-it[0], -it[1], key, it[2]) for it in heaps[key]]
         for S0 in sorted(per_site):
             got, per_key = 0, collections.Counter()
             for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
-                if got >= PER_SITE:
+                if PER_SITE is not None and got >= PER_SITE * (3 if gap else 1) and S0 != BLK:
                     break
-                if per_key[key] >= KEEP:
+                if KEEP is not None and per_key[key] >= KEEP:
                     continue
                 theta, org, S, kind, L, S2, gkind, gpath, glen, sxy, pc = e
+                csig = (theta, _r4(org), S, S2, gkind)
+                if csig in C.sigs[t_i]:                      # issue 186: already there (a widened type)
+                    got += 1
+                    per_key[key] += 1
+                    continue
                 rp0, gp0, court0 = shapes[theta]
                 rp, gp = rp0.moved(org), gp0.moved(org)
                 court = [(org[0] + x, org[1] + y) for x, y in court0]
+                if gap:                                      # the body is the pads' envelope
+                    court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
                 rpath = [pc, sxy] if kind == "stub" else None
                 rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen,
                              widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
                 if rec is None:
                     continue
+                if S == BLK:                                 # issue 196 part 2: no via of its own, the pad block joins it
+                    rec["rail"]["site"] = None
+                    rec["block"] = True
+                if rec["ring"] and cp["rings"] == "ban":    # issue 186: the outer signal_rings rings are the signals'
+                    why["in the outer signal rings"] += 1
+                    continue
                 rec["court_box"] = rect_of(court)
-                cells = G.poly_cells(rec["court"], rec["court_box"])
+                if gap:                                      # the envelope half the gap wider: two parts' squares apart
+                    env = rec["court_box"]
+                    big = Box(env.c, env.u, env.v, env.hu + gap / 2, env.hv + gap / 2)
+                    cells = G.poly_cells(big.corners(), big)
+                else:
+                    cells = G.poly_cells(rec["court"], rec["court_box"])
                 if cells is None:
                     why["outside the grid"] += 1
                     continue
@@ -497,7 +595,7 @@ def build(P, B):
                     path = rec[pad]["path"]
                     if path:
                         for a, b in zip(path, path[1:]):
-                            sc = G.seg_cells(a, b, rec["width"] / 2)
+                            sc = G.seg_cells(a, b, rec["width"] / 2 + (gap / 2 if gap else 0.0))
                             if sc is None:
                                 cells = None
                                 break
@@ -516,13 +614,55 @@ def build(P, B):
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
+                C.sigs[t_i].add(csig)
                 got += 1
                 per_key[key] += 1
         if not T["cands"]:
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
                 C.none[r] = text
+
+    pr = cp["prune"]
+    prune = (pr["pair"] or None, pr["rail"] or None, pr["ground"] or None)     # None: keep all
+    C.members, C.prune = [], prune
+    for t_i, (key, members) in enumerate(types.items()):
+        c0 = members[0]
+        T = {"refs": [c["ref"] for c in members], "rail": c0["rail"], "gnd": c0["gnd"], "entry": c0["entry"], "lib": c0["lib"],
+             "cands": []}
+        C.types.append(T)
+        C.why[t_i] = collections.Counter()
+        C.members.append(members)
+        make(t_i, members, T, prune)
+    C.make = make
+    C.block_edges = set()                                    # issue 196 part 2: the capacitors' layer's edges a pad
+    for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # block closes to every track
+        reg = pb["region"]
+        for e, a, b in edges:
+            if reg._in(a) or reg._in(b) or reg.clear_seg(a, b) < track_keep - EPS:
+                C.block_edges.add(e)
     return C
+
+
+def widen(C, t_i):
+    """Issue 186: more candidates of type t_i: [caps] prune's pair and ground kept, its rail (the cap per rail via site)
+    dropped, so that every ground via within reach is tried (those it had stay; the new ones are appended; dropping
+    the other two as well made the RK3568 SoC's model 10 GB, K173). -> how many new."""
+    T = C.types[t_i]
+    n0 = len(C.cands)
+    if T["cands"]:
+        C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
+    T.setdefault("widened", True)
+    return len(C.cands) - n0
+
+
+def _envelope(rp, gp):
+    """Issue 186, third round: the rectangle round both pads in the rail pad's axes (the body with [caps] gap)."""
+    pts = [rp.local(q) for q in rp.corners() + gp.corners()]
+    u0, u1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    v0, v1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    cu, cv = (u0 + u1) / 2, (v0 + v1) / 2
+    c = (rp.c[0] + cu * rp.u[0] + cv * rp.v[0], rp.c[1] + cu * rp.u[1] + cv * rp.v[1])
+    return Box(c, rp.u, rp.v, (u1 - u0) / 2, (v1 - v0) / 2)
 
 
 def _cost(P, rp, gp, rail_xy, depth):
@@ -579,8 +719,8 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
         if q in pinned and pinned[q][1] not in allowed:
             why["pinned %s" % pinned[q][0]] += 1
             return None
-    if S in pinned or S2 in pinned:
-        why["pinned %s" % pinned[S if S in pinned else S2][0]] += 1
+    if (S in pinned and not (T.get("signal") and pinned[S][1] == rail)) or S2 in pinned:    # issue 186: its own signal ball's pin
+        why["pinned %s" % pinned[S if (S in pinned and S2 not in pinned) or (S in pinned and not T.get("signal")) else S2][0]] += 1
         return None
     cp, cost = P.caps, P.cost
     corners = rp.corners() + gp.corners()
@@ -590,12 +730,15 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
     dist = min(math.hypot(rp.c[0] - x, rp.c[1] - y) for x, y in rail_xy)
     stub_mm = L + glen
     c = cost["cap_ring"] * ring + cost["cap_stub"] * stub_mm + cost["cap_far"] * far
-    pad = lambda box, net, site, k, path, ln: {"centre": list(_r4(box.c)), "net": net, "site": list(site), "kind": k,
+    if cost["cap_diag"] and theta % 90:                      # issue 186
+        c += cost["cap_diag"]
+    pad =lambda box, net, site, k, path, ln: {"centre": list(_r4(box.c)), "net": net, "site": list(site), "kind": k,
                                                 "path": [list(_r4(p)) for p in path] if path else None, "len": round(ln, 4)}
     return {"theta": theta % 360, "pos": list(_r4(org)), "centre": list(_r4(centre)), "court": [tuple(_r4(p)) for p in court],
             "rail": pad(rp, rail, S, kind, rpath, L), "gnd": pad(gp, gnd, S2, gkind, gpath, glen),
             "boxes": {"rail": rp, "gnd": gp}, "forbid": forbid, "width": width, "ring": ring, "far": round(far, 4),
-            "dist": round(dist, 4), "stub": round(stub_mm, 4), "cost": round(c, 6), "guard": sorted(rail_sites[S])}
+            "dist": round(dist, 4), "stub": round(stub_mm, 4), "cost": round(c, 6), "guard": sorted(rail_sites[S]),
+            **({"signal": True} if T.get("signal") else {})}
 
 
 def _edges(rec, edge_at, pitch, track_keep, body_keep):

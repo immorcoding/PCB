@@ -12,7 +12,9 @@ widths, via sizes and net classes Default / PWR / XTAL are the profile's values,
                ([project.diff_pairs]: width, gap, via_gap), net classes ([netclasses]: a class of the template is
                changed in place, a new one is added after them; a class with diff_pair = "<pair>" takes that pair's
                width as its track and pair width, its gap and its via_gap as diff_pair_gap / diff_pair_via_gap) and
-               the net-class membership ([netclass_patterns], partly from pins.csv)
+               the net-class membership ([netclass_patterns], partly from pins.csv); with [schematic]
+               single_pin_nets the ERC check isolated_pin_label set to ignore (issue 205: those nets are checked
+               against the list by schematic.check; without the key the template's ERC severities as they are)
   .kicad_pcb   empty board from the template's, with the copper layers of [layers] and the fab stackup [board]
                stackup (Tools/KiCadDesignTools/data/stackups/; true thicknesses: KiCad's length rules add the height of
                every via, so a default stackup gives wrong lengths); on an existing board only the copper rows of the
@@ -114,6 +116,15 @@ def net_patterns(cfg):
     return pats
 
 
+def erc_settings(cfg, d):
+    """The project's ERC severities for the board (issue 205): with [schematic] single_pin_nets, `isolated_pin_label`
+    (a label on one pin) is ignored, those nets being checked against the list by schematic.check; without it the
+    template's severities stay as they are. -> d"""
+    if cfg.get("schematic.single_pin_nets"):
+        d.setdefault("erc", {}).setdefault("rule_severities", {})["isolated_pin_label"] = "ignore"
+    return d
+
+
 def make_pro(cfg, path):
     d = json.load(open(template(cfg) + ".kicad_pro", encoding="utf-8"))
     ds = d["board"]["design_settings"]
@@ -159,6 +170,7 @@ def make_pro(cfg, path):
         if (cls, pat) not in have:
             pats.append({"netclass": cls, "pattern": pat}); have.add((cls, pat))
     ns["netclass_patterns"] = pats
+    erc_settings(cfg, d)
     d["meta"]["filename"] = cfg.name + ".kicad_pro"
     d["pcbnew"]["last_paths"]["step"] = ""
     json.dump(d, open(path, "w", encoding="utf-8", newline="\n"), indent=2, ensure_ascii=False)

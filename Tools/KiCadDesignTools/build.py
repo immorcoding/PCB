@@ -11,8 +11,10 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
   project     the project file, the derived and made footprints, the board's layer table (project.make_project)
   rules       project, rule fixture board, canary, rule matching on the board (--skip-match: left out, run `checks`
               once at the end), length-window rules
-  sch         schematic: generate, upgrade, ERC, netlist, PDF (schematic.build); netlist checks (schematic.check);
-              kicad-happy review
+  sch         schematic: generate, upgrade, ERC, netlist, PDF (schematic.build); the ERC gate (schematic.erc_gate: no
+              message, or exactly [schematic] erc_expected's); netlist checks (schematic.check; the single-pin nets
+              against [schematic] single_pin_nets when given); kicad-happy review; the step's exit code is the
+              checks' (the first non-zero of sch_check, erc_gate)
   pcb-update  the sch step's netlist into the board (schematic.net2pcb, KiCad's "Update PCB from Schematic"): missing
               footprints added, changed ones replaced in place, values and pad nets refreshed, placed positions kept;
               the project file first (the empty board when there is none) and again after the save
@@ -70,7 +72,7 @@ route step runs len_rules itself (R3).
 A step stops at the first child that fails and returns its exit code ("step <name> stopped: ..."): a non-zero exit
 (a timeout: 124) or an expected output missing (a refill's DRC report: 3). A child whose exit code is a verdict
 (findings) does not stop the step; its code is reported in the step's last line, as build.sh did: the rule fixture,
-the canary, rule matching, len_rules, the schematic checks and kicad-happy, the line-order sketch builds, the groups'
+the canary, rule matching, len_rules, the schematic checks, the ERC gate and kicad-happy, the line-order sketch builds, the groups'
 builds (their findings go to the tables), place_check, escape_check, the fan-out check, the supply check, the layout step's sketch check, the tables, the
 finish step's clean-up (exit 10: keep-outs added, refill and run again) and the 3D renders.
 """
@@ -96,6 +98,7 @@ FANOUT_DRAW = "Tools.KiCadDesignTools.planning.fanout.draw"   # the fan-out's ge
 SUPPLY_CHECK = "Tools.KiCadDesignTools.copper.supply_check"  # each supply ball's ways to the board edge ([supply_check])
 FANOUT_GROUP = "fanout"                                      # planning.fanout.draw's group in <board>.busroute.json
 NET2PCB = "Tools.KiCadDesignTools.schematic.net2pcb"         # netlist into the board (pcb-update)
+ERC_GATE = "Tools.KiCadDesignTools.schematic.erc_gate"       # the ERC report against [schematic] erc_expected (sch)
 INIT_FROM = "templates/skeleton"                             # init's default template folder: structure, no content
 # What a step cannot run without, checked before it runs anything (also with --dry-run): board.toml keys (dotted) and
 # "<file>:<key>" in another data file of the board folder ("<file>:" alone: the file). Missing = absent, "" or an empty
@@ -138,9 +141,11 @@ WHEN = {
                 "copper.table.loops", "copper.table.crystal_ground", "copper.table.decap_skip", "copper.table.clusters",
                 "copper.table.bga_areas", "layout.decap_limit", "power.bga.gnd_via_max")),
     "route": (("route.views", "copper_view"),),
+    # the two lists of issue 205, each optional: when given, its file must be there
+    "sch": (("schematic.single_pin_nets", "schematic.single_pin_nets"), ("schematic.erc_expected", "schematic.erc_expected")),
 }
 NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes"}
-FILE_KEYS = {"copper.sketch", "layout.sketch.routes"}
+FILE_KEYS = {"copper.sketch", "layout.sketch.routes", "schematic.single_pin_nets", "schematic.erc_expected"}
 BOARD_FILE = {"layout", "copper", "route", "finish", "checks", "publish"}    # steps that work on the board file
 # what init leaves out of the template: the steps' outputs and KiCad's own files (fnmatch patterns on names)
 GENERATED = ("out", "__pycache__", "publish", "*-backups", "*.kicad_pcb", "*.kicad_pro", "*.kicad_prl", "*.kicad_sch",
@@ -427,6 +432,9 @@ class Build:
         if not self.dry and os.path.isfile(O + "/erc.rpt"):
             c = collections.Counter(l for l in open(O + "/erc.rpt", encoding="utf-8", errors="replace").read().splitlines() if l.startswith("["))
             echo("%7d %s" % (n, l) for l, n in sorted(c.items()))
+        # the ERC gate (issue 205): no message, or exactly the board's expected ones ([schematic] erc_expected)
+        EG, data = self.r.py(ERC_GATE, self.D, O + "/erc.rpt", filt=quiet, out=O + "/erc_gate.txt", ok=KEEP)
+        echo(l[:400] for l in text(data).splitlines() if l)
         SC, data = self.r.py("Tools.KiCadDesignTools.schematic.check", self.D, O + "/" + self.N + ".net", filt=quiet,
                              out=O + "/sch_check.txt", ok=KEEP)
         echo(l[:400] for l in text(data).splitlines() if l)
@@ -438,8 +446,8 @@ class Build:
                     else self._kicad_happy(O)
             else:
                 print("kicad-happy analyzer not found: schematic review not run")
-        print("sch step: %d s; sch_check exit %s" % (time.time() - T0, SC))
-        return SC
+        print("sch step: %d s; erc_gate exit %s, sch_check exit %s" % (time.time() - T0, EG, SC))
+        return SC or EG
 
     def _kicad_happy(self, O):
         py = shutil.which("python") or "python"

@@ -36,12 +36,19 @@ pad layer (fanout_check.json practice.planes.<net>.pieces, fan_geom.json mesh.<n
 small supplies of [[track]] wide = "unit" entries: the share of their length in the ball field below their width, in
 all and per net (fanout_check.json practice.small.all.below / practice.small.nets.<net>.below, fan_geom.json
 practice.small...), and the balls the assignment left narrow (fanout_check.json practice.small.thin, fan_assign.json
-small.thin, fan_geom.json practice.small...thin).
+small.thin, fan_geom.json practice.small...thin); (issue 188) per BGA the small supplies' level: the share of their
+length in the ball field below 0.12 (fanout_check.json practice.small_first.share.<0.12, fan_geom.json
+practice.small_first.all.share.<0.12) and the model's thin starts (fan_assign.json small_first.thin).
 Higher is better: nets built (busroute built.nets), a group's verdict ok, balls with a way out (escape_*.json: every
 status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out), and (issue 179) per BGA
 and plane net the share of its pad-layer copper on the 45 degree lattice (practice.planes.<net>.on_lattice, fan_geom.json
 mesh.<net>.on_lattice), and (issue 76) the back-side capacitors placed (fanout_check.json practice.caps.placed,
-fan_assign.json capacitors.totals.placed; those reaching into the outer signal rings, in_rings, lower is better).
+fan_assign.json capacitors.totals.placed; those reaching into the outer signal rings, in_rings, lower is better), and
+(issue 187) the vias filled in and the 2 x 2 block centres holding a via (fan_assign.json / fan_geom.json
+fill.nets.<net>.added / blocks_after, fanout_check.json practice.planes.<net>.block_centres, practice.fill.on_board),
+and (issue 188) per BGA the small supplies' level: the share of their length in the ball field at 0.2 or wider and the
+tracks at least 0.4 wide at the field's edge (fanout_check.json practice.small_first.at_02 / edge04, fan_geom.json
+practice.small_first.all.at_02 / edge04, and there the tracks at their class width, at_class).
 Everything else
 (lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
 missing on one side counts as 0.
@@ -249,10 +256,17 @@ def direction(f, key, x, y):
             return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.placed", key):                                 # issue 76
             return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.planes\..+\.block_centres", key) or \
+                re.fullmatch(r"bga\.[^.]+\.practice\.fill\.on_board", key):                         # issue 187
+            return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.in_rings", key):
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.practice\.small\.(all|nets\.[^.]+)\.below", key) or \
                 re.fullmatch(r"bga\.[^.]+\.practice\.small\.thin", key):                        # issue 178
+            return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.small_first\.(at_02|edge04)", key):               # issue 188
+            return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.small_first\.share\.<0\.12", key):
             return LOWER
         return HIGHER if re.fullmatch(r"bga\.[^.]+\.balls_out", key) else None
     if name == "fan_assign.json":                         # issue 76: the assignment's back-side capacitors
@@ -260,6 +274,10 @@ def direction(f, key, x, y):
             return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.small\.thin\.#", key):                                   # issue 178
             return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.small_first\.thin\.#", key):                             # issue 188
+            return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.fill\.nets\.[^.]+\.(added|blocks_after)", key):          # issue 187
+            return HIGHER
         return LOWER if re.fullmatch(r"bga\.[^.]+\.capacitors\.totals\.in_rings", key) else None
     if name == "fan_geom.json":                           # issue 175: the geometry step's product, where a run has it
         if re.fullmatch(r"bga\.[^.]+\.steps\.[^.]+\.[^.]+\.changes", key):                         # issue 177
@@ -270,7 +288,13 @@ def direction(f, key, x, y):
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.mesh\..+\.on_lattice", key):
             return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.fill\.nets\.[^.]+\.(added|blocks_after)", key):          # issue 187
+            return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.small\.(all|nets\.[^.]+)\.(below|thin)", key):     # issue 178
+            return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.small_first\.all\.(at_02|at_class|edge04)", key):  # issue 188
+            return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.small_first\.all\.share\.<0\.12", key):
             return LOWER
         return LOWER if re.fullmatch(r"bga\.[^.]+\.spacing\.layers\.[^.]+\.below_space(_field)?", key) else None
     if name == "measure.json":
