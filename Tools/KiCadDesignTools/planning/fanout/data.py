@@ -138,6 +138,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     culprits = 3                     # (issue 186, backoff = "path") the most placed parts taken away together
     per_via_free = { rail = 1, ground = 2 }   # (issue 186) pads a via takes before [cost] cap_share is paid for each
                                      # one more (per_via stays the hard limit; absent: per_via, nothing paid)
+    gap = 0.15                       # (issue 186, third round) mm between the pads of two back-side parts: the body is
+                                     # the pads' envelope (not the courtyard) in the placing model, the product's own
+                                     # check, the geometry step and the fan-out check; the pruning keeps the stub
+                                     # positions beside the in-pad and touching ones; the product gives the pads'
+                                     # centre-to-via median and 90 % (totals.pad_via, [reference] caps pad_via).
+                                     # Absent: courtyards, as before. The parts' courtyards still overlap in KiCad's DRC
+    clear = 5.2                      # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
+                                     # placeholder ball inside leaves on the capacitors' layer (a via through it as
+                                     # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
                                      # cap_ring (as issue 76); "ban": no such candidate
     [cost]                           # (issue 76, read only with a [[cap]] entry)
