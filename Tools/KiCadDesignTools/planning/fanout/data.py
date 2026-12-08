@@ -305,7 +305,9 @@ TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a 
               "balls", "thin", "settle", "exit_from", "beside")                # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
-SMALL = {"thin": [], "settle": 0.3, "exit_from": 3.0, "beside": None}    # issue 188: a [[track]] entry's defaults with small_first
+SMALL = {"thin": [0.18, 0.15, 0.13], "settle": 0.3, "exit_from": 3.0, "beside": 0.1}   # issue 188: a [[track]] entry's defaults
+                                    # with small_first (the official boards'; thin below the area's narrowest and beside below
+                                    # its clearance are left out / raised to it when not written)
 SHARE_CLASSES = (0.12, 0.2, 0.3, 0.5)     # issue 188: the small supplies' width classes (< 0.12, 0.12-0.2, ..., > 0.5)
 CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far", "cap_diag")
 # fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
@@ -1346,7 +1348,10 @@ def join_cands(B):
         b = B.balls[name]
         if b.kind != "track" or b.join not in (True, "via"):        # issue 188: a small supply's join = "via" too
             continue
-        for q in ((c + 1, r), (c - 1, r + 1), (c, r + 1), (c + 1, r + 1)):
+        near = [(c + 1, r), (c - 1, r + 1), (c, r + 1), (c + 1, r + 1)]
+        if b.small:                                          # issue 188: also across one empty position (RK3568 R9 / U9)
+            near += [q for q, m in (((c + 2, r), (c + 1, r)), ((c, r + 2), (c, r + 1))) if m not in B.at]
+        for q in near:
             o = B.balls.get(B.at.get(q))
             if o is None or o.kind != "track" or o.net != b.net or o.join not in (True, "via"):
                 continue
@@ -1428,7 +1433,7 @@ def _small_entry(P, B, t, e, tw):
     if not num(width) or width < narrow - 1e-9:
         raise FanError("%s: width = %r (mm, not below the rule area's narrowest track %g)" % (tw, width, narrow))
     width = float(width)
-    thin = t.get("thin", SMALL["thin"])
+    thin = t.get("thin", [v for v in SMALL["thin"] if narrow - 1e-9 <= v <= width + 1e-9])
     if not isinstance(thin, list) or not all(num(v) for v in thin) or any(v < narrow - 1e-9 or v > width + 1e-9 for v in thin):
         raise FanError("%s: thin = %r (widths from %g, the rule area's narrowest, to width %g)" % (tw, thin, narrow, width))
     thin = sorted({round(float(v), 4) for v in thin if v < width - 1e-9} | {round(narrow, 4)}, reverse=True)
@@ -1447,9 +1452,7 @@ def _small_entry(P, B, t, e, tw):
         raise FanError("%s: join = %r (\"ball\": two neighbours on one via, \"via\": a track to the other's via, true = "
                        "\"via\", or false)" % (tw, join))
     s = B.rules["clearance"]
-    beside = t.get("beside", SMALL["beside"])
-    if beside is None:
-        beside = s
+    beside = t.get("beside", max(SMALL["beside"], s))
     if not num(beside) or beside < s - 1e-9:
         raise FanError("%s: beside = %r (mm, not below the rule area's clearance %g)" % (tw, beside, s))
     e.update(small=True, width=width, thin=thin, settle=float(settle), exit_from=float(frm),

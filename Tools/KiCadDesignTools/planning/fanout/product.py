@@ -1539,6 +1539,27 @@ def report(P, prod, problems=()):
                 w("  并线（后者的过孔在走线层连到前者的过孔，一起出去）：" + "，".join("%s ← %s" % tuple(j) for j in Q["joined"]))
             for L, names in (Q.get("power") or {}).items():
                 w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
+        if D.get("small_first"):                             # issue 188
+            Q = D["small_first"]
+            lv = Q.get("level") or {}
+            w("小电源一级（[solve] small_first）：%d 球，出去 %d，路径定下 %d；按档宽 %s；求解 %s，%s s（%s 个变量），实球不少于 %s，"
+              "到球区边仍细的 %s 条，细起始段 %s mm，小电源线长 %s mm；分配用的是%s" % (
+                  Q["balls"], Q["out"], Q["fixed"], "，".join("%s × %d" % kv for kv in Q["classes"].items()),
+                  "最优" if lv.get("status") == 0 else "到时限" if lv.get("status") == 1 else lv.get("message", "-"),
+                  lv.get("seconds", "-"), lv.get("vars", "-"), lv.get("count", "-"), lv.get("thin", "-"), lv.get("thin_mm", "-"),
+                  lv.get("mm", "-"), {"cost": "带代价的解", "small": "小电源一级自己的解（带代价的解没够数）", "count": "计数解"}.get(Q.get("kept"), Q.get("kept"))))
+            if Q["joined"]:
+                w("  并线：" + "，".join("%s ← %s（%s）" % (a, b_, "同一过孔" if k == "ball" else "线到前者的过孔") for a, b_, k in Q["joined"]))
+            if Q["thin"]:
+                w("  模型里细起始段（到档宽前的步数）：" + "，".join("%s %s" % (t["ball"], t["steps"] if t["steps"] is not None else "到边都细")
+                                                       for t in Q["thin"]))
+            for L, names in (Q.get("power") or {}).items():
+                w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
+            G_ = Q.get("placeholders")
+            if G_:
+                w("  占位少出 %d 个；放开小电源的节点后能出的 %d 个：%s；其余 %s" % (
+                    len(G_["lost"]), len(G_["freed"]), "，".join("%s（被 %s 挡）" % (n, "、".join(G_["by"][n]) or "?") for n in G_["freed"]) or "无",
+                    "、".join(G_["other"]) or "无"))
         if D.get("pairs"):                                   # issue 160
             pr = D["pairs"]
             w("差分对 %d 对：成对出（一条宽 2 的路）%d 对，拆开出 %d 对；每根单独走至多 %d 步（join %g mm）后会合" % (
