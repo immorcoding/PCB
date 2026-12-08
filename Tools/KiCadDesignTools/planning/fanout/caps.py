@@ -46,6 +46,7 @@ from Tools.KiCadDesignTools.planning.fanout import data
 OVERLAP = 0.05        # mm: a via that touches a pad overlaps its edge this much
 IN_MARGIN = 0.01      # mm: a via counts as in the pad with its centre this far inside the edge (on the edge: touch)
 STEP = 0.1            # mm: the stub lengths tried, stub_max included
+BLK = (-99, -99)      # issue 196 part 2: the "rail site" of a candidate whose supply pad stands on its pad block
 # issue 186: the pruning is fan.toml [caps] prune (pair = 2 candidates kept per (type, rail site, ground site), rail = 6
 # per (type, rail site), ground = 2 ground ways per position; 0 keeps all), the issue-76 numbers its default
 DIRS = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0)]
@@ -500,13 +501,60 @@ def build(P, B):
                                 heapq.heappush(h, item)
                             elif item > h[0]:
                                 heapq.heapreplace(h, item)
+        blk = (getattr(B, "pad_blocks", None) or {}).get(c0["rail"])
+        if blk is not None:                                  # issue 196 part 2: the supply pad on its pad block
+            reg, mg = blk["region"], blk["margin"]
+            rail_sites[BLK] = []
+            reach = max(stub_max, 0.5) + 1.5
+            for theta, (rp0, gp0, court0) in sorted(shapes.items()):
+                gways = [("in", (0.0, 0.0), 0.0)] if cp["in_pad"] else []
+                for d, h in ((gp0.u, gp0.hu), ((-gp0.u[0], -gp0.u[1]), gp0.hu), (gp0.v, gp0.hv), ((-gp0.v[0], -gp0.v[1]), gp0.hv)):
+                    k = h + via_r - OVERLAP
+                    gways.append(("touch", (-d[0] * k, -d[1] * k), 0.0))
+                for d in DIRS:
+                    e = gp0.exit(d)
+                    for m in range(1, int(math.floor(stub_max / STEP + 1e-6)) + 1):
+                        k = e + m * STEP
+                        if d[0] and d[1]:
+                            q_ = round(k / math.sqrt(2.0), 4)
+                            gways.append(("stub", (-math.copysign(q_, d[0]), -math.copysign(q_, d[1])), m * STEP))
+                        else:
+                            gways.append(("stub", (round(-d[0] * k, 4), round(-d[1] * k, 4)), m * STEP))
+                for S2 in sites_near(reg.box[0] - reach, reg.box[1] - reach, reg.box[2] + reach, reg.box[3] + reach):
+                    if S2 not in gsites:
+                        continue
+                    q = site_xy[S2]
+                    for gk, dp, Lg in gways:
+                        gc = (q[0] + dp[0], q[1] + dp[1])
+                        org = (gc[0] - gp0.c[0], gc[1] - gp0.c[1])
+                        rp, gp = rp0.moved(org), gp0.moved(org)
+                        if gk == "stub" and gp.dist(q) < via_r - EPS:
+                            continue
+                        if gk == "in" and not gp.inside(q, -IN_MARGIN):
+                            continue
+                        if rp.dist(q) < keep - EPS or not all(reg.contains(c_, mg) for c_ in rp.corners()):
+                            continue
+                        sig = (theta, _r4(org), BLK, S2)
+                        if sig in seen:
+                            continue
+                        seen.add(sig)
+                        cost = _cost(P, rp, gp, rail_xy, depth) + P.cost["cap_stub"] * Lg + (diag if diag and theta % 90 else 0.0)
+                        key = (BLK, S2, "block")
+                        h = heaps[key]
+                        n_push += 1
+                        item = (-round(cost, 6), -n_push, (theta, org, BLK, "block", 0.0, S2, gk, [gc, q] if gk == "stub" else None,
+                                                          Lg, None, rp.c))
+                        if KEEP is None or len(h) < KEEP * 4:
+                            heapq.heappush(h, item)
+                        elif item > h[0]:
+                            heapq.heapreplace(h, item)
         per_site = collections.defaultdict(list)
         for key in heaps:
             per_site[key[0]] += [(-it[0], -it[1], key, it[2]) for it in heaps[key]]
         for S0 in sorted(per_site):
             got, per_key = 0, collections.Counter()
             for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
-                if PER_SITE is not None and got >= PER_SITE * (3 if gap else 1):
+                if PER_SITE is not None and got >= PER_SITE * (3 if gap else 1) and S0 != BLK:
                     break
                 if KEEP is not None and per_key[key] >= KEEP:
                     continue
@@ -526,6 +574,9 @@ def build(P, B):
                              widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
                 if rec is None:
                     continue
+                if S == BLK:                                 # issue 196 part 2: no via of its own, the pad block joins it
+                    rec["rail"]["site"] = None
+                    rec["block"] = True
                 if rec["ring"] and cp["rings"] == "ban":    # issue 186: the outer signal_rings rings are the signals'
                     why["in the outer signal rings"] += 1
                     continue

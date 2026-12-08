@@ -169,12 +169,18 @@ class Region:
 
 def blocks(P, B, entries, where):
     """fan.toml [[bga.<ref>.block]] -> (B.blocks, B.regions {(net, layer): Region}, B.necks {(net, layer): neck}). An
-    entry without the keys of issue 196 (rects, layer, gap, neck) stays as it was ({"net", "poly", "margin"})."""
+    entry without the keys of issue 196 (rects, layer, gap, neck) stays as it was ({"net", "poly", "margin"}).
+
+    Issue 196 part 2: an entry whose layer is the back-side capacitors' layer (the side opposite the balls) is a pad
+    block: none of the above (no neck, no via kept inside it), but B.pad_blocks {net: {"region", "margin", "vias",
+    "polys", "layer"}}: the net's capacitors may stand with their supply pad on it (caps.py), at least `vias` vias of
+    the net inside it (model.py), no other net's track on that layer through it."""
     from Tools.KiCadDesignTools.planning.fanout import data
-    out, new = [], []
+    out, new, pads = [], [], []
+    cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     for bl in entries:
         net = data._need(bl, "net", where + " block")
-        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck"}
+        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck", "vias"}
         if bad:
             raise data.FanError("%s: block %s: unknown key(s) %s" % (where, net, sorted(bad)))
         shapes = []
@@ -207,7 +213,17 @@ def blocks(P, B, entries, where):
             if gap < 0 or (nk is not None and float(nk) <= 0):
                 raise data.FanError("%s: block %s: gap %g (>= 0), neck %r (> 0)" % (where, net, gap, nk))
             rec.update(polys=polys, layer=lay, gap=gap, neck=None if nk is None else float(nk))
+            if lay == cap_layer:                             # issue 196 part 2: a pad block
+                nv = bl.get("vias", 1)
+                if isinstance(nv, bool) or not isinstance(nv, int) or nv < 0 or nk is not None:
+                    raise data.FanError("%s: block %s on %s (the capacitors' layer): vias = %r (an integer >= 0), no neck" % (
+                        where, net, lay, nv))
+                rec["vias"] = nv
+                pads.append(rec)
+                continue
             new.append(rec)
+        elif "vias" in bl:
+            raise data.FanError("%s: block %s: vias is for a pad block (layer = the capacitors' layer)" % (where, net))
         out.append(rec)
     regions, necks = {}, {}
     rect = field_rect(B)
@@ -220,6 +236,14 @@ def blocks(P, B, entries, where):
             necks[key] = max(nk)
     for r in new:
         r["region"] = regions[r["net"], r["layer"]]
+    B.pad_blocks = {}                                        # issue 196 part 2
+    for net in sorted({r["net"] for r in pads}):
+        mine = [(p, r["gap"]) for r in pads if r["net"] == net for p in r["polys"]]
+        other = [(p, r["gap"]) for r in pads if r["net"] != net for p in r["polys"]]
+        rs = [r for r in pads if r["net"] == net]
+        B.pad_blocks[net] = {"region": Region(net, cap_layer, mine, other, rect), "margin": max(r["margin"] for r in rs),
+                             "vias": max(r["vias"] for r in rs), "polys": [pp for r in rs for pp in r["polys"]],
+                             "layer": cap_layer}
     return out, regions, necks
 
 
