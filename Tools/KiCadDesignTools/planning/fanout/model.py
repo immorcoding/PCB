@@ -1276,7 +1276,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     return cv, held
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, pin=None, floor=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
@@ -1660,13 +1660,13 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 elif m <= 0:
                     for x_ in vq:
                         M.ub[x_] = 0.0
-    if pin:                                                  # issue 188 "after_count": the placeholders where the small
+    if hold:                                                 # issue 188 "after_count": the placeholders where the small
         for n, var in t.items():                             # level left them (the solve with the costs keeps their room)
-            if n in pin:
-                M.lb[var] = M.ub[var] = 1.0 if (pin[n] or {}).get("layer") == pad else 0.0
+            if n in hold:
+                M.lb[var] = M.ub[var] = 1.0 if (hold[n] or {}).get("layer") == pad else 0.0
         for (n, s, L), var in z.items():
-            if n in pin:
-                r_ = pin[n] or {}
+            if n in hold:
+                r_ = hold[n] or {}
                 M.lb[var] = M.ub[var] = 1.0 if r_.get("layer") == L and tuple(r_.get("site") or ()) == s else 0.0
     if floor:                                                # issue 188 "after_count": the real balls' count kept
         gv = _ghost_vars(B, t, z)
@@ -2607,7 +2607,7 @@ def _real(P, B, share_mode, limit, capacity):
                     if after:                                # the placeholders where the small level put them, held
                         pin_ = {g: raw_s.get(g) for g in ghosts_}
                         small_rec["ghosts"] = sum(1 for g in ghosts_ if (raw_s.get(g) or {}).get("layer"))
-            raw, info = assign(P, B, share, set(placed), limit, capacity, plan, pin=pin_)
+            raw, info = assign(P, B, share, set(placed), limit, capacity, plan, hold=pin_)
         finally:
             for g in ghosts_ if after else ():
                 B.balls[g].kind = "nc"
