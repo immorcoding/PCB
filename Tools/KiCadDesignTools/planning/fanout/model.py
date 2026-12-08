@@ -839,6 +839,9 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
     others' (a small supply's track and another track never pass one cell: they cannot cross, and the strips a small
     supply takes are its own), the objective's terms into acc (thin sinks, thin length, all length) and what the
     paths are cut from (acc["layers"])."""
+    # the vias the capacitors already need (issue 76's cap_fix "must"), where no ball of this model decides them (the
+    # fourth round's must level has no plane ball in it): they stand there whatever this level does
+    fixed = {tuple(s_) for s_, _ in (getattr(B, "cap_fix", None) or {}).get("must", ())} - set(v)
     for k in skeys:
         if k[0] != "swide":
             continue
@@ -846,10 +849,11 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
             fl, width = B.flank(L, a, b)
             m = max_vias(B, k[2], width)
             vq = [v[s] for s in fl if s in v]
-            if m < 0:
+            nf = sum(1 for s in fl if s in fixed)
+            if m < 0 or nf > m:
                 M.ub[f1] = M.ub[f2] = 0.0
-            elif m == 1 and len(vq) == 2:
-                M.con([(f1, 1.0), (f2, 1.0)] + [(x, 1.0) for x in vq], -INF, 2.0)
+            elif m == 1 and len(vq) + nf == 2:
+                M.con([(f1, 1.0), (f2, 1.0)] + [(x, 1.0) for x in vq], -INF, 2.0 - nf)
             elif m == 0:
                 for x in vq:
                     M.con([(f1, 1.0), (f2, 1.0), (x, 1.0)], -INF, 1.0)
@@ -2749,10 +2753,10 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
                         "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
     saved = {}
     for n, b in B.balls.items():
-        if n not in must and b.kind in ("signal", "track", "via", "plane", "placeholder"):
+        if n not in must and b.kind in ("signal", "track", "via", "placeholder"):
             saved[n], b.kind = b.kind, "nc"
     try:
-        raw_m, info_m = assign(P, B, share, set(placed) & must, limit, False, None, small={"count": len(must & set(placed))})
+        raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan, small={"count": len(must & set(placed))})
     finally:
         for n, k in saved.items():
             B.balls[n].kind = k
@@ -2764,8 +2768,12 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
                kept=len(B._small["balls"]))
     raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
     c2["out"] = out(raw_c2)
-    rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"],
+    rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"], "status": c2["status"],
                     "short": sorted(n for n, r in (raw_c or {}).items() if r.get("layer") and not (raw_c2 or {}).get(n, {}).get("layer"))}
+    if raw_c2 is None:                                       # no count at all with them fixed: not kept (said so)
+        B._small = None
+        rec["kept"] = 0
+        return rec, None, None
     return rec, raw_c2, c2
 
 
