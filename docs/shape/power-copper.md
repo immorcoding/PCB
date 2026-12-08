@@ -70,3 +70,4 @@ Next id: PWR-10
 - 2026-12-03 · correction · PWR-5 · 用户：不是“地不走线”，而是直接打孔一般能保证回流路径短；打不了孔时短地线可以（起因：RK3568 板 C42 的地焊盘在两块官方板上没有过孔，靠 0.254 mm 的底层地线接地，[阶段 2 票](https://github.com/immorcoding/PCB/issues/97)）。规则句已改写，级别不变。
 - 2026-12-04 · friction · PWR-5、PWR-8 · [issue 77](https://github.com/immorcoding/PCB/issues/77)：KiCad 一个铺铜区只有一个最小铜宽（`docs/tools.md` K87）。规则区内要 0.10 的连接时，伸进规则区的区整体写成 0.10，区外的铺铜也就不再按 0.2 卡；窄铜检查仍按区内 0.10、区外 0.2 判。没有把每个区拆成区内、区外两块。
 - 2026-12-04 · friction · PWR-7 · [issue 77](https://github.com/immorcoding/PCB/issues/77)：草图的 `area` 行重复写了规则区的矩形（`place.toml` 里已有），为的是不带板子也能查草图；带板子时和板上的规则区比对，不一致报错。一个值写了两处。
+- 2026-12-07 · friction · PWR-2 · [issue 99](https://github.com/immorcoding/PCB/issues/99)：RK3568 板把铜皮草图排在扇出之后，扇出时只有空行空列、没有分区；背面电容、补地过孔、小电源宽线三处都卡在“不知道哪一路占哪一块”。用户定：BGA 核心区的电源分区提前到扇出之前（官方两块板 L3 五块、L6 五小块）。阶段顺序要不要写成规则，这一轮做完后提。
