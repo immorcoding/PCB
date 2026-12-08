@@ -100,6 +100,13 @@ inside the ball field by width and layer, the share below the entry's width ("be
 and at it or wider, the widths where its tracks cross the rule area's edge (the median in all), and with the
 assignment (fan_assign.json) how many balls it left narrow ("thin"; compare_runs: more is worse); [reference.<ref>]
 small (in_field: the share at the width; exit: the exit median) beside it.
+Issue 188, only with [solve] small_first: `steps` lets a small supply of that level change its width twice when each
+change is wider and the second lies within its entry's exit_from pitches of the ball field's edge (or outside it: its
+thin start, its class width, its exit widening); listed, not judged ("practice.small_first"): the length of their
+tracks inside the ball field per width class (< 0.12, 0.12-0.2, 0.2-0.3, 0.3-0.5, > 0.5) and its share, the share at
+0.2 or wider ("at_02"; compare_runs: smaller is worse; the share below 0.12 larger is worse), the pieces crossing the
+field's edge and those at least 0.4 wide ("edge04"; compare_runs: fewer is worse); [reference.<ref>] small = {share,
+edge04} beside them.
 Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
 45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
 in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]

@@ -151,6 +151,25 @@ asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or
 = "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
 capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
 placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`).
+
+Issue 188, only with [solve] small_first (without it the model is as before, byte for byte): the small supplies' level.
+After the counting solve (with capacitors: after their back-off) the main model is solved once more (`assign(...,
+small=...)`): every real ball as there, at least as many out as the count had; the small supplies' tracks (the [[track]]
+entries with width) in flows of their own on their layers, per class and class width an integral thin flow and one at
+that width: a track starts thin or at its width at a lattice point beside its via, a thin one turns to its width at any
+point inside (conv), and the one at its width passes only strips with no more vias at their sides than that width
+leaves room for (data.max_vias: at 0.65 mm one via for 0.2 - 0.33, none for 0.4; `_small_layer`). Each lattice point of a
+layer is a small supply's alone (one) or the others' (any number): a small supply's track and another never cross and
+its strips are its own. Joins: join = "ball", two neighbours on one via at a common corner (jb, zj: two balls out by one
+track); "via", the joiner's track to the lead's via (sjn, its strip filled). The objective is the small supplies' alone
+(SMALL_W, lexicographic in effect): tracks thin at the field's edge, then the thin length, then their length. What it
+gives (small_fix: via site, layer, path, where it turns to its width, joins) is fixed (B._small) for the solve with the
+costs, the placeholders' levels and the paths: their via sites and layers pinned, their lattice points and join strips
+closed to every other track, no other via beside their class width where it would leave no room; the paths take the
+small supplies' paths as flows of their own (small_name). The solve with the costs short of the count: the small level's
+own assignment is kept ("kept": "small"). With placeholders left, their count is solved once more with the small
+supplies' points open (`_small_blockers`): those that get out only so are listed with the small supplies whose paths
+pass within one step of their via's corners.
 """
 import collections, json, math, os, re, sys, time, warnings
 

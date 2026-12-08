@@ -149,6 +149,18 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              in all: balls, out, wide, thin, joined, in the ball field the length per width and layer and the share at
              the width ("at_width") and below it, the exit widths and how many got exit_width}. Without such an entry
              the product is as before.
+  issue 188  [solve] small_first, the small supplies' level (fan_assign.json "small"): a small supply's lane at its class
+             width in every strip whose vias leave it the room (the level gave it those strips alone), its bends too
+             where they fit; two of them in the strips at the two sides of one empty via site `beside` apart (BESIDE);
+             its width from the via the widest `thin` width clear up to where its class width is, `settle` past its last
+             tight place its class width (once), then from the first point within exit_from pitches of the ball field's
+             edge from which the rest is clear at exit_width that (else 0.05 less, down to above the class width;
+             _small_exits): two width changes at most, each wider. Two small supplies keep `beside` from each other, a
+             small supply and another track the clearance. A join on one via ("ball") draws its two dog-bones and no join
+             track. "practice": {"small_first": small_first_practice (per ball its class, thin start, where it turns to
+             its width, exit, width at the field's edge; in the field the length per width class and its share, at 0.2
+             or wider, the balls at their class width, the tracks at least 0.4 at the field's edge)}; the report lists
+             each ball on a line. Without small_first the product is as before.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).

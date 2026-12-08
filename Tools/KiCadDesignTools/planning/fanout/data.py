@@ -19,6 +19,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
+    small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
+                                     # after the counting solve (and the capacitors) the small supplies alone are decided
+                                     # (model.py: at least the count's real balls out; most tracks at their class width,
+                                     # then the shortest thin starts, then the shortest tracks; each lattice point theirs or
+                                     # the others'), and their vias, layers, paths and widths stay through the solve with
+                                     # the costs, the placeholders' levels and the paths. Absent / false: as before
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -96,7 +102,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     small = { in_field = [0.9, 0.8], exit = [0.45, 0.4] }
                                      # (issue 178) the small supplies of wide = "unit" entries: the share of their length
                                      # inside the ball field at width or wider, and the exit width (median); compared in
-                                     # the fan-out check's report only
+                                     # the fan-out check's report only. Issue 188, the small level's: share = [0.87, 0.87]
+                                     # the share of their length inside the field at 0.2 or wider, edge04 = [29, 30] the
+                                     # tracks at least 0.4 wide where they cross the field's edge
     [caps]                           # (issue 76) the back-side capacitors of every [[bga.<ref>.cap]] entry (all optional;
                                      # without a [[cap]] entry nothing of it is read and the products stay as they were)
     stub_max = 1.0                   # mm: a pad's stub to its via on the capacitors' layer at most this long (outside the pad)
@@ -261,6 +269,27 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     join = true                      # (issue 178, needs wide = "unit") two balls of one net that are neighbours (straight
                                      # or diagonal) may join: a track between their vias one pitch apart on the layer they
                                      # leave on, one wide track out from there; each keeps its own via
+                                     # Issue 188, with [solve] small_first and width (the small supplies' level; wide =
+                                     # "unit" is then refused, the other keys need it):
+    balls = ["M20", "V17"]           # the entry's balls by name, beside or instead of nets: a ball named here takes this
+                                     # entry before any entry whose nets match it (a ball named twice is refused)
+                                     # width: the class width, from the via outward (the official boards: 0.2; 0.3 the
+                                     # high-current 0.9 V PHY balls and two balls on one track; 0.4 PMU_VDD_LOGIC)
+    thin = [0.18, 0.15, 0.13]        # the thin start's widths tried in turn, the widest that is clear from the via to where
+                                     # the track turns to its class width (then the rule area's narrowest); default this
+                                     # list, less what lies below the area's narrowest
+    settle = 0.3                     # mm past the last place where the class width is not clear: from there the class
+                                     # width (once, never narrower again)
+    exit_from = 3                    # pitches inside the ball field's edge from which exit_width may start: the first
+                                     # point there from which the rest is clear at exit_width (else 0.05 less, down to
+                                     # above width); the second and last width change
+    beside = 0.1                     # two small supplies across one empty via site run this far apart (edge to edge; at
+                                     # least the clearance, which is also their gap to the other tracks)
+                                     # join = "ball": two neighbours of the net with a corner in common on one via there
+                                     # (both dog-bones, one track; the official V17 + V18); "via" (= true): the joiner's
+                                     # track to the lead's via one pitch away (neighbours, or across one empty position:
+                                     # R9 / U9), one track from there; false: none
+                                     # exit_width as issue 178's, without wide = "unit"
     [[group]]                        # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"

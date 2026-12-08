@@ -100,6 +100,15 @@ Issue 156, only for a BGA with placeholders (solved in two levels, model.py): "s
 placement of the placeholders with the real balls as they are gets more out), "proven", "status", "seconds", "left"
 [the placeholders not out]}; "out" and "bound_out" are then the sums of the two. The report gives the two levels
 apart and lists the placeholders left on a line of their own.
+
+Issue 188, only with [solve] small_first: each small supply has "small": {"width" (its class width), "fixed" (the small
+level gave its path), "thin" (the model's steps before its class width; null: thin to the edge)} and, joined,
+"join" with "join_kind" ("ball": on its lead's via, no path; "via": its track to the lead's via); "small_first":
+small_first_record (the level's solve, joins, classes, layers, power layers, thin starts, the placeholders it holds
+back and by whom); "solve.kept" may be "small" (the level's own assignment). The product check (verify_small) holds no
+other path through a small supply's lattice point and, from where the model turned it to its class width, no strip
+it crosses with more vias than that width leaves room for (data.max_vias); a join on one via to a common corner of two
+neighbours of a join = "ball" entry. The report lists them.
 """
 import collections, functools, math
 
