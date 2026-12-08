@@ -3033,7 +3033,8 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     return rec, raw_c2, c2
 
 
-LANE_ROUNDS = 3               # issue 211: counts with groups released before the plan is dropped
+LANE_ROUNDS = 6               # issue 211: counts with groups released before the plan is dropped
+LANE_NEAR = 4            # ... a best-effort group this near the lost ball is released before a required one
 
 
 def _lane_holders(B, fix, R, fewer):
@@ -3101,8 +3102,11 @@ def _lanes_first(P, B, share, limit, out):
                     if r.get("nodes"):
                         d = min(max(abs(q[0] - b.c), abs(q[1] - b.r)) for q in r["nodes"])
                         dist[fix["groups"][m]] = min(d, dist.get(fix["groups"][m], 1e9))
+                # a best-effort group within LANE_NEAR steps before a required one (the nearest lane may be a must
+                # track's while a best-effort one beside it holds the ball just as well)
+                must_g = lambda g: any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)
                 if dist:
-                    pick.add(min(dist, key=lambda g: (dist[g], g)))
+                    pick.add(min(dist, key=lambda g: (must_g(g) and any(not must_g(h) and dist[h] <= LANE_NEAR for h in dist), dist[g], g)))
             why = "short of the count without lanes (%d < %d, supply %s < %s)" % (c1["out"], c0["out"], list(score(placed, pinfo)),
                                                                                     list(score(placed0, pinfo0)))
         elif raw1 is not None and fewer and k < LANE_ROUNDS and _lane_holders(B, fix, R, fewer):
