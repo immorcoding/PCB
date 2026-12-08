@@ -2772,7 +2772,7 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     rec.update({k: info_m[k] for k in ("status", "message", "seconds", "vars", "cons")}, must=len(must))
     if raw_m is None:
         return rec, None, None
-    B._small = small_fix(B, raw_m, info_m)
+    B._small = small_fix(B, {n: r for n, r in raw_m.items() if n in must}, info_m)      # the must supplies alone are kept
     rec.update({k: info_m["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=len([n for n in must if (raw_m.get(n) or {}).get("layer")]),
                kept=len(B._small["balls"]))
     raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
