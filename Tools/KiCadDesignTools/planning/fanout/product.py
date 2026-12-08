@@ -1028,7 +1028,8 @@ def verify_caps(B, D, say):
     for r in K["placed"]:
         court = [tuple(p) for p in r["court"]]
         hit = caps.near_block(B, {k: cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")},
-                              {k: r[k]["net"] for k in ("rail_pad", "gnd_pad")}, R["clearance"])
+                              {k: r[k]["net"] for k in ("rail_pad", "gnd_pad")}, R["clearance"],
+                              [(k, [tuple(q) for q in r[k]["path"]], r["width"]) for k in ("rail_pad", "gnd_pad") if r[k].get("path")])
         if hit is not None:                                  # issue 196 follow-up
             say("caps: %s pad %s (%s): %.3f mm from the pad block of %s (clearance %g)" % (
                 r["ref"], r[hit[0]]["num"], r[hit[0]]["net"], hit[2], hit[1], R["clearance"]))

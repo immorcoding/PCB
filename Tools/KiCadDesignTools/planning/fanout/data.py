@@ -435,7 +435,7 @@ the geometry step and the check); since issue 160 as one unit where they can (fa
 declares no pairs (`[[bga.<ref>.pair]]` and any `[pairs]` key but join and uncoupled, as issue 74 had them,
 are refused with a pointer to board.toml).
 """
-import fnmatch, itertools, json, math, os, re, tomllib
+import collections, fnmatch, itertools, json, math, os, re, tomllib
 
 from Tools.KiCadDesignTools.core import config
 
@@ -1707,9 +1707,10 @@ def _block_edges(B):
     """Issue 196 follow-up: B.block_edges {layer: {(a, b)}}, the lattice edges of each block's layer that lie in the
     block or nearer to its edge than a track's room (half the track, the clearance and the lane a track may stand off
     its edge's line, as caps.py closes the capacitors' layer for a pad block): no track of another net there (the
-    block's own net leaves by its plane). A block one of whose layer's [[pin]] balls (another net, pinned to that
-    layer) has a via site within two pitches of it is left open: the pin wins, listed in B.block_open
-    {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
+    block's own net leaves by its plane). A ball of another net pinned to that layer whose via sites lie within two
+    pitches of a block gets one way out through it (issue 213; was: the whole block left open): the fewest closed edges
+    from the nodes its sites feed to the field's edge (then the fewest edges) are opened, its rim end too; the pin wins,
+    listed in B.block_open {(net, layer): [balls]}. B.block_rims {layer: {rim nodes}}: the ends beyond the field's edge that lie in a block or
     as near to it, no track ends there (a via at the field's edge feeds such a node straight, without an edge)."""
     B.block_edges, B.block_open, B.block_rims = {}, {}, {}
     if not getattr(B, "regions", None):
@@ -1723,9 +1724,6 @@ def _block_edges(B):
         pinned = sorted((n for n, b in B.balls.items() if b.net != net and b.pin and b.pin.get("layer") == L
                          and any(x0 - m <= B.via_xy(s)[0] <= x1 + m and y0 - m <= B.via_xy(s)[1] <= y1 + m for s in b.corners())),
                         key=_ref_key)
-        if pinned:
-            B.block_open[net, L] = pinned
-            continue
         pos = B.site_xy if L == B.pad_layer else B.xy
         got = B.block_edges.setdefault(L, set())
         for a, b in B.edges(L):
@@ -1741,6 +1739,45 @@ def _block_edges(B):
                 p = pos(*n)
                 if reg._in(p, 0.0) or -reg.clear(p) < keep - 1e-9:
                     rims.add(n)
+        if pinned:                                           # issue 213: one way for each pinned ball
+            B.block_open[net, L] = pinned
+            for n in pinned:
+                _open_way(B, L, B.balls[n], got, rims)
+
+
+def _open_way(B, L, b, closed, rims):
+    """Issue 213: from the nodes b's via sites feed on layer L to the nearest rim node, the way with the fewest closed
+    edges (then the fewest edges; 0-1 weights as 1000 / 1); its closed edges and rim end are opened (removed from
+    closed / rims)."""
+    import heapq
+    adj = collections.defaultdict(list)
+    for a, c in B.edges(L):
+        adj[a].append((c, (a, c)))
+        adj[c].append((a, (a, c)))
+    start = {q for s in b.sites for q in (B.feed(L, s) if L != B.pad_layer else [s])}
+    dist, prev, heap = {}, {}, []
+    for q in sorted(start):
+        dist[q] = 0
+        heapq.heappush(heap, (0, q))
+    end = None
+    while heap:
+        d, q = heapq.heappop(heap)
+        if d > dist.get(q, 1e18):
+            continue
+        if B.rim_sides(L, q) and q not in start:
+            end = q
+            break
+        for r, e in adj[q]:
+            nd = d + (1000 if e in closed else 1)
+            if nd < dist.get(r, 1e18):
+                dist[r], prev[r] = nd, (q, e)
+                heapq.heappush(heap, (nd, r))
+    q = end
+    while q is not None and q in prev:
+        closed.discard(prev[q][1])
+        q = prev[q][0]
+    if end is not None:
+        rims.discard(end)
 
 
 def _caps_table(fan_path, t):
