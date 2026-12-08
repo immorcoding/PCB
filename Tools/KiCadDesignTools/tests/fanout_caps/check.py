@@ -288,6 +288,40 @@ def synthetic186c(root, bad):
     return got
 
 
+PADMAP = """
+A S1  S2  S3  S4  S5  S6
+B S7  VA  VA  GND S8  S9
+C S10 VA  VA  GND S11 S12
+D S13 S14 S15 S16 S17 S18
+"""
+
+
+def synthetic196(root, bad):
+    """Issue 196 part 2: a pad block of VA on L4 (the capacitors' layer) round the four VA balls: two 0201 stand with
+    their VA pad on it (no VA via of their own), at least one VA via inside it, no signal track through it (the
+    signals leave on L4 only), the product's and the geometry step's checks clean; without the block both need VA
+    vias."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    blk = 'layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.2, -0.55, -0.1, 0.55]\nmargin = 0.05\nvias = 1\n'
+    d, code, prod, _ = run(root, "padblock", PADMAP, fan('refs = ["C1", "C2"]', caps_=cp, bga=blk),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    on = [r["ref"] for r in K["placed"] if r["rail_pad"]["kind"] == "block"]
+    inside = [v for v in D["vias"] if v["net"] == "VA" and -1.2 < v["pos"][0] < -0.1 and -0.55 < v["pos"][1] < 0.55]
+    left = D["totals"]["left"]
+    if K["totals"]["placed"] != 2 or not on or not inside or left:
+        bad.append("padblock: placed %d, on the block %s, VA vias inside %d, left %d (want 2, some, >= 1, 0)" % (
+            K["totals"]["placed"], on, len(inside), left))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    probs = gp["bga"]["U1"]["problems"]
+    if gc != 0 or probs:
+        bad.append("padblock: geometry exit %d %s" % (gc, probs[:3]))
+    got["padblock"] = "%d placed, %s on the block, %d VA via(s) inside" % (K["totals"]["placed"], " ".join(on), len(inside))
+    return got
+
+
 def synthetic186b(root, bad):
     """Issue 186, second round: [caps] backoff = "path" on the `ball` arrays (FIVE): SX's one open via site is the one
     the row capacitor needs. One culprit banned brings SX back (path1, a ground ball west lets the part move); without
@@ -378,12 +412,16 @@ def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
-        got = {} if "--only186" in argv else synthetic(root, bad)
-        if "--path" not in argv:
+        got = {} if ("--only186" in argv or "--pad" in argv) else synthetic(root, bad)
+        got.update(synthetic196(root, bad))
+        if "--pad" in argv:
+            pass
+        elif "--path" not in argv:
             got.update(synthetic186(root, bad))
         if "--third" not in argv:
             got.update(synthetic186b(root, bad))
-        got.update(synthetic186c(root, bad))
+        if "--pad" not in argv:
+            got.update(synthetic186c(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -395,10 +433,10 @@ def main(argv):
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
-          "clear with a pin (%s); rk3568 %s" % (
+          "clear with a pin (%s); pad block (%s); rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
-        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"),
+        got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
