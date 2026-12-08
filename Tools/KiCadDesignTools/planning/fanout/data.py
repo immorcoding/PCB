@@ -126,12 +126,36 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # part tries other positions before it gives way to a ball; each part not placed
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
+    backoff = "overlap"              # (issue 186) "overlap": a ball the capacitors keep out bans every candidate within
+                                     # two pitches of it and every one whose courtyard meets those (issue 76); "path"
+                                     # (needs solve = "count"): each round takes one lost ball (real balls first, then
+                                     # the placeholders' level counted on the real count), finds its culprit (the
+                                     # placed parts that close its via site, then its layer's edges near it, then the
+                                     # others within two pitches; each taken away alone and the count solved again,
+                                     # then pairs, up to `culprits` together), bans only that candidate and places
+                                     # again with every other part held; a ball pinned to the capacitors' layer keeps
+                                     # the via site and an open lattice edge it had without capacitors from the start
+    culprits = 3                     # (issue 186, backoff = "path") the most placed parts taken away together
+    per_via_free = { rail = 1, ground = 2 }   # (issue 186) pads a via takes before [cost] cap_share is paid for each
+                                     # one more (per_via stays the hard limit; absent: per_via, nothing paid)
+    gap = 0.15                       # (issue 186, third round) mm between the pads of two back-side parts: the body is
+                                     # the pads' envelope (not the courtyard) in the placing model, the product's own
+                                     # check, the geometry step and the fan-out check; the pruning keeps the stub
+                                     # positions beside the in-pad and touching ones; the product gives the pads'
+                                     # centre-to-via median and 90 % (totals.pad_via, [reference] caps pad_via).
+                                     # Absent: courtyards, as before. The parts' courtyards still overlap in KiCad's DRC
+    clear = 5.2                      # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
+                                     # placeholder ball inside leaves on the capacitors' layer (a via through it as
+                                     # before); a [[pin]] to that layer wins and is listed. Absent: as before
+    rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
+                                     # cap_ring (as issue 76); "ban": no such candidate
     [cost]                           # (issue 76, read only with a [[cap]] entry)
-    cap = 250.0                      # what one capacitor placed earns: far below a ball out (or a supply via), above split
+    cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
     cap_stub = 5.0                   # per mm of stub
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     cap_diag = 0.0                   # (issue 186) per capacitor turned by 45 degrees
+    cap_share = 0.0                  # (issue 186) per capacitor pad on a via beyond [caps] per_via_free
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -343,6 +367,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
+        "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0}                 # issue 186: per capacitor turned by 45 degrees (0: as before)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join")     # a [[bga.<ref>.track]] entry (issue 178: the last three)
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
@@ -357,12 +382,19 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
         # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
         # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
-        "backoff": "overlap", "culprits": 3}
-CAPS_186 = ("prune", "solve", "backoff", "culprits")
+        "backoff": "overlap", "culprits": 3,
+        # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
+        "per_via_free": None,
+        "rings": "cost",             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
+        # issue 186, third round: the pad-copper gap between two back-side parts instead of their courtyards (mm, None:
+        # courtyards), and the centre square (Chebyshev mm from the BGA centre) whose signal balls leave on no layer
+        # of the capacitors
+        "gap": None, "clear": None}
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
-REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
+REF_CAPS = ("placed", "in_pad", "touch", "stub", "pad_via")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
 REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm", "block_centres")     # issue 179: three; 187: block_centres
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
@@ -1318,6 +1350,21 @@ def _bga(P, ref, spec, geo, fan):
                 o = B.balls.get(B.at.get((c + dc, r + 1)))
                 if o is not None and o.kind == "plane" and o.net == b.net:
                     B.diag_cands.append((name, o.name, site))
+    # issue 186, third round, [caps] clear: inside that Chebyshev distance of the centre no signal or placeholder ball
+    # leaves on the capacitors' layer (a [[pin]] to that layer wins and is listed)
+    B.clear_off, B.clear_pinned = [], []
+    if P.caps["clear"] is not None and spec.get("cap"):
+        cl = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
+        for name in sorted(B.balls, key=_ref_key):
+            b = B.balls[name]
+            x, y = B.xy(b.c, b.r)
+            if b.kind not in ("signal", "placeholder") or cl not in b.layers or max(abs(x), abs(y)) > P.caps["clear"] + 1e-9:
+                continue
+            if b.pin and b.pin.get("layer") == cl:
+                B.clear_pinned.append(name)
+                continue
+            b.layers = [L for L in b.layers if L != cl]
+            B.clear_off.append(name)
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}
@@ -1462,6 +1509,14 @@ def _caps_table(fan_path, t):
     if not isinstance(pv, dict) or set(pv) - {"rail", "ground"} or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in pv.values()):
         raise FanError("%s: [caps] per_via = %r ({ rail = n, ground = n }, n >= 1)" % (fan_path, pv))
     d["per_via"] = dict(CAPS["per_via"], **pv)
+    pf = d["per_via_free"]                                   # issue 186
+    if pf is None:
+        d["per_via_free"] = dict(d["per_via"])
+    elif not isinstance(pf, dict) or set(pf) - {"rail", "ground"} or any(
+            not isinstance(v, int) or isinstance(v, bool) or v < 1 or v > d["per_via"][k] for k, v in pf.items()):
+        raise FanError("%s: [caps] per_via_free = %r ({ rail = n, ground = n }, 1 <= n <= per_via)" % (fan_path, pf))
+    else:
+        d["per_via_free"] = dict(d["per_via"], **pf)
     for k in ("signal_rings", "rounds"):
         if not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 0:
             raise FanError("%s: [caps] %s = %r (an integer >= 0)" % (fan_path, k, d[k]))
@@ -1469,6 +1524,13 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    for k in ("gap", "clear"):                               # issue 186, third round
+        if d[k] is not None and (isinstance(d[k], bool) or not isinstance(d[k], (int, float)) or d[k] <= 0):
+            raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
+        if d[k] is not None:
+            d[k] = float(d[k])
+    if d["rings"] not in ("cost", "ban"):
+        raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
     if d["backoff"] not in ("overlap", "path"):
         raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
     if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:
