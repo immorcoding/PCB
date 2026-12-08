@@ -210,7 +210,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
                                      # ones too; a supply ball on the channel itself is refused)
     mode = "closed"                  # (issue 153) "closed" as above, or "avoid": the sites stay open, each one that
-                                     # holds a via costs [cost] channel, and the report lists them
+                                     # holds a via costs [cost] channel, and the report lists them; or (issue 196)
+                                     # "one_side" with net: of the two rows of via sites beside it (N / S of a row,
+                                     # W / E of a column) one holds no via of another net (real balls, placeholders,
+                                     # plane balls, [[track]] supplies, the fill; the net's own do not count), the
+                                     # other may; the solver picks which (hard). Refused when both sides hold a ball
+                                     # of another net that needs a via and has no site but there (planning.fanout.neck).
+                                     # The product's channel record: "free" (the side kept free), "held" (the sites of
+                                     # each side with another net's via), "left_beside" (balls left with a corner on
+                                     # the free side); the fill keeps off the free side
+    net = "VDD_CPU"                  # (issue 196, one_side only) the supply the channel is for
     [[bga.U1.plane]]                 # (issue 153) the vias of plane nets, per net: the first entry whose patterns
     nets = ["GND"]                   # match a plane ball's net holds for it; the plane balls of no entry keep one
                                      # via each ([share] as before)
@@ -254,7 +263,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # layer is left with less room than its tracks, it is no placeholder's planned
                                      # site, path node or strip room, no back-side part's courtyard holds it (except on
                                      # a pad of its own net), it is not on the outermost row of via sites and not
-                                     # beside a power channel, and the net's copper reaches it (mesh = "lattice": the
+                                     # beside a power channel (issue 196: on the free side of a one_side channel), it
+                                     # takes no supply's via below its block's neck, and the net's copper reaches it (mesh = "lattice": the
                                      # half-diagonals to the net's balls and to the lattice's positions as the lattice
                                      # draws them; else a dog-bone to one neighbouring ball of the net). Order: the
                                      # centres of 2 x 2 blocks of the net's balls, then more of its balls at the four
@@ -283,6 +293,19 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     poly = [[x, y], ...]             # or rect = [x0, y0, x1, y1]
     margin = 0.1                     # via centre to the block's edge; a ball with no site inside is listed
                                      # ("boundary") and may use any open site
+    rects = [[x0, y0, x1, y1], ...]  # (issue 196) several rectangles (with rect and poly: their union); a net's entries
+                                     # on one layer are one block (planning.fanout.neck)
+    layer = "L3"                     # (issue 196) the block's layer (default: board.toml's one layer of role power;
+                                     # with none or several it must be written)
+    gap = 0.2                        # (issue 196) mm between this block and another net's block of the layer where
+                                     # they share an edge: each keeps half (of the larger gap of the two) off it
+    neck = 0.6                       # (issue 196) mm: every via of the net reaches the field's edge (the rectangle
+                                     # through the outermost row of via sites) through the block with copper at least
+                                     # this wide, the other nets' vias holed out (pad + clearance or hole + hole to
+                                     # copper, the larger, the rule area's values). The assignment lists it ("power"),
+                                     # the geometry step's self-check and the fan-out check fail it (`neck`), the fill
+                                     # does not take it below (neck.py). A block entry with none of rects, layer, gap,
+                                     # neck is as before
     [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
@@ -1121,18 +1144,22 @@ def _bga(P, ref, spec, geo, fan):
     if any(d["reach"] for d in B.planes) and spec.get("tie") is None:
         raise FanError("%s: a [[bga.%s.plane]] with reach >= 1 joins balls by ties: `tie` (their width) is missing" % (where, ref))
     # power channels
-    B.closed, B.channels, B.avoid = set(), [], set()
+    B.closed, B.channels, B.avoid, B.one_side = set(), [], set(), []
     for ch in spec.get("channel", []):
         a, e = B.pos(_need(ch, "from", where + " channel")), B.pos(_need(ch, "to", where + " channel"))
         if a[0] != e[0] and a[1] != e[1]:
             raise FanError("%s: channel %s-%s is neither a row nor a column" % (where, ch["from"], ch["to"]))
         mode = ch.get("mode", "closed")
-        if mode not in ("closed", "avoid"):
-            raise FanError("%s: channel %s-%s: mode %r (closed or avoid)" % (where, ch["from"], ch["to"], mode))
+        if mode not in ("closed", "avoid", "one_side"):
+            raise FanError("%s: channel %s-%s: mode %r (closed, avoid or one_side)" % (where, ch["from"], ch["to"], mode))
         cells = [(c, r) for c in range(min(a[0], e[0]), max(a[0], e[0]) + 1) for r in range(min(a[1], e[1]), max(a[1], e[1]) + 1)]
         sites = sorted({(c + di, r + dj) for c, r in cells for di, dj in CORNERS.values()})
         rec = {"from": ch["from"], "to": ch["to"], "cells": cells, "sites": sites, "balls": sorted(B.at[q] for q in cells if q in B.at)}
-        if mode == "avoid":                                 # soft (issue 153): open, at a cost per site with a via
+        if mode == "one_side":                              # issue 196: one side of its two rows of sites (neck.py)
+            from Tools.KiCadDesignTools.planning.fanout import neck
+            rec.update(neck.one_side(B, ch, cells, sites, where))
+            B.one_side.append(rec)
+        elif mode == "avoid":                                 # soft (issue 153): open, at a cost per site with a via
             B.avoid |= set(sites)
             rec["mode"] = "avoid"
         else:
@@ -1156,16 +1183,9 @@ def _bga(P, ref, spec, geo, fan):
                     hit.append((i, j))
                     B.reserved.setdefault((i, j), set()).add(rv_["net"])
         B.reserves.append({"net": rv_["net"], "rect": [x0_, y0_, x1_, y1_], "sites": hit})
-    # blocks of the plane nets
-    B.blocks = []
-    for bl in spec.get("block", []):
-        net = _need(bl, "net", where + " block")
-        if "rect" in bl:
-            x0_, y0_, x1_, y1_ = bl["rect"]
-            poly = [(x0_, y0_), (x1_, y0_), (x1_, y1_), (x0_, y1_)]
-        else:
-            poly = [tuple(p) for p in _need(bl, "poly", where + " block")]
-        B.blocks.append({"net": net, "poly": poly, "margin": float(bl.get("margin", 0.0))})
+    # blocks of the plane nets (issue 196: several shapes, layer, gap, neck; neck.py)
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    B.blocks, B.regions, B.necks = neck.blocks(P, B, spec.get("block", []), where)
     # line groups -> flow classes (a group with sides or a target of its own is a flow of its own)
     B.groups, B.classes = [], [{"name": "", "sides": list(B.sides), "target": None}]
     for g in fan.get("group", []):
@@ -1221,7 +1241,7 @@ def _bga(P, ref, spec, geo, fan):
         if b.kind == "plane":
             bl = [k for k in B.blocks if k["net"] == b.net]
             if bl and b.sites:
-                ins = [s for s in b.sites if any(_inside(k["poly"], B.via_xy(s), k["margin"]) for k in bl)]
+                ins = [s for s in b.sites if any(neck.in_block(k, B.via_xy(s)) for k in bl)]
                 if ins:
                     b.sites = ins
                 else:
@@ -1288,6 +1308,8 @@ def _bga(P, ref, spec, geo, fan):
                     if not b.layers:
                         raise FanError("%s: ball %s: a via site but only the pad layer to leave on" % (pw, b.name))
             B.pins.append(b.name)
+    if B.one_side:                                           # issue 196: a one-sided channel needed on both sides
+        neck.must(B, where)
     # what cannot work at all (a ball of a [[plane]] net without a site may be tied to a neighbour, or is listed)
     for b in B.balls.values():
         if b.kind in ("plane", "track") and not b.sites and not (b.kind == "plane" and b.policy is not None):
