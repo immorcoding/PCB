@@ -3362,6 +3362,7 @@ def _lanes_first(P, B, share, limit, out):
         if raw1 is not None and c1["out"] >= c0["out"] and all(x >= y for x, y in zip(score(placed, pinfo), score(placed0, pinfo0))):
             break
         groups = sorted(set(fix["groups"].values()))
+        at_of = {}                                           # group -> the ball it gives way to
         if raw1 is not None and short and k < LANE_ROUNDS:
             pick = set()
             for n in short:                                  # the lane nearest the ball (its lattice point)
@@ -3375,7 +3376,10 @@ def _lanes_first(P, B, share, limit, out):
                 # track's while a best-effort one beside it holds the ball just as well)
                 must_g = lambda g: any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)
                 if dist:
-                    pick.add(min(dist, key=lambda g: (must_g(g) and any(not must_g(h) and dist[h] <= LANE_NEAR for h in dist), dist[g], g)))
+                    g_ = min(dist, key=lambda g: (must_g(g) and any(not must_g(h) and dist[h] <= LANE_NEAR for h in dist), dist[g], g))
+                    pick.add(g_)
+                    if not must_g(g_):
+                        at_of.setdefault(g_, (b.c, b.r))
             why = "short of the count without lanes (%d < %d, supply %s < %s)" % (c1["out"], c0["out"], list(score(placed, pinfo)),
                                                                                     list(score(placed0, pinfo0)))
         elif raw1 is not None and fewer and k < LANE_ROUNDS and _lane_holders(B, fix, R, fewer):
@@ -3384,7 +3388,9 @@ def _lanes_first(P, B, share, limit, out):
         else:                                                # nothing to go by: the best-effort groups, then all
             best = [g for g in groups if not any(B.balls[m].must for m, gg in fix["groups"].items() if gg == g)]
             pick, why = set(best or groups), "no count" if raw1 is None else "still short (%d < %d)" % (c1["out"], c0["out"])
-        for g in sorted(pick):
+        for g in sorted(pick):                               # thin near the ball first (round 2), released when that
+            if g in at_of and lanes.thin_out(fix, R, g, at_of[g], LANE_REACH, short[:8], why):      # gave nothing
+                continue
             lanes.release(fix, R, g, short[:8], why)
     live = [g for g in R["groups"] if not g.get("released")]
     rec["check"] = {"before": c0["out"], "after": c1["out"], "supply": [list(score(placed0, pinfo0)), list(score(placed, pinfo))],

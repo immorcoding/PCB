@@ -49,6 +49,7 @@ THIN = 200.0          # per mm of thin start (a must track's MUST times that)
 MUST = 100.0
 THIN_BEST = 10.0      # per mm of a best-effort lane's thin stretch (anywhere along it: it gives way to a part or a ball)
 CHANGE = 1.0          # per change from class width to thin along a lane
+RESERVED = 12.0       # a via site inside a corridor reserved for another net's way out, kept free by a lane
 PART_SITE = 12.0      # a via site a back-side part's position needs (the placing model's capacitors without lanes)
 OPTIONAL = 0.25       # the weight of a ball that may leave on the pad layer (it needs no via)
 VIA_RING = 3          # signals and balls without a net from this ring in need a via (rings 1, 2 leave from the pad)
@@ -354,6 +355,8 @@ class Planner:
                     o = {"lead": lead, "joiner": joiner, "kind": kind, "sites": [sl] if kind == "ball" else [sl, sj], "layer": L,
                          "strip": None, "skip": ()}
                     if kind == "via":
+                        if data.join_in_block(B, sl, sj, L, B.balls[lead].net, g["width"]):     # issue 213, K221
+                            continue
                         o["strip"] = data.join_strip(sl, sj)
                         o["skip"] = tuple(data.join_side(B, sl, sj))
                         if o["strip"] in S.strips[L] or o["strip"] in S.edges[L]:
@@ -398,8 +401,8 @@ class Planner:
 
         resv = getattr(B, "reserved", None) or {}
 
-        def blocked(s):                                      # (a site reserved for another net's way out stays its)
-            return s in own or s in hard or (s in S.occupied) or bool(resv.get(s, {net}) - {net})
+        def blocked(s):
+            return s in own or s in hard or (s in S.occupied)
 
         def is_free(s):
             return s in S.freed or s not in S.universe
@@ -407,7 +410,7 @@ class Planner:
         def c_free(s):
             if is_free(s):
                 return 0.0
-            return self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0) + (PART_SITE if s in dem else 0.0)
+            return self.coef * max(0.0, S.want.get(s, 0.0) - mine.get(s, 0.0)) + bump.get(s, 0.0) + (PART_SITE if s in dem else 0.0) +                 (RESERVED if resv.get(s, {net}) - {net} else 0.0)      # (a site reserved for another net's way out)
 
         start_cost = 0.0
         for s in o["sites"]:
@@ -910,6 +913,7 @@ def thin_out(fix, record, group, at, reach, by, why):
                     n_ += 1
             first = next((i for i, w_ in enumerate(ln["wide"]) if w_), None)
             ln["thin"] = first
+            ln["thin_mm"] = round(ln["mm"] * sum(1 for w_ in ln["wide"] if not w_) / max(1, len(ln["wide"])), 4)
             fix["balls"][ln["lead"]]["wide"] = list(ln["wide"])
             fix["balls"][ln["lead"]]["thin"] = first
     if n_:
