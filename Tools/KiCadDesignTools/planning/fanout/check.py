@@ -902,7 +902,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             d = plan["balls"].get(n) or {}
             if x.kind != "placeholder":
                 continue
-            if not d.get("layer"):                               # issue 196 (user 2026-12-07): a placeholder counts
+            if not (d.get("layer") or d.get("via") or d.get("nodes")):  # issue 196 (user 2026-12-07): a placeholder counts
                 fail["placeholder"].append({"ball": n, "what": "left", "pos": pt(at(B.xy(x.c, x.r)))})     # as a signal
                 continue
             if d.get("via"):
