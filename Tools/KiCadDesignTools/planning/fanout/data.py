@@ -648,7 +648,10 @@ class Bga:
         return table["x" if abs(width - self.px) < 1e-9 else "y"]
 
     def feed(self, layer, site):
-        """The nodes a via at `site` can start from on a layer that is not the pad layer."""
+        """The nodes a via at `site` can start from on a layer that is not the pad layer (issue 206: a via on an empty
+        position, (c, r, 0), its own lattice point)."""
+        if len(site) == 3:
+            return [(site[0], site[1])]
         i, j = site
         return [(i - 1, j - 1), (i, j - 1), (i - 1, j), (i, j)]
 
@@ -1343,8 +1346,10 @@ def _bga(P, ref, spec, geo, fan):
     if not isinstance(outward, bool):
         raise FanError("%s: outward = %r (true or false)" % (where, outward))
     B.out_sites = {}                                         # issue 161: outward site -> its ball
-    # issue 206: an empty ball position of the field (no ball of any kind there) as a via site (c, r, 0) for the plane
-    # and via-only balls straight beside it (one pitch, a straight dog-bone); one via at most
+    # issue 206: an empty ball position of the field (no ball of any kind there) as a via site (c, r, 0) for the balls
+    # straight beside it that need a via (one pitch, a straight dog-bone; one via at most): plane and via-only balls,
+    # and (second round) signals, placeholders and track balls, whose track then starts at that point (not a pair's
+    # ball, not a wide = "unit" one: taken off below)
     es_ = spec.get("empty_sites", False)
     if not isinstance(es_, bool):
         raise FanError("%s: empty_sites = %r (true or false)" % (where, es_))
@@ -1355,7 +1360,7 @@ def _bga(P, ref, spec, geo, fan):
                 if (c_, r_) in B.at:
                     continue
                 who = sorted(B.at[(c_ + dx, r_ + dy)] for dx, dy in OUT.values() if (c_ + dx, r_ + dy) in B.at and
-                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via"))
+                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via", "signal", "placeholder", "track"))
                 if who:
                     B.empty_sites[(c_, r_, 0)] = who
     e_of = {}
@@ -1519,6 +1524,14 @@ def _bga(P, ref, spec, geo, fan):
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
             B.pair_base[p[0]] = B.pair_base[n[0]] = base
+    no_e = {n for pq in B.pairs for n in pq} | {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
+    for k_ in sorted(B.empty_sites):                         # issue 206: no empty position for a pair or a wide unit
+        if no_e & set(B.empty_sites[k_]):
+            for n_ in no_e & set(B.empty_sites[k_]):
+                B.balls[n_].sites = [s for s in B.balls[n_].sites if s != k_]
+            B.empty_sites[k_] = [n_ for n_ in B.empty_sites[k_] if n_ not in no_e]
+            if not B.empty_sites[k_]:
+                del B.empty_sites[k_]
     for a, b2 in B.pairs:
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer

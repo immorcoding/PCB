@@ -782,6 +782,8 @@ def _draw_bga(P, B, D, pick=False):
         for name, nodes in paths.items():
             tr = product.trace(B, L, name, nodes, sites.get(name))
             for i, (n, came, to) in enumerate(tr):
+                if i == 0 and sites.get(name) and len(sites[name]) == 3:     # issue 206: from a via on its first point,
+                    continue                                                   # straight out (no bend there)
                 cells[n].append((name, i, came, to, i == len(tr) - 1))
         for n in cells:
             cells[n].sort(key=lambda c: rc(c[0]))
@@ -837,9 +839,9 @@ def _draw_bga(P, B, D, pick=False):
             """The ball's track as it stands: its points from the pad or via to the track end, and its last inner point."""
             b = B.balls[name]
             nodes = paths[name]
-            pts = [ball_xy(b.c, b.r) if pad else site_xy(*sites[name])]
+            pts = [ball_xy(b.c, b.r) if pad else vpos(sites[name])]
             for i in range(len(nodes)):
-                pts += inner[name, i]
+                pts += inner.get((name, i), [])
                 if i < len(nodes) - 1:
                     pts.append(gate(name, i))
             dx, dy = SIDE_DIR[D["balls"][name]["exit"]["side"]]
@@ -1181,10 +1183,10 @@ def _draw_bga(P, B, D, pick=False):
                 if i0 is None:
                     continue
                 b = B.balls[name]
-                pts = [ball_xy(b.c, b.r) if pad else site_xy(*sites[name])]
+                pts = [ball_xy(b.c, b.r) if pad else vpos(sites[name])]
                 cut = None
                 for i in range(len(paths[name])):
-                    pts += inner[name, i]
+                    pts += inner.get((name, i), [])
                     if i < len(paths[name]) - 1:
                         cut = pts[-1] if i == i0 else cut
                         pts.append(gate(name, i))

@@ -426,7 +426,7 @@ def _cap_exact(M, terms, caps, vq):
         M.con(terms + [(x, float(caps[0] - caps[1])) for x in vq] + [(both, -float(caps[0] - 2 * caps[1] + caps[2]))], -INF, float(caps[0]))
 
 
-def _outward(M, B, L, rows, v):
+def _outward(M, B, L, rows, v, own=None):
     """The outward vias (issue 161) in a layer's strips: on the pad layer a track that leaves by a rim node passes
     between the outward vias beside it (out_caps); on the other layers an outward via stands on the rim node it
     closes."""
@@ -434,11 +434,14 @@ def _outward(M, B, L, rows, v):
     if L != B.pad_layer:                                     # issue 206: a via on an empty ball position closes its point
         for k in sorted(k_ for k_ in B.empty_sites if k_ in v):
             n_ = (k[0], k[1])
+            terms, c0 = [], 0.0
             for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 e = (min(n_, (n_[0] + d[0], n_[1] + d[1])), max(n_, (n_[0] + d[0], n_[1] + d[1])))
                 if rows.get(e):
-                    c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
-                    M.con(rows[e] + [(v[k], c0)], -INF, c0)
+                    terms += rows[e]
+                    c0 += float(B.caps(L, B.flank(L, *e)[1])[0])
+            if terms:                                        # (second round: only its own ball's track, out of it)
+                M.con(terms + [(v[k], c0)] + [(x_, -1.0) for x_ in (own or {}).get(k, [])], -INF, c0)
     if not keys:
         return
     if L == B.pad_layer:
@@ -1862,7 +1865,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if rows.get(e):
                 c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                 M.con(rows[e] + [(v_, c0) for v_ in js], -INF, c0)
-        _outward(M, B, L, rows, v)
+        own_e = collections.defaultdict(list)                # issue 206: the tracks that start on an empty position
+        for (n_, s_, LL), var in z.items():
+            if LL == L and len(s_) == 3 and s_ in B.empty_sites:
+                own_e[s_].append(var)
+        _outward(M, B, L, rows, v, own_e)
         if sfix and B.empty_sites and not sfix.get("open"):  # issue 206: a fixed small path beside empty positions with a
             for n_, r_ in sorted(sfix["balls"].items()):     # via on its other side: their strip takes nothing
                 if r_.get("layer") != L or not r_.get("nodes") or r_["thin"] is None:
@@ -1921,7 +1928,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.lb[var] = M.ub[var] = 1.0 if tuple(SB[n]["site"]) == s and SB[n]["layer"] == L else 0.0
         for n, r in sorted(SB.items()) if not sfix.get("open") else ():   # (open: _small_blockers' count)
             for q in r.get("nodes") or ():                   # no outward via on their lattice points (issue 161)
-                if (q[0], q[1], 0) in v:
+                if (q[0], q[1], 0) in v and (q[0], q[1], 0) != tuple(r.get("site") or ()):     # (206: its own)
                     M.ub[v[(q[0], q[1], 0)]] = 0.0
         for n, r in sorted(SB.items()) if not sfix.get("open") else ():
             if not r.get("nodes") or r["thin"] is None:      # no via beside their class width that leaves it no room
@@ -2375,6 +2382,9 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if U:
             row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
+    # issue 206: the lattice points of the vias on empty positions a track starts from (one track out, nothing through)
+    estart = {(B.balls[n]._site[0], B.balls[n]._site[1]) for n in movers
+              if L != B.pad_layer and len(getattr(B.balls[n], "_site", None) or ()) == 3}
 
     def cap(p, q):
         fl, width = B.flank(L, p, q)
@@ -2385,11 +2395,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             c = caps[sum(1 for k in fl if k in B.at)]
             near = [k for n in (p, q) for k in B.rim_out(n) if k in vias]       # issue 161: between outward vias
             return (min(c, out_caps(B, width)[len(near)]) if near else c), []
-        if (p[0], p[1], 0) in vias or (q[0], q[1], 0) in vias:                # issue 161: an outward via's node
-            return 0, []
+        if ((p[0], p[1], 0) in vias and p not in estart) or ((q[0], q[1], 0) in vias and q not in estart):   # issue 161: an
+            return 0, []                                                      # outward via's node (206: its own track out)
         if cap_closed(B, L, p, q):                                            # issue 76: under a capacitor
             return 0, []
-        if (p, q) in jblock:                                                  # issue 178: a join fills the strip
+        if (p, q) in jblock:                                                 # issue 178: a join fills the strip
             return 0, []
         if blk and (p in blk or q in blk) or (p, q) in sstrips:               # issue 188: a small supply's
             return 0, []
@@ -2416,6 +2426,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
+    for n_ in sorted(estart):                                # issue 206: one track at a via's empty position, its own
+        terms = [(fv, tracks_of(k_)) for k_, edges in f.items() for (a_, b_), fs in edges.items() if n_ in (a_, b_) for fv in fs]
+        if terms:
+            M.con(terms, -INF, 1.0)
     jam_ex = []
     for n_, lim in sorted((jam or {}).items()):              # issue 164: fewer tracks through a cell that did not draw
         terms = []
