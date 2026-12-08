@@ -40,11 +40,14 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    widen    (fifth round) geometry.widen_small alone on segments laid by hand: a segment with another net's via
             beside it 0.15 by the via (0.2 does not fit there), 0.2 beyond it; two tracks of two nets 0.285 apart: the one
             taken first 0.2, the other 0.18 beside it, and the other way round in the other order, the gap kept.
+   lane     (issue 202) two must supplies 0.4 wide on L3 and L4 beside rows of signals: without [cost] lane_site both run
+            straight between the sites the signals want, with lane_site = 1 both a little longer along a row of no-net
+            balls (nobody's sites), on top of each other; lane_site = 0 the same product as no key.
    refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
-import os, shutil, sys, tempfile
+import os, re, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
@@ -261,7 +264,44 @@ def synthetic(root, bad):
             n_ref += 1
     got["refused"] = n_ref
     got["widen"] = widen(bad)
+    got["lane"] = lane(root, bad)
     return got
+
+
+def lane(root, bad):
+    """Issue 202: two must supplies 0.4 wide (no via beside them at 0.65 mm) on two layers, VA at B1 on L3, VB at C1 on
+    L4, east; the rest of rows B and C signals (leaving on L1, their corners their candidates), rows A, D and E balls
+    without a net (not planned: nobody's). Without [cost] lane_site both run straight along row C (the shortest), between
+    the site rows the signals want; with it both go down to row E, a little longer, the sites beside them nobody's, the
+    two on top of each other (the sites past their starts shared). lane_site = 0 gives the same product as no key (times aside)."""
+    rows = ("\nA - - - - - - - -\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD - - - - - - - -\n"
+            "E - - - - - - - -\n")
+    ent = lambda net, L: '[[bga.U1.track]]\nnets = ["%s"]\nlayers = ["%s"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n' % (net, L)
+    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\n' + ent("VA", "L3") + ent("VB", "L4") +
+            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VB"]\nsides = ["E"]\n'
+            '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\nlayers = ["L1"]\n')
+    got, prods = {}, {}
+    for name, cost in (("lane_none", ""), ("lane_0", "[cost]\nlane_site = 0\n"), ("lane_1", "[cost]\nlane_site = 1\n")):
+        d = syn.folder(root, name, rows, base + cost, {})
+        code, prod, problems = assign.run(d, quiet=True)
+        if problems:
+            bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
+        prods[name] = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
+        U = prod["bga"]["U1"]
+        ys = [round((U["balls"][b].get("path") or [[0, None]])[-1][1], 3) for b in ("B1", "C1")]     # the row each ends on
+        lv = (U.get("small_first") or {}).get("level") or {}
+        got[name] = (ys, U["balls"]["B1"].get("layer"), U["balls"]["C1"].get("layer"), lv.get("lane"), lv.get("mm"))
+    if prods["lane_none"] != prods["lane_0"]:
+        bad.append("lane: lane_site = 0 differs from no key")
+    y0, _, _, _, mm0 = got["lane_0"]
+    y1, la, lb, rec, mm1 = got["lane_1"]
+    tr = (rec or {}).get("tracks") or {}
+    ss = [{tuple(s) for s in t["sites"]} for t in tr.values()]
+    same = len(ss) == 2 and len(ss[0] & ss[1]) >= min(len(ss[0]), len(ss[1])) - 2      # on top of each other past their starts
+    if not rec or (la, lb) != ("L3", "L4") or y0[0] != y0[1] or y1[0] != y1[1] or y1[0] <= y0[0] or not same or not mm1 > mm0:
+        bad.append("lane: rows %s without, %s with lane_site (layers %s / %s, %s -> %s mm); record %s" % (y0, y1, la, lb, mm0, mm1, rec))
+    return "both on y %g (%s mm) -> both on y %g (%s mm), %d sites held (the two share all but their starts), cost %s" % (
+        y0[0], mm0, y1[0], mm1, (rec or {}).get("held", 0), (rec or {}).get("cost"))
 
 
 def widen(bad):
@@ -306,9 +346,9 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s" % (
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s; lane_site %s" % (
         got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
-        got["widen"]))
+        got["widen"], got["lane"]))
     return 0
 
 
