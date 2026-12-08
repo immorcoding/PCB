@@ -37,6 +37,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track's weighing more), then the count of real balls and placeholders (N) and, N
                                      # held, the fewest vias at those sites; then the small level again with the
                                      # placeholders and the signal balls held where that left them (model.py _guided)
+                                     # "must" (fourth round): the count of the real balls and placeholders together
+                                     # (N), then a level of the must = true supplies alone (the other balls that need a
+                                     # via keep a corner site in it), fixed; the real balls counted again with that fix;
+                                     # the other small supplies are best effort, routed as tracks. Fifth round: the
+                                     # geometry step widens every small supply's pieces below its class width after
+                                     # everything is drawn, as far as the copper beside them allows (geometry.widen_small)
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via

@@ -160,7 +160,14 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              track. "practice": {"small_first": small_first_practice (per ball its class, thin start, where it turns to
              its width, exit, width at the field's edge; in the field the length per width class and its share, at 0.2
              or wider, the balls at their class width, the tracks at least 0.4 at the field's edge)}; the report lists
-             each ball on a line. Without small_first the product is as before.
+             each ball on a line. Without small_first the product is as before. Fifth round, only with small_first =
+             "must" (WIDEN): after everything is drawn (every net and layer, the fill and the planned vias known), each
+             small supply's pieces below its class width as wide as the copper beside them allows (widen_small: the
+             widest of its `thin` widths and class width clear of the other nets' tracks at their drawn width, vias'
+             pads and holes, the pad layer's pads; never narrower than drawn; a segment cut where that width changes, no
+             piece under WIDEN_MIN; the must balls first, then the others, each by name, a ball taken earlier at its new
+             width; not on the capacitors' layer); its pieces may then change width any number of times
+             ("practice.small_first": per ball "widths" in the field, "widened" what changed).
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
