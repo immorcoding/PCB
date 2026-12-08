@@ -1671,6 +1671,8 @@ def report(res):
                 elif k == "lattice":                          # issue 179
                     w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], "正交的球到球线 %s" % " - ".join(f["balls"])
                                                  if f["what"] == "ortho" else "断头（不在本网络的焊盘或过孔上，也不接别的线）"))
+                elif k == "pad_block":                        # issue 196 part 2
+                    w("  %s（%.4f, %.4f）：%s" % (f["net"], f["pos"][0], f["pos"][1], f["what"]))
                 elif k == "corner":                           # issue 167
                     w("  %s %s（%.4f, %.4f）：%s %.0f°" % (f["net"], f["layer"], f["pos"][0], f["pos"][1],
                                                      "两条线交叉，夹角" if f["crossing"] else "两条线相接，夹角", f["angle"]))
