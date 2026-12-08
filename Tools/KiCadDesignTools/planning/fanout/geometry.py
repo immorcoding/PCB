@@ -1636,7 +1636,7 @@ def _draw_bga(P, B, D, pick=False):
         lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
     # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
     from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
-    power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem)
+    power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
     # ---- issue 188, fifth round: with small_first = "must" the small supplies' pieces below their class width as
     # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
     # not on the capacitors' layer, whose pads are placed after this)
@@ -2409,11 +2409,24 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             p = r[k]
             box = product.cap_box(p["box"])
             pads.append({"num": p["num"], "net": p["net"], "centre": p["box"]["centre"]})
+            for pb in K.get("pad_blocks", []):               # issue 196 follow-up: no pad of another net in a pad block
+                if pb["net"] != p["net"]:
+                    d_ = min(caps.poly_dist(box.corners(), [tuple(q) for q in poly]) for poly in pb["polys"])
+                    if d_ < clr - 1e-6:
+                        problem("pad_block", "%s pad %s (%s) %.3f mm from the pad block of %s (clearance %g)" % (
+                            r["ref"], p["num"], p["net"], d_, pb["net"], clr), L, (gi(box.c[0]), gi(box.c[1])), [])
             if p.get("kind") == "block":                     # issue 196 part 2: on its pad block (the product checks it)
                 pass
             elif tuple(p["site"]) not in via_at or via_at[tuple(p["site"])]["net"] != p["net"]:
                 say("%s pad %s (%s): no via of its net at %s" % (r["ref"], p["num"], p["net"], p["site"]), p["box"]["centre"])
             path = [tuple(q) for q in p["path"]] if p["path"] else []
+            for pb in K.get("pad_blocks", []) if path else []:     # issue 213: its stub off another net's pad block
+                if pb["net"] != p["net"]:
+                    d_ = min(caps.poly_seg([tuple(q) for q in poly], a, b) for poly in pb["polys"]
+                             for a, b in zip(path, path[1:])) - r["width"] / 2
+                    if d_ < clr - 1e-6:
+                        problem("pad_block", "%s pad %s (%s): its stub %.3f mm from the pad block of %s (clearance %g)" % (
+                            r["ref"], p["num"], p["net"], d_, pb["net"], clr), L, (gi(path[0][0]), gi(path[0][1])), [])
             if path:
                 tracks.append({"role": "cap", "ball": "cap:" + r["ref"], "net": p["net"], "layer": L, "pts": [list(q) for q in path],
                                "w": [r["width"]] * (len(path) - 1)})

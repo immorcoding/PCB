@@ -16,6 +16,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
             its way between two vias, at 0.2 all the way in the field, exit 0.45 (nothing near it outside).
    blocked  a third ground via pinned at (3, 2): every way east passes between two vias: VS leaves narrow, listed
             "room"; its track narrow up to where it is clear, 0.2 after, the exit 0.45: two width changes.
+   budget   (issue 196 follow-up) the same with [solve] route_time = 0.001: the path step's time is spent at once, A1's
+            "why narrow" solve is skipped ("budget") and listed in the product's route_cut.
    exit     VS at A1 and VT at B1 (exit_width 0.6): the two wide tracks leave side by side one pitch apart; the first
             (A1) gets 0.6, the second only 0.5 (0.6 and 0.55 not clear of the first's exit).
    join     VS at A1 and B1 (join = true): B1's via joined to A1's (a track one pitch long between the two vias), one
@@ -119,6 +121,14 @@ def synthetic(root, bad):
     if b.get("wide") is not False or [x["why"] for x in thin] != ["room"] or not t or len(runs(t["w"])) != 3 or t["w"][-1] != 0.45:
         bad.append("blocked: wide %s, thin %s, widths %s" % (b.get("wide"), thin, t and t["w"]))
     got["blocked"] = "narrow (%s), %s" % (thin[0]["why"] if thin else "-", " -> ".join("%g" % x for x in runs(t["w"])) if t else "-")
+    # budget (issue 196 follow-up, K218): the same with [solve] route_time spent at once: the layer's first layout stands,
+    # A1's "why narrow" solve is skipped ("budget") and the product lists it in route_cut
+    D, G = run(root, "budget", ROWS % ("VS", "GND"), fan(more=PINS + pin("B3", "SE")).replace("time = 60\n", "time = 60\nroute_time = 0.001\n"), bad)
+    thin = D["small"]["thin"]
+    cut = [(c["what"], c.get("ball")) for c in D.get("route_cut", [])]
+    if D["balls"]["A1"].get("wide") is not False or [x["why"] for x in thin] != ["budget"] or ("why_thin", "A1") not in cut:
+        bad.append("budget: wide %s, thin %s, route_cut %s" % (D["balls"]["A1"].get("wide"), thin, cut))
+    got["budget"] = "narrow (%s), cut %s" % (thin[0]["why"] if thin else "-", cut)
     # exit: two wide tracks side by side, the second's exit narrower
     D, G = run(root, "exit", ROWS % ("VS", "VT"), fan(nets=("VS", "VT"), keys='wide = "unit"\nexit_width = 0.6\n'), bad)
     ta, tb = lead(G, "A1"), lead(G, "B1")
@@ -225,8 +235,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_wide: open %s; blocked %s; exit %s; join %s; power %s; refused %d; rk3568 %s" % (
-        got.get("open"), got.get("blocked"), got.get("exit"), got.get("join"), got.get("power"), got.get("refused", 0),
+    print("OK fanout_wide: open %s; blocked %s; budget %s; exit %s; join %s; power %s; refused %d; rk3568 %s" % (
+        got.get("open"), got.get("blocked"), got.get("budget"), got.get("exit"), got.get("join"), got.get("power"), got.get("refused", 0),
         "real %d / %d, pair units %s, placeholders %d; small wide %d, narrow %d, joined %d, on L3 %d; at width %.1f%% "
         "(official %s), exit median %s" % (rk["real"], rk["of"], rk["pairs_unit"], rk["placeholders"], rk["small_wide"], rk["small_thin"],
                                            rk["small_joined"], rk["small_L3"], 100 * rk["at_width"], rk["ref"].split(" / ")[0], rk["exit_median"])

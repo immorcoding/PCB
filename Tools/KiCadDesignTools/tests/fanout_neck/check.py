@@ -34,6 +34,25 @@ via sites. Nothing is written into the repository.
 5. CHECK (tests/fanout_check's 5 x 5 board, VA's two vias at (4, 2) and (4, 4); VA's block two strips 0.65 high
    round them from x = 0.65 to beyond the east edge, `rects`): each via 0.65 (the strip), so neck 0.6 passes and neck
    0.7 fails the item `neck` with both vias listed (least 0.65).
+6. TRACKS (issue 196 follow-up; WIDTHS' "one", VA's strip between the GND rows j = 2 and 4, on the board's power
+   layer L5): a track of S1 (0.09, so a strip of 0.045 + 0.09 = 0.135 each side) along site row j = 3 + 0.2 mm from
+   beyond the west edge to beyond the east one, on L5: the lattice line through VA's via (row 3) keeps 0.2 - 0.135 =
+   0.065 to it, so VA's way out is 2 x 0.065 = 0.13 (the strip south of the track is 0.65 - 0.275 + 0.065 = 0.44 wide,
+   but the lattice counts it on row 3's line, neck.py's docstring), and the record lists the track; the same track on
+   L3 changes nothing (0.75, no track listed).
+7. CLOSED (issue 196 follow-up, the model; 6 x 6, VB at C1 a [[track]] supply that may leave on L3 only, VA's block on
+   L3 a band 1.6 high round row C from beyond the west edge to x = 0.5; GND along row A and column 6): every lattice edge of L3 in the band or nearer than a
+   track's room to it is closed (data.py `_block_edges`), so VB has no way out (left, the product lists the closed
+   edges); with VB pinned to L3 the block is left open (`open`: VA L3, pinned VB) and VB leaves west through it.
+8. CHECK with a track (5.'s board, VA's block on L3, neck 0.6): a 0.09 track of S7 on L3 along the top edge of VA's
+   first strip (y = 0, x 1.3 .. 3.0): its copper is in the block, the strip's lattice line (y = -0.325) keeps 0.325 -
+   0.135 = 0.19 to it, so 0.38; the item `neck` fails (least 0.38) and names the track.
+9. GUARD (issue 213; 6 x 6 with GND at A1 A6 B1 B2 C1 C2 F1 F6 and VA at C3, each GND ball a via of its own (no
+   [[plane]] entry); VA's block a strip 1.3 high along site row 2 from beyond the west edge to i = 3, margin 0.3 (so
+   VA's via is on the strip's middle row): the pinch pairs (neck.pinches) hold VA's site (2, 2) with a via at (1, 2)
+   (0.65 - 0.275 = 0.375 each side of it); solved without `neck` a GND via lands at (2, 3) beside VA's via and its way
+   out is 0.369 (judged afterwards with neck 0.6); solved with `neck = 0.6` at least 0.6, no ball left or without a
+   via, and the guard's record (`neck_rounds`) ends clean.
 And without the new keys nothing changes: the other fan-out benchmarks' expected numbers (tests/fanout,
 fanout_geom, fanout_fill, fanout_check, fanout_caps, fanout_wide) are the ones before issue 196.
 
@@ -119,6 +138,54 @@ def widths(root, bad, said):
     said.append("widths %.2f / %.2f / %.2f, gap %.2f" % (got["both"], got["one"], got["ring"], got["gap"]))
 
 
+def tracks(root, bad, said):
+    """6. TRACKS."""
+    grid = [r.split() for r in ["GND " * 8] * 7]
+    grid[2][5] = "VA"
+    d = folder(root, "tracks", [" ".join(r) for r in grid], bga='[[bga.U1.block]]\nnet = "VA"\nrect = [-9, -9, 9, 9]\nneck = 0.6\n')
+    B = data.load(d).bgas["U1"]
+    R = neck.keep_of(B)
+    vias = [(B.site_xy(6, 3), "VA", R, "VA C6")] + [(B.site_xy(i, j), "GND", R, "GND") for i in range(1, 8) for j in (2, 4)]
+    y = B.site_xy(0, 3)[1] + 0.2
+    got = []
+    for L in ("L5", "L3"):
+        t = [neck.track((-9.0, y), (9.0, y), "S1", L, 0.09, B.rules["clearance"], "track of S1")]
+        r = neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=t)[0]
+        got.append((r["least"], r["tracks"]))
+    if got != [(0.13, ["track of S1"]), (0.75, [])]:
+        bad.append("tracks: %r, by hand [(0.13, [track of S1]), (0.75, [])]" % got)
+    said.append("tracks: on L5 %.2f, on L3 %.2f" % (got[0][0], got[1][0]))
+
+
+def closed(root, bad, said):
+    """7. CLOSED."""
+    from Tools.KiCadDesignTools.planning.fanout import assign
+    grid = [r.split() for r in [". " * 6] * 6]
+    grid[2][0] = "VB"
+    for r, c in [(0, c) for c in range(6)] + [(r, 5) for r in range(6)]:
+        grid[r][c] = "GND"
+    rows = [" ".join(r) for r in grid]
+    probe = folder(root, "closed_probe", rows)
+    B = data.load(probe).bgas["U1"]
+    yc = B.xy(B.balls["C1"].c, B.balls["C1"].r)[1]
+    base = ('[[bga.U1.track]]\nnets = ["VB"]\nlayers = ["L3"]\n'
+            '[[bga.U1.block]]\nnet = "VA"\nlayer = "L3"\nrect = [-9, %g, 0.5, %g]\n') % (yc - 0.8, yc + 0.8)
+    got = []
+    for name, pin in (("closed", ""), ("closed_pin", '[[pin]]\nbga = "U1"\nballs = ["C1"]\nlayer = "L3"\n')):
+        d = folder(root, name, rows, bga=base)
+        with open(os.path.join(d, "fan.toml"), "a", encoding="utf-8") as f:
+            f.write(pin)
+        code, prod, _ = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        Q = D.get("blocks_closed") or {}
+        vb = D["balls"]["C1"]
+        got.append((vb["layer"], (vb.get("exit") or {}).get("side"), Q.get("edges", {}).get("L3", 0) > 0,
+                    [(o["net"], o["layer"], o["pinned"]) for o in Q.get("open", [])]))
+    if got[0][:3] != (None, None, True) or got[0][3] or got[1][:2] != ("L3", "W") or got[1][3] != [("VA", "L3", ["C1"])]:
+        bad.append("closed: %r, by hand [(None, None, True, []), (L3, W, False, [(VA, L3, [C1])])]" % got)
+    said.append("closed: VB left in the band, pinned out %s through it" % got[1][1])
+
+
 def refused(root, bad, said):
     grid = [r.split() for r in ["GND " * 8] * 7]
     for c in range(8):
@@ -185,6 +252,34 @@ def filled(root, bad, said):
     said.append("fill: (1, 2) neck, S side channel, VA 0.75")
 
 
+def guard(root, bad, said):
+    """9. GUARD."""
+    from Tools.KiCadDesignTools.planning.fanout import assign
+    rows = ["GND . . . . GND", "GND GND . . . .", "GND GND VA . . .", ". . . . . .", ". . . . . .", "GND . . . . GND"]
+    probe = folder(root, "guard_probe", rows)
+    B = data.load(probe).bgas["U1"]
+    y1, y3, x3 = B.site_xy(0, 1)[1], B.site_xy(0, 3)[1], B.site_xy(3, 0)[0]
+    blk = '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, %g, %g, %g]\ngap = 0.0\nmargin = 0.3\n' % (y1, x3, y3)   # gap: a block of issue 196
+    got = {}
+    for name, nk in (("guard_off", ""), ("guard_on", "neck = 0.6\n")):
+        d = folder(root, name, rows, bga=blk + nk)
+        code, prod, _ = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        P = data.load(d)
+        B = P.bgas["U1"]
+        R = neck.keep_of(B)
+        vias = [(tuple(v["pos"]), v["net"], R, v["net"]) for v in D["vias"]]
+        r = neck.judge(B, B.regions, {k: 0.6 for k in B.regions if k[0] == "VA"}, vias, B.rules["via"] / 2)[0]
+        got[name] = (r["least"], len(D.get("no_via", [])) + len(D.get("left", [])), [len(x["found"]) for x in D.get("neck_rounds", [])])
+        if name == "guard_on":
+            pairs = neck.pinches(B)
+    if not (got["guard_off"][0] < 0.6 and got["guard_on"][0] >= 0.6 and got["guard_on"][1] == 0 and got["guard_on"][2][-1:] == [0]
+            and (1, 2) in pairs.get(("VA", (2, 2)), [])):
+        bad.append("guard: %r, pair (2, 2) / (1, 2) %s; by hand: off below 0.6, on >= 0.6 with no supply ball without a via, "
+                   "the last round clean" % (got, (1, 2) in pairs.get(("VA", (2, 2)), [])))
+    said.append("guard: without neck %.3f, with neck %.3f, rounds %s" % (got["guard_off"][0], got["guard_on"][0], got["guard_on"][2]))
+
+
 def board(root, bad, said):
     from Tools.KiCadDesignTools.tests.fanout_check import check as cb
     import contextlib, io
@@ -200,14 +295,26 @@ def board(root, bad, said):
         got.append((R["power"][0]["least"], R["power"][0]["vias"], len(f), f[0]["below"] if f else 0))
     if got != [(0.65, 2, 0, 0), (0.65, 2, 1, 2)]:
         bad.append("check: %r, by hand [(0.65, 2, 0, 0), (0.65, 2, 1, 2)]" % got)
-    said.append("check: 0.65, neck 0.6 passes, 0.7 fails")
+    # 8. the same board, VA's block on L3, with a track of S7 on L3 along the strip's top edge (issue 196 follow-up)
+    fan = '[bga.U1]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L3"\nrects = [[0.65, -0.65, 3.0, 0.0], [0.65, 0.65, 3.0, 1.3]]\nneck = 0.6\n'
+    dd = cb.design()
+    dd = dict(dd, tracks=dd["tracks"] + [("S7", "L3", [(1.3, 0.0), (3.0, 0.0)])])
+    d = cb.write(os.path.join(root, "board_track"), dd, fan=fan)
+    with contextlib.redirect_stdout(io.StringIO()):
+        res = check.run(d)
+    R = res["bga"]["U1"] if "bga" in res else res[1]["bga"]["U1"]
+    f = R["fail"].get("neck")
+    t8 = (R["power"][0]["least"], len(f), [x for x in (f[0]["tracks"] if f else []) if "S7" in x] != [])
+    if t8 != (0.38, 1, True):
+        bad.append("check with a track: %r, by hand (0.38, 1, True)" % (t8,))
+    said.append("check: 0.65, neck 0.6 passes, 0.7 fails; with a track in the block %.2f, fails" % t8[0])
 
 
 def main():
     tmp = tempfile.mkdtemp(prefix="fanout_neck_")
     bad, said = [], []
     try:
-        for step in (widths, refused, filled, board, solved):
+        for step in (widths, tracks, closed, refused, filled, board, solved, guard):
             try:
                 step(tmp, bad, said)
             except Exception as e:                           # a step that breaks is a finding, the others still run

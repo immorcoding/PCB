@@ -347,9 +347,15 @@ class Field:
     """The half-pitch lattice of one region with the holes of the other nets' vias: the width of each step and of each
     point, and the widest way from every point to the field's edge."""
 
-    def __init__(self, B, region, vias):
-        """vias: [(pos, net, radius of its hole, label)] of every net (the region's own are not holes)."""
+    def __init__(self, B, region, vias, tracks=()):
+        """vias: [(pos, net, radius of its hole, label)] of every net (the region's own are not holes); tracks: [(a, b,
+        net, layer, radius, label, half width)] (issue 196 follow-up, `track`): the other nets' tracks on the region's
+        layer cut it too, a strip of the radius (half the track plus the clearance) each side of the segment a-b."""
         self.B, self.region = B, region
+        self.segs, self.seg_buckets = [], collections.defaultdict(list)
+        for t in tracks:
+            if t[2] != region.net and t[3] == region.layer:
+                self.add_seg(t)
         self.hx, self.hy = B.px / 2.0, B.py / 2.0
         self.ox, self.oy = B.xy(0, 0)
         self.kmax = (2 * B.ncol - 1, 2 * B.nrow - 1)
@@ -397,14 +403,16 @@ class Field:
         for k in nodes:
             p = self.nodes[k]
             hs = self.near(p, self._reach(r)) + ([extra] if extra else [])
-            nw[k] = min([self.node_base[k]] + [math.hypot(p[0] - v[0][0], p[1] - v[0][1]) - v[2] for v in hs])
+            nw[k] = min([self.node_base[k]] + [math.hypot(p[0] - v[0][0], p[1] - v[0][1]) - v[2] for v in hs]
+                        + [pt_seg(p, t[0], t[1]) - t[4] for t in self.near_segs(p, self._reach(r))])
         for (a, b) in steps:
             p, q = self.nodes[a], self.nodes[b]
             m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
             hs = self.near(m, self._reach(r)) + ([extra] if extra else [])
             na = nw[a] if a in nw else self.nw[a]
             nb = nw[b] if b in nw else self.nw[b]
-            ew[a, b] = min([self.base[a, b], na, nb] + [pt_seg(v[0], p, q) - v[2] for v in hs])
+            ew[a, b] = min([self.base[a, b], na, nb] + [pt_seg(v[0], p, q) - v[2] for v in hs]
+                           + [seg_seg(p, q, t[0], t[1]) - t[4] for t in self.near_segs(m, self._reach(r))])
         return nw, ew
 
     def _around(self, p, r):
@@ -430,6 +438,27 @@ class Field:
         for i in range(int(math.floor(p[0] - reach)), int(math.floor(p[0] + reach)) + 1):
             for j in range(int(math.floor(p[1] - reach)), int(math.floor(p[1] + reach)) + 1):
                 out.extend(self.buckets.get((i, j), ()))
+        return out
+
+    def add_seg(self, t):
+        """Issue 196 follow-up: another net's track (a, b, net, layer, radius, label), indexed by the 1 mm cells its
+        bounding box covers."""
+        self.segs.append(t)
+        (ax, ay), (bx, by) = t[0], t[1]
+        for i in range(int(math.floor(min(ax, bx))), int(math.floor(max(ax, bx))) + 1):
+            for j in range(int(math.floor(min(ay, by))), int(math.floor(max(ay, by))) + 1):
+                self.seg_buckets[i, j].append(t)
+
+    def near_segs(self, p, reach):
+        if not self.segs:
+            return []
+        out, seen = [], set()
+        for i in range(int(math.floor(p[0] - reach)), int(math.floor(p[0] + reach)) + 1):
+            for j in range(int(math.floor(p[1] - reach)), int(math.floor(p[1] + reach)) + 1):
+                for t in self.seg_buckets.get((i, j), ()):
+                    if id(t) not in seen:
+                        seen.add(id(t))
+                        out.append(t)
         return out
 
     def sink(self, k):
@@ -479,7 +508,8 @@ class Field:
             if d <= rpad + best[k] / 2 + 1e-9:               # the strip itself reaches the pad
                 w = best[k]
             else:                                            # else a short way to it, narrowed by holes beside it
-                w = min(best[k], 2 * min([CAP / 2] + [pt_seg(v[0], pos, p) - v[2] for v in hs]))
+                w = min(best[k], 2 * min([CAP / 2] + [pt_seg(v[0], pos, p) - v[2] for v in hs]
+                                         + [seg_seg(pos, p, t[0], t[1]) - t[4] for t in self.near_segs(pos, reach + CAP)]))
             if (w, k) > (top[0], top[1] or (0, 0)):
                 top = (w, k)
         return top
@@ -498,6 +528,7 @@ class Field:
         p, q = self.nodes[low[1]], self.nodes[low[2]]
         cand = [(pt_seg(v[0], p, q) - v[2], v[3]) for v in self.near(((p[0] + q[0]) / 2, (p[1] + q[1]) / 2), 2.0)]
         cand += [(seg_seg(p, q, a, b) - off, "the block's edge") for a, b, off in self.region.pieces]
+        cand += [(seg_seg(p, q, t[0], t[1]) - t[4], t[5]) for t in self.near_segs(((p[0] + q[0]) / 2, (p[1] + q[1]) / 2), 2.0)]
         cand.sort()
         two, seen = [], set()
         for d, lab in cand:
@@ -509,18 +540,35 @@ class Field:
         return round(low[0], 4), [round((p[0] + q[0]) / 2, 4), round((p[1] + q[1]) / 2, 4)], two
 
 
-def judge(B, regions, necks, vias, rpad, extra=None):
+def judge(B, regions, necks, vias, rpad, extra=None, tracks=()):
     """Each (net, layer) region with a neck: every own via's widest way out. vias: [(pos, net, hole radius, label)],
-    every via of the BGA (BGA-centre mm). -> [{"net", "layer", "neck", "vias", "least", "at", "between", "via",
-    "below": [labels], "median", "outside": [labels]}]."""
+    every via of the BGA (BGA-centre mm); tracks (issue 196 follow-up): [`track`(...)], the
+    tracks of every net. -> [{"net", "layer", "neck", "vias", "least", "at", "between", "via", "below": [labels],
+    "median", "outside": [labels], "tracks": [labels of other nets' tracks with copper in the region]}]."""
     out = []
     for key in sorted(necks):
         region = regions[key]
-        F = Field(B, region, vias)
+        F = Field(B, region, vias, tracks)
         nw, ew = F.widths()
         best, nxt = F.widest(nw, ew)
-        out.append(_record(F, key, necks[key], [v for v in vias if v[1] == key[0]], rpad, best, nxt, ew))
+        rec = _record(F, key, necks[key], [v for v in vias if v[1] == key[0]], rpad, best, nxt, ew)
+        rec["tracks"] = sorted({t[5] for t in F.segs if _cuts(region, t)})
+        out.append(rec)
     return out
+
+
+def _cuts(region, t):
+    """Issue 196 follow-up: another net's track whose copper (half its width, t[6]) reaches into the region."""
+    a, b, half = t[0], t[1], t[6]
+    if region._in(a, 0.0) or region._in(b, 0.0):
+        return True
+    return any(seg_seg(a, b, p, q) < half - 1e-9 for poly in region.shapes for p, q in zip(poly, poly[1:] + poly[:1]))
+
+
+def track(a, b, net, layer, width, clearance, label):
+    """Issue 196 follow-up: a track as judge() and Field take it: (a, b, net, layer, the strip it holds each side of
+    its centre line (half the width plus the clearance), label, half the width)."""
+    return (tuple(a), tuple(b), net, layer, width / 2 + clearance, label, width / 2)
 
 
 def _record(F, key, nk, own, rpad, best, nxt, ew):
@@ -558,11 +606,11 @@ class Guard:
     """The fill's question (fill.py): would a via of `net` at p take some supply's via below its neck (and below
     what it had)? Holds the fields and every via so far; `take` adds one."""
 
-    def __init__(self, B, regions, necks, vias, rpad):
+    def __init__(self, B, regions, necks, vias, rpad, tracks=()):
         self.B, self.rpad = B, rpad
         self.fields = {}
         for key in sorted(necks):
-            F = Field(B, regions[key], vias)
+            F = Field(B, regions[key], vias, tracks)
             nw, ew = F.widths()
             best, _ = F.widest(nw, ew)
             own = [v for v in vias if v[1] == key[0]]
@@ -597,6 +645,46 @@ class Guard:
                 rec[3] = {v[3]: F.via_value(v[0], self.rpad, best)[0] for v in rec[2]}
 
 
+# ---------------------------------------------------------------------------------------------------- pinches (issue 213)
+def pinches(B):
+    """Issue 213: the pairs of via sites that pinch a supply's way out below its block's neck, for the models to keep
+    apart: {(net, s): [t, ...]}: a via of `net` at s and a via of any other net at t (and no other hole) leave that via
+    less than `neck` to the field's edge through its block, while s alone leaves at least `neck`. Every site of the
+    net's balls whose pad reaches the block is an s; every via site whose hole (the rule area's via) reaches into the
+    block is a t. One widest-way search per t (the Field with that one hole). Cached on B (the models call it once
+    per BGA). Without a block with `neck`: {}."""
+    got = getattr(B, "_pinches", None)
+    if got is not None:
+        return got
+    out = {}
+    if has_neck(B):
+        R, rpad = keep_of(B), B.rules["via"] / 2
+        every = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1)]
+        every += sorted({tuple(s) for b in B.balls.values() for s in b.sites if len(s) == 3})     # issue 161: outward vias
+        for key in sorted(B.necks):
+            net, nk = key[0], B.necks[key]
+            F = Field(B, B.regions[key], [])
+            nw, ew = F.widths()
+            best, _ = F.widest(nw, ew)
+            own = sorted({tuple(s) for b in B.balls.values() if b.net == net for s in b.sites})
+            own = [s for s in own if F.region.clear(B.via_xy(s)) > -rpad + 1e-9]
+            alone = {s: F.via_value(B.via_xy(s), rpad, best)[0] for s in own}
+            judged = [s for s in own if alone[s] >= nk - 1e-9]
+            if not judged:
+                continue
+            for t in every:
+                p = B.via_xy(t)
+                if F.region.clear(p) <= -R + 1e-9:
+                    continue                                 # its hole does not reach the block
+                nw, ew = F.widths((p, None, R, "t"))
+                best_t, _ = F.widest(nw, ew)
+                for s in judged:
+                    if s != t and F.via_value(B.via_xy(s), rpad, best_t)[0] < nk - 1e-9:
+                        out.setdefault((net, s), []).append(t)
+    B._pinches = out
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------- the three users
 def has_neck(B):
     return bool(getattr(B, "necks", None))
@@ -604,7 +692,9 @@ def has_neck(B):
 
 def apply(P, prod):
     """The assignment step (after the fill): prod["bga"][ref]["power"] for each BGA with a block's neck, from the
-    product's vias (every net, the placeholders' and the filled ones too), each the rule area's via."""
+    product's vias (every net, the placeholders' and the filled ones too), each the rule area's via, and (issue 196
+    follow-up) its tracks: each ball's path from its via (or its pad on the pad layer), at its [[track]] width where
+    the product has it wide, else the rule area's track."""
     for ref, B in P.bgas.items():
         if not has_neck(B):
             continue
@@ -619,35 +709,68 @@ def apply(P, prod):
                     at.setdefault(tuple(d["via"]["site"]), []).append(n)
             vias = [(B.via_xy(s), B.balls[ns[0]].net, R, "%s %s" % (B.balls[ns[0]].net, "+".join(ns))) for s, ns in sorted(at.items())]
         vias += [(tuple(v["pos"]), v["net"], R, "%s fill %s" % (v["net"], v["site"])) for v in (D.get("fill") or {}).get("vias", [])]
-        D["power"] = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2)
+        D["power"] = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=product_tracks(B, D))
     return prod
+
+
+def product_tracks(B, D):
+    """Issue 196 follow-up: the assignment's tracks as `track`s (BGA-centre mm)."""
+    out = []
+    for n, d in sorted(D["balls"].items()):
+        b = B.balls.get(n)
+        if b is None or not d.get("layer") or not d.get("path"):
+            continue
+        start = tuple(d["pos"]) if d["layer"] == B.pad_layer or not d.get("via") else tuple(d["via"]["pos"])
+        pts = [start] + [tuple(q) for q in d["path"]]
+        wd = b.width if b.width and d.get("wide") else B.track
+        lab = "track of %s %s" % (b.net or "placeholder", n)
+        out += [track(a, c, b.net, d["layer"], wd, B.rules["clearance"], lab) for a, c in zip(pts, pts[1:]) if a != c]
+    return out
 
 
 def _label(v):
     return "%s %s" % (v["net"] or "placeholder", "+".join(v["balls"]) if v.get("balls") else list(v["site"]))
 
 
-def geometry_item(B, via_at, plan_via, G, problem):
-    """The geometry step's self-check item `neck` (positions in its grid units, G per mm). -> the product's "power"."""
+def geometry_item(B, via_at, plan_via, G, problem, segs=(), plan_lines=()):
+    """The geometry step's self-check item `neck` (positions in its grid units, G per mm); issue 196 follow-up: the
+    copper drawn (segs, geometry.Seg) and the placeholders' planned lines [(layer, ball, points)] at the rule area's
+    track cut the blocks too. -> the product's "power"."""
     if not has_neck(B):
         return None
+    s = B.rules["clearance"]
+    tracks = seg_tracks(B, segs, G)
+    for L, g, pts in plan_lines:
+        tracks += [track((a[0] / G, a[1] / G), (c[0] / G, c[1] / G), None, L, B.track, s, "placeholder %s" % g)
+                   for a, c in zip(pts, pts[1:]) if a != c]
     R = keep_of(B)
     vias = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], R, "%s %s" % (v["net"], "+".join(v["balls"]) or list(q)))
             for q, v in sorted(via_at.items())]
     vias += [((pos[0] / G, pos[1] / G), None, R, "placeholder %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
-    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2)
+    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks)
     for r in recs:
         if r["below"]:
             problem("neck", "%s %s: %d of %d vias have no way out of %g mm; least %s at %s (%s), between %s" % (
                 r["layer"], r["net"], len(r["below"]), r["vias"], r["neck"], r["least"], r["via"], r["at"], " / ".join(r["between"])),
                 r["layer"], None if r["at"] is None else (r["at"][0] * G, r["at"][1] * G), [])
+        if r["tracks"]:                                      # issue 196 follow-up
+            problem("neck", "%s %s: other nets' tracks in the block: %s" % (r["layer"], r["net"], ", ".join(r["tracks"])),
+                    r["layer"], None, [])
     return recs
+
+
+def seg_tracks(B, segs, G):
+    """Issue 196 follow-up: the geometry step's copper (geometry.Seg, G grid units per mm) as `track`s."""
+    s = B.rules["clearance"]
+    return [track((g.a[0] / G, g.a[1] / G), (g.b[0] / G, g.b[1] / G), g.net, g.layer, g.w / G, s,
+                  "%s of %s %s" % (g.role, g.net, g.ball)) for g in segs if g.a != g.b]
 
 
 def check_item(B, cu, C, plan, s, h2c):
     """The fan-out check's item `neck` on the board: cu.vias [(net, pos, diameter, hole)] in local mm, C the BGA
-    centre; each via's hole its own size; the placeholders' planned vias (the assignment) at the rule area's.
-    -> (failures, the record)."""
+    centre; each via's hole its own size; the placeholders' planned vias (the assignment) at the rule area's; issue
+    196 follow-up: cu.segs [(net, layer, a, b, width)] cut the blocks too, and a block with another net's track in it
+    fails. -> (failures, the record)."""
     vias = []
     for n, p, d, h in cu.vias:
         q = (p[0] - C[0], p[1] - C[1])
@@ -660,9 +783,12 @@ def check_item(B, cu, C, plan, s, h2c):
                 q = B.via_xy(tuple(d["via"]["site"]))
                 if not any(math.hypot(q[0] - v[0][0], q[1] - v[0][1]) < 1e-3 for v in vias):
                     vias.append((q, None, R, "placeholder %s" % name))
-    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2)
+    tracks = [track((a[0] - C[0], a[1] - C[1]), (e[0] - C[0], e[1] - C[1]), n, lay, w, s, "track of %s (%.4f, %.4f)" % (n, a[0], a[1]))
+              for n, lay, a, e, w in cu.segs if tuple(a) != tuple(e)]
+    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks)
     fails = [{"net": r["net"], "layer": r["layer"], "neck": r["neck"], "least": r["least"], "via": r["via"], "at": r["at"],
-              "between": r["between"], "below": len(r["below"]), "of": r["vias"]} for r in recs if r["below"]]
+              "between": r["between"], "below": len(r["below"]), "of": r["vias"], "tracks": r["tracks"]}
+             for r in recs if r["below"] or r["tracks"]]
     return fails, recs
 
 
@@ -675,3 +801,5 @@ def report(w, recs):
             "(%.3f, %.3f)" % tuple(r["at"]) if r["at"] else "-", len(r["below"]),
             "：" + "，".join(r["below"][:12]) + ("…" if len(r["below"]) > 12 else "") if r["below"] else "",
             "；块外的过孔 %d 个" % len(r["outside"]) if r["outside"] else ""))
+        if r.get("tracks"):                                  # issue 196 follow-up
+            w("  块里有别的网络的线 %d 根：%s%s" % (len(r["tracks"]), "，".join(r["tracks"][:12]), "…" if len(r["tracks"]) > 12 else ""))

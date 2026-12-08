@@ -336,8 +336,9 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
     weight, use = weight or {}, use or {}
+    shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
     for a, b in edges:
-        cap0, terms = cap_terms(a, b)
+        cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
             if use.get((a, b)):
                 M.con(use[a, b], -INF, 0.0)                  # no pair's lone track through a closed strip either
@@ -356,11 +357,12 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         if rows is not None:
             rows[a, b] = both
         M.con(both + terms, -INF, cap0)                      # both directions and every class share the strip
+    rims = (getattr(B, "block_rims", None) or {}).get(layer, ())       # issue 196 follow-up: an end in a block
     for k in classes:
         c = (specs or {}).get(k) or B.classes[k]
         for n in B.nodes(layer):
             sides = B.rim_sides(layer, n)
-            if sides and any(s in c["sides"] for s in sides):
+            if sides and any(s in c["sides"] for s in sides) and n not in rims:
                 d = math.hypot(*(p - q for p, q in zip(B.node_xy(layer, n), c["target"]))) if c["target"] else 0.0
                 sink[k][n] = M.var(ub=INF, gain=-w["target"] * d)
                 bal[k, n].append((sink[k][n], -1.0))
@@ -657,6 +659,58 @@ def _one_side(M, B, site_terms, *owned):
                     M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
 
 
+def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
+    """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
+    (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
+    _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
+    guard found (B.neck_extra: [(net, s, [t...])]) is banned as issue 213 asks: the site s for the net's vias, each t
+    for every other net's (a placeholder's too).
+    Issue 213, second round (A): a capacitor's own ground via does not count: parts {(net, s, t): [candidate vars]} in
+    the placing model (the row is own + other <= 1 + the parts with their supply via at s and ground via at t), and
+    in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row.
+    Second round (B): soft (the placing model with the capacitors): each row a cost instead, `soft` per pinch (below
+    one capacitor's gain: a part is never given up for a pair); in the models after it a pair that involves a placed
+    part's via (its supply via at s, or any of its vias at t: B.cap_fix["must"]) takes no row."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    pairs = neck.pinches(B)
+    extra = getattr(B, "neck_extra", None) or []
+    if not pairs and not extra:
+        return
+    mine = collections.defaultdict(set)
+    for d in owned:
+        for key, var in d.items():
+            if isinstance(key[0], str):
+                mine[key[1], B.balls[key[0]].net].add(var)
+            else:
+                mine[key].add(var)
+    own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
+    cost = getattr(B, "_pinch", "hard") == "cost"              # [solve] pinch
+    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set()) if cost else set()
+    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())} if cost else set()
+    other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
+    for (net, s), ts in sorted(pairs.items()):
+        o = own(s, net)
+        if not o:
+            continue
+        for t in ts:
+            ot = other(t, net)
+            if not ot or (net, s, t) in fixed or s in must or t in must:
+                continue
+            row = o + ot + [(v, -1.0) for v in (parts or {}).get((net, s, t), [])]
+            if soft:                                         # (B): a cost, not a rule
+                pv = M.var(ub=1.0, gain=-soft)
+                row.append((pv, -1.0))
+            M.con(row, -INF, 1.0)
+    for net, s, ts in extra:
+        o = own(tuple(s), net)
+        if o:
+            M.con(o, -INF, 0.0)
+        for t in ts:
+            ot = other(tuple(t), net)
+            if ot:
+                M.con(ot, -INF, 0.0)
+
+
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
@@ -673,6 +727,11 @@ def cap_fix(C, chosen):
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
     fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
+    fix["pairs"] = set()                                     # issue 213 (A): a part's supply via and its own ground via
+    for k in chosen:
+        r = C.cands[k]
+        if r["rail"]["site"] is not None:
+            fix["pairs"].add((C.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])))
     return fix
 
 
@@ -749,6 +808,8 @@ def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
         for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
                     continue
                 v = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
@@ -848,6 +909,8 @@ def _small_rows(M, B, y, z, site_terms, mode):
         for lead, joiner, sl, sj in ((p, q, s1, s2), (q, p, s2, s1)):
             for L in B.balls[lead].layers:
                 if (lead, sl, L) not in z or (joiner, sj, L) not in z:
+                    continue
+                if data.join_in_block(B, sl, sj, L, B.balls[lead].net, B.balls[lead].width or B.track):    # K221
                     continue
                 v_ = jn[lead, joiner, sl, sj, L] = M.var(integer=True)
                 M.con([(v_, 1.0), (z[lead, sl, L], -1.0)], -INF, 0.0)
@@ -1126,6 +1189,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     for s, terms in site_terms.items():
         M.con(terms, -INF, 1.0)
     _one_side(M, B, site_terms, u, a)                        # issue 196
+    B._pinch = P.solve["pinch"]
+    if caps is None:
+        _neck_pairs(M, B, site_terms, u, u, a)               # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1151,6 +1217,16 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
         gap = CAP_GAP
+        own_g = collections.defaultdict(list)               # issue 213 (A): a part's own ground via is no pinch
+        for k, var in cv.items():
+            r = caps.cands[k]
+            if r["rail"]["site"] is not None:
+                own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
+        B._pinch = P.solve["pinch"]
+        if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
+            _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+        else:
+            _neck_pairs(M, B, site_terms, u, u, a)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
@@ -1542,6 +1618,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
     _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
+    _neck_pairs(M, B, site_terms, u, u, y, z, o)             # issue 213
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -1918,6 +1995,19 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     return raw, info
 
 
+ROUTE_END = None      # issue 196 follow-up: time.time() when [solve] route_time runs out (None: no limit)
+
+
+def _route_limit(P):
+    """One path solve's time limit: [solve] time, at most what route_time has left (at least 30 s)."""
+    t = max(30.0, P.solve["time"])
+    return t if ROUTE_END is None else min(t, max(30.0, ROUTE_END - time.time()))
+
+
+def _route_spent():
+    return ROUTE_END is not None and time.time() >= ROUTE_END
+
+
 def route(P, B, raw, ties=(), coupled=()):
     """Vias and layers fixed: each layer's tracks as an integral least-cost flow. -> {layer: {flow: [[a, b, n]]}},
     {layer: {flow: [[node, n]]}} sinks, {ball: node} where each path starts, [balls that found no way], {ball: flow}
@@ -1963,6 +2053,10 @@ def route(P, B, raw, ties=(), coupled=()):
             B._jblock[r["layer"]].add(data.join_strip(raw[r["join"]]["site"], r["site"]))
             B._jside[r["join"]] |= set(join_side(B, tuple(raw[r["join"]]["site"]), tuple(r["site"])))
     route.wide = {}
+    global ROUTE_END
+    rt = P.solve.get("route_time")
+    ROUTE_END = time.time() + float(rt) if rt else None     # issue 196 follow-up: the path step's budget
+    route.cut = []                                           # ... and what it cut off
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' paths, as fixed
@@ -1982,7 +2076,10 @@ def route(P, B, raw, ties=(), coupled=()):
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
         apart, nounit, block, ban, jam = [], set(), set(), set(), {}
         n_w = sum(1 for n in movers if B.balls[n].kind == "track" and B.balls[n].unit)      # issue 178: rounds for crossings
-        for _ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+        for round_ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+            if round_ and _route_spent():                    # issue 196 follow-up: the last layout stands
+                route.cut.append({"layer": L, "what": "rounds", "after": round_})
+                break
             fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
                                                               jam=jam)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
@@ -2057,7 +2154,10 @@ def route(P, B, raw, ties=(), coupled=()):
         made = {tuple(u["pair"]) for u in (un or {}).values()}
         free = ROUTE_INFO[-1].get("objective") if ROUTE_INFO else None
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
-            if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
+            if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)) and _route_spent():
+                reasons[pq[0]] = {"why": "budget", "delta": None}            # issue 196 follow-up
+                route.cut.append({"layer": L, "what": "why_split", "ball": pq[0]})
+            elif pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)):
                 reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
                                        block, ban, pq, gone, jam)
                 reasons[pq[0]]["delta"] = None if free is None or reasons[pq[0]].get("obj") is None else round(free - reasons[pq[0]].pop("obj"), 3)
@@ -2069,9 +2169,13 @@ def route(P, B, raw, ties=(), coupled=()):
                 route.wide[n] = {"wide": True}
             elif n in B._nowide:
                 route.wide[n] = {"wide": False, "why": "cross"}
+            elif _route_spent():                             # issue 196 follow-up: not asked why
+                route.wide[n] = {"wide": False, "why": "budget"}
+                route.cut.append({"layer": L, "what": "why_thin", "ball": n})
             else:
                 route.wide[n] = dict(why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam), wide=False)
     route.why = reasons
+    ROUTE_END = None
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
 
@@ -2354,7 +2458,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         M.con([(v, 1.0) for v in pick[k].values()], 1.0, 1.0)
         for n, var in sk[k].items():
             M.con([(var, 1.0)] + [(pick[k][sd], -2.0) for sd in B.rim_sides(L, n) if sd in pick[k]], -INF, 0.0)
-    x, info = M.solve(max(30.0, P.solve["time"]), P.solve["seed"], P.solve["threads"], 1e-6)
+    x, info = M.solve(_route_limit(P), P.solve["seed"], P.solve["threads"], 1e-6)
     ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
         if force is not None or force_wide is not None:
@@ -2404,7 +2508,80 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 
 # ---------------------------------------------------------------------------------------------------- one BGA
+NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
+
+
 def solve_bga(P, B, share_mode, limit, capacity):
+    """Issue 213, the neck guard: with a [[block]] that has `neck` the pinching pairs of via sites are kept apart in
+    every model (_neck_pairs); after the solve each block's widest way out is judged with the vias as assigned
+    (neck.judge, the rule area's via, no fill yet); where one is below its neck, the pinch (the own via's site and the
+    other nets' via sites beside the narrowest step, or the site alone where only the block's edges pinch) joins
+    B.neck_extra (the own site banned for its net, each pinching site for every other net) and the whole BGA is solved
+    again, at most NECK_ROUNDS rounds; a round that loses a ball, a supply's via or a capacitor is not kept ("kept":
+    false), the round before stands. out["neck_rounds"]: [{"round", "found": [{"net", "least", "site", "pinch"}],
+    "seconds"}] (the last entry with found = [] when the guard ends clean); without a neck nothing of this runs and
+    the product is as before."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    B.neck_extra = []
+    if not neck.has_neck(B):
+        return _solve_bga(P, B, share_mode, limit, capacity)
+    rounds, nf = [], len(FAULTS)
+    best = None
+    worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["placeholders"]["of"] - o["placeholders"]["out"] if o.get("placeholders") else 0),
+                       len(o.get("caps", {}).get("not", [])))            # a required no-net ball counts as a ball
+    while True:
+        t0 = time.time()
+        del FAULTS[nf:]
+        out = _solve_bga(P, B, share_mode, limit, capacity)
+        low = _neck_low(B, out["balls"])
+        rounds.append({"round": len(rounds), "found": low, "seconds": round(time.time() - t0, 1)})
+        if best is not None and worse(out) > worse(best[0]):
+            # a round that loses a ball, a supply's via or a capacitor is not kept: the round before stands
+            rounds[-1]["kept"] = False
+            out = best[0]
+            break
+        best = (out, low)
+        key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
+        had = {key(*e) for e in B.neck_extra}
+        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had
+               and not (x.get("part") and P.solve["pinch"] == "cost")]   # "cost": a part's own ground via is not banned
+        if not new or len(rounds) > NECK_ROUNDS:             # round 0 is the solve itself
+            break
+        B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
+    out["neck_rounds"] = rounds
+    return out
+
+
+def _neck_low(B, raw):
+    """Issue 213: the blocks whose widest way out is below neck with the vias of raw (each a via of the rule area's
+    size): [{"net", "least", "site": the own via's site, "pinch": the other nets' sites beside the narrowest step,
+    "ball": the balls on that via ([]: a capacitor's own), "part": the pinching sites that are the ground via of a
+    capacitor placed on that via (second round, A: listed, not banned)}]."""
+    from Tools.KiCadDesignTools.planning.fanout import neck
+    R = neck.keep_of(B)
+    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set())
+    at = {}
+    for n, r in sorted(raw.items()):
+        if r.get("site"):
+            at.setdefault(tuple(r["site"]), B.balls[n].net)
+    vias = [(B.via_xy(s), net, R, ",".join(str(x) for x in s)) for s, net in sorted(at.items())]
+    out = []
+    for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2):
+        if not r["below"] or not r["via"]:
+            continue
+        site = [int(v) for v in r["via"].split(",")]
+        pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab != "the block's edge"]
+        rec = {"net": r["net"], "least": r["least"], "site": site, "pinch": pinch,
+               "ball": sorted(n for n, x in raw.items() if x.get("site") and list(x["site"]) == site)}
+        part = [t for t in pinch if (r["net"], tuple(site), tuple(t)) in fixed]
+        if part:                                             # issue 213 (A): its own capacitor's ground via
+            rec["part"] = [list(t) for t in part]
+        out.append(rec)
+    return out
+
+
+def _solve_bga(P, B, share_mode, limit, capacity):
     """One BGA. With placeholders (unconnected = "plan", issue 156) in two levels: first the real balls as if there
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
@@ -2461,6 +2638,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(route, "why", {})          # issue 164
+    if P.solve.get("route_time"):                            # issue 196 follow-up
+        out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["placeholders"] = level2
     if getattr(B, "cap_cands", None) is not None:            # issue 76
@@ -2610,6 +2789,9 @@ def cap_result(P, B, C, rec, raw):
             nots.append(d)
     out = {"placed": placed, "not": nots, "rounds": rec["rounds"], "baseline": rec["baseline"], "seconds": rec.get("seconds", 0.0),
            "candidates": len(C.cands), "build_seconds": getattr(C, "seconds", 0.0), "banned": rec.get("banned", 0)}
+    if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block
+        from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+        out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
