@@ -2499,6 +2499,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
+    unresolved = set()                                       # placeholders whose culprit search found none
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
@@ -2527,6 +2528,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             glost = sorted(gbase - gout, key=lambda n: (B.balls[n].r, B.balls[n].c))
             row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
         rounds.append(row)
+        glost = [n for n in glost if n not in unresolved]    # a placeholder no part keeps out: left to its level
         X = lost[0] if lost else (glost[0] if glost else None)
         if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= BACKOFF_BUDGET:
             if X is not None and rnd < P.caps["rounds"]:
@@ -2536,6 +2538,10 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         refs = cap_refs(C, chosen)
         culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
         row.update(ball=X, tests=tests, listed=[refs.get(k) for k in listed])
+        if not culprit and not lost:                         # a placeholder no part brings back (K179): noted only
+            unresolved.add(X)
+            row["unresolved"] = True
+            continue
         if not culprit:                                      # none found: the nearest placed one
             if not listed:
                 break
@@ -2578,8 +2584,9 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             B.cap_fix = cap_fix(C, chosen)
             raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
             lost = sorted(base - {n for n in want if is_out(raw_c, n)})
-            if which == "placeholder" and not lost and ghosts:
-                lost = sorted(gbase - _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", [])))
+            if which == "placeholder" and not lost and ghosts:   # only a placeholder a culprit was found for
+                lost = sorted(n for n in gbase - _ghost_count(P, B, share, limit, placed, plan, raw_c, counted.get("ties", []))
+                              if n in blame)
             elif which == "placeholder":
                 lost = []
             if not lost:
