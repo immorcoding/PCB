@@ -184,6 +184,19 @@ worth SMALL_GHOST (above every small-supply term; a hard row "at least N" gave H
 solve with the costs holds them where the small level put them (`hold`: their room is kept), and their own level
 decides them again; its layer solve ([cost] layer) runs at its time limit too (C). Without a small-level solution the
 solve with the costs runs as before (no placeholders in it) and the small supplies are routed like other tracks.
+Issue 202, [cost] lane_site (> 0, only with small_first = "must"): in the must level each via site that some must
+track's class width needs free (a strip with room for no via: both its sides; with room for one: one of two that could
+hold a via) has one 0/1 over all layers (_lane_z; a via there excludes it), weighed lane_site times the number of other
+balls with that site among their candidates (lane_weights: real balls, placeholders, supply and ground balls; at least
+1), so that two must tracks on two layers over one row of sites pay for it once. Objective (LANE_W): tracks thin at the
+field's edge, then the thin length, then the sites, then the length; the record's "lane" (sites held, cost, per must
+track its layer, side and sites). 0: as before.
+Issue 206, [bga.<ref>] empty_sites: an empty ball position (c, r, 0) is a via site of the plane and via-only balls
+straight beside it (data); a via there closes its lattice point on the other layers (_outward), stands as a pad beside
+the pad-layer strips round it (top_cap), and the straight dog-bone to it fills the pad-layer strip between the two
+positions (data.empty_cross). The small level's strip that leaves no via at its sides (m 0) may keep only the side
+beside two empty positions free (data.ext_side), the other side's via then stands 1.5 pitches from them; with a via
+there the empty positions' strip takes nothing else; the later solves with the must tracks fixed keep the same.
 """
 import collections, itertools, json, math, os, re, sys, time, warnings
 
@@ -313,7 +326,7 @@ def weights(P, B, capacity):
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
                      "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None, "thin": 0.0,
-                     "small_tight": 0.0}
+                     "small_tight": 0.0, "lane_site": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -413,11 +426,22 @@ def _cap_exact(M, terms, caps, vq):
         M.con(terms + [(x, float(caps[0] - caps[1])) for x in vq] + [(both, -float(caps[0] - 2 * caps[1] + caps[2]))], -INF, float(caps[0]))
 
 
-def _outward(M, B, L, rows, v):
+def _outward(M, B, L, rows, v, own=None):
     """The outward vias (issue 161) in a layer's strips: on the pad layer a track that leaves by a rim node passes
     between the outward vias beside it (out_caps); on the other layers an outward via stands on the rim node it
     closes."""
     keys = [k for k in B.out_sites if k in v]
+    if L != B.pad_layer:                                     # issue 206: a via on an empty ball position closes its point
+        for k in sorted(k_ for k_ in B.empty_sites if k_ in v):
+            n_ = (k[0], k[1])
+            terms, c0 = [], 0.0
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                e = (min(n_, (n_[0] + d[0], n_[1] + d[1])), max(n_, (n_[0] + d[0], n_[1] + d[1])))
+                if rows.get(e):
+                    terms += rows[e]
+                    c0 += float(B.caps(L, B.flank(L, *e)[1])[0])
+            if terms:                                        # (second round: only its own ball's track, out of it)
+                M.con(terms + [(v[k], c0)] + [(x_, -1.0) for x_ in (own or {}).get(k, [])], -INF, c0)
     if not keys:
         return
     if L == B.pad_layer:
@@ -800,6 +824,9 @@ SMALL_MUST = 100.0              # third round: a must = true track thin at the f
 SMALL_F_MUST = 100.0            # "guided": a via at a site a must track's class width wants free costs this, another 1
 SMALL_GHOST = 1e5               # "after_count": per placeholder out on the small level (above 100 tracks thin at the edge)
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
+LANE_W = (0.01, 1e-4, 1e-3)     # issue 202, with [cost] lane_site: per unit of lane_site times a site's candidates (a
+                                # few hundred units stay below one strip of thin start, 3.25), per mm of track (below one
+                                # unit), the level's absolute gap; the thin start stays above the sites (K220)
 
 
 def small_keys(b):
@@ -868,6 +895,7 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
     # the vias the capacitors already need (issue 76's cap_fix "must"), where no ball of this model decides them (the
     # fourth round's must level has no plane ball in it): they stand there whatever this level does
     fixed = {tuple(s_) for s_, _ in (getattr(B, "cap_fix", None) or {}).get("must", ())} - set(v)
+    must_k = {("swide", b.cls, b.width) for b in B.balls.values() if b.small and b.must}     # issue 202
     for k in skeys:
         if k[0] != "swide":
             continue
@@ -876,13 +904,39 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
             m = max_vias(B, k[2], width)
             vq = [v[s] for s in fl if s in v]
             nf = sum(1 for s in fl if s in fixed)
-            if m < 0 or nf > m:
+            ext = [(s_, par) for s_, par in data.ext_side(B, L, a, b, k[2]) if s_ not in fixed] if m == 0 else []
+            if ext:
+                # issue 206: one flank beside empty positions free (of the ones that have such), the other may hold a via;
+                # with a via there the track stands off it towards the empty positions: their strip takes nothing else
+                evs = [v[s_] for s_, _ in ext if s_ in v]
+                if len(evs) == len(ext):                     # (a side no via can take is free anyway)
+                    M.con([(f1, 1.0), (f2, 1.0)] + [(x_, 1.0) for x_ in evs], -INF, float(len(evs)))
+                for s_, par in ext:
+                    other = [q for q in fl if q != s_]
+                    rr = (acc.get("rows") or {}).get(par)
+                    if rr and other and (other[0] in v or other[0] in fixed):
+                        c0 = float(B.caps(L, B.flank(L, *par)[1])[0])
+                        M.con(rr + [(f1, c0), (f2, c0)] + ([(v[other[0]], c0)] if other[0] in v else []), -INF, c0 * (2.0 if other[0] in v else 1.0))
+            elif m < 0 or nf > m:
                 M.ub[f1] = M.ub[f2] = 0.0
             elif m == 1 and len(vq) + nf == 2:
                 M.con([(f1, 1.0), (f2, 1.0)] + [(x, 1.0) for x in vq], -INF, 2.0 - nf)
             elif m == 0:
                 for x in vq:
                     M.con([(f1, 1.0), (f2, 1.0), (x, 1.0)], -INF, 1.0)
+            if acc.get("lane") is not None and k in must_k and ext:          # issue 206: the side beside empty positions
+                M.con([(f1, 1.0), (f2, 1.0)] + [(_lane_z(M, acc, v, s_), -1.0) for s_, _ in ext], -INF, 0.0)
+            elif acc.get("lane") is not None and k in must_k and 0 <= m < 2 and nf <= m:
+                # issue 202: the sites this strip needs free (m 0: both sides; m 1: one of two that could hold a via),
+                # one 0/1 per site over every layer (lane_z), a via there and the site free never both
+                free = [s for s in fl if s not in fixed]
+                if m == 0:
+                    for s in free:
+                        M.con([(f1, 1.0), (f2, 1.0), (_lane_z(M, acc, v, s), -1.0)], -INF, 0.0)
+                elif len(free) == 2 and nf == 0:
+                    M.con([(f1, 1.0), (f2, 1.0)] + [(_lane_z(M, acc, v, s), -1.0) for s in free], -INF, 0.0)
+                elif len(free) == 1 and nf == 1:
+                    M.con([(f1, 1.0), (f2, 1.0), (_lane_z(M, acc, v, free[0]), -1.0)], -INF, 0.0)
     sin, oin = collections.defaultdict(list), collections.defaultdict(list)
     for k, edges in f.items():
         to = sin if k in skeys else oin
@@ -909,6 +963,29 @@ def _small_layer(M, B, L, f, sinks, src, skeys, sx, conv, v, acc):
     acc["layers"][L] = {"f": {k: f[k] for k in skeys}, "sx": sx, "conv": conv, "skeys": skeys}
 
 
+def _lane_z(M, acc, v, s):
+    """Issue 202: the 0/1 "a must track needs via site s free" (one per site over all layers; a via at s excludes it)."""
+    if s not in acc["lane_z"]:
+        z_ = acc["lane_z"][s] = M.var(integer=True)
+        M.ub[z_] = 1.0
+        if s in v:
+            M.con([(z_, 1.0), (v[s], 1.0)], -INF, 1.0)
+    return acc["lane_z"][s]
+
+
+def lane_weights(B, must, ghosts=()):
+    """Issue 202: per via site the number of balls other than `must` with that site among their candidates: the real
+    balls, the placeholders (`ghosts`, kind "nc" while the must level runs), the supply and ground balls (their sites,
+    else their corners that are not closed)."""
+    w = collections.Counter()
+    for n, b in B.balls.items():
+        if n in must or (b.kind == "nc" and n not in ghosts):
+            continue
+        for s in (b.sites or [s_ for s_ in b.corners() if s_ not in B.closed]):
+            w[s] += 1
+    return w
+
+
 def _ghost_vars(B, t, z):
     """Issue 188: the variables of the placeholders' ways out (t, z)."""
     return {var for n, var in t.items() if B.balls[n].kind == "placeholder"} | \
@@ -923,8 +1000,14 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     "thin", "thin_mm", "mm"}."""
     A_, B_, C_ = SMALL_W
     M.obj = [0.0] * len(M.obj)
+    lane = sterms.get("lane")
+    gap = SMALL_GAP
+    if lane is not None:                                     # issue 202: the sites between the thin start and the length
+        C_, gap = LANE_W[1], LANE_W[2]
     for var, f_ in sterms["thin_sink"]:
         M.obj[var] += A_ * f_
+    for s, z_ in (sterms.get("lane_z") or {}).items():      # issue 202: the sites the must tracks need free
+        M.obj[z_] += LANE_W[0] * lane["coef"] * max(1, lane["w"].get(s, 0))
     for var, ln in sterms["thin_len"]:
         M.obj[var] += B_ * ln
     for var, ln in sterms["len"]:
@@ -939,7 +1022,7 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
         # the RK3568 copy (K207); the result says how many it kept beside N
         for var in gv:
             M.obj[var] -= SMALL_GHOST
-    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], SMALL_GAP)
+    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     if x is None:
         return None, info
     raw = {}
@@ -974,6 +1057,10 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     info["small"] = {"paths": paths, "thin": int(round(sum(x[v_] for v_, _ in sterms["thin_sink"]))),
                      "thin_mm": round(sum(x[v_] * ln for v_, ln in sterms["thin_len"]), 3),
                      "mm": round(sum(x[v_] * ln for v_, ln in sterms["len"]), 3), "count": small["count"]}
+    if lane is not None:                                     # issue 202: the sites held free
+        held = {s for s, z_ in sterms["lane_z"].items() if x[z_] > 0.5}
+        info["small"]["lane"] = {"coef": lane["coef"], "sites": sorted(list(s) for s in held),
+                                 "cost": round(sum(max(1, lane["w"].get(s, 0)) for s in held) * lane["coef"], 3)}
     return raw, info
 
 
@@ -1598,10 +1685,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
 
         def top_cap(p, q):
             fl, width = B.flank(pad, p, q)
-            cap = B.caps(pad, width)[sum(1 for k in fl if k in B.at)]
+            n_at = sum(1 for k in fl if k in B.at)
+            cap = B.caps(pad, width)[n_at]
+            # issue 206: a via on an empty position beside the strip as a pad there
+            ev = [v[(k[0], k[1], 0)] for k in fl if (k[0], k[1], 0) in B.empty_sites and (k[0], k[1], 0) in v]
+            more = [(x_, float(cap - B.caps(pad, width)[min(2, n_at + 1)])) for x_ in ev]
             if (p, q) in tx:                                               # a chosen tie takes the strip (issue 153)
-                return cap, [(tx[p, q], float(cap))]
-            return cap, []
+                return cap, [(tx[p, q], float(cap))] + more
+            return cap, more
         pad_rows = {}
         if U:
             keys, specs, wts, integ = unit_keys(U)
@@ -1614,6 +1705,17 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         else:
             _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
         _outward(M, B, pad, pad_rows, v)
+        if B.empty_sites:                                    # issue 206: a dog-bone to an empty position fills the strip
+            by_ns = collections.defaultdict(list)             # it crosses on the pad layer
+            for d_ in (a, y, o, ap):
+                for (n_, s_), var in d_.items():
+                    if len(s_) == 3 and s_ in B.empty_sites:
+                        by_ns[n_, s_].append((var, 1.0))
+            for (n_, s_), terms in sorted(by_ns.items()):
+                e = data.empty_cross(B, n_, s_)
+                if pad_rows.get(e):
+                    c0 = float(B.caps(pad, B.flank(pad, *e)[1])[0])
+                    M.con(pad_rows[e] + [(var, c0) for var, _ in terms], -INF, c0)
         big = 4.0 * max(B.top_caps["x"][0], B.top_caps["y"][0])
         for s, terms in arrive.items():
             if s in v:
@@ -1622,7 +1724,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(terms + [(var, big) for var in xd[s]], -INF, big)
 
     # the other layers: tracks between the vias, from lattice point to lattice point
-    sterms = {"thin_sink": [], "thin_len": [], "len": [], "layers": {}}      # issue 188: the small level's
+    sterms = {"thin_sink": [], "thin_len": [], "len": [], "layers": {},      # issue 188: the small level's
+              "lane": getattr(B, "_lane", None) if smode == "solve" else None, "lane_z": {}}       # issue 202
     for L in B.layers:
         if L == pad:
             continue
@@ -1738,6 +1841,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         elif skeys:                                                        # issue 188: the small level
             f, sk_, _ = _flows(M, B, L, classes + skeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in skeys},
                                integer=set(skeys), rows=rows)
+            sterms["rows"] = rows                                          # issue 206: the strips' tracks
             _small_layer(M, B, L, f, sk_, src, skeys, sx, conv, v, sterms)
             for (lead, joiner, sl, sj, LL), v_ in sjn.items():            # a join to the lead's via fills its strip
                 e = data.join_strip(sl, sj)
@@ -1761,7 +1865,26 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if rows.get(e):
                 c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
                 M.con(rows[e] + [(v_, c0) for v_ in js], -INF, c0)
-        _outward(M, B, L, rows, v)
+        own_e = collections.defaultdict(list)                # issue 206: the tracks that start on an empty position
+        for (n_, s_, LL), var in z.items():
+            if LL == L and len(s_) == 3 and s_ in B.empty_sites:
+                own_e[s_].append(var)
+        _outward(M, B, L, rows, v, own_e)
+        if sfix and B.empty_sites and not sfix.get("open"):  # issue 206: a fixed small path beside empty positions with a
+            for n_, r_ in sorted(sfix["balls"].items()):     # via on its other side: their strip takes nothing
+                if r_.get("layer") != L or not r_.get("nodes") or r_["thin"] is None:
+                    continue
+                nd = [tuple(q) for q in r_["nodes"]]
+                for p_, q_ in zip(nd[r_["thin"]:], nd[r_["thin"] + 1:]):
+                    e_ = (min(p_, q_), max(p_, q_))
+                    fl_, width_ = B.flank(L, *e_)
+                    if max_vias(B, B.balls[n_].width, width_) != 0:
+                        continue
+                    for s_, par in data.ext_side(B, L, e_[0], e_[1], B.balls[n_].width):
+                        other = [q for q in fl_ if q != s_ and q in v]
+                        if rows.get(par) and other:
+                            c0 = float(B.caps(L, B.flank(L, *par)[1])[0])
+                            M.con(rows[par] + [(v[other[0]], c0)], -INF, c0)
 
     # a pair leaves on one layer, or neither ball leaves
     for p, q in B.pairs:
@@ -1805,7 +1928,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.lb[var] = M.ub[var] = 1.0 if tuple(SB[n]["site"]) == s and SB[n]["layer"] == L else 0.0
         for n, r in sorted(SB.items()) if not sfix.get("open") else ():   # (open: _small_blockers' count)
             for q in r.get("nodes") or ():                   # no outward via on their lattice points (issue 161)
-                if (q[0], q[1], 0) in v:
+                if (q[0], q[1], 0) in v and (q[0], q[1], 0) != tuple(r.get("site") or ()):     # (206: its own)
                     M.ub[v[(q[0], q[1], 0)]] = 0.0
         for n, r in sorted(SB.items()) if not sfix.get("open") else ():
             if not r.get("nodes") or r["thin"] is None:      # no via beside their class width that leaves it no room
@@ -1814,7 +1937,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for p_, q_ in zip(nd[r["thin"]:], nd[r["thin"] + 1:]):
                 fl, width = B.flank(r["layer"], min(p_, q_), max(p_, q_))
                 m, vq = max_vias(B, B.balls[n].width, width), [v[k] for k in fl if k in v]
-                if m == 1 and len(vq) == 2:
+                ext = data.ext_side(B, r["layer"], min(p_, q_), max(p_, q_), B.balls[n].width) if m == 0 else []
+                if ext:                                      # issue 206: a side beside empty positions free
+                    ev = [v[s_] for s_, _ in ext if s_ in v]
+                    if len(ev) == len(ext):
+                        M.con([(x_, 1.0) for x_ in ev], -INF, float(len(ev) - 1))
+                elif m == 1 and len(vq) == 2:
                     M.con([(x_, 1.0) for x_ in vq], -INF, 1.0)
                 elif m <= 0:
                     for x_ in vq:
@@ -2254,6 +2382,9 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if U:
             row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
+    # issue 206: the lattice points of the vias on empty positions a track starts from (one track out, nothing through)
+    estart = {(B.balls[n]._site[0], B.balls[n]._site[1]) for n in movers
+              if L != B.pad_layer and len(getattr(B.balls[n], "_site", None) or ()) == 3}
 
     def cap(p, q):
         fl, width = B.flank(L, p, q)
@@ -2264,11 +2395,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             c = caps[sum(1 for k in fl if k in B.at)]
             near = [k for n in (p, q) for k in B.rim_out(n) if k in vias]       # issue 161: between outward vias
             return (min(c, out_caps(B, width)[len(near)]) if near else c), []
-        if (p[0], p[1], 0) in vias or (q[0], q[1], 0) in vias:                # issue 161: an outward via's node
-            return 0, []
+        if ((p[0], p[1], 0) in vias and p not in estart) or ((q[0], q[1], 0) in vias and q not in estart):   # issue 161: an
+            return 0, []                                                      # outward via's node (206: its own track out)
         if cap_closed(B, L, p, q):                                            # issue 76: under a capacitor
             return 0, []
-        if (p, q) in jblock:                                                  # issue 178: a join fills the strip
+        if (p, q) in jblock:                                                 # issue 178: a join fills the strip
             return 0, []
         if blk and (p in blk or q in blk) or (p, q) in sstrips:               # issue 188: a small supply's
             return 0, []
@@ -2295,6 +2426,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
+    for n_ in sorted(estart):                                # issue 206: one track at a via's empty position, its own
+        terms = [(fv, tracks_of(k_)) for k_, edges in f.items() for (a_, b_), fs in edges.items() if n_ in (a_, b_) for fv in fs]
+        if terms:
+            M.con(terms, -INF, 1.0)
     jam_ex = []
     for n_, lim in sorted((jam or {}).items()):              # issue 164: fewer tracks through a cell that did not draw
         terms = []
@@ -2747,6 +2882,24 @@ def placeholders(P, B, raw, rec, kept, limit):
     return out, res
 
 
+def lane_record(B, info, lane):
+    """Issue 202: the must level's sites held free (info["small"]["lane"]) per must track: its layer, the side it leaves
+    by, the held sites beside its strips at its class width, their cost (a site two tracks share counted with each)."""
+    held = {tuple(s) for s in info["small"]["lane"]["sites"]}
+    tracks = {}
+    for n, p in sorted(info["small"]["paths"].items()):
+        if not B.balls[n].must or not p.get("nodes"):
+            continue
+        nd = [tuple(q) for q in p["nodes"]]
+        start = p["thin"] if p.get("thin") is not None else len(nd)
+        mine = set()
+        for a, b in zip(nd[start:], nd[start + 1:]):
+            mine |= {s for s in B.flank(p["layer"], min(a, b), max(a, b))[0] if s in held}
+        tracks[n] = {"layer": p["layer"], "side": B.rim_sides(p["layer"], nd[-1]) or None, "sites": sorted(list(s) for s in mine),
+                     "cost": round(sum(max(1, lane["w"].get(s, 0)) for s in mine) * lane["coef"], 3)}
+    return dict(info["small"]["lane"], held=len(held), tracks=tracks)
+
+
 def want_free(B, fx, vias):
     """Issue 188 "guided": the via sites the small supplies' class-width tracks of fx (small_fix) want free: each strip of
     a path past its thin start whose sides would hold more vias than its width leaves room for (data.max_vias) wants its
@@ -2795,6 +2948,9 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     # every other real ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
     # takes part as a via-only ball: it keeps a corner site of its own, which the must tracks' sides then do not take
     # (without them the count with the must tracks fixed had no solution at all on the RK3568 copy: K209)
+    lane = None
+    if P.cost.get("lane_site"):                              # issue 202: the sites' weights before the kinds change
+        lane = {"coef": P.cost["lane_site"], "w": lane_weights(B, must, set(ghosts_ or ()))}
     saved, vianeed = {}, []
     for n, b in B.balls.items():
         if n in must or b.kind == "plane":
@@ -2804,10 +2960,12 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
             vianeed.append(n)
         elif b.kind in ("signal", "placeholder"):
             saved[n], b.kind = b.kind, "nc"
+    B._lane = lane
     try:
         raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan,
                                small={"count": len(must & set(placed)) + len(vianeed)})
     finally:
+        B._lane = None
         for n, k in saved.items():
             B.balls[n].kind = k
     rec.update({k: info_m[k] for k in ("status", "message", "seconds", "vars", "cons")}, must=len(must))
@@ -2816,6 +2974,8 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
     B._small = small_fix(B, {n: r for n, r in raw_m.items() if n in must}, info_m)      # the must supplies alone are kept
     rec.update({k: info_m["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=len([n for n in must if (raw_m.get(n) or {}).get("layer")]),
                kept=len(B._small["balls"]))
+    if lane is not None:
+        rec["lane"] = lane_record(B, info_m, lane)
     raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
     c2["out"] = out(raw_c2)
     rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"], "status": c2["status"],

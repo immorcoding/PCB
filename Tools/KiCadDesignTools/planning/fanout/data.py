@@ -79,6 +79,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     thin = 150.0                     # (issue 178) per ball of a [[track]] wide = "unit" entry that leaves as a narrow
                                      # track: below split and a capacitor, above every other cost
+    small_tight = 0.0                # (issue 188) per strip between two vias a best-effort small supply passes
+                                     # (small_first = "must"; 0: none, no flow of their own; K210)
+    lane_site = 0.0                  # (issue 202) small_first = "must": the must level weighs each via site some must
+                                     # track's class width needs free (on any layer: once) by this times the number of
+                                     # other balls with that site among their candidates (at least 1), above the thin
+                                     # starts and the length, below the class width; 0: as before
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
@@ -213,7 +219,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the field's sites and closes none of ring 1's slots on the pad layer; on the
                                      # other layers it closes the lattice point it stands on); offered only inside the
                                      # BGA's rule area, at least the via's radius plus the clearance from its edge
-    pair_gap = 0.15                  # (issue 161) the gap of a differential pair's two tracks inside the rule area:
+    empty_sites = true               # (issue 206) a position of the field without a ball is a via site (c, r, 0) for
+                                     # the plane and via-only balls straight beside it (a straight dog-bone, one via
+                                     # there at most; the via a pad there on the pad layer, its lattice point closed on
+                                     # the others); a must track's strip that wants no via at its sides (0.4 at 0.65
+                                     # mm) may keep only the side beside two empty positions free, the other side's
+                                     # via then 1.5 pitches from them (ext_side; their strip takes nothing else).
+                                     # Absent / false: as before
+    pair_gap = 0.15                 # (issue 161) the gap of a differential pair's two tracks inside the rule area:
                                      # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
                                      # issue 181: never `wide`) plus this, where the strips have the room (geometry
                                      # step), and what the check holds the two ends to. Absent: track + clearance
@@ -435,7 +448,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
-        "small_tight": 0.0}              # issue 188, fourth round: per strip between two vias a best-effort small supply
+        "small_tight": 0.0,
+        "lane_site": 0.0}                # issue 202: per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
@@ -634,7 +648,10 @@ class Bga:
         return table["x" if abs(width - self.px) < 1e-9 else "y"]
 
     def feed(self, layer, site):
-        """The nodes a via at `site` can start from on a layer that is not the pad layer."""
+        """The nodes a via at `site` can start from on a layer that is not the pad layer (issue 206: a via on an empty
+        position, (c, r, 0), its own lattice point)."""
+        if len(site) == 3:
+            return [(site[0], site[1])]
         i, j = site
         return [(i - 1, j - 1), (i, j - 1), (i - 1, j), (i, j)]
 
@@ -913,6 +930,10 @@ def load(board_dir, fan_path=None, geo=None):
     if isinstance(st_, bool) or not isinstance(st_, (int, float)) or st_ < 0:
         raise FanError("%s: [cost] small_tight = %r (a number >= 0)" % (fan_path, st_))
     P.cost["small_tight"] = float(st_)
+    ls_ = P.cost["lane_site"]                                # issue 202
+    if isinstance(ls_, bool) or not isinstance(ls_, (int, float)) or ls_ < 0:
+        raise FanError("%s: [cost] lane_site = %r (a number >= 0)" % (fan_path, ls_))
+    P.cost["lane_site"] = float(ls_)
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
@@ -1006,7 +1027,7 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1325,10 +1346,31 @@ def _bga(P, ref, spec, geo, fan):
     if not isinstance(outward, bool):
         raise FanError("%s: outward = %r (true or false)" % (where, outward))
     B.out_sites = {}                                         # issue 161: outward site -> its ball
+    # issue 206: an empty ball position of the field (no ball of any kind there) as a via site (c, r, 0) for the balls
+    # straight beside it that need a via (one pitch, a straight dog-bone; one via at most): plane and via-only balls,
+    # and (second round) signals, placeholders and track balls, whose track then starts at that point (not a pair's
+    # ball, not a wide = "unit" one: taken off below)
+    es_ = spec.get("empty_sites", False)
+    if not isinstance(es_, bool):
+        raise FanError("%s: empty_sites = %r (true or false)" % (where, es_))
+    B.empty_sites = {}                                       # (c, r, 0) -> the balls that may use it
+    if es_:
+        for c_ in range(B.ncol):
+            for r_ in range(B.nrow):
+                if (c_, r_) in B.at:
+                    continue
+                who = sorted(B.at[(c_ + dx, r_ + dy)] for dx, dy in OUT.values() if (c_ + dx, r_ + dy) in B.at and
+                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via", "signal", "placeholder", "track"))
+                if who:
+                    B.empty_sites[(c_, r_, 0)] = who
+    e_of = {}
+    for k_, who in sorted(B.empty_sites.items()):
+        for n_ in who:
+            e_of.setdefault(n_, []).append(k_)
     for b in B.balls.values():
         if b.kind == "nc":
             continue
-        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}]
+        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}] + e_of.get(b.name, [])
         if b.kind == "plane" and outward and B.area_rect is not None and B.ring(b.c, b.r) == 1:
             for side, (dx, dy) in OUT.items():
                 q = (b.c + dx, b.r + dy)
@@ -1356,7 +1398,7 @@ def _bga(P, ref, spec, geo, fan):
     # via: its copper and the clearance, or its hole and the hole to copper)
     need = max(via + s, via / 2 + hole / 2 + h2c)
     B.clash = []
-    outs = sorted(B.out_sites)
+    outs = sorted(set(B.out_sites) | set(B.empty_sites))      # issue 206: the empty positions' sites too
     for k, o in enumerate(outs):
         ox, oy = B.via_xy(o)
         near = [(i, j) for i in range(o[0] - 1, o[0] + 3) for j in range(o[1] - 1, o[1] + 3) if 0 <= i <= B.ncol and 0 <= j <= B.nrow]
@@ -1482,6 +1524,14 @@ def _bga(P, ref, spec, geo, fan):
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
             B.pair_base[p[0]] = B.pair_base[n[0]] = base
+    no_e = {n for pq in B.pairs for n in pq} | {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
+    for k_ in sorted(B.empty_sites):                         # issue 206: no empty position for a pair or a wide unit
+        if no_e & set(B.empty_sites[k_]):
+            for n_ in no_e & set(B.empty_sites[k_]):
+                B.balls[n_].sites = [s for s in B.balls[n_].sites if s != k_]
+            B.empty_sites[k_] = [n_ for n_ in B.empty_sites[k_] if n_ not in no_e]
+            if not B.empty_sites[k_]:
+                del B.empty_sites[k_]
     for a, b2 in B.pairs:
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
@@ -1663,6 +1713,42 @@ def max_vias(B, width, strip):
         if strip - n * keep - (2 - n) * s / 2 >= width - 1e-9:
             return n
     return -1
+
+
+def ext_side(B, layer, a, b, width):
+    """Issue 206: a strip (a, b) of an inner layer beside a row (column) of empty ball positions: when the two
+    positions beyond one of its flank sites hold no ball (empty_sites on), a track `width` wide fits between the other
+    flank's via and a via at those empty positions (1.5 pitches: the strip and half a pitch more, less what each via
+    keeps from a track's edge) with that flank site free. -> [(the flank site that must stay free, the strip between
+    the two empty positions)] (none, one or two)."""
+    if not B.empty_sites or layer == B.pad_layer:
+        return []
+    R = B.rules
+    keep = max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
+    fl, w_ = B.flank(layer, a, b)
+    if 1.5 * w_ - 2 * keep < width - 1e-9:
+        return []
+    if b[0] != a[0]:                                         # east-west: the sites above and below
+        sides = [(fl[0], (a[0], a[1] - 1), (a[0] + 1, a[1] - 1)), (fl[1], (a[0], a[1] + 1), (a[0] + 1, a[1] + 1))]
+    else:                                                    # north-south: the sites left and right
+        sides = [(fl[0], (a[0] - 1, a[1]), (a[0] - 1, a[1] + 1)), (fl[1], (a[0] + 1, a[1]), (a[0] + 1, a[1] + 1))]
+    out = []
+    for s_, p, q in sides:
+        if all(0 <= x[0] < B.ncol and 0 <= x[1] < B.nrow and x not in B.at for x in (p, q)):
+            out.append((s_, (min(p, q), max(p, q))))
+    return out
+
+
+def empty_cross(B, name, s):
+    """Issue 206: the pad-layer strip a straight dog-bone from ball `name` to the empty position s = (c, r, 0) beside it
+    crosses (the side the two positions' cells share), as (lower, higher)."""
+    b = B.balls[name]
+    dc, dr = s[0] - b.c, s[1] - b.r
+    if dc:
+        i = b.c + 1 if dc > 0 else b.c
+        return ((i, b.r), (i, b.r + 1))
+    j = b.r + 1 if dr > 0 else b.r
+    return ((b.c, j), (b.c + 1, j))
 
 
 def ball_joins(B):

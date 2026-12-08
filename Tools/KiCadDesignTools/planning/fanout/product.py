@@ -132,6 +132,8 @@ def start_angle(B, L, name, n):
     b = B.balls[name]
     if L == B.pad_layer:
         return {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    if len(b._site) == 3:                                    # issue 206: a via on the node itself (nothing else passes it)
+        return 1
     return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[b._site]
 
 
@@ -215,12 +217,14 @@ def trace(B, L, name, nodes, site):
     n = nodes[0]
     if L == B.pad_layer:
         came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    elif len(site) == 3:                                     # issue 206: from a via on its first point, straight
+        came = None
     else:
         came = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(site)]
     out = []
     for i, n in enumerate(nodes):
         to = step[nodes[i + 1][0] - n[0], nodes[i + 1][1] - n[1]] if i + 1 < len(nodes) else SIDE_ANG[_side_key(B, L, n)]
-        out.append((n, came, to))
+        out.append((n, (to + 4) % 8 if came is None else came, to))
         came = (to + 4) % 8
     return out
 
@@ -728,6 +732,8 @@ def _build_bga(P, B, R):
         if r.get("site"):
             s = tuple(r["site"])
             d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
+            if s in B.empty_sites:                           # issue 206: on an empty ball position
+                d["via"]["empty"] = True
             by_site[s].append(name)
             b._site = s
         if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
@@ -793,6 +799,8 @@ def _build_bga(P, B, R):
               "nc": sum(b.kind == "nc" for b in B.balls.values()), "out": len(movers) - len(left), "left": len(left),
               "by_layer": {L: by_layer.get(L, 0) for L in B.layers}, "vias": len(vias),
               "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}
+    if B.empty_sites:                                        # issue 206: the vias on empty ball positions
+        totals["empty_vias"] = sum(1 for s in by_site if s in B.empty_sites)
     channels = []
     for c in B.channels:
         rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
@@ -1192,7 +1200,7 @@ def verify(P, prod):
             if d["via"]:
                 s = tuple(d["via"]["site"])
                 at_site[s].append(n)
-                if s not in b.corners() and B.out_sites.get(s) != n:
+                if s not in b.corners() and B.out_sites.get(s) != n and n not in B.empty_sites.get(s, ()):
                     say("ball %s: via site %s is not at one of its corners (nor its outward site)" % (n, s))
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
@@ -1301,6 +1309,8 @@ def verify(P, prod):
                 say("reserved rectangle of %s: its list of vias does not match the vias" % r["net"])
         # strips: tracks through each against its capacity; no pad-layer track over a via
         vias = set(at_site)
+        e_start = {(d["layer"], tuple(d["via"]["site"][:2])) for d in D["balls"].values()     # issue 206
+                   if d["layer"] and d["via"] and len(d["via"]["site"]) == 3 and d["layer"] != B.pad_layer}
         use = collections.Counter()
         filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
                   for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")
@@ -1324,8 +1334,10 @@ def verify(P, prod):
                 near = [x for n_ in (a, b2) for x in B.rim_out(n_) if x in vias]
                 if near:
                     cap = min(cap, B.in_caps["x" if abs(width - B.px) < 1e-9 else "y"][len(near)])
-            elif (a[0], a[1], 0) in vias or (b2[0], b2[1], 0) in vias:
+            elif ((a[0], a[1], 0) in vias and (L, a) not in e_start) or ((b2[0], b2[1], 0) in vias and (L, b2) not in e_start):
                 cap = 0                                      # issue 161: the node an outward via stands on
+            elif (L, a) in e_start or (L, b2) in e_start:
+                cap = 1                                      # issue 206: its own track out of a via on an empty position
             if L == B.pad_layer and (a, b2) in tie_strips:
                 say("%s strip %s-%s: %d track(s) through the strip of a tie" % (L, a, b2, k))
             elif (L, a, b2) in filled:                       # issue 178: the track between two joined vias
@@ -1429,6 +1441,8 @@ def verify_small(B, D, vias):
         for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
             fl, width = B.flank(L, min(a, c), max(a, c))
             k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
+            if k > most and most == 0 and any(s_ not in vias for s_, _ in data.ext_side(B, L, min(a, c), max(a, c), sm["width"])):
+                continue                                     # issue 206: beside empty positions, that side free
             if k > most:
                 out.append("small supply %s: at %g through %s-%s on %s between %d vias (its width has room beside %d)" % (
                     n, sm["width"], list(a), list(c), L, k, most))
@@ -1696,6 +1710,11 @@ def report(P, prod, problems=()):
                 w("  必保（must）%d 球：%s" % (len(Q["must"]["balls"]), "全部到本级线宽" if not Q["must"]["short"] else "没到本级线宽的：" + "，".join(
                     "%s（%s）" % (t["ball"], "挡它的过孔 " + "、".join(t["held_by"]) if t.get("held_by") else t.get("why", "-"))
                     for t in Q["must"]["short"])))
+            if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
+                LN = lv["lane"]
+                w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(
+                    "%s %s 朝 %s 空 %d 个（%s）" % (n, t["layer"], t["side"] or "-", len(t["sites"]), " ".join("(%d,%d)" % tuple(s) for s in t["sites"]) or "-")
+                    for n, t in LN["tracks"].items()))
             G_ = lv.get("guided")
             if G_:
                 w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (
