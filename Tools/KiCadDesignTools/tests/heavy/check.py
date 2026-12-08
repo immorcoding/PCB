@@ -69,25 +69,28 @@ def main(argv):
         # 1. priority and affinity of the child, read by the child itself
         normal_priority()
         p = probe()
-        if p["priority"] != heavy.BELOW_NORMAL or p["affinity"] != 0xF:
-            fails.append("child priority 0x%X, affinity 0x%X; expected 0x4000, 0xF" % (p["priority"], p["affinity"]))
+        want = heavy._mask(heavy.CORES)                      # the slot the run held (issue 190): 0xF in slot 0
+        if p["priority"] != heavy.BELOW_NORMAL or p["affinity"] != want:
+            fails.append("child priority 0x%X, affinity 0x%X; expected 0x4000, 0x%X (slot %d)"
+                         % (p["priority"], p["affinity"], want, heavy._slot))
         if not p["token"]:
             fails.append("the child got no lock token")
         # 2. re-entrancy
-        before = os.path.exists(heavy.LOCK_FILE) and heavy._holder().get("token")
         with heavy.HeavyLock("bench", wait=0):
+            mine = heavy.slot_file(heavy._slot)                # this run's slot (issue 190); free before, free after
+            held = heavy._holder(heavy._slot).get("token")
             with heavy.HeavyLock("bench nested", wait=0):
                 r = heavy.run([PY, "-c", TAKE], cwd=paths.REPO, text=True)
                 if r.returncode != 0 or "taken" not in r.stdout:
                     fails.append("a child of the holder could not take the lock: exit %d %s" % (r.returncode, heavy._tail(r.stderr)))
-                r = heavy.run([PY, "-c", TAKE], cwd=paths.REPO, text=True, env={heavy.TOKEN_VAR: ""})
+                r = heavy.run([PY, "-c", TAKE], cwd=paths.REPO, text=True,     # a stranger on this slot's file alone
+                              env={heavy.TOKEN_VAR: "", "PCB_HEAVY_LOCK": mine, "PCB_HEAVY_SLOTS": "1"})
                 if r.returncode == 0 or "another heavy run holds" not in r.stderr:
                     fails.append("a child without the token took the lock: exit %d %s" % (r.returncode, r.stdout.strip()))
-            if not os.path.exists(heavy.LOCK_FILE):
+            if heavy._holder(heavy._slot).get("token") != held or not held:
                 fails.append("the nested exit removed the lock")
-        after = os.path.exists(heavy.LOCK_FILE) and heavy._holder().get("token")
-        if after != before:
-            fails.append("lock file after the run: %r, before: %r" % (after, before))
+        if not os.environ.get(heavy.TOKEN_VAR) and os.path.exists(mine) and heavy._holder(heavy._slot).get("token") == held:
+            fails.append("the slot's lock file %s is still this run's after the run" % mine)
         # 3. exit codes: ran vs failed to run
         try:
             heavy.run([PY, "-c", "import sys; sys.exit(3)"], check=True)
