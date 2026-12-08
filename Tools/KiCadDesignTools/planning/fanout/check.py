@@ -117,6 +117,15 @@ inside the ball field by width and layer, the share below the entry's width ("be
 and at it or wider, the widths where its tracks cross the rule area's edge (the median in all), and with the
 assignment (fan_assign.json) how many balls it left narrow ("thin"; compare_runs: more is worse); [reference.<ref>]
 small (in_field: the share at the width; exit: the exit median) beside it.
+Issue 188, only with [solve] small_first: `steps` lets a small supply of that level change its width twice when each
+change is wider and the second lies within its entry's exit_from pitches of the ball field's edge (or outside it: its
+thin start, its class width, its exit widening); with small_first = "must" a small supply's track may change its
+width any number of times (the geometry's post-pass widen_small widens each piece as far as the copper beside it
+allows); listed, not judged ("practice.small_first"): the length of their
+tracks inside the ball field per width class (< 0.12, 0.12-0.2, 0.2-0.3, 0.3-0.5, > 0.5) and its share, the share at
+0.2 or wider ("at_02"; compare_runs: smaller is worse; the share below 0.12 larger is worse), the pieces crossing the
+field's edge and those at least 0.4 wide ("edge04"; compare_runs: fewer is worse); [reference.<ref>] small = {share,
+edge04} beside them.
 Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
 45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
 in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]
@@ -401,6 +410,10 @@ def load(board_dir, board_path=None, fan=None):
            "rules": dict(pr.geo_rules(), hole_clr=pr.hole_clr)}
     geo["parts"] = board_parts(b)                            # issue 76: the capacitors' parts, as the board has them
     P = data.load(cfg.dir, fan_path, geo=geo)
+    for B in P.bgas.values():                                # issue 188 (D): spare balls are on the board as signals
+        for x in B.balls.values():
+            if x.spare:
+                x.kind = "signal"
     decls = cfg.get("pairs.group", [])
     try:
         len_rules.check_pairs(decls, [l.L for l in cfg.layers])
@@ -1042,6 +1055,11 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 # issue 178: a [[track]] wide = "unit" track with exit_width may change twice, the second time wider,
                 # outside the via field (its exit widening)
                 second_exit = n == 2 and x.kind == "track" and bool(x.exit_w) and runs[2][0] > runs[1][0] + WTOL and outside(joints[2], field)
+                if x.small and n == 2:                           # issue 188: a small supply of the small level: from its thin
+                    edge_ = (C[0] - B.ncol * B.px / 2, C[1] - B.nrow * B.py / 2, C[0] + B.ncol * B.px / 2, C[1] + B.nrow * B.py / 2)
+                    deep = x.exit_from * B.px + 2 * WTOL         # start to its class width, then its exit widening within
+                    second_exit = runs[1][0] > runs[0][0] + WTOL and runs[2][0] > runs[1][0] + WTOL and joints[2] is not None and \
+                        min(joints[2][0] - edge_[0], edge_[2] - joints[2][0], joints[2][1] - edge_[1], edge_[3] - joints[2][1]) <= deep
                 in_pair = bool(B.pair_base.get(name))
                 if in_pair:                                      # issue 181: per pair its tracks' widths
                     pair_w.setdefault(name, []).append([r4(r[0]) for r in runs])
@@ -1052,6 +1070,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
+                if x.small and P.solve["small_first"] == "must":     # issue 188, fifth round: widen_small's pieces
+                    second_exit = True
                 if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
                                           "pos": pt(runs[1][2])})
@@ -1105,6 +1125,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                    "touch": cap_res["touch"], "stub": cap_res["stub"]}
     if any(x.kind == "track" and x.unit for x in B.balls.values()):     # issue 178: listed, not judged
         res["practice"]["small"] = small_item(B, cu, rect, plan)
+    if any(x.kind == "track" and x.small for x in B.balls.values()):    # issue 188: listed, not judged
+        res["practice"]["small_first"] = small_first_item(B, cu)
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
@@ -1452,6 +1474,35 @@ def small_item(B, cu, rect, plan=None):
     return out
 
 
+def small_first_item(B, cu):
+    """Issue 188, listed, not judged: the nets of the small level's supplies on the board, on their entries' layers (not
+    the pad layer): inside the ball field (the ball positions widened by half a pitch) their length per width class
+    (geometry.CLASSES) and its share, the share at 0.2 or wider ("at_02", analysis.compare_runs: smaller is worse), the
+    pieces that cross the field's edge ("edge") and those at least 0.4 wide ("edge04", compare_runs: fewer is worse)."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    C = B.centre
+    field = (C[0] - B.ncol * B.px / 2, C[1] - B.nrow * B.py / 2, C[0] + B.ncol * B.px / 2, C[1] + B.nrow * B.py / 2)
+    nets = sorted({x.net for x in B.balls.values() if x.kind == "track" and x.small})
+    cls, edge, edge04 = collections.Counter(), 0, 0
+    for net in nets:
+        own = {L for x in B.balls.values() if x.kind == "track" and x.net == net for L in x.layers}   # not a capacitor's stub
+        for k in cu.by_net[net]["s"]:
+            _, lay, a, c, tw = cu.segs[k]
+            if lay == B.pad_layer or lay not in own:
+                continue
+            if outside(a, field) != outside(c, field):
+                edge += 1
+                edge04 += tw >= 0.4 - WTOL
+            part = geometry._clip(a, c, field)
+            if part:
+                cls[geometry.width_class(tw)] += math.hypot(c[0] - a[0], c[1] - a[1]) * (part[1] - part[0])
+    tot = sum(cls.values())
+    return {"field_mm": r4(tot), "mm": {k: r4(cls.get(k, 0.0)) for k in geometry.CLASSES},
+            "share": {k: round(cls.get(k, 0.0) / tot, 4) if tot else None for k in geometry.CLASSES},
+            "at_02": round(sum(cls.get(k, 0.0) for k in geometry.CLASSES[2:]) / tot, 4) if tot else None,
+            "edge": edge, "edge04": edge04}
+
+
 def compare(got, ref):
     """Issue 161: the board's numbers beside a reference board's ([reference.<ref>]): a row per number given there, the
     references' values and whether the board's differs much (outside the references' range widened by tol, relative,
@@ -1483,6 +1534,11 @@ def compare(got, ref):
     for k, name, ours in (("in_field", "小电源球区内达到 width 的长度占比", sm.get("at_width")), ("exit", "小电源出口线宽中位", sm.get("exit_median"))):
         if k in ref.get("small", {}):                        # issue 178
             row(name, ours, ref["small"][k], count=False)
+    sf = got.get("small_first") or {}
+    for k, name, ours, cnt in (("share", "小电源球区内 0.2 及以上的长度占比", sf.get("at_02"), False),
+                               ("edge04", "小电源到球区边至少 0.4 的条数", sf.get("edge04"), True)):
+        if k in ref.get("small", {}) and sf:                 # issue 188
+            row(name, ours, ref["small"][k], count=cnt)
     return {"boards": ref["boards"], "tol": ref["tol"], "rows": rows, "far": sum(1 for r in rows if r["far"])}
 
 
@@ -1588,6 +1644,11 @@ def report(res):
                     w("  %s：球区内 %.3f mm（%s），低于 %g 的占 %s；出口 %s" % (
                         net, r["field_mm"], "，".join("%s: %.3f" % kv for kv in r["widths"].items()) or "-", r["width"],
                         "%.1f%%" % (100 * r["below"]) if r["below"] is not None else "-", " / ".join("%g" % v for v in r["exit"]) or "-"))
+            if X.get("small_first"):                         # issue 188
+                S_ = X["small_first"]
+                pc = lambda v: "-" if v is None else "%.1f%%" % (100 * v)
+                w("小电源（小电源一级）：球区内 %.3f mm，各宽度档 %s；0.2 及以上 %s；过球区边 %d 段，其中至少 0.4 的 %d 段" % (
+                    S_["field_mm"], "，".join("%s %s" % (k, pc(v)) for k, v in S_["share"].items()), pc(S_["at_02"]), S_["edge"], S_["edge04"]))
         if D.get("power"):                                       # issue 196: one line per supply
             from Tools.KiCadDesignTools.planning.fanout import neck
             neck.report(w, D["power"])
