@@ -208,6 +208,20 @@ def rect_of(poly):
     return Box(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2), (e1[0] / l1, e1[1] / l1), (e2[0] / l2, e2[1] / l2), l1 / 2, l2 / 2)
 
 
+def poly_dist(a, b):
+    """Issue 186: the distance between two polygons (0 when they meet)."""
+    if any(in_poly(p, b) for p in a) or any(in_poly(p, a) for p in b):
+        return 0.0
+    return min(seg_seg(p, q, r, t) for p, q in zip(a, a[1:] + a[:1]) for r, t in zip(b, b[1:] + b[:1]))
+
+
+def hull_box(pts):
+    """Issue 186: the axis-aligned rectangle round points (four corners)."""
+    x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    x1, y1 = max(p[0] for p in pts), max(p[1] for p in pts)
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
 def path_len(path):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
 
@@ -237,8 +251,8 @@ def octo(c, s):
 class Grid:
     """The squares (a quarter pitch) over the ball field and two pitches round it, BGA-centre mm."""
 
-    def __init__(self, B):
-        self.c = min(B.px, B.py) / 4.0
+    def __init__(self, B, cell=None):
+        self.c = cell or min(B.px, B.py) / 4.0
         self.x0 = -(B.ncol / 2.0 + 2) * B.px
         self.y0 = -(B.nrow / 2.0 + 2) * B.py
         self.nx = int(math.ceil(-2 * self.x0 / self.c))
@@ -316,7 +330,8 @@ def build(P, B):
     lane = max(0.0, min(B.px, B.py) / 2 - B.track / 2 - clr / 2)     # the farthest a lane stands from its edge's line
     track_keep = clr + B.track / 2 + lane
     pitch = min(B.px, B.py)
-    G = Grid(B)
+    gap = cp["gap"]                                          # issue 186, third round: pad-copper gap, not courtyards
+    G = Grid(B, min(min(B.px, B.py) / 4.0, gap / 2.0) if gap else None)
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
@@ -477,7 +492,7 @@ def build(P, B):
                             base_cost += diag
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
                             cost = base_cost + P.cost["cap_stub"] * (L + glen)
-                            key = (S, S2)
+                            key = (S, S2, kind) if gap else (S, S2)   # with gap: the stubs kept beside the rest
                             h = heaps[key]
                             n_push += 1
                             item = (-round(cost, 6), -n_push, (theta, org, S, kind, L, S2, gkind, gpath, glen, (sx, sy), pc))
@@ -491,7 +506,7 @@ def build(P, B):
         for S0 in sorted(per_site):
             got, per_key = 0, collections.Counter()
             for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
-                if PER_SITE is not None and got >= PER_SITE:
+                if PER_SITE is not None and got >= PER_SITE * (3 if gap else 1):
                     break
                 if KEEP is not None and per_key[key] >= KEEP:
                     continue
@@ -504,6 +519,8 @@ def build(P, B):
                 rp0, gp0, court0 = shapes[theta]
                 rp, gp = rp0.moved(org), gp0.moved(org)
                 court = [(org[0] + x, org[1] + y) for x, y in court0]
+                if gap:                                      # the body is the pads' envelope
+                    court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
                 rpath = [pc, sxy] if kind == "stub" else None
                 rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen,
                              widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
@@ -513,7 +530,12 @@ def build(P, B):
                     why["in the outer signal rings"] += 1
                     continue
                 rec["court_box"] = rect_of(court)
-                cells = G.poly_cells(rec["court"], rec["court_box"])
+                if gap:                                      # the envelope half the gap wider: two parts' squares apart
+                    env = rec["court_box"]
+                    big = Box(env.c, env.u, env.v, env.hu + gap / 2, env.hv + gap / 2)
+                    cells = G.poly_cells(big.corners(), big)
+                else:
+                    cells = G.poly_cells(rec["court"], rec["court_box"])
                 if cells is None:
                     why["outside the grid"] += 1
                     continue
@@ -522,7 +544,7 @@ def build(P, B):
                     path = rec[pad]["path"]
                     if path:
                         for a, b in zip(path, path[1:]):
-                            sc = G.seg_cells(a, b, rec["width"] / 2)
+                            sc = G.seg_cells(a, b, rec["width"] / 2 + (gap / 2 if gap else 0.0))
                             if sc is None:
                                 cells = None
                                 break
@@ -574,6 +596,16 @@ def widen(C, t_i):
         C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
     T.setdefault("widened", True)
     return len(C.cands) - n0
+
+
+def _envelope(rp, gp):
+    """Issue 186, third round: the rectangle round both pads in the rail pad's axes (the body with [caps] gap)."""
+    pts = [rp.local(q) for q in rp.corners() + gp.corners()]
+    u0, u1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    v0, v1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    cu, cv = (u0 + u1) / 2, (v0 + v1) / 2
+    c = (rp.c[0] + cu * rp.u[0] + cv * rp.v[0], rp.c[1] + cu * rp.u[1] + cv * rp.v[1])
+    return Box(c, rp.u, rp.v, (u1 - u0) / 2, (v1 - v0) / 2)
 
 
 def _cost(P, rp, gp, rail_xy, depth):

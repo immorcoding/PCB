@@ -956,6 +956,16 @@ def verify_caps(B, D, say):
                     say("caps: %s: ball %s's path on %s runs under it" % (r["ref"], n, K["layer"]))
             if B.balls[n].kind == "placeholder" and d.get("via") and caps.in_poly(tuple(d["via"]["pos"]), court):
                 say("caps: %s: placeholder %s's planned via inside its courtyard" % (r["ref"], n))
+    gap = (K.get("values") or {}).get("gap")
+    if gap:                                                  # issue 186, third round: the pads of two parts gap apart
+        boxes = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in K["placed"]]
+        for i, (ra, pa) in enumerate(boxes):
+            for rb, pb in boxes[i + 1:]:
+                if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) > 4.0:
+                    continue
+                d = min(x.seg_dist(q0, q1) for x in pa for y in pb for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
+                if d < gap - 1e-6:
+                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, gap))
     rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
     for i, (ra, pa) in enumerate(rects):
         ba = caps.rect_of(pa)

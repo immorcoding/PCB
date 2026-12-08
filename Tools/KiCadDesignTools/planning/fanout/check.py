@@ -437,6 +437,10 @@ def caps_item(P, B, b, cu, rect, fail):
             absent.append(c["ref"])
             continue
         court = [tuple(p) for p in (f.get("crt") or [])]
+        if P.caps["gap"]:                                    # issue 186, third round: the body is the pads' envelope
+            pp_ = [q for p in b.by_ref.get(c["ref"], []) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[3])])]
+            if pp_:
+                court = caps.hull_box(pp_)
         courts.append((c["ref"], court))
         rec = {"ref": c["ref"], "pos": pt(f["pos"]), "rot": f["rot"], "pads": []}
         for p in b.by_ref.get(c["ref"], []):
@@ -485,6 +489,18 @@ def caps_item(P, B, b, cu, rect, fail):
         if len(pads) > P.caps["per_via"][role]:
             fail["caps"].append({"ref": pads[0].split(".")[0], "what": "%d capacitor pads on one %s via (per_via %d): %s" % (
                 len(pads), role, P.caps["per_via"][role], " ".join(pads)), "pos": pt(cu.vias[k_][1])})
+    if P.caps["gap"]:                                        # issue 186, third round: pad copper gap apart instead
+        box4 = lambda p: [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])]
+        pads_of = {c["ref"]: [[tuple(q) for q in (p.poly or box4(p))] for p in b.by_ref.get(c["ref"], [])]
+                   for c in B.cap_parts if c["ref"] not in absent}
+        refs_ = sorted(pads_of)
+        for i, ra in enumerate(refs_):
+            for rb in refs_[i + 1:]:
+                d = min((caps.poly_dist(x, y) for x in pads_of[ra] for y in pads_of[rb]), default=9.0)
+                if d < P.caps["gap"] - 1e-3:
+                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, P.caps["gap"]),
+                                         "pos": pt(pads_of[ra][0][0])})
+        courts = []
     for i, (ra, pa) in enumerate(courts):
         A = caps.rect_of(pa)
         for rb, pb in courts[i + 1:]:

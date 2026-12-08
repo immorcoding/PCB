@@ -350,12 +350,16 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "backoff": "overlap", "culprits": 3,
         # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
         "per_via_free": None,
-        "rings": "cost"}             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings")
+        "rings": "cost",             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
+        # issue 186, third round: the pad-copper gap between two back-side parts instead of their courtyards (mm, None:
+        # courtyards), and the centre square (Chebyshev mm from the BGA centre) whose signal balls leave on no layer
+        # of the capacitors
+        "gap": None, "clear": None}
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear")
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
-REF_CAPS = ("placed", "in_pad", "touch", "stub")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
+REF_CAPS = ("placed", "in_pad", "touch", "stub", "pad_via")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
 REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm", "block_centres")     # issue 179: three; 187: block_centres
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
@@ -1301,6 +1305,21 @@ def _bga(P, ref, spec, geo, fan):
                 o = B.balls.get(B.at.get((c + dc, r + 1)))
                 if o is not None and o.kind == "plane" and o.net == b.net:
                     B.diag_cands.append((name, o.name, site))
+    # issue 186, third round, [caps] clear: inside that Chebyshev distance of the centre no signal or placeholder ball
+    # leaves on the capacitors' layer (a [[pin]] to that layer wins and is listed)
+    B.clear_off, B.clear_pinned = [], []
+    if P.caps["clear"] is not None and spec.get("cap"):
+        cl = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
+        for name in sorted(B.balls, key=_ref_key):
+            b = B.balls[name]
+            x, y = B.xy(b.c, b.r)
+            if b.kind not in ("signal", "placeholder") or cl not in b.layers or max(abs(x), abs(y)) > P.caps["clear"] + 1e-9:
+                continue
+            if b.pin and b.pin.get("layer") == cl:
+                B.clear_pinned.append(name)
+                continue
+            b.layers = [L for L in b.layers if L != cl]
+            B.clear_off.append(name)
     # pairs: the bases of board.toml [[pairs.group]] with each of their two nets on one signal ball of this BGA
     B.pairs, B.pair_base = [], {}
     by_net = {}
@@ -1460,6 +1479,11 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    for k in ("gap", "clear"):                               # issue 186, third round
+        if d[k] is not None and (isinstance(d[k], bool) or not isinstance(d[k], (int, float)) or d[k] <= 0):
+            raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
+        if d[k] is not None:
+            d[k] = float(d[k])
     if d["rings"] not in ("cost", "ban"):
         raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
     if d["backoff"] not in ("overlap", "path"):
