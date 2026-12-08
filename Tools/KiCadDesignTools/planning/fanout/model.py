@@ -189,16 +189,16 @@ class Lp:
                 self.rows.append(m), self.cols.append(v), self.vals.append(k)
         self.lo.append(lo), self.hi.append(hi)
 
-    def solve(self, limit, seed, threads, abs_gap):
+    def solve(self, limit, seed, threads, abs_gap, hard=False):
+        """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
+        limit in the presolve of a large model (K172)."""
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)              # "options passed to HiGHS verbatim"
-            res = milp(np.array(self.obj), constraints=LinearConstraint(a, self.lo, self.hi),
-                       integrality=np.array(self.integ), bounds=Bounds(self.lb, self.ub),
-                       options={"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
-                                "random_seed": int(seed), "threads": int(threads)})
+        args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
+                {"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
+                 "random_seed": int(seed), "threads": int(threads)})
+        res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
         if res.x is not None:
@@ -211,6 +211,43 @@ class Lp:
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
         return res.x, info
+
+
+class _Res:
+    """milp's result as Lp.solve reads it."""
+    def __init__(self, x, fun, dual, status, message):
+        self.x, self.fun, self.mip_dual_bound, self.status, self.message = x, fun, dual, status, message
+
+
+def _milp(obj, a, lo, hi, integ, lb, ub, options):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)              # "options passed to HiGHS verbatim"
+        res = milp(obj, constraints=LinearConstraint(a, lo, hi), integrality=integ, bounds=Bounds(lb, ub), options=options)
+    return res.x, res.fun, getattr(res, "mip_dual_bound", None), res.status, str(res.message)
+
+
+def _milp_child(args, q):
+    q.put(_milp(*args))
+
+
+HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
+
+
+def _milp_hard(args, limit):
+    """Issue 186: milp in a child process (spawn), killed at limit + HARD_GRACE. -> _Res (status 1, no x when killed)."""
+    import multiprocessing, queue
+    ctx = multiprocessing.get_context("spawn")
+    q = ctx.Queue()
+    p_ = ctx.Process(target=_milp_child, args=(args, q), daemon=True)
+    p_.start()
+    try:
+        out = q.get(timeout=float(limit) + HARD_GRACE)
+    except queue.Empty:
+        p_.terminate()
+        p_.join(5)
+        return _Res(None, None, None, 1, "time limit (killed at %.0f s)" % (float(limit) + HARD_GRACE))
+    p_.join(5)
+    return _Res(*out)
 
 
 def cost_bound(P, B):
@@ -822,6 +859,12 @@ LNS_RADIUS = 2.0        # issue 186: mm, the placed capacitors this near a short
 LNS_FREE = 15           # issue 186: a type's neighbourhood with more placed capacitors than this is not solved whole
 LNS_PER_TYPE = 8        # issue 186: insertions tried per short type (its cheapest candidates, at least a pitch apart)
 LNS_TRIES = 40          # issue 186: neighbourhood solves at most (per placing model)
+LNS_BUDGET = 180.0      # issue 186: seconds of all neighbourhood solves of one placing model together
+POLISH_BUDGET = 120.0   # issue 186: seconds of all cost windows together
+CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
+CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
+ROUND_TIME = 60.0       # issue 186: seconds of each solve of a round's placing model (the other parts held)
+BACKOFF_BUDGET = 2400.0  # issue 186: seconds of the "path" back-off's rounds; past it the nearest parts give way
 POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
 
 
@@ -835,7 +878,8 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     tries = 0
     tried = set()
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
-    while tries < LNS_TRIES:
+    t0 = time.time()
+    while tries < LNS_TRIES and time.time() - t0 < LNS_BUDGET:
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
         short = [t for t, T in enumerate(C.types) if any(k in cv for k in T["cands"]) and n_t[t] < len(T["refs"])]
@@ -866,7 +910,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
             if x_ is not None and n_of(x_) > n_of(best[0]):
                 best, better = (x_, i_), True
                 break
-            if tries >= LNS_TRIES:
+            if tries >= LNS_TRIES or time.time() - t0 >= LNS_BUDGET:
                 break
         if not better:
             break
@@ -902,7 +946,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         old = {cv[k]: M.lb[cv[k]] for k in ks}
         for k in ks:
             M.lb[cv[k]] = 1.0
-        x_, i_ = M.solve(secs, seed, threads, 0.5)
+        x_, i_ = M.solve(secs, seed, threads, 0.5, hard=True)
         for v, lb in old.items():
             M.lb[v] = lb
         steps.append(dict(i_, step=step, fixed=len(ks)))
@@ -912,7 +956,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         xw, iw = fixed_solve(warm, min(limit, WARM_TIME), "warm")
         if xw is not None:
             best = (xw, iw)
-    xa, ia = M.solve(limit, seed, threads, 0.5)              # (A)
+    xa, ia = M.solve(limit, seed, threads, 0.5, hard=True)              # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or n_of(xa) > n_of(best[0])):
@@ -933,7 +977,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
     proven = ia["status"] == 0 and xa is not None and bound == n
     M.obj = cost_obj                                         # (B)
     M.con(count, float(n), INF)
-    xb, ib = M.solve(limit, seed, threads, CAP_GAP)
+    xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True)
     steps.append(dict(ib, step="cost"))
     if xb is not None and n_of(xb) >= n:
         best = (xb, ib)
@@ -944,7 +988,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None):
         wins = collections.defaultdict(list)
         for k in ch:
             wins[int(math.floor(C.cands[k]["centre"][0] / POLISH_WINDOW)), int(math.floor(C.cands[k]["centre"][1] / POLISH_WINDOW))].append(k)
+        tp = time.time()
         for w_ in sorted(wins):
+            if time.time() - tp >= POLISH_BUDGET:
+                break
             ch = [k for k in keys if best[0][cv[k]] > 0.5]
             inside = set(wins[w_])
             x_, i_ = fixed_solve([k for k in ch if k not in inside], min(limit, LNS_TIME), "cost window %s" % (w_,))
@@ -2413,16 +2460,19 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
             near.append((2, d, k))
     cand = [k for _, _, k in sorted(near)][:CULPRIT_LIST]
     tests = 0
+    t0 = time.time()
+    lim = min(limit, CULPRIT_LIMIT)
     for size in range(1, min(P.caps["culprits"], len(cand)) + 1):
         for combo in itertools.combinations(cand[:CULPRIT_LIST - (size - 1)], size):
-            if tests >= CULPRIT_TESTS:
+            if tests >= CULPRIT_TESTS or time.time() - t0 >= CULPRIT_BUDGET:
+                B.cap_fix = cap_fix(C, chosen)
                 return [], tests, cand
             tests += 1
             ch2 = [k for k in chosen if k not in combo]
             B.cap_fix = cap_fix(C, ch2)
-            raw2, info2 = assign(P, B, share, set(placed), limit, True, plan)
+            raw2, info2 = assign(P, B, share, set(placed), lim, True, plan)
             if ghost:
-                back = X in _ghost_count(P, B, share, limit, placed, plan, raw2 or {}, info2.get("ties", []))
+                back = X in _ghost_count(P, B, share, lim, placed, plan, raw2 or {}, info2.get("ties", []))
             else:
                 back = is_out(raw2, X)
             if back:
@@ -2478,8 +2528,11 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
         rounds.append(row)
         X = lost[0] if lost else (glost[0] if glost else None)
-        if X is None or rnd == P.caps["rounds"]:
+        if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= BACKOFF_BUDGET:
+            if X is not None and rnd < P.caps["rounds"]:
+                row["budget"] = True                         # out of time: the nearest parts give way below
             break
+        t_r = time.time()
         refs = cap_refs(C, chosen)
         culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
         row.update(ball=X, tests=tests, listed=[refs.get(k) for k in listed])
@@ -2514,9 +2567,10 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         for k in ban:
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
-        placed2, pinfo2 = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), fix=others)
+        placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others)
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
         row["after"] = len(chosen)
+        row["seconds"] = round(time.time() - t_r, 1)
     for which in ("real", "placeholder"):                    # still short after the rounds: give way, nearest first
         while chosen:
             B.cap_fix = cap_fix(C, chosen)
