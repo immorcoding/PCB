@@ -49,6 +49,9 @@ Since issue 76 the back-side capacitors of [[bga.<ref>.cap]] are placed with the
 caps.py), the signals after them, moved back when the signals lose balls by them; the product's "capacitors" lists
 each one's place or why not (product.py). A capacitor not placed does not change the exit code.
 
+Since issue 187 a [[plane]] entry with `fill` has its empty via sites filled last, after everything above is decided
+(planning.fanout.fill: geometric, no solve; the product's "fill"); without the key nothing changes.
+
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
 cannot work with; 3 the product failed its own check (a defect of the tool).
@@ -56,7 +59,7 @@ cannot work with; 3 the product failed its own check (a defect of the tool).
 import json, os, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
-from Tools.KiCadDesignTools.planning.fanout import data, product
+from Tools.KiCadDesignTools.planning.fanout import data, fill, product
 
 WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
 
@@ -108,6 +111,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         if os.path.exists(raw_path):
             os.remove(raw_path)
     prod = product.build(P, raw)
+    fill.apply(P, prod)                 # issue 187: the vias filled in last (only with a [[plane]] fill entry)
     problems = product.verify(P, prod)
     text = product.report(P, prod, problems)
     with open(os.path.join(out, "fan_assign.json"), "w", encoding="utf-8", newline="\n") as f:
@@ -137,6 +141,10 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
             for net, s in D.get("planes", {}).items():
                 print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
                     net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))
+            for net, s in (D.get("fill") or {}).get("nets", {}).items():      # issue 187
+                print("  fill %s: %d vias added (%d -> %d), 2 x 2 block centres with a via %d -> %d of %d; not filled %s" % (
+                    net, s["added"], s["before"], s["after"], s["blocks_before"], s["blocks_after"], s["blocks"],
+                    ", ".join("%s %d" % kv for kv in s["not"].items()) or "none"))
             if D["left"]:
                 print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
         for p in problems:

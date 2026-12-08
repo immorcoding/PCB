@@ -41,7 +41,9 @@ Higher is better: nets built (busroute built.nets), a group's verdict ok, balls 
 status but blocked; fanout_check.json: each BGA's signal balls out of its rule area, balls_out), and (issue 179) per BGA
 and plane net the share of its pad-layer copper on the 45 degree lattice (practice.planes.<net>.on_lattice, fan_geom.json
 mesh.<net>.on_lattice), and (issue 76) the back-side capacitors placed (fanout_check.json practice.caps.placed,
-fan_assign.json capacitors.totals.placed; those reaching into the outer signal rings, in_rings, lower is better).
+fan_assign.json capacitors.totals.placed; those reaching into the outer signal rings, in_rings, lower is better), and
+(issue 187) the vias filled in and the 2 x 2 block centres holding a via (fan_assign.json / fan_geom.json
+fill.nets.<net>.added / blocks_after, fanout_check.json practice.planes.<net>.block_centres, practice.fill.on_board).
 Everything else
 (lengths, positions, slot lengths, text lines) is a plain measurement: listed when it differs, never "worse". A count
 missing on one side counts as 0.
@@ -249,6 +251,9 @@ def direction(f, key, x, y):
             return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.placed", key):                                 # issue 76
             return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.practice\.planes\..+\.block_centres", key) or \
+                re.fullmatch(r"bga\.[^.]+\.practice\.fill\.on_board", key):                         # issue 187
+            return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.caps\.in_rings", key):
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.practice\.small\.(all|nets\.[^.]+)\.below", key) or \
@@ -260,6 +265,8 @@ def direction(f, key, x, y):
             return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.small\.thin\.#", key):                                   # issue 178
             return LOWER
+        if re.fullmatch(r"bga\.[^.]+\.fill\.nets\.[^.]+\.(added|blocks_after)", key):          # issue 187
+            return HIGHER
         return LOWER if re.fullmatch(r"bga\.[^.]+\.capacitors\.totals\.in_rings", key) else None
     if name == "fan_geom.json":                           # issue 175: the geometry step's product, where a run has it
         if re.fullmatch(r"bga\.[^.]+\.steps\.[^.]+\.[^.]+\.changes", key):                         # issue 177
@@ -269,6 +276,8 @@ def direction(f, key, x, y):
         if re.fullmatch(r"bga\.[^.]+\.mesh\..+\.pieces", key):                                      # issue 179
             return LOWER
         if re.fullmatch(r"bga\.[^.]+\.mesh\..+\.on_lattice", key):
+            return HIGHER
+        if re.fullmatch(r"bga\.[^.]+\.fill\.nets\.[^.]+\.(added|blocks_after)", key):          # issue 187
             return HIGHER
         if re.fullmatch(r"bga\.[^.]+\.practice\.small\.(all|nets\.[^.]+)\.(below|thin)", key):     # issue 178
             return LOWER
