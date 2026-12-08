@@ -102,6 +102,14 @@ Issue 187, only for a BGA with a [[plane]] entry with `fill` (the assignment, fa
               per such net practice.planes.<net>.blocks / block_centres (2 x 2 blocks of its balls, those with a via of
               it at the centre; also for a net whose [reference.<ref>.planes.<net>] gives block_centres); compare_runs:
               fewer block centres is worse.
+Issue 196, only for a BGA with a [[block]] that has `neck`:
+  neck        a supply whose block (its region on the block's layer, planning.fanout.neck) leaves one of its vias in
+              the rule area without a way to the field's edge at least `neck` wide, the other nets' vias on the board
+              holed out at their own size (pad + clearance or hole + hole to copper) and the placeholders' planned
+              vias at the rule area's; one failure per supply (least width, which via, where, between what); "power"
+              lists every supply (a report line each).
+  placeholder also a placeholder the assignment left without a way out (user 2026-12-07: placeholders count like
+              signals).
 Issue 178, only for a BGA with a [[track]] wide = "unit" entry: `steps` lets such a track with exit_width change its
 width twice when the second change is wider and lies outside the via field (beyond the outermost via sites: its exit
 widening); listed, not judged ("practice.small"): per net and in all the length of its tracks on the entry's layers
@@ -145,7 +153,7 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill", "neck")     # issue 153: only for a BGA that uses them
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
@@ -154,7 +162,8 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "plan": "占位计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
          "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
-         "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔"}
+         "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔",
+         "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -550,6 +559,8 @@ def used_more(B):
         kinds.add("caps")                                   # issue 76
     if fill_nets(B):
         kinds.add("fill")                                   # issue 187
+    if getattr(B, "necks", None):
+        kinds.add("neck")                                   # issue 196
     return tuple(k for k in MORE if k in kinds)
 
 
@@ -916,6 +927,9 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             d = plan["balls"].get(n) or {}
             if x.kind != "placeholder":
                 continue
+            if not (d.get("layer") or d.get("via") or d.get("nodes")):  # issue 196 (user 2026-12-07): a placeholder counts
+                fail["placeholder"].append({"ball": n, "what": "left", "pos": pt(at(B.xy(x.c, x.r)))})     # as a signal
+                continue
             if d.get("via"):
                 q = tuple(d["via"]["site"])
                 if q in site_via:
@@ -940,6 +954,10 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             raise data.FanError("%s: fill: the check holds the board against the vias the assignment filled in "
                                 "(fan_assign.json, or --assign FILE)" % B.ref)
         fail["fill"], fill_res = fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect)
+    power_res = None
+    if "neck" in more:                                           # issue 196: the supplies' widest way out
+        from Tools.KiCadDesignTools.planning.fanout import neck
+        fail["neck"], power_res = neck.check_item(B, cu, C, plan, s, h2c)
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
@@ -1076,6 +1094,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 1 for q in blk if q in site_via and cu.vias[site_via[q][0]][0] == net))
     if fill_res is not None:
         res["practice"]["fill"] = fill_res
+    if power_res is not None:                                    # issue 196
+        res["power"] = power_res
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
     if pair_info:                                                # issue 181: the pairs with a width change (compare_runs)
         res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
@@ -1568,6 +1588,9 @@ def report(res):
                     w("  %s：球区内 %.3f mm（%s），低于 %g 的占 %s；出口 %s" % (
                         net, r["field_mm"], "，".join("%s: %.3f" % kv for kv in r["widths"].items()) or "-", r["width"],
                         "%.1f%%" % (100 * r["below"]) if r["below"] is not None else "-", " / ".join("%g" % v for v in r["exit"]) or "-"))
+        if D.get("power"):                                       # issue 196: one line per supply
+            from Tools.KiCadDesignTools.planning.fanout import neck
+            neck.report(w, D["power"])
         Rf = D.get("reference")
         if Rf:
             w("和参考板对照（%s；差得多的标 ≠，容差 %g 加计数差 > 2；只列出，不判）：" % ("、".join(Rf["boards"]) or "参考板", Rf["tol"]))
@@ -1592,6 +1615,10 @@ def report(res):
                         "missing": "分配步补的过孔板上没有", "stale": "板上的过孔不是这次分配的（上一次画的留下了）"}.get(f["what"], f["by"])))
                 elif k == "caps":                            # issue 76
                     w("  %s%s（%.4f, %.4f）：%s" % (f["ref"], " 焊盘 %s %s" % (f["pad"], f["net"]) if "pad" in f else "", f["pos"][0], f["pos"][1], f["what"]))
+                elif k == "neck":                            # issue 196
+                    w("  %s %s：%d / %d 个过孔不到 %g，最窄 %s mm（%s），卡在 %s %s" % (
+                        f["layer"], f["net"], f["below"], f["of"], f["neck"], f["least"], f["via"], " 和 ".join(f["between"]) or "-",
+                        "(%.3f, %.3f)" % tuple(f["at"]) if f["at"] else ""))
                 elif k == "ratio":
                     w("  %s：%d 个球，过孔 %d 个，要 %d 个（差 %d）" % (f["net"], f["balls"], f["vias"], f["need"], f["need"] - f["vias"]))
                 elif k == "per_via":
@@ -1599,6 +1626,8 @@ def report(res):
                                                                " + ".join(f["balls"]), f["per_via"]))
                 elif k == "reserve":
                     w("  留给 %s 的矩形 %s 里有 %s 的过孔（%.4f, %.4f）" % (f["net"], f["rect"], f["via_net"], f["via"][0], f["via"][1]))
+                elif k == "placeholder" and f["what"] == "left":  # issue 196
+                    w("  占位 %s（%.4f, %.4f）：分配步没给它出路" % (f["ball"], f["pos"][0], f["pos"][1]))
                 elif k == "placeholder" and f["what"] == "strip":
                     w("  %s %s（%.4f, %.4f）：板上 %d 根加占位 %d 根，容得下 %d" % (f["layer"], f["between"], f["pos"][0], f["pos"][1],
                                                                   f["tracks"], f["placeholders"], f["room"]))

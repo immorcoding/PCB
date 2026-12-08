@@ -157,7 +157,10 @@ The product's own check (every finding listed with its place; any of them is exi
 different nets (track, pad, via; the rule area's clearance), via hole to track of another net (hole to copper),
 segments shorter than the rule files' shortest segment, corners other than 45 degrees, a strip with more tracks than
 room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing), and (issue 167,
-`corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias. Each finding of
+`corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias, and (issue
+196, `neck`, only with a [[block]] that has `neck`) a supply one of whose vias has no way out through its block to the
+field's edge at least that wide, every via drawn (the fill's too) and the placeholders' planned ones holed out
+(planning.fanout.neck; the product's "power" lists each supply, a report line each). Each finding of
 copper names the nets and balls on both sides, the place and the distance. The strip count of the assignment does not
 see everything (a turn and a lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives
 way): what cannot be drawn clean is listed here, to be pinned in fan.toml, never left for the DRC to find.
@@ -1529,6 +1532,9 @@ def draw_bga(P, B, D, pick=False):
         plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
         rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
         lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
+    # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
+    from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
+    power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem)
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -1725,6 +1731,8 @@ def draw_bga(P, B, D, pick=False):
         extra_keys["capacitors"] = cap_rec
     if fill_geo is not None:                                 # issue 187
         extra_keys["fill"] = fill_geo
+    if power_geo is not None:                                # issue 196
+        extra_keys["power"] = power_geo
     if pick:
         extra_keys["fill_pick"] = fill_pick
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
@@ -3118,10 +3126,12 @@ def dumps(prod):
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
         "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
         "pair_gap": "差分对的间隙不对", "plan": "挡住占位计划", "lattice": "格网有正交球到球线或断头",
-        "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜", "fill": "补的过孔放不下"}
+        "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜", "fill": "补的过孔放不下",
+        "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
 
 
 def report(P, prod):
+    from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
     o = []
     w = o.append
     w("BGA 扇出：几何步（planning.fanout.geometry）")
@@ -3146,6 +3156,8 @@ def report(P, prod):
         for net, f in (D.get("fill") or {}).get("nets", {}).items():      # issue 187
             w("补的过孔（fill）%s：%d 个（过孔 %d → %d）；2 × 2 块中心有孔 %d → %d / %d 块" % (
                 net, f["added"], f["before"], f["after"], f["blocks_before"], f["blocks_after"], f["blocks"]))
+        if D.get("power"):                                   # issue 196
+            neck_mod.report(w, D["power"])
         if "ties_chosen" in T:                             # issue 153
             w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；占位的球 %d 个（不画）" % (
                 T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["placeholders"]))
