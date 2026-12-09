@@ -190,8 +190,12 @@ class Planner:
             new = sorted((s for s in r["sites"] if s not in self.freed), key=lambda s: (len(s), s))
             ok, why = self.G.take(new)
             if ok:
-                for s in r["sites"]:
-                    self.freed.setdefault(s, net)
+                # every site of the way is kept for the net (its own corners too: another net's via there would cut
+                # the corridor, r2: VCCA_1V8 N10 on VCC_DDR's, 0.369), but a corner another supply's ball shares
+                for s in r["all"]:
+                    if not (self.beside.get(s, set()) - {net}):
+                        self.freed.setdefault(s, net)
+                r["kept"] = sorted(s for s in r["all"] if self.freed.get(s) == net)
                 return r, held
             clash = why.pop("sites")
             held.append(dict(why, sites=[list(s) for s in clash]))
@@ -205,9 +209,9 @@ class Planner:
         return None, held
 
     def _joined(self, net, r):
-        """The sites of the net joined to corridor r: its own corners (not shared with another supply's ball) and the
-        sites kept free for it, a pitch apart, from the corridor's sites."""
-        ok = {s for s in self.own[net] if not (self.beside.get(s, set()) - {net})} | {s for s, n in self.freed.items() if n == net}
+        """The sites kept for the net joined to corridor r, a pitch apart, from the corridor's sites (a ball with a
+        corner among them is joined; another gets a spur)."""
+        ok = {s for s, n in self.freed.items() if n == net}
         seen = set(s for s in r["all"] if s in ok or s in r["sites"])
         todo = list(seen)
         while todo:
@@ -487,7 +491,7 @@ class Planner:
             sq = [q for k, pile in enumerate(piles(B, net)) for q in self.pads(net, pile)]
             if sq:
                 pads.append({"net": net, "layer": cap_layer, "rects": sq, "margin": PAD_MARGIN, "vias": 1, "yield": True})
-        reserve = sorted(((s, net) for s, net in self.freed.items() if s not in self.own[net]), key=lambda t: (t[1], t[0]))
+        reserve = sorted(((s, net) for s, net in self.freed.items()), key=lambda t: (t[1], t[0]))
         checks = self.check(blocks, reserve)
         return {"corridors": self.corr, "short": short, "territory": territory, "blocks": blocks, "pads": pads,
                 "reserve": reserve, "checks": checks, "seconds": round(time.time() - t0, 2)}
@@ -579,9 +583,10 @@ def report(plans):
             for cr in [c for c in R["corridors"] if c["net"] == net]:
                 rows = sorted({q[1] for q in cr["nodes"]})
                 cols = sorted({q[0] for q in cr["nodes"]})
-                out.append("    走廊（%s 起，%d 球）：朝 %s，%d 步，经过孔位行 %s、列 %s；留空 %d 个孔位：%s；代价 %.2f%s" % (
-                    cr["pile"][0], len(cr["pile"]), cr["side"], len(cr["nodes"]) - 1, _span(rows), _span(cols), len(cr["sites"]),
-                    " ".join("%d,%d" % s for s in sorted(cr["sites"])), cr["cost"],
+                out.append("    %s（%s 起，%d 球）：%s，%d 步，经过孔位行 %s、列 %s；留给本网络 %d 个孔位：%s；代价 %.2f%s" % (
+                    "支线" if cr.get("spur") else "走廊", cr["pile"][0], len(cr["pile"]), "接到走廊" if cr.get("spur") else "朝 " + cr["side"],
+                    len(cr["nodes"]) - 1, _span(rows), _span(cols), len(cr["kept"]),
+                    " ".join("%d,%d" % s for s in cr["kept"]), cr["cost"],
                     "；守卫拒过 %d 次" % len(cr["held"]) if cr["held"] else ""))
         for s in R["short"]:
             out.append("  没有走廊：%s（%s 起）：%s" % (s["net"], s["pile"][0], s["why"]))
