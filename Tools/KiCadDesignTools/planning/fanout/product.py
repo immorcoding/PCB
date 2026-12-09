@@ -1575,8 +1575,9 @@ def _report_caps(w, P, B, D):
     for pb in K.get("pad_blocks", []):                       # issue 216: a yielding block cut back round other nets' parts
         y = pb.get("yield")
         if y:
-            w("  垫块 %s 让位：面积 %.2f → %.2f mm²，切口 %d 处，本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % (
-                pb["net"], y["area"], y["after"], len(y["cuts"]), "" if y["joined"] else "没有", y["width"], y["need"]))
+            w("  垫块 %s 让位：面积 %.2f → %.2f mm²，切口 %d 处，%s" % (
+                pb["net"], y["area"], y["after"], len(y["cuts"]), "块上没有本网络的过孔和焊盘" if y["width"] is None else
+                "本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % ("" if y["joined"] else "没有", y["width"], y["need"])))
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))

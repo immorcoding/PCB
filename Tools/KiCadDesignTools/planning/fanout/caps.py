@@ -860,12 +860,12 @@ def yield_report(C, chosen, vias, keep):
         live = [s for s in shapes if yb.near([s], yb.clr).any()]
         own_v = [tuple(pos) for pos, n in vias if n == net and yb._at(pos) is not None and yb.mask[yb._at(pos)]]
         own_p = [C.cands[k]["boxes"]["rail"] for k in chosen if C.types[C.cands[k]["type"]]["rail"] == net and
-                 (yb.near([("box", C.cands[k]["boxes"]["rail"])], YIELD_GRID) & yb.mask).any()]
+                 C.cands[k].get("block")]                    # the parts that stand on it (no via of their own)
         ok, cut = yb.judge(live, own_p, own_v)
         left = yb.mask & ~cut
         dist = ndimage.distance_transform_edt(left) * YIELD_GRID
-        width = 0.0
-        for W in [round(0.05 + 0.01 * i, 2) for i in range(150)]:
+        width = 0.0 if (own_v or own_p) else None              # None: nothing of its own on it to join
+        for W in ([round(0.05 + 0.01 * i, 2) for i in range(150)] if width is not None else []):
             lab, _ = ndimage.label(dist >= W / 2 - 1e-9)
             reach = lambda p, r: _comps(yb, lab, p, r, W)
             comps = [reach(p, yb.via_r) for p in own_v] + [reach(b.c, max(b.hu, b.hv)) for b in own_p]
