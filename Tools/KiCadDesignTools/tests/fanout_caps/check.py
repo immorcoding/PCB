@@ -448,7 +448,8 @@ def synthetic186b(root, bad):
     the row capacitor needs. Issue 220: the placing model keeps SX's site from the start, so no culprit round: the part
     stands west (path1, a ground ball west) or is not placed, `room` naming SX's via (pathgone); before issue 220 one
     culprit was banned and every candidate before it gave way. SX pinned to L4, the capacitors' layer:
-    its exit is kept from the start (pinned / pinnedgone, no round)."""
+    its exit is kept from the start (pinned / pinnedgone, no round; issue 220: by the placing model's rows, A2 and A3,
+    not by banning candidates up front: pinnedgone's part is not placed, `room` naming SX's via)."""
     got = {}
     res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
     cp = '[caps]\nstub_max = 0.3\nsignal_rings = 1\nsolve = "count"\nbackoff = "path"\nrounds = 12\n'
@@ -470,10 +471,10 @@ def synthetic186b(root, bad):
             bad.append("%s: placed %d, rounds %s (want placed, no culprit round)" % (name, K["totals"]["placed"], K["rounds"]))
         if name in ("pathgone", "localgone") and (K["totals"]["placed"] or n.get("why") != "room" or "SX" not in n.get("text", "") or culprits):
             bad.append("%s: %s, rounds %s (want not placed, room naming SX's via, no culprit round)" % (name, K["not"], K["rounds"]))
-        if name == "pathpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
-            bad.append("pathpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
-        if name == "pathpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
-            bad.append("pathpingone: %s (want site naming C3)" % K["not"])
+        if name == "pathpin" and (K["totals"]["placed"] != 1 or culprits):          # issue 220: no keep_exit ban needed
+            bad.append("pathpin: placed %d, culprit rounds %d (want placed, no round)" % (K["totals"]["placed"], len(culprits)))
+        if name == "pathpingone" and (K["totals"]["placed"] or n.get("why") != "room" or "SX" not in n.get("text", "") or culprits):
+            bad.append("pathpingone: %s (want not placed, room naming SX's via, no round)" % K["not"])
         got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
             (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
     # cap_share: per_via rail = 2 with one free and [cost] cap_share: two parts on two VA vias where two are there (BLOCK)
