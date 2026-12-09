@@ -2008,8 +2008,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
 
         def pin(var, on):
             M.lb[var] = M.ub[var] = 1.0 if on else 0.0
+        free_ = fixed.get("move") or set()                   # issue 211 round 4: plane balls the placeholders may move
         for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
-            if n in F:
+            if n in F and n not in free_:
                 pin(var, site_of(n) == s)
         for n, var in t.items():
             if n in F:
@@ -2084,6 +2085,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         M.obj = [0.0] * len(M.obj)
         for var, c in ghost_t:
             M.obj[var] = c
+        for n in least.get("dear_pad") or ():                # issue 211 round 4: a starved placeholder (_ghost_room)
+            if n in t:                                       # leaves by a via where one can be had
+                M.obj[t[n]] = VW * max([1.0] + [float(x) for x in rings]) + per + 1.0
         for var, c in ghost_z:
             M.obj[var] = VW * rw(var) + c
         M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
@@ -2113,6 +2117,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s, L), var in z.items():
             if x[var] > 0.5 and B.balls[n].kind == "placeholder":
                 raw[n] = {"site": list(s), "layer": L}
+        moved_ = (fixed or {}).get("move") or set()          # issue 211 round 4: the plane balls it may move
+        for (n, s), var in list(a.items()) + list(ap.items()):
+            if n in moved_ and x[var] > 0.5:
+                raw[n] = {"site": list(s), "layer": None}
         return raw, info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
@@ -3071,6 +3079,9 @@ def placeholders(P, B, raw, rec, kept, limit):
     ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
     fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}       # issue 160: the units of the first level stay units
+    move, starved = _ghost_room(P, B, raw, ghosts)           # issue 211 round 4 (small_first = "lanes" only)
+    if move:
+        fixed["move"] = set(move)
     raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
     real = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "placeholder"
                and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
@@ -3081,11 +3092,16 @@ def placeholders(P, B, raw, rec, kept, limit):
             if n in raw2 and raw2[n]["layer"]:
                 out[n] = raw2[n]
                 got += 1
+        for n in sorted(move):                               # issue 211 round 4: where the moved vias went
+            if n in raw2:
+                out[n] = dict(raw[n], site=raw2[n]["site"])
     bound = None
     if "bound_out" in info:
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
     res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
+    if move:                                                 # issue 211 round 4
+        res["room"] = {"move": {n: move[n] for n in sorted(move, key=lanes._key)}, "starved": sorted(starved, key=lanes._key)}
     gain = P.cost["tie_gain"] > 0                            # issue 169: the ties are this level's too
     if gain:
         res["ties"] = info.get("ties", rec.get("ties", []))
@@ -3101,7 +3117,8 @@ def placeholders(P, B, raw, rec, kept, limit):
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
         if raw2 is not None and (info["status"] == 0 or after):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
-                                 least={"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]})
+                                 least=dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
+                                            **({"dear_pad": sorted(starved)} if starved else {})))
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
             if raw3 is not None and (info3["status"] == 0 or after) and sum(1 for n in ghosts if n in raw3) >= got:
@@ -3111,6 +3128,12 @@ def placeholders(P, B, raw, rec, kept, limit):
                     else:
                         out.pop(n, None)
                 least["kept"] = "least"
+                if move:                                     # issue 211 round 4: the moved vias as this solve left them,
+                    fixed = dict(fixed, balls=dict(fixed["balls"]), move=set())      # held in the ties' solve
+                    for n in sorted(move):
+                        if n in raw3:
+                            out[n] = dict(raw[n], site=raw3[n]["site"])
+                        fixed["balls"][n] = out[n]
                 if gain:                                     # issue 169: then the ties those placeholders leave
                     raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
                                          least={"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"], "fix": raw3})
@@ -3122,7 +3145,50 @@ def placeholders(P, B, raw, rec, kept, limit):
             least["status"] = "count not proven"
         least["after"] = tally(out)
         res["least"] = least
+    if move:                                                 # where each moved via ended
+        res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     return out, res
+
+
+def _ghost_room(P, B, raw, ghosts):
+    """Issue 211 round 4, small_first = "lanes" only (else nothing): the first level decides the real balls with the
+    placeholders as pads, and a ground or supply via that could stand at either of two sites at the same cost may take a
+    placeholder's last way (RK3568, run r3_a: A1's via at [1, 1] instead of its outward site, B2 then left; Y23's at
+    [22, 20] while the lanes keep Y22's two northern sites free, Y22 then 14.6 mm on L1). Which [[plane]] / plane balls
+    the placeholders' level may move to another site of their own (the rest of the first level held as before):
+      - a ring-1 ball whose via stands on a corner of a placeholder of ring 1 or 2 inside the field (the official boards:
+        ring 1's ground takes the outward site or none, 1 of 38 an inner corner);
+      - a ball whose via stands on a site of a placeholder that needs a via (lanes.needs_via) and has none of its sites
+        left (each holds another via or is kept free by the lanes): that placeholder is `starved`, and the layers'
+        solve then counts its leaving on the pad layer dearer than any via.
+    -> ({ball: its site in the first level}, {starved placeholders})."""
+    fx = getattr(B, "_small", None)
+    if P.solve["small_first"] != "lanes" or not fx or fx.get("free") is None:
+        return {}, set()
+    freed = {tuple(s) for s in fx["free"]}
+    held = {}
+    for n, r in raw.items():
+        if r and r.get("site") is not None:
+            held.setdefault(tuple(r["site"]), n)
+    for s, net in (getattr(B, "cap_fix", None) or {}).get("must", ()):
+        held.setdefault(tuple(s), "%s (part)" % net)
+    plane = lambda n: n in B.balls and B.balls[n].kind == "plane"
+    move, starved = {}, set()
+    for p in sorted(ghosts, key=lanes._key):
+        b = B.balls[p]
+        ring = B.ring(b.c, b.r)
+        if ring <= 2:
+            for s in b.corners():
+                n = held.get(tuple(s))
+                if plane(n) and B.ring(B.balls[n].c, B.balls[n].r) == 1 and len(s) == 2 and not B.is_edge(s):
+                    move.setdefault(n, list(s))
+        elif lanes.needs_via(B, b) and b.sites and all(tuple(s) in freed or tuple(s) in held for s in b.sites):
+            hs = [held[tuple(s)] for s in b.sites if plane(held.get(tuple(s)))]
+            if hs:
+                starved.add(p)
+                for n in hs:
+                    move.setdefault(n, list(raw[n]["site"]))
+    return move, starved
 
 
 def lane_record(B, info, lane):

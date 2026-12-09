@@ -794,8 +794,62 @@ class Planner:
             if not moved:
                 break
         rescued += self._rescue(laid, held)
+        swapped = self._swap(laid, held)                     # issue 211 round 4: two required groups the other way round
         S = self._replay(laid, None)
-        return self._result(S, laid, held, passes, unmatched, rescued, round(time.time() - t0, 2))
+        out = self._result(S, laid, held, passes, unmatched, rescued, round(time.time() - t0, 2))
+        out["record"]["swapped"] = swapped
+        return out
+
+    def _plan_price(self, laid):
+        """What the plan costs as a whole: the groups in their order, each priced on the lanes before it (a site two
+        lanes keep free counted once), the groups without all their lanes first. -> (groups short, required thin mm,
+        price)."""
+        S, short, thin, total = self.fresh(), 0, 0.0, 0.0
+        for g in self.todo:
+            lanes_ = laid.get(g["id"], [])
+            if not lanes_ or len(lanes_) != self._tracks(g, lanes_) or not self._whole(g, lanes_):
+                short += 1
+            if g["must"]:
+                thin += sum(r["thin_mm"] for r in lanes_)
+            total += self._price(S, g, lanes_)
+            for r in lanes_:
+                o = r["opt"]
+                S.G.take(set(r["free"]) | set(o["sites"]), [("b", n) for n in (o["lead"], o["joiner"]) if n])
+                self._commit(S, g, r)
+        return (short, round(thin, 4), round(total, 6))
+
+    def _swap(self, laid, held):
+        """Issue 211 round 4: the groups are laid one by one, the widest first, and each pass moves one group with the
+        others in place, so a wide lane that takes the row a narrower one needed stays there (RK3568: V19 at 0.4 round
+        U19 along row U, U20 + U21 pushed down to row W; 85.6 against 66.8 the other way round). Each two required
+        groups whose lanes come within NEAR lattice steps of each other are taken out together and laid again in the
+        other order (the later one first); the plan is kept when as a whole it costs less (_plan_price), PASSES rounds
+        at most, the pairs in the groups' order. -> [{"groups", "before", "after"}]."""
+        B, out = self.B, []
+        must = [g for g in self.todo if g["must"]]
+        near = lambda a, b: any(max(abs(p[0] - q[0]), abs(p[1] - q[1])) <= NEAR for r in a for p in r["nodes"] for s in b for q in s["nodes"])
+        for _round in range(PASSES):
+            changed = False
+            for i, g in enumerate(must):
+                for h in must[i + 1:]:
+                    if not laid[g["id"]] or not laid[h["id"]] or not near(laid[g["id"]], laid[h["id"]]):
+                        continue
+                    trial = dict(laid)
+                    trial[g["id"]], trial[h["id"]] = [], []
+                    S = self._replay(trial, None)
+                    new_h, hh = self._group(S, h)
+                    new_g, hg = self._group(S, g)
+                    if not (self._whole(h, new_h) and self._whole(g, new_g)):
+                        continue
+                    trial[g["id"]], trial[h["id"]] = new_g, new_h
+                    before, after = self._plan_price(laid), self._plan_price(trial)
+                    if after[0] <= before[0] and after[1] <= before[1] + 1e-9 and after[2] < before[2] - 1e-6:
+                        laid[g["id"]], laid[h["id"]], held[g["id"]], held[h["id"]] = new_g, new_h, hg, hh
+                        out.append({"groups": [g["balls"], h["balls"]], "before": before[2], "after": after[2]})
+                        changed = True
+            if not changed:
+                break
+        return out
 
     def _whole(self, g, lanes):
         return {n for r in lanes for n in (r["opt"]["lead"], r["opt"]["joiner"]) if n} == set(g["balls"])

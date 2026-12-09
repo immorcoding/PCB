@@ -1713,14 +1713,16 @@ def _draw_bga(P, B, D, pick=False):
     # not on the capacitors' layer, whose pads are placed after this)
     widened = None
     if WIDEN and P.solve["small_first"] in ("must", "lanes"):
-        mine_ = sorted((n for n in leads if B.balls[n].small), key=lambda n: (not B.balls[n].must, _ball_key(B, n)))
+        lanes_ = P.solve["small_first"] == "lanes"           # issue 211 round 4: the joiners' tracks too (U20 to U21's
+        joiners_ = {x.ball for x in segs if x.role == "join"} if lanes_ else set()      # via was 0.18 from the via)
+        mine_ = sorted((n for n in set(leads) | joiners_ if B.balls[n].small), key=lambda n: (not B.balls[n].must, _ball_key(B, n)))
         small_ = {n for n, b in B.balls.items() if b.small}
         segs[:], widened = widen_small(
             [(n, sorted({gi(t_) for t_ in B.balls[n].thin} | {gi(B.balls[n].width)})) for n in mine_], segs,
             via_list + [(pos, PLAN_NET) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at],
             pads, pad_layer,
             dict(s=s, rvia=rvia, rhole=rhole, h2c=h2c, min_len=max(gi(WIDEN_MIN), min_seg), cell=cellsize,
-                 skip={(D.get("capacitors") or {}).get("layer")} - {None},
+                 skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
     # ---- the product's own check
     ix = copper()
@@ -2144,7 +2146,8 @@ def widen_small(tracks, segs, vias, pads, pad_layer, K):
     segment at least twice K["min_len"] long is cut where that widest step changes, no piece shorter than min_len (a
     short piece takes its narrower neighbour's width, a short narrow one grows into the next piece). vias: [(pos, net)]
     (a placeholder's planned via with PLAN_NET); pads: [(pos, radius, net, name)]; K: s, rvia, rhole, h2c, min_len,
-    cell, gap(ball, ball) the clearance between two leads (grid units), skip: layers left as they are.
+    cell, gap(ball, ball) the clearance between two leads (grid units), skip: layers left as they are, joins: a
+    joiner's "join" segment (its track to its lead's via) widened like a lead (issue 211 round 4, small_first = "lanes").
     -> (segs with the cut pieces in place, {ball: [[old width, new width, mm], ...]} its pieces that changed)."""
     s, rvia, rhole, h2c, min_len = K["s"], K["rvia"], K["rhole"], K["h2c"], K["min_len"]
     via_need = max(rvia + s, rhole + h2c)
@@ -2157,8 +2160,9 @@ def widen_small(tracks, segs, vias, pads, pad_layer, K):
         ix.add(("pad",) + tuple(pd), _box(pd[0], pd[0]))
     reach = max([via_need] + [pd[1] + s for pd in pads] + [x.w / 2.0 + max(s, K["gap"](x.ball, x.ball)) for x in segs]) + 4
     dead, put, rec = set(), {}, {}
+    roles = ("lead", "join") if K.get("joins") else ("lead",)    # issue 211 round 4: a joiner's track to its lead's via
     for ball, steps in tracks:
-        for x in [x for x in segs if x.role == "lead" and x.ball == ball]:
+        for x in [x for x in segs if x.role in roles and x.ball == ball]:
             top = steps[-1]
             if x.w >= top or x.layer in K.get("skip", ()):
                 continue
@@ -2237,7 +2241,7 @@ def widen_small(tracks, segs, vias, pads, pad_layer, K):
             for t0, t1, wd in pieces:
                 pa, pb = at(t0), at(t1)
                 if pa != pb:
-                    new.append(Seg(x.net, x.layer, pa, pb, wd, "lead", ball))
+                    new.append(Seg(x.net, x.layer, pa, pb, wd, x.role, ball))
             if not new:
                 continue
             dead.add(id(x))
