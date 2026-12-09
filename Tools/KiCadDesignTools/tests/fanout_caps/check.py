@@ -32,6 +32,7 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    bound    two on one VA via: one placed, the bound 1 proven, the other alone 1 and blocked by the placed one.
    limit    40 parts on an 8 x 8 checkerboard of VA and GND, [solve] cap_time = 0.05: the bound reported, not proven,
             at least what was placed, blockers for every part not placed.
+   Issue 216 (--only216 runs these alone): pair / nopair / pair0603 / diag216 (synthetic216's docstring).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -333,6 +334,108 @@ def synthetic196(root, bad):
     return got
 
 
+ROW216 = """
+A S1 S2  S3  S4  S5
+B S6 VA  GND VB  S7
+C S8 S9  S10 S11 S12
+"""
+
+
+def synthetic216(root, bad):
+    """Issue 216: [caps] pair. ROW216: one GND ball between VA and VB, so one ground via; a 0201 on VA and one on VB
+    both placed on that via with pair = true (the official boards' way), one alone without it (`room`); the product's
+    and the geometry step's checks clean, the report's ground vias by parts. pair0603: the same with an 0603 on VA and
+    gap = { default = 0.15, "0603" = 0.18 }: both placed, their pads at least 0.18 apart. diag216: a 0201 at 45
+    degrees (angles per package, gap table, pair) between diagonal neighbours, placed and the geometry step clean."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 2 }\n'
+    two = {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VB", "GND")}
+    table = cp.replace("gap = 0.15", 'gap = { default = 0.15, "0603" = 0.18 }')
+    for name, rows, cpx, parts, want in (
+            ("pair", ROW216, cp + "pair = true\n", two, 2), ("nopair", ROW216, cp, two, 1),
+            ("pair0603", ROW216, table + "pair = true\n", {"C1": ("0603", "VA", "GND"), "C2": ("0201", "VB", "GND")}, 2),
+            ("diag216", DIAG, table.replace("angles = [0, 90]", 'angles = { default = [0, 90], "0201" = [45] }') + "pair = true\n",
+             {"C1": ("0201", "VA", "GND")}, 1)):
+        d, code, prod, _ = run(root, name, rows, fan('refs = ["C*"]', caps_=cpx), parts, bad, (0, 1))
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        T = K["totals"]
+        sites = {tuple(r["gnd_pad"]["site"]) for r in K["placed"]}
+        if T["placed"] != want or D["totals"]["left"]:
+            bad.append("%s: placed %d, left %d (want %d, 0): %s" % (name, T["placed"], D["totals"]["left"], want, K["not"]))
+            continue
+        if name in ("pair", "pair0603") and (len(sites) != 1 or T.get("ground_vias") != {"2": 1} or T.get("shared") != [["C1", "C2"]]):
+            bad.append("%s: ground sites %s, ground_vias %s, shared %s (want one via, both parts)" % (name, sites, T.get("ground_vias"), T.get("shared")))
+        if name == "nopair" and ("ground_vias" in T or [r["why"] for r in K["not"]] != ["room"]):
+            bad.append("nopair: %s, totals %s (want one not placed, room, no ground_vias)" % (K["not"], sorted(T)))
+        if name == "diag216" and K["placed"][0]["theta"] % 180 != 45:
+            bad.append("diag216: turned %s (want 45 / 225)" % K["placed"][0]["theta"])
+        if name == "pair0603":
+            a, b = ([product.cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")] for r in K["placed"])
+            dmin = min(caps.poly_dist(x.corners(), y.corners()) for x in a for y in b)
+            if dmin < 0.18 - 1e-6:
+                bad.append("pair0603: pads %.3f apart (an 0603: 0.18)" % dmin)
+            got["pair0603_gap"] = "%.3f" % dmin
+        gc, gp, _ = geometry.run(d, quiet=True)
+        if gc != 0 or gp["bga"]["U1"]["problems"]:
+            bad.append("%s: geometry exit %d %s" % (name, gc, gp["bga"]["U1"]["problems"][:3]))
+        got[name] = "%d placed%s" % (T["placed"], ", %s on %s (%s / %s)" % (
+            "+".join(T["shared"][0]), list(sites)[0], K["placed"][0]["gnd_pad"]["kind"], K["placed"][1]["gnd_pad"]["kind"])
+            if T.get("shared") else " at %d" % K["placed"][0]["theta"] if name == "diag216" else "")
+    try:                                                     # the data: pair needs gap and two pads per ground via
+        data.load(syn.folder(root, "pairbad", ROW216, fan('refs = ["C*"]', caps_="[caps]\npair = true\n"), two))
+        bad.append("pairbad: pair without gap not refused")
+    except data.FanError as e:
+        if "pair" not in str(e):
+            bad.append("pairbad: refused without naming pair: %s" % e)
+    if data.gap_of({"default": 0.15, "0603": 0.18}, "syn:RK_0603") != 0.18 or data.gap_of({"default": 0.15, "0603": 0.18}, "x:C_0201_0603Metric") != 0.15:
+        bad.append("gap_of: the per-package gap does not follow the angles table's naming")
+    return got
+
+
+def synthetic216b(root, bad):
+    """Issue 216, second part. weight: SMALL (one VA ball, so one VA via, per_via rail 1) with an 0603 and two 0201 on
+    VA: one part fits; with [caps] weight = { "0603" = 2 } it is the 0603, the report's count plain (1). yield: PADMAP's
+    block with its east edge 0.1 from the GND vias' column (padnear), yield = true: the parts may stand with their VA
+    pad on the block and their GND pad cutting into it (without yield no position on the block is left, padnear); the
+    block cut back is one piece joining its VA vias and pads at caps.YIELD_WIDTH, the product's and the geometry
+    step's checks clean, its cuts reported."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    parts = {"C1": ("0603", "VA", "GND"), "C2": ("0201", "VA", "GND"), "C3": ("0201", "VA", "GND")}
+    for name, extra in (("weight0", ""), ("weight", 'weight = { "0603" = 2 }\n')):
+        d, code, prod, _ = run(root, name, SMALL, fan('refs = ["C*"]', caps_=cp + extra), parts, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        refs = [r["ref"] for r in K["placed"]]
+        if name == "weight" and (refs != ["C1"] or K["totals"]["placed"] != 1):
+            bad.append("weight: placed %s (want the 0603 C1 alone, the count 1)" % refs)
+        got[name] = " ".join(refs)
+    blk = ('layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.2, -0.55, -0.1, 0.55]\nmargin = 0.05\nvias = 1\n'
+           'yield = true\n')
+    d, code, prod, _ = run(root, "yield", PADMAP, fan('refs = ["C1", "C2"]', caps_=cp, bga=blk),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    on = [r["ref"] for r in K["placed"] if r["rail_pad"]["kind"] == "block"]
+    y = next((pb.get("yield") for pb in K.get("pad_blocks", []) if pb["net"] == "VA"), None)
+    if K["totals"]["placed"] != 2 or not on or D["totals"]["left"] or not y or not y["joined"] or y["after"] >= y["area"] or not y["cuts"]:
+        bad.append("yield: placed %d, on the block %s, left %d, yield %s (want 2, some, 0, joined and cut back)" % (
+            K["totals"]["placed"], on, D["totals"]["left"], {k: v for k, v in (y or {}).items() if k != "cuts"}))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    if gc != 0 or gp["bga"]["U1"]["problems"]:
+        bad.append("yield: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+    got["yield"] = "%d placed, %s on the block, %.2f -> %.2f mm2, %d cuts, joined at %.2f (%.2f wanted)" % (
+        K["totals"]["placed"], " ".join(on) or "none", y["area"], y["after"], len(y["cuts"]), y["width"], y["need"]) if y else "-"
+    try:
+        data.load(syn.folder(root, "yieldbad", SMALL, fan(caps_=cp, bga='[[bga.U1.block]]\nnet = "VA"\nrect = [-1, -1, 1, 1]\nyield = true\n'),
+                             {"C1": ("0201", "VA", "GND")}))
+        bad.append("yieldbad: yield on a block that is no pad block not refused")
+    except data.FanError as e:
+        if "yield" not in str(e):
+            bad.append("yieldbad: refused without naming yield: %s" % e)
+    return got
+
+
 def synthetic186b(root, bad):
     """Issue 186, second round: [caps] backoff = "path" on the `ball` arrays (FIVE): SX's one open via site is the one
     the row capacitor needs. One culprit banned brings SX back (path1, a ground ball west lets the part move); without
@@ -423,8 +526,13 @@ def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
-        got = {} if ("--only186" in argv or "--pad" in argv) else synthetic(root, bad)
-        got.update(synthetic196(root, bad))
+        if "--only216" in argv:                              # issue 216's cases alone
+            got = synthetic216(root, bad)
+            got.update(synthetic216b(root, bad))
+            argv = list(argv) + ["--pad", "--third"]
+        else:
+            got = {} if ("--only186" in argv or "--pad" in argv) else synthetic(root, bad)
+            got.update(synthetic196(root, bad))
         if "--pad" in argv:
             pass
         elif "--path" not in argv:
@@ -433,6 +541,8 @@ def main(argv):
             got.update(synthetic186b(root, bad))
         if "--pad" not in argv:
             got.update(synthetic186c(root, bad))
+            got.update(synthetic216(root, bad))
+            got.update(synthetic216b(root, bad))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -444,10 +554,13 @@ def main(argv):
     print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2; issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
-          "clear with a pin (%s); pad block (%s), near another net's block (%s); rk3568 %s" % (
+          "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
+        got.get("pair"), got.get("nopair"), got.get("pair0603"), got.get("pair0603_gap"), got.get("diag216"),
+        got.get("weight"), got.get("weight0"), got.get("yield"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
