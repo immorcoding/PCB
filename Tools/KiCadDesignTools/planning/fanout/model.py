@@ -1490,15 +1490,17 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
         if P.cost["cap_share"] and len(terms) > free:
             e = M.var(ub=float(len(terms) - free), integer=True, gain=-P.cost["cap_share"])
             M.con(terms + [(e, -1.0)], -INF, float(free))
-    shared, on_site = collections.defaultdict(list), collections.defaultdict(list)
+    shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
     for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
         if j in cv and k in cv:
             z = M.var()                                      # both placed: z = 1 frees the squares they share
-            M.con([(z, 1.0), (cv[j], -1.0)], -INF, 0.0)
-            M.con([(z, 1.0), (cv[k], -1.0)], -INF, 0.0)
+            of[j].append((z, 1.0))
+            of[k].append((z, 1.0))
             for c in sorted(set(C.cands[j]["cells"]) & set(C.cands[k]["cells"])):
                 shared[c].append((z, -1.0))
             on_site[tuple(C.cands[j]["gnd"]["site"])].append((z, 1.0))
+    for j, zs in sorted(of.items()):                         # its pairs share its one ground via: at most one, and only
+        M.con(zs + [(cv[j], -1.0)], -INF, 0.0)               # with it placed
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
             M.con(zs, -INF, 1.0)

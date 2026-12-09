@@ -708,26 +708,38 @@ def pairs(C, P):
                 from its rail stub
       rail      a rail stub keeps the gap from the other's whole envelope and both its stubs
       vias      neither forbids the other's vias (a via site the one closes is open to the other's net there)
-    Two candidates whose squares do not meet are left out (the squares keep them apart already). Candidates appended
-    later (widen) are paired on the next call. -> set of (j, k)."""
+    Two candidates whose squares do not meet are left out (the squares keep them apart already). Of the pairs of one
+    ground site and two types the PAIR_KEEP cheapest (the two candidates' cost together) are kept: every pair is a
+    variable of the placing model, and all 37318 of the RK3568 SoC (6092 candidates) kept its count solve from any
+    solution in its time (docs/tools.md K260). Computed again when candidates were appended (widen). -> set of (j, k)."""
     if not P.caps.get("pair"):
         return set()
     st = getattr(C, "_pairs", None)
-    if st is None:
-        st = C._pairs = {"n": 0, "by": collections.defaultdict(list), "set": set()}
-    for k in range(st["n"], len(C.cands)):
-        r = C.cands[k]
-        s = tuple(r["gnd"]["site"])
-        mine = set(r["cells"])
-        for j in st["by"][s]:
+    if st is not None and st["n"] == len(C.cands):
+        return st["set"]
+    by_g = collections.defaultdict(list)
+    for k, r in enumerate(C.cands):
+        by_g[tuple(r["gnd"]["site"])].append(k)
+    best = collections.defaultdict(list)                     # (site, type, type) -> [(cost, j, k)]
+    for s in sorted(by_g):
+        ks = by_g[s]
+        for i, j in enumerate(ks):
             q = C.cands[j]
-            if q["type"] == r["type"] and len(C.types[r["type"]]["refs"]) < 2:
-                continue
-            if mine & set(q["cells"]) and _share_ok(q, r):
-                st["set"].add((j, k))
-        st["by"][s].append(k)
-    st["n"] = len(C.cands)
-    return st["set"]
+            cj = set(q["cells"])
+            for k in ks[i + 1:]:
+                r = C.cands[k]
+                if q["type"] == r["type"] and len(C.types[r["type"]]["refs"]) < 2:
+                    continue
+                if cj & set(r["cells"]) and _share_ok(q, r):
+                    best[s, min(q["type"], r["type"]), max(q["type"], r["type"])].append((round(q["cost"] + r["cost"], 6), j, k))
+    out = set()
+    for key in sorted(best):
+        out |= {(j, k) for _, j, k in sorted(best[key])[:PAIR_KEEP]}
+    C._pairs = {"n": len(C.cands), "set": out, "offered": sum(len(v) for v in best.values())}
+    return out
+
+
+PAIR_KEEP = 2         # issue 216: the pairs kept per ground site and two types (the cheapest)
 
 
 def _rail_half(r):
