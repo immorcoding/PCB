@@ -928,10 +928,12 @@ class Planner:
                     fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
                                                  "join": o["lead"], "join_kind": "via"}
                     fix["strips"][L].add(o["strip"])
-                # round 4: a step that keeps only the side beside the empty positions free stands off towards them;
-                # the strip between those positions (its `par`) is closed to every other track in the solves too (it
-                # was in the plan alone: r3_a, R22 / P22 there beside V19, which the geometry step left 0.18 x 1.0)
-                fix["strips"][L] |= set(r["pars"])
+                # round 4: a step that keeps only the side beside the empty positions free stands off towards them and
+                # turns back to its lattice line where the run of such steps ends; the strip between those positions
+                # (its `par`) at the first and the last step of each run is closed to every other track in the solves
+                # too (in the plan alone before: r3_a, R22 there beside V19's turn, which the geometry step left 0.18 x
+                # 1.0; closing every such strip cost P24, R24, V24 their way out, r4_b)
+                fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
                 fix["free"] |= set(r["free"])
                 for n in (o["lead"], o["joiner"]):
                     if n:
@@ -948,7 +950,7 @@ class Planner:
                         "free": sorted((list(s) for s in r["free"]), key=lambda s: (len(s), s)), "cost": round(r["cost"], 3),
                         "beside_empty": self._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
                         "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
-                        "parts": parts, "pars": sorted([list(p_), list(q_)] for p_, q_ in r["pars"])}
+                        "parts": parts, "pars": sorted([list(p_), list(q_)] for p_, q_ in _run_ends(B, L, nd, g["width"], r["pars"]))}
                 if o["kind"] == "via":
                     lane["joiner_site"] = list(o["sites"][1])
                 rec["lanes"].append(lane)
@@ -1000,6 +1002,22 @@ class Planner:
                 continue
             out |= {str(S.occupied[s]) for s in fl if s in S.occupied and s not in o["sites"]}
         return sorted(out)
+
+
+def _run_ends(B, L, nodes, W, pars):
+    """Round 4: of a lane's stand-off strips (`pars`, one per step that keeps only the side beside empty positions
+    free), those at the first and the last step of each run of such steps, where the lane turns off and back onto its
+    lattice line. -> [strip]."""
+    nd = [tuple(q) for q in nodes]
+    ext = []
+    for a, b in zip(nd, nd[1:]):
+        a_, b_ = min(a, b), max(a, b)
+        ext.append(next((par for _s, par in data.ext_side(B, L, a_, b_, W) if par in pars), None))
+    out = []
+    for i, p_ in enumerate(ext):
+        if p_ is not None and (i == 0 or ext[i - 1] is None or i == len(ext) - 1 or ext[i + 1] is None) and p_ not in out:
+            out.append(p_)
+    return out
 
 
 def plan(P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):

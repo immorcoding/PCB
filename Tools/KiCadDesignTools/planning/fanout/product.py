@@ -843,6 +843,8 @@ def _build_bga(P, B, R):
                              "seconds": L2["seconds"], "left": g_left}
         if "least" in L2:                                    # issue 167: the second solve with the count fixed
             S["placeholders"]["least"] = L2["least"]
+        if "room" in L2:                                     # issue 211 round 4: vias the placeholders' level may move
+            S["placeholders"]["room"] = L2["room"]
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
     if B.pairs:                                              # issue 160
@@ -1647,6 +1649,11 @@ def report(P, prod, problems=()):
                     " ".join("%s=%g" % kv for kv in sorted((P.cost["layer"] or {}).items())) or "（空）", Lq.get("status", "-"),
                     "，%.1f s" % Lq["seconds"] if "seconds" in Lq else "", fmt(Lq["before"]), fmt(Lq["after"]),
                     "" if Lq["kept"] == "least" else "（保留只数个数的解）"))
+            Rm = Ph.get("room")
+            if Rm:                                           # issue 211 round 4
+                w("  第二级可挪的地 / 电源过孔（挡着占位球的出路或最后的孔位）%d 个，挪了的：%s；贴着通道、只按打孔出的占位球：%s" % (
+                    len(Rm["move"]), "，".join("%s %s→%s" % (n, a, b) for n, (a, b) in (Rm.get("at") or {}).items() if a != b) or "无",
+                    "、".join(Rm["by_via"]) or "无"))
         else:
             w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
                 stat(S["status"]), T["out"], T["out"] + T["left"],
