@@ -131,7 +131,7 @@ class Planner:
                 return BESIDE if self.beside.get(s, set()) - {net} else 0.0
             if s in self.freed:
                 return 0.0 if self.freed[s] == net else None
-            if s in hard or s in self.G.taken or inside.get(s, net) != net:
+            if s in hard or s in self.G.taken or inside.get(s, net) != net or B.reserved.get(s, {net}) != {net}:
                 return None
             return self.coef * want.get(s, 0.0) + bump.get(s, 0.0) + (BESIDE if self.beside.get(s, set()) - {net} else 0.0)
 
@@ -155,6 +155,8 @@ class Planner:
             if (a in goal_sites) if goal_sites is not None else bool(set(side(a)) & exits):
                 goal = st
                 break
+            if d >= 0 and B.is_edge(a):                      # the outermost row of sites: an end, not a way along the edge
+                continue
             for k, (dx, dy) in enumerate(DIRS):
                 b = (a[0] + dx, a[1] + dy)
                 if not (0 <= b[0] <= B.ncol and 0 <= b[1] <= B.nrow):
@@ -519,7 +521,7 @@ def report(plans):
     out = ["BGA 扇出：大电源的规划（planning.fanout.plan，issue 204）", ""]
     for ref in sorted(plans):
         R, B = plans[ref], plans[ref]["_B"]
-        out.append("== %s：%d 路大电源，%d 条走廊，留空的孔位 %d 个；%.2f s" % (ref, len(B.supplies), len(R["corridors"]), len(R["reserve"]), R["seconds"]))
+        out.append("== %s：%d 路大电源，%d 条走廊，留空的孔位 %d 个" % (ref, len(B.supplies), len(R["corridors"]), len(R["reserve"])))
         for net in sorted({s["net"] for s in B.supplies}):
             sup = next(s for s in B.supplies if s["net"] == net)
             pls = piles(B, net)
