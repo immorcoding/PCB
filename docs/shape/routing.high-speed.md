@@ -26,3 +26,6 @@
 - 2026-12-01 · cite · RTE-16 · [issue 81](https://github.com/immorcoding/PCB/issues/81)：每层的标称间隙只由 `busroute.pair_check` 判（KiCad 不报，K61）；容差 0.0005 mm，不计入的段是耳朵、规则区内的段、接到本对过孔的段，这两处是工具自己的取值。
 - 2026-12-02 · friction · RTE-16 · [issue 75](https://github.com/immorcoding/PCB/issues/75)：扇出只保证差分对同层、同边出；线头相邻和过孔对称只报不保证（RK3568 情形 4：49 对里 44 对相邻）。
 - 2026-12-07 · cite · RTE-21 · [issue 187](https://github.com/immorcoding/PCB/issues/187)：副本上全补是 178 → 223 个（官方 179 / 188），只补块中心是 `fill = 9`（178 → 187，块中心 2 → 11 / 18）；靠后那一步的工具（对着板上全部真实的线和铜皮判断）还没有。
+- 2026-12-08 · friction · RTE-21 · [issue 213](https://github.com/immorcoding/PCB/issues/213)：大电源“至少一条 0.6 mm 通路”只做事后报告时，求解器挪一个过孔就坏（VDD_LOGIC 0.37）；做成约束（`[solve] pinch`）后五路都保住，代价是背面器件 58 → 56。按用户定的次序（大电源通路在背面器件之前）取了约束。
+- 2026-12-08 · friction · RTE-21 · [issue 211](https://github.com/immorcoding/PCB/issues/211)：小电源通道在分配之前先定：全部都定时 ≥ 0.2 mm 的长度到 95 %（官方 87 %），但背面器件只剩 39 / 63、丢要出线的球、大电源通路 0.37；只定必保的 8 个球时必保 95 %，丢 1 个球、少 2 颗器件。先定的通道对通路约束不可见，凡是先钉过孔的步骤都要过 `pinch`（K245）。通道、背面器件、大电源通路抢同一批孔位，要一次规划（issue 204）。
+- 2026-12-08 · friction · RTE-21 · [issue 206](https://github.com/immorcoding/PCB/issues/206)：空球位上打孔和通路约束还不能一起用（打开后五路通路全是 0.37，自查 42 处）；板上这一版没有用。
