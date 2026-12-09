@@ -3100,8 +3100,8 @@ def placeholders(P, B, raw, rec, kept, limit):
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
     res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
-    if move:                                                 # issue 211 round 4
-        res["room"] = {"move": {n: move[n] for n in sorted(move, key=lanes._key)}, "starved": sorted(starved, key=lanes._key)}
+    if move or starved:                                      # issue 211 round 4
+        res["room"] = {"move": {n: move[n] for n in sorted(move, key=lanes._key)}, "by_via": sorted(starved, key=lanes._key)}
     gain = P.cost["tie_gain"] > 0                            # issue 169: the ties are this level's too
     if gain:
         res["ties"] = info.get("ties", rec.get("ties", []))
@@ -3159,9 +3159,11 @@ def _ghost_room(P, B, raw, ghosts):
       - a ring-1 ball whose via stands on a corner of a placeholder of ring 1 or 2 inside the field (the official boards:
         ring 1's ground takes the outward site or none, 1 of 38 an inner corner);
       - a ball whose via stands on a site of a placeholder that needs a via (lanes.needs_via) and has none of its sites
-        left (each holds another via or is kept free by the lanes): that placeholder is `starved`, and the layers'
-        solve then counts its leaving on the pad layer dearer than any via.
-    -> ({ball: its site in the first level}, {starved placeholders})."""
+        left (each holds another via or is kept free by the lanes).
+    A placeholder that needs a via and has a site the lanes keep free among its own (`by_via`) has its leaving on the
+    pad layer counted dearer than any via in the layers' solve: the freed row is a lane's room, not a way on L1 from
+    the seventh ring (r4_a: Y22 7 steps on L1 along row W / Y).
+    -> ({ball: its site in the first level}, {placeholders by a via})."""
     fx = getattr(B, "_small", None)
     if P.solve["small_first"] != "lanes" or not fx or fx.get("free") is None:
         return {}, set()
@@ -3182,11 +3184,10 @@ def _ghost_room(P, B, raw, ghosts):
                 n = held.get(tuple(s))
                 if plane(n) and B.ring(B.balls[n].c, B.balls[n].r) == 1 and len(s) == 2 and not B.is_edge(s):
                     move.setdefault(n, list(s))
-        elif lanes.needs_via(B, b) and b.sites and all(tuple(s) in freed or tuple(s) in held for s in b.sites):
-            hs = [held[tuple(s)] for s in b.sites if plane(held.get(tuple(s)))]
-            if hs:
-                starved.add(p)
-                for n in hs:
+        elif lanes.needs_via(B, b) and b.sites and any(tuple(s) in freed for s in b.sites):
+            starved.add(p)                                   # beside a lane: by a via, not over the freed row on L1
+            if all(tuple(s) in freed or tuple(s) in held for s in b.sites):
+                for n in [held[tuple(s)] for s in b.sites if plane(held.get(tuple(s)))]:
                     move.setdefault(n, list(raw[n]["site"]))
     return move, starved
 

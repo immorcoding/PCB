@@ -31,6 +31,9 @@ via, "via" the joiner's track to the lead's via), in the order must first, the w
           there), and the group records the balls that held it. A must group left thin is a failure, reported.
   again   when every group is laid, each is taken out and searched again with all the others in place (the same
           order, PASSES times at most); the new way is kept only where it is cheaper.
+  swap    (round 4) two required groups whose lanes come within NEAR lattice steps are taken out together and laid
+          the other way round; kept when the plan as a whole (_plan_price: each group priced on those before it, a
+          site two lanes keep free counted once) costs less and no group is short or thinner (_swap).
 
 -> plan(): {"fix": what the later solves keep (model.py B._small: per ball site, layer, nodes, thin, join; the
 lattice points and join strips closed to other tracks; "free": the via sites no via may take), "record": the product's
@@ -152,10 +155,14 @@ class Guard:
             elif mine:
                 del self.cands["b", mine[0]]
         # a ball with one candidate surely has its via there
+        self.taken_net = {s: net for s, net in held}             # site -> the net of the via surely there
         for d in sorted(self.cands, key=str):
             cs = [s for s in self.cands[d] if s not in self.gone]
             if d[0] == "b" and len(cs) == 1 and d[1] not in small and cs[0] not in self.taken:
                 self.taken[cs[0]] = d[1]
+                self.taken_net[cs[0]] = B.balls[d[1]].net
+        self.taken_net = {tuple(s): net for s, net in self.taken_net.items()}
+        self.net_of = {n: B.balls[n].net for n in self.cover}
         for n, cs in self.cover.items():
             for s in cs:
                 self.by_site[s].add(n)
@@ -242,10 +249,13 @@ class Guard:
 
     def _covered(self, n):
         """A [[plane]] net's ball keeps a site of its own, or a tie to a neighbour of its net that keeps one (a diagonal
-        tie through a site without a sure via)."""
-        if any(s not in self.gone for s in self.cover[n]):
+        tie through a site without a sure via). A site that surely holds another net's via (a ball's only candidate,
+        a capacitor's) is no site of its (issue 211 round 4: V20, GND, between U19's pinned via, U20's and V19's)."""
+        net = self.net_of.get(n)
+        ok = lambda s: s not in self.gone and self.taken_net.get(s, net) == net
+        if any(ok(s) for s in self.cover[n]):
             return True
-        return any((t is None or t not in self.taken) and any(s not in self.gone for s in self.cover.get(q, ()))
+        return any((t is None or t not in self.taken) and any(ok(s) for s in self.cover.get(q, ()))
                    for q, t in self.ties[n])
 
 
@@ -918,6 +928,10 @@ class Planner:
                     fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
                                                  "join": o["lead"], "join_kind": "via"}
                     fix["strips"][L].add(o["strip"])
+                # round 4: a step that keeps only the side beside the empty positions free stands off towards them;
+                # the strip between those positions (its `par`) is closed to every other track in the solves too (it
+                # was in the plan alone: r3_a, R22 / P22 there beside V19, which the geometry step left 0.18 x 1.0)
+                fix["strips"][L] |= set(r["pars"])
                 fix["free"] |= set(r["free"])
                 for n in (o["lead"], o["joiner"]):
                     if n:
@@ -934,7 +948,7 @@ class Planner:
                         "free": sorted((list(s) for s in r["free"]), key=lambda s: (len(s), s)), "cost": round(r["cost"], 3),
                         "beside_empty": self._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
                         "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
-                        "parts": parts}
+                        "parts": parts, "pars": sorted([list(p_), list(q_)] for p_, q_ in r["pars"])}
                 if o["kind"] == "via":
                     lane["joiner_site"] = list(o["sites"][1])
                 rec["lanes"].append(lane)
@@ -1048,6 +1062,10 @@ def release(fix, record, group, by, why):
         fix["on_lead"].discard(n)
         if r.get("nodes"):
             fix["nodes"][r["layer"]] -= {tuple(q) for q in r["nodes"]}
+            for g_ in record["groups"]:                      # round 4: its stand-off strips (pars) open again
+                for ln in g_["lanes"]:
+                    if ln["lead"] == n:
+                        fix["strips"][r["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
         if r.get("join_kind") == "via":
             lead = next(x for x in record["groups"] if n in x["balls"])
             for ln in lead["lanes"]:
@@ -1081,6 +1099,8 @@ def lines(R):
                                          {"guard": "守卫（别的球要这些孔位）", "vias": "已有的过孔挡着", "no way": "没有路"}[s["why"]],
                                          "；挡它的：" + "、".join(s["held_by"]) if s.get("held_by") else "",
                                          "；卡住它的球：" + "；".join("%s（同 %s）" % (h["ball"], "、".join(h["with"][:4])) for h in s.get("guard", [])) if s.get("guard") else ""))
+    for r in R.get("swapped", []):
+        out.append("  两组换了次序重铺（整体代价 %g → %g）：%s" % (r["before"], r["after"], "、".join("+".join(g) for g in r["groups"])))
     for r in R.get("thinned", []):
         out.append("  让路走细（线路不动）：%s，%d 步，因为 %s（%s）" % ("、".join(r["balls"]), r["steps"], "、".join(r["by"]), r["why"]))
     for r in R["released"]:
