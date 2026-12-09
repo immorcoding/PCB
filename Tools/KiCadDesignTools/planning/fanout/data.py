@@ -382,7 +382,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the follow-up no pad of another net nearer to it than the clearance (such
                                      # positions are left out, counted as "near_block")
     vias = 1                         # (issue 196 part 2, pad blocks only) the net's vias inside the block at least
-    [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
+    yield = true                     # (issue 216, pad blocks only) the block is a pour claim, not an exclusion: another
+                                     # net's capacitor pad or stub may stand in or beside it when the block, cut back
+                                     # round them by the clearance (as a zone fill does), stays one piece of at least
+                                     # caps.YIELD_WIDTH (0.35, the official boards' narrowest L6 supply zone) between
+                                     # its net's via sites (each candidate alone, caps.py); after the solve the whole cut
+                                     # back (all placed parts, other nets' vias) is judged again with the net's vias and
+                                     # its parts' pads on it (product "pad_blocks" "yield": area, after, width, joined,
+                                     # cuts; the geometry step's finding pad_block when not joined); the draw step keeps
+                                     # the pour out of the cuts (rule areas fanout-pad:cut:<net>)
+    [[bga.U1.track]]                # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
                                      # (["L4", "L3"]): on it only the nets of this entry have tracks (no other ball's
