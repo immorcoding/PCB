@@ -189,6 +189,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # Absent: courtyards, as before. The parts' courtyards still overlap in KiCad's DRC.
                                      # Issue 216, per package: gap = { default = 0.15, "0603" = 0.18 } (keys as in
                                      # angles; a pair of parts stands the larger of their two gaps apart)
+    weight = { "0603" = 2 }          # (issue 216) the placing model's count per package (keys as in angles, `default`;
+                                     # absent: 1 each): the weighted count is maximised, the back-off gives up the
+                                     # lightest part first; the product's counts stay plain
     pair = true                      # (issue 216; needs gap and per_via ground >= 2) two parts may share one ground via,
                                      # the official boards' way: their ground pads and ground stubs meet there (one net),
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly
@@ -500,8 +503,9 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # of the capacitors
         "gap": None, "clear": None,
         # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
-        "pair": False}
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair")    # (and issue 216's)
+        "pair": False,
+        "weight": None}             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight")    # (and issue 216's)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -1870,6 +1874,11 @@ def _caps_table(fan_path, t):
             raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
         if d[k] is not None:
             d[k] = float(d[k])
+    wt = d["weight"]                                         # issue 216
+    if wt is not None and (not isinstance(wt, dict) or not wt or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in wt.items())):
+        raise FanError("%s: [caps] weight = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, wt))
+    if wt is not None:
+        d["weight"] = {k: float(v) for k, v in wt.items()}
     if not isinstance(d["pair"], bool):                      # issue 216
         raise FanError("%s: [caps] pair = %r (true or false)" % (fan_path, d["pair"]))
     if d["pair"] and (d["gap"] is None or d["per_via"]["ground"] < 2):
@@ -1942,6 +1951,16 @@ def gap_of(gap, lib):
         return gap
     hit = pkg_keys(gap, lib)
     return max(gap[k] for k in hit) if hit else gap["default"]
+
+
+def weight_of(P, lib):
+    """Issue 216: a footprint's weight in the placing model's count ([caps] weight; 1 without it): the entry that names
+    it (the largest of several), else `default`, else 1."""
+    wt = P.caps.get("weight")
+    if not wt:
+        return 1.0
+    hit = pkg_keys(wt, lib)
+    return max(wt[k] for k in hit) if hit else wt.get("default", 1.0)
 
 
 def gap_min(gap):

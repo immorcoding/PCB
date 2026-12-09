@@ -507,8 +507,8 @@ def caps_item(P, B, b, cu, rect, fail):
                 way = "block"                                # issue 196 part 2: on its pad block (the zone joins it)
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
             for bnet, pb_ in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 follow-up: a pad of
-                if bnet == p.net:                                                       # another net off the block
-                    continue
+                if bnet == p.net or pb_.get("yield"):                                   # another net off the block (issue
+                    continue                                                            # 216: a yielding one is cut back)
                 d_ = min(caps.poly_dist(poly, [(x + B.centre[0], y + B.centre[1]) for x, y in bp]) for bp in pb_["polys"])
                 if d_ < s - EPS:
                     fail["pad_block"].append({"net": bnet, "what": "pad %s.%s of %s %s the pad block (clearance %g)" % (
@@ -568,6 +568,8 @@ def caps_item(P, B, b, cu, rect, fail):
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2
         polys = [[(x + B.centre[0], y + B.centre[1]) for x, y in poly] for poly in pb["polys"]]
         for k_, (n, lay, a, e, w) in enumerate(cu.segs):
+            if pb.get("yield") and k_ in stub_segs:          # issue 216: a yielding block is cut back round the stubs
+                continue
             # issue 213: a capacitor's own stub no nearer than the clearance (as its pads); any other track not in it
             lim = w / 2 + (B.rules["clearance"] if k_ in stub_segs else 0.0)
             if n != net and lay == L and any(caps.poly_seg(poly, a, e) < lim - EPS for poly in polys):

@@ -997,7 +997,8 @@ def cap_records(P, B, C, balls, by_site):
         totals["block"] = kinds.get("block", 0)
         out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "polys": [[list(map(float, q)) for q in poly] for poly in pb["polys"]],
                               "margin": pb["margin"], "vias": pb["vias"],
-                              "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block")}
+                              "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block"),
+                              **({"yield": dict(C["yield"][net], clearance=B.rules["clearance"])} if net in (C.get("yield") or {}) else {})}
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
@@ -1571,6 +1572,11 @@ def _report_caps(w, P, B, D):
     if T.get("pad_via"):                                     # issue 186, third round
         ref = (P.reference.get(B.ref, {}).get("caps") or {}).get("pad_via")
         w("  焊盘心到孔心 中位 %.3f、九成位 %.3f%s" % (T["pad_via"][0], T["pad_via"][1], "（参考 %s）" % ref if ref else ""))
+    for pb in K.get("pad_blocks", []):                       # issue 216: a yielding block cut back round other nets' parts
+        y = pb.get("yield")
+        if y:
+            w("  垫块 %s 让位：面积 %.2f → %.2f mm²，切口 %d 处，本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % (
+                pb["net"], y["area"], y["after"], len(y["cuts"]), "" if y["joined"] else "没有", y["width"], y["need"]))
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))

@@ -192,7 +192,9 @@ PAD_ZONE = "fanout-pad:"   # issue 196 part 2: the name of a pad block's zone (n
 
 def _pad_zones(board, origin, fan):
     """Issue 196 part 2: each pad block of fan_geom.json ("capacitors" "pad_blocks") as a zone of its net on its layer
-    (one per rectangle, named PAD_ZONE + net); the zones of an earlier draw removed first. Not filled here. -> count."""
+    (one per rectangle, named PAD_ZONE + net); the zones of an earlier draw removed first. Not filled here. Issue 216: a
+    yielding block's cuts (the other nets' parts grown by the clearance, as checked) as rule areas on that layer that
+    keep the pour out (named PAD_ZONE + "cut:" + net). -> count of the pad zones."""
     import pcbnew
     from pcbnew import FromMM
     for z in list(board.Zones()):
@@ -218,6 +220,22 @@ def _pad_zones(board, origin, fan):
                     ol.Append(FromMM(origin[0] + bx), FromMM(origin[1] + by))
                 board.Add(z)
                 n += 1
+            for poly in pb.get("cuts", []):                  # issue 216: a yielding block's cuts, kept out of its pour
+                z = pcbnew.ZONE(board)
+                z.SetLayer(lid)
+                z.SetIsRuleArea(True)
+                z.SetDoNotAllowZoneFills(True)
+                z.SetDoNotAllowTracks(False)
+                z.SetDoNotAllowVias(False)
+                z.SetDoNotAllowPads(False)
+                z.SetDoNotAllowFootprints(False)
+                z.SetZoneName(PAD_ZONE + "cut:" + pb["net"])
+                ol = z.Outline()
+                ol.NewOutline()
+                for x, y in poly:
+                    bx, by = fan.at(ref, (x, y))
+                    ol.Append(FromMM(origin[0] + bx), FromMM(origin[1] + by))
+                board.Add(z)
     return n
 
 
