@@ -2780,6 +2780,14 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     if ghosts:
         raw_real = raw
         raw, level2 = placeholders(P, B, raw, rec, kept, limit)
+        more = _ghost_more(P, B, raw_real, raw, level2)
+        if more:                                             # issue 211 round 4: once more with the plane vias at the
+            raw2_, level2_ = placeholders(P, B, raw_real, rec, kept, limit, more)        # corners of those left free
+            level2_["again"] = {"more": more, "out": [level2["out"], level2_["out"]]}
+            if level2_["out"] > level2["out"]:
+                raw, level2 = raw2_, level2_
+            else:
+                level2["again"] = level2_["again"]
         if getattr(B, "_small", None) and level2["out"] < level2["of"]:
             level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)      # issue 188: which small supply holds them
         R_ = getattr(B, "_lane_record", None)
@@ -3070,7 +3078,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         d["blockers"] = {"candidates": n_c, "caps": top(caps_n)[:8], "vias": top(via_n)[:8], "no_via": no_via, "free": free}
 
 
-def placeholders(P, B, raw, rec, kept, limit):
+def placeholders(P, B, raw, rec, kept, limit, more=()):
     """Issue 156, the second level: every real ball keeps the via site and layer (and every tie) the first level gave
     it, a ball it left stays left; its path may move in the strips. The placeholders take what is left, counted only
     (no cost of theirs, none of the real balls' counts again): as many out as can be. -> raw with the placeholders
@@ -3080,6 +3088,8 @@ def placeholders(P, B, raw, rec, kept, limit):
     fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}       # issue 160: the units of the first level stay units
     move, starved = _ghost_room(P, B, raw, ghosts)           # issue 211 round 4 (small_first = "lanes" only)
+    for n in more:                                           # ... and those at a placeholder the first try left
+        move.setdefault(n, list(raw[n]["site"]))
     if move:
         fixed["move"] = set(move)
     raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
@@ -3148,6 +3158,24 @@ def placeholders(P, B, raw, rec, kept, limit):
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     return out, res
+
+
+def _ghost_more(P, B, raw_real, raw, level2):
+    """Issue 211 round 4, small_first = "lanes" only: the placeholders the placeholders' level left; the [[plane]] /
+    plane balls whose first-level via stands on a corner of one of them (and that it could not move yet) may move in a
+    second try (r4_c: AB11's ground via at [10, 21], AA11 then without a way; in r3_a the same via stood at [10, 22]).
+    -> sorted balls (none: no second try)."""
+    fx = getattr(B, "_small", None)
+    if P.solve["small_first"] != "lanes" or not fx or fx.get("free") is None or level2["out"] >= level2["of"]:
+        return []
+    at = {}
+    for n, r in raw_real.items():
+        if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
+            at.setdefault(tuple(r["site"]), n)
+    done = set(((level2.get("room") or {}).get("move") or {}))
+    left = [n for n, b in B.balls.items() if b.kind == "placeholder" and not (raw.get(n) or {}).get("layer")]
+    out = {at[tuple(s)] for p in left for s in B.balls[p].corners() if tuple(s) in at} - done
+    return sorted(out, key=lanes._key)
 
 
 def _ghost_room(P, B, raw, ghosts):
