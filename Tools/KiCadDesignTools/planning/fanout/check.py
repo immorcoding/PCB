@@ -475,6 +475,16 @@ def caps_item(P, B, b, cu, rect, fail):
             pp_ = [q for p in b.by_ref.get(c["ref"], []) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[3])])]
             if pp_:
                 court = caps.hull_box(pp_)
+            two = b.by_ref.get(c["ref"], [])
+            if pp_ and len(two) == 2:                        # issue 216 (K260): a part at 45 degrees, its envelope
+                dx, dy = two[1].pos[0] - two[0].pos[0], two[1].pos[1] - two[0].pos[1]   # in its own axes
+                n_ = math.hypot(dx, dy)
+                if n_ > EPS and abs(dx * dy) > 1e-6 * n_ * n_:
+                    u_, v_ = (dx / n_, dy / n_), (-dy / n_, dx / n_)
+                    pts_ = [q for p in two for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])])]
+                    us, vs = [q[0] * u_[0] + q[1] * u_[1] for q in pts_], [q[0] * v_[0] + q[1] * v_[1] for q in pts_]
+                    court = [(a * u_[0] + b_ * v_[0], a * u_[1] + b_ * v_[1])
+                             for a, b_ in ((min(us), min(vs)), (max(us), min(vs)), (max(us), max(vs)), (min(us), max(vs)))]
         courts.append((c["ref"], court))
         rec = {"ref": c["ref"], "pos": pt(f["pos"]), "rot": f["rot"], "pads": []}
         for p in b.by_ref.get(c["ref"], []):
@@ -497,8 +507,8 @@ def caps_item(P, B, b, cu, rect, fail):
                 way = "block"                                # issue 196 part 2: on its pad block (the zone joins it)
             rec["pads"].append({"num": p.num, "net": p.net, "way": way})
             for bnet, pb_ in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 follow-up: a pad of
-                if bnet == p.net:                                                       # another net off the block
-                    continue
+                if bnet == p.net or pb_.get("yield"):                                   # another net off the block (issue
+                    continue                                                            # 216: a yielding one is cut back)
                 d_ = min(caps.poly_dist(poly, [(x + B.centre[0], y + B.centre[1]) for x, y in bp]) for bp in pb_["polys"])
                 if d_ < s - EPS:
                     fail["pad_block"].append({"net": bnet, "what": "pad %s.%s of %s %s the pad block (clearance %g)" % (
@@ -540,11 +550,13 @@ def caps_item(P, B, b, cu, rect, fail):
         pads_of = {c["ref"]: [[tuple(q) for q in (p.poly or box4(p))] for p in b.by_ref.get(c["ref"], [])]
                    for c in B.cap_parts if c["ref"] not in absent}
         refs_ = sorted(pads_of)
+        gap_ = {c["ref"]: data.gap_of(P.caps["gap"], c["lib"]) for c in B.cap_parts}     # issue 216: per package
         for i, ra in enumerate(refs_):
             for rb in refs_[i + 1:]:
                 d = min((caps.poly_dist(x, y) for x in pads_of[ra] for y in pads_of[rb]), default=9.0)
-                if d < P.caps["gap"] - 1e-3:
-                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, P.caps["gap"]),
+                g = max(gap_[ra], gap_[rb])
+                if d < g - 1e-3:
+                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, g),
                                          "pos": pt(pads_of[ra][0][0])})
         courts = []
     for i, (ra, pa) in enumerate(courts):
@@ -556,6 +568,8 @@ def caps_item(P, B, b, cu, rect, fail):
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2
         polys = [[(x + B.centre[0], y + B.centre[1]) for x, y in poly] for poly in pb["polys"]]
         for k_, (n, lay, a, e, w) in enumerate(cu.segs):
+            if pb.get("yield") and k_ in stub_segs:          # issue 216: a yielding block is cut back round the stubs
+                continue
             # issue 213: a capacitor's own stub no nearer than the clearance (as its pads); any other track not in it
             lim = w / 2 + (B.rules["clearance"] if k_ in stub_segs else 0.0)
             if n != net and lay == L and any(caps.poly_seg(poly, a, e) < lim - EPS for poly in polys):
@@ -1104,7 +1118,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
-                if x.small and P.solve["small_first"] == "must":     # issue 188, fifth round: widen_small's pieces
+                if x.small and P.solve["small_first"] in ("must", "lanes"):     # issue 188, fifth round: widen_small's pieces
                     second_exit = True
                 if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
