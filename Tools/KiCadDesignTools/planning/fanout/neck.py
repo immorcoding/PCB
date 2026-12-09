@@ -862,7 +862,8 @@ def geometry_item(B, via_at, plan_via, G, problem, segs=(), plan_lines=()):
     vias += [((pos[0] / G, pos[1] / G), None, R, "placeholder %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
     groups = None
     if getattr(B, "neck_by", "via") == "ball":               # issue 204: judged per ball
-        vsn = dict({q: None for q in plan_via}, **{q: v["net"] for q, v in via_at.items()})
+        vsn = {q: None for q in plan_via}
+        vsn.update({q: v["net"] for q, v in via_at.items()})
         groups = ball_groups(B, vsn, {n: q for q, v in via_at.items() for n in v["balls"]})
     recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks, groups=groups)
     for r in recs:
