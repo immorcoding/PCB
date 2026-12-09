@@ -42,6 +42,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
                                      # required ones only (the others are tracks like any other, widened at the end as
                                      # without lanes), "all" every small supply (trial only: K244-K248)
+    plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
+                                     # this file (planning.fanout.plan writes it from the [[supply]] entries); a
+                                     # [[block]] or [[reserve]] written here as well is refused. Absent: as before
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
                                      # after the counting solve (and the capacitors) the small supplies alone are decided
                                      # (model.py: at least the count's real balls out; most tracks at their class width,
@@ -382,6 +385,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # left (the back-off moves the part). Absent: such a part is not placed (`site`)
                                      # The place step leaves these parts to the fan-out (a position in place.toml for
                                      # one of them is refused); the route step's draw places them (planning.fanout.draw)
+    [[bga.U1.supply]]                # (issue 204 part two) a big supply planning.fanout.plan lays out before the fan-out:
+    net = "VDD_CPU"                  # its balls' net (a plane net)
+    exit = ["N", "E"]                # the sides its copper leaves the field by (the layout: where its regulator is)
+    neck = 0.6                       # optional (0.6): its way out at least this wide, by ball
+    gap = 0.2                        # optional (0.2): territory to territory on the power layer. The assignment does
+                                     # not read these entries (it reads the plan's blocks and reserved sites)
     [[bga.U1.via_only]]              # (issue 153) signal balls that only need a via (no track end): each takes a via
     nets = ["DDR_RZQ"]               # of its own and counts as out; the geometry step draws its dog-bone alone
     [[bga.U1.block]]                 # the copper block of a plane net: its balls' vias stay inside (BGA-centre mm)
