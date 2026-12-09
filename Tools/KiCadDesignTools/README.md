@@ -105,6 +105,13 @@ the placing model's count weighted per package (`[caps] weight = { "0603" = 2 }`
 Since 2026-12-09 (issue 204) a supply's way out may count per ball (`[solve] neck_by = "ball"`: any via the ball reaches
 on the pad layer, its lattice piece included; the products give both counts) and the back-side parts may go before the
 lanes and be held after them (`[caps] first = true`).
+Since 2026-12-09 (issue 220) every ball that leaves by a via is in the placing model with the parts (via-only balls and
+the real signal balls the count without parts gave a via: one site at least; the required placeholders as a gain), so
+no part takes its last site and the back-off normally removes nothing (it stays as a safety net; a part removed by a ban
+is reported `ball`); a yielding pad block is judged for two parts together (and a part with another net's via site:
+`caps._yield_pairs`, no-good pairs in the placing model); `[caps] diagonal = { angles = [45, 135], packages = [...] }`
+solves the parts straight first, then with the added 45-degree turns from that result, and keeps the second only when
+balls, placeholders and parts are each no fewer.
 Since 2026-12-07 the small supplies can go first (issue 188, `[solve] small_first`): the `[[track]]` entries with a
 width (by `balls` or `nets`) are the official boards' width classes, decided in a level of their own after the count
 and fixed for the costs, the placeholders and the paths: each in its own lattice points, at its class width only

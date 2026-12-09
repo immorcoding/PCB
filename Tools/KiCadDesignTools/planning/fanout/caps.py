@@ -438,7 +438,8 @@ def build(P, B):
         seen = set()
         n_push = 0
         diag = P.cost["cap_diag"]                            # issue 186: per capacitor at 45 degrees
-        for base in data.cap_angles(P, c0["lib"]):           # issue 186: per package with a table
+        extra = data.cap_diag(P, c0["lib"])                  # issue 220: [caps] diagonal's turns, their own pruning
+        for base in data.cap_angles(P, c0["lib"]) + extra:   # issue 186: per package with a table
             for theta in (base, base + 180):
                 rp0 = _pad_box(c0["pads"]["rail"], theta, back)
                 gp0 = _pad_box(c0["pads"]["gnd"], theta, back)
@@ -517,6 +518,8 @@ def build(P, B):
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
                             cost = base_cost + P.cost["cap_stub"] * (L + glen)
                             key = (S, S2, kind) if gap else (S, S2)   # with gap: the stubs kept beside the rest
+                            if theta % 180 in extra:             # issue 220: kept beside the straight ones
+                                key += ("diag",)
                             h = heaps[key]
                             n_push += 1
                             item = (-round(cost, 6), -n_push, (theta, org, S, kind, L, S2, gkind, gpath, glen, (sx, sy), pc))
@@ -562,7 +565,7 @@ def build(P, B):
                             continue
                         seen.add(sig)
                         cost = _cost(P, rp, gp, rail_xy, depth) + P.cost["cap_stub"] * Lg + (diag if diag and theta % 90 else 0.0)
-                        key = (BLK, S2, "block")
+                        key = (BLK, S2, "block") + (("diag",) if theta % 180 in extra else ())
                         h = heaps[key]
                         n_push += 1
                         item = (-round(cost, 6), -n_push, (theta, org, BLK, "block", 0.0, S2, gk, [gc, q] if gk == "stub" else None,
@@ -572,11 +575,11 @@ def build(P, B):
                         elif item > h[0]:
                             heapq.heapreplace(h, item)
         per_site = collections.defaultdict(list)
-        for key in heaps:
-            per_site[key[0]] += [(-it[0], -it[1], key, it[2]) for it in heaps[key]]
-        for S0 in sorted(per_site):
+        for key in heaps:                                    # issue 220: a diagonal key its own group (and quota)
+            per_site[key[0], key[-1] == "diag"] += [(-it[0], -it[1], key, it[2]) for it in heaps[key]]
+        for S0, dg in sorted(per_site):
             got, per_key = 0, collections.Counter()
-            for _, _, key, e in sorted(per_site[S0], key=lambda it: it[:2]):
+            for _, _, key, e in sorted(per_site[S0, dg], key=lambda it: it[:2]):
                 if PER_SITE is not None and got >= PER_SITE * (3 if gap else 1) and S0 != BLK:
                     break
                 if KEEP is not None and per_key[key] >= KEEP:
@@ -643,6 +646,8 @@ def build(P, B):
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
                 rec["type"] = t_i
+                if dg:                                       # issue 220: a turn [caps] diagonal added
+                    rec["diag"] = True
                 rec["gap"] = own_gap                         # issue 216
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)

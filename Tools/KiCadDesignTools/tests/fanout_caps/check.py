@@ -35,7 +35,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
             at least what was placed, blockers for every part not placed.
    Issue 216 (--only216 runs these alone): pair / nopair / pair0603 / diag216 (synthetic216's docstring).
    Issue 220 (--only220 runs these alone): wayout (synthetic220's docstring): a via-only ball with two sites and a
-   signal ball pinned to an inner layer keep a via site in the placing model; the back-off removes no part.
+   signal ball pinned to an inner layer keep a via site in the placing model; the back-off removes no part; with
+   [caps] diagonal (wayout45) no fewer parts.
    yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
@@ -505,7 +506,9 @@ def synthetic220(root, bad, diag=False):
     reserved for VB), both of them SX's too. The count without parts gives both a via. Before issue 220 the placing
     model put all three parts down, two of them on the sites of SX and VO, and the back-off took two away (3 -> 1, gave
     way to D3 and C3); now the placing model keeps a site for each: both out, the parts placed are what is left after
-    the back-off (it removes none: one round, no culprit), never fewer balls out than without parts."""
+    the back-off (it removes none: one round, no culprit), never fewer balls out than without parts. wayout45 (diag):
+    the same with [caps] diagonal for the 0201: no fewer parts than without, the record says which result was kept;
+    diagonal for an 0603 or a turn on the axes refused."""
     got = {}
     res = "".join(reserve("VB", site_xy(i, j, 6, 5)) for i, j in ((2, 4), (3, 4)))
     pin = '\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nlayer = "L2"\n'
@@ -533,6 +536,16 @@ def synthetic220(root, bad, diag=False):
                      "diag": K.get("diagonal")}
     if diag and "wayout45" in got and got["wayout45"]["after"] < got["wayout"]["after"]:
         bad.append("wayout45: %d parts with diagonal, %d without (want no fewer)" % (got["wayout45"]["after"], got["wayout"]["after"]))
+    if diag and got.get("wayout45", {}).get("diag") is None:
+        bad.append("wayout45: no capacitors.diagonal record")
+    for name, val in (("diag0603", '{ angles = [45, 135], packages = ["0603"] }'), ("diag90", '{ angles = [90], packages = ["0201"] }')):
+        try:                                                 # the data: an 0603 is never diagonal; a turn on the axes refused
+            data.load(syn.folder(root, name, ROW220, fan('refs = ["C*"]', caps_=cp + "diagonal = %s\n" % val, bga=bga) + pin, parts,
+                                 board=BOARD220))
+            bad.append("%s: [caps] diagonal = %s not refused" % (name, val))
+        except data.FanError as e:
+            if "diagonal" not in str(e):
+                bad.append("%s: refused without naming diagonal: %s" % (name, e))
     return got
 
 
@@ -597,7 +610,7 @@ def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
-        got220 = synthetic220(root, bad)
+        got220 = synthetic220(root, bad, diag=True)
         y220 = yield220(bad)
         if "--only220" in argv:                              # issue 220's cases alone
             print("%s fanout_caps (issue 220 alone): %s; yield %s" % ("FAIL" if bad else "OK", got220, y220))

@@ -1603,6 +1603,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
         if B.balls[name].kind in ("track", "via") or (name, s) in wv:
             site_net[s].append((var, B.balls[name].net))
     cv = {}
+    straight = getattr(C, "straight", False)
     per_via = collections.defaultdict(list)
     by_cell = collections.defaultdict(list)
     for t_i, T in enumerate(C.types):
@@ -1612,6 +1613,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             if k in banned:
                 continue
             r = C.cands[k]
+            if straight and r.get("diag"):                   # issue 220: [caps] diagonal's first, straight solve
+                continue
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             gt = held.get((gs, T["gnd"]), [])
@@ -3089,6 +3092,8 @@ def cap_result(P, B, C, rec, raw):
     if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block
         from Tools.KiCadDesignTools.planning.fanout import caps as caps_
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
+    if "diagonal" in rec:                                    # issue 220
+        out["diagonal"] = rec["diagonal"]
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
@@ -3793,6 +3798,8 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     base = {n for n in want if is_out(base_raw, n)}
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the placeholders)
     if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
+        if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
+            return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
         return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0,
                           local=P.caps["backoff"] == "local")
     banned, rounds, given = set(), [], {}
@@ -4074,7 +4081,43 @@ def _first_fix(B, C, ks):
     return keep
 
 
-def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False):
+def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
+    """Issue 220 (C), [caps] diagonal: the whole path (placing model, count, back-off) first with the straight turns
+    only (the candidates [caps] diagonal added left out: C.straight), then again with every candidate, every part free,
+    the straight result's parts the warm start. The second is kept only when after its whole path the real balls out,
+    the required placeholders out (counted on each one's real balls) and the parts are each no fewer. -> as _caps_path,
+    its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"real", "placeholders",
+    "parts", "seconds"}, "refs": the diagonal result's parts turned by 45 degrees}."""
+    local = P.caps["backoff"] == "local"
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    glim = min(limit, GHOST_TIME * data.cap_time(P, limit)) if local else limit
+    runs = []
+    for straight in (True, False):
+        t_ = time.time()
+        C.straight = straight
+        warm = runs[0][0][5]["chosen"] if runs else ()
+        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
+        placed, pinfo, plan, raw_c, counted, rec = res
+        B.cap_fix = cap_fix(C, rec["chosen"])
+        g = _ghost_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_ghosts", None) else set()
+        n = {"real": sum(1 for x in want if is_out(raw_c, x)), "placeholders": None if g is None else len(g),
+             "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
+        runs.append((res, n))
+    C.straight = False
+    (s_res, s_n), (d_res, d_n) = runs
+    ph = lambda n: -1 if n["placeholders"] is None else n["placeholders"]
+    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"]
+    res = d_res if better else s_res
+    refs = cap_refs(C, d_res[5]["chosen"])
+    res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
+                          "refs": sorted((refs[k] for k in d_res[5]["chosen"] if C.cands[k].get("diag")), key=data._ref_key)}
+    res[5]["seconds"] = round(time.time() - t0, 1)
+    B.cap_fix = cap_fix(C, res[5]["chosen"])
+    _say("diagonal: kept %s (straight %s, diagonal %s)" % (res[5]["diagonal"]["kept"], s_n, d_n))
+    return res
+
+
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False, warm=()):
     """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
     capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
@@ -4100,7 +4143,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
     C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     if first is not None:
         ch_ = set(pinfo.get("caps", []))
         B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
