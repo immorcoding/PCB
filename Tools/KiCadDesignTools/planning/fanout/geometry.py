@@ -2410,7 +2410,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             box = product.cap_box(p["box"])
             pads.append({"num": p["num"], "net": p["net"], "centre": p["box"]["centre"]})
             for pb in K.get("pad_blocks", []):               # issue 196 follow-up: no pad of another net in a pad block
-                if pb["net"] != p["net"]:
+                if pb["net"] != p["net"] and not pb.get("yield"):    # (issue 216: a yielding one is cut back instead)
                     d_ = min(caps.poly_dist(box.corners(), [tuple(q) for q in poly]) for poly in pb["polys"])
                     if d_ < clr - 1e-6:
                         problem("pad_block", "%s pad %s (%s) %.3f mm from the pad block of %s (clearance %g)" % (
@@ -2421,7 +2421,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
                 say("%s pad %s (%s): no via of its net at %s" % (r["ref"], p["num"], p["net"], p["site"]), p["box"]["centre"])
             path = [tuple(q) for q in p["path"]] if p["path"] else []
             for pb in K.get("pad_blocks", []) if path else []:     # issue 213: its stub off another net's pad block
-                if pb["net"] != p["net"]:
+                if pb["net"] != p["net"] and not pb.get("yield"):
                     d_ = min(caps.poly_seg([tuple(q) for q in poly], a, b) for poly in pb["polys"]
                              for a, b in zip(path, path[1:])) - r["width"] / 2
                     if d_ < clr - 1e-6:
@@ -2461,8 +2461,15 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
     tracks.sort(key=lambda t: (data._ref_key(t["ball"][4:]), t["net"]))
     unplaced = sorted((r["ref"] for r in K.get("not", [])), key=data._ref_key)      # the draw step parks these
     rec = {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}
+    for pb in K.get("pad_blocks", []):                       # issue 216: a yielding block still one piece after its cuts
+        y = pb.get("yield")
+        if y and not y["joined"]:
+            c = pb["polys"][0][0]
+            problem("pad_block", "the pad block of %s, cut back round the other nets' parts, no longer joins its vias and pads "
+                                 "at %.2f mm (%.2f at most)" % (pb["net"], y["need"], y["width"]), L, (gi(c[0]), gi(c[1])), [])
     if K.get("pad_blocks"):                                  # issue 196 part 2: the draw step makes them zones
-        rec["pad_blocks"] = [{k: pb[k] for k in ("net", "layer", "polys")} for pb in K["pad_blocks"]]
+        rec["pad_blocks"] = [dict({k: pb[k] for k in ("net", "layer", "polys")},
+                                  **({"cuts": pb["yield"]["cuts"]} if pb.get("yield") else {})) for pb in K["pad_blocks"]]
     return tracks, rec
 
 
