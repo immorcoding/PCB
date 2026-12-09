@@ -475,6 +475,16 @@ def caps_item(P, B, b, cu, rect, fail):
             pp_ = [q for p in b.by_ref.get(c["ref"], []) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[3])])]
             if pp_:
                 court = caps.hull_box(pp_)
+            two = b.by_ref.get(c["ref"], [])
+            if pp_ and len(two) == 2:                        # issue 216 (K260): a part at 45 degrees, its envelope
+                dx, dy = two[1].pos[0] - two[0].pos[0], two[1].pos[1] - two[0].pos[1]   # in its own axes
+                n_ = math.hypot(dx, dy)
+                if n_ > EPS and abs(dx * dy) > 1e-6 * n_ * n_:
+                    u_, v_ = (dx / n_, dy / n_), (-dy / n_, dx / n_)
+                    pts_ = [q for p in two for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])])]
+                    us, vs = [q[0] * u_[0] + q[1] * u_[1] for q in pts_], [q[0] * v_[0] + q[1] * v_[1] for q in pts_]
+                    court = [(a * u_[0] + b_ * v_[0], a * u_[1] + b_ * v_[1])
+                             for a, b_ in ((min(us), min(vs)), (max(us), min(vs)), (max(us), max(vs)), (min(us), max(vs)))]
         courts.append((c["ref"], court))
         rec = {"ref": c["ref"], "pos": pt(f["pos"]), "rot": f["rot"], "pads": []}
         for p in b.by_ref.get(c["ref"], []):

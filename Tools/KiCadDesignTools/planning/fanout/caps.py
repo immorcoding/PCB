@@ -591,6 +591,8 @@ def build(P, B):
                     why["in the outer signal rings"] += 1
                     continue
                 rec["court_box"] = rect_of(court)
+                if gap and rec["court_box"] is None:         # issue 216 (K260): at 45 degrees the corners rounded to
+                    rec["court_box"] = _envelope(rp, gp)     # 0.1 um are no exact rectangle: the envelope itself
                 if gap:                                      # the envelope half the gap wider: two parts' squares apart
                     env = rec["court_box"]
                     big = Box(env.c, env.u, env.v, env.hu + grow, env.hv + grow)
