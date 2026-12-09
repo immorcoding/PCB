@@ -106,6 +106,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track's class width needs free (on any layer: once) by this times the number of
                                      # other balls with that site among their candidates (at least 1), above the thin
                                      # starts and the length, below the class width; 0: as before
+    ring_out = 0.0                   # (issue 211 round 4) a ground or supply ball of ring 1 with an outward via site:
+                                     # each via of it at an inner corner of the field (not on the outermost row) costs
+                                     # this in the first level, so that of two sites the same in everything else it
+                                     # takes the outward one (the official boards: 1 of 38 ring-1 ground balls at an
+                                     # inner corner) and leaves ring 2 its way out; keep it below every other cost (a
+                                     # tie-break); 0: as before
     [geometry]                       # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
@@ -486,7 +492,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
         "small_tight": 0.0,
-        "lane_site": 0.0}                # issue 202: per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
+        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
@@ -981,6 +987,10 @@ def load(board_dir, fan_path=None, geo=None):
     if isinstance(ls_, bool) or not isinstance(ls_, (int, float)) or ls_ < 0:
         raise FanError("%s: [cost] lane_site = %r (a number >= 0)" % (fan_path, ls_))
     P.cost["lane_site"] = float(ls_)
+    ro_ = P.cost["ring_out"]                                 # issue 211 round 4
+    if isinstance(ro_, bool) or not isinstance(ro_, (int, float)) or ro_ < 0:
+        raise FanError("%s: [cost] ring_out = %r (a number >= 0)" % (fan_path, ro_))
+    P.cost["ring_out"] = float(ro_)
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "

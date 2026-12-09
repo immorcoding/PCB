@@ -313,6 +313,8 @@ def cost_bound(P, B):
         total += len(B.pairs) * (P.cost["split"] + 2 * P.cost["length"] * span)
     if P.cost["edge_site"]:                                  # issue 161: the vias on the outermost row of sites
         total += P.cost["edge_site"] * 2 * (B.ncol + B.nrow)
+    if P.cost.get("ring_out"):                               # issue 211 round 4: ring 1's inner corners
+        total += P.cost["ring_out"] * sum(1 for b in B.balls.values() if b.kind == "plane" and B.ring(b.c, b.r) == 1)
     if P.cost["plane_via"]:                                  # issue 167: per via of a [[plane]] net
         total += P.cost["plane_via"] * sum(1 for b in B.balls.values() if b.kind == "plane" and b.policy is not None)
     if P.cost["tie_gain"]:                                   # issue 169: every tie a gain, every ball reached by the flow
@@ -1732,6 +1734,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     for s in sorted(v):                                      # issue 161: a via on the outermost row of sites
         if w["edge_site"] and B.is_edge(s):
             M.gain(v[s], -w["edge_site"])
+    if w.get("ring_out"):                                    # issue 211 round 4: ring 1's ground / supply via at an
+        for (n, s), var in list(a.items()) + list(ap.items()):      # inner corner, where it has an outward site
+            b_ = B.balls[n]
+            if b_.kind == "plane" and len(s) == 2 and not B.is_edge(s) and B.ring(b_.c, b_.r) == 1 and any(len(x) == 3 for x in b_.sites):
+                M.gain(var, -w["ring_out"])
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if p_ in v and q_ in v:
             M.con([(v[p_], 1.0), (v[q_], 1.0)], -INF, 1.0)
