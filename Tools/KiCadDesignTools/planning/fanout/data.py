@@ -42,6 +42,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
                                      # required ones only (the others are tracks like any other, widened at the end as
                                      # without lanes), "all" every small supply (trial only: K244-K248)
+    neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -585,7 +586,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
          "lanes": "must",                                                               # issue 211
-         "plan": None}                                                                  # issue 204 part two
+         "plan": None,                                                                  # issue 204 part two
+         "neck_rounds": 3}                                                              # issue 204 part two (model.NECK_ROUNDS)
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1022,6 +1024,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all"):             # issue 211
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    nr_ = P.solve["neck_rounds"]                             # issue 204 part two
+    if isinstance(nr_, bool) or not isinstance(nr_, int) or nr_ < 0:
+        raise FanError("%s: [solve] neck_rounds = %r (an integer >= 0: the neck guard's solves after the first)" % (fan_path, nr_))
     if P.solve["plan"] not in (None, "file"):                # issue 204 part two
         raise FanError("%s: [solve] plan = %r (\"file\": fan_plan.toml beside this file, planning.fanout.plan)" % (fan_path, P.solve["plan"]))
     if P.solve.get("neck_by") not in ("via", "ball"):        # issue 204

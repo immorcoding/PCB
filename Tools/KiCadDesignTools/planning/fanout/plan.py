@@ -351,6 +351,19 @@ class Planner:
                 for q in sq(s_):
                     if ballpos.get((q[0] // 2, q[1] // 2), cr["net"]) == cr["net"]:
                         quarter[q] = cr["net"]
+        # 5b. a small supply that may leave on the power layer (a [[track]] entry naming it) keeps its corners out of
+        # every territory (the square of each corner site, but a supply's own ball cell or a corridor's square): its
+        # via and the start of its track are not in a big supply's block (the official boards: no big-supply outline
+        # covers a small supply's L3 track; r2: MIPI_AVDD_0V9 W14's lead in VDD_GPU's block)
+        corr_q = {q for cr in self.corr for s_ in cr["all"] for q in sq(s_)}
+        for b in sorted(B.balls.values(), key=lambda b: _key(b.name)):
+            if not b.small or self.L not in b.layers:
+                continue
+            for s_ in b.corners():
+                for q in sq(s_):
+                    if q in corr_q or (q[0] // 2, q[1] // 2) in ballpos:
+                        continue
+                    quarter.pop(q, None)
         # 6. one piece per supply: the piece with its balls (and its corridors), the rest dropped
         out = {}
         for net in self.nets:

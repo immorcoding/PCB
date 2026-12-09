@@ -2755,7 +2755,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         had = {key(*e) for e in B.neck_extra}
         new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had
                and not (x.get("part") and P.solve["pinch"] == "cost")]   # "cost": a part's own ground via is not banned
-        if not new or len(rounds) > NECK_ROUNDS:             # round 0 is the solve itself
+        if not new or len(rounds) > P.solve.get("neck_rounds", NECK_ROUNDS):     # round 0 is the solve itself
             break
         B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
     out["neck_rounds"] = rounds
