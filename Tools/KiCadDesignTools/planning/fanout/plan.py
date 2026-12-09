@@ -60,6 +60,8 @@ RING = 2              # cell rings beyond the field (one pitch each, to the rule
 RETRIES, BUMP, HARD_TRIES = 6, 8.0, 12
 BESIDE = 50.0         # a corridor site at a corner of another supply's ball: its copper would lose that ball's cell
 PAD_MARGIN = 0.05
+BLOCK_MARGIN = 0.22   # a supply's via at least this far inside its territory (the L3 pour trial's R1: a via on the edge stands
+                      # in the gap, its own way out pinched; r1: U13's via [13, 17] at 0.1 until the guard banned it)
 INF = float("inf")
 DIRS = ((1, 0), (0, 1), (-1, 0), (0, -1))
 
@@ -219,7 +221,7 @@ class Planner:
 
     # ---- the territories
     def cells(self):
-        """{cell: net} over the field and RING rings beyond it."""
+        """{half-pitch cell (u, v): net} over the field and RING rings beyond it (u = 2 c + 0 / 1 of the ball cell c)."""
         B = self.B
         lo, hx, hy = -RING, B.ncol + RING, B.nrow + RING
         allc = [(c, r) for c in range(lo, hx) for r in range(lo, hy)]
@@ -247,6 +249,21 @@ class Planner:
                 continue
             if len(claim[q]) == 1:
                 owner[q] = next(iter(claim[q]))
+        # 2b. the four cells round every corner of a supply's balls that no other supply's ball shares (its vias may
+        # stand there: the assignment keeps a [[plane]] ball's vias inside its block); a cell two supplies claim so: none
+        cc = collections.defaultdict(set)
+        for b in B.balls.values():
+            if b.kind != "plane" or b.net not in self.sup:
+                continue
+            for s_ in b.corners():
+                if self.beside.get(s_, set()) - {b.net}:
+                    continue
+                for q in ((s_[0] - 1, s_[1] - 1), (s_[0], s_[1] - 1), (s_[0] - 1, s_[1]), (s_[0], s_[1])):
+                    if field(q) and q not in owner:
+                        cc[q].add(b.net)
+        for q in sorted(cc):
+            if len(cc[q]) == 1:
+                owner[q] = next(iter(cc[q]))
         # 3. the eight cells round each ball: the nearer ball's supply, a tie to none
         near = {}
         for q, net in sorted(ballpos.items()):
@@ -305,12 +322,37 @@ class Planner:
                 s_ = min(ok, key=lambda s_: (sum(1 for p in cl(s_) if owner.get(p) not in (None, net)), s_))
                 for p in cl(s_):
                     owner[p] = net
-        # 5. one piece per supply: the piece with its balls (and its corridors), the rest dropped
+        # 5. half-pitch cells (quarters of a ball cell, edges on the via-site and the ball lines): every corner of a
+        # supply's balls that no other supply's ball shares, and every site its corridors keep free, holds the four
+        # quarters round it (the square of the site: its edges on the ball lines, 0.325 from the via), whatever
+        # the ball cells said (not a quarter of another supply's ball cell): where two supplies' own vias are
+        # neighbours the boundary runs on the ball line between them, elsewhere on the site lines
+        quarter = {}
+        for (c, r), n in owner.items():
+            for a in (0, 1):
+                for b in (0, 1):
+                    quarter[2 * c + a, 2 * r + b] = n
+        sq = lambda s_: [(2 * s_[0] - 1, 2 * s_[1] - 1), (2 * s_[0], 2 * s_[1] - 1), (2 * s_[0] - 1, 2 * s_[1]), (2 * s_[0], 2 * s_[1])]
+        for b in sorted(B.balls.values(), key=lambda b: _key(b.name)):
+            if b.kind != "plane" or b.net not in self.sup:
+                continue
+            for s_ in b.corners():
+                if not (self.beside.get(s_, set()) - {b.net}):
+                    for q in sq(s_):
+                        cq = (q[0] // 2, q[1] // 2)
+                        if ballpos.get(cq, b.net) == b.net and not (claim.get(cq, set()) - {b.net}):
+                            quarter[q] = b.net       # (not into another supply's corridor: its band needs the whole cells)
+        for cr in self.corr:
+            for s_ in cr["all"]:
+                for q in sq(s_):
+                    if ballpos.get((q[0] // 2, q[1] // 2), cr["net"]) == cr["net"]:
+                        quarter[q] = cr["net"]
+        # 6. one piece per supply: the piece with its balls (and its corridors), the rest dropped
         out = {}
         for net in self.nets:
-            mine = {q for q, n in owner.items() if n == net}
-            keep, todo = set(), [q for q, n in ballpos.items() if n == net]
-            keep |= set(todo)
+            mine = {q for q, n in quarter.items() if n == net}
+            keep = {(2 * q[0] + a, 2 * q[1] + b) for q, n in ballpos.items() if n == net for a in (0, 1) for b in (0, 1)}
+            todo = list(keep)
             while todo:
                 q = todo.pop()
                 for dx, dy in DIRS:
@@ -356,10 +398,11 @@ class Planner:
         return [(B.ncol - 1 + k, r) for r in rows for k in range(1, RING + 1)]
 
     def rects(self, cells):
-        """Cells -> rectangles [x0, y0, x1, y1] (BGA-centre mm): runs along each row, joined with the same run below."""
+        """Half-pitch cells -> rectangles [x0, y0, x1, y1] (BGA-centre mm): runs along each row, joined with the same
+        run below."""
         B = self.B
-        x = lambda c: B.site_xy(c, 0)[0]
-        y = lambda r: B.site_xy(0, r)[1]
+        x = lambda u: round(B.site_xy(0, 0)[0] + u * B.px / 2, 4)
+        y = lambda v: round(B.site_xy(0, 0)[1] + v * B.py / 2, 4)
         runs = collections.defaultdict(list)
         for r in sorted({q[1] for q in cells}):
             cs = sorted(q[0] for q in cells if q[1] == r)
@@ -438,7 +481,8 @@ class Planner:
         for net in self.nets:
             rs = self.rects(territory[net])
             if rs:
-                blocks.append({"net": net, "layer": self.L, "rects": rs, "gap": self.sup[net]["gap"], "neck": self.sup[net]["neck"]})
+                blocks.append({"net": net, "layer": self.L, "rects": rs, "gap": self.sup[net]["gap"], "neck": self.sup[net]["neck"],
+                               "margin": BLOCK_MARGIN})
         for net in self.nets:
             sq = [q for k, pile in enumerate(piles(B, net)) for q in self.pads(net, pile)]
             if sq:
@@ -501,7 +545,7 @@ def toml_text(plans):
         for b in R["blocks"]:
             lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
                       "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
-                      "gap = %s" % _f(b["gap"]), "neck = %s" % _f(b["neck"]), ""]
+                      "gap = %s" % _f(b["gap"]), "neck = %s" % _f(b["neck"]), "margin = %s" % _f(b["margin"]), ""]
         for b in R["pads"]:
             lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
                       "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
@@ -513,8 +557,8 @@ def toml_text(plans):
 
 
 def _area(B, cells):
-    """mm² of the cells inside the field."""
-    return round(sum(1 for q in cells if 0 <= q[0] < B.ncol and 0 <= q[1] < B.nrow) * B.px * B.py, 2)
+    """mm² of the half-pitch cells inside the field."""
+    return round(sum(1 for q in cells if 0 <= q[0] < 2 * B.ncol and 0 <= q[1] < 2 * B.nrow) * B.px * B.py / 4, 2)
 
 
 def report(plans):
@@ -565,8 +609,8 @@ def picture(plans, path):
         col = {n: cols[k % len(cols)] for k, n in enumerate(nets)}
         for net in nets:
             for q in R["territory"][net]:
-                x0, y0 = B.site_xy(q[0], q[1])
-                ax.add_patch(plt.Rectangle((x0, y0), B.px, B.py, color=col[net], alpha=0.25, lw=0))
+                x0, y0 = B.site_xy(0, 0)[0] + q[0] * B.px / 2, B.site_xy(0, 0)[1] + q[1] * B.py / 2
+                ax.add_patch(plt.Rectangle((x0, y0), B.px / 2, B.py / 2, color=col[net], alpha=0.25, lw=0))
         for cr in R["corridors"]:
             xs = [B.site_xy(*q)[0] for q in cr["nodes"]]
             ys = [B.site_xy(*q)[1] for q in cr["nodes"]]
