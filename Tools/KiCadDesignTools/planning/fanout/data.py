@@ -223,9 +223,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # lightest part first; the product's counts stay plain
     first = true                     # (issue 204, with small_first = "lanes") the parts are placed once before the lanes
                                      # (with the supply vias, no lane, no signal); the lanes find their via sites dear
-                                     # (lanes.PART_SITE); the placing model after the lanes holds those of them no lane
-                                     # keeps a site free under or meets with a via (all of them fixed; held together they
-                                     # do not fit: from them as a start); then the back-off as before. Absent: as before
+                                     # (lanes.PART_SITE); in the placing model after the lanes each of them that no lane
+                                     # keeps a site free under or meets with a via earns model.KEEP_BONUS (0.5) more in
+                                     # the count, so it stays where it was unless that costs a part (held hard they did
+                                     # not fit with the lanes' supply vias on the copy: K266); then the back-off as
+                                     # before. Absent: as before
     pair = true                      # (issue 216; needs gap and per_via ground >= 2) two parts may share one ground via,
                                      # the official boards' way: their ground pads and ground stubs meet there (one net),
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly

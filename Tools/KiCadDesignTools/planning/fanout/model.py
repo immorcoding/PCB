@@ -1358,6 +1358,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
 
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
+KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
 
 
 LNS_TIME = 30.0         # issue 186: seconds of one neighbourhood solve
@@ -1439,6 +1440,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     cost_obj = list(M.obj)
     keys = sorted(cv)
     wk = {k: (C.types[C.cands[k]["type"]].get("weight", 1.0) if C is not None else 1.0) for k in keys}   # issue 216
+    kept = getattr(C, "_keep", None) or ()                   # issue 204, [caps] first: a part where it stood before the
+    for k in keys:                                           # lanes earns KEEP_BONUS more (it stays unless that costs a part)
+        if k in kept:
+            wk[k] += KEEP_BONUS
     count = [(cv[k], wk[k]) for k in keys]
     M.obj = [0.0] * len(M.obj)
     for k in keys:
@@ -4008,14 +4013,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # placeholders whose culprit search found none
     first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
-    if first is not None:                                           # the lanes held (those the lanes leave room for)
-        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), fix=first)
-        if "objective" not in pinfo:                                # held all together they do not fit: from them
-            placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=first)
-        B._parts_kept = {"first": len(B._parts_first), "held": len(first), "fits": "objective" in pinfo}
-        _say("parts first: %s, now %d" % (B._parts_kept, len(pinfo.get("caps", []))))
-    else:
-        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    if first is not None:
+        ch_ = set(pinfo.get("caps", []))
+        B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
+        _say("parts first: %s" % B._parts_kept)
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
     if "objective" in pinfo and not P.caps["gap"]:
