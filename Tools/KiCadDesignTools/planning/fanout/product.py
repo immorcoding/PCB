@@ -1015,6 +1015,9 @@ def cap_records(P, B, C, balls, by_site):
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
+    for k in ("yield_pairs", "diagonal"):                    # issue 220: the joint yield check, [caps] diagonal
+        if k in C:
+            out[k] = C[k]
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
         if k in C:
             out[k] = C[k]

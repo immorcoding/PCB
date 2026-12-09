@@ -36,6 +36,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    Issue 216 (--only216 runs these alone): pair / nopair / pair0603 / diag216 (synthetic216's docstring).
    Issue 220 (--only220 runs these alone): wayout (synthetic220's docstring): a via-only ball with two sites and a
    signal ball pinned to an inner layer keep a via site in the placing model; the back-off removes no part.
+   yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
+   two together cut it (a no-good pair); two bites that do not meet are not judged together.
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -534,6 +536,24 @@ def synthetic220(root, bad, diag=False):
     return got
 
 
+def yield220(bad):
+    """Issue 220 (B): yield220.py (the joint yield check by hand; in the solver's Python: numpy, scipy)."""
+    import subprocess
+    from Tools.KiCadDesignTools.core import paths
+    r = subprocess.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_caps.yield220"], cwd=paths.REPO,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        y = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        bad.append("yield220: no result (exit %s) %s" % (r.returncode, (r.stdout + r.stderr)[-400:]))
+        return None
+    want = {"need": 2, "alone": {"n": True, "s": True, "far": True}, "meet_ns": True, "together_ns": False, "meet_nfar": False,
+            "together_nfar": True, "judge_ns": False}
+    if y != want:
+        bad.append("yield220: %s (want %s)" % (y, want))
+    return "north + south bites: each alone joined, together cut (%s); apart: not offered, joined" % ("a pair" if not y["together_ns"] else "?")
+
+
 def rk3568(bad, full, store):
     """The stored product against the problem; --full: solved again."""
     P = data.load(RK)
@@ -578,8 +598,9 @@ def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     try:
         got220 = synthetic220(root, bad)
+        y220 = yield220(bad)
         if "--only220" in argv:                              # issue 220's cases alone
-            print("%s fanout_caps (issue 220 alone): %s" % ("FAIL" if bad else "OK", got220))
+            print("%s fanout_caps (issue 220 alone): %s; yield %s" % ("FAIL" if bad else "OK", got220, y220))
             for b in bad:
                 print("  " + b)
             return 1 if bad else 0
@@ -612,7 +633,7 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s; rk3568 %s" % (
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
@@ -620,7 +641,7 @@ def main(argv):
         got.get("weight"), got.get("weight0"), got.get("yield"),
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
-                  for k, v in sorted(got220.items())),
+                  for k, v in sorted(got220.items())), y220,
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

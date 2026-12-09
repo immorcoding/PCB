@@ -43,7 +43,7 @@ Issue 216: [caps] gap may be a table per package (data.gap_of: each part's squar
 smallest, so two parts' squares keep the larger of their two gaps); with [caps] pair, `pairs` lists the candidates of
 two parts that may share one ground via although their squares meet (the placing model lets them).
 """
-import collections, heapq, math
+import collections, heapq, math, time
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
@@ -384,6 +384,18 @@ def build(P, B):
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):
         if pb.get("yield"):
             C.yields[net] = YieldBlock(net, pb, [site_xy[s] for s in sorted(sites_of.get(net, {})) if s in site_xy], via_r, clr)
+    C.site_xy = site_xy
+    C.nogood = set()                                         # issue 220 (B): pairs of candidates that cut a yielding block
+    C._ygone = {}                                            # together: (j, k); net -> {candidate: (gone, grown)}
+    C._ysite = {}                                            # net -> {site: (gone, grown)} of another net's via there
+    C.yield_pairs = {"pairs": 0, "sites": 0, "seconds": 0.0}
+    for net, yb in sorted(C.yields.items()):
+        C._ygone[net] = {}
+        C._ysite[net] = {}
+        for q in all_sites:
+            g = yb.gone([("disc", site_xy[q], keep - clr)])
+            if g is not None:
+                C._ysite[net][q] = g
 
     # the types: capacitors of one entry, footprint, nets and pads
     types = collections.OrderedDict()
@@ -398,6 +410,7 @@ def build(P, B):
     def make(t_i, members, T, prune):
         """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all."""
         KEEP, PER_SITE, GROUND_WAYS = prune
+        n_start = len(C.cands)
         c0 = members[0]
         why = C.why[t_i]
         own_gap = data.gap_of(cp["gap"], c0["lib"])          # issue 216: per package; two parts the larger apart
@@ -591,7 +604,7 @@ def build(P, B):
                               [(k, rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]) is not None:
                     why[NEAR_BLOCK] += 1                     # issue 196 follow-up
                     continue
-                if C.yields and _yield_cut(C, rec) is not None:     # issue 216: a yielding block cut apart by it
+                if C.yields and _yield_cut(C, rec, keep) is not None:     # issue 216: a yielding block cut apart by it
                     why[YIELD_SPLIT] += 1
                     continue
                 if rec["ring"] and cp["rings"] == "ban":    # issue 186: the outer signal_rings rings are the signals'
@@ -637,6 +650,8 @@ def build(P, B):
                 C.sigs[t_i].add(csig)
                 got += 1
                 per_key[key] += 1
+        if C.yields:                                         # issue 220 (B): the new ones' no-good pairs
+            _yield_pairs(C, n_start, keep)
         if not T["cands"]:
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
@@ -786,6 +801,25 @@ class YieldBlock:
             out[w] |= d < extra - 1e-9
         return out
 
+    def gone(self, shapes):
+        """Issue 220: the core cells the copper `shapes` (of other nets) take with the clearance and half YIELD_WIDTH,
+        and those grown by YIELD_TOUCH cells: (gone, grown), or None where they take none."""
+        import numpy as np
+        from scipy import ndimage
+        g = self.near(shapes, self.clr + YIELD_WIDTH / 2) & self.core
+        if not g.any():
+            return None
+        return g, ndimage.binary_dilation(g, structure=np.ones((3, 3), bool), iterations=YIELD_TOUCH)
+
+    def joined(self, gone):
+        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken."""
+        from scipy import ndimage
+        lab, _ = ndimage.label(self.core & ~gone)
+        comps = [self._touch(lab, p, self.via_r) for p in self.need]
+        if any(not c for c in comps):
+            return False
+        return bool(set.intersection(*comps)) if comps else True
+
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the
         via sites `need`) and the own pads `own` [Box] joined at YIELD_WIDTH, the cut cells)."""
@@ -831,13 +865,70 @@ def _shapes(rec, net):
     return out
 
 
-def _yield_cut(C, rec):
-    """Issue 216: the net of the first yielding block this candidate alone cuts apart, else None."""
+def _yield_cut(C, rec, keep=None):
+    """Issue 216: the net of the first yielding block this candidate alone cuts apart, else None. Issue 220: with
+    `keep` (a via's centre to another net's copper) its own vias of other nets count too (they stand with it)."""
     for net, yb in sorted(C.yields.items()):
-        sh = _shapes(rec, net)
+        sh = _shapes(rec, net) + (_own_vias(C, rec, net, keep) if keep is not None else [])
         if sh and yb.near(sh, yb.clr + YIELD_WIDTH / 2).any() and not yb.judge(sh)[0]:
             return net
     return None
+
+
+def _own_vias(C, rec, net, keep):
+    """Issue 220: a candidate's own vias of nets other than `net` as yield shapes (discs as yield_report has them)."""
+    out = []
+    for k in ("rail", "gnd"):
+        s = rec[k]["site"]
+        if s is not None and rec[k]["net"] != net and tuple(s) in C.site_xy:
+            out.append(("disc", C.site_xy[tuple(s)], keep - C.yields[net].clr))
+    return out
+
+
+YIELD_TOUCH = 1       # issue 220: raster cells (8-neighbourhood) within which two cuts are judged together
+
+
+def _yield_pairs(C, n0, keep):
+    """Issue 220 (B): the joint check of the yielding blocks. Each candidate from n0 on that bites into a block's core
+    (its pads, stubs and own vias of other nets, as _yield_cut) is judged with every other candidate and every via site
+    whose bite meets its own (within YIELD_TOUCH cells): two that pass alone but leave the block's vias no longer one
+    piece at YIELD_WIDTH together become a no-good pair (C.nogood, a row of the placing model); with a via site, that
+    site is closed for every net but the block's in the candidate's forbid (the placing model and the main model keep
+    them apart as for any closed site). Two bites that do not meet can cut only a block whose core has a hole: not
+    looked for (the product's yield report still judges everything together)."""
+    t0 = time.time()
+    for net, yb in sorted(C.yields.items()):
+        mine = C._ygone[net]
+        new = []
+        for k in range(n0, len(C.cands)):
+            r = C.cands[k]
+            g = yb.gone(_shapes(r, net) + _own_vias(C, r, net, keep))
+            if g is not None:
+                mine[k] = g
+                new.append(k)
+        fresh = set(new)
+        cells = {k: frozenset(C.cands[k]["cells"]) for k in mine}
+        gsite = lambda k: tuple(C.cands[k]["gnd"]["site"])
+        for k in new:
+            gk, wk = mine[k]
+            for j in sorted(mine):
+                if j == k or (j in fresh and j > k):         # each pair once
+                    continue
+                if cells[j] & cells[k] and gsite(j) != gsite(k):
+                    continue                                 # never placed together anyway (their squares meet)
+                gj = mine[j][0]
+                if (wk & gj).any() and not yb.joined(gk | gj):
+                    C.nogood.add((min(j, k), max(j, k)))
+                    C.yield_pairs["pairs"] += 1
+            r = C.cands[k]
+            for q, (gq, wq) in sorted(C._ysite[net].items()):
+                al = r["forbid"].get(q)
+                if (al is not None and al <= {net}) or not (wk & gq).any():
+                    continue
+                if not yb.joined(gk | gq):
+                    r["forbid"][q] = frozenset((al if al is not None else {net}) & {net})
+                    C.yield_pairs["sites"] += 1
+    C.yield_pairs["seconds"] = round(C.yield_pairs["seconds"] + time.time() - t0, 1)
 
 
 def yield_report(C, chosen, vias, keep):

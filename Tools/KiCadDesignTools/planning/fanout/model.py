@@ -1664,6 +1664,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms + shared.get(c, []), -INF, 1.0)
+    for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
+        if j in cv and k in cv:
+            M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
     return cv, held
 
 
@@ -3088,6 +3091,7 @@ def cap_result(P, B, C, rec, raw):
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
+        out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
