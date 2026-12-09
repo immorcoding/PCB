@@ -540,11 +540,13 @@ def caps_item(P, B, b, cu, rect, fail):
         pads_of = {c["ref"]: [[tuple(q) for q in (p.poly or box4(p))] for p in b.by_ref.get(c["ref"], [])]
                    for c in B.cap_parts if c["ref"] not in absent}
         refs_ = sorted(pads_of)
+        gap_ = {c["ref"]: data.gap_of(P.caps["gap"], c["lib"]) for c in B.cap_parts}     # issue 216: per package
         for i, ra in enumerate(refs_):
             for rb in refs_[i + 1:]:
                 d = min((caps.poly_dist(x, y) for x in pads_of[ra] for y in pads_of[rb]), default=9.0)
-                if d < P.caps["gap"] - 1e-3:
-                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, P.caps["gap"]),
+                g = max(gap_[ra], gap_[rb])
+                if d < g - 1e-3:
+                    fail["caps"].append({"ref": ra, "what": "pads %.3f mm from %s's (gap %.3f)" % (d, rb, g),
                                          "pos": pt(pads_of[ra][0][0])})
         courts = []
     for i, (ra, pa) in enumerate(courts):

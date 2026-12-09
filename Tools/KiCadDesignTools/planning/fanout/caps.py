@@ -38,6 +38,10 @@ Issue 186: the turns are data.cap_angles (per package with a [caps] angles table
 candidate turned by 45 degrees; the pruning is [caps] prune (0: keep all); an entry with signal = true whose rail is on
 signal balls of the BGA stands on those balls' via sites (the candidate carries "signal": the main model then makes
 that ball leave by that site).
+
+Issue 216: [caps] gap may be a table per package (data.gap_of: each part's squares reach its own gap less half the
+smallest, so two parts' squares keep the larger of their two gaps); with [caps] pair, `pairs` lists the candidates of
+two parts that may share one ground via although their squares meet (the placing model lets them).
 """
 import collections, heapq, math
 
@@ -331,7 +335,7 @@ def build(P, B):
     lane = max(0.0, min(B.px, B.py) / 2 - B.track / 2 - clr / 2)     # the farthest a lane stands from its edge's line
     track_keep = clr + B.track / 2 + lane
     pitch = min(B.px, B.py)
-    gap = cp["gap"]                                          # issue 186, third round: pad-copper gap, not courtyards
+    gap = data.gap_min(cp["gap"])                            # issue 186, third round: pad-copper gap, not courtyards
     G = Grid(B, min(min(B.px, B.py) / 4.0, gap / 2.0) if gap else None)
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
     # who may hold a via where: the sites a ball of a net may use
@@ -392,6 +396,8 @@ def build(P, B):
         KEEP, PER_SITE, GROUND_WAYS = prune
         c0 = members[0]
         why = C.why[t_i]
+        own_gap = data.gap_of(cp["gap"], c0["lib"])          # issue 216: per package; two parts the larger apart
+        grow = own_gap - gap / 2 if gap else 0.0             # the squares: this much round its body and stubs
         net_sites = sites_of
         if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
             net_sites = sig_sites                            # issue 186: on its net's signal balls' vias
@@ -587,7 +593,7 @@ def build(P, B):
                 rec["court_box"] = rect_of(court)
                 if gap:                                      # the envelope half the gap wider: two parts' squares apart
                     env = rec["court_box"]
-                    big = Box(env.c, env.u, env.v, env.hu + gap / 2, env.hv + gap / 2)
+                    big = Box(env.c, env.u, env.v, env.hu + grow, env.hv + grow)
                     cells = G.poly_cells(big.corners(), big)
                 else:
                     cells = G.poly_cells(rec["court"], rec["court_box"])
@@ -599,7 +605,7 @@ def build(P, B):
                     path = rec[pad]["path"]
                     if path:
                         for a, b in zip(path, path[1:]):
-                            sc = G.seg_cells(a, b, rec["width"] / 2 + (gap / 2 if gap else 0.0))
+                            sc = G.seg_cells(a, b, rec["width"] / 2 + grow)
                             if sc is None:
                                 cells = None
                                 break
@@ -615,6 +621,7 @@ def build(P, B):
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
                 rec["type"] = t_i
+                rec["gap"] = own_gap                         # issue 216
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
@@ -688,6 +695,86 @@ def widen(C, t_i):
         C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
     T.setdefault("widened", True)
     return len(C.cands) - n0
+
+
+def pairs(C, P):
+    """Issue 216, [caps] pair: the candidates (j, k), j < k, of two parts that may stand together on one ground via
+    though their squares meet (the official boards' way, docs/tools.md K260): the same ground site, different rail sites
+    (or a pad block), and exactly (no squares):
+      bodies    the two envelopes (pads and what lies between) at least the pair's gap apart (the larger of the two
+                parts' [caps] gap)
+      ground    a ground stub may meet the other part's ground pad and ground stub (one net, one via); it keeps the gap
+                from the other's rail half (its envelope from the middle between the pad centres to the rail end) and
+                from its rail stub
+      rail      a rail stub keeps the gap from the other's whole envelope and both its stubs
+      vias      neither forbids the other's vias (a via site the one closes is open to the other's net there)
+    Two candidates whose squares do not meet are left out (the squares keep them apart already). Candidates appended
+    later (widen) are paired on the next call. -> set of (j, k)."""
+    if not P.caps.get("pair"):
+        return set()
+    st = getattr(C, "_pairs", None)
+    if st is None:
+        st = C._pairs = {"n": 0, "by": collections.defaultdict(list), "set": set()}
+    for k in range(st["n"], len(C.cands)):
+        r = C.cands[k]
+        s = tuple(r["gnd"]["site"])
+        mine = set(r["cells"])
+        for j in st["by"][s]:
+            q = C.cands[j]
+            if q["type"] == r["type"] and len(C.types[r["type"]]["refs"]) < 2:
+                continue
+            if mine & set(q["cells"]) and _share_ok(q, r):
+                st["set"].add((j, k))
+        st["by"][s].append(k)
+    st["n"] = len(C.cands)
+    return st["set"]
+
+
+def _rail_half(r):
+    """Issue 216: the part of a candidate's envelope on its rail pad's side of the middle between the pad centres."""
+    env, rp, gp = r["court_box"], r["boxes"]["rail"], r["boxes"]["gnd"]
+    lr, lg = env.local(rp.c), env.local(gp.c)
+    ax = 0 if abs(lg[0] - lr[0]) >= abs(lg[1] - lr[1]) else 1
+    half = env.hu if ax == 0 else env.hv
+    mid = (lr[ax] + lg[ax]) / 2
+    lo, hi = (-half, mid) if lr[ax] < lg[ax] else (mid, half)
+    cu = (lo + hi) / 2
+    d = env.u if ax == 0 else env.v
+    c = (env.c[0] + cu * d[0], env.c[1] + cu * d[1])
+    return Box(c, env.u, env.v, (hi - lo) / 2, env.hv) if ax == 0 else Box(c, env.u, env.v, env.hu, (hi - lo) / 2)
+
+
+def _share_ok(a, b):
+    """Issue 216: two candidates on one ground site may stand together (pairs)."""
+    ra, rb = a["rail"]["site"], b["rail"]["site"]
+    if ra is not None and rb is not None and tuple(ra) == tuple(rb):
+        return False
+    g = max(a["gap"], b["gap"])
+    for x, y in ((a, b), (b, a)):
+        for pad in ("rail", "gnd"):
+            s = y[pad]["site"]
+            if s is not None and y[pad]["net"] not in x["forbid"].get(tuple(s), frozenset([y[pad]["net"]])):
+                return False
+    ea, eb = a["court_box"], b["court_box"]
+    if ea is None or eb is None or poly_dist(ea.corners(), eb.corners()) < g - EPS:
+        return False
+    segs = lambda path: list(zip(path, path[1:])) if path else []
+    for x, y in ((a, b), (b, a)):
+        w = x["width"]
+        for pad in ("rail", "gnd"):
+            ss = segs(x[pad]["path"])
+            if not ss:
+                continue
+            boxes = [_rail_half(y)] if pad == "gnd" else [y["court_box"]]
+            others = [y["rail"]["path"]] if pad == "gnd" else [y["rail"]["path"], y["gnd"]["path"]]
+            for box in boxes:
+                if min(box.seg_dist(p, q) for p, q in ss) - w / 2 < g - EPS:
+                    return False
+            for path in others:
+                for p2, q2 in segs(path):
+                    if min(seg_seg(p, q, p2, q2) for p, q in ss) - (w + y["width"]) / 2 < g - EPS:
+                        return False
+    return True
 
 
 def _envelope(rp, gp):

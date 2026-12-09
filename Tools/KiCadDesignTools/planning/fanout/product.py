@@ -988,6 +988,11 @@ def cap_records(P, B, C, balls, by_site):
         pv = sorted(math.hypot(r[k]["box"]["centre"][0] - r[k]["via"][0], r[k]["box"]["centre"][1] - r[k]["via"][1])
                     for r in placed for k in ("rail_pad", "gnd_pad") if r[k]["via"])
         totals["pad_via"] = [round(pv[len(pv) // 2], 3), round(pv[min(len(pv) - 1, int(0.9 * len(pv)))], 3)] if pv else None
+    if P.caps["pair"]:                                       # issue 216: ground vias by the parts' pads on them
+        on = collections.Counter(tuple(r["gnd_pad"]["site"]) for r in placed if r["gnd_pad"]["site"])
+        totals["ground_vias"] = {str(n): m for n, m in sorted(collections.Counter(on.values()).items())}
+        totals["shared"] = sorted(sorted((r["ref"] for r in placed if r["gnd_pad"]["site"] and tuple(r["gnd_pad"]["site"]) == s),
+                                         key=data._ref_key) for s, n in on.items() if n > 1)
     if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
         totals["block"] = kinds.get("block", 0)
         out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "polys": [[list(map(float, q)) for q in poly] for poly in pb["polys"]],
@@ -1074,13 +1079,15 @@ def verify_caps(B, D, say):
     gap = (K.get("values") or {}).get("gap")
     if gap:                                                  # issue 186, third round: the pads of two parts gap apart
         boxes = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in K["placed"]]
+        own = {r["ref"]: data.gap_of(gap, r["lib"]) for r in K["placed"]}      # issue 216: per package
         for i, (ra, pa) in enumerate(boxes):
             for rb, pb in boxes[i + 1:]:
                 if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) > 4.0:
                     continue
                 d = min(x.seg_dist(q0, q1) for x in pa for y in pb for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
-                if d < gap - 1e-6:
-                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, gap))
+                g = max(own[ra], own[rb])
+                if d < g - 1e-6:
+                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, g))
     rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
     for i, (ra, pa) in enumerate(rects):
         ba = caps.rect_of(pa)
@@ -1564,6 +1571,9 @@ def _report_caps(w, P, B, D):
     if T.get("pad_via"):                                     # issue 186, third round
         ref = (P.reference.get(B.ref, {}).get("caps") or {}).get("pad_via")
         w("  焊盘心到孔心 中位 %.3f、九成位 %.3f%s" % (T["pad_via"][0], T["pad_via"][1], "（参考 %s）" % ref if ref else ""))
+    if "ground_vias" in T:                                   # issue 216
+        w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
+                                                 "，".join("+".join(p) for p in T["shared"]) or "无"))
     if K.get("clear"):
         cl = K["clear"]
         w("  中心 ±%g mm 内不在 %s 层出线的球 %d 个%s" % (cl["mm"], K["layer"], len(cl["off"]),
