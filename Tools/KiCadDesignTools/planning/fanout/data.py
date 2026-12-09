@@ -575,7 +575,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "route_time": None,                                                            # issue 196 follow-up
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
-         "lanes": "must"}                                                               # issue 211
+         "lanes": "must",                                                               # issue 211
+         "plan": None}                                                                  # issue 204 part two
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -936,9 +937,10 @@ def _need(d, key, where):
 
 
 # ---------------------------------------------------------------------------------------------------- loading
-def load(board_dir, fan_path=None, geo=None):
+def load(board_dir, fan_path=None, geo=None, use_plan=True):
     """The problem of a board folder. geo: the geometry as a dict with the keys described above (the board check
-    reads them from the board itself) instead of the file fan.toml `geo` names."""
+    reads them from the board itself) instead of the file fan.toml `geo` names. use_plan (issue 204): False for the
+    planner itself (planning.fanout.plan), which writes the fan_plan.toml that [solve] plan = "file" reads."""
     try:
         cfg = config.load(board_dir)
     except config.ConfigError as e:
@@ -1011,6 +1013,8 @@ def load(board_dir, fan_path=None, geo=None):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all"):             # issue 211
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    if P.solve["plan"] not in (None, "file"):                # issue 204 part two
+        raise FanError("%s: [solve] plan = %r (\"file\": fan_plan.toml beside this file, planning.fanout.plan)" % (fan_path, P.solve["plan"]))
     if P.solve.get("neck_by") not in ("via", "ball"):        # issue 204
         raise FanError("%s: [solve] neck_by = %r (\"via\" or \"ball\")" % (fan_path, P.solve.get("neck_by")))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
@@ -1071,7 +1075,10 @@ def load(board_dir, fan_path=None, geo=None):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
     P.caps = _caps_table(fan_path, fan.get("caps", {}))      # issue 76
     P.bgas = {}
+    plan_doc = _plan_file(P) if P.solve["plan"] == "file" and use_plan else None      # issue 204 part two
     for ref, spec in fan["bga"].items():
+        if plan_doc is not None:
+            spec = _with_plan(P, ref, spec, plan_doc)
         P.bgas[ref] = _bga(P, ref, spec, geo, fan)
     _cap_parts(P, geo)                                       # issue 76: the parts of the [[bga.<ref>.cap]] entries
     for g in fan.get("group", []):
@@ -1084,6 +1091,33 @@ def load(board_dir, fan_path=None, geo=None):
         if ref not in P.bgas:
             raise FanError("%s: [reference.%s] names a BGA without a [bga.%s] table" % (fan_path, ref, ref))
     return P
+
+
+def _plan_file(P):
+    """Issue 204 part two: fan_plan.toml beside the fan.toml (planning.fanout.plan writes it)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(P.fan_path)), "fan_plan.toml")
+    try:
+        with open(path, "rb") as f:
+            doc = tomllib.load(f)
+    except FileNotFoundError:
+        raise FanError("%s: [solve] plan = \"file\" but there is no %s (python -m Tools.KiCadDesignTools.planning.fanout.plan "
+                       "writes it)" % (P.fan_path, path))
+    except tomllib.TOMLDecodeError as e:
+        raise FanError("%s: %s" % (path, e))
+    P.plan_path = path
+    return doc
+
+
+def _with_plan(P, ref, spec, doc):
+    """Issue 204 part two: the BGA's [[block]] / [[reserve]] from fan_plan.toml; written by hand as well: refused."""
+    pb = (doc.get("bga") or {}).get(ref) or {}
+    if set(pb) - {"block", "reserve"}:
+        raise FanError("%s: [bga.%s] holds %s (block and reserve only)" % (P.plan_path, ref, sorted(set(pb) - {"block", "reserve"})))
+    both = sorted(k for k in ("block", "reserve") if k in spec and pb.get(k))
+    if both:
+        raise FanError("%s [bga.%s]: [[%s]] written by hand and in %s ([solve] plan = \"file\"): one or the other" % (
+            os.path.basename(P.fan_path), ref, "]] / [[".join(both), os.path.basename(P.plan_path)))
+    return dict(spec, **{k: pb[k] for k in ("block", "reserve") if pb.get(k)})
 
 
 def _reference(fan_path, ref):
@@ -1125,7 +1159,8 @@ def _reference(fan_path, ref):
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
-             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites"}
+             "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites",
+             "supply"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1662,7 +1697,37 @@ def _bga(P, ref, spec, geo, fan):
     B.small_first = any(b.small for b in B.balls.values())   # issue 188: the small supplies' level
     B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
+    B.supplies = _supplies(B, spec.get("supply", []), where)    # issue 204 part two (planning.fanout.plan)
     return B
+
+
+SUPPLY = {"neck": 0.6, "gap": 0.2}     # issue 204 part two: a [[bga.<ref>.supply]] entry's defaults
+
+
+def _supplies(B, entries, where):
+    """[[bga.<ref>.supply]] net, exit (["N", "E", "S", "W"]), neck, gap: the big supplies planning.fanout.plan lays out.
+    The assignment does not read them."""
+    out, seen = [], set()
+    plane_nets = {b.net for b in B.balls.values() if b.kind == "plane"}
+    for e in entries:
+        if not isinstance(e, dict) or set(e) - {"net", "exit", "neck", "gap"} or "net" not in e or "exit" not in e:
+            raise FanError("%s: a [[supply]] takes net, exit, neck, gap (%r)" % (where, e))
+        net, ex = e["net"], e["exit"]
+        if net not in plane_nets:
+            raise FanError("%s: supply %s: no ball of a plane net %s (a supply's balls are ground or supply balls)" % (where, net, net))
+        if net in seen:
+            raise FanError("%s: supply %s named twice" % (where, net))
+        if not isinstance(ex, list) or not ex or any(x not in ("N", "E", "S", "W") for x in ex):
+            raise FanError("%s: supply %s: exit = %r (sides N, E, S, W)" % (where, net, ex))
+        d = dict(SUPPLY, net=net, exit=list(ex))
+        for k in ("neck", "gap"):
+            if k in e:
+                if isinstance(e[k], bool) or not isinstance(e[k], (int, float)) or e[k] <= 0:
+                    raise FanError("%s: supply %s: %s = %r (mm > 0)" % (where, net, k, e[k]))
+                d[k] = float(e[k])
+        seen.add(net)
+        out.append(d)
+    return out
 
 
 def join_strip(s1, s2):

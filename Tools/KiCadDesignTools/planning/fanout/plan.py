@@ -1,0 +1,653 @@
+"""BGA fan-out, the big supplies' plan before the assignment (issue 204, part two): each supply's corridor (the via
+sites kept free so that its copper reaches the field's edge at least `neck` wide), its territory on the power layer and
+its pad block on the capacitors' layer, computed from the ball map; the hand-written [[block]] / [[reserve]] it
+replaces. Pure Python, no solver, no random number: the same data give the same bytes.
+
+    python -m Tools.KiCadDesignTools.planning.fanout.plan <board dir> [--fan FILE] [--out DIR] [--no-png]
+
+Input: the ball map and the nets (planning.bga_dump's geometry), fan.toml's classes and rule values, and per BGA the
+big supplies with the sides their copper leaves by (a fact of the layout: where the regulator stands):
+
+    [[bga.U1.supply]]
+    net = "VDD_CPU"
+    exit = ["N", "E"]
+    neck = 0.6          # optional (0.6): the least width of the supply's way out, by ball
+    gap = 0.2           # optional (0.2): territory to territory on the power layer
+
+Not read: [[block]], [[reserve]], pins (fan.toml must have no [[block]] / [[reserve]] when [solve] plan = "file").
+
+What it computes, per BGA:
+  piles      each supply's balls (kind plane) in piles: two balls within CLUSTER pitches (Chebyshev) are one pile.
+  corridors  per pile, the most balls first (then the net's name): the cheapest way on the power layer from a lattice
+             point of the pile to the field's edge on one of its exit sides at `neck` wide, as lanes.py lays a small
+             supply's lane: a step crosses the strip between two via sites, at `neck` (data.max_vias: 0.6 at a 0.65
+             pitch keeps both sites free, or beside two empty positions that side alone, data.ext_side); a site costs
+             the balls that still have it among their candidates (lanes.Guard.want; a site an earlier corridor keeps
+             free and a corner of the supply's own balls cost nothing), plus LENGTH per mm and BEND per turn; no
+             lattice point of another supply's ball, no site another supply's corridor keeps; the matching guard
+             (lanes.Guard: every other ball that needs a via keeps a site, every [[plane]] net its vias) refuses a way,
+             its sites dearer then closed, as lanes.py does. The sites it keeps free become [[reserve]] of the net.
+  territory  on the power layer, cells of one pitch centred on the ball positions (their edges on the via-site lines,
+             so another net's via on a boundary stands in the gap; the field plus two rings beyond it, out to the
+             rule area): a supply claims its balls' cells, the cells round every site its corridor keeps free and the
+             cells along it, the ring cells beyond the field where the corridor leaves, and the eight cells round each
+             of its balls (a contested cell to the nearer ball, a tie to none); a field region nobody claimed goes, when
+             it borders one supply only, to it; when it borders several, each cell within NEAR_CELLS of them to the
+             nearest (a tie to the one with less area per ball, then by name), the rest to ground; a region that
+             borders none is ground. Only the piece holding the supply's balls is kept. Written as [[block]] rects with
+             `gap` and `neck`; ground has none (the plane's pour takes the rest).
+  pad block  on the capacitors' layer, per pile: the squares between four ball positions with at least two of the
+             supply's balls at their corners (edges on the ball lines, the site in the middle), a square another
+             supply has as many balls of left out: [[block]] layer = that layer, margin 0.05, vias 1, yield = true.
+  check      per supply, by ball (neck.judge with ball groups): every site in the field that is neither kept free for
+             it nor a corner of its own balls holds another net's via (the worst case before the assignment); each
+             ball's best corner reaches the field's edge through its territory at least `neck` wide; every ball has a
+             corner site inside its territory; territories do not overlap (by construction).
+
+Products (next to the fan.toml, or --out): fan_plan.toml ([bga.<ref>] block / reserve; the assignment reads it with
+[solve] plan = "file"), fan_plan.txt (per supply: balls, piles, the corridor's rows and columns, the sites kept free,
+the area, the way out by ball and by via), fan_plan.png (power layer: territories, corridors, sites kept free, balls by
+kind; with matplotlib). Exit code: 0 every supply has its way out, 1 one has not (listed), 2 data the tool cannot use.
+"""
+import collections, heapq, math, os, sys, time
+
+from Tools.KiCadDesignTools.planning.fanout import data, lanes, neck
+
+LENGTH = 1.0          # per mm of corridor
+BEND = 1.0            # per turn
+CLUSTER = 2           # balls of one supply within this many pitches (Chebyshev) are one pile
+NEAR_CELLS = 2        # a region several supplies border: cells this near one of them go to the nearest
+RING = 2              # cell rings beyond the field (one pitch each, to the rule area's edge)
+RETRIES, BUMP, HARD_TRIES = 6, 8.0, 12
+BESIDE = 50.0         # a corridor site at a corner of another supply's ball: its copper would lose that ball's cell
+PAD_MARGIN = 0.05
+INF = float("inf")
+DIRS = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+
+def _key(n):
+    return (len(n), n)
+
+
+# ---------------------------------------------------------------------------------------------------- piles
+def piles(B, net):
+    """The supply's balls in piles (CLUSTER pitches, Chebyshev), each sorted by name, the piles by their first."""
+    balls = sorted((n for n, b in B.balls.items() if b.net == net and b.kind == "plane"), key=_key)
+    left, out = list(balls), []
+    while left:
+        pile, todo = [left.pop(0)], None
+        todo = list(pile)
+        while todo:
+            p = B.balls[todo.pop()]
+            near = [n for n in left if max(abs(B.balls[n].c - p.c), abs(B.balls[n].r - p.r)) <= CLUSTER]
+            for n in near:
+                left.remove(n)
+                pile.append(n)
+                todo.append(n)
+        out.append(sorted(pile, key=_key))
+    return sorted(out, key=lambda pl: _key(pl[0]))
+
+
+# ---------------------------------------------------------------------------------------------------- the planner
+class Planner:
+    def __init__(self, P, B):
+        self.P, self.B = P, B
+        self.L = P.power_layers[0] if len(P.power_layers) == 1 else None
+        if self.L is None:
+            raise data.FanError("planning.fanout.plan: board.toml has %d layers of role power (one is needed)" % len(P.power_layers))
+        self.sup = {s["net"]: s for s in B.supplies}
+        self.nets = sorted(self.sup)
+        self.own = {net: {s for n, b in B.balls.items() if b.net == net and b.kind == "plane" for s in b.corners()} for net in self.nets}
+        self.ball_at = {(b.c, b.r): b for b in B.balls.values()}
+        self.ghosts = sorted(n for n, b in B.balls.items() if b.kind == "placeholder")
+        self.G = lanes.Guard(B, set(), ghosts=self.ghosts)
+        self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
+        self.nodes = set(B.nodes(self.L))
+        self.freed = {}                                      # site -> net that keeps it free
+        cnt = collections.Counter((b.net, s) for b in B.balls.values() if b.kind == "plane" and b.net in self.sup for s in b.corners())
+        self.inside_other = {s: net for (net, s), k in sorted(cnt.items()) if k >= 2}       # a corner of two balls of a supply
+        self.beside = collections.defaultdict(set)           # site -> the supplies with a ball at that corner
+        for (net, s) in cnt:
+            self.beside[s].add(net)
+        self.corr = []                                       # [{net, pile, nodes, sites, side, cost, held}]
+
+    # ---- the corridors
+    def _search(self, net, pile, bump, hard, goal_sites=None):
+        """The cheapest corridor of a pile: a way over the via sites (a row or a column of sites kept free: the copper
+        runs along it between the vias of the rows beside it, two pitches less what each keeps: 0.75 at 0.65), from a
+        corner of one of the pile's balls to a site of the field's outermost row on an exit side. -> None or {"nodes"
+        (the sites in order), "sites" (those kept free: not the supply's own corners), "cost", "side"}."""
+        B, W = self.B, self.sup[net]["neck"]
+        R_ = B.rules
+        keep = max(R_["via"] / 2 + R_["clearance"], R_["hole"] / 2 + R_["hole_clearance"])
+        if 2 * min(B.px, B.py) - 2 * keep < W - 1e-9:
+            return None
+        exits = set(self.sup[net]["exit"])
+        own = self.own[net]
+        want = self.G.want
+        inside = self.inside_other                           # site -> another supply whose pile it lies in
+
+        def cost(s):
+            if s in own:
+                return BESIDE if self.beside.get(s, set()) - {net} else 0.0
+            if s in self.freed:
+                return 0.0 if self.freed[s] == net else None
+            if s in hard or s in self.G.taken or inside.get(s, net) != net:
+                return None
+            return self.coef * want.get(s, 0.0) + bump.get(s, 0.0) + (BESIDE if self.beside.get(s, set()) - {net} else 0.0)
+
+        def side(s):
+            return "".join(x for x, hit in (("N", s[1] == 0), ("E", s[0] == B.ncol), ("S", s[1] == B.nrow), ("W", s[0] == 0)) if hit)
+
+        heap, best, parent = [], {}, {}
+        for n in pile:
+            for q in B.balls[n].corners():
+                st = (q, -1)
+                c0 = BESIDE if self.beside.get(q, set()) - {net} else 0.0      # (a corner another supply's ball shares)
+                if c0 < best.get(st, INF):
+                    best[st], parent[st] = c0, None
+                    heapq.heappush(heap, (c0, st))
+        goal = None
+        while heap:
+            c, st = heapq.heappop(heap)
+            if c > best.get(st, INF) + 1e-12:
+                continue
+            a, d = st
+            if (a in goal_sites) if goal_sites is not None else bool(set(side(a)) & exits):
+                goal = st
+                break
+            for k, (dx, dy) in enumerate(DIRS):
+                b = (a[0] + dx, a[1] + dy)
+                if not (0 <= b[0] <= B.ncol and 0 <= b[1] <= B.nrow):
+                    continue
+                cs = cost(b)
+                if cs is None:
+                    continue
+                c2 = c + cs + LENGTH * (B.px if dx else B.py) + (BEND if d >= 0 and k != d else 0.0)
+                st2 = (b, k)
+                if c2 < best.get(st2, INF) - 1e-12:
+                    best[st2], parent[st2] = c2, st
+                    heapq.heappush(heap, (c2, st2))
+        if goal is None:
+            return None
+        path, st = [], goal
+        while st is not None:
+            path.append(st[0])
+            st = parent[st]
+        path.reverse()
+        keep_ = {s for s in path if s not in own}
+        return {"nodes": path, "sites": keep_, "all": set(path), "cost": best[goal], "side": side(goal[0])}
+
+    def corridor(self, net, pile, goal_sites=None):
+        bump, hard, held = {}, set(), []
+        for attempt in range(RETRIES + HARD_TRIES):
+            r = self._search(net, pile, bump, hard, goal_sites)
+            if r is None:
+                return None, held
+            new = sorted((s for s in r["sites"] if s not in self.freed), key=lambda s: (len(s), s))
+            ok, why = self.G.take(new)
+            if ok:
+                for s in r["sites"]:
+                    self.freed.setdefault(s, net)
+                return r, held
+            clash = why.pop("sites")
+            held.append(dict(why, sites=[list(s) for s in clash]))
+            if not clash:
+                return None, held
+            for s in clash:
+                if attempt < RETRIES:
+                    bump[s] = bump.get(s, 0.0) * 2 + BUMP
+                else:
+                    hard.add(s)
+        return None, held
+
+    def _joined(self, net, r):
+        """The sites of the net joined to corridor r: its own corners (not shared with another supply's ball) and the
+        sites kept free for it, a pitch apart, from the corridor's sites."""
+        ok = {s for s in self.own[net] if not (self.beside.get(s, set()) - {net})} | {s for s, n in self.freed.items() if n == net}
+        seen = set(s for s in r["all"] if s in ok or s in r["sites"])
+        todo = list(seen)
+        while todo:
+            a = todo.pop()
+            for dx, dy in DIRS:
+                b = (a[0] + dx, a[1] + dy)
+                if b in ok and b not in seen:
+                    seen.add(b)
+                    todo.append(b)
+        return seen
+
+    # ---- the territories
+    def cells(self):
+        """{cell: net} over the field and RING rings beyond it."""
+        B = self.B
+        lo, hx, hy = -RING, B.ncol + RING, B.nrow + RING
+        allc = [(c, r) for c in range(lo, hx) for r in range(lo, hy)]
+        field = lambda q: 0 <= q[0] < B.ncol and 0 <= q[1] < B.nrow
+        owner = {}
+        ballpos = {(b.c, b.r): b.net for b in B.balls.values() if b.kind == "plane" and b.net in self.sup}
+        # 1. the balls' own cells
+        for q, net in ballpos.items():
+            owner[q] = net
+        # 2. the corridors: their lattice points, the cells round each site they keep free, the rings where they leave
+        claim = collections.defaultdict(set)
+        for cr in self.corr:
+            net = cr["net"]
+            for (i, j) in cr["all"]:
+                for q in ((i - 1, j - 1), (i, j - 1), (i - 1, j), (i, j)):
+                    claim[q].add(net)
+            end = cr["nodes"][-1]
+            for side in cr["side"]:
+                if side not in self.sup[net]["exit"]:
+                    continue
+                for q in self._beyond(end, side, [q for q in claim if net in claim[q]]):
+                    claim[q].add(net)
+        for q in sorted(claim):
+            if q in owner:
+                continue
+            if len(claim[q]) == 1:
+                owner[q] = next(iter(claim[q]))
+        # 3. the eight cells round each ball: the nearer ball's supply, a tie to none
+        near = {}
+        for q, net in sorted(ballpos.items()):
+            for dc in (-1, 0, 1):
+                for dr in (-1, 0, 1):
+                    p = (q[0] + dc, q[1] + dr)
+                    if p in owner or not field(p):
+                        continue
+                    dist = (max(abs(dc), abs(dr)), abs(dc) + abs(dr))
+                    if p not in near or dist < near[p][0]:
+                        near[p] = (dist, {net})
+                    elif dist == near[p][0]:
+                        near[p][1].add(net)
+        for p, (dist, nets) in sorted(near.items()):
+            if len(nets) == 1:
+                owner[p] = next(iter(nets))
+        # 4. the regions nobody claimed (in the field)
+        area = collections.Counter(n for q, n in owner.items() if field(q))
+        per = {net: area[net] / max(1, sum(1 for b in B.balls.values() if b.net == net and b.kind == "plane")) for net in self.nets}
+        free = {q for q in allc if field(q) and q not in owner}
+        seen = set()
+        for q0 in sorted(free):
+            if q0 in seen:
+                continue
+            comp, todo = [], [q0]
+            seen.add(q0)
+            while todo:
+                q = todo.pop()
+                comp.append(q)
+                for dx, dy in DIRS:
+                    p = (q[0] + dx, q[1] + dy)
+                    if p in free and p not in seen:
+                        seen.add(p)
+                        todo.append(p)
+            border = sorted({owner[(q[0] + dx, q[1] + dy)] for q in comp for dx, dy in DIRS if (q[0] + dx, q[1] + dy) in owner
+                             and field((q[0] + dx, q[1] + dy))})
+            if len(border) == 1:
+                for q in comp:
+                    owner[q] = border[0]
+            elif len(border) > 1:
+                cs = set(comp)
+                dist, who = {}, {}
+                frontier = []
+                for q in sorted(comp):
+                    for dx, dy in DIRS:
+                        p = (q[0] + dx, q[1] + dy)
+                        if p in owner and field(p):
+                            prev = who.get(q)
+                            cand = owner[p]
+                            if prev is None or (per[cand], cand) < (per[prev], prev):
+                                who[q] = cand
+                    if q in who:
+                        dist[q] = 1
+                        frontier.append(q)
+                k = 1
+                while frontier and k < NEAR_CELLS:
+                    nxt = []
+                    for q in sorted(frontier):
+                        for dx, dy in DIRS:
+                            p = (q[0] + dx, q[1] + dy)
+                            if p in cs and p not in dist:
+                                dist[p] = k + 1
+                                who[p] = who[q]
+                                nxt.append(p)
+                            elif p in cs and dist.get(p) == k + 1 and (per[who[q]], who[q]) < (per[who[p]], who[p]):
+                                who[p] = who[q]
+                    frontier, k = nxt, k + 1
+                for q, n in who.items():
+                    owner[q] = n
+        # 4b. every ball of a supply has a corner site inside its territory (the four cells round it): where none
+        # has, the corner whose cells hold the fewest other supplies' balls is claimed (none: left, listed)
+        for q, net in sorted(ballpos.items()):
+            i0, j0 = q
+            corners = [(i0, j0), (i0 + 1, j0), (i0, j0 + 1), (i0 + 1, j0 + 1)]
+            cl = lambda s_: [(s_[0] - 1, s_[1] - 1), (s_[0], s_[1] - 1), (s_[0] - 1, s_[1]), (s_[0], s_[1])]
+            if any(all(owner.get(p) == net for p in cl(s_)) for s_ in corners):
+                continue
+            ok = [s_ for s_ in corners if all(ballpos.get(p, net) == net for p in cl(s_))]
+            if ok:
+                s_ = min(ok, key=lambda s_: (sum(1 for p in cl(s_) if owner.get(p) not in (None, net)), s_))
+                for p in cl(s_):
+                    owner[p] = net
+        # 5. one piece per supply: the piece with its balls (and its corridors), the rest dropped
+        out = {}
+        for net in self.nets:
+            mine = {q for q, n in owner.items() if n == net}
+            keep, todo = set(), [q for q, n in ballpos.items() if n == net]
+            keep |= set(todo)
+            while todo:
+                q = todo.pop()
+                for dx, dy in DIRS:
+                    p = (q[0] + dx, q[1] + dy)
+                    if p in mine and p not in keep:
+                        keep.add(p)
+                        todo.append(p)
+            for q in keep:
+                out[q] = net
+        return out
+
+    def _beyond(self, end, side, mine):
+        """The ring cells beyond the field where a corridor leaves by `side`: straight out from the corridor's cells
+        on the field's outermost row of that side (to RING)."""
+        B = self.B
+        if side == "N":
+            cols = sorted({q[0] for q in mine if q[1] == 0})
+            return [(c, -k) for c in cols for k in range(1, RING + 1)]
+        if side == "S":
+            cols = sorted({q[0] for q in mine if q[1] == B.nrow - 1})
+            return [(c, B.nrow - 1 + k) for c in cols for k in range(1, RING + 1)]
+        if side == "W":
+            rows = sorted({q[1] for q in mine if q[0] == 0})
+            return [(-k, r) for r in rows for k in range(1, RING + 1)]
+        rows = sorted({q[1] for q in mine if q[0] == B.ncol - 1})
+        return [(B.ncol - 1 + k, r) for r in rows for k in range(1, RING + 1)]
+
+    def rects(self, cells):
+        """Cells -> rectangles [x0, y0, x1, y1] (BGA-centre mm): runs along each row, joined with the same run below."""
+        B = self.B
+        x = lambda c: B.site_xy(c, 0)[0]
+        y = lambda r: B.site_xy(0, r)[1]
+        runs = collections.defaultdict(list)
+        for r in sorted({q[1] for q in cells}):
+            cs = sorted(q[0] for q in cells if q[1] == r)
+            start = prev = None
+            for c in cs + [None]:
+                if c is not None and prev is not None and c == prev + 1:
+                    prev = c
+                    continue
+                if start is not None:
+                    runs[(start, prev)].append(r)
+                start = prev = c
+        out = []
+        for (c0, c1), rows in sorted(runs.items()):
+            rows = sorted(rows)
+            s = rows[0]
+            for a, b in zip(rows, rows[1:] + [None]):
+                if b is not None and b == a + 1:
+                    continue
+                out.append([x(c0), y(s), x(c1 + 1), y(a + 1)])
+                s = b
+        return sorted(out, key=lambda t: (t[1], t[0]))
+
+    # ---- the pad blocks
+    def pads(self, net, pile):
+        B = self.B
+        mine = {(B.balls[n].c, B.balls[n].r) for n in pile}
+        sq = set()
+        for (c, r) in mine:
+            for i, j in ((c - 1, r - 1), (c, r - 1), (c - 1, r), (c, r)):
+                corners = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)]
+                k = sum(1 for q in corners if q in mine)
+                other = collections.Counter(self.ball_at[q].net for q in corners if q in self.ball_at and q not in mine
+                                            and self.ball_at[q].net in self.sup)
+                if k >= 2 and all(v < k for v in other.values()):
+                    sq.add((i, j))
+        out = []
+        for (i, j) in sorted(sq, key=lambda t: (t[1], t[0])):
+            x0, y0 = B.xy(i, j)
+            x1, y1 = B.xy(i + 1, j + 1)
+            out.append([x0, y0, x1, y1])
+        return out
+
+    # ---- everything
+    def run(self):
+        t0 = time.time()
+        B = self.B
+        order = []
+        for net in self.nets:
+            for k, pile in enumerate(piles(B, net)):
+                order.append((net, k, pile))
+        order.sort(key=lambda t: (-len(t[2]), t[0], t[1]))
+        short = []
+        for net, k, pile in order:
+            r, held = self.corridor(net, pile)
+            if r is None:
+                short.append({"net": net, "pile": pile, "why": "no way to %s" % "/".join(self.sup[net]["exit"]), "held": held[-3:]})
+                continue
+            r.update(net=net, pile=pile, held=held)
+            self.corr.append(r)
+            # every ball of the pile joined to its corridor over sites of the net (its corners, a pitch apart, or
+            # sites kept free): a ball whose corners are not gets a spur of its own, laid like a corridor
+            for n in pile:
+                comp = self._joined(net, r)
+                if any(s in comp for s in B.balls[n].corners()):
+                    continue
+                sp, held2 = self.corridor(net, [n], goal_sites=comp)
+                if sp is None:
+                    short.append({"net": net, "pile": [n], "why": "no spur to its corridor", "held": held2[-3:]})
+                    continue
+                sp.update(net=net, pile=[n], held=held2, spur=True)
+                self.corr.append(sp)
+        owner = self.cells()
+        territory = {net: sorted(q for q, n in owner.items() if n == net) for net in self.nets}
+        blocks, pads = [], []
+        cap_layer = self.P.all_layers[-1] if B.pad_layer == self.P.all_layers[0] else self.P.all_layers[0]
+        for net in self.nets:
+            rs = self.rects(territory[net])
+            if rs:
+                blocks.append({"net": net, "layer": self.L, "rects": rs, "gap": self.sup[net]["gap"], "neck": self.sup[net]["neck"]})
+        for net in self.nets:
+            sq = [q for k, pile in enumerate(piles(B, net)) for q in self.pads(net, pile)]
+            if sq:
+                pads.append({"net": net, "layer": cap_layer, "rects": sq, "margin": PAD_MARGIN, "vias": 1, "yield": True})
+        reserve = sorted(((s, net) for s, net in self.freed.items() if s not in self.own[net]), key=lambda t: (t[1], t[0]))
+        checks = self.check(blocks, reserve)
+        return {"corridors": self.corr, "short": short, "territory": territory, "blocks": blocks, "pads": pads,
+                "reserve": reserve, "checks": checks, "seconds": round(time.time() - t0, 2)}
+
+    def check(self, blocks, reserve):
+        """Per supply, by ball and by via, with every other site of the field holding another net's via."""
+        B, P = self.B, self.P
+        rect = neck.field_rect(B)
+        polys = {b["net"]: [[(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] for r in b["rects"]] for b in blocks}
+        gaps = {b["net"]: b["gap"] for b in blocks}
+        res = dict(reserve)
+        hole = neck.keep_of(B)
+        rpad = B.rules["via"] / 2
+        out = {}
+        for net in self.nets:
+            if net not in polys:
+                out[net] = {"least": None, "ball_least": None, "inside": [], "outside": sorted(n for n, b in B.balls.items() if b.net == net and b.kind == "plane")}
+                continue
+            region = neck.Region(net, self.L, [(p, gaps[net]) for p in polys[net]],
+                                 [(p, gaps[n]) for n in polys if n != net for p in polys[n]], rect)
+            vias = []
+            for i in range(B.ncol + 1):
+                for j in range(B.nrow + 1):
+                    s = (i, j)
+                    pos = B.site_xy(i, j)
+                    if s in self.own[net]:
+                        vias.append((pos, net, hole, "%s %d,%d" % (net, i, j)))
+                    elif res.get(s) == net:
+                        continue
+                    else:
+                        vias.append((pos, res.get(s, "other"), hole, "%s %d,%d" % (res.get(s, "other"), i, j)))
+            groups = {net: {n: [B.site_xy(*s) for s in b.corners()] for n, b in B.balls.items() if b.net == net and b.kind == "plane"}}
+            rec = neck.judge(B, {(net, self.L): region}, {(net, self.L): self.sup[net]["neck"]}, vias, rpad, groups=groups)[0]
+            inside = [n for n, b in B.balls.items() if b.net == net and b.kind == "plane"
+                      and any(region.contains(B.site_xy(*s), rpad) for s in b.corners())]
+            outside = sorted((n for n, b in B.balls.items() if b.net == net and b.kind == "plane" and n not in inside), key=_key)
+            out[net] = {"least": rec.get("least"), "ball_least": rec.get("ball_least"), "ball": rec.get("ball"),
+                        "ball_below": rec.get("ball_below", []), "ball_at": rec.get("ball_at"), "ball_between": rec.get("ball_between", []),
+                        "inside": sorted(inside, key=_key), "outside": outside}
+        return out
+
+
+# ---------------------------------------------------------------------------------------------------- products
+def _f(v):
+    s = ("%.4f" % v).rstrip("0").rstrip(".")
+    return "0" if s == "-0" else s
+
+
+def toml_text(plans):
+    """{ref: run()} -> fan_plan.toml's text."""
+    lines = ["# fan_plan.toml: written by planning.fanout.plan (issue 204), never edited by hand: change the [[bga.<ref>.supply]]",
+             "# entries of fan.toml and run the planner again. The assignment reads it with [solve] plan = \"file\".", ""]
+    for ref in sorted(plans):
+        R = plans[ref]
+        for b in R["blocks"]:
+            lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
+                      "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
+                      "gap = %s" % _f(b["gap"]), "neck = %s" % _f(b["neck"]), ""]
+        for b in R["pads"]:
+            lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
+                      "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
+                      "margin = %s" % _f(b["margin"]), "vias = %d" % b["vias"], "yield = true", ""]
+        for s, net in R["reserve"]:
+            x, y = R["_B"].site_xy(*s)
+            lines += ["[[bga.%s.reserve]]" % ref, 'net = "%s"' % net, "rect = [%s, %s, %s, %s]" % (_f(x), _f(y), _f(x), _f(y)), ""]
+    return "\n".join(lines)
+
+
+def _area(B, cells):
+    """mm² of the cells inside the field."""
+    return round(sum(1 for q in cells if 0 <= q[0] < B.ncol and 0 <= q[1] < B.nrow) * B.px * B.py, 2)
+
+
+def report(plans):
+    out = ["BGA 扇出：大电源的规划（planning.fanout.plan，issue 204）", ""]
+    for ref in sorted(plans):
+        R, B = plans[ref], plans[ref]["_B"]
+        out.append("== %s：%d 路大电源，%d 条走廊，留空的孔位 %d 个；%.2f s" % (ref, len(B.supplies), len(R["corridors"]), len(R["reserve"]), R["seconds"]))
+        for net in sorted({s["net"] for s in B.supplies}):
+            sup = next(s for s in B.supplies if s["net"] == net)
+            pls = piles(B, net)
+            nb = sum(len(p) for p in pls)
+            C = R["checks"][net]
+            out.append("  %s：%d 球，%d 堆；出口 %s；分区面积（球区内）%.2f mm²，每球 %.2f；通路按球 %s / 按孔 %s（要 %s）%s%s" % (
+                net, nb, len(pls), "/".join(sup["exit"]), _area(B, R["territory"][net]), _area(B, R["territory"][net]) / max(1, nb),
+                C["ball_least"], C["least"], _f(sup["neck"]),
+                "；最窄的球 %s 在 %s（%s）" % (C["ball"], C["ball_at"], "、".join(C["ball_between"])) if C.get("ball_at") else "",
+                "；没有角孔位在分区里的球：%s" % " ".join(C["outside"]) if C["outside"] else ""))
+            for cr in [c for c in R["corridors"] if c["net"] == net]:
+                rows = sorted({q[1] for q in cr["nodes"]})
+                cols = sorted({q[0] for q in cr["nodes"]})
+                out.append("    走廊（%s 起，%d 球）：朝 %s，%d 步，经过孔位行 %s、列 %s；留空 %d 个孔位：%s；代价 %.2f%s" % (
+                    cr["pile"][0], len(cr["pile"]), cr["side"], len(cr["nodes"]) - 1, _span(rows), _span(cols), len(cr["sites"]),
+                    " ".join("%d,%d" % s for s in sorted(cr["sites"])), cr["cost"],
+                    "；守卫拒过 %d 次" % len(cr["held"]) if cr["held"] else ""))
+        for s in R["short"]:
+            out.append("  没有走廊：%s（%s 起）：%s" % (s["net"], s["pile"][0], s["why"]))
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
+def _span(v):
+    return "%d..%d" % (v[0], v[-1]) if len(v) > 1 else str(v[0])
+
+
+def picture(plans, path):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception:
+        return False
+    cols = ["#d95f02", "#1b9e77", "#7570b3", "#e7298a", "#66a61e", "#e6ab02", "#a6761d", "#1f78b4"]
+    refs = sorted(plans)
+    fig, axes = plt.subplots(1, len(refs), figsize=(10 * len(refs), 10), squeeze=False)
+    for ax, ref in zip(axes[0], refs):
+        R, B = plans[ref], plans[ref]["_B"]
+        nets = sorted({s["net"] for s in B.supplies})
+        col = {n: cols[k % len(cols)] for k, n in enumerate(nets)}
+        for net in nets:
+            for q in R["territory"][net]:
+                x0, y0 = B.site_xy(q[0], q[1])
+                ax.add_patch(plt.Rectangle((x0, y0), B.px, B.py, color=col[net], alpha=0.25, lw=0))
+        for cr in R["corridors"]:
+            xs = [B.site_xy(*q)[0] for q in cr["nodes"]]
+            ys = [B.site_xy(*q)[1] for q in cr["nodes"]]
+            ax.plot(xs, ys, "-", color=col[cr["net"]], lw=3)
+        for s, net in R["reserve"]:
+            x, y = B.site_xy(*s)
+            ax.plot([x], [y], "x", color=col[net], ms=6)
+        for b in B.balls.values():
+            x, y = B.xy(b.c, b.r)
+            if b.net in col and b.kind == "plane":
+                ax.plot([x], [y], "o", color=col[b.net], ms=6)
+            elif b.net == getattr(plans[ref].get("_P"), "ground", None):
+                ax.plot([x], [y], "o", color="#888888", ms=2.5)
+            elif b.kind == "track":
+                ax.plot([x], [y], "s", color="#000000", ms=3)
+            else:
+                ax.plot([x], [y], ".", color="#bbbbbb", ms=2)
+        x0, y0, x1, y1 = neck.field_rect(B)
+        ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, color="k", lw=0.8))
+        for k, n in enumerate(nets):
+            ax.text(x0, y0 - 0.6 - 0.45 * k, n, color=col[n], fontsize=9)
+        ax.set_aspect("equal")
+        ax.invert_yaxis()
+        ax.set_title("%s: power-layer plan (territories, corridors, sites kept free x)" % ref)
+    fig.savefig(path, dpi=110, metadata={"Software": None})
+    plt.close(fig)
+    return True
+
+
+def run(board_dir, fan=None, out=None, png=True, quiet=False):
+    """-> (exit code, {ref: plan}). Writes fan_plan.toml / .txt (/ .png) into `out` (default: the fan.toml's folder)."""
+    P = data.load(board_dir, fan, use_plan=False)
+    out = out or os.path.dirname(os.path.abspath(P.fan_path))
+    plans = {}
+    for ref, B in sorted(P.bgas.items()):
+        if not getattr(B, "supplies", None):
+            continue
+        R = Planner(P, B).run()
+        R["_B"], R["_P"] = B, P
+        plans[ref] = R
+    if not plans:
+        raise data.FanError("%s: no [[bga.<ref>.supply]] entry: nothing to plan" % P.fan_path)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "fan_plan.toml"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(toml_text(plans))
+    text = report(plans)
+    with open(os.path.join(out, "fan_plan.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    if png:
+        picture(plans, os.path.join(out, "fan_plan.png"))
+    bad = [(ref, net) for ref, R in plans.items() for net, C in R["checks"].items()
+           if C["ball_least"] is None or C["ball_least"] < next(s["neck"] for s in R["_B"].supplies if s["net"] == net) - 1e-9 or C["outside"]]
+    bad += [(ref, s["net"]) for ref, R in plans.items() for s in R["short"]]
+    if not quiet:
+        sys.stdout.write(text)
+        print("wrote %s (.toml, .txt%s)" % (os.path.join(out, "fan_plan").replace("\\", "/"), ", .png" if png else ""))
+    return (1 if bad else 0), plans
+
+
+def main(argv):
+    if not argv or argv[0].startswith("--"):
+        print(__doc__)
+        return 2
+    opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
+    try:
+        code, _ = run(argv[0], fan=opt("--fan"), out=opt("--out"), png="--no-png" not in argv)
+    except data.FanError as e:
+        print("fan.toml: %s" % e)
+        return 2
+    return code
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main(sys.argv[1:]))
