@@ -1104,7 +1104,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
-                if x.small and P.solve["small_first"] == "must":     # issue 188, fifth round: widen_small's pieces
+                if x.small and P.solve["small_first"] in ("must", "lanes"):     # issue 188, fifth round: widen_small's pieces
                     second_exit = True
                 if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
