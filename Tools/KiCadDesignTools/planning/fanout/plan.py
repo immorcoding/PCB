@@ -56,7 +56,6 @@ from Tools.KiCadDesignTools.planning.fanout import data, lanes, neck
 LENGTH = 1.0          # per mm of corridor
 BEND = 1.0            # per turn
 CLUSTER = 2           # balls of one supply within this many pitches (Chebyshev) are one pile
-NEAR_CELLS = 2        # a region several supplies border: cells this near one of them go to the nearest
 RING = 2              # cell rings beyond the field (one pitch each, to the rule area's edge)
 RETRIES, BUMP, HARD_TRIES = 6, 8.0, 12
 BESIDE = 50.0         # a corridor site at a corner of another supply's ball: its copper would lose that ball's cell
@@ -262,59 +261,35 @@ class Planner:
         for p, (dist, nets) in sorted(near.items()):
             if len(nets) == 1:
                 owner[p] = next(iter(nets))
-        # 4. the regions nobody claimed (in the field)
+        # 4. the field nobody claimed: each supply spreads from its cells into its sector (the side of its balls
+        # towards its exits: exits W and N, the cells west of its easternmost ball and north of its southernmost; one
+        # exit E, the cells east of its westernmost ball in the rows of its balls; ...), breadth first, all supplies in
+        # step; a cell two reach at once goes to the one with less area per ball (then by name); what none reaches
+        # (outside every sector, or cut off) is ground
         area = collections.Counter(n for q, n in owner.items() if field(q))
-        per = {net: area[net] / max(1, sum(1 for b in B.balls.values() if b.net == net and b.kind == "plane")) for net in self.nets}
-        free = {q for q in allc if field(q) and q not in owner}
-        seen = set()
-        for q0 in sorted(free):
-            if q0 in seen:
-                continue
-            comp, todo = [], [q0]
-            seen.add(q0)
-            while todo:
-                q = todo.pop()
-                comp.append(q)
+        nb = {net: max(1, sum(1 for b in B.balls.values() if b.net == net and b.kind == "plane")) for net in self.nets}
+        per = {net: area[net] / nb[net] for net in self.nets}
+        sector = {net: self._sector(net) for net in self.nets}
+        frontier = {q: n for q, n in owner.items() if field(q) and n in self.sup}
+        while frontier:
+            nxt = {}
+            for q in sorted(frontier):
+                n = frontier[q]
                 for dx, dy in DIRS:
                     p = (q[0] + dx, q[1] + dy)
-                    if p in free and p not in seen:
-                        seen.add(p)
-                        todo.append(p)
-            border = sorted({owner[(q[0] + dx, q[1] + dy)] for q in comp for dx, dy in DIRS if (q[0] + dx, q[1] + dy) in owner
-                             and field((q[0] + dx, q[1] + dy))})
-            if len(border) == 1:
-                for q in comp:
-                    owner[q] = border[0]
-            elif len(border) > 1:
-                cs = set(comp)
-                dist, who = {}, {}
-                frontier = []
-                for q in sorted(comp):
-                    for dx, dy in DIRS:
-                        p = (q[0] + dx, q[1] + dy)
-                        if p in owner and field(p):
-                            prev = who.get(q)
-                            cand = owner[p]
-                            if prev is None or (per[cand], cand) < (per[prev], prev):
-                                who[q] = cand
-                    if q in who:
-                        dist[q] = 1
-                        frontier.append(q)
-                k = 1
-                while frontier and k < NEAR_CELLS:
-                    nxt = []
-                    for q in sorted(frontier):
-                        for dx, dy in DIRS:
-                            p = (q[0] + dx, q[1] + dy)
-                            if p in cs and p not in dist:
-                                dist[p] = k + 1
-                                who[p] = who[q]
-                                nxt.append(p)
-                            elif p in cs and dist.get(p) == k + 1 and (per[who[q]], who[q]) < (per[who[p]], who[p]):
-                                who[p] = who[q]
-                    frontier, k = nxt, k + 1
-                for q, n in who.items():
-                    owner[q] = n
+                    if not field(p) or p in owner or not sector[n](p):
+                        continue
+                    if p not in nxt or (per[n], n) < (per[nxt[p]], nxt[p]):
+                        nxt[p] = n
+            for p, n in nxt.items():
+                owner[p] = n
+            frontier = nxt
+        # 4a. beyond the field on its exit sides, out to the rule area: every cell of the outermost row there
+        for net in self.nets:
+            mine = [q for q, n in owner.items() if n == net and field(q)]
+            for side in self.sup[net]["exit"]:
+                for q in self._beyond(None, side, mine):
+                    owner.setdefault(q, net)
         # 4b. every ball of a supply has a corner site inside its territory (the four cells round it): where none
         # has, the corner whose cells hold the fewest other supplies' balls is claimed (none: left, listed)
         for q, net in sorted(ballpos.items()):
@@ -344,6 +319,23 @@ class Planner:
             for q in keep:
                 out[q] = net
         return out
+
+    def _sector(self, net):
+        """The cells towards a supply's exit sides from its balls (a function of the cell)."""
+        B = self.B
+        bs = [b for b in B.balls.values() if b.net == net and b.kind == "plane"]
+        c0, c1 = min(b.c for b in bs), max(b.c for b in bs)
+        r0, r1 = min(b.r for b in bs), max(b.r for b in bs)
+        ex = set(self.sup[net]["exit"])
+        def axis(v, lo, hi, minus, plus):
+            if minus and plus:
+                return True
+            if minus:
+                return v <= hi
+            if plus:
+                return v >= lo
+            return lo <= v <= hi
+        return lambda q: axis(q[0], c0, c1, "W" in ex, "E" in ex) and axis(q[1], r0, r1, "N" in ex, "S" in ex)
 
     def _beyond(self, end, side, mine):
         """The ring cells beyond the field where a corridor leaves by `side`: straight out from the corridor's cells
