@@ -180,7 +180,9 @@ def blocks(P, B, entries, where):
     cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     for bl in entries:
         net = data._need(bl, "net", where + " block")
-        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck", "vias"}
+        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck", "vias", "yield"}
+        if "yield" in bl and (not isinstance(bl["yield"], bool) or bl.get("layer") != cap_layer):
+            raise data.FanError("%s: block %s: yield = true is for a pad block (layer = %s, the capacitors' layer)" % (where, net, cap_layer))
         if bad:
             raise data.FanError("%s: block %s: unknown key(s) %s" % (where, net, sorted(bad)))
         shapes = []
@@ -219,6 +221,7 @@ def blocks(P, B, entries, where):
                     raise data.FanError("%s: block %s on %s (the capacitors' layer): vias = %r (an integer >= 0), no neck" % (
                         where, net, lay, nv))
                 rec["vias"] = nv
+                rec["yield"] = bool(bl.get("yield", False))  # issue 216
                 pads.append(rec)
                 continue
             new.append(rec)
@@ -244,6 +247,8 @@ def blocks(P, B, entries, where):
         B.pad_blocks[net] = {"region": Region(net, cap_layer, mine, other, rect), "margin": max(r["margin"] for r in rs),
                              "vias": max(r["vias"] for r in rs), "polys": [pp for r in rs for pp in r["polys"]],
                              "layer": cap_layer}
+        if any(r["yield"] for r in rs):                      # issue 216: a pour claim, cut back round other nets' parts
+            B.pad_blocks[net]["yield"] = True
     return out, regions, necks
 
 

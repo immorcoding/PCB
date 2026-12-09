@@ -207,8 +207,18 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # check, the geometry step and the fan-out check; the pruning keeps the stub
                                      # positions beside the in-pad and touching ones; the product gives the pads'
                                      # centre-to-via median and 90 % (totals.pad_via, [reference] caps pad_via).
-                                     # Absent: courtyards, as before. The parts' courtyards still overlap in KiCad's DRC
-    clear = 5.2                      # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
+                                     # Absent: courtyards, as before. The parts' courtyards still overlap in KiCad's DRC.
+                                     # Issue 216, per package: gap = { default = 0.15, "0603" = 0.18 } (keys as in
+                                     # angles; a pair of parts stands the larger of their two gaps apart)
+    weight = { "0603" = 2 }          # (issue 216) the placing model's count per package (keys as in angles, `default`;
+                                     # absent: 1 each): the weighted count is maximised, the back-off gives up the
+                                     # lightest part first; the product's counts stay plain
+    pair = true                      # (issue 216; needs gap and per_via ground >= 2) two parts may share one ground via,
+                                     # the official boards' way: their ground pads and ground stubs meet there (one net),
+                                     # every other piece of copper and the bodies the pair's gap apart, judged exactly
+                                     # for each two candidates on one ground site (caps.pairs); the placing model lets
+                                     # such two share the squares they both cover. Absent (false): as before
+    clear = 5.2                     # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
                                      # placeholder ball inside leaves on the capacitors' layer (a via through it as
                                      # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
@@ -400,7 +410,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the follow-up no pad of another net nearer to it than the clearance (such
                                      # positions are left out, counted as "near_block")
     vias = 1                         # (issue 196 part 2, pad blocks only) the net's vias inside the block at least
-    [[bga.U1.track]]                 # supplies that leave as tracks: a via per ball (never shared) and a track on
+    yield = true                     # (issue 216, pad blocks only) the block is a pour claim, not an exclusion: another
+                                     # net's capacitor pad or stub may stand in or beside it when the block, cut back
+                                     # round them by the clearance (as a zone fill does), stays one piece of at least
+                                     # caps.YIELD_WIDTH (0.35, the official boards' narrowest L6 supply zone) between
+                                     # its net's via sites (each candidate alone, caps.py); after the solve the whole cut
+                                     # back (all placed parts, other nets' vias) is judged again with the net's vias and
+                                     # its parts' pads on it (product "pad_blocks" "yield": area, after, width, joined,
+                                     # cuts; the geometry step's finding pad_block when not joined); the draw step keeps
+                                     # the pour out of the cuts (rule areas fanout-pad:cut:<net>)
+    [[bga.U1.track]]                # supplies that leave as tracks: a via per ball (never shared) and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
                                      # (["L4", "L3"]): on it only the nets of this entry have tracks (no other ball's
@@ -520,8 +539,11 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 186, third round: the pad-copper gap between two back-side parts instead of their courtyards (mm, None:
         # courtyards), and the centre square (Chebyshev mm from the BGA centre) whose signal balls leave on no layer
         # of the capacitors
-        "gap": None, "clear": None}
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear")
+        "gap": None, "clear": None,
+        # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
+        "pair": False,
+        "weight": None}             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight")    # (and issue 216's)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -1958,11 +1980,28 @@ def _caps_table(fan_path, t):
     if not isinstance(pr, dict) or set(pr) - set(CAPS["prune"]) or any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in pr.values()):
         raise FanError("%s: [caps] prune = %r ({ pair = n, rail = n, ground = n }, n >= 0, 0 = keep all)" % (fan_path, pr))
     d["prune"] = dict(CAPS["prune"], **pr)
+    mm_ok = lambda v: not isinstance(v, bool) and isinstance(v, (int, float)) and v > 0
+    if isinstance(d["gap"], dict):                           # issue 216: per package, { default = 0.15, "0603" = 0.18 }
+        if "default" not in d["gap"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["gap"].items()):
+            raise FanError("%s: [caps] gap = %r (mm > 0, or { default = mm, \"<package>\" = mm })" % (fan_path, d["gap"]))
+        d["gap"] = {k: float(v) for k, v in d["gap"].items()}
     for k in ("gap", "clear"):                               # issue 186, third round
-        if d[k] is not None and (isinstance(d[k], bool) or not isinstance(d[k], (int, float)) or d[k] <= 0):
+        if k == "gap" and isinstance(d[k], dict):
+            continue
+        if d[k] is not None and not mm_ok(d[k]):
             raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
         if d[k] is not None:
             d[k] = float(d[k])
+    wt = d["weight"]                                         # issue 216
+    if wt is not None and (not isinstance(wt, dict) or not wt or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in wt.items())):
+        raise FanError("%s: [caps] weight = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, wt))
+    if wt is not None:
+        d["weight"] = {k: float(v) for k, v in wt.items()}
+    if not isinstance(d["pair"], bool):                      # issue 216
+        raise FanError("%s: [caps] pair = %r (true or false)" % (fan_path, d["pair"]))
+    if d["pair"] and (d["gap"] is None or d["per_via"]["ground"] < 2):
+        raise FanError("%s: [caps] pair = true needs gap (the pads' copper apart) and per_via ground >= 2 (two pads on one "
+                       "ground via)" % fan_path)
     if d["rings"] not in ("cost", "ban"):
         raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
     if d["backoff"] is None:                                 # issue 186: the default by the placing model's objective
@@ -1999,9 +2038,19 @@ def cap_angles(P, lib):
     a = P.caps["angles"]
     if not isinstance(a, dict):
         return a
+    hit = pkg_keys(a, lib)
+    if len(hit) > 1:
+        raise FanError("%s: [caps] angles: footprint %s is named by %s (one key per footprint)" % (P.fan_path, lib, " and ".join(sorted(hit))))
+    if hit:
+        return a[hit[0]]
+    return a.get("default", CAPS["angles"])
+
+
+def pkg_keys(table, lib):
+    """Issue 186 / 216: the keys of a per-package table ([caps] angles, gap) that name the footprint `lib` (cap_angles)."""
     name = str(lib or "").split(":")[-1]
     hit = []
-    for k in a:
+    for k in table:
         if k == "default":
             continue
         if any(ch in k for ch in "*?["):
@@ -2010,11 +2059,31 @@ def cap_angles(P, lib):
             ok = re.search(r"(?<![0-9A-Za-z])%s(?![0-9A-Za-z])" % re.escape(k), name) is not None
         if ok:
             hit.append(k)
-    if len(hit) > 1:
-        raise FanError("%s: [caps] angles: footprint %s is named by %s (one key per footprint)" % (P.fan_path, lib, " and ".join(sorted(hit))))
-    if hit:
-        return a[hit[0]]
-    return a.get("default", CAPS["angles"])
+    return hit
+
+
+def gap_of(gap, lib):
+    """Issue 216: a footprint's [caps] gap (mm; None without gap): the number, or the table's entry that names it (the
+    largest of several), else its default. Two parts stand the larger of their two gaps apart."""
+    if not isinstance(gap, dict):
+        return gap
+    hit = pkg_keys(gap, lib)
+    return max(gap[k] for k in hit) if hit else gap["default"]
+
+
+def weight_of(P, lib):
+    """Issue 216: a footprint's weight in the placing model's count ([caps] weight; 1 without it): the entry that names
+    it (the largest of several), else `default`, else 1."""
+    wt = P.caps.get("weight")
+    if not wt:
+        return 1.0
+    hit = pkg_keys(wt, lib)
+    return max(wt[k] for k in hit) if hit else wt.get("default", 1.0)
+
+
+def gap_min(gap):
+    """Issue 216: the smallest gap of [caps] gap (the number itself; None without gap)."""
+    return min(gap.values()) if isinstance(gap, dict) else gap
 
 
 def _cap_parts(P, geo):
