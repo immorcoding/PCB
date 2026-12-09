@@ -26,6 +26,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # [cost] cap (a part is never given up for it), a capacitor's own ground via is no
                                      # pinch of its supply via, and the later models keep apart only the pairs that
                                      # touch no placed part's via; the guard after the solve either way
+    neck_by = "via"                  # (issue 204, with a block's neck) "ball": a supply ball has its way out when any via
+                                     # it reaches on the pad layer has one (its own, one it shares, and on a lattice
+                                     # net every via of its lattice piece: neck.ball_groups), as the official boards'
+                                     # H15 / R13 (their own via 0.37-0.39, joined on the top layer to a deeper one);
+                                     # the guard after the solve judges per ball, a pinching pair is not kept apart
+                                     # where every ball that may use the site has another corner site, neither the
+                                     # site nor the pinching one, shared with a ball of its net; the products give
+                                     # both counts. "via": every via its own way out (as before)
     route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
                                      # of its solves at most what is left (at least 30 s while some is left); once it is
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
@@ -213,6 +221,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     weight = { "0603" = 2 }          # (issue 216) the placing model's count per package (keys as in angles, `default`;
                                      # absent: 1 each): the weighted count is maximised, the back-off gives up the
                                      # lightest part first; the product's counts stay plain
+    first = true                     # (issue 204, with small_first = "lanes") the parts are placed once before the lanes
+                                     # (with the supply vias, no lane, no signal); the lanes find their via sites dear
+                                     # (lanes.PART_SITE); the placing model after the lanes holds those of them no lane
+                                     # keeps a site free under or meets with a via (all of them fixed; held together they
+                                     # do not fit: from them as a start); then the back-off as before. Absent: as before
     pair = true                      # (issue 216; needs gap and per_via ground >= 2) two parts may share one ground via,
                                      # the official boards' way: their ground pads and ground stubs meet there (one net),
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly
@@ -542,8 +555,9 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "gap": None, "clear": None,
         # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
         "pair": False,
-        "weight": None}             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight")    # (and issue 216's)
+        "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
+        "first": False}             # issue 204: the parts placed before the lanes and held
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first")    # (and 216's, 204's)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -558,6 +572,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "small_first": False,                                                          # issue 188
          "route_time": None,                                                            # issue 196 follow-up
          "pinch": "hard",                                                               # issue 213
+         "neck_by": "via",                                                              # issue 204
          "lanes": "must"}                                                               # issue 211
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
@@ -994,6 +1009,8 @@ def load(board_dir, fan_path=None, geo=None):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all"):             # issue 211
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    if P.solve.get("neck_by") not in ("via", "ball"):        # issue 204
+        raise FanError("%s: [solve] neck_by = %r (\"via\" or \"ball\")" % (fan_path, P.solve.get("neck_by")))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up
@@ -1997,6 +2014,8 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] weight = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, wt))
     if wt is not None:
         d["weight"] = {k: float(v) for k, v in wt.items()}
+    if not isinstance(d["first"], bool):                     # issue 204
+        raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
         raise FanError("%s: [caps] pair = %r (true or false)" % (fan_path, d["pair"]))
     if d["pair"] and (d["gap"] is None or d["per_via"]["ground"] < 2):

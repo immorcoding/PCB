@@ -2771,8 +2771,14 @@ def _neck_low(B, raw):
             at.setdefault(tuple(r["site"]), B.balls[n].net)
     vias = [(B.via_xy(s), net, R, ",".join(str(x) for x in s)) for s, net in sorted(at.items())]
     out = []
-    for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2):
-        if not r["below"] or not r["via"]:
+    by_ball = getattr(B, "neck_by", "via") == "ball"         # issue 204: a ball low only when every via it reaches is
+    groups = neck.ball_groups(B, at, {n: tuple(r["site"]) for n, r in raw.items() if r.get("site")}) if by_ball else None
+    for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, groups=groups):
+        if by_ball:                                          # the worst ball's best via and its narrowest step
+            if not r.get("ball_below") or not r.get("ball_via"):
+                continue
+            r = dict(r, via=r["ball_via"], between=r["ball_between"], least=r["ball_least"])
+        elif not r["below"] or not r["via"]:
             continue
         site = [int(v) for v in r["via"].split(",")]
         pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab != "the block's edge"]
@@ -2790,6 +2796,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
     B.cap_fix, B.cap_cands = None, None
+    B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
@@ -3456,12 +3463,14 @@ def _lanes_first(P, B, share, limit, out):
     # the back-side parts placed once without lanes: the via sites that placement uses are dear to a lane (it goes round
     # them or passes them thin), a small supply's via where its part's stands
     C, demand, parts0 = getattr(B, "cap_cands", None), {}, None
-    if C is not None and P.solve["lanes"] == "all":         # ("must": the few required lanes are laid without it)
-        t_d = time.time()
+    if C is not None and (P.solve["lanes"] == "all" or P.caps.get("first")):   # ("must": the few required lanes are laid
+        t_d = time.time()                                    # without it; issue 204, [caps] first: with it, and kept)
         _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))
         chosen_d = pinfo_d.get("caps", [])
         demand = {tuple(s_): net for s_, net in sorted(cap_fix(C, chosen_d)["must"], key=str)}
         parts0 = {"placed": len(chosen_d), "sites": len(demand), "seconds": round(time.time() - t_d, 1)}
+        if P.caps.get("first"):
+            B._parts_first = list(chosen_d)
     _say("parts without lanes: %s" % parts0)
     res = lanes.plan(P, B, ghosts=ghosts_, demand=demand)
     _say("planned: %s" % {k: res["record"][k] for k in ("planned", "tracks", "share")})
@@ -3958,6 +3967,25 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
     return [], tests, cand
 
 
+def _first_fix(B, C, ks):
+    """Issue 204, [caps] first: of the parts placed before the lanes (ks, candidates), those the lanes leave room for:
+    neither of their vias on a site a lane keeps free, none of the sites they close to other nets a lane's own via.
+    None without [caps] first."""
+    if ks is None:
+        return None
+    fx = getattr(B, "_small", None) or {}
+    free = {tuple(s) for s in (fx.get("free") or ())}
+    lane_v = {tuple(r["site"]): B.balls[n].net for n, r in sorted((fx.get("balls") or {}).items()) if r and r.get("site")}
+    keep = []
+    for k in ks:
+        r = C.cands[k]
+        sites = [tuple(r["gnd"]["site"])] + ([tuple(r["rail"]["site"])] if r["rail"]["site"] is not None else [])
+        if any(s in free for s in sites) or any(q in lane_v and lane_v[q] not in al for q, al in r["forbid"].items()):
+            continue
+        keep.append(k)
+    return keep
+
+
 def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False):
     """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
     capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
@@ -3979,7 +4007,15 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # placeholders whose culprit search found none
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
+    if first is not None:                                           # the lanes held (those the lanes leave room for)
+        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), fix=first)
+        if "objective" not in pinfo:                                # held all together they do not fit: from them
+            placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=first)
+        B._parts_kept = {"first": len(B._parts_first), "held": len(first), "fits": "objective" in pinfo}
+        _say("parts first: %s, now %d" % (B._parts_kept, len(pinfo.get("caps", []))))
+    else:
+        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
     if "objective" in pinfo and not P.caps["gap"]:
