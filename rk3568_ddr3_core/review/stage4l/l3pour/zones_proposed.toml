@@ -1,0 +1,86 @@
+# Proposed L3 zones under U1 (RK3568) of rk3568_ddr3_core, trial on a copy (not in the repo). Pour 3.
+# Polygons in BGA-centre mm (x east, y south; U1 centre = local (26.475, 26.475) = board (126.475, 126.475)).
+# scripts/gen_sketch.py turns this into zones_proposed.sketch, the text format of Tools.KiCadDesignTools.copper.cu_sketch
+# (`cu_sketch check / apply`), with local coordinates (+ 26.475) and `origin 100 100`. Pour 1 / 2: out/zones_pour*.toml.
+#
+# Rules used for every outline (lattice = the via sites, every 0.65 mm; ball lines = halfway between them):
+#   R1  a big supply's zone holds every own via at least 0.22 inside (0.225 or 0.55 here) and runs from its vias to
+#       the field edge on its exit sides, out to +-10.4 (the last via-site line inside the BGA_SOC rule area, +-10.5).
+#   R2  a field region that borders two supplies goes to the one with less poured copper per own ball (pour 2:
+#       VDD_LOGIC 2.06 mm2 / ball, VDD_NPU 2.08, VDD_CPU 4.28, VCC_DDR 4.76, VDD_GPU 10.7), the other keeping what it
+#       needs to stay one piece with its way out; a region far from every big supply's balls is GND (the remainder).
+#   R3  no edge along a row of foreign vias (teeth): a boundary runs on a via-site line, so its vias sit in the 0.2
+#       gap and the next via row is 0.55 inside each zone; it runs on a ball line (edges 0.225 from the via rows) only
+#       where two supplies' own vias are neighbours, and there both neighbouring rows hold own vias only.
+#       Checked by scripts/teeth.py (0 edges with foreign vias at -0.1 < s < 0.39 from the edge).
+#   R4  zone to zone gap 0.2 centred on the boundary line; edges 0 / 90 (steps of whole or half pitches).
+#   R5  small-supply tracks and other nets' vias are not drawn round: the fill's clearance cuts them out.
+
+[sketch]
+origin = [100.0, 100.0]          # board.toml [board] origin
+frame = [26.475, 26.475]         # BGA centre in local mm (board.toml [core] origin + U1 at (0, 0) of the core block)
+gap = 0.2                        # zone-to-zone (task; fan.toml blocks use 0.2; DESIGN.md table says 0.5, not used here)
+plane_clearance = 0.09           # = the BGA_SOC rule area's clearance; foreign via antipad r = 0.15 + 0.09 = 0.24
+minwidth = 0.2                   # outside the rule area (DESIGN.md: L3 0.2 outside)
+area = { name = "BGA_SOC", minwidth = 0.1, layers = "L3", rect = [-10.5, -10.5, 10.5, 10.5] }   # DESIGN.md: 0.10 inside
+
+[[zone]]
+name = "u1_vcc_ddr"
+net = "VCC_DDR"
+layer = "L3"
+# North-west to -10.4 (exits north and west). Boundaries: VDD_CPU on via column x 1.3 (north of y -3.575) and on the
+# ball line y -3.575 between DDR via (0.65, -3.9) and CPU vias (0.65 / 1.3, -3.25) (R3 exception: both rows own only);
+# VDD_CPU / VDD_LOGIC on via column x 0; VDD_LOGIC on via row y -2.6, via column x -1.95, then a bump round DDR via
+# (-2.6, -1.3) to via row y -0.65 between columns x -3.25 and -1.95, and via row y -1.3 further west (R2: the west band
+# below goes to VDD_LOGIC; DDR keeps its vias' 0.55 margin and its way out west along y < -1.4).
+poly = [[-10.4, -10.4], [1.2, -10.4], [1.2, -3.675], [-0.1, -3.675], [-0.1, -2.7], [-2.05, -2.7], [-2.05, -0.75],
+        [-3.15, -0.75], [-3.15, -1.4], [-10.4, -1.4]]
+
+[[zone]]
+name = "u1_vdd_cpu"
+net = "VDD_CPU"
+layer = "L3"
+# North-east to +-10.4. Boundaries: VCC_DDR (above), VDD_LOGIC on via column x 0 and via row y -1.3 (CPU vias on row
+# -1.95 keep 0.55), VDD_NPU on the ball line x 2.275 between CPU via (1.95, -1.95) and NPU via (2.6, -1.3) (R3 exception),
+# then on via row y -1.95 east (R2: the strip y -1.9 .. -1.35 goes to VDD_NPU).
+poly = [[1.4, -10.4], [10.4, -10.4], [10.4, -2.05], [2.175, -2.05], [2.175, -1.4], [0.1, -1.4], [0.1, -3.475],
+        [1.4, -3.475]]
+
+[[zone]]
+name = "u1_vdd_npu"
+net = "VDD_NPU"
+layer = "L3"
+# East band to 10.4 (exit east). R2: NPU gains both unclaimed strips beside it, up to via row y -1.95 and down to via
+# row y 0.65; VDD_LOGIC on via column x 1.95.
+poly = [[2.375, -1.85], [10.4, -1.85], [10.4, 0.55], [2.05, 0.55], [2.05, -1.2], [2.375, -1.2]]
+
+[[zone]]
+name = "u1_vdd_logic"
+net = "VDD_LOGIC"
+layer = "L3"
+# Centre cross, the west band (R2: LOGIC has the least copper per ball; as on EVB1 / LP4X) out to -10.4, and the east
+# strip under VDD_NPU out to 10.4 (its exits: west and east). Boundaries: VDD_GPU on the ball lines x -0.975 and y 0.975
+# round GPU via (-0.65, 0.65) and the GPU vias on row 1.3 (R3 exception), on via row y 0 above the GPU column, via
+# column x 0 east of it, and via row y 1.3 in the west; GND on via row y 2.6 (the VDDA0V9_IMAGE L3 track at 2.925 and
+# its via (2.6, 2.6) fall in GND's side / the gap).
+poly = [[-10.4, -1.2], [-3.35, -1.2], [-3.35, -0.55], [-1.85, -0.55], [-1.85, -2.5], [-0.1, -2.5], [-0.1, -1.2],
+        [1.85, -1.2], [1.85, 0.75], [10.4, 0.75], [10.4, 2.5], [0.1, 2.5], [0.1, -0.1], [-1.075, -0.1],
+        [-1.075, 0.875], [-2.375, 0.875], [-2.375, 1.2], [-10.4, 1.2]]
+
+[[zone]]
+name = "u1_vdd_gpu"
+net = "VDD_GPU"
+layer = "L3"
+# The column round GPU via (-0.65, 0.65) and the south-west quarter out to -10.4 / 10.4 (exit south; R2: the SW region
+# borders only VDD_GPU and VDD_LOGIC's band edge, kept as in pours 1-2). East edge on via column x 0 (was 0.05 / 0.225:
+# teeth on the GND via column x 0).
+poly = [[-0.875, 0.1], [-0.1, 0.1], [-0.1, 10.4], [-10.4, 10.4], [-10.4, 1.4], [-2.175, 1.4], [-2.175, 1.075],
+        [-0.875, 1.075]]
+
+[[zone]]
+name = "l3_gnd"
+net = "GND"
+layer = "L3"
+whole = true
+# R2 'far from every big supply' and DESIGN.md section 4 (L3: the rest is ground): the board rectangle less the drawn
+# regions + gap. In the field: the south-east (x > 0.1, y > 2.7).
