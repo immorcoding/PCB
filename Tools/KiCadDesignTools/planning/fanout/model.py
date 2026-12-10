@@ -2395,7 +2395,7 @@ def route(P, B, raw, ties=(), coupled=()):
                     continue
             # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost.
             # Issue 220 (round 3): a cell that still does not draw is tightened again (the tracks through it now less
-            # one; before, it was dropped after its first row and the layer accepted with the jam: K274); after
+            # one; before, it was dropped after its first row and the layer accepted with the jam: K276); after
             # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
             # every placeholder and kept unit, below a real ball) and the cells are `stuck` (_solve_bga gives them to
             # the placeholders' level as hard rows); still jammed after the hard rounds: route.jams
@@ -2573,7 +2573,7 @@ def _cell_rows(M, B, L, f, src, wts, wkeys):
     """Issue 220 (round 3): the cells of layer L the paths could not draw (B._cell_lim {layer: {node: limit}}, set by
     _solve_bga from route.stuck) as hard rows of the integer model: the tracks arriving at that lattice point (each
     flow into it, a pair unit two, a wide unit its k, and what starts there) at most the limit. The cell capacity the
-    strips do not carry (K274); without B._cell_lim nothing."""
+    strips do not carry (K276); without B._cell_lim nothing."""
     lim_ = (getattr(B, "_cell_lim", None) or {}).get(L)
     if not lim_:
         return

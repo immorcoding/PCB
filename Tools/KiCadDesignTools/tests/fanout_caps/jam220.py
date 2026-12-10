@@ -1,4 +1,4 @@
-"""Issue 220, round 3 (K274): the path step's cell rounds, by hand (model.route on a small array, in the solver's Python:
+"""Issue 220, round 3 (K276): the path step's cell rounds, by hand (model.route on a small array, in the solver's Python:
 numpy, scipy; check.py runs it through core.heavy).
 
 JAM: four signal balls in one column (C3 .. F3 of a 6 x 7 array, pitch 0.65), each with its via at its NE corner, every

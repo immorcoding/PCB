@@ -109,7 +109,11 @@ class Board:
                     self.areas[z.GetZoneName()] = {"rect": R, "is_rect": rect, "layers": lays, "polys": polys,
                                                    "no_fill": bool(z.GetDoNotAllowZoneFills())}
             else:
-                self.zones += [{"net": z.GetNetname(), "name": z.GetZoneName(), "layers": lays, "poly": pl} for pl in polys]
+                # issue 223: each outline's holes too (planning.fanout.check's pad zones)
+                holes = [[[L(o.Hole(k, h).CPoint(i)) for i in range(o.Hole(k, h).PointCount())] for h in range(o.HoleCount(k))]
+                         for k in range(o.OutlineCount())]
+                self.zones += [{"net": z.GetNetname(), "name": z.GetZoneName(), "layers": lays, "poly": pl, "holes": hs}
+                               for pl, hs in zip(polys, holes)]
                 if fills:
                     cl = z.GetLocalClearance()
                     for lid in z.GetLayerSet().Seq():

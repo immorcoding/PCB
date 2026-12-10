@@ -102,6 +102,10 @@ Issue 187, only for a BGA with a [[plane]] entry with `fill` (the assignment, fa
               per such net practice.planes.<net>.blocks / block_centres (2 x 2 blocks of its balls, those with a via of
               it at the centre; also for a net whose [reference.<ref>.planes.<net>] gives block_centres); compare_runs:
               fewer block centres is worse.
+Issue 223, only for a BGA with a pad block: `pad_block` also reads the zones the draw step wrote (fanout-pad:<net>,
+not the cuts): two zones of one net and layer that overlap or touch fail (they should have been one polygon), and a net
+in more zones than its vias inside them make groups (two vias within check.PAD_GROUP = 3 pitches, Chebyshev, one group)
+fails (a piece more than it needs, K273); "pad_zones" per layer and net: pieces, groups, area (a report line).
 Issue 196, only for a BGA with a [[block]] that has `neck`:
   neck        a supply whose block (its region on the block's layer, planning.fanout.neck) leaves one of its vias in
               the rule area without a way to the field's edge at least `neck` wide, the other nets' vias on the board
@@ -447,8 +451,63 @@ def _depth(poly, pb, B):
     for q in poly:
         p = (q[0] - B.centre[0], q[1] - B.centre[1])
         if pb["region"]._in(p, 0.0):
-            best = max(best, min(caps.seg_pt(p, a, e) for bp in pb["polys"] for a, e in zip(bp, bp[1:] + bp[:1])))
+            best = max(best, min(caps.seg_pt(p, a, e) for bp in pb["region"].shapes for a, e in zip(bp, bp[1:] + bp[:1])))
     return best
+
+
+def _moved(pc, B):
+    """Issue 223: a piece (BGA-centre mm) on the board."""
+    return {"outline": [(x + B.centre[0], y + B.centre[1]) for x, y in pc["outline"]],
+            "holes": [[(x + B.centre[0], y + B.centre[1]) for x, y in h] for h in pc["holes"]]}
+
+
+PAD_GROUP = 3         # issue 223: two vias of a net within this many pitches (Chebyshev) are one group: the planner's pile
+                      # of balls (plan.CLUSTER = 2) plus the half pitch each way to a ball's corner site
+
+
+def pad_zones_item(B, b, cu, fail):
+    """Issue 223, from the board: the zones the draw step wrote for the pad blocks (named planning.fanout.draw
+    PAD_ZONE + net, not the cuts) per net and layer: two of them that overlap or touch fail `pad_block` (they should have
+    been one polygon); the count of pieces against the groups of the net's vias inside them (PAD_GROUP pitches apart):
+    more pieces than groups fails `pad_block` (a piece more than the net needs, docs/tools.md K273). -> {"<layer> <net>":
+    {"pieces", "groups", "area"}}."""
+    from Tools.KiCadDesignTools.planning.fanout import draw, outline
+    by = collections.defaultdict(list)
+    for z in b.zones:
+        nm = z.get("name") or ""
+        if nm.startswith(draw.PAD_ZONE) and not nm.startswith(draw.PAD_ZONE + "cut:"):
+            for L in z["layers"]:
+                by[L, z["net"]].append({"outline": [tuple(q) for q in z["poly"]], "holes": [[tuple(q) for q in h] for h in z.get("holes", [])]})
+    out = {}
+    for (L, net), pcs in sorted(by.items()):
+        name = L
+        for i, a in enumerate(pcs):
+            for c in pcs[i + 1:]:
+                if outline.poly_dist(a["outline"], c) <= 1e-6:
+                    fail["pad_block"].append({"net": net, "what": "two zones of the pad block on %s overlap or touch (they should be "
+                                              "one polygon)" % name, "pos": pt(a["outline"][0])})
+        vias = [q for n, q, d, _h in cu.vias if n == net and any(outline.contains(pc, q, 1e-6) for pc in pcs)]
+        groups = _groups(B, vias)
+        out["%s %s" % (name, net)] = {"pieces": len(pcs), "groups": groups, "area": round(sum(outline.area(pc) for pc in pcs), 4)}
+        if len(pcs) > max(1, groups):
+            fail["pad_block"].append({"net": net, "what": "the pad block on %s is %d zones, its vias in them %d group(s) (%d pitches): "
+                                      "a piece more than it needs" % (name, len(pcs), groups, PAD_GROUP), "pos": pt(pcs[0]["outline"][0])})
+    return out
+
+
+def _groups(B, vias):
+    """Issue 223: the vias in groups, two within PAD_GROUP pitches (Chebyshev) joined."""
+    left, n = list(vias), 0
+    while left:
+        n += 1
+        todo = [left.pop()]
+        while todo:
+            p = todo.pop()
+            near = [q for q in left if max(abs(q[0] - p[0]) / B.px, abs(q[1] - p[1]) / B.py) <= PAD_GROUP + 1e-6]
+            for q in near:
+                left.remove(q)
+                todo.append(q)
+    return n
 
 
 def caps_item(P, B, b, cu, rect, fail):
@@ -458,7 +517,7 @@ def caps_item(P, B, b, cu, rect, fail):
     the courtyard nor via with its centre in it, a pad no nearer than the clearance to another net's track on that layer
     or via, no two courtyards overlapping. -> (the numbers for the report and compare_runs, the indices of the
     capacitors' stubs in cu.segs: not the strips' business)."""
-    from Tools.KiCadDesignTools.planning.fanout import caps
+    from Tools.KiCadDesignTools.planning.fanout import caps, outline
     L, side = B.cap_layer, ("B" if B.cap_layer != "L1" else "F")
     s = B.rules["clearance"]
     inside = lambda p: rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
@@ -509,13 +568,17 @@ def caps_item(P, B, b, cu, rect, fail):
             for bnet, pb_ in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 follow-up: a pad of
                 if bnet == p.net or pb_.get("yield"):                                   # another net off the block (issue
                     continue                                                            # 216: a yielding one is cut back)
-                d_ = min(caps.poly_dist(poly, [(x + B.centre[0], y + B.centre[1]) for x, y in bp]) for bp in pb_["polys"])
+                d_ = min(outline.poly_dist(poly, _moved(pc, B)) for pc in pb_["pieces"])          # issue 223
                 if d_ < s - EPS:
                     fail["pad_block"].append({"net": bnet, "what": "pad %s.%s of %s %s the pad block (clearance %g)" % (
                         c["ref"], p.num, p.net, "%.3f mm inside" % _depth(poly, pb_, B) if d_ <= 0 else "%.3f mm from" % d_, s),
                         "pos": pt(p.pos)})
             hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
                    (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
+            # issue 223: of the vias the pad meets, the one in it, else the nearest (not the first in the board file's
+            # order: a redraw in place keeps the copper but not its order, docs/tools.md K275)
+            hit.sort(key=lambda k_: (not caps.in_poly(cu.vias[k_][1], poly), round(math.hypot(cu.vias[k_][1][0] - p.pos[0], cu.vias[k_][1][1] - p.pos[1]), 6),
+                                     cu.vias[k_][1]))
             for k_ in hit[:1]:
                 on_via[k_, "ground" if p.net == c["gnd"] else "rail"].append("%s.%s" % (c["ref"], p.num))
             if way is None:
@@ -566,13 +629,13 @@ def caps_item(P, B, b, cu, rect, fail):
             if A is not None and Bx is not None and A.meets(Bx):
                 fail["caps"].append({"ref": ra, "what": "courtyard overlaps %s" % rb, "pos": pt(A.c)})
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2
-        polys = [[(x + B.centre[0], y + B.centre[1]) for x, y in poly] for poly in pb["polys"]]
+        pcs = [_moved(pc, B) for pc in pb["pieces"]]                           # issue 223
         for k_, (n, lay, a, e, w) in enumerate(cu.segs):
             if pb.get("yield") and k_ in stub_segs:          # issue 216: a yielding block is cut back round the stubs
                 continue
             # issue 213: a capacitor's own stub no nearer than the clearance (as its pads); any other track not in it
             lim = w / 2 + (B.rules["clearance"] if k_ in stub_segs else 0.0)
-            if n != net and lay == L and any(caps.poly_seg(poly, a, e) < lim - EPS for poly in polys):
+            if n != net and lay == L and any(outline.seg_dist(pc, a, e) < lim - EPS for pc in pcs):
                 fail["pad_block"].append({"net": net, "what": "%s of %s %s the pad block" % (
                     "capacitor stub" if k_ in stub_segs else "track", n, "near" if k_ in stub_segs else "in"), "pos": pt(a)})
     ways = collections.Counter(p["way"] for r in placed for p in r["pads"])
@@ -951,6 +1014,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             off_site.append({"net": cu.vias[k][0], "pos": pt(p)})
     # strips: tracks through each against its room (issue 76: the capacitors' stubs are not the strips' business)
     cap_res, cap_segs = caps_item(P, B, b, cu, rect, fail) if B.cap_parts else (None, set())
+    zone_res = pad_zones_item(B, b, cu, fail) if getattr(B, "pad_blocks", None) else None     # issue 223
     on_layer = collections.defaultdict(list)
     for k, (n, lay, a, c, _) in enumerate(cu.segs):
         if k in cap_segs:
@@ -1167,6 +1231,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
     if pair_info:                                                # issue 181: the pairs with a width change (compare_runs)
         res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
+    if zone_res is not None:                                 # issue 223
+        res["pad_zones"] = zone_res
     if cap_res is not None:                                  # issue 76
         res["caps"] = cap_res
         res["practice"]["caps"] = {"placed": cap_res["placed"], "in_rings": cap_res["in_rings"], "in": cap_res["in"],
@@ -1653,6 +1719,9 @@ def report(res):
             w("背面电容：清单 %d 颗，在背面规则区内 %d 颗（进最外圈 %d 颗）；焊盘接过孔 孔在焊盘内 %d、搭接 %d、短线 %d%s" % (
                 Q["wanted"], Q["placed"], Q["in_rings"], Q["in"], Q["touch"], Q["stub"],
                 "；不在：" + " ".join(Q["absent"]) if Q["absent"] else ""))
+        if D.get("pad_zones"):                               # issue 223
+            w("垫块的铜皮（板上 %s*）：%s" % ("fanout-pad:", "，".join("%s %d 块（过孔 %d 组）%.2f mm²" % (k, v["pieces"], v["groups"], v["area"])
+                                                               for k, v in D["pad_zones"].items())))
         for net, s in D.get("planes", {}).items():
             w("平面网络 %s：球 %d，过孔 %d（要 >= %d），有自己狗骨 %d，经连线到过孔 %d%s" % (
                 net, s["balls"], s["vias"], s["need"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))

@@ -697,13 +697,15 @@ def near_block(B, boxes, nets, clr, stubs=()):
     block: (pad, that block's net, the distance), else None. Issue 213: stubs [(pad, path, width)] too, each piece of
     a pad's stub no nearer than half its width plus clr. Issue 216: a block with yield = true is left out (it is cut back
     round the pad instead: _yield_cut, yield_report)."""
+    from Tools.KiCadDesignTools.planning.fanout import outline
     pbs = {n: pb for n, pb in (getattr(B, "pad_blocks", None) or {}).items() if not pb.get("yield")}
     if not pbs:
         return None
+    pcs = lambda pb: pb.get("pieces") or [outline.as_piece(p) for p in pb["polys"]]     # issue 223: the pieces, holes too
     for pad, path, w in stubs:
         for net, pb in sorted(pbs.items()):
             if net != nets[pad] and path:
-                d = min(poly_seg(poly, a, b) for poly in pb["polys"] for a, b in zip(path, path[1:])) - w / 2
+                d = min(outline.seg_dist(pc, a, b) for pc in pcs(pb) for a, b in zip(path, path[1:])) - w / 2
                 if d < clr - EPS:
                     return pad, net, d
     for pad in sorted(boxes):
@@ -715,7 +717,7 @@ def near_block(B, boxes, nets, clr, stubs=()):
             x0, y0, x1, y1 = pb["region"].box
             if bx[2] < x0 or bx[0] > x1 or bx[3] < y0 or bx[1] > y1:
                 continue
-            d = min(poly_dist(cs, poly) for poly in pb["polys"])
+            d = min(outline.poly_dist(cs, pc) for pc in pcs(pb))
             if d < clr - EPS:
                 return pad, net, d
     return None
@@ -744,8 +746,11 @@ class YieldBlock:
         nx, ny = int(math.ceil((max(xs_) + 2 * g - self.x0) / g)), int(math.ceil((max(ys_) + 2 * g - self.y0) / g))
         self.X, self.Y = np.meshgrid(self.x0 + (np.arange(nx) + 0.5) * g, self.y0 + (np.arange(ny) + 0.5) * g)
         mask = np.zeros(self.X.shape, bool)
-        for poly in pb["polys"]:
-            mask |= _in_poly_grid(poly, self.X, self.Y)
+        for pc in pb.get("pieces") or [{"outline": p, "holes": []} for p in pb["polys"]]:    # issue 223: holes out
+            m = _in_poly_grid(pc["outline"], self.X, self.Y)
+            for h in pc["holes"]:
+                m &= ~_in_poly_grid(h, self.X, self.Y)
+            mask |= m
         self.mask = mask
         self.dist = ndimage.distance_transform_edt(mask) * g          # to the block's edge
         self.core = self.dist >= YIELD_WIDTH / 2 - 1e-9
