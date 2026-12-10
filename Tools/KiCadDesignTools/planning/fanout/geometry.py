@@ -1872,6 +1872,8 @@ def _draw_bga(P, B, D, pick=False):
                 track_of = lambda q: [(x.a, x.b, x.w) for x in segs if x.role == "lead" and x.ball == q and x.layer == L]
                 for perp, sa, sb in pair_coupled(track_of(p), track_of(n), lp_ + w + s):
                     g = perp - (sa[2] + sb[2]) / 2.0
+                    if p in pw_of and (sa[2] < pw_of[p] or sb[2] < pw_of[p]) and g >= gp_ - PAIR_GAP_TOL:
+                        continue                             # issue 222 (round 3): a narrowed stretch (listed): wider gap
                     if g < gp_ - PAIR_GAP_TOL or (
                             g > gp_ + PAIR_GAP_TOL and perp <= data.BEND_TOL * lp_):
                         deg = round(math.degrees(math.atan2(sa[1][1] - sa[0][1], sa[1][0] - sa[0][0]))) % 180
