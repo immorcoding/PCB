@@ -525,7 +525,8 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             for n in (p, q):
                 d = balls[n]
                 starts = [s for s in B.balls[n].corners() if s not in vias] if L == B.pad_layer else B.feed(L, tuple(d["via"]["site"]))
-                ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, B.join, vias if L == B.pad_layer else frozenset())})
+                J_ = data.pair_steps(B, L, d["via"]["site"] if L != B.pad_layer and d.get("via") else None, B.join)    # issue 228
+                ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, J_, vias if L == B.pad_layer else frozenset())})
             rec["why"] = "room" if ends[0] & ends[1] else "join"
         if cls is not None:                                  # issue 222: what fails the pair
             v0, v1 = rec["vias"]
@@ -544,7 +545,7 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
                 rec["fail"].append("layer %s not of class %s" % (L, cls["name"]))
             if v0 and v1 and tuple(v1) not in data.pair_adjacent(B, tuple(v0)):     # (issue 226: on a corridor's line too)
                 rec["fail"].append("vias not on adjacent sites")
-            if L is not None and not rec["unit"] and not cls["late"]:
+            if L is not None and not rec["unit"]:            # (issue 228: a `late` pair too)
                 rec["fail"].append("not one unit: %s" % (rec["why"] or "?"))
             if rec["between"]:
                 rec["fail"].append("between its ends: %s" % ", ".join(rec["between"]))
@@ -1523,8 +1524,13 @@ def verify(P, prod):
             if np_[ip:] != nq[iq:]:
                 say("pair %s: its two tracks part after they meet at %s" % (r["pair"], list(m)))
                 continue
-            if max(ip, iq) > B.join:
-                say("pair %s: %d / %d steps alone, join allows %d" % (r["pair"], ip, iq, B.join))
+            jp, jq = (data.pair_steps(B, dp["layer"], d_["via"]["site"] if d_.get("via") else None, B.join) for d_ in (dp, dq))
+            if ip > jp or iq > jq:                           # (issue 228: a step more from a line centre's via)
+                say("pair %s: %d / %d steps alone, join allows %d / %d" % (r["pair"], ip, iq, jp, jq))
+            vn = {(tuple(d_["via"]["site"])[0], tuple(d_["via"]["site"])[1]) for d_ in D["balls"].values()
+                  if dp["layer"] != B.pad_layer and d_.get("via") and len(d_["via"]["site"]) == 3 and not d_["via"]["site"][2]}
+            if any(x in vn for x in np_[1:ip + 1] + nq[1:iq + 1]):
+                say("pair %s: a track runs alone through another via's lattice point" % r["pair"])
             if dp.get("lanes") is not None and dq.get("lanes") is not None:
                 order = set()
                 for i in range(len(np_) - 1 - ip):

@@ -776,19 +776,19 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
     rec = {"pair": base, "balls": [p, n], "layer": layer, "pitch": None, "between": [], "uncoupled": None, "join": None, "unit": None}
     why = []
     lp, ln = _lead(cu, B.balls[p].net, layer, pad_item[p], rect), _lead(cu, B.balls[n].net, layer, pad_item[n], rect)
-    late = cls is not None and cls["late"]                    # issue 222: same layer and side only
+    # issue 228: a `late` pair is judged as a unit like any other; only its alone length is free (pair_class)
     if planned:
         r = next((r for r in planned if r["balls"] == [p, n]), None)
         if r is not None:
             rec["unit"] = r["unit"]
-            if not r["unit"] and not late:
+            if not r["unit"]:
                 why.append("the assignment leaves it as two tracks: %s" % product.WHY.get(r["why"], r["why"]))
     if lp is None or ln is None:
         why.append("its tracks on %s do not form one line each from the ball to the track end" % layer)
     else:
         ep, en = lp[-1], ln[-1]
         rec["pitch"] = r4(math.hypot(ep[0] - en[0], ep[1] - en[1]))
-        if rec["pitch"] > data.PAIR_TOL * pitch + 1e-6 and not late:
+        if rec["pitch"] > data.PAIR_TOL * pitch + 1e-6:
             why.append("track ends %.4f apart, the pair's pitch %.4f" % (rec["pitch"], pitch))
         # between the two ends, and between the two points where the tracks leave the rule area
         gates = [(ep, en)]
@@ -817,10 +817,8 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
         if hit:
             why.append("between its two ends: %s" % ", ".join(rec["between"]))
         got = geometry.lone(lp, ln, data.BEND_TOL * pitch, step=0.005)
-        if got is None and not late:
+        if got is None:
             why.append("its two tracks are not together at their ends")
-        elif got is None:
-            pass
         else:
             rec["uncoupled"], rec["join"] = [r4(got[0]), r4(got[1])], pt(got[2])
             if max(got[0], got[1]) > cfg_pairs["uncoupled"] + 1e-6:

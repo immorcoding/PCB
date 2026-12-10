@@ -24,7 +24,8 @@ row and the line (corridor_room).
    pair   C4 / C5 a `late` pair pinned to L6, the ground balls beside it (C3, C6) pinned to the flank sites at its
           sides (so no two adjacent flank sites are left: on two adjacent flank sites the pair would leave as a unit,
           [cost] split 200 more than the room): its two vias on two line sites one pitch apart (the centres D4, D5),
-          one layer, one side; drawn clean.
+          one layer, one side, one unit (issue 228: a late pair is a unit; from a centre one track runs a step more
+          alone, data.pair_steps); drawn clean.
    lead   the signal SX (C4) on L6 from the centre D4, then by hand from the midpoint D4-D5: its lead drawn from the
           side of its first cell, at 0 / 45 / 90 degrees, clean.
    ghost  `few` with the balls without a net as placeholders (unconnected = "plan"): the placeholders' room solve
@@ -212,8 +213,8 @@ def main():
         pr = (U.get("pairs") or [{}])[0]
         v = pr.get("vias") or [None, None]
         if not (v[0] and v[1] and len(v[0]) == 3 and tuple(v[1]) in data.pair_adjacent(data_of(got["pair"][0]), tuple(v[0]))) \
-                or pr.get("fail") or pr.get("layer") != "L6" or not pr.get("side"):
-            bad.append("pair: %s" % {k: pr.get(k) for k in ("vias", "layer", "side", "fail", "why")})
+                or pr.get("fail") or pr.get("layer") != "L6" or not pr.get("side") or not pr.get("unit"):
+            bad.append("pair: %s" % {k: pr.get(k) for k in ("vias", "layer", "side", "unit", "fail", "why")})
         # lead: the signal SX (C4, pinned to L6) on the centre D4, moved by hand to the midpoint D4-D5 (its path from the
         # same node D4): the geometry draws its lead from the side of the cell, at 0 / 45 / 90 degrees, clean
         d, U = got["lead"]

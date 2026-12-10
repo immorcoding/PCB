@@ -595,7 +595,9 @@ a unit never passes between two vias on adjacent sites; a single track of the pa
 narrowest width, that stretch alone, its length reported (geometry). A `late` pair's vias are adjacent like any
 other pair's (late frees only the coupling distance; round 3 freed them too: K279).
 Spare / placeholder pairs (issue 188 D)
-leave as units or not at all in the placeholders' level (a strict unit); `late` ones are units where they can.
+leave as units or not at all in the placeholders' level (a strict unit); issue 228: `late` ones too, and they are
+judged as units like any other (one unit, the ends a pitch apart, nothing between); only their alone length is free.
+A track from a via on an empty position's centre may run one step more alone (pair_steps).
 """
 import collections, fnmatch, itertools, json, math, os, re, tomllib
 
@@ -922,10 +924,10 @@ def pair_ready(B, p, q):
 
 
 def pair_strict(B, p, q):
-    """Issue 222: a pair of spare balls of a class that is not `late`: in the placeholders' level and the paths it
-    leaves as one unit or not at all."""
+    """Issue 222: a pair of spare balls of a class: in the placeholders' level and the paths it leaves as one unit or
+    not at all (issue 228: `late` ones too; late frees only the coupling distance)."""
     c = B.pair_cls.get(p) if hasattr(B, "pair_cls") else None
-    return c is not None and not c["late"] and B.balls[p].kind == "placeholder" and B.balls[q].kind == "placeholder"
+    return c is not None and B.balls[p].kind == "placeholder" and B.balls[q].kind == "placeholder"
 
 
 def pair_limit(B, p, L):
@@ -2579,6 +2581,18 @@ def pair_adjacent(B, s):
         return []
     steps = ((1, 0), (-1, 0), (0, 1), (0, -1)) if not s[2] else (((1, 0), (-1, 0)) if s[2] == 1 else ((0, 1), (0, -1)))
     return [q for q in ((s[0] + d0, s[1] + d1, s[2]) for d0, d1 in steps) if q in line]
+
+
+def pair_steps(B, L, s, J):
+    """Issue 228: the steps a pair's track may run alone from a via at site s on layer L (not the pad layer): [pairs]
+    join's J, one more from an empty position's centre. A field site's track starts at one of its four corner lattice
+    points (half a diagonal from the via), so two adjacent field sites share two of them; a centre's via stands on its
+    own lattice point, the only one it starts from, and two adjacent centres share none: one track needs a step more to
+    reach a node beside the other (the official board's PCIE20_REFCLK on the W line)."""
+    if s is None or L == B.pad_layer:
+        return J
+    s = tuple(s)
+    return J + 1 if len(s) == 3 and not s[2] and s in getattr(B, "empty_sites", ()) else J
 
 
 def corridor_record(B, vias, ports=None):

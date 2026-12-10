@@ -601,7 +601,8 @@ def lone_mm(B, L, ball, key, path):
     return math.hypot(a[0] - o[0], a[1] - o[1]) + (len(path) - 1) * min(B.px, B.py)
 
 
-def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, limit=None, long=None, squeeze=None):
+def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, limit=None, long=None, squeeze=None,
+                centres=None):
     """The pairs of `pairs` on layer L as units (issue 160): each track from one of its starts runs alone at most J
     steps (a variable per way, integral, at most its start's variable) to a node where the other track arrives too
     (mm[pair, node], the two counts equal); from there the pair is one unit of its class's pair flow.
@@ -618,8 +619,9 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
          "src": collections.defaultdict(list)}
     for p, q in pairs:
         ways = {}
-        for b in (p, q):
-            ways[b] = [(key, var, path) for key, node, var in starts.get(b, []) for path in walks(B, L, node, J, banned)]
+        for b in (p, q):                                     # issue 228: a step more from a line centre's via
+            ways[b] = [(key, var, path) for key, node, var in starts.get(b, [])
+                       for path in walks(B, L, node, data.pair_steps(B, L, key if key is not None else getattr(B.balls[b], "_site", None), J), banned)]
         # issue 222: a class pair's last step into a node its partner starts from runs beside the partner (the official
         # boards' ring 2 in the channel beside ring 1): not alone in the estimate
         own = {b: {node for _, node, _ in starts.get(b, [])} for b in (p, q)} if p in (getattr(B, "pair_cls", None) or {}) else None
@@ -648,7 +650,15 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
                         tight.append([x for x in fl if x in squeeze])
                     if isinstance(squeeze, (set, frozenset)) and any(len(x) == 2 for x in tight):
                         continue
+                # issue 228: a track alone passes no other via's lattice point (a via on an empty position's centre
+                # stands on it; its own start excepted): a set of such nodes (the paths) or {node: var} (the assignment)
+                past = [n_ for n_ in path[1:] if centres is not None and n_ in centres]
+                if past and not isinstance(centres, dict):
+                    continue
                 v = M.var(integer=True, gain=-lone * (len(path) - 1) - (long[p, q] if far else 0.0))
+                for n_ in past:
+                    for cv in centres[n_]:
+                        M.con([(v, 1.0), (cv, 1.0)], -INF, 1.0)
                 for x in tight if isinstance(squeeze, dict) else ():
                     if len(x) == 2:
                         M.con([(v, 1.0), (squeeze[x[0]], 1.0), (squeeze[x[1]], 1.0)], -INF, 2.0)
@@ -2032,8 +2042,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     starts[n] = [(s, f, z[n, s, L]) for s in B.balls[n].sites if (n, s, L) in z for f in B.feed(L, s)
                                  if not (sfix and f in sfix["nodes"].get(L, ()))]     # issue 188: a small supply's node
         lim = {pq: pair_limit(B, pq[0], L) for pq in here} if B.pair_cls else P.pairs["uncoupled"]       # issue 222
+        cen = None if L == pad else {(s_[0], s_[1]): [v[s_]] for s_ in v if len(s_) == 3 and not s_[2]}     # issue 228
         units[L] = _pair_units(M, B, L, here, starts, {pq: w["split"] for pq in here}, B.join, lone=w["length"] * min(B.px, B.py),
-                               limit=lim, long={pq: w["split"] / 2 for pq in here})
+                               limit=lim, long={pq: w["split"] / 2 for pq in here}, centres=cen)
     for pq in soft:
         if w["split"] and any(pq in U["mm"] for U in units.values()):
             for var in ([t[pq[0]]] if pq[0] in t else []) + [var for (n, s, L), var in z.items() if n == pq[0]]:
@@ -2872,7 +2883,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         lim = {pq: pair_limit(B, pq[0], L) for pq in pl} if B.pair_cls else P.pairs["uncoupled"]        # issue 222
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
                         {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
-                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl})
+                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl},
+                        centres=None if L == B.pad_layer else {(s_[0], s_[1]) for s_ in vias if len(s_) == 3 and not s_[2]})   # issue 228
     if force is not None:
         if not U or force not in U["mm"]:
             return "join"
