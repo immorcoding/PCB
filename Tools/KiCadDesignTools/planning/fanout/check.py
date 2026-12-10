@@ -571,6 +571,10 @@ def caps_item(P, B, b, cu, rect, fail):
                         "pos": pt(p.pos)})
             hit = [k_ for k_, (_, q, d, _h) in enumerate(cu.vias) if (k_ in cu.by_net[p.net]["v"]) and
                    (caps.in_poly(q, poly) or pdist(q, poly) < d / 2 - EPS)] if way in ("in", "touch") else                 [k_ for t, k_ in got if t == "v"][:1]
+            # issue 223: of the vias the pad meets, the one in it, else the nearest (not the first in the board file's
+            # order: a redraw in place keeps the copper but not its order, docs/tools.md K275)
+            hit.sort(key=lambda k_: (not caps.in_poly(cu.vias[k_][1], poly), round(math.hypot(cu.vias[k_][1][0] - p.pos[0], cu.vias[k_][1][1] - p.pos[1]), 6),
+                                     cu.vias[k_][1]))
             for k_ in hit[:1]:
                 on_via[k_, "ground" if p.net == c["gnd"] else "rail"].append("%s.%s" % (c["ref"], p.num))
             if way is None:
