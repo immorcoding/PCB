@@ -1570,8 +1570,9 @@ LNS_RADIUS = 2.0        # issue 186: mm, the placed capacitors this near a short
 LNS_FREE = 15           # issue 186: a type's neighbourhood with more placed capacitors than this is not solved whole
 LNS_PER_TYPE = 8        # issue 186: insertions tried per short type (its cheapest candidates, at least a pitch apart)
 LNS_TRIES = 40          # issue 186: neighbourhood solves at most (per placing model)
-LNS_BUDGET = 180.0      # issue 186: seconds of all neighbourhood solves of one placing model together
-LNS_FACTOR = 2.0        # issue 186: ... and at most this many times the placing model's limit
+LNS_BUDGET = 360.0      # issue 186: seconds of all neighbourhood solves of one placing model together (228: 180 -> 360)
+LNS_FACTOR = 6.0        # issue 186: ... and at most this many times the placing model's limit (issue 228: 2 -> 6)
+LNS_WIDE = 1.5          # issue 228: the radius of the wider neighbourhoods tried once the small ones are stuck
 POLISH_BUDGET = 120.0   # issue 186: seconds of all cost windows together
 CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
 CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
@@ -1594,7 +1595,10 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
     t0 = time.time()
     budget = min(LNS_BUDGET, LNS_FACTOR * limit)            # issue 186: twice the placing model's limit at most
-    while tries < LNS_TRIES and time.time() - t0 < budget:
+    radius, nfree, wide = LNS_RADIUS, LNS_FREE, False
+    while True:
+        if not (tries < LNS_TRIES * (2 if wide else 1) and time.time() - t0 < budget):
+            break
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
         short = [t for t, T in enumerate(C.types) if any(k in cv for k in T["cands"]) and n_t[t] < len(T["refs"])]
@@ -1602,8 +1606,8 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
         trials = []                                          # (type, freed, forced)
         for t in short:
             mine = [k for k in C.types[t]["cands"] if k in cv]
-            free = frozenset(k for k in ch if k not in fix and min(hyp(C.cands[k]["centre"], C.cands[j]["centre"]) for j in mine) <= LNS_RADIUS)
-            if len(free) <= LNS_FREE:
+            free = frozenset(k for k in ch if k not in fix and min(hyp(C.cands[k]["centre"], C.cands[j]["centre"]) for j in mine) <= radius)
+            if len(free) <= nfree:
                 trials.append((t, free, None))
             picked = []
             for k in sorted(mine, key=lambda k: (C.cands[k]["cost"], k)):
@@ -1613,7 +1617,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
                     picked.append(k)
             for k in picked:
                 court = C.cands[k]["court"]
-                reach = max(hyp(C.cands[k]["centre"], p) for p in court) + LNS_RADIUS
+                reach = max(hyp(C.cands[k]["centre"], p) for p in court) + radius
                 trials.append((t, frozenset(j for j in ch if j not in fix and hyp(C.cands[j]["centre"], C.cands[k]["centre"]) <= reach), k))
         for t, free, k in trials:
             if (t, free, k) in tried:
@@ -1625,8 +1629,13 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
             if x_ is not None and n_of(x_) > n_of(best[0]):
                 best, better = (x_, i_), True
                 break
-            if tries >= LNS_TRIES or time.time() - t0 >= budget:
+            if tries >= LNS_TRIES * (2 if wide else 1) or time.time() - t0 >= budget:
                 break
+        if not better and not wide and short:
+            # issue 228: stuck short with the small neighbourhoods: once more with wider ones (LNS_WIDE times the
+            # radius, twice the parts freed; RK3568 copy: 58 -> 59 of 63)
+            radius, nfree, wide = LNS_RADIUS * LNS_WIDE, LNS_FREE * 2, True
+            continue
         if not better:
             break
     return best
