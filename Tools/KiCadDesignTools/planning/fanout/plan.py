@@ -34,11 +34,15 @@ What it computes, per BGA:
              of its balls (a contested cell to the nearer ball, a tie to none); a field region nobody claimed goes, when
              it borders one supply only, to it; when it borders several, each cell within NEAR_CELLS of them to the
              nearest (a tie to the one with less area per ball, then by name), the rest to ground; a region that
-             borders none is ground. Only the piece holding the supply's balls is kept. Written as [[block]] rects with
-             `gap` and `neck`; ground has none (the plane's pour takes the rest).
+             borders none is ground. Only the piece holding the supply's balls is kept. Written as [[block]] entries
+             with `gap` and `neck`, one per connected piece (`outline`, `holes`: issue 223, planning.fanout.outline);
+             ground has none (the plane's pour takes the rest).
   pad block  on the capacitors' layer, per pile: the squares between four ball positions with at least two of the
              supply's balls at their corners (edges on the ball lines, the site in the middle), a square another
-             supply has as many balls of left out: [[block]] layer = that layer, margin 0.05, vias 1, yield = true.
+             supply has as many balls of left out: [[block]] layer = that layer, margin 0.05, vias 1, yield = true;
+             issue 223: the squares merged into one polygon per connected piece (planning.fanout.outline: an exact
+             union, a corner where two parts meet bridged, a step or notch below the zone's minimum width closed,
+             each closing listed in fan_plan.txt), one [[block]] entry per piece.
   check      per supply, by ball (neck.judge with ball groups): every site in the field that is neither kept free for
              it nor a corner of its own balls holds another net's via (the worst case before the assignment); each
              ball's best corner reaches the field's edge through its territory at least `neck` wide; every ball has a
@@ -51,7 +55,7 @@ kind; with matplotlib). Exit code: 0 every supply has its way out, 1 one has not
 """
 import collections, heapq, math, os, sys, time
 
-from Tools.KiCadDesignTools.planning.fanout import data, lanes, neck
+from Tools.KiCadDesignTools.planning.fanout import data, lanes, neck, outline
 
 LENGTH = 1.0          # per mm of corridor
 BEND = 1.0            # per turn
@@ -504,6 +508,13 @@ class Planner:
             sq = [q for k, pile in enumerate(piles(B, net)) for q in self.pads(net, pile)]
             if sq:
                 pads.append({"net": net, "layer": cap_layer, "rects": sq, "margin": PAD_MARGIN, "vias": 1, "yield": True})
+        for lst in (blocks, pads):                           # issue 223: one polygon per connected piece
+            for b in lst:
+                others = [r for o in lst if o["net"] != b["net"] for r in o["rects"]]
+                try:
+                    b["pieces"], b["notes"] = outline.pieces(b["rects"], others)
+                except outline.OutlineError as e:
+                    raise data.FanError("planning.fanout.plan: %s on %s: %s" % (b["net"], b["layer"], e))
         reserve = sorted(((s, net) for s, net in self.freed.items()), key=lambda t: (t[1], t[0]))
         checks = self.check(blocks, reserve)
         return {"corridors": self.corr, "short": short, "territory": territory, "blocks": blocks, "pads": pads,
@@ -513,7 +524,7 @@ class Planner:
         """Per supply, by ball and by via, with every other site of the field holding another net's via."""
         B, P = self.B, self.P
         rect = neck.field_rect(B)
-        polys = {b["net"]: [[(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])] for r in b["rects"]] for b in blocks}
+        polys = {b["net"]: b["pieces"] for b in blocks}                  # issue 223: the pieces as written
         gaps = {b["net"]: b["gap"] for b in blocks}
         res = dict(reserve)
         hole = neck.keep_of(B)
@@ -559,18 +570,30 @@ def toml_text(plans):
              "# entries of fan.toml and run the planner again. The assignment reads it with [solve] plan = \"file\".", ""]
     for ref in sorted(plans):
         R = plans[ref]
-        for b in R["blocks"]:
-            lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
-                      "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
-                      "gap = %s" % _f(b["gap"]), "neck = %s" % _f(b["neck"]), "margin = %s" % _f(b["margin"]), ""]
+        for b in R["blocks"]:                                # issue 223: one entry per piece, its outline and holes
+            for pc in b["pieces"]:
+                lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"]] + _outline_lines(pc) + [
+                          "gap = %s" % _f(b["gap"]), "neck = %s" % _f(b["neck"]), "margin = %s" % _f(b["margin"]), ""]
         for b in R["pads"]:
-            lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"],
-                      "rects = [%s]" % ", ".join("[%s]" % ", ".join(_f(v) for v in r) for r in b["rects"]),
-                      "margin = %s" % _f(b["margin"]), "vias = %d" % b["vias"], "yield = true", ""]
+            for pc in b["pieces"]:
+                lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"]] + _outline_lines(pc) + [
+                          "margin = %s" % _f(b["margin"]), "vias = %d" % b["vias"], "yield = true", ""]
         for s, net in R["reserve"]:
             x, y = R["_B"].site_xy(*s)
             lines += ["[[bga.%s.reserve]]" % ref, 'net = "%s"' % net, "rect = [%s, %s, %s, %s]" % (_f(x), _f(y), _f(x), _f(y)), ""]
     return "\n".join(lines)
+
+
+def _ring_text(r):
+    return "[%s]" % ", ".join("[%s, %s]" % (_f(x), _f(y)) for x, y in r)
+
+
+def _outline_lines(pc):
+    """Issue 223: a piece as the lines of its [[block]] entry."""
+    out = ["outline = %s" % _ring_text(pc["outline"])]
+    if pc["holes"]:
+        out.append("holes = [%s]" % ", ".join(_ring_text(h) for h in pc["holes"]))
+    return out
 
 
 def _area(B, cells):
@@ -593,6 +616,12 @@ def report(plans):
                 C["ball_least"], C["least"], _f(sup["neck"]),
                 "；最窄的球 %s 在 %s（%s）" % (C["ball"], C["ball_at"], "、".join(C["ball_between"])) if C.get("ball_at") else "",
                 "；没有角孔位在分区里的球：%s" % " ".join(C["outside"]) if C["outside"] else ""))
+            for b in [b for b in R["blocks"] + R["pads"] if b["net"] == net]:       # issue 223: the outlines
+                out.append("    %s 层的块：%d 块（外形 %s 个顶点%s），面积 %.2f mm²%s" % (
+                    b["layer"], len(b["pieces"]), " / ".join(str(len(pc["outline"])) for pc in b["pieces"]),
+                    "，洞 %d 个" % sum(len(pc["holes"]) for pc in b["pieces"]) if any(pc["holes"] for pc in b["pieces"]) else "",
+                    sum(outline.area(pc) for pc in b["pieces"]),
+                    "；收口 %s" % "，".join(note_text(n) for n in b["notes"]) if b["notes"] else ""))
             for cr in [c for c in R["corridors"] if c["net"] == net]:
                 rows = sorted({q[1] for q in cr["nodes"]})
                 cols = sorted({q[0] for q in cr["nodes"]})
@@ -605,6 +634,15 @@ def report(plans):
             out.append("  没有走廊：%s（%s 起）：%s" % (s["net"], s["pile"][0], s["why"]))
         out.append("")
     return "\n".join(out) + "\n"
+
+
+NOTE_KIND = {"bridge": "角接补块", "separate": "角接切开", "step": "台阶", "notch": "缺口", "tab": "细条", "notch_open": "缺口未补"}
+
+
+def note_text(n):
+    """Issue 223: one closing of planning.fanout.outline as text."""
+    return "%s（%s，%+.4f mm²，在 %s, %s）" % (NOTE_KIND.get(n["kind"], n["kind"]), {"out": "向外", "in": "向内"}.get(n["way"], "未改"),
+                                         n["area"], _f(n["at"][0]), _f(n["at"][1]))
 
 
 def _span(v):
