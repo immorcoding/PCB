@@ -701,21 +701,26 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
     to `fails`; -> the pair's numbers."""
     from Tools.KiCadDesignTools.planning.fanout import geometry, product
     pitch = B.pair_pitch                                     # issue 161: track + pair_gap, else track + clearance
+    cls = (getattr(B, "pair_cls", None) or {}).get(p)       # issue 222: the class's pitch and budget
+    if cls is not None:
+        pitch = cls["pitch"]
+        cfg_pairs = dict(cfg_pairs, uncoupled=float("inf"))     # (judged from the ball centre: pair_class)
     rec = {"pair": base, "balls": [p, n], "layer": layer, "pitch": None, "between": [], "uncoupled": None, "join": None, "unit": None}
     why = []
     lp, ln = _lead(cu, B.balls[p].net, layer, pad_item[p], rect), _lead(cu, B.balls[n].net, layer, pad_item[n], rect)
+    late = cls is not None and cls["late"]                    # issue 222: same layer and side only
     if planned:
         r = next((r for r in planned if r["balls"] == [p, n]), None)
         if r is not None:
             rec["unit"] = r["unit"]
-            if not r["unit"]:
+            if not r["unit"] and not late:
                 why.append("the assignment leaves it as two tracks: %s" % product.WHY.get(r["why"], r["why"]))
     if lp is None or ln is None:
         why.append("its tracks on %s do not form one line each from the ball to the track end" % layer)
     else:
         ep, en = lp[-1], ln[-1]
         rec["pitch"] = r4(math.hypot(ep[0] - en[0], ep[1] - en[1]))
-        if rec["pitch"] > data.PAIR_TOL * pitch + 1e-6:
+        if rec["pitch"] > data.PAIR_TOL * pitch + 1e-6 and not late:
             why.append("track ends %.4f apart, the pair's pitch %.4f" % (rec["pitch"], pitch))
         # between the two ends, and between the two points where the tracks leave the rule area
         gates = [(ep, en)]
@@ -744,8 +749,10 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
         if hit:
             why.append("between its two ends: %s" % ", ".join(rec["between"]))
         got = geometry.lone(lp, ln, data.BEND_TOL * pitch, step=0.005)
-        if got is None:
+        if got is None and not late:
             why.append("its two tracks are not together at their ends")
+        elif got is None:
+            pass
         else:
             rec["uncoupled"], rec["join"] = [r4(got[0]), r4(got[1])], pt(got[2])
             if max(got[0], got[1]) > cfg_pairs["uncoupled"] + 1e-6:
@@ -753,6 +760,114 @@ def _pair_ends(B, cu, base, p, n, layer, rect, pad_item, cfg_pairs, fails, plann
     if why:
         fails.append({"pair": base, "balls": [p, n], "layer": layer, "why": why, "pitch": rec["pitch"], "uncoupled": rec["uncoupled"]})
     return rec
+
+
+def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
+    """Issue 222, a class pair on the board (after _pair_ends): its class, layer and side, the via sites of its two
+    balls in the rule area, the uncoupled length of each line from the ball centre, where the two first run at the
+    pair's pitch (from the field's edge, the outermost via sites' line, inside > 0), any other net's track, via or pad
+    between the two lines anywhere they run together inside the rule area, the nearest ground via to each signal via.
+    Fails (appended to `fails`): a layer not of its class, vias not on adjacent sites, something between, uncoupled over
+    the class's budget (not `late`; _pair_ends judges it)."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    p, n = rec["balls"]
+    cls = B.pair_cls[p]
+    why = []
+    rec.update({"class": cls["name"], "late": cls["late"], "side": side, "vias": [], "between_any": [], "reach": None,
+                "gnd_via": []})
+    if layer not in cls["layers"]:
+        why.append("layer %s is not one of class %s (%s)" % (layer, cls["name"], " ".join(cls["layers"])))
+    sites, vpos = [], []
+    for q in (p, n):
+        x = B.balls[q]
+        vs = [cu.vias[k] for k in cu.by_net[x.net]["v"] if not outside(cu.vias[k][1], rect)]
+        best = None
+        for v in vs[:1]:
+            loc = (v[1][0] - B.centre[0], v[1][1] - B.centre[1])
+            i, j = int(round(loc[0] / B.px + B.ncol / 2.0)), int(round(loc[1] / B.py + B.nrow / 2.0))
+            best = (i, j) if math.hypot(*(a_ - b_ for a_, b_ in zip(B.site_xy(i, j), loc))) < 0.25 * B.px else None
+        sites.append(list(best) if best else None)
+        vpos.append(vs[0][1] if vs else None)
+        gnd = [g for g in cu.vias if g[0] == "GND" or (g[0] or "").startswith("GND")]
+        if vs:
+            d = min((math.hypot(g[1][0] - vs[0][1][0], g[1][1] - vs[0][1][1]) for g in gnd), default=None)
+            rec["gnd_via"].append(r4(d) if d is not None else None)
+    rec["vias"] = sites
+    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1:
+        why.append("vias on sites %s and %s, not adjacent" % (sites[0], sites[1]))
+    leads = [_lead(cu, B.balls[q].net, layer, ("p", cu.pad_key[id(pads[q])]), rect) for q in (p, n)]
+    if leads[0] and leads[1]:
+        # from the ball (or via) centre: the lead's first point may stand off it (the ring-1 lead started off its pad)
+        for k, q in enumerate((p, n)):
+            ctr = at(B.xy(B.balls[q].c, B.balls[q].r))
+            if rec.get("uncoupled"):
+                if layer == B.pad_layer or vpos[k] is None:
+                    more = math.hypot(leads[k][0][0] - ctr[0], leads[k][0][1] - ctr[1])
+                else:                                     # the dog-bone, then from the via centre
+                    more = math.hypot(vpos[k][0] - ctr[0], vpos[k][1] - ctr[1]) + math.hypot(leads[k][0][0] - vpos[k][0], leads[k][0][1] - vpos[k][1])
+                rec["uncoupled"][k] = r4(rec["uncoupled"][k] + more)
+        lim = None if cls["late"] else cls["uncoupled_l1"] if layer == B.pad_layer else cls["uncoupled_via"]
+        if lim is not None and rec.get("uncoupled") and max(rec["uncoupled"]) > lim + 1e-6:
+            why.append("runs alone %.3f / %.3f mm from the ball centre, class %s %g" % (rec["uncoupled"][0], rec["uncoupled"][1], cls["name"], lim))
+        tol = data.BEND_TOL * cls["pitch"]
+        got = geometry.lone(leads[0], leads[1], tol, step=0.005)
+        if got is not None and side:
+            dx, dy = {"N": (0, -1), "S": (0, 1), "E": (1, 0), "W": (-1, 0)}[side]
+            loc = (got[2][0] - B.centre[0], got[2][1] - B.centre[1])
+            edge = (B.ncol if dx else B.nrow) * B.px / 2.0
+            rec["reach"] = r4(edge - (loc[0] * dx + loc[1] * dy))
+        # anything between the two lines where they run together: sample one line, its nearest point on the other
+        hit = set()
+        nets = (B.balls[p].net, B.balls[n].net)
+        others = [sg for sg in cu.segs if sg[1] == layer and sg[0] not in nets]
+        ovias = [v for v in cu.vias if v[0] not in nets]
+        opads = [(q, pd) for q, pd in pads.items() if pd.net not in nets] if layer == B.pad_layer else []
+        pts = []
+        for a_, c_ in zip(leads[0], leads[0][1:]):
+            L_ = math.hypot(c_[0] - a_[0], c_[1] - a_[1])
+            for k in range(int(L_ / 0.02) + 1):
+                t_ = min(1.0, k * 0.02 / L_) if L_ else 0.0
+                pts.append((a_[0] + t_ * (c_[0] - a_[0]), a_[1] + t_ * (c_[1] - a_[1])))
+        for q in pts:
+            if outside(q, rect):
+                continue
+            best = None
+            for a_, c_ in zip(leads[1], leads[1][1:]):
+                dd = seg_dist(q, a_, c_)
+                if best is None or dd < best[0]:
+                    vx, vy = c_[0] - a_[0], c_[1] - a_[1]
+                    ll = vx * vx + vy * vy
+                    t_ = max(0.0, min(1.0, ((q[0] - a_[0]) * vx + (q[1] - a_[1]) * vy) / ll)) if ll else 0.0
+                    best = (dd, (a_[0] + t_ * vx, a_[1] + t_ * vy))
+            if best is None or best[0] > tol:
+                continue
+            m_ = best[1]
+            for sg in others:
+                if geometry._seg_seg(q, m_, sg[2], sg[3]) <= sg[4] / 2 + EPS:
+                    hit.add(sg[0])
+            for v in ovias:
+                if seg_dist(v[1], q, m_) < v[2] / 2 - EPS:
+                    hit.add(v[0] + " (via)")
+            for name_, pd in opads:
+                if getattr(pd, "r", None) and seg_dist(pd.pos, q, m_) < pd.r - EPS:
+                    hit.add("%s (pad %s)" % (pd.net or "-", name_))
+        rec["between_any"] = sorted(hit)
+        if hit:
+            why.append("between its two lines: %s" % ", ".join(rec["between_any"]))
+    if why:
+        fails.append({"pair": rec["pair"], "balls": [p, n], "layer": layer, "why": why, "pitch": rec.get("pitch"),
+                      "uncoupled": rec.get("uncoupled")})
+    rec["fail"] = [w_ for f_ in fails if f_.get("balls") == [p, n] for w_ in f_.get("why", [])]
+
+
+def pair_totals(B, info):
+    """Issue 222: the check's pairs in numbers (totals.pairs of the issue)."""
+    cls = [e for e in info if "class" in e]
+    return {"pairs": len(B.pairs), "checked": len(cls), "fail": sum(1 for e in cls if e.get("fail")),
+            "split": sum(1 for e in cls if "pitch" not in e),
+            "between": sum(1 for e in cls if e.get("between") or e.get("between_any")),
+            "by_layer": dict(sorted(collections.Counter(e["layer"] for e in cls if e.get("layer")).items())),
+            "reached_inside": sum(1 for e in cls if e.get("reach") is not None and e["reach"] > 0)}
 
 
 def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
@@ -915,8 +1030,9 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         if x.kind in ("signal", "track"):
             net_balls[x.net].append(name)
     pairs, pair_info = [], []
-    for base in bases:
-        bp, bn = net_balls.get(base + "_P"), net_balls.get(base + "_N")
+    cands = [(base, net_balls.get(base + "_P"), net_balls.get(base + "_N")) for base in bases] if not B.pair_cls else \
+        [(B.pair_base[p_], [p_], [q_]) for p_, q_ in B.pairs]       # issue 222: the problem's pairs (detected, classes)
+    for base, bp, bn in cands:
         if not bp or not bn:
             continue
         pairs.append(base)
@@ -931,6 +1047,11 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         elif len(bp) == 1 and len(bn) == 1 and len(lp) == 1:
             pair_info.append(_pair_ends(B, cu, base, bp[0], bn[0], lp[0], rect, pad_item, P.pairs, fail["pair"],
                                         (plan or {}).get("pairs")))
+            if bp[0] in B.pair_cls:                                # issue 222: the class, vias, between, reach
+                pair_class(B, cu, pair_info[-1], lp[0], sp[0] if len(sp) == 1 else None, rect, at, pads, fail["pair"])
+        if B.pair_cls and bp and bp[0] in B.pair_cls and lp and ln and (lp != ln or sp != sn):
+            pair_info.append({"pair": base, "balls": [bp[0], bn[0]], "class": B.pair_cls[bp[0]]["name"], "layer": None,
+                              "layers": [lp, ln], "sides": [sp, sn], "fail": ["split by %s" % ("layer" if lp != ln else "side")]})
     # vias of the rule area, the via sites they stand on
     w, s, h2c = B.track, B.rules["clearance"], B.rules["hole_clearance"]     # issue 171: track_min, else the narrowest
     in_area = [k for k, v in enumerate(cu.vias) if not outside(v[1], rect)]
@@ -1136,6 +1257,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
            "vias": len(in_area), "vias_on_sites": len(site_via), "off_site": off_site, "shared": shared,
            "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
            "pairs": pairs, "pair_ends": pair_info, "strips_used": dict(used), "strips_full": full,
+           **({"pairs_222": pair_totals(B, pair_info)} if B.pair_cls else {}),
            "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
     for k in ("via", "placeholder"):                         # issue 153: only where there are any
         if kinds.get(k):
@@ -1639,6 +1761,15 @@ def report(res):
             w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
         w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
         for e in D.get("pair_ends", []):                     # issue 160: per pair, as on the board
+            if "pitch" not in e:                             # issue 222: split by layer or side
+                w("  %s（%s / %s）类 %s：拆开出，层 %s / %s，出口边 %s / %s" % (e["pair"], e["balls"][0], e["balls"][1], e["class"],
+                                                                     e["layers"][0], e["layers"][1], e["sides"][0], e["sides"][1]))
+                continue
+            if "class" in e:                                 # issue 222
+                w("  %s 类 %s%s，%s 边，过孔位 %s，到球区边 %s mm 处达到对距，最近的地过孔 %s%s" % (
+                    e["pair"], e["class"], "（late）" if e["late"] else "", e["side"] or "-", " / ".join(str(v) for v in e["vias"]),
+                    e["reach"], " / ".join(str(v) for v in e["gnd_via"]) or "-",
+                    "；两根之间（全程）：" + "、".join(e["between_any"]) if e["between_any"] else ""))
             w("  %s（%s / %s）%s：线头中心距 %s，%s；未并行 %s%s" % (
                 e["pair"], e["balls"][0], e["balls"][1], e["layer"], "%.4f" % e["pitch"] if e["pitch"] is not None else "-",
                 "中间夹着 " + "、".join(e["between"]) if e["between"] else "中间没有别的线或过孔",
