@@ -219,9 +219,10 @@ def exit_side(a, b, rect):
     return best[1] if best else None
 
 
-def crosses(p, q, a, b):
+def crosses(p, q, a, b, inner=0.0):
     """Does segment p-q cross the gate a-b inside it (its two ends, the obstacles, left out)? Half-open on the
-    segment's side, so that a track bending on the gate line counts once."""
+    segment's side, so that a track bending on the gate line counts once. Issue 222, inner: mm of each end left out
+    too (the obstacle's own copper: a lead that starts off its pad's centre, inside the pad, is in no strip)."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     sp = dx * (p[1] - a[1]) - dy * (p[0] - a[0])
     sq = dx * (q[1] - a[1]) - dy * (q[0] - a[0])
@@ -232,7 +233,8 @@ def crosses(p, q, a, b):
     t = sp / (sp - sq)
     x, y = p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])
     u = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy)
-    return 1e-6 < u < 1 - 1e-6
+    e = 1e-6 + inner / math.sqrt(dx * dx + dy * dy)
+    return e < u < 1 - e
 
 
 class Grid:
@@ -801,7 +803,9 @@ def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
         for k, q in enumerate((p, n)):
             ctr = at(B.xy(B.balls[q].c, B.balls[q].r))
             if rec.get("uncoupled"):
-                if layer == B.pad_layer or vpos[k] is None:
+                if not cls.get("own", True):             # a class of the BGA's pair_width / gap: measured as before
+                    more = 0.0                           # (from the pad or via; fan.toml [pairs] uncoupled 1.67 was so)
+                elif layer == B.pad_layer or vpos[k] is None:
                     more = math.hypot(leads[k][0][0] - ctr[0], leads[k][0][1] - ctr[1])
                 else:                                     # the dog-bone, then from the via centre
                     more = math.hypot(vpos[k][0] - ctr[0], vpos[k][1] - ctr[1]) + math.hypot(leads[k][0][0] - vpos[k][0], leads[k][0][1] - vpos[k][1])
@@ -1143,7 +1147,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
-        nets = [cu.segs[k][0] for k in on_layer.get(L, ()) if crosses(cu.segs[k][2], cu.segs[k][3], a, c)]
+        inner_ = B.rules["pad"] / 2.0 if (B.pair_cls and L == B.pad_layer) else 0.0       # issue 222: in its own pad
+        nets = [cu.segs[k][0] for k in on_layer.get(L, ()) if crosses(cu.segs[k][2], cu.segs[k][3], a, c, inner_)]
         k_ph = ph_use.get((L, (qa, qb)), 0)
         if not nets and not k_ph:
             continue
