@@ -38,6 +38,9 @@ nodes (docs/tools.md K145).
 Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
 tie's are (before, the number was taken for a ball and every product with links was refused).
 
+Issue 223 (with issue 215): a pad block is drawn as one zone per connected piece (planning.fanout.outline), and a draw
+on a board that has the zones already keeps those wanted as they are and replaces the rest (_pad_zones).
+
 Issue 76: the back-side capacitors of fan_geom.json "capacitors" are placed first (pcbnew: each turned to its side,
 orientation and position, every pad checked against the product's (CAP_TOL) and its net; the board saved, the project
 file kept byte for byte, as the place step does), then the copper is written as above (their stubs among it, role

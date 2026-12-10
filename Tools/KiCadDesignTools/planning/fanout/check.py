@@ -102,6 +102,10 @@ Issue 187, only for a BGA with a [[plane]] entry with `fill` (the assignment, fa
               per such net practice.planes.<net>.blocks / block_centres (2 x 2 blocks of its balls, those with a via of
               it at the centre; also for a net whose [reference.<ref>.planes.<net>] gives block_centres); compare_runs:
               fewer block centres is worse.
+Issue 223, only for a BGA with a pad block: `pad_block` also reads the zones the draw step wrote (fanout-pad:<net>,
+not the cuts): two zones of one net and layer that overlap or touch fail (they should have been one polygon), and a net
+in more zones than its vias inside them make groups (two vias within check.PAD_GROUP = 3 pitches, Chebyshev, one group)
+fails (a piece more than it needs, K273); "pad_zones" per layer and net: pieces, groups, area (a report line).
 Issue 196, only for a BGA with a [[block]] that has `neck`:
   neck        a supply whose block (its region on the block's layer, planning.fanout.neck) leaves one of its vias in
               the rule area without a way to the field's edge at least `neck` wide, the other nets' vias on the board
