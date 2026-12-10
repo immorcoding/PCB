@@ -1919,7 +1919,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     sfix = getattr(B, "_small", None) if smode is None else None
     defer = {n for lead, joiner, _ in B.ball_joins for n in (lead, joiner)} if smode == "solve" else set()
     pad = B.pad_layer
-    rban = (getattr(B, "_route_ban", None) or {}) if fixed is not None else {}     # issue 228 (_solve_bga)
     v = {}                                                   # site -> "holds a via"
     site_terms = collections.defaultdict(list)
 
@@ -1957,20 +1956,15 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(row, 1.0, 1.0)
         elif b.kind in ("signal", "placeholder"):
             row = []
-            rb = rban.get(b.name) if b.kind == "placeholder" else None    # issue 228: a layer the paths lost it on
             if pad in b.layers:
                 t[b.name] = M.var(integer=True, gain=W)
                 row.append((t[b.name], 1.0))
-                if rb == pad:
-                    M.ub[t[b.name]] = 0.0
             for s in b.sites:
                 for L in b.layers:
                     if L != pad:
                         z[b.name, s, L] = M.var(integer=True, gain=W - w["via"])
                         row.append((z[b.name, s, L], 1.0))
                         site_terms[s].append((z[b.name, s, L], 1.0))
-                        if rb == L:
-                            M.ub[z[b.name, s, L]] = 0.0
             if row:
                 M.con(row, -INF, 1.0)
         elif b.kind == "via":                                # a via of its own and nothing else: out (issue 153)
@@ -3220,7 +3214,6 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see placeholders()
-    B._route_ban = {}                                             # issue 228: see the paths' round below
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -3325,27 +3318,6 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         del FAULTS[nf:]
         best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
         break
-    # issue 228: a placeholder the integer level put out and the paths then lost (laid out, a strict pair's unit
-    # crossed its track there and the node was closed to it: RK3568 M24 on L1 among the eDP / USB pairs) is solved
-    # again with that layer closed to it, once; kept when better by the same score, else the paths laid again
-    g_lost = [n for n in best[3][3] if B.balls[n].kind == "placeholder" and (best[0].get(n) or {}).get("layer")]
-    if ghosts and g_lost:
-        B._route_ban = {n: best[0][n]["layer"] for n in g_lost}
-        raw_c, level2_c = ghost_level()
-        ties_c = level2_c.pop("ties") if "ties" in level2_c else rec.get("ties", [])
-        del FAULTS[nf:]
-        got_c = route(P, B, raw_c, ties_c, coupled)
-        sc = score(level2_c, got_c)
-        cells.append({"round": "route_ban", "ban": {n: L for n, L in sorted(B._route_ban.items())}, "score": list(sc),
-                      "placeholders_out": level2_c["out"], "lost": list(got_c[3])})
-        _say("route ban round: %s (before %s)" % (sc, best[5]))
-        if sc < best[5]:
-            best = (raw_c, level2_c, ties_c, got_c, lim_at(), sc, dict(route.stuck), dict(route.jams))
-            cells[-1]["kept"] = True
-        else:
-            B._route_ban = {}
-            del FAULTS[nf:]
-            best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
     raw, level2, ties, got = best[:4]
     flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
