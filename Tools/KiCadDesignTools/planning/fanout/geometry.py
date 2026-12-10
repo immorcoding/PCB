@@ -911,6 +911,11 @@ def _draw_bga(P, B, D, pick=False):
                 if r.get("unit") and r["layer"] == L:
                     partner[r["balls"][0]], partner[r["balls"][1]] = r["balls"][1], r["balls"][0]
             full = []
+            # issue 228 (K284): the first strip of a track from a via on an empty position's centre is laid without the
+            # `wide` try: at wide + space its room left the lane a few grid units off the via's line, too little for a
+            # 45 degree piece and too much for a straight start (issue 211 moves it onto the line where the room allows)
+            c_first = {(min(paths[n_][0], paths[n_][1]), max(paths[n_][0], paths[n_][1])) for n_ in paths
+                       if not pad and len(paths[n_]) > 1 and tuple(sites.get(n_) or ()) in B.empty_sites}
             for _pass in range(2):                           # issue 164: a pair unit at its pitch in every strip or in none
                 strips.clear(), member.clear()
                 full, narrow = [], set()
@@ -948,7 +953,7 @@ def _draw_bga(P, B, D, pick=False):
                             widths = [lw, lw, [w] * n_tracks]
                         else:
                             widths = [lw, lw, [w] * n_tracks]
-                        if not nowide["all"] and key not in nowide["strips"] and pref == lane_pref:
+                        if not nowide["all"] and key not in nowide["strips"] and pref == lane_pref and key not in c_first:
                             # issue 175: first the single tracks at `wide`, space apart (a pair unit's at its pitch;
                             # issue 181: a pair's at its one width)
                             lwide = [lw[k] if (k and pairs_here[k - 1]) or (k < n_tracks - 1 and pairs_here[k]) or who.get(k) in in_pair

@@ -1061,7 +1061,11 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 "a track of %s, not a net of a mesh = \"lattice\" entry" % next(t[0] for t in T if t[0] not in lattice_nets) \
                 if any(t[0] not in lattice_nets for t in T) else \
                 "a track on %s, not the pad layer" % next(t[1] for t in T if t[1] != B.pad_layer) if any(t[1] != B.pad_layer for t in T) else None
-            off = [e for t in T for e in t[2:] if not on_node(e)]
+            # issue 228: a dog-bone of the net to its via on a corridor's line site (a midpoint is no lattice node: K284)
+            line_at = [(C[0] + x, C[1] + y) for x, y in (B.via_xy(s) for s in getattr(B, "line_sites", ()) or ())]
+            on_line = lambda p: any(math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3 for q in line_at) and \
+                any(v[0] in {t[0] for t in T} and math.hypot(v[1][0] - p[0], v[1][1] - p[1]) < 1e-3 for v in cu.vias)
+            off = [e for t in T for e in t[2:] if not on_node(e) and not on_line(e)]
             if why is None and off:
                 why = "%d track end(s) not on a node of the lattice, first (%.4f, %.4f)" % (len(off), off[0][0], off[0][1])
             if why:
