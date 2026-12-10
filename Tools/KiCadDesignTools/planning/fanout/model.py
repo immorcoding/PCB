@@ -207,6 +207,12 @@ corridor position loses (data.corridor_room through room_terms: a 0/1 per row of
 pair of rows the loss table needs) costs [cost] corridor per track and layer (_corridor_cost) in the main model, the
 placing model's cost with the capacitors and (PH_ROOM_W) the placeholders' count. A midpoint on a lane's lattice point
 or beside a site a lane keeps free takes no via (lane_mids).
+Issue 228: a `late` spare pair is strict like the others (a unit or not at all); a late pair's track from a via on an
+empty position's centre may run one step more alone (data.pair_steps) and no track alone passes another centre via's
+lattice point (_pair_units `centres`). The placing model's supply step is solved again without HiGHS's presolve when
+that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE); the "local" back-off's budget counts
+from the end of the first placing model; a least solve that ended at its time limit unkept is not repeated in the cells
+rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
 """
 import copy
 import collections, itertools, json, math, os, re, sys, time, warnings
