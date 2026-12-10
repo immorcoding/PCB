@@ -111,18 +111,32 @@ def field_rect(B):
     return (a[0], a[1], b[0], b[1])
 
 
+def _in_piece(p, pc, tol=1e-7):
+    """Issue 223: p inside a piece of planning.fanout.outline (not in one of its holes) or within tol of its edges."""
+    if not pc["holes"]:
+        return in_poly(p, pc["outline"], tol)
+    if any(pt_seg(p, a, b) <= tol for r in [pc["outline"]] + pc["holes"] for a, b in zip(r, r[1:] + r[:1])):
+        return True
+    return in_poly(p, pc["outline"], -1.0) and not any(in_poly(p, h, -1.0) for h in pc["holes"])
+
+
 class Region:
     """One net's copper on one layer: the union of its shapes, less half the gap along the edges it shares with
-    another net's region of that layer, cut at the field's edge."""
+    another net's region of that layer, cut at the field's edge. Issue 223: a shape is a polygon or a piece of
+    planning.fanout.outline ({"outline", "holes"}); `shapes` then holds every ring (outlines and holes), `parts` the
+    pieces."""
 
     def __init__(self, net, layer, shapes, others, rect):
+        from Tools.KiCadDesignTools.planning.fanout import outline
         self.net, self.layer, self.rect = net, layer, rect
-        self.shapes = [poly for poly, _ in shapes]
+        self.parts = [outline.as_piece(s) for s, _ in shapes]
+        oparts = [(outline.as_piece(s), g) for s, g in others]
+        self.shapes = [r for pc in self.parts for r in outline.rings(pc)]
         self.pieces = []                                     # (a, b, offset)
-        every = [poly for poly, _ in shapes] + [poly for poly, _ in others]
+        every = self.shapes + [r for pc, _ in oparts for r in outline.rings(pc)]
         edges = [(p, q) for poly in every for p, q in zip(poly, poly[1:] + poly[:1])]
-        for poly, gap in shapes:
-            for a, b in zip(poly, poly[1:] + poly[:1]):
+        for pc, gap in zip(self.parts, [g for _, g in shapes]):
+            for a, b in [(a, b) for poly in outline.rings(pc) for a, b in zip(poly, poly[1:] + poly[:1])]:
                 ts = {0.0, 1.0}
                 for c, d in edges:
                     ts.update(t for t in _params(a, b, c, d) if 0.0 < t < 1.0)
@@ -142,7 +156,7 @@ class Region:
                     if i1 == i2:
                         continue
                     o = s2 if i1 else s1
-                    gaps = [g for poly2, g in others if in_poly(o, poly2, 0.0)]
+                    gaps = [g for pc2, g in oparts if _in_piece(o, pc2, 0.0)]
                     off = max([gap] + gaps) / 2.0 if gaps else 0.0
                     cut = _clip(p, q, rect)
                     if cut is None or _on_border(cut[0], cut[1], rect):
@@ -152,7 +166,7 @@ class Region:
                     max(x for poly in self.shapes for x, _ in poly), max(y for poly in self.shapes for _, y in poly))
 
     def _in(self, p, tol=1e-7):
-        return any(in_poly(p, poly, tol) for poly in self.shapes)
+        return any(_in_piece(p, pc, tol) for pc in self.parts)
 
     def clear(self, p):
         """Distance from p to the region's edge (with the gaps); <= 0 outside."""
@@ -175,13 +189,13 @@ def blocks(P, B, entries, where):
     block: none of the above (no neck, no via kept inside it), but B.pad_blocks {net: {"region", "margin", "vias",
     "polys", "layer"}}: the net's capacitors may stand with their supply pad on it (caps.py), at least `vias` vias of
     the net inside it (model.py), no other net's track on that layer through it."""
-    from Tools.KiCadDesignTools.planning.fanout import data
+    from Tools.KiCadDesignTools.planning.fanout import data, outline
     out, new, pads = [], [], []
     B.neck_by = P.solve.get("neck_by", "via")               # issue 204
     cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     for bl in entries:
         net = data._need(bl, "net", where + " block")
-        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck", "vias", "yield"}
+        bad = set(bl) - {"net", "rect", "rects", "poly", "outline", "holes", "margin", "layer", "gap", "neck", "vias", "yield"}
         if "yield" in bl and (not isinstance(bl["yield"], bool) or bl.get("layer") != cap_layer):
             raise data.FanError("%s: block %s: yield = true is for a pad block (layer = %s, the capacitors' layer)" % (where, net, cap_layer))
         if bad:
@@ -200,10 +214,18 @@ def blocks(P, B, entries, where):
             polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
         if "poly" in bl:
             polys.append([tuple(float(v) for v in p) for p in bl["poly"]])
+        if "holes" in bl and "outline" not in bl:
+            raise data.FanError("%s: block %s: holes without an outline" % (where, net))
+        if "outline" in bl:                                  # issue 223: a piece, its holes inside it
+            try:
+                polys.append({"outline": [(float(p[0]), float(p[1])) for p in bl["outline"]],
+                              "holes": [[(float(p[0]), float(p[1])) for p in h] for h in bl.get("holes", [])]})
+            except (TypeError, ValueError, IndexError):
+                raise data.FanError("%s: block %s: outline is [[x, y], ...], holes [[[x, y], ...], ...]" % (where, net))
         if not polys:
-            raise data.FanError("%s: block %s: rect, rects or poly is missing" % (where, net))
+            raise data.FanError("%s: block %s: rect, rects, poly or outline is missing" % (where, net))
         rec = {"net": net, "poly": polys[0], "margin": float(bl.get("margin", 0.0))}
-        if any(k in bl for k in ("rects", "layer", "gap", "neck")) or len(polys) > 1:
+        if any(k in bl for k in ("rects", "layer", "gap", "neck", "outline")) or len(polys) > 1:
             lay = bl.get("layer")
             if lay is None:
                 if len(P.power_layers) != 1:
@@ -231,9 +253,23 @@ def blocks(P, B, entries, where):
         out.append(rec)
     regions, necks = {}, {}
     rect = field_rect(B)
+    # issue 223: a net's shapes on one layer as one polygon per connected piece (planning.fanout.outline), the other
+    # nets' shapes on that layer the obstacles of its closing; each piece keeps the largest gap of the net's entries
+    B.block_outlines = {}
+    for key in sorted({(r["net"], r["layer"]) for r in new + pads}):
+        mine = [p for r in new + pads if (r["net"], r["layer"]) == key for p in r["polys"]]
+        other = [p for r in new + pads if r["layer"] == key[1] and r["net"] != key[0] for p in r["polys"]]
+        try:
+            pcs, notes = outline.pieces(mine, other)
+        except outline.OutlineError as e:
+            raise data.FanError("%s: block %s on %s: %s" % (where, key[0], key[1], e))
+        B.block_outlines[key] = {"pieces": pcs, "notes": notes}
+    merged = lambda key: B.block_outlines[key]["pieces"]
+    gap_of = lambda key, rs: max(r["gap"] for r in rs if (r["net"], r["layer"]) == key)
     for key in sorted({(r["net"], r["layer"]) for r in new}):
-        mine = [(p, r["gap"]) for r in new if (r["net"], r["layer"]) == key for p in r["polys"]]
-        other = [(p, r["gap"]) for r in new if r["layer"] == key[1] and r["net"] != key[0] for p in r["polys"]]
+        mine = [(p, gap_of(key, new)) for p in merged(key)]
+        other = [(p, gap_of(k, new)) for k in sorted({(r["net"], r["layer"]) for r in new}) if k[1] == key[1] and k != key
+                 for p in merged(k)]
         regions[key] = Region(key[0], key[1], mine, other, rect)
         nk = [r["neck"] for r in new if (r["net"], r["layer"]) == key and r["neck"] is not None]
         if nk:
@@ -242,12 +278,14 @@ def blocks(P, B, entries, where):
         r["region"] = regions[r["net"], r["layer"]]
     B.pad_blocks = {}                                        # issue 196 part 2
     for net in sorted({r["net"] for r in pads}):
-        mine = [(p, r["gap"]) for r in pads if r["net"] == net for p in r["polys"]]
-        other = [(p, r["gap"]) for r in pads if r["net"] != net for p in r["polys"]]
+        key = (net, cap_layer)
+        mine = [(p, gap_of(key, pads)) for p in merged(key)]
+        other = [(p, gap_of(k, pads)) for k in sorted({(r["net"], r["layer"]) for r in pads}) if k != key for p in merged(k)]
         rs = [r for r in pads if r["net"] == net]
+        # "polys": the pieces' outlines (their union is the block but for the holes: "pieces" has them, issue 223)
         B.pad_blocks[net] = {"region": Region(net, cap_layer, mine, other, rect), "margin": max(r["margin"] for r in rs),
-                             "vias": max(r["vias"] for r in rs), "polys": [pp for r in rs for pp in r["polys"]],
-                             "layer": cap_layer}
+                             "vias": max(r["vias"] for r in rs), "polys": [pc["outline"] for pc in merged(key)],
+                             "pieces": merged(key), "notes": B.block_outlines[key]["notes"], "layer": cap_layer}
         if any(r["yield"] for r in rs):                      # issue 216: a pour claim, cut back round other nets' parts
             B.pad_blocks[net]["yield"] = True
     return out, regions, necks

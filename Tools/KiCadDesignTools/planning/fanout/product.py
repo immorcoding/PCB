@@ -51,11 +51,16 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
                               ball on it)}},
     "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
+    "outlines" (issue 223, with a [[block]] of issue 196): [{"net", "layer", "pieces", "area", "holes", "closed"}] each
+    net's blocks on a layer as polygons, one per connected piece (planning.fanout.outline; "closed" the corners bridged
+    and the steps / notches closed), totals "block_pieces" {"<layer> <net>": pieces},
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
     layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
-    with a block's neck): the guard's rounds, model.solve_bga,
+    with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
+    [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
+    drawn, "score", "kept"}] (model._solve_bga),
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -125,7 +130,7 @@ neighbours of a join = "ball" entry. The report lists them.
 """
 import collections, functools, math
 
-from Tools.KiCadDesignTools.planning.fanout import data, lanes
+from Tools.KiCadDesignTools.planning.fanout import data, lanes, outline
 
 VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
@@ -908,6 +913,8 @@ def _build_bga(P, B, R):
         D["route_cut"] = R["route_cut"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
         D["neck_rounds"] = R["neck_rounds"]
+    if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
+        D["cells"] = R["cells"]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -918,6 +925,10 @@ def _build_bga(P, B, R):
         D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
                           "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
                          for r in B.reserves]
+    if getattr(B, "block_outlines", None):                       # issue 223: each block one polygon per piece
+        D["outlines"] = outlines_record(B)
+        totals["block_pieces"] = {"%s %s" % (k[1], k[0]): len(v["pieces"])
+                                  for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))}
     if getattr(B, "block_edges", None) or getattr(B, "block_open", None):    # issue 196 follow-up
         D["blocks_closed"] = {"edges": {L: len(e) for L, e in sorted(B.block_edges.items())},
                               "open": [{"net": k[0], "layer": k[1], "pinned": v} for k, v in sorted(B.block_open.items())]}
@@ -936,6 +947,15 @@ def _build_bga(P, B, R):
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": channels, "pins": pins, "groups": {}, "totals": totals})
+
+
+def outlines_record(B):
+    """Issue 223: per (net, layer) of the [[block]] entries of issue 196, its pieces (planning.fanout.outline): [{"net",
+    "layer", "pieces", "area" (mm2, the union), "holes", "closed" (the closings: kind, at, area, way)}]."""
+    from Tools.KiCadDesignTools.planning.fanout import outline
+    return [{"net": k[0], "layer": k[1], "pieces": len(v["pieces"]), "area": round(sum(outline.area(pc) for pc in v["pieces"]), 4),
+             "holes": sum(len(pc["holes"]) for pc in v["pieces"]), "closed": v["notes"]}
+            for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
 
 
 def small_record(B, balls):
@@ -1062,13 +1082,17 @@ def cap_records(P, B, C, balls, by_site):
                                          key=data._ref_key) for s, n in on.items() if n > 1)
     if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
         totals["block"] = kinds.get("block", 0)
-        out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "polys": [[list(map(float, q)) for q in poly] for poly in pb["polys"]],
+        out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "pieces": [outline.as_json(pc) for pc in pb["pieces"]],     # issue 223
+                              "area": round(sum(outline.area(pc) for pc in pb["pieces"]), 4),
                               "margin": pb["margin"], "vias": pb["vias"],
                               "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block"),
                               **({"yield": dict(C["yield"][net], clearance=B.rules["clearance"])} if net in (C.get("yield") or {}) else {})}
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
+    for k in ("yield_pairs", "diagonal"):                    # issue 220: the joint yield check, [caps] diagonal
+        if k in C:
+            out[k] = C[k]
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
         if k in C:
             out[k] = C[k]
@@ -1592,6 +1616,10 @@ def _report_more(w, P, B, D):
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
+    if "cells" in D:                                         # issue 220 (round 3)
+        w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给占位一级当硬约束重解）：%s" % "；".join(
+            "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
+                                                     r["stuck"] or "无", r["jams"] or "无", r["score"]) for r in D["cells"]))
     if "route_cut" in D:                                     # issue 196 follow-up
         w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
             "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
@@ -1600,6 +1628,10 @@ def _report_more(w, P, B, D):
     if D.get("ties"):
         w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
             "%s-%s%s" % (t["balls"][0], t["balls"][1], "（斜，经 %s）" % t["site"] if "site" in t else "") for t in D["ties"])))
+    for o in D.get("outlines", []):                          # issue 223
+        w("铜皮块 %s %s：%d 块，面积 %.2f mm²%s%s" % (o["layer"], o["net"], o["pieces"], o["area"],
+                                              "，洞 %d 个" % o["holes"] if o["holes"] else "",
+                                              "；收口 %s" % "，".join(_note(n) for n in o["closed"]) if o["closed"] else ""))
     if D.get("blocks_closed"):                               # issue 196 follow-up
         Q = D["blocks_closed"]
         w("铜皮块里不许走别的网络的线：关掉的格边 %s%s" % ("，".join("%s %d 条" % kv for kv in Q["edges"].items()) or "无",
@@ -1608,6 +1640,11 @@ def _report_more(w, P, B, D):
     for r in D.get("reserves", []):
         w("给背面焊盘留的过孔位 %s %s：%d 个位，%s" % (r["net"], r["rect"], len(r["sites"]),
                                          "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))
+
+
+def _note(n):
+    from Tools.KiCadDesignTools.planning.fanout import plan
+    return plan.note_text(n)
 
 
 CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per_via", "room": "和别的电容、器件或别的网络的过孔碰",

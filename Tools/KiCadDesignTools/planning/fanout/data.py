@@ -239,7 +239,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly
                                      # for each two candidates on one ground site (caps.pairs); the placing model lets
                                      # such two share the squares they both cover. Absent (false): as before
-    clear = 5.2                     # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
+    diagonal = { angles = [45, 135], packages = ["0201", "0402"] }   # (issue 220, needs backoff "local" or "path") the
+                                     # turns added for these packages (keys as in angles; an 0603 is never diagonal):
+                                     # the parts solved first with the straight turns only (as without it), then again
+                                     # with every candidate, all parts free, the straight result the warm start; the
+                                     # second is kept only when after the whole path (back-off included) the real
+                                     # balls out, the required placeholders out and the parts are each no fewer (the
+                                     # product's capacitors.diagonal: which was kept, both counts, the parts at 45
+                                     # degrees). Absent: as before
+    clear = 5.2                    # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
                                      # placeholder ball inside leaves on the capacitors' layer (a via through it as
                                      # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
@@ -403,6 +411,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ("boundary") and may use any open site
     rects = [[x0, y0, x1, y1], ...]  # (issue 196) several rectangles (with rect and poly: their union); a net's entries
                                      # on one layer are one block (planning.fanout.neck)
+    outline = [[x, y], ...]          # (issue 223) one piece of a block: its outline, edges at 0 / 90 degrees (what
+    holes = [[[x, y], ...], ...]     # planning.fanout.plan writes, one entry per piece); optional: its holes. A net's
+                                     # shapes on one layer, whatever their keys, are merged into one polygon per
+                                     # connected piece (planning.fanout.outline: a corner where two parts meet bridged,
+                                     # a step or notch below the zone's minimum width closed, each listed in the
+                                     # product's "outlines"); the draw step writes one zone per piece
     layer = "L3"                     # (issue 196) the block's layer (default: board.toml's one layer of role power;
                                      # with none or several it must be written)
     gap = 0.2                        # (issue 196) mm between this block and another net's block of the layer where
@@ -556,7 +570,7 @@ preferred, [cost] pair_line); a unit takes `k` narrow tracks of a strip, the pai
 tracks: 2 where the pair fits beside one via, else rounded up (pair_k; 2 for a class without numbers of its own);
 a unit never passes between two vias on adjacent sites; a single track of the pair that must is drawn there at the
 narrowest width, that stretch alone, its length reported (geometry). A `late` pair's vias are adjacent like any
-other pair's (late frees only the coupling distance; round 3 freed them too: K277).
+other pair's (late frees only the coupling distance; round 3 freed them too: K279).
 Spare / placeholder pairs (issue 188 D)
 leave as units or not at all in the placeholders' level (a strict unit); `late` ones are units where they can.
 """
@@ -609,8 +623,10 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
         "pair": False,
         "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
-        "first": False}             # issue 204: the parts placed before the lanes and held
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first")    # (and 216's, 204's)
+        "first": False,             # issue 204: the parts placed before the lanes and held
+        "diagonal": None}           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
+CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
+            "diagonal")             # (and 216's, 204's, 220's)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -2395,6 +2411,17 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] weight = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, wt))
     if wt is not None:
         d["weight"] = {k: float(v) for k, v in wt.items()}
+    dg = d["diagonal"]                                       # issue 220
+    if dg is not None:
+        if not isinstance(dg, dict) or set(dg) != {"angles", "packages"} or not angle_list(dg["angles"]) \
+                or any(int(a) % 90 == 0 for a in dg["angles"]) or not isinstance(dg["packages"], list) or not dg["packages"] \
+                or any(not isinstance(k, str) or not k for k in dg["packages"]):
+            raise FanError("%s: [caps] diagonal = %r ({ angles = [45, 135], packages = [\"0201\", \"0402\"] }: turns of 45 "
+                           "degrees not on the axes, footprint keys as in angles)" % (fan_path, dg))
+        if any(pkg_keys({k: 1}, "x:RK_0603") or k == "0603" for k in dg["packages"]):
+            raise FanError("%s: [caps] diagonal: packages %r name an 0603 (an 0603 is never turned by 45 degrees)" % (
+                fan_path, dg["packages"]))
+        d["diagonal"] = {"angles": sorted({int(a) % 180 for a in dg["angles"]}), "packages": list(dg["packages"])}
     if not isinstance(d["first"], bool):                     # issue 204
         raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
@@ -2414,6 +2441,8 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
     if d["backoff"] in ("path", "local") and d["solve"] != "count":
         raise FanError("%s: [caps] backoff = \"path\" needs solve = \"count\" (the placing model with parts held)" % fan_path)
+    if d["diagonal"] is not None and d["backoff"] not in ("path", "local"):     # issue 220
+        raise FanError("%s: [caps] diagonal needs solve = \"count\" and backoff \"local\" or \"path\"" % fan_path)
     d["_written"] = sorted(t)
     return d
 
@@ -2444,6 +2473,16 @@ def cap_angles(P, lib):
     if hit:
         return a[hit[0]]
     return a.get("default", CAPS["angles"])
+
+
+def cap_diag(P, lib):
+    """Issue 220: the turns [caps] diagonal adds for a footprint (those its angles do not have already): none without
+    diagonal, for a footprint none of its packages names, or for an 0603 (never diagonal)."""
+    dg = P.caps.get("diagonal")
+    if not dg or not pkg_keys({k: 1 for k in dg["packages"]}, lib) or pkg_keys({"0603": 1}, lib):
+        return []
+    have = set(cap_angles(P, lib))
+    return [a for a in dg["angles"] if a not in have]
 
 
 def pkg_keys(table, lib):
