@@ -197,6 +197,16 @@ the pad-layer strips round it (top_cap), and the straight dog-bone to it fills t
 positions (data.empty_cross). The small level's strip that leaves no via at its sides (m 0) may keep only the side
 beside two empty positions free (data.ext_side), the other side's via then stands 1.5 pitches from them; with a via
 there the empty positions' strip takes nothing else; the later solves with the must tracks fixed keep the same.
+Issue 226, [bga.<ref>] corridor_sites (default true; data.find_corridors): a corridor's centre sites are empty_sites
+(above) and its midpoint sites (c, r, 1) / (c, r, 2) are via sites of their four diagonal neighbours; a midpoint's via
+closes the strip it stands in on both graphs (_outward, route's cap) and stands at the flank of the strips beside it
+(flank_vias: its stand-ins clash with the flank site, so the side holds at most one), its dog-bone fills the
+pad-layer strip it crosses and closes the site node it passes (data.bone_fx; also a signal's bone to a line site);
+a class pair's two vias may be two line sites of one kind one pitch apart (data.pair_adjacent). The room each
+corridor position loses (data.corridor_room through room_terms: a 0/1 per row of the position, n / line / s, and per
+pair of rows the loss table needs) costs [cost] corridor per track and layer (_corridor_cost) in the main model, the
+placing model's cost with the capacitors and (PH_ROOM_W) the placeholders' count. A midpoint on a lane's lattice point
+or beside a site a lane keeps free takes no via (lane_mids).
 """
 import copy
 import collections, itertools, json, math, os, re, sys, time, warnings
@@ -586,7 +596,7 @@ def lone_mm(B, L, ball, key, path):
     """The model's estimate of how long a pair's track runs alone along a way: from its pad (pad layer) or via (the
     site `key`, else the ball's fixed one) to the way's first node, then a pitch per step."""
     b = B.balls[ball]
-    o = B.xy(b.c, b.r) if L == B.pad_layer else B.site_xy(*(key if key is not None else b._site))
+    o = B.xy(b.c, b.r) if L == B.pad_layer else B.via_xy(tuple(key if key is not None else b._site))     # (226: a line site)
     a = B.node_xy(L, path[0])
     return math.hypot(a[0] - o[0], a[1] - o[1]) + (len(path) - 1) * min(B.px, B.py)
 

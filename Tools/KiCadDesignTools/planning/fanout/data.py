@@ -120,6 +120,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track's class width needs free (on any layer: once) by this times the number of
                                      # other balls with that site among their candidates (at least 1), above the thin
                                      # starts and the length, below the class width; 0: as before
+    corridor = 1.0                   # (issue 226, with corridor_sites) per track of room a corridor position loses
+                                     # (corridor_room: 3 for a via in one row of sites beside it or on its line, 6 for both
+                                     # flank rows at 0.65 mm) per layer other than the pad layer: in the main model, the
+                                     # placing model's cost with the capacitors and the placeholders' count (far below
+                                     # one placeholder there); below a ball, a part and a placeholder out, above the
+                                     # tie-breakers. 0: the vias as before, the corridors reported
     ring_out = 0.0                   # (issue 211 round 4) a ground or supply ball of ring 1 with an outward via site:
                                      # each via of it at an inner corner of the field (not on the outermost row) costs
                                      # this in the first level, so that of two sites the same in everything else it
@@ -292,6 +298,23 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # mm) may keep only the side beside two empty positions free, the other side's
                                      # via then 1.5 pitches from them (ext_side; their strip takes nothing else).
                                      # Absent / false: as before
+    corridor_sites = true            # (issue 226, default true) the corridors of the footprint (find_corridors: every
+                                     # straight run of at least corridor_len empty positions with a ball on both sides
+                                     # of each) have via sites on their line: each empty position's centre (c, r, 0), as
+                                     # empty_sites, for the balls straight beside it, and the midpoint between two of them
+                                     # ((c, r, 1) along a row, (c, r, 2) along a column), fed by a diagonal dog-bone
+                                     # (0.727 mm at 0.65 mm) from its four diagonal neighbours: plane, via-only, signal,
+                                     # placeholder and track balls (not a wide = "unit" one), a pair's balls too (its two
+                                     # vias on two line sites of one kind one pitch apart: pair_adjacent). Not on a power
+                                     # channel, nor nearer than a pitch to a site reserved for another net (a supply's way
+                                     # out, planning.fanout.plan) nor its via in another net's reserved rectangle. A
+                                     # midpoint's via clashes with what is too near (B.clash), closes the strip it stands
+                                     # in on both graphs and stands at the flank of the strips beside it (line_effects);
+                                     # its dog-bone fills the pad-layer strip it crosses and closes the site it passes
+                                     # (bone_fx). The room a corridor position loses on the layers other than the pad layer
+                                     # (corridor_room) costs [cost] corridor per track and layer. false: the corridors are
+                                     # only reported (the products and the fan-out check's item `corridors`)
+    corridor_len = 3                 # (issue 226) the fewest empty positions of a corridor
     pair_gap = 0.15                 # (issue 161) the gap of a differential pair's two tracks inside the rule area:
                                      # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
                                      # issue 181: never `wide`) plus this, where the strips have the room (geometry
@@ -1973,7 +1996,9 @@ def _bga(P, ref, spec, geo, fan):
         neck.must(B, where)
     # what cannot work at all (a ball of a [[plane]] net without a site may be tied to a neighbour, or is listed)
     for b in B.balls.values():
-        if b.kind in ("plane", "track") and not b.sites and not (b.kind == "plane" and b.policy is not None):
+        on_ch = b.kind in ("plane", "track") and all(s in B.closed for s in b.corners()) and \
+            not [s for s in b.sites if s not in B.line_sites]          # (issue 226: whatever corridor sites it has)
+        if b.kind in ("plane", "track") and (not b.sites or on_ch) and not (b.kind == "plane" and b.policy is not None):
             raise FanError("%s: ball %s (%s) has no via site left (it lies on a power channel%s)" % (
                 where, b.name, b.net, " or in a reserved rectangle" if B.reserves else ""))
         if b.kind in ("signal", "placeholder") and not b.sites:

@@ -172,6 +172,11 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              layer it keeps the lanes off as a pad there would; a fixed small supply's strip whose model kept only the
              side beside two empty positions free (data.ext_side) has its lane at its class width, off the other side's
              via towards the empty positions (a via assumed there, half a pitch beyond the free site).
+  issue 226  a corridor's line sites (data.py corridor_sites): a via at an empty position's centre as issue 206's; a via
+             at the midpoint between two empty positions with its straight diagonal dog-bone (0.727 mm at 0.65 mm); it
+             stands at the flank of the strips beside it (data.line_effects) and at the two corners of the cells whose
+             side it sits on (non-pad: the sites it clashes with; pad layer: the two empty positions); a track from it
+             comes into its first cell at the middle of that side.
 Not drawn, and listed: balls the assignment left; tracks of two line groups that cross (the assignment lists them:
 never drawn across each other, the second of each two is left out); a pair whose balls leave by two sides is drawn
 and counted as a failure (the fan-out check fails it too).
@@ -1193,8 +1198,14 @@ def _draw_bga(P, B, D, pick=False):
             groups = collections.defaultdict(list)
             for key in sorted(strips):
                 groups[find(key)].append(key)
+            # issue 226 (K249): a track from a via on an empty position starts on the via's line (issue 211 put its first
+            # strips there): moving them off it by a few um left a first segment at no multiple of 45 degrees
+            on_line = {member[n_, 0][0] for n_ in paths if not pad and sites.get(n_) and len(sites[n_]) == 3 and not sites[n_][2]
+                       and len(paths[n_]) > 1}
             out = []
             for keys in sorted(groups.values()):
+                if on_line & set(keys):
+                    continue
                 d_lo, d_hi, short = -10 ** 9, 10 ** 9, False
                 for key in keys:
                     S_ = strips[key]

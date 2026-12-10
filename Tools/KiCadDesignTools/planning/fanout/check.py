@@ -130,6 +130,9 @@ tracks inside the ball field per width class (< 0.12, 0.12-0.2, 0.2-0.3, 0.3-0.5
 0.2 or wider ("at_02"; compare_runs: smaller is worse; the share below 0.12 larger is worse), the pieces crossing the
 field's edge and those at least 0.4 wide ("edge04"; compare_runs: fewer is worse); [reference.<ref>] small = {share,
 edge04} beside them.
+Issue 226, listed, not judged ("corridors", for a BGA whose footprint has corridors, data.find_corridors): per corridor
+the vias in its zone by row (one flank row of via sites, the line, the other flank row), and per signal layer the room
+straight along it summed over its positions and the nets that use it (corridors_item; the measurement of issue 226).
 Issue 179, listed, not judged: per plane net "on_lattice" (the share of its pad-layer copper in the ball field on the
 45 degree lines through the ball centres), "ortho" (orthogonal ball-to-ball tracks), "thin_mm" (narrower than `tie`)
 in "practice.planes" (geometry.plane_stats, the official boards' measure); fan.toml [reference.<ref>.planes.<net>]
@@ -1231,7 +1234,9 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     full = 0
     used = collections.Counter()
     for L, qa, qb, a, c, halves, label in gates:
-        inner_ = B.rules["pad"] / 2.0 if (B.pair_cls and L == B.pad_layer) else 0.0       # issue 222: in its own pad
+        # issue 222: in its own pad; issue 226 (K281): in its own via (a pair's lead that starts off its via's centre,
+        # inside the via's copper, on a via at the gate's end: r4's L6 28,23-28,24)
+        inner_ = (B.rules["pad"] / 2.0 if L == B.pad_layer else B.rules["via"] / 2.0) if B.pair_cls else 0.0
         nets = [cu.segs[k][0] for k in on_layer.get(L, ()) if crosses(cu.segs[k][2], cu.segs[k][3], a, c, inner_)]
         k_ph = ph_use.get((L, (qa, qb)), 0)
         if not nets and not k_ph:
