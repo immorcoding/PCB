@@ -347,7 +347,8 @@ def empty(root, bad):
     empty_sites = false gives the same product as no key (times aside)."""
     rows = "\nA VB VB VB VB VB VB VB VB\nB VA GND GND GND GND GND GND GND\nC . . . . . . . .\nD GND GND GND GND GND GND GND GND\n"
     pins = "".join(pin("A%d" % k, "SW") for k in range(1, 9))
-    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
+    # (issue 226: row C is a corridor, whose line sites are on by default; this case is issue 206's empty_sites alone)
+    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\ncorridor_sites = false\n%s'
             '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n' + pins)
     got, prods = {}, {}
