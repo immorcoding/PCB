@@ -758,6 +758,19 @@ def cap_fix(C, chosen):
         for q, allowed in r["forbid"].items():
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
+    own, tch = collections.Counter(), collections.Counter()  # issue 220 (round 3): pads over a via site of their net
+    for k in chosen:                                         # that is no part's own: more than per_via of them, and no
+        r = C.cands[k]                                       # via of that net may stand there (the placing model keeps
+        T = C.types[r["type"]]                               # the others, _place_caps)
+        own[tuple(r["gnd"]["site"]), T["gnd"], "ground"] += 1
+        if r["rail"]["site"] is not None:
+            own[tuple(r["rail"]["site"]), T["rail"], "rail"] += 1
+        for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
+            for q in (r.get("touch") or {}).get(role, ()):
+                tch[tuple(q), net, key] += 1
+    for (q, net, key), n_ in sorted(tch.items()):
+        if not own.get((q, net, key)) and n_ > (getattr(C, "per_via", None) or {}).get(key, 1) and q in fix["closed"]:
+            fix["closed"][q] = fix["closed"][q] - {net}
     fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
     fix["pairs"] = set()                                     # issue 213 (A): a part's supply via and its own ground via
     for k in chosen:
@@ -1650,6 +1663,26 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
         if P.cost["cap_share"] and len(terms) > free:
             e = M.var(ub=float(len(terms) - free), integer=True, gain=-P.cost["cap_share"])
             M.con(terms + [(e, -1.0)], -INF, float(free))
+    # issue 220 (round 3): a pad whose copper would overlap a via of its net at another site (caps.py `touch`; a pad on
+    # its pad block has only these) is on that via too when one stands there: per_via counts it with the parts whose
+    # own via it is (h: a via of the net at s; the row binds only then). Before, C40 (on the VDD_GPU block) and C41 (its
+    # rail via at 11,17, which C40's pad overlapped) were two pads on one rail via.
+    touch = collections.defaultdict(list)
+    for k, var in cv.items():
+        r = C.cands[k]
+        T = C.types[r["type"]]
+        for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
+            for q in (r.get("touch") or {}).get(role, ()):
+                touch[tuple(q), net, key].append((var, 1.0))
+    for (s, net, role), tt in sorted(touch.items()):
+        hv = held.get((s, net), [])
+        if not hv:
+            continue
+        h = M.var()
+        for x_ in hv:
+            M.con([(h, 1.0), (x_, -1.0)], 0.0, INF)
+        nb = float(len(tt))
+        M.con(per_via.get((s, net, role), []) + tt + [(h, nb)], -INF, float(P.caps["per_via"][role]) + nb)
     shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
     for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
         if j in cv and k in cv:
@@ -1877,7 +1910,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         else:
             _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
         _outward(M, B, pad, pad_rows, v)
-        if B.empty_sites:                                    # issue 206: a dog-bone to an empty position fills the strip
+        for nd, lim in sorted((getattr(B, "_cell_lim", None) or {}).get(pad, {}).items()):     # issue 220 (round 3)
+            if arrive.get(nd):
+                M.con(arrive[nd], -INF, float(lim))
+        if B.empty_sites:                                   # issue 206: a dog-bone to an empty position fills the strip
             by_ns = collections.defaultdict(list)             # it crosses on the pad layer
             for d_ in (a, y, o, ap):
                 for (n_, s_), var in d_.items():
@@ -2025,7 +2061,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                         M.con([(v[q_[0], q_[1], 0], 1.0), (v_, 1.0)], -INF, 1.0)
         else:
             f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
-        if tkeys and w.get("small_tight"):                                 # issue 188: a best-effort small supply
+        _cell_rows(M, B, L, f, src, dict(wts) if U else {}, wkeys)    # issue 220 (round 3)
+        if tkeys and w.get("small_tight"):                               # issue 188: a best-effort small supply
             for k in tkeys:                                                # between two vias pays small_tight
                 for (a_, b_), (f1, f2) in f[k].items():
                     vq = [v[q] for q in B.flank(L, a_, b_)[0] if q in v]
@@ -2299,6 +2336,7 @@ def route(P, B, raw, ties=(), coupled=()):
     rt = P.solve.get("route_time")
     ROUTE_END = time.time() + float(rt) if rt else None     # issue 196 follow-up: the path step's budget
     route.cut = []                                           # ... and what it cut off
+    route.stuck, route.jams = {}, {}                         # issue 220 (round 3): {layer: {node: limit / tracks}}
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' paths, as fixed
@@ -2316,14 +2354,17 @@ def route(P, B, raw, ties=(), coupled=()):
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
-        apart, nounit, block, ban, jam = [], set(), set(), set(), {}
+        apart, nounit, block, ban = [], set(), set(), set()
+        # issue 220 (round 3): the cells the integer model was given (B._cell_lim, _solve_bga) hard from the start
+        jam = dict((getattr(B, "_cell_lim", None) or {}).get(L, {}))
+        jam_cost, jam_r, stuck, last_j = (JAM_HARD if jam else JAM_COST), 0, set(jam), {}
         n_w = sum(1 for n in movers if B.balls[n].kind == "track" and B.balls[n].unit)      # issue 178: rounds for crossings
-        for round_ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+        for round_ in range(4 * len(pairs) + 4 + 2 * JAM_ROUNDS + 2 + 2 * n_w):
             if round_ and _route_spent():                    # issue 196 follow-up: the last layout stands
                 route.cut.append({"layer": L, "what": "rounds", "after": round_})
                 break
             fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
-                                                              jam=jam)
+                                                              jam=jam, jam_cost=jam_cost)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
                 got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
                 paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
@@ -2352,12 +2393,26 @@ def route(P, B, raw, ties=(), coupled=()):
                                        "paths": {n: paths.get(n) for n in sorted(near)},
                                        "at": [c["node"] for c in cross if set(c["balls"]) & set(un[p]["pair"])]})
                     continue
-            # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost
-            more = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
-            more = {n: k for n, k in more.items() if n not in jam}
-            if more and len(jam) < JAM_ROUNDS * 4:
-                jam.update(more)
+            # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost.
+            # Issue 220 (round 3): a cell that still does not draw is tightened again (the tracks through it now less
+            # one; before, it was dropped after its first row and the layer accepted with the jam: K274); after
+            # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
+            # every placeholder and kept unit, below a real ball) and the cells are `stuck` (_solve_bga gives them to
+            # the placeholders' level as hard rows); still jammed after the hard rounds: route.jams
+            got_j = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
+            tighter = {n: k for n, k in got_j.items() if k < jam.get(n, INF)}
+            if tighter and jam_r < JAM_ROUNDS * (2 if jam_cost == JAM_HARD else 1):
+                jam.update(tighter)
+                jam_r += 1
+                if jam_cost == JAM_HARD:
+                    stuck |= set(tighter)
                 continue
+            if got_j and jam_cost < JAM_HARD:
+                jam.update(tighter)
+                jam_cost, jam_r = JAM_HARD, JAM_ROUNDS
+                stuck |= set(got_j)
+                continue
+            last_j = got_j
             if any(str(v).startswith("wide:") for v in mine.values()):
                 # issue 178: laid out, a wide track that crosses another (its flow knows nothing of the others' order and
                 # a change of tails would overfill a strip) leaves narrow ("cross") and the layer is solved again
@@ -2387,6 +2442,10 @@ def route(P, B, raw, ties=(), coupled=()):
             if not split:
                 break
             apart += split
+        if stuck:                                            # issue 220 (round 3)
+            route.stuck[L] = {n: jam[n] for n in sorted(stuck) if n in jam}
+        if last_j:
+            route.jams[L] = {n: k + 1 for n, k in sorted(last_j.items())}
         flows[L], sinks[L] = dict(fl, **flows.get(L, {})), dict(sk, **sinks.get(L, {}))     # issue 188: and the small paths
         start.update(st), own.update(mine), side_of.update(chosen)
         if un:
@@ -2510,12 +2569,39 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     return out
 
 
+def _cell_rows(M, B, L, f, src, wts, wkeys):
+    """Issue 220 (round 3): the cells of layer L the paths could not draw (B._cell_lim {layer: {node: limit}}, set by
+    _solve_bga from route.stuck) as hard rows of the integer model: the tracks arriving at that lattice point (each
+    flow into it, a pair unit two, a wide unit its k, and what starts there) at most the limit. The cell capacity the
+    strips do not carry (K274); without B._cell_lim nothing."""
+    lim_ = (getattr(B, "_cell_lim", None) or {}).get(L)
+    if not lim_:
+        return
+    wt = dict(wts)
+    wt.update({k: float(k[2]) for k in wkeys})
+    for nd, lim in sorted(lim_.items()):
+        terms = []
+        for k_, edges in f.items():
+            k_w = float(wt.get(k_, 1.0))
+            for (a_, b_), (f1, f2) in edges.items():
+                if b_ == nd:
+                    terms.append((f1, k_w))
+                elif a_ == nd:
+                    terms.append((f2, k_w))
+            terms += [(var, k_w * kk) for var, kk in src.get((k_, nd), [])]
+        if terms:
+            M.con(terms, -INF, float(lim))
+
+
 JAM_ROUNDS = 4          # issue 164: at most so many rounds of cells that do not draw, per layer
 JAM_COST = 5000.0       # per track more through such a cell than it had less one: far below a ball, above a split
+JAM_HARD = 6.0e5        # issue 220 (round 3): the same once the soft rounds have not cleared it: above a placeholder
+                        # (1e6 / (1 + placeholders), < 5e5 with one) and a kept unit (0.5e6 / (1 + n) < 2.5e5 each),
+                        # below a real ball (1e6)
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset(), force=None, jam=None, force_wide=None):
+                 ban=frozenset(), force=None, jam=None, force_wide=None, jam_cost=JAM_COST):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
@@ -2661,7 +2747,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         terms += [(var, 1.0) for (n, q), var in entry.items() if q == n_]
         terms += [(var, float(B.balls[n].unit)) for (n, q), var in wentry.items() if q == n_]
         if terms:
-            ex = M.var(ub=INF, gain=-JAM_COST)
+            ex = M.var(ub=INF, gain=-jam_cost)
             jam_ex.append(ex)
             M.con(terms + [(ex, -1.0)], -INF, float(lim))
     for x_ in sorted(getattr(B, "_wblock", {}).get(L, ()) if wkeys else ()):
@@ -2758,6 +2844,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 # ---------------------------------------------------------------------------------------------------- one BGA
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+CELL_ROUNDS = 2       # issue 220 (round 3): the placeholders' level and the paths again with the cells that did not draw
 NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
 
 
@@ -2843,6 +2930,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B.cap_fix, B.cap_cands = None, None
     B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
+    B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -2859,9 +2947,11 @@ def _solve_bga(P, B, share_mode, limit, capacity):
             b.kind = "placeholder"
     passes = kept["passes"]
     level2 = None
-    if ghosts:
-        raw_real = raw
-        raw, level2 = placeholders(P, B, raw, rec, kept, limit)
+    raw_real = raw
+
+    def ghost_level():
+        """The placeholders' level on raw_real (issue 156 and its later rounds). -> raw, level2."""
+        raw, level2 = placeholders(P, B, raw_real, rec, kept, limit)
         more = _ghost_more(P, B, raw_real, raw, level2)
         if more:                                             # issue 211 round 4: once more with the plane vias at the
             raw2_, level2_ = placeholders(P, B, raw_real, rec, kept, limit, more)        # corners of those left free
@@ -2900,12 +2990,52 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                     level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
             if gave:
                 level2["lanes_gave"] = gave
+        return raw, level2
+    if ghosts:
+        raw, level2 = ghost_level()
     ties = rec.get("ties", [])
     if level2 is not None and "ties" in level2:              # issue 169: the ties as the placeholders' level left them
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
-    n0 = len(ROUTE_INFO)
-    flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled)
+    n0, nf = len(ROUTE_INFO), len(FAULTS)
+    got = route(P, B, raw, ties, coupled)
+    # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
+    # a placeholder or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
+    # B._cell_lim) and the placeholders' level and the paths are solved again, at most CELL_ROUNDS times; a round is
+    # kept when it has fewer cells left, then fewer real balls lost, then more placeholders out (else the one before
+    # stands and its paths are laid again)
+    lim_at = lambda: {L: dict(c) for L, c in B._cell_lim.items()}
+    score = lambda lv, g: (sum(len(c) for c in route.jams.values()),
+                           sum(1 for n in g[3] if B.balls[n].kind != "placeholder"),
+                           -((lv["out"] if lv else 0) - sum(1 for n in g[3] if B.balls[n].kind == "placeholder")))
+    note = lambda r_: {L: [[list(n), k] for n, k in sorted(c.items())] for L, c in r_.items()}
+    best = (raw, level2, ties, got, lim_at(), score(level2, got), dict(route.stuck), dict(route.jams))
+    cells = [{"round": 0, "stuck": note(route.stuck), "jams": note(route.jams), "score": list(best[5])}]
+    for cr in range(1, CELL_ROUNDS + 1):
+        g_lost = [n for n in best[3][3] if B.balls[n].kind == "placeholder"]
+        if not ghosts or not best[6] or not (g_lost or best[7]):
+            break
+        for L, c in best[6].items():
+            for n, k in c.items():
+                B._cell_lim.setdefault(L, {})[n] = min(k, B._cell_lim.get(L, {}).get(n, INF))
+        raw_c, level2_c = ghost_level()
+        ties_c = level2_c.pop("ties") if "ties" in level2_c else rec.get("ties", [])
+        del FAULTS[nf:]
+        got_c = route(P, B, raw_c, ties_c, coupled)
+        sc = score(level2_c, got_c)
+        cells.append({"round": cr, "limits": note(B._cell_lim), "stuck": note(route.stuck), "jams": note(route.jams),
+                      "score": list(sc), "placeholders_out": level2_c["out"]})
+        _say("cells round %d: %s (before %s)" % (cr, sc, best[5]))
+        if sc < best[5]:
+            best = (raw_c, level2_c, ties_c, got_c, lim_at(), sc, dict(route.stuck), dict(route.jams))
+            cells[-1]["kept"] = True
+            continue
+        B._cell_lim = best[4]                                # the round before stands: its paths laid again
+        del FAULTS[nf:]
+        best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
+        break
+    raw, level2, ties, got = best[:4]
+    flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "placeholder"):
@@ -2935,6 +3065,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["placeholders"] = level2
+    if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
+        out["cells"] = cells
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed

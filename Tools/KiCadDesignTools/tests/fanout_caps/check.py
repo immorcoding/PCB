@@ -549,6 +549,79 @@ def synthetic220(root, bad, diag=False):
     return got
 
 
+TOUCH220 = """
+A S1 GND S2  S3  S4
+B S5 VA  GND S6  S7
+C S8 S9  S10 S11 S12
+"""
+
+
+def synthetic220b(root, bad):
+    """Issue 220, round 3 (--only220): TOUCH220, VA (B2) with one via site left, its NE corner s0 (the other three
+    reserved for VB); a pad block of VA on L4 from 0.1 west to 0.35 east of s0 and 0.3 north and south of it (margin
+    0.05), so a 0201's VA pad on the block always overlaps the via at s0; two 0201 VA - GND, [caps] per_via rail = 1.
+    Such a pad is on that via (the fan-out check counts a pad whose copper overlaps a via as on it), so every block
+    candidate lists s0 among its rail `touch` sites (caps._touch) and the placing model counts it there (version D:
+    C40 on the VDD_GPU block over C41's rail via, two pads on one via). The product: at most one VA pad on the VA via
+    (own via or copper overlapping). On this small array the old placing model did not put two parts there either
+    (their pads would come nearer than [caps] gap): the candidates' lists are the part that fails without round 3."""
+    res = "".join(reserve("VB", site_xy(i, j, 5, 3)) for i, j in ((1, 1), (1, 2), (2, 2)))
+    x0, y0 = site_xy(2, 1, 5, 3)
+    blk = ('[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [%.4f, %.4f, %.4f, %.4f]\nmargin = 0.05\n'
+           'vias = 1\n') % (x0 - 0.1, y0 - 0.3, x0 + 0.35, y0 + 0.3)
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    d, code, prod, _ = run(root, "touch", TOUCH220, fan('refs = ["C1", "C2"]', caps_=cp, bga='layers = ["L1", "L4"]\n' + res + blk),
+                           {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}, bad, (0, 1))
+    if prod is None:
+        bad.append("touch: no product (exit %s)" % code)
+        return {"touch": None}
+    P_ = data.load(d)
+    C_ = caps.build(P_, P_.bgas["U1"])
+    blk_c = [r for r in C_.cands if r["rail"]["site"] is None]
+    miss = [r["pos"] for r in blk_c if (2, 1) not in [tuple(q) for q in (r.get("touch") or {}).get("rail", [])]]
+    if not blk_c or miss:
+        bad.append("touch: %d block candidates, without s0 among their touch sites %s (want some, none)" % (len(blk_c), miss))
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    vias = [v for v in D["vias"] if v["net"] == "VA"]
+    on = {}
+    for v in vias:
+        on[tuple(v["site"])] = [r["ref"] for r in K["placed"] if (r["rail_pad"].get("site") and tuple(r["rail_pad"]["site"]) == tuple(v["site"]))
+                                or product.cap_box(r["rail_pad"]["box"]).dist(tuple(v["pos"])) < 0.15 - 1e-6]
+    worst = max([len(x) for x in on.values()] or [0])
+    if worst > 1 or not K["placed"]:
+        bad.append("touch: VA pads per VA via %s, placed %s (want at most 1 per via, some placed)" % (
+            on, [(r["ref"], r["rail_pad"]["kind"]) for r in K["placed"]]))
+    return {"touch": "%d block candidates touching s0's via; %d placed (%s), VA pads on the VA via %d" % (
+        len(blk_c), K["totals"]["placed"], " ".join("%s %s" % (r["ref"], r["rail_pad"]["kind"]) for r in K["placed"]), worst)}
+
+
+def jam220(bad):
+    """Issue 220, round 3: jam220.py (the path step's cell rounds by hand; in the solver's Python through core.heavy)."""
+    import subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = None
+    for _ in range(40):
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_caps.jam220"], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(30)
+    said = heavy.decode(r.stdout or b"")
+    try:
+        y = json.loads(said.strip().splitlines()[-1])
+    except Exception:
+        bad.append("jam220: no result (exit %s) %s" % (r.returncode, said[-400:]))
+        return None
+    j, h = y["jam"], y["hard"]
+    if j["through"][:1] != [3] or len(j["through"]) < 3 or j["through"][1] <= 0 or j["final"] != 0 or j["lost"] or j["jams"]:
+        bad.append("jam220 jam: %s (want 3 tracks through X first, still > 0 after its first row, 0 at the end, none lost, "
+                   "no cell left)" % j)
+    if h["lost"] or not h["jams"] or not h["stuck"]:
+        bad.append("jam220 hard: %s (want the ball kept, the cell listed stuck and left)" % h)
+    return "jam: tracks through X per solve %s; hard: kept, left %s" % (j["through"], h["jams"])
+
+
 def yield220(bad):
     """Issue 220 (B): yield220.py (the joint yield check by hand; in the solver's Python: numpy, scipy)."""
     import subprocess
@@ -612,6 +685,9 @@ def main(argv):
     try:
         got220 = synthetic220(root, bad, diag=True)
         y220 = yield220(bad)
+        t220 = synthetic220b(root, bad)                      # issue 220, round 3
+        j220 = jam220(bad)
+        y220 = "%s; %s; cells %s" % (y220, t220["touch"], j220)
         if "--only220" in argv:                              # issue 220's cases alone
             print("%s fanout_caps (issue 220 alone): %s; yield %s" % ("FAIL" if bad else "OK", got220, y220))
             for b in bad:

@@ -338,6 +338,7 @@ def build(P, B):
     gap = data.gap_min(cp["gap"])                            # issue 186, third round: pad-copper gap, not courtyards
     G = Grid(B, min(min(B.px, B.py) / 4.0, gap / 2.0) if gap else None)
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
+    C.per_via = dict(cp["per_via"])                          # issue 220 (round 3): model.cap_fix's touching pads
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
     sig_sites = collections.defaultdict(lambda: collections.defaultdict(list))  # issue 186: the signal balls' sites
@@ -645,6 +646,9 @@ def build(P, B):
                     continue
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
+                tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
+                if tch:
+                    rec["touch"] = tch
                 rec["type"] = t_i
                 if dg:                                       # issue 220: a turn [caps] diagonal added
                     rec["diag"] = True
@@ -1188,6 +1192,26 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
             "boxes": {"rail": rp, "gnd": gp}, "forbid": forbid, "width": width, "ring": ring, "far": round(far, 4),
             "dist": round(dist, 4), "stub": round(stub_mm, 4), "cost": round(c, 6), "guard": sorted(rail_sites[S]),
             **({"signal": True} if T.get("signal") else {})}
+
+
+def _touch(rec, T, site_xy, via_r):
+    """Issue 220 (round 3): {"rail" / "gnd": the via sites of that pad's net, other than the candidate's own via of it,
+    where a via's copper would overlap the pad}: a via of that net standing there is on the pad too (the fan-out check
+    counts the pad on it), so [caps] per_via counts the candidate there as well (model._place_caps). A pad on its pad
+    block (no via of its own, issue 196 part 2) has only these. Not for a signal = true part's rail (its signal ball's
+    via)."""
+    out = {}
+    for role, net in (("rail", T["rail"]), ("gnd", T["gnd"])):
+        if role == "rail" and T.get("signal"):
+            continue
+        own = rec[role]["site"]
+        own = tuple(own) if own is not None else None
+        box = rec["boxes"][role]
+        got = sorted(q for q, al in rec["forbid"].items() if net in al and q != own and q in site_xy
+                     and box.dist(site_xy[q]) < via_r - EPS)
+        if got:
+            out[role] = got
+    return out
 
 
 def _edges(rec, edge_at, pitch, track_keep, body_keep):
