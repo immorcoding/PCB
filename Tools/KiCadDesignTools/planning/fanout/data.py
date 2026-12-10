@@ -591,7 +591,9 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "small_tight": 0.0,
         "pair_line": 20.0,               # issue 222: read only with board.toml [[pairs.class]] (a pair's two vias not in line
                                          # at right angles to the side nearest its balls)
-        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
+        "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
+                                         # pad layer (corridor_room; only where the BGA has corridors)
+        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
@@ -1357,6 +1359,10 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if isinstance(ro_, bool) or not isinstance(ro_, (int, float)) or ro_ < 0:
         raise FanError("%s: [cost] ring_out = %r (a number >= 0)" % (fan_path, ro_))
     P.cost["ring_out"] = float(ro_)
+    co_ = P.cost["corridor"]                                 # issue 226
+    if isinstance(co_, bool) or not isinstance(co_, (int, float)) or co_ < 0:
+        raise FanError("%s: [cost] corridor = %r (a number >= 0)" % (fan_path, co_))
+    P.cost["corridor"] = float(co_)
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
@@ -2461,6 +2467,27 @@ def line_effects(B):
                             for k in ((0,) if d0 < d1 - 1e-9 else (1,) if d1 < d0 - 1e-9 else (0, 1)):
                                 fx[kind + "_stand"].append((e, k))
                                 B.stand[kind][e][k].append(m)
+
+
+def stand_list(B, L, e):
+    """Issue 226: the corridor midpoint sites that stand in for each flank of strip e of layer L ([[sites], [sites]]) or
+    None."""
+    st = (getattr(B, "stand", None) or {}).get("pad" if L == B.pad_layer else "in", {})
+    return st.get(e) if st else None
+
+
+def stand_at(B, L, e, have):
+    """Issue 226: per flank of strip e, does a corridor midpoint's via (have: a set of sites) stand in for it."""
+    st = stand_list(B, L, e)
+    return [bool(st and any(m in have for m in st[i])) for i in range(2)]
+
+
+def flank_count(B, L, e, have):
+    """Issue 226: how many flanks of strip e of a layer other than the pad layer hold a via (have: a set of sites): its
+    flank site, or a corridor midpoint that stands in for it."""
+    fl, _ = B.flank(L, *e)
+    st = stand_at(B, L, e, have)
+    return sum(1 for i, k in enumerate(fl) if k in have or st[i])
 
 
 def _seg_x(a, b, c, d):

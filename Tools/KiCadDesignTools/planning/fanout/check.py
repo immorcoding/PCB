@@ -851,6 +851,8 @@ def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
             loc = (v[1][0] - B.centre[0], v[1][1] - B.centre[1])
             i, j = int(round(loc[0] / B.px + B.ncol / 2.0)), int(round(loc[1] / B.py + B.nrow / 2.0))
             best = (i, j) if math.hypot(*(a_ - b_ for a_, b_ in zip(B.site_xy(i, j), loc))) < 0.25 * B.px else None
+            if best is None:                                     # issue 226: a corridor's line site
+                best = next((q for q in sorted(getattr(B, "line_sites", ())) if math.hypot(*(a_ - b_ for a_, b_ in zip(B.via_xy(q), loc))) < 0.1 * B.px), None)
         sites.append(list(best) if best else None)
         vpos.append(vs[0][1] if vs else None)
         gnd = [g for g in cu.vias if g[0] == "GND" or (g[0] or "").startswith("GND")]
@@ -858,7 +860,7 @@ def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
             d = min((math.hypot(g[1][0] - vs[0][1][0], g[1][1] - vs[0][1][1]) for g in gnd), default=None)
             rec["gnd_via"].append(r4(d) if d is not None else None)
     rec["vias"] = sites
-    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1:
+    if sites[0] and sites[1] and tuple(sites[1]) not in data.pair_adjacent(B, tuple(sites[0])):     # (226: a line's too)
         why.append("vias on sites %s and %s, not adjacent" % (sites[0], sites[1]))
     leads = [_lead(cu, B.balls[q].net, layer, ("p", cu.pad_key[id(pads[q])]), rect) for q in (p, n)]
     if leads[0] and leads[1]:
@@ -1149,11 +1151,26 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             on_layer[lay].append(k)
     gates = []
     pad_half = {n: pads[n].r + s for n in B.balls}
+    # issue 226: the vias on a corridor's midpoint sites: each stands at the flank of the strips beside it (data.line_effects)
+    mid_via = {}
+    for m in sorted(getattr(B, "mid_sites", None) or ()):
+        mx, my = at(B.via_xy(m))
+        for _, p_, d_, h_ in cu.vias:
+            if abs(p_[0] - mx) <= tol and abs(p_[1] - my) <= tol:
+                mid_via[m] = max(d_ / 2 + s, h_ / 2 + h2c)
+                break
+
+    def stand_half(L, e, k):
+        st = data.stand_list(B, L, e)
+        return [mid_via[m] for m in (st[k] if st else ()) if m in mid_via][:1]
     for c in range(B.ncol):
         for r in range(B.nrow):
             for c2, r2 in ((c + 1, r), (c, r + 1)):
                 if c2 < B.ncol and r2 < B.nrow:
                     halves = [pad_half[B.at[q]] for q in ((c, r), (c2, r2)) if q in B.at]
+                    if mid_via:                                  # issue 226: a midpoint's via standing at an empty end
+                        e_ = ((c2, r), (c2, r + 1)) if c2 != c else ((c, r2), (c + 1, r2))
+                        halves += [h_ for k_, q in enumerate(((c, r), (c2, r2))) if q not in B.at for h_ in stand_half(B.pad_layer, e_, k_)]
                     gates.append((B.pad_layer, (c, r), (c2, r2), at(B.xy(c, r)), at(B.xy(c2, r2)), halves,
                                   "%s-%s" % (B.label(c, r), B.label(c2, r2))))
     for L in cfg.signal_layers():
@@ -1164,6 +1181,9 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 for i2, j2 in ((i + 1, j), (i, j + 1)):
                     if i2 <= B.ncol and j2 <= B.nrow:
                         halves = [site_via[q][1] for q in ((i, j), (i2, j2)) if q in site_via]
+                        if mid_via:                              # issue 226: a midpoint's via standing at a flank
+                            e_ = ((i, j - 1), (i, j)) if i2 != i else ((i - 1, j), (i, j))
+                            halves += [h_ for k_, q in enumerate(((i, j), (i2, j2))) if q not in site_via for h_ in stand_half(L, e_, k_)]
                         gates.append((L, (i, j), (i2, j2), at(B.site_xy(i, j)), at(B.site_xy(i2, j2)), halves,
                                       "site %d,%d-%d,%d" % (i, j, i2, j2)))
     # the placeholders (issue 153): their via sites and strips as the assignment planned them, against the board
@@ -1363,6 +1383,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         res["practice"]["pairs_stepped"] = sum(1 for e in pair_info if any(len(ch) > 1 for q in e["balls"] for ch in pair_w.get(q, [])))
     if zone_res is not None:                                 # issue 223
         res["pad_zones"] = zone_res
+    if getattr(B, "corridors", None):                        # issue 226: listed, not judged
+        res["corridors"] = corridors_item(B, cu, C, cfg.signal_layers(), w, s, h2c)
     if cap_res is not None:                                  # issue 76
         res["caps"] = cap_res
         res["practice"]["caps"] = {"placed": cap_res["placed"], "in_rings": cap_res["in_rings"], "in": cap_res["in"],
@@ -1374,6 +1396,131 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     if B.ref in P.reference:
         res["reference"] = compare(res["practice"], P.reference[B.ref])
     return res
+
+
+def _seg_seg(a, b, c, d):
+    """The least distance between two segments."""
+    if _xs(a, b, c, d):
+        return 0.0
+    return min(seg_dist(a, c, d), seg_dist(b, c, d), seg_dist(c, a, b), seg_dist(d, a, b))
+
+
+def _xs(a, b, c, d):
+    o = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    d1, d2, d3, d4 = o(c, d, a), o(c, d, b), o(a, b, c), o(a, b, d)
+    return ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4
+
+
+def _pad_seg(pad, a, b):
+    """The least distance from a pad's copper to segment a-b (0 when it meets it)."""
+    if pad.shape == "circle":
+        return max(0.0, seg_dist(pad.pos, a, b) - pad.r)
+    poly = pad.poly or [(pad.box[0], pad.box[1]), (pad.box[2], pad.box[1]), (pad.box[2], pad.box[3]), (pad.box[0], pad.box[3])]
+    if in_pad(a, pad) or in_pad(b, pad):
+        return 0.0
+    return min(_seg_seg(a, b, p, q) for p, q in zip(poly, poly[1:] + poly[:1]))
+
+
+CORR_EDGE = 0.006         # issue 226: mm a track's copper stays inside the ball rows' centre lines in the corridors item
+                          # (with 0.09 tracks at 0.65 mm the centres within 0.599 mm of the line: the measurement's band)
+
+
+def corridors_item(B, cu, C, layers, w, s, h2c):
+    """Issue 226, the item `corridors` (listed, never failed): per corridor of the footprint (data.find_corridors) the
+    vias in its zone (across within 0.95 pitch of its line, along from half a pitch before its first position to half a
+    pitch after its last) by row (the row of sites on one side, the line, the other side), and per layer and position
+    the room and the use, as the measurement of issue 226 counts them (tmp/corridor ex.py): through each position a
+    straight track one pitch long along the corridor, its centre at any offset across where its copper stays between
+    the two ball rows' centre lines (|offset| < pitch - track / 2) and it keeps the rules from every via (pad + clearance,
+    hole + hole to copper), the balls (pad layer: pad + clearance) and the other parts' pads on that layer (clearance);
+    each run of such offsets holds 1 + floor(length / (track + clearance)) tracks. Used: the nets of the tracks that
+    cross the position's middle line inside that band. -> {"corridors": [...], "totals": {...}}."""
+    out, tot = [], {"room": collections.Counter(), "used": collections.Counter(), "vias": 0, "two_rows": 0, "line_vias": 0}
+    at = lambda xy: (C[0] + xy[0], C[1] + xy[1])
+    pitch_of = lambda d: B.py if d == "row" else B.px
+    for k in getattr(B, "corridors", ()):
+        P_ = pitch_of(k["dir"])
+        A_ = B.px if k["dir"] == "row" else B.py                 # along: one position
+        ln = (lambda c, r: (B.xy(c, r)[1], B.xy(c, r)[0])) if k["dir"] == "row" else (lambda c, r: (B.xy(c, r)[0], B.xy(c, r)[1]))
+        line_at, a0 = ln(*k["cells"][0])
+        a1 = ln(*k["cells"][-1])[1]
+        to_xy = (lambda al, ac: at((al, line_at + ac))) if k["dir"] == "row" else (lambda al, ac: at((line_at + ac, al)))
+        of_xy = (lambda p: (p[0] - C[0], p[1] - C[1] - line_at)) if k["dir"] == "row" else \
+            (lambda p: (p[1] - C[1], p[0] - C[0] - line_at))
+        rows = [[], [], []]
+        for net, p, d, h in cu.vias:
+            al, ac = of_xy(p)
+            if abs(ac) < 0.95 * P_ and a0 - A_ / 2 - EPS <= al <= a1 + A_ / 2 + EPS:
+                rows[min(2, max(0, int(round(ac / (P_ / 2))) + 1))].append(net)
+        lim = P_ - w / 2 - CORR_EDGE
+        per = {L: [] for L in layers}
+        use = {L: [] for L in layers}
+
+        def box_of(pd):                                      # a pad's copper as a box (along, across); a turned one by
+            if pd.shape == "circle":                         # its polygon's bounding box (never less than the copper)
+                return None
+            pts = pd.poly or [(pd.box[0], pd.box[1]), (pd.box[2], pd.box[3])]
+            q = [of_xy(p) for p in pts]
+            return (min(x for x, _ in q), max(x for x, _ in q), min(y for _, y in q), max(y for _, y in q))
+        for (c, r) in k["cells"]:
+            al0 = ln(c, r)[1]
+            lo_a, hi_a = al0 - A_ / 2, al0 + A_ / 2
+            near_v = []
+            for net, p, d, h in cu.vias:
+                al, ac = of_xy(p)
+                if abs(al - al0) <= A_ / 2 + 0.5 and abs(ac) <= 1.5 * P_ + 0.5:
+                    near_v.append((al, ac, ac, max(d / 2 + s, h / 2 + h2c) + w / 2))
+            for L in layers:
+                bans = []                                    # open intervals of centre offsets a track may not take
+                obs = list(near_v)
+                for pd in cu.pads:
+                    if not (pd.layers is None or L in pd.layers):
+                        continue
+                    al, ac = of_xy(pd.pos)
+                    if abs(al - al0) > A_ / 2 + 0.8 or abs(ac) > 1.5 * P_ + 0.8:
+                        continue
+                    bx = box_of(pd)
+                    if bx is None:
+                        obs.append((al, ac, ac, pd.r + s + w / 2))
+                    else:
+                        obs.append((None, bx, None, s + w / 2))
+                for al, ac, ac2, need in obs:
+                    if al is None:                           # a box: along span ac[0..1], across ac[2..3]
+                        bx = ac
+                        dx = max(0.0, bx[0] - hi_a, lo_a - bx[1])
+                        lo_y, hi_y = bx[2], bx[3]
+                    else:
+                        dx = max(0.0, abs(al - al0) - A_ / 2)
+                        lo_y = hi_y = ac
+                    if need > dx:
+                        e = math.sqrt(need * need - dx * dx)
+                        bans.append((lo_y - e, hi_y + e))
+                runs, cur = [], -lim
+                for lo, hi in sorted(bans) + [(lim, lim + 1.0)]:
+                    if lo > cur + 1e-9:
+                        runs.append((cur, min(lo, lim)))
+                    cur = max(cur, hi)
+                    if cur >= lim:
+                        break
+                room = sum(int((hi - lo) / (w + s) + 1e-6) + 1 for lo, hi in runs if hi >= lo)
+                per[L].append(room)
+                a_, b_ = to_xy(al0, -lim), to_xy(al0, lim)
+                nets = {cu.segs[q][0] for q in range(len(cu.segs)) if cu.segs[q][1] == L and crosses(cu.segs[q][2], cu.segs[q][3], a_, b_)}
+                use[L].append(len(nets))
+        rec = {"name": k["name"], "dir": k["dir"], "positions": len(k["cells"]),
+               "vias": {"side0": len(rows[0]), "line": len(rows[1]), "side1": len(rows[2])},
+               "rows": sum(1 for x in rows if x), "two_rows": bool(rows[0]) and bool(rows[2]),
+               "room": {L: sum(v) for L, v in per.items()}, "used": {L: sum(v) for L, v in use.items()},
+               "room_per_position": per}
+        out.append(rec)
+        tot["vias"] += sum(len(x) for x in rows)
+        tot["line_vias"] += len(rows[1])
+        tot["two_rows"] += int(rec["two_rows"])
+        for L in layers:
+            tot["room"][L] += rec["room"][L]
+            tot["used"][L] += rec["used"][L]
+    return {"corridors": out, "totals": {"corridors": len(out), "vias": tot["vias"], "line_vias": tot["line_vias"],
+                                         "two_rows": tot["two_rows"], "room": dict(tot["room"]), "used": dict(tot["used"])}}
 
 
 def plan_item(B, cu, plan, at, site_via, w, s, h2c):
@@ -1832,7 +1979,16 @@ def report(res):
                 SHARED, D["shared_grouped"], len(D["shared"]), "；没成组的（DRC 照报夹角）：" + "，".join(
                     "%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["shared_ungrouped"]) if D["shared_ungrouped"] else ""))
         if D["off_site"]:
-            w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
+            w("球阵里不在过孔位上的过孔（只列出，不算通道的障碍；走廊线上的另算在通道里）：" + "，".join("%s（%.4f, %.4f）" % (v["net"], *v["pos"]) for v in D["off_site"]))
+        if D.get("corridors"):                               # issue 226
+            T = D["corridors"]["totals"]
+            w("[corridors] 空球走廊 %d 条（只列出）：过孔 %d 个（线上 %d），两侧都有过孔的 %d 条；能顺走廊直走的线（每位置一个截面、"
+              "求和）%s；用到 %s" % (T["corridors"], T["vias"], T["line_vias"], T["two_rows"],
+                                  "，".join("%s %d" % kv for kv in sorted(T["room"].items())), "，".join("%s %d" % kv for kv in sorted(T["used"].items()))))
+            for c in D["corridors"]["corridors"]:
+                w("  %-10s 过孔 一侧 %d / 线上 %d / 另一侧 %d；直走 %s；用到 %s" % (
+                    c["name"], c["vias"]["side0"], c["vias"]["line"], c["vias"]["side1"],
+                    " ".join("%s %d" % kv for kv in sorted(c["room"].items())), " ".join("%s %d" % kv for kv in sorted(c["used"].items()))))
         w("差分对（board.toml [[pairs.group]]，两根都在本 BGA 上）：%s" % (" ".join(D["pairs"]) or "无"))
         for e in D.get("pair_ends", []):                     # issue 160: per pair, as on the board
             if "pitch" not in e:                             # issue 222: split by layer or side

@@ -681,7 +681,9 @@ def _draw_bga(P, B, D, pick=False):
          "tmin": max(min_seg, w)}
     ball_xy = lambda c, r: ((2 * c - (B.ncol - 1)) * h, (2 * r - (B.nrow - 1)) * h)
     site_xy = lambda i, j: ((2 * i - B.ncol) * h, (2 * j - B.nrow) * h)
-    vpos = lambda s_: ball_xy(s_[0], s_[1]) if len(s_) == 3 else site_xy(*s_)     # issue 161: an outward site
+    # issue 161: an outward site; issue 226: a corridor's midpoint (half a pitch is whole grid units: h)
+    vpos = lambda s_: tuple(int(round(v_)) for v_ in ball_xy(*data.mid_pos(s_))) if len(s_) == 3 and s_[2] else \
+        ball_xy(s_[0], s_[1]) if len(s_) == 3 else site_xy(s_[0], s_[1])
     pad_layer = B.pad_layer
     problems = []
 
@@ -768,6 +770,21 @@ def _draw_bga(P, B, D, pick=False):
                                                              # on an empty position stands where a pad would
         keep_edge = rpad + s if pad else via_keep            # to a track's edge
         keep_mid = keep_edge + (w + 1) // 2                  # to a track's centre
+        # issue 226: a corridor midpoint's via (drawn or planned) stands in the strips beside it as at their flank
+        # (data.line_effects) and, in the cells it borders, at the two corners there (non-pad: the sites it clashes
+        # with; pad layer: the two empty positions)
+        mids_on = {k for k in list(via_at) + list(held) if len(k) == 3 and k[2]}
+        phantom = collections.defaultdict(set)
+        for m_ in mids_on:
+            if pad:
+                ce = (B.line_fx.get(m_) or {}).get("pad_closed") or []
+                for nd in (ce[0] if ce else ()):
+                    phantom[nd] |= set(data.mid_ends(m_))
+            else:
+                cl_ = {q for a_, q in B.clash if a_ == m_} | {a_ for a_, q in B.clash if q == m_}
+                for nd in data.mid_ends(m_):
+                    phantom[nd] |= {q for q in cl_ if len(q) == 2}
+        via_keep_mid = via_keep + (w + 1) // 2
 
         # the strips: the tracks through each side by side, a track's centre to the next track + clearance; the room
         # (lo .. hi: where the middle of the tracks may stand) and where they stand (mid)
@@ -793,8 +810,9 @@ def _draw_bga(P, B, D, pick=False):
         for name, nodes in paths.items():
             tr = product.trace(B, L, name, nodes, sites.get(name))
             for i, (n, came, to) in enumerate(tr):
-                if i == 0 and sites.get(name) and len(sites[name]) == 3:     # issue 206: from a via on its first point,
-                    continue                                                   # straight out (no bend there)
+                if i == 0 and sites.get(name) and len(sites[name]) == 3 and not sites[name][2]:     # issue 206: from a via
+                    continue                                 # on its first point, straight out (no bend there; 226: a
+                                                             # midpoint's track comes in at its cell's side)
                 cells[n].append((name, i, came, to, i == len(tr) - 1))
         for n in cells:
             cells[n].sort(key=lambda c: rc(c[0]))
@@ -826,8 +844,8 @@ def _draw_bga(P, B, D, pick=False):
             """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit])."""
             cx, cy = centre(n)
             loc = lambda g, sd: (sd, g[0] - cx if sd in "NS" else g[1] - cy)
-            conns = [{"ball": name, "i": i,
-                      "a": ("src", CORNER[came]) if i == 0 else loc(gate(name, i - 1), side_of[came]),
+            conns = [{"ball": name, "i": i,                  # (issue 226: a midpoint's via at the middle of a side)
+                      "a": (side_of[came], 0) if i == 0 and came in side_of else ("src", CORNER[came]) if i == 0 else loc(gate(name, i - 1), side_of[came]),
                       "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to])}
                      for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
@@ -835,6 +853,9 @@ def _draw_bga(P, B, D, pick=False):
                 for k, q in corners(n).items():
                     if q not in B.at and (q[0], q[1], 0) in via_at:
                         present[k] = max(keep_mid, via_keep + (w + 1) // 2)
+            for k, q in corners(n).items():                  # issue 226: a corridor midpoint's via at this cell's side
+                if q in phantom.get(n, ()):
+                    present[k] = max(present[k] or 0, via_keep_mid)
             if not nowide["all"] and n not in nowide["cells"] and not plain["all"] and n not in plain["cells"]:
                 # issue 175: the bends at wide + space where they fit
                 pts, bad = _cell(h, [dict(c) for c in conns], present, dict(Vc, sep=r2(wide + spc + MARGIN)))
@@ -956,6 +977,11 @@ def _draw_bga(P, B, D, pick=False):
                             if ext_ab is not None:               # its width, standing off the via towards the empty
                                 widths = [[small_lane[who[0]]] for _ in widths]  # positions (half a pitch beyond the site)
                         ka = kb = keep_mid
+                        st_ = data.stand_at(B, L, key, mids_on) if mids_on else (False, False)
+                        if st_[0]:                               # issue 226: a corridor midpoint's via stands at a flank
+                            a_there, ka = True, max(ka, via_keep_mid)
+                        if st_[1]:
+                            b_there, kb = True, max(kb, via_keep_mid)
                         if pad and B.empty_sites:                # issue 211: a via on an empty position keeps what a via
                             qa, qb = (cn["ne"], cn["se"]) if ew else (cn["sw"], cn["se"])      # keeps (its hole too)
                             if qa not in B.at and (qa[0], qa[1], 0) in via_at:
