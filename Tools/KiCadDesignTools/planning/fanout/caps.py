@@ -1204,7 +1204,10 @@ def _touch(rec, T, site_xy, via_r):
     where a via's copper would overlap the pad}: a via of that net standing there is on the pad too (the fan-out check
     counts the pad on it), so [caps] per_via counts the candidate there as well (model._place_caps). A pad on its pad
     block (no via of its own, issue 196 part 2) has only these. Not for a signal = true part's rail (its signal ball's
-    via)."""
+    via). Issue 223 (K275) made the check count a pad on one via only: of the vias it meets, the one inside it, else
+    the nearest to its centre (then by position). So a site that ranks after the part's own via (when that via meets
+    the pad: "in", "touch") is never the one the pad is counted on and is left out; with a stub or on the block every
+    met site may be (the check then counts the pad there, not at the stub's via)."""
     out = {}
     for role, net in (("rail", T["rail"]), ("gnd", T["gnd"])):
         if role == "rail" and T.get("signal"):
@@ -1212,10 +1215,13 @@ def _touch(rec, T, site_xy, via_r):
         own = rec[role]["site"]
         own = tuple(own) if own is not None else None
         box = rec["boxes"][role]
-        got = sorted(q for q, al in rec["forbid"].items() if net in al and q != own and q in site_xy
-                     and box.dist(site_xy[q]) < via_r - EPS)
+        rank = lambda q: (not box.inside(site_xy[q], -EPS), round(math.hypot(site_xy[q][0] - box.c[0], site_xy[q][1] - box.c[1]), 6),
+                          site_xy[q])
+        got = [q for q, al in rec["forbid"].items() if net in al and q != own and q in site_xy and box.dist(site_xy[q]) < via_r - EPS]
+        if own is not None and own in site_xy and rec[role]["kind"] in ("in", "touch"):
+            got = [q for q in got if rank(q) < rank(own)]
         if got:
-            out[role] = got
+            out[role] = sorted(got)
     return out
 
 
