@@ -1344,7 +1344,6 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
-        _layer_exits(M, B, caps, cv, wv, set(wo.get("layer", ())))     # issue 220 (A3)
         M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(ghost)
         if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
@@ -1584,54 +1583,6 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
                 vars=ia["vars"], cons=ia["cons"])
     info["status"] = ia["status"] if xb is None else ib["status"]
     return x, info
-
-
-def _layer_exits(M, B, C, cv, wv, names):
-    """Issue 220 (A3): a ball that left on the capacitors' layer without them (`names`, B._wayout "layer") keeps a
-    first step there: at whichever of its sites its via stands, one of the lattice nodes that via feeds keeps an open
-    edge, an edge being closed by any placed part whose candidate closes it (joint: several parts may close a node's
-    edges together; a candidate that closes them all alone needs no ban of its own). Rows: open(e) <= 1 - part, node(q)
-    <= the sum of its edges' open(e), via(X, s) <= the sum of node(q) over the nodes s feeds. The pad blocks' own edges
-    are not counted (the count without parts did not have them)."""
-    L = C.layer
-    if not names or L not in B.layers:
-        return
-    by_edge = collections.defaultdict(list)
-    for k, var in cv.items():
-        for e in C.cands[k]["edges"]:
-            by_edge[e].append(var)
-    inc = collections.defaultdict(list)
-    for e in B.edges(L):
-        inc[e[0]].append(e)
-        inc[e[1]].append(e)
-    ov, nv = {}, {}
-
-    def edge_open(e):
-        if e not in ov:
-            ov[e] = M.var()
-            for var in by_edge[e]:
-                M.con([(ov[e], 1.0), (var, 1.0)], -INF, 1.0)
-        return ov[e]
-
-    def node_open(q):
-        if q not in nv:
-            es = inc.get(q, [])
-            if not es or not any(by_edge.get(e) for e in es):
-                nv[q] = None                                 # no part closes any of its edges: always open
-            else:
-                nv[q] = M.var()
-                M.con([(nv[q], 1.0)] + [(edge_open(e), -1.0) for e in es], -INF, 0.0)
-        return nv[q]
-    for (n, s_), var in sorted(wv.items()):
-        if n not in names:
-            continue
-        qs = [q for q in B.feed(L, s_) if inc.get(q)]
-        if not qs:
-            continue
-        nodes = [node_open(q) for q in qs]
-        if any(x is None for x in nodes):
-            continue
-        M.con([(var, 1.0)] + [(x, -1.0) for x in nodes], -INF, 0.0)
 
 
 def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
@@ -3983,22 +3934,17 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None):
             B.balls[n].kind = "nc"
     if raw2 is None:
         return None
-    if sites is not None:                                    # issue 220: {placeholder: (site, layer)}
-        sites.update({n: (tuple(raw2[n]["site"]), raw2[n]["layer"]) for n in ghosts if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
+    if sites is not None:
+        sites.update({n: tuple(raw2[n]["site"]) for n in ghosts if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
     return {n for n in ghosts if (raw2.get(n) or {}).get("layer")}
 
 
 def wayout(B, base, base_raw, gsite):
     """Issue 220: the balls the placing model with the capacitors keeps a via site for: {"real": the real balls out
     without capacitors whose way out starts at a via (signal and via-only balls), "ghost": the required placeholders
-    the placeholders' count without capacitors gave a via, "layer": those of both pinned to the capacitors' layer that left on it
-    (A3: _layer_exits)}."""
+    the placeholders' count without capacitors gave a via}."""
     real = sorted(n for n in base if B.balls[n].kind in ("signal", "via") and (base_raw.get(n) or {}).get("site"))
-    L = getattr(B, "cap_layer", None)
-    pinned = lambda n: (B.balls[n].pin or {}).get("layer") == L            # (a ball free to take another layer may)
-    layer = sorted([n for n in real if (base_raw.get(n) or {}).get("layer") == L and pinned(n)]
-                   + [n for n, (s, lay) in gsite.items() if lay == L and pinned(n)])
-    return {"real": real, "ghost": sorted(gsite), "layer": layer}
+    return {"real": real, "ghost": sorted(gsite)}
 
 
 def _pinned_exits(B, C, base_raw):
@@ -4022,8 +3968,13 @@ def _pinned_exits(B, C, base_raw):
             if c.get("signal") and n in c["guard"] and tuple(c["rail"]["site"]) != s:
                 out.setdefault(k, n)
                 continue
-            # issue 220 (A3): its sites and its first step on the layer are rows of the placing model now (wayout,
-            # _layer_exits), jointly for every part; no candidate is banned for closing them alone
+            f = c["forbid"].get(s)
+            if f is not None and b.net not in f:
+                out.setdefault(k, n)
+                continue
+            closed = set(c["edges"])
+            if feeds and all(all(e in closed for e in inc[q]) for q in feeds):
+                out.setdefault(k, n)
     for n in sorted(B.pins):                                 # issue 211: a via-only ball pinned to a site keeps that site
         b = B.balls[n]                                       # (a part that closes it for its net is never right: with
         r = base_raw.get(n) or {}                            # the lanes' vias fixed two parts closed U19's, the search
