@@ -401,6 +401,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ("boundary") and may use any open site
     rects = [[x0, y0, x1, y1], ...]  # (issue 196) several rectangles (with rect and poly: their union); a net's entries
                                      # on one layer are one block (planning.fanout.neck)
+    outline = [[x, y], ...]          # (issue 223) one piece of a block: its outline, edges at 0 / 90 degrees (what
+    holes = [[[x, y], ...], ...]     # planning.fanout.plan writes, one entry per piece); optional: its holes. A net's
+                                     # shapes on one layer, whatever their keys, are merged into one polygon per
+                                     # connected piece (planning.fanout.outline: a corner where two parts meet bridged,
+                                     # a step or notch below the zone's minimum width closed, each listed in the
+                                     # product's "outlines"); the draw step writes one zone per piece
     layer = "L3"                     # (issue 196) the block's layer (default: board.toml's one layer of role power;
                                      # with none or several it must be written)
     gap = 0.2                        # (issue 196) mm between this block and another net's block of the layer where
