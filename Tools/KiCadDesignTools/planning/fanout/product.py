@@ -144,9 +144,17 @@ def start_angle(B, L, name, n):
     b = B.balls[name]
     if L == B.pad_layer:
         return {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    if len(b._site) == 3 and b._site[2]:                     # issue 226: a corridor midpoint beside the node: from that
+        return mid_angle(n, b._site)                         # side (the corridor's strip there holds nothing else)
     if len(b._site) == 3:                                    # issue 206: a via on the node itself (nothing else passes it)
         return 1
     return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[b._site]
+
+
+def mid_angle(n, site):
+    """Issue 226: the direction (0 N, 2 E, 4 S, 6 W) from the lattice point n to the corridor midpoint `site` beside it."""
+    x, y = data.mid_pos(site)
+    return 2 if x > n[0] else 6 if x < n[0] else 4 if y > n[1] else 0
 
 
 def _paths(B, L, cls, flow, sinks, starts, angles=None):
@@ -229,6 +237,8 @@ def trace(B, L, name, nodes, site):
     n = nodes[0]
     if L == B.pad_layer:
         came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    elif len(site) == 3 and site[2]:                         # issue 226: from a corridor midpoint, through that side
+        came = mid_angle(n, tuple(site))
     elif len(site) == 3:                                     # issue 206: from a via on its first point, straight
         came = None
     else:
@@ -492,7 +502,7 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             est = []
             for n in (p, q):
                 b, a = B.balls[n], tuple(u["ways"][n][0])
-                x0 = B.xy(b.c, b.r) if L == B.pad_layer else B.site_xy(*balls[n]["via"]["site"])
+                x0 = B.xy(b.c, b.r) if L == B.pad_layer else B.via_xy(tuple(balls[n]["via"]["site"]))
                 x1 = B.node_xy(L, a)
                 est.append(round(math.hypot(x1[0] - x0[0], x1[1] - x0[1]) + (len(u["ways"][n]) - 1) * min(B.px, B.py), 4))
             rec["uncoupled"] = est
@@ -532,7 +542,7 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
                 rec["fail"].append("split by side")
             if L is not None and L not in cls["layers"]:
                 rec["fail"].append("layer %s not of class %s" % (L, cls["name"]))
-            if v0 and v1 and abs(v0[0] - v1[0]) + abs(v0[1] - v1[1]) != 1:
+            if v0 and v1 and tuple(v1) not in data.pair_adjacent(B, tuple(v0)):     # (issue 226: on a corridor's line too)
                 rec["fail"].append("vias not on adjacent sites")
             if L is not None and not rec["unit"] and not cls["late"]:
                 rec["fail"].append("not one unit: %s" % (rec["why"] or "?"))
@@ -792,6 +802,8 @@ def _build_bga(P, B, R):
             d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
             if s in B.empty_sites:                           # issue 206: on an empty ball position
                 d["via"]["empty"] = True
+            if s in getattr(B, "mid_sites", {}):             # issue 226: between two empty positions of a corridor
+                d["via"]["mid"] = True
             by_site[s].append(name)
             b._site = s
         if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
@@ -861,6 +873,14 @@ def _build_bga(P, B, R):
               "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}
     if B.empty_sites:                                        # issue 206: the vias on empty ball positions
         totals["empty_vias"] = sum(1 for s in by_site if s in B.empty_sites)
+    if getattr(B, "corridors", None):                        # issue 226: the corridors, their via rows and room
+        real_at = {s: B.balls[ns[0]].net for s, ns in by_site.items() if any(B.balls[n].kind != "placeholder" for n in ns)}
+        recs, tot = data.corridor_record(B, real_at)
+        recs_p, tot_p = data.corridor_record(B, {s: B.balls[ns[0]].net for s, ns in by_site.items()})
+        for r_, rp in zip(recs, recs_p):
+            r_["plan"] = {"rows": rp["rows"], "vias": rp["vias"], "room_sum": rp["room_sum"]}
+        totals["corridors"] = dict(tot, plan={k: tot_p[k] for k in ("vias", "room", "two_rows", "line_vias")},
+                                   sites=bool(getattr(B, "corridor_sites", False)), mid_vias=sum(1 for s in by_site if s in B.mid_sites))
     channels = []
     for c in B.channels:
         rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
@@ -895,8 +915,12 @@ def _build_bga(P, B, R):
             S["placeholders"]["least"] = L2["least"]
         if "room" in L2:                                     # issue 211 round 4: vias the placeholders' level may move
             S["placeholders"]["room"] = L2["room"]
+        if L2.get("corridor"):                               # issue 226: the corridors' room among the placeholders
+            S["placeholders"]["corridor"] = L2["corridor"]
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
+    if getattr(B, "corridors", None):                        # issue 226
+        D["corridors"] = recs
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
@@ -1315,7 +1339,8 @@ def verify(P, prod):
             if d["via"]:
                 s = tuple(d["via"]["site"])
                 at_site[s].append(n)
-                if s not in b.corners() and B.out_sites.get(s) != n and n not in B.empty_sites.get(s, ()):
+                if s not in b.corners() and B.out_sites.get(s) != n and n not in B.empty_sites.get(s, ()) and \
+                        n not in (getattr(B, "mid_sites", None) or {}).get(s, ()):        # issue 226: a corridor midpoint
                     say("ball %s: via site %s is not at one of its corners (nor its outward site)" % (n, s))
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
@@ -1424,8 +1449,18 @@ def verify(P, prod):
                 say("reserved rectangle of %s: its list of vias does not match the vias" % r["net"])
         # strips: tracks through each against its capacity; no pad-layer track over a via
         vias = set(at_site)
-        e_start = {(d["layer"], tuple(d["via"]["site"][:2])) for d in D["balls"].values()     # issue 206
-                   if d["layer"] and d["via"] and len(d["via"]["site"]) == 3 and d["layer"] != B.pad_layer}
+        e_start = {(d["layer"], tuple(d["via"]["site"][:2])) for d in D["balls"].values()     # issue 206 (226: not a
+                   if d["layer"] and d["via"] and len(d["via"]["site"]) == 3 and not d["via"]["site"][2]     # midpoint)
+                   and d["layer"] != B.pad_layer}
+        lcl = {"pad": set(), "in": set(), "pad_nodes": set()}     # issue 226: the corridor midpoints' vias and bones
+        for s in vias:
+            for k_ in ("pad", "in"):
+                lcl[k_].update((getattr(B, "line_fx", None) or {}).get(s, {}).get(k_ + "_closed", ()))
+        for n, d in D["balls"].items():
+            if d["via"] and tuple(d["via"]["site"]) in (getattr(B, "mid_sites", None) or {}):
+                e_, n_ = data.bone_fx(B, n, tuple(d["via"]["site"]))
+                lcl["pad"].update(e_)
+                lcl["pad_nodes"].update(n_)
         use = collections.Counter()
         filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
                   for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")
@@ -1444,7 +1479,13 @@ def verify(P, prod):
                 say("vias at %s and %s: too near each other" % (list(p_), list(q_)))
         for (L, a, b2), k in sorted(use.items()):
             fl, width = B.flank(L, a, b2)
-            cap = B.caps(L, width)[sum(1 for q in fl if (q in B.at if L == B.pad_layer else q in vias))]
+            if L == B.pad_layer:                             # (issue 226: with the corridor midpoints' stand-ins)
+                st_ = data.stand_at(B, L, (a, b2), vias)
+                cap = B.caps(L, width)[min(2, sum(1 for i, q in enumerate(fl) if q in B.at or st_[i]))]
+            else:
+                cap = B.caps(L, width)[data.flank_count(B, L, (a, b2), vias)]
+            if (a, b2) in lcl["pad" if L == B.pad_layer else "in"] or (L == B.pad_layer and (a in lcl["pad_nodes"] or b2 in lcl["pad_nodes"])):
+                cap = 0                                      # issue 226: closed by a midpoint's via or bone
             if L == B.pad_layer:                             # issue 161: a track that leaves between outward vias
                 near = [x for n_ in (a, b2) for x in B.rim_out(n_) if x in vias]
                 if near:
@@ -1738,6 +1779,16 @@ def report(P, prod, problems=()):
             r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"]))
         w("通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 %s 焊盘之间 %s，其余层过孔之间 %s" % (
             B.pad_layer, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]))
+        if T.get("corridors"):                               # issue 226
+            Tc = T["corridors"]
+            w("空球走廊 %d 条（%s）：真实过孔 %d 个（线上 %d，中点 %d），两侧都有过孔的 %d 条，直走余量（其余层每层、每位置求和）%d；"
+              "连占位的计划：过孔 %d，两侧都有 %d 条，余量 %d" % (
+                  Tc["corridors"], "线上可打孔" if Tc["sites"] else "corridor_sites = false，只列出", Tc["vias"], Tc["line_vias"],
+                  Tc["mid_vias"], Tc["two_rows"], Tc["room"], Tc["plan"]["vias"], Tc["plan"]["two_rows"], Tc["plan"]["room"]))
+            for c in D.get("corridors", []):
+                w("  %-10s 过孔 一侧 %d / 线上 %d / 另一侧 %d（含占位 %d / %d / %d），余量 %d（含占位 %d）" % (
+                    c["name"], c["vias"]["side0"], c["vias"]["line"], c["vias"]["side1"], c["plan"]["vias"]["side0"],
+                    c["plan"]["vias"]["line"], c["plan"]["vias"]["side1"], c["room_sum"], c["plan"]["room_sum"]))
         stat = lambda st: {"optimal": "到停止条件", "time limit": "到时限"}.get(st, st)
         if "real" in S:                                      # issue 156: two levels, the real balls first
             Rr, Ph = S["real"], S["placeholders"]

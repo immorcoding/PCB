@@ -120,6 +120,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track's class width needs free (on any layer: once) by this times the number of
                                      # other balls with that site among their candidates (at least 1), above the thin
                                      # starts and the length, below the class width; 0: as before
+    corridor = 1.0                   # (issue 226, with corridor_sites) per track of room a corridor position loses
+                                     # (corridor_room: 3 for a via in one row of sites beside it or on its line, 6 for both
+                                     # flank rows at 0.65 mm) per layer other than the pad layer: in the main model, the
+                                     # placing model's cost with the capacitors and the placeholders' count (far below
+                                     # one placeholder there); below a ball, a part and a placeholder out, above the
+                                     # tie-breakers. 0: the vias as before, the corridors reported
     ring_out = 0.0                   # (issue 211 round 4) a ground or supply ball of ring 1 with an outward via site:
                                      # each via of it at an inner corner of the field (not on the outermost row) costs
                                      # this in the first level, so that of two sites the same in everything else it
@@ -292,6 +298,23 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # mm) may keep only the side beside two empty positions free, the other side's
                                      # via then 1.5 pitches from them (ext_side; their strip takes nothing else).
                                      # Absent / false: as before
+    corridor_sites = true            # (issue 226, default true) the corridors of the footprint (find_corridors: every
+                                     # straight run of at least corridor_len empty positions with a ball on both sides
+                                     # of each) have via sites on their line: each empty position's centre (c, r, 0), as
+                                     # empty_sites, for the balls straight beside it, and the midpoint between two of them
+                                     # ((c, r, 1) along a row, (c, r, 2) along a column), fed by a diagonal dog-bone
+                                     # (0.727 mm at 0.65 mm) from its four diagonal neighbours: plane, via-only, signal,
+                                     # placeholder and track balls (not a wide = "unit" one), a pair's balls too (its two
+                                     # vias on two line sites of one kind one pitch apart: pair_adjacent). Not on a power
+                                     # channel, nor nearer than a pitch to a site reserved for another net (a supply's way
+                                     # out, planning.fanout.plan) nor its via in another net's reserved rectangle. A
+                                     # midpoint's via clashes with what is too near (B.clash), closes the strip it stands
+                                     # in on both graphs and stands at the flank of the strips beside it (line_effects);
+                                     # its dog-bone fills the pad-layer strip it crosses and closes the site it passes
+                                     # (bone_fx). The room a corridor position loses on the layers other than the pad layer
+                                     # (corridor_room) costs [cost] corridor per track and layer. false: the corridors are
+                                     # only reported (the products and the fan-out check's item `corridors`)
+    corridor_len = 3                 # (issue 226) the fewest empty positions of a corridor
     pair_gap = 0.15                 # (issue 161) the gap of a differential pair's two tracks inside the rule area:
                                      # the pair's pitch is its width (pair_width, else track_min, else the narrowest;
                                      # issue 181: never `wide`) plus this, where the strips have the room (geometry
@@ -591,7 +614,9 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "small_tight": 0.0,
         "pair_line": 20.0,               # issue 222: read only with board.toml [[pairs.class]] (a pair's two vias not in line
                                          # at right angles to the side nearest its balls)
-        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
+        "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
+                                         # pad layer (corridor_room; only where the BGA has corridors)
+        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
@@ -713,7 +738,11 @@ class Ball:
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
 
     def corner_name(self, site):
-        """NE, NW, SE, SW; an outward site (issue 161): the side it lies on, N, E, S or W."""
+        """NE, NW, SE, SW; an outward site (issue 161): the side it lies on, N, E, S or W; (issue 226) a corridor's
+        midpoint site: "m" and the way to it (mSE: south-east of the ball, half a pitch east)."""
+        if len(site) == 3 and site[2]:
+            x, y = mid_pos(site)
+            return "m" + ("N" if y < self.r else "S" if y > self.r else "") + ("W" if x < self.c else "E" if x > self.c else "")
         if len(site) == 3:
             return next(k for k, (dx, dy) in OUT.items() if (self.c + dx, self.r + dy) == tuple(site[:2]))
         return next(k for k, (di, dj) in CORNERS.items() if (self.c + di, self.r + dj) == tuple(site))
@@ -734,8 +763,11 @@ class Bga:
 
     def via_xy(self, s):
         """A via site's position: a site (i, j) of the field, or (issue 161) an outward site (c, r, 0), the lattice
-        point (c, r) one pitch beyond a ring-1 ball."""
-        return self.xy(s[0], s[1]) if len(s) == 3 else self.site_xy(*s)
+        point (c, r) one pitch beyond a ring-1 ball; (issue 226) a corridor's midpoint site (c, r, 1) / (c, r, 2), half
+        a pitch east / south of the empty position (c, r)."""
+        if len(s) == 3 and s[2]:
+            return self.xy(*mid_pos(s))
+        return self.xy(s[0], s[1]) if len(s) == 3 else self.site_xy(s[0], s[1])
 
     def is_edge(self, s):
         """Issue 161: a via site on the outermost row (outside ring 1)."""
@@ -806,7 +838,10 @@ class Bga:
 
     def feed(self, layer, site):
         """The nodes a via at `site` can start from on a layer that is not the pad layer (issue 206: a via on an empty
-        position, (c, r, 0), its own lattice point)."""
+        position, (c, r, 0), its own lattice point; issue 226: a corridor's midpoint site, the two empty positions
+        beside it on the corridor's line)."""
+        if len(site) == 3 and site[2]:
+            return list(mid_ends(site))
         if len(site) == 3:
             return [(site[0], site[1])]
         i, j = site
@@ -1347,6 +1382,10 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if isinstance(ro_, bool) or not isinstance(ro_, (int, float)) or ro_ < 0:
         raise FanError("%s: [cost] ring_out = %r (a number >= 0)" % (fan_path, ro_))
     P.cost["ring_out"] = float(ro_)
+    co_ = P.cost["corridor"]                                 # issue 226
+    if isinstance(co_, bool) or not isinstance(co_, (int, float)) or co_ < 0:
+        raise FanError("%s: [cost] corridor = %r (a number >= 0)" % (fan_path, co_))
+    P.cost["corridor"] = float(co_)
     bad = sorted(set(fan.get("pairs", {})) - set(PAIRS)) if isinstance(fan.get("pairs", {}), dict) else ["?"]
     if bad:
         raise FanError("%s: [pairs] %s: the pairs are declared in board.toml [[pairs.group]] (bases), not in fan.toml; "
@@ -1473,7 +1512,7 @@ def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
              "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites",
-             "supply"}
+             "supply", "corridor_sites", "corridor_len"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1809,14 +1848,64 @@ def _bga(P, ref, spec, geo, fan):
                              B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via", "signal", "placeholder", "track"))
                 if who:
                     B.empty_sites[(c_, r_, 0)] = who
+    # issue 226: the corridors (straight runs of at least corridor_len empty positions with balls on both sides, from the
+    # footprint) and, with corridor_sites (default true), the via sites on their line: each empty position's centre (as
+    # empty_sites, for the balls straight beside it) and the midpoint between two of them (for its four diagonal
+    # neighbours, a 0.727 mm dog-bone at 0.65 mm); a pair's balls may take them (two of one kind one pitch apart)
+    cs_ = spec.get("corridor_sites", True)
+    if not isinstance(cs_, bool):
+        raise FanError("%s: corridor_sites = %r (true or false)" % (where, cs_))
+    cl_ = spec.get("corridor_len", CORRIDOR_LEN)
+    if isinstance(cl_, bool) or not isinstance(cl_, int) or cl_ < 2:
+        raise FanError("%s: corridor_len = %r (an integer >= 2: the fewest empty positions of a corridor)" % (where, cl_))
+    B.corridor_sites, B.corridor_len = cs_, cl_
+    B.corridors = find_corridors(B, cl_)
+    B.line_sites, B.mid_sites = set(), {}
+    if cs_:
+        kind_ok = lambda q: q in B.at and B.balls[B.at[q]].kind in LINE_KINDS
+        for k_ in B.corridors:
+            for c_, r_ in k_["cells"]:
+                who = sorted({B.at[(c_ + dx, r_ + dy)] for dx, dy in OUT.values() if kind_ok((c_ + dx, r_ + dy))} |
+                             set(B.empty_sites.get((c_, r_, 0), [])))
+                if who:
+                    B.empty_sites[(c_, r_, 0)] = who
+                    B.line_sites.add((c_, r_, 0))
+            for m_ in k_["mids"]:
+                (p1, p2) = mid_ends(m_)
+                diag = [(p1[0], p1[1] - 1), (p2[0], p2[1] - 1), (p1[0], p1[1] + 1), (p2[0], p2[1] + 1)] if m_[2] == 1 else \
+                       [(p1[0] - 1, p1[1]), (p2[0] - 1, p2[1]), (p1[0] + 1, p1[1]), (p2[0] + 1, p2[1])]
+                who = sorted({B.at[q] for q in diag if kind_ok(q)})
+                if who:
+                    B.mid_sites[m_] = who
+                    B.line_sites.add(m_)
+    ch_cells = {q for ch in B.channels for q in ch["cells"]}
+    pitch_ = min(B.px, B.py)
+
+    def line_ok(b, k):
+        """Issue 226: a line site for ball b: not on a power channel; not nearer than a pitch to a via site reserved for
+        another net, nor its via in another net's reserved rectangle (planning.fanout.plan keeps a supply's way out
+        along such sites assuming vias on the field's sites alone, K271)."""
+        if k not in B.line_sites:
+            return True
+        if any(q in ch_cells for q in ((k[0], k[1]),) + (mid_ends(k) if k[2] else ())):
+            return False
+        x, y = B.via_xy(k)
+        for t, nets in B.reserved.items():
+            if nets != {b.net}:
+                tx_, ty_ = B.site_xy(*t)
+                if math.hypot(tx_ - x, ty_ - y) < pitch_ - 1e-9:
+                    return False
+        return not any(r_["net"] != b.net and math.hypot(max(r_["rect"][0] - x, 0.0, x - r_["rect"][2]),
+                                                          max(r_["rect"][1] - y, 0.0, y - r_["rect"][3])) < rad - 1e-9 for r_ in B.reserves)
     e_of = {}
-    for k_, who in sorted(B.empty_sites.items()):
+    for k_, who in sorted(B.empty_sites.items()) + sorted(B.mid_sites.items()):
         for n_ in who:
             e_of.setdefault(n_, []).append(k_)
     for b in B.balls.values():
         if b.kind == "nc":
             continue
-        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}] + e_of.get(b.name, [])
+        b.sites = [s for s in b.corners() if s not in B.closed and B.reserved.get(s, {b.net}) == {b.net}] + \
+                  [k_ for k_ in e_of.get(b.name, []) if line_ok(b, k_)]
         if b.kind == "plane" and outward and B.area_rect is not None and B.ring(b.c, b.r) == 1:
             for side, (dx, dy) in OUT.items():
                 q = (b.c + dx, b.r + dy)
@@ -1844,7 +1933,8 @@ def _bga(P, ref, spec, geo, fan):
     # via: its copper and the clearance, or its hole and the hole to copper)
     need = max(via + s, via / 2 + hole / 2 + h2c)
     B.clash = []
-    outs = sorted(set(B.out_sites) | set(B.empty_sites))      # issue 206: the empty positions' sites too
+    outs = sorted(set(B.out_sites) | set(B.empty_sites) | set(B.mid_sites))      # issue 206: the empty positions' sites
+                                                             # too; issue 226: the corridors' midpoints
     for k, o in enumerate(outs):
         ox, oy = B.via_xy(o)
         near = [(i, j) for i in range(o[0] - 1, o[0] + 3) for j in range(o[1] - 1, o[1] + 3) if 0 <= i <= B.ncol and 0 <= j <= B.nrow]
@@ -1906,7 +1996,9 @@ def _bga(P, ref, spec, geo, fan):
         neck.must(B, where)
     # what cannot work at all (a ball of a [[plane]] net without a site may be tied to a neighbour, or is listed)
     for b in B.balls.values():
-        if b.kind in ("plane", "track") and not b.sites and not (b.kind == "plane" and b.policy is not None):
+        on_ch = b.kind in ("plane", "track") and all(s in B.closed for s in b.corners()) and \
+            not [s for s in b.sites if s not in B.line_sites]          # (issue 226: whatever corridor sites it has)
+        if b.kind in ("plane", "track") and (not b.sites or on_ch) and not (b.kind == "plane" and b.policy is not None):
             raise FanError("%s: ball %s (%s) has no via site left (it lies on a power channel%s)" % (
                 where, b.name, b.net, " or in a reserved rectangle" if B.reserves else ""))
         if b.kind in ("signal", "placeholder") and not b.sites:
@@ -1982,14 +2074,18 @@ def _bga(P, ref, spec, geo, fan):
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
             B.pair_base[p[0]] = B.pair_base[n[0]] = base
-    no_e = {n for pq in B.pairs for n in pq} | {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
-    for k_ in sorted(B.empty_sites):                         # issue 206: no empty position for a pair or a wide unit
-        if no_e & set(B.empty_sites[k_]):
-            for n_ in no_e & set(B.empty_sites[k_]):
-                B.balls[n_].sites = [s for s in B.balls[n_].sites if s != k_]
-            B.empty_sites[k_] = [n_ for n_ in B.empty_sites[k_] if n_ not in no_e]
-            if not B.empty_sites[k_]:
-                del B.empty_sites[k_]
+    no_w = {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
+    no_e = {n for pq in B.pairs for n in pq} | no_w
+    for D_ in (B.empty_sites, B.mid_sites):                  # issue 206: no empty position for a pair or a wide unit;
+        for k_ in sorted(D_):                                # issue 226: a corridor's line site for a pair too
+            bad_ = (no_w if k_ in B.line_sites else no_e) & set(D_[k_])
+            if bad_:
+                for n_ in bad_:
+                    B.balls[n_].sites = [s for s in B.balls[n_].sites if s != k_]
+                D_[k_] = [n_ for n_ in D_[k_] if n_ not in bad_]
+                if not D_[k_]:
+                    del D_[k_]
+                    B.line_sites.discard(k_)
     for a, b2 in B.pairs:
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
@@ -2028,6 +2124,7 @@ def _bga(P, ref, spec, geo, fan):
     B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
     B.supplies = _supplies(B, spec.get("supply", []), where)    # issue 204 part two (planning.fanout.plan)
+    line_effects(B)                                          # issue 226: the midpoint sites in the strips
     return B
 
 
@@ -2244,6 +2341,270 @@ def empty_cross(B, name, s):
         return ((i, b.r), (i, b.r + 1))
     j = b.r + 1 if dr > 0 else b.r
     return ((b.c, j), (b.c + 1, j))
+
+
+# ---------------------------------------------------------------------------------------------------- corridors (issue 226)
+CORRIDOR_LEN = 3          # [bga.<ref>] corridor_len: the fewest empty positions of a corridor
+INNER = "\0inner"         # a layer name that is not the pad layer (the lattice graph of the other layers)
+LINE_KINDS = ("plane", "via", "signal", "placeholder", "track")      # the balls that may take a corridor's line site
+
+
+def mid_pos(s):
+    """Issue 226: a midpoint site's lattice coordinates: (c, r, 1) half a pitch east of the position (c, r), (c, r, 2)
+    half a pitch south of it."""
+    return (s[0] + 0.5, s[1]) if s[2] == 1 else (s[0], s[1] + 0.5)
+
+
+def mid_ends(s):
+    """Issue 226: the two empty positions a midpoint site lies between, (c, r) first."""
+    return ((s[0], s[1]), (s[0] + 1, s[1])) if s[2] == 1 else ((s[0], s[1]), (s[0], s[1] + 1))
+
+
+def find_corridors(B, min_len):
+    """Issue 226: the ball field's corridors, from the footprint alone: each straight run (a row or a column) of at least
+    `min_len` empty positions every one of which has a ball on both sides across the run. -> [corridor] (corridor_of)."""
+    out = []
+    for d in ("row", "col"):
+        n_line, n_along = (B.nrow, B.ncol) if d == "row" else (B.ncol, B.nrow)
+        for ln in range(n_line):
+            run = []
+            for k in range(n_along + 1):
+                c, r = (k, ln) if d == "row" else (ln, k)
+                ok = k < n_along and (c, r) not in B.at and all(
+                    q in B.at for q in (((c, r - 1), (c, r + 1)) if d == "row" else ((c - 1, r), (c + 1, r))))
+                if ok:
+                    run.append((c, r))
+                    continue
+                if len(run) >= min_len:
+                    out.append(corridor_of(B, d, run))
+                run = []
+    return out
+
+
+def corridor_of(B, d, cells):
+    """Issue 226: one corridor: {"name" (its first and last position), "dir" ("row" | "col"), "cells", "flank" (the two
+    rows of via sites beside it: north / west first), "centres" (the empty positions' sites (c, r, 0)), "mids" (the
+    midpoints between two of them, (c, r, 1) along a row, (c, r, 2) along a column), "pos": per position {"cell",
+    "sides": [its two flank sites on each side], "line": its centre and the midpoints beside it}}."""
+    (c0, r0), (c1, r1) = cells[0], cells[-1]
+    if d == "row":
+        flank = [[(i, r0) for i in range(c0, c1 + 2)], [(i, r0 + 1) for i in range(c0, c1 + 2)]]
+        mids = [(c, r0, 1) for c in range(c0, c1)]
+    else:
+        flank = [[(c0, j) for j in range(r0, r1 + 2)], [(c0 + 1, j) for j in range(r0, r1 + 2)]]
+        mids = [(c0, r, 2) for r in range(r0, r1)]
+    pos = []
+    for k, (c, r) in enumerate(cells):
+        if d == "row":
+            sides = [[(c, r), (c + 1, r)], [(c, r + 1), (c + 1, r + 1)]]
+            line = [(c, r, 0)] + ([(c - 1, r, 1)] if k else []) + ([(c, r, 1)] if k < len(cells) - 1 else [])
+        else:
+            sides = [[(c, r), (c, r + 1)], [(c + 1, r), (c + 1, r + 1)]]
+            line = [(c, r, 0)] + ([(c, r - 1, 2)] if k else []) + ([(c, r, 2)] if k < len(cells) - 1 else [])
+        pos.append({"cell": (c, r), "sides": sides, "line": line})
+    return {"name": "%s-%s" % (B.label(c0, r0), B.label(c1, r1)), "dir": d, "cells": list(cells), "flank": flank,
+            "centres": [(c, r, 0) for c, r in cells], "mids": mids, "pos": pos}
+
+
+def via_keep(B):
+    """What a via keeps from a track's edge: its pad and the clearance, or its hole and the hole to copper."""
+    R = B.rules
+    return max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
+
+
+def corridor_room(B, d, n, l, s):
+    """Issue 226: the tracks (B.track, the clearance) that fit straight along a corridor of direction d through one
+    position on a layer other than the pad layer, between the centre lines of the two ball rows beside it (open
+    ends: the balls are not on that layer): with a via in the row of sites on one side (n), on the line (l), in the
+    row on the other side (s); each piece between them by strip_cap, each via keeping via_keep. On the RK3568 U1
+    (0.65 mm, 0.09 / 0.09, via 0.30 / 0.15, hole to copper 0.2): 7 with none, 4 with one row (either side or the line),
+    1 with both side rows, 2 with a side row and the line, 0 with all three."""
+    p = B.py if d == "row" else B.px
+    keep = via_keep(B)
+    pts = [(-p, None)] + ([(-p / 2, keep)] if n else []) + ([(0.0, keep)] if l else []) + ([(p / 2, keep)] if s else []) + [(p, None)]
+    return sum(strip_cap(b - a, B.track, B.rules["clearance"], [k for k in (ka, kb) if k is not None])
+               for (a, ka), (b, kb) in zip(pts, pts[1:]))
+
+
+def room_terms(B, d):
+    """Issue 226: corridor_room's loss (the room with no via less the room) as a sum over the subsets T of {n, l, s}
+    (n, l, s the indexes 0, 1, 2) of c_T times "every via kind of T is there" (Moebius inversion of the loss table):
+    -> {T (a sorted tuple): c_T}, the zero ones left out. RK3568 U1: n, l, s 3 each, (n, l) and (l, s) -1."""
+    full = corridor_room(B, d, 0, 0, 0)
+    loss = {}
+    for T in itertools.chain.from_iterable(itertools.combinations(range(3), k) for k in range(4)):
+        loss[T] = full - corridor_room(B, d, *(int(i in T) for i in range(3)))
+    out = {}
+    for T in loss:
+        if not T:
+            continue
+        c = sum((-1) ** (len(T) - len(U)) * loss[U] for k in range(len(T) + 1) for U in itertools.combinations(T, k))
+        if c:
+            out[T] = c
+    return out
+
+
+def _bbox_dist(p, pts):
+    x0, x1 = min(q[0] for q in pts), max(q[0] for q in pts)
+    y0, y1 = min(q[1] for q in pts), max(q[1] for q in pts)
+    dx, dy = max(x0 - p[0], 0.0, p[0] - x1), max(y0 - p[1], 0.0, p[1] - y1)
+    return math.hypot(dx, dy), (x0 < p[0] < x1 and y0 < p[1] < y1)
+
+
+def line_effects(B):
+    """Issue 226: what a via on a corridor's midpoint site does to the strips of both graphs, from the rules. Its via
+    stands in the strip of the edge between the two empty positions it lies between (the other layers) and of the
+    pad-layer edge between those two positions: those edges are closed; any other strip whose room (across: between its
+    two flank obstacles; along: between its two nodes) the via comes nearer to than a track's centre keeps from it
+    (via_keep + half the track) counts it as an obstacle at its nearer flank (a strip across the corridor beside it:
+    its flank site there clashes with it and holds no via of its own; on the pad layer the empty position beside it
+    stands as a pad would). -> B.line_fx {site: {"in_closed", "pad_closed": [edges], "in_stand", "pad_stand": [(edge,
+    flank index)]}}; B.stand {kind ("in" | "pad"): {edge: [[sites], [sites]]}} the same by edge."""
+    B.line_fx, B.stand = {}, {"in": collections.defaultdict(lambda: [[], []]), "pad": collections.defaultdict(lambda: [[], []])}
+    if not getattr(B, "mid_sites", None):
+        return
+    keep = via_keep(B) + B.track / 2
+    for kind, L in (("in", INNER), ("pad", B.pad_layer)):
+        edges = set(B.edges(L))
+        pos = B.site_xy if kind == "pad" else B.xy
+        fpos = B.xy if kind == "pad" else B.site_xy
+        for m in sorted(B.mid_sites):
+            M_ = B.via_xy(m)
+            (a, b) = mid_ends(m)
+            if kind == "in":
+                closed = (a, b)
+            else:                                            # the pad-layer edge between the two positions
+                closed = ((b[0], b[1]), (b[0], b[1] + 1)) if m[2] == 1 else ((b[0], b[1]), (b[0] + 1, b[1]))
+            fx = B.line_fx.setdefault(m, {"in_closed": [], "pad_closed": [], "in_stand": [], "pad_stand": []})
+            mx, my = mid_pos(m)
+            for i in range(int(math.floor(mx)) - 2, int(math.floor(mx)) + 4):
+                for j in range(int(math.floor(my)) - 2, int(math.floor(my)) + 4):
+                    for e in (((i, j), (i + 1, j)), ((i, j), (i, j + 1))):
+                        if e not in edges:
+                            continue
+                        fl, _ = B.flank(L, *e)
+                        F = [fpos(*q) for q in fl]
+                        dist, inside = _bbox_dist(M_, [pos(*e[0]), pos(*e[1])] + F)
+                        if e == closed or inside:
+                            fx[kind + "_closed"].append(e)
+                        elif dist < keep - 1e-9:
+                            d0, d1 = (math.hypot(M_[0] - f[0], M_[1] - f[1]) for f in F)
+                            for k in ((0,) if d0 < d1 - 1e-9 else (1,) if d1 < d0 - 1e-9 else (0, 1)):
+                                fx[kind + "_stand"].append((e, k))
+                                B.stand[kind][e][k].append(m)
+
+
+def stand_list(B, L, e):
+    """Issue 226: the corridor midpoint sites that stand in for each flank of strip e of layer L ([[sites], [sites]]) or
+    None."""
+    st = (getattr(B, "stand", None) or {}).get("pad" if L == B.pad_layer else "in", {})
+    return st.get(e) if st else None
+
+
+def stand_at(B, L, e, have):
+    """Issue 226: per flank of strip e, does a corridor midpoint's via (have: a set of sites) stand in for it."""
+    st = stand_list(B, L, e)
+    return [bool(st and any(m in have for m in st[i])) for i in range(2)]
+
+
+def flank_count(B, L, e, have):
+    """Issue 226: how many flanks of strip e of a layer other than the pad layer hold a via (have: a set of sites): its
+    flank site, or a corridor midpoint that stands in for it."""
+    fl, _ = B.flank(L, *e)
+    st = stand_at(B, L, e, have)
+    return sum(1 for i, k in enumerate(fl) if k in have or st[i])
+
+
+def _seg_x(a, b, c, d):
+    """The parameters (t on a-b, u on c-d) where two segments meet, or None (parallel or apart)."""
+    rx, ry, sx, sy = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]
+    den = rx * sy - ry * sx
+    if abs(den) < 1e-12:
+        return None
+    t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den
+    u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den
+    return (t, u) if -1e-9 <= t <= 1 + 1e-9 and -1e-9 <= u <= 1 + 1e-9 else None
+
+
+def bone_width(B, b):
+    """The dog-bone's width of ball b: `bone` for a supply or ground ball (else the area's narrowest), the track else."""
+    if b.kind in ("plane", "track"):
+        return B.draw["bone"] or B.rules["track"]
+    return B.track
+
+
+def bone_fx(B, name, s):
+    """Issue 226: the pad-layer edges a dog-bone from ball `name` to the line site s crosses (no other track passes
+    them) and the pad-layer nodes it passes nearer than a track's centre keeps from it (closed): a midpoint's 0.727 mm
+    diagonal bone crosses the strip between its ball and the empty position beside it and passes 0.145 mm from the
+    flank site there. -> (edges, nodes). A centre site: data.empty_cross alone (as issue 206)."""
+    if not s[2]:
+        return [empty_cross(B, name, s)], []
+    cache = B.__dict__.setdefault("_bone_fx", {})
+    if (name, s) in cache:
+        return cache[name, s]
+    b = B.balls[name]
+    A, Z = B.xy(b.c, b.r), B.via_xy(s)
+    near = bone_width(B, b) / 2 + B.rules["clearance"] + B.track / 2
+    edges, nodes = [], []
+    for e in B.edges(B.pad_layer):
+        pa, pb = B.site_xy(*e[0]), B.site_xy(*e[1])
+        if max(pa[0], pb[0]) < min(A[0], Z[0]) - B.px or min(pa[0], pb[0]) > max(A[0], Z[0]) + B.px or \
+                max(pa[1], pb[1]) < min(A[1], Z[1]) - B.py or min(pa[1], pb[1]) > max(A[1], Z[1]) + B.py:
+            continue
+        hit = _seg_x(A, Z, pa, pb)
+        if hit is not None and hit[0] < 1 - 1e-6:
+            edges.append(e)
+    for i in range(min(b.c, int(s[0])) - 1, max(b.c, int(s[0])) + 3):
+        for j in range(min(b.r, int(s[1])) - 1, max(b.r, int(s[1])) + 3):
+            if not (0 <= i <= B.ncol and 0 <= j <= B.nrow):
+                continue
+            q = B.site_xy(i, j)
+            dx, dy = Z[0] - A[0], Z[1] - A[1]
+            t = max(0.0, min(1.0, ((q[0] - A[0]) * dx + (q[1] - A[1]) * dy) / (dx * dx + dy * dy)))
+            if math.hypot(q[0] - A[0] - t * dx, q[1] - A[1] - t * dy) < near - 1e-9:
+                nodes.append((i, j))
+    cache[name, s] = (sorted(edges), sorted(nodes))
+    return cache[name, s]
+
+
+def pair_adjacent(B, s):
+    """Issue 222 / 226: the via sites a pair's other via may take beside site s: a field site's four orthogonal
+    neighbours; a corridor's line site the next line site of its kind one pitch along the line (two centres, or two
+    midpoints, 0.65 mm apart at 0.65 mm: EVB1's PCIE20_REFCLK)."""
+    if len(s) == 2:
+        return [(s[0] + d0, s[1] + d1) for d0, d1 in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    line = getattr(B, "line_sites", ())
+    if s not in line:
+        return []
+    steps = ((1, 0), (-1, 0), (0, 1), (0, -1)) if not s[2] else (((1, 0), (-1, 0)) if s[2] == 1 else ((0, 1), (0, -1)))
+    return [q for q in ((s[0] + d0, s[1] + d1, s[2]) for d0, d1 in steps) if q in line]
+
+
+def corridor_record(B, vias, ports=None):
+    """Issue 226: the corridors with the vias of an assignment ({site: net}): per corridor its via rows (side, line,
+    other side: the vias in each), the vias, the room by corridor_room per position (the other layers, vias alone) and
+    its sum; and the totals. ports: unused."""
+    out, tot = [], {"corridors": len(getattr(B, "corridors", ())), "vias": 0, "room": 0, "two_rows": 0, "line_vias": 0}
+    for k in getattr(B, "corridors", ()):
+        sides = [[s for s in k["flank"][0] if s in vias], [s for s in k["flank"][1] if s in vias]]
+        line = [s for s in k["centres"] + k["mids"] if s in vias]
+        per = []
+        for p in k["pos"]:
+            n_ = any(s in vias for s in p["sides"][0])
+            s_ = any(s in vias for s in p["sides"][1])
+            l_ = any(s in vias for s in p["line"])
+            per.append(corridor_room(B, k["dir"], n_, l_, s_))
+        rows = sum(1 for x in (sides[0], line, sides[1]) if x)
+        rec = {"name": k["name"], "dir": k["dir"], "positions": len(k["cells"]), "rows": rows,
+               "vias": {"side0": len(sides[0]), "line": len(line), "side1": len(sides[1])},
+               "line_sites": [list(s) for s in line], "room": per, "room_sum": sum(per)}
+        out.append(rec)
+        tot["vias"] += len(sides[0]) + len(line) + len(sides[1])
+        tot["line_vias"] += len(line)
+        tot["room"] += sum(per)
+        tot["two_rows"] += int(bool(sides[0]) and bool(sides[1]))
+    return out, tot
 
 
 def ball_joins(B):
