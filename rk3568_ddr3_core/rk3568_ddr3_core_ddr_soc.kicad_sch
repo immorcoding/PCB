@@ -2007,7 +2007,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "rk3568_ddr3_core:RK_0402"
+		(property "Footprint" "rk3568_ddr3_core:RK_0201"
 			(at 18.542 50.8 90)
 			(hide yes)
 			(show_name no)
@@ -2052,6 +2052,17 @@
 			)
 		)
 		(property "ki_fp_filters" "R_*"
+			(at 20.32 50.8 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Source" "Package follows Rockchip EVB1 schematic (p. 11 R1100) and AIoT reference (p. 12 R1100)"
 			(at 20.32 50.8 0)
 			(hide yes)
 			(show_name no)

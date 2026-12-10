@@ -83,7 +83,7 @@ pads = 96
 
 # The passives' land patterns: Rockchip's, measured on the two official boards (issue 97, stage 2 revision; the user
 # 2026-12-03: board-library footprints with Rockchip's land, tool ticket 143; OPEN.md #42). Named by size, not "C_":
-# the same land serves the 0402 resistors R1-R7. 3D model: the stock capacitor of the same size (resistors show a
+# the same land serves the 0402 resistors R1, R2, R4-R7 (R3 is 0201 as on EVB1 / AIoT). 3D model: the stock capacitor of the same size (resistors show a
 # capacitor body in the 3D view). The hand-drawn BGA-636 stays hand-drawn (docs/tools.md K81: its die_length lines).
 [[footprints.made]]
 name = "RK_0603"
