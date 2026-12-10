@@ -354,7 +354,8 @@ def build(P, B):
         b = B.balls[n]
         if b.kind in ("signal", "placeholder") and b.pin and "site" in b.pin:
             pinned[tuple(b.sites[0])] = (n, b.net)
-    all_sites = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1) if (i, j) not in B.closed] + sorted(B.out_sites) + sorted(B.empty_sites)
+    all_sites = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1) if (i, j) not in B.closed] + sorted(B.out_sites) + \
+        sorted(B.empty_sites) + sorted(getattr(B, "mid_sites", {}))          # issue 226: a corridor's midpoints too
     site_xy = {s: B.via_xy(s) for s in all_sites}
     by_cell = collections.defaultdict(list)                  # a coarse index of the sites, one pitch per bucket
     for s, (x, y) in site_xy.items():
