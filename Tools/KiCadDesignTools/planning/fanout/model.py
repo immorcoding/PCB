@@ -242,10 +242,11 @@ class Lp:
                 self.rows.append(m), self.cols.append(v), self.vals.append(k)
         self.lo.append(lo), self.hi.append(hi)
 
-    def solve(self, limit, seed, threads, abs_gap, hard=None):
+    def solve(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
-        same solve, only stopped from outside when it overruns)."""
+        same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
+        off (K285: it called a feasible placing model infeasible)."""
         if hard is None:
             hard = float(limit) >= HARD_MIN
         n, m = len(self.lb), len(self.lo)
@@ -253,7 +254,7 @@ class Lp:
         t = time.time()
         args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
                 {"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
-                 "random_seed": int(seed), "threads": int(threads)})
+                 "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False})})
         res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
@@ -1570,6 +1571,7 @@ LNS_FREE = 15           # issue 186: a type's neighbourhood with more placed cap
 LNS_PER_TYPE = 8        # issue 186: insertions tried per short type (its cheapest candidates, at least a pitch apart)
 LNS_TRIES = 40          # issue 186: neighbourhood solves at most (per placing model)
 LNS_BUDGET = 180.0      # issue 186: seconds of all neighbourhood solves of one placing model together
+LNS_FACTOR = 2.0        # issue 186: ... and at most this many times the placing model's limit
 POLISH_BUDGET = 120.0   # issue 186: seconds of all cost windows together
 CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
 CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
@@ -1591,7 +1593,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     tried = set()
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
     t0 = time.time()
-    budget = min(LNS_BUDGET, 2.0 * limit)                   # issue 186: twice the placing model's limit at most
+    budget = min(LNS_BUDGET, LNS_FACTOR * limit)            # issue 186: twice the placing model's limit at most
     while tries < LNS_TRIES and time.time() - t0 < budget:
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
@@ -1693,6 +1695,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         for v in capv:
             M.ub[v] = 0.0
         x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True)
+        if i0["status"] == 2:                                # issue 228 (K285): HiGHS's presolve called it infeasible
+            steps.append(dict(i0, step="supply"))           # with this objective (feasible with none): once more
+            x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, presolve=False)     # without it
+            i0 = dict(i0, presolve=False)
         for v, ub in old_ub.items():
             M.ub[v] = ub
         steps.append(dict(i0, step="supply"))
@@ -3197,6 +3203,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
+    B._least_dead = False                                         # issue 228: see placeholders()
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -3622,7 +3629,9 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
-        if raw2 is not None and (info["status"] == 0 or after):
+        if getattr(B, "_least_dead", False):              # issue 228: an earlier one of this BGA ran out of time unkept
+            least["status"] = "skipped: the first one ended at its time limit and was not kept"
+        elif raw2 is not None and (info["status"] == 0 or after):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
                                  least=dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
                                             **({"dear_pad": sorted(starved)} if starved else {})))
@@ -3648,6 +3657,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                     least["ties_seconds"] = info4["seconds"]
                     if raw4 is not None:
                         res["ties"] = info4.get("ties", res["ties"])
+            if least["kept"] == "count" and info3["status"] == 1 and not after:
+                B._least_dead = True                         # (the cells rounds' placeholders' levels skip it)
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
@@ -4628,6 +4639,9 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         return placed_, pinfo_, pl, ch, hd
     placed, pinfo, plan, chosen, held = take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
+    # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
+    # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
+    t_b = time.time() if local else t0
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
@@ -4656,7 +4670,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             _say("parts round %s: %s" % (rnd, {k: row[k] for k in ("placed", "out", "of", "lost", "placeholders") if k in row}))
         glost = [n for n in glost if n not in unresolved]    # a placeholder no part keeps out: left to its level
         X = lost[0] if lost else (glost[0] if glost else None)
-        if X is None or rnd == P.caps["rounds"] or time.time() - t0 >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
+        if X is None or rnd == P.caps["rounds"] or time.time() - t_b >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
             break
