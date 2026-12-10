@@ -2635,9 +2635,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if U:
             row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
+    for pq in B.pairs if B.pair_cls else ():                 # issue 222: a class pair's two balls out together or not at
+        if pq[0] in on and pq[1] in on:                      # all (r2: the paths kept L25 and lost M25, EDP_TX_AUX)
+            M.con([(slack[pq[0]], 1.0), (slack[pq[1]], -1.0)], 0.0, 0.0)
     for pq in pl:                                            # issue 222: a strict pair leaves as one unit or stays in
         if pair_strict(B, *pq):
-            M.con([(slack[pq[0]], 1.0), (slack[pq[1]], -1.0)], 0.0, 0.0)
             M.con([(v, 1.0) for v in (U["mm"].get(pq, {}) if U else {}).values()] + [(slack[pq[0]], 1.0)], 1.0, 1.0)
     # issue 206: the lattice points of the vias on empty positions a track starts from (one track out, nothing through)
     estart = {(B.balls[n]._site[0], B.balls[n]._site[1]) for n in movers
