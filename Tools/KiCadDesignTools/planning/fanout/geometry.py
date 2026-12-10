@@ -670,6 +670,7 @@ def _draw_bga(P, B, D, pick=False):
                 pw_of[n_], lp_of[n_], gap_of[n_] = gi(c_["width"]), gi(c_["width"]) + gi(c_["gap"]), gi(c_["gap"])
     pair_own = pair_own or bool(lp_of)
     offset_at = {}                                           # issue 222: ball -> how far its lead starts off its pad / via centre
+    pair_narrow = {}                                         # issue 222 (round 3): ball -> its length at the narrowest width
     kept = collections.defaultdict(set)                      # layer -> the pair units at their pitch (frozensets)
     # issue 177: a lane that misses the width it wants (`wide`, a [[track]] width) at a pad or via by at most
     # [geometry] lane_shift moves away from it where the other side has the room (model.cell_jams: "shift" False)
@@ -937,6 +938,12 @@ def _draw_bga(P, B, D, pick=False):
                                 tries[t_] = [g_ if pairs_here[k] else g_ - (old[k] + old[k + 1] + 1) // 2 + (new[k] + new[k + 1] + 1) // 2
                                              for k, g_ in enumerate(tries[t_])]
                                 widths[t_] = new
+                        if any(who.get(k) in pw_of and pw_of[who.get(k)] > w for k in range(n_tracks)):
+                            # issue 222 (round 3): a class pair's track that must pass where its width does not fit (one
+                            # track between two vias on adjacent sites) at the narrowest width there, as the official
+                            # boards do; the width step narrows that stretch alone and reports its length
+                            tries.append([p_lane if pr else (w + w + 1) // 2 + p_lane - w for pr in pairs_here])
+                            widths.append([w] * n_tracks)
                         ext_ab = None                            # issue 206: the side beside empty positions
                         if small_lane and n_tracks == 1 and who.get(0) in small_lane and \
                                 int(a_there) + int(b_there) <= data.max_vias(B, B.balls[who[0]].width, mm(2 * h)):
@@ -1457,8 +1464,30 @@ def _draw_bga(P, B, D, pick=False):
             if owner in prefw:
                 continue
             if owner.startswith("pair:"):                    # issue 167: a pair unit's track at pair_width (181: any
-                for net, a, b2 in its:                       # pair's track at its one width)
-                    segs.append(Seg(net, L, a, b2, pw_of.get(owner[5:], pw) if owner[5:] in in_pair else pwid, "lead", owner[5:]))
+                nm_ = owner[5:]                              # pair's track at its one width)
+                Wp = pw_of.get(nm_, pw) if nm_ in in_pair else pwid
+                if nm_ in pw_of and Wp > w:                  # issue 222 (round 3): narrowest where a via is too near
+                    for net, a, b2 in its:
+                        steps = max(abs(b2[0] - a[0]), abs(b2[1] - a[1]))
+                        near_ = []
+                        for kind, pos, rad, onet, _ in pix.near(_box(a, b2, Wp + rvia + h2c + s)):
+                            if kind != "pad" and onet != net:
+                                iv = _near_circle(a, b2, pos, max(rvia + s, rhole + h2c) + Wp / 2.0 + 1)
+                                if iv:
+                                    near_.append(iv)
+                        if not near_ or not steps:
+                            segs.append(Seg(net, L, a, b2, Wp, "lead", nm_))
+                            continue
+                        unit_ = math.hypot(b2[0] - a[0], b2[1] - a[1]) / steps
+                        for k0, k1, is_w in _pieces(steps, unit_, near_, Wp, max(min_seg, 1), max(min_seg, 1)):
+                            pa = (a[0] + (b2[0] - a[0]) * k0 // steps, a[1] + (b2[1] - a[1]) * k0 // steps)
+                            pb = (a[0] + (b2[0] - a[0]) * k1 // steps, a[1] + (b2[1] - a[1]) * k1 // steps)
+                            segs.append(Seg(net, L, pa, pb, Wp if is_w else w, "lead", nm_))
+                            if not is_w:
+                                pair_narrow[nm_] = pair_narrow.get(nm_, 0) + math.hypot(pb[0] - pa[0], pb[1] - pa[1])
+                    continue
+                for net, a, b2 in its:
+                    segs.append(Seg(net, L, a, b2, Wp, "lead", nm_))
                 continue
             if not W:
                 emit(owner, its, [[(0, st, False)] for st, _ in geo_], W)
@@ -1909,7 +1938,7 @@ def _draw_bga(P, B, D, pick=False):
         runs_ = [lead_runs(q) for q in (p, n)]
         rec["widths"] = [[mm(x) for x, _ in r_] for r_ in runs_]
         for q, r_ in zip((p, n), runs_):
-            if len(r_) > 1:
+            if len(r_) > 1 and not (q in pair_narrow and {x for x, _ in r_} <= {w, pw_of.get(q)}):   # (222: narrowed, listed)
                 problem("steps", "pair %s: the track of %s changes its width %d times (%s)" % (
                     rec["pair"], q, len(r_) - 1, " -> ".join("%g" % mm(x) for x, _ in r_)), leads[q][0], r_[1][1], [q])
         if (p, n) in unit:                                   # issue 160: the lone lengths as drawn, what lies between
@@ -1935,6 +1964,7 @@ def _draw_bga(P, B, D, pick=False):
                         rec["reach"] = mm(edge_ - (got[2][0] * dx_ + got[2][1] * dy_))
             if p in (getattr(B, "pair_cls", None) or {}):             # issue 222: the outer lead's start off its centre
                 rec["offset"] = {q: mm(offset_at[q]) for q in (p, n) if q in offset_at}
+                rec["narrowed"] = {q: mm(pair_narrow[q]) for q in (p, n) if pair_narrow.get(q)}     # round 3
         pairs.append(rec)
     # ---- the product
     tracks = []

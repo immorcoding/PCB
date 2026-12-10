@@ -795,7 +795,7 @@ def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
             d = min((math.hypot(g[1][0] - vs[0][1][0], g[1][1] - vs[0][1][1]) for g in gnd), default=None)
             rec["gnd_via"].append(r4(d) if d is not None else None)
     rec["vias"] = sites
-    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1:
+    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1 and not cls["late"]:
         why.append("vias on sites %s and %s, not adjacent" % (sites[0], sites[1]))
     leads = [_lead(cu, B.balls[q].net, layer, ("p", cu.pad_key[id(pads[q])]), rect) for q in (p, n)]
     if leads[0] and leads[1]:
@@ -1246,7 +1246,10 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
                 if x.small and P.solve["small_first"] in ("must", "lanes"):     # issue 188, fifth round: widen_small's pieces
                     second_exit = True
-                if (n > 1 and not second_exit) or (n and in_pair):      # issue 181: a pair's track keeps one width
+                cls_ = B.pair_cls.get(name) or next((B.pair_cls[a_] for a_, b_ in B.pairs if b_ == name and a_ in B.pair_cls), None)
+                if n and cls_ is not None and cls_.get("own") and {r4(r[0]) for r in runs} <= {r4(cls_["width"]), r4(B.rules["track"])}:
+                    pass                                         # issue 222 (round 3): narrowed to the narrowest, listed
+                elif (n > 1 and not second_exit) or (n and in_pair):    # issue 181: a pair's track keeps one width
                     fail["steps"].append({"ball": name, "net": x.net, "layer": L, "changes": n, "widths": [r4(r[0]) for r in runs],
                                           "pos": pt(runs[1][2])})
     for e in pair_info:                                          # issue 181: the widths of the pair's two tracks

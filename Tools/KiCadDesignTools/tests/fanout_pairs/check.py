@@ -115,8 +115,8 @@ def main():
         gpr = {r["pair"]: r for r in G["pairs"]}
         for name, r in sorted(pr.items()):
             g = gpr.get(name, {})
-            info.append("%s %s %s %s vias %s why %s %s reach %s off %s unc %s" % (name, r.get("class"), r["layer"], r["side"], r.get("vias"), r["why"], r.get("lost_why"),
-                                                                     g.get("reach"), g.get("offset"), g.get("uncoupled")))
+            info.append("%s %s %s %s vias %s why %s %s reach %s off %s unc %s narrowed %s" % (name, r.get("class"), r["layer"], r["side"], r.get("vias"), r["why"], r.get("lost_why"),
+                                                                                  g.get("reach"), g.get("offset"), g.get("uncoupled"), g.get("narrowed")))
             if r.get("fail"):
                 bad.append("%s fails: %s" % (name, r["fail"]))
             if r["layer"] not in ("L1", "L6") or not r["side"]:
@@ -133,6 +133,9 @@ def main():
                 bad.append("%s: the pitch not reached inside the field (reach %s)" % (name, g.get("reach")))
         if name and "A" in gpr and not gpr["A"].get("offset"):
             bad.append("A: the ring-1 lead starts on its pad's centre")
+        for name in ("A", "DC", "UD"):                       # round 3: narrowed only between two vias
+            if (gpr.get(name) or {}).get("narrowed"):
+                bad.append("%s narrowed %s" % (name, gpr[name]["narrowed"]))
         w = pr.get("W", {})
         v = w.get("vias") or [None, None]
         if w.get("layer") != "L6" or not (v[0] and v[1]) or abs(v[0][0] - v[1][0]) + abs(v[0][1] - v[1][1]) != 1:

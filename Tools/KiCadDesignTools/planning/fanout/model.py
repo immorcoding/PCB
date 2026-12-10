@@ -570,7 +570,7 @@ def _pair_vias(M, B, z, w, least=False):
     for (n, s_, L), var in z.items():
         by[n, L][s_] = var
     for p, q in B.pairs:
-        if p not in B.pair_cls:
+        if p not in B.pair_cls or B.pair_cls[p]["late"]:      # (round 3: a `late` pair's vias anywhere of its own)
             continue
         for L in B.balls[p].layers:
             zp, zq = by.get((p, L), {}), by.get((q, L), {})
@@ -1841,7 +1841,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                                  if not (sfix and f in sfix["nodes"].get(L, ()))]     # issue 188: a small supply's node
         lim = {pq: pair_limit(B, pq[0], L) for pq in here} if B.pair_cls else P.pairs["uncoupled"]       # issue 222
         units[L] = _pair_units(M, B, L, here, starts, {pq: w["split"] for pq in here}, B.join, lone=w["length"] * min(B.px, B.py),
-                               limit=lim, long={pq: w["split"] / 2 for pq in here}, squeeze=v if B.pair_cls and L != pad else None)
+                               limit=lim, long={pq: w["split"] / 2 for pq in here})
     for pq in soft:
         if w["split"] and any(pq in U["mm"] for U in units.values()):
             for var in ([t[pq[0]]] if pq[0] in t else []) + [var for (n, s, L), var in z.items() if n == pq[0]]:
@@ -2605,8 +2605,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         lim = {pq: pair_limit(B, pq[0], L) for pq in pl} if B.pair_cls else P.pairs["uncoupled"]        # issue 222
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
                         {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
-                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl},
-                        squeeze=frozenset(vias) if B.pair_cls and L != B.pad_layer else None)
+                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl})
     if force is not None:
         if not U or force not in U["mm"]:
             return "join"
