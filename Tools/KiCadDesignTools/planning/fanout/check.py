@@ -795,7 +795,7 @@ def pair_class(B, cu, rec, layer, side, rect, at, pads, fails):
             d = min((math.hypot(g[1][0] - vs[0][1][0], g[1][1] - vs[0][1][1]) for g in gnd), default=None)
             rec["gnd_via"].append(r4(d) if d is not None else None)
     rec["vias"] = sites
-    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1 and not cls["late"]:
+    if sites[0] and sites[1] and abs(sites[0][0] - sites[1][0]) + abs(sites[0][1] - sites[1][1]) != 1:
         why.append("vias on sites %s and %s, not adjacent" % (sites[0], sites[1]))
     leads = [_lead(cu, B.balls[q].net, layer, ("p", cu.pad_key[id(pads[q])]), rect) for q in (p, n)]
     if leads[0] and leads[1]:

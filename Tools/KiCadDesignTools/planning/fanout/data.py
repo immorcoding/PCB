@@ -555,7 +555,8 @@ orthogonally adjacent via sites (each its own ball's corner; in line at right an
 preferred, [cost] pair_line); a unit takes `k` narrow tracks of a strip, the pair's room (2 width + gap) in narrow
 tracks: 2 where the pair fits beside one via, else rounded up (pair_k; 2 for a class without numbers of its own);
 a unit never passes between two vias on adjacent sites; a single track of the pair that must is drawn there at the
-narrowest width, that stretch alone, its length reported (geometry). A `late` pair's two vias need not be adjacent.
+narrowest width, that stretch alone, its length reported (geometry). A `late` pair's vias are adjacent like any
+other pair's (late frees only the coupling distance; round 3 freed them too: K277).
 Spare / placeholder pairs (issue 188 D)
 leave as units or not at all in the placeholders' level (a strict unit); `late` ones are units where they can.
 """

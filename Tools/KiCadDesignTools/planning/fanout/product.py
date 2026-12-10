@@ -527,7 +527,7 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
                 rec["fail"].append("split by side")
             if L is not None and L not in cls["layers"]:
                 rec["fail"].append("layer %s not of class %s" % (L, cls["name"]))
-            if v0 and v1 and abs(v0[0] - v1[0]) + abs(v0[1] - v1[1]) != 1 and not cls["late"]:
+            if v0 and v1 and abs(v0[0] - v1[0]) + abs(v0[1] - v1[1]) != 1:
                 rec["fail"].append("vias not on adjacent sites")
             if L is not None and not rec["unit"] and not cls["late"]:
                 rec["fail"].append("not one unit: %s" % (rec["why"] or "?"))

@@ -570,7 +570,7 @@ def _pair_vias(M, B, z, w, least=False):
     for (n, s_, L), var in z.items():
         by[n, L][s_] = var
     for p, q in B.pairs:
-        if p not in B.pair_cls or B.pair_cls[p]["late"]:      # (round 3: a `late` pair's vias anywhere of its own)
+        if p not in B.pair_cls:                              # (round 4: a `late` pair's too; late frees only the coupling)
             continue
         for L in B.balls[p].layers:
             zp, zq = by.get((p, L), {}), by.get((q, L), {})
