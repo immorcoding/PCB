@@ -87,6 +87,11 @@ def solver_python():
 def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
     """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out`."""
     P = data.load(board_dir, fan)
+    if not quiet:                                            # issue 222: the pairs found, with their classes
+        for ref, B in P.bgas.items():
+            if B.pair_cls:
+                print("%s: %d differential pairs: %s" % (ref, len(B.pairs), ", ".join(
+                    "%s %s/%s (%s)" % (B.pair_base[p], p, q, B.pair_cls[p]["name"]) for p, q in B.pairs)))
     out = out or P.home
     os.makedirs(out, exist_ok=True)
     limit = float(time if time is not None else P.solve["time"])
@@ -130,7 +135,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values())
                + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
                for D in prod["bga"].values())
-    code = 3 if problems else 1 if left else 0
+    pfail = sum(1 for D in prod["bga"].values() for r in D.get("pairs", []) if r.get("fail"))    # issue 222
+    code = 3 if problems else 1 if left or pfail else 0
     if not quiet:
         for ref, D in prod["bga"].items():
             T = D["totals"]
@@ -151,6 +157,9 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                 print("  fill %s: %d vias added (%d -> %d), 2 x 2 block centres with a via %d -> %d of %d; not filled %s" % (
                     net, s["added"], s["before"], s["after"], s["blocks_before"], s["blocks_after"], s["blocks"],
                     ", ".join("%s %d" % kv for kv in s["not"].items()) or "none"))
+            for r in D.get("pairs", []):                     # issue 222: a pair that fails, and why
+                if r.get("fail"):
+                    print("  pair %s (%s / %s, %s): %s" % (r["pair"], r["balls"][0], r["balls"][1], r["class"], "; ".join(r["fail"])))
             if D["left"]:
                 print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
         for p in problems:
