@@ -758,6 +758,19 @@ def cap_fix(C, chosen):
         for q, allowed in r["forbid"].items():
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
+    own, tch = collections.Counter(), collections.Counter()  # issue 220 (round 3): pads over a via site of their net
+    for k in chosen:                                         # that is no part's own: more than per_via of them, and no
+        r = C.cands[k]                                       # via of that net may stand there (the placing model keeps
+        T = C.types[r["type"]]                               # the others, _place_caps)
+        own[tuple(r["gnd"]["site"]), T["gnd"], "ground"] += 1
+        if r["rail"]["site"] is not None:
+            own[tuple(r["rail"]["site"]), T["rail"], "rail"] += 1
+        for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
+            for q in (r.get("touch") or {}).get(role, ()):
+                tch[tuple(q), net, key] += 1
+    for (q, net, key), n_ in sorted(tch.items()):
+        if not own.get((q, net, key)) and n_ > (getattr(C, "per_via", None) or {}).get(key, 1) and q in fix["closed"]:
+            fix["closed"][q] = fix["closed"][q] - {net}
     fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
     fix["pairs"] = set()                                     # issue 213 (A): a part's supply via and its own ground via
     for k in chosen:
@@ -1240,19 +1253,36 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     M = Lp()
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
+    wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / placeholder
+    hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
-    if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part
-        rails = {T["rail"] for T in caps.types}
+    if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part;
+        # issue 220 (A1): every via-only ball takes part (not only a rail's), with "at least one" when the count without
+        # capacitors gave it a via (B._wayout, _caps); (A2) so does each real signal ball that count gave a via site, and
+        # each required placeholder the placeholders' count gave one as a gain (WAYOUT_GAIN per ball): the forbid rows
+        # of _place_caps then keep a part off the last site of any of them
+        wo = getattr(B, "_wayout", None) or {}
+        wneed, ghost = set(wo.get("real", ())), set(wo.get("ghost", ()))
         for b in B.balls.values():
-            if b.kind == "via" and b.net in rails:
+            if b.kind == "via":
                 row = []
                 for s in b.sites:
                     a[b.name, s] = M.var(integer=True, gain=1.0)
                     row.append((a[b.name, s], 1.0))
                     site_terms[s].append((a[b.name, s], 1.0))
                 if row:
-                    M.con(row, -INF, 1.0)
+                    M.con(row, 1.0 if b.name in wneed else -INF, 1.0)
+            elif (b.name in wneed and b.kind == "signal") or b.name in ghost:
+                row = []
+                for s in b.sites:
+                    wv[b.name, s] = M.var(integer=True)
+                    row.append((wv[b.name, s], 1.0))
+                    site_terms[s].append((wv[b.name, s], 1.0))
+                    if b.name in ghost:
+                        hold.append((wv[b.name, s], WAYOUT_GAIN))
+                if row:
+                    M.con(row, 1.0 if b.name in wneed else -INF, 1.0)
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             continue
@@ -1299,10 +1329,10 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _diagonals(M, B, tx, site_terms, u)
     for s, terms in site_terms.items():
         M.con(terms, -INF, 0.0 if lfix is not None and s in lfix["free"] else 1.0)
-    _one_side(M, B, site_terms, u, a)                        # issue 196
+    _one_side(M, B, site_terms, u, a, wv)                    # issue 196
     B._pinch = P.solve["pinch"]
     if caps is None:
-        _neck_pairs(M, B, site_terms, u, u, a)               # issue 213
+        _neck_pairs(M, B, site_terms, u, u, a, wv)           # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
         if site_terms.get(p_) and site_terms.get(q_):
             M.con(site_terms[p_] + site_terms[q_], -INF, 1.0)
@@ -1326,7 +1356,12 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             if net in m:
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
-        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap)
+        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
+        M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
+        M.hold_top = WAYOUT_GAIN * len(ghost)
+        if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
+            for var, g in hold:
+                M.gain(var, g * P.cost["cap"])
         gap = CAP_GAP
         own_g = collections.defaultdict(list)               # issue 213 (A): a part's own ground via is no pinch
         for k, var in cv.items():
@@ -1335,9 +1370,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
         B._pinch = P.solve["pinch"]
         if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
-            _neck_pairs(M, B, site_terms, u, u, a, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+            _neck_pairs(M, B, site_terms, u, u, a, wv, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
         else:
-            _neck_pairs(M, B, site_terms, u, u, a)
+            _neck_pairs(M, B, site_terms, u, u, a, wv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
     else:
@@ -1356,6 +1391,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     return got, info
 
 
+WAYOUT_GAIN = 100.0     # issue 220: a required placeholder's via site in the placing model's count (a part weighs 1-2)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
 KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
@@ -1448,6 +1484,9 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     M.obj = [0.0] * len(M.obj)
     for k in keys:
         M.obj[cv[k]] = -wk[k]
+    hold = getattr(M, "hold", None) or []                   # issue 220: the placeholders' via sites, above every part
+    for var, g in hold:
+        M.obj[var] = -g
     saved = {}
     for k in fix:
         if k in cv:
@@ -1455,7 +1494,9 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             M.lb[cv[k]] = 1.0
     steps, best = [], None
     n_of = lambda x: sum(1 for k in keys if x[cv[k]] > 0.5)
-    v_of = lambda x: sum(wk[k] for k in keys if x[cv[k]] > 0.5)      # issue 216: the weighted count (n_of without weights)
+    vc_of = lambda x: sum(wk[k] for k in keys if x[cv[k]] > 0.5)     # issue 216: the weighted count (n_of without weights)
+    h_of = lambda x: sum(g for var, g in hold if x[var] > 0.5)      # issue 220: the placeholders kept, as gains
+    v_of = lambda x: vc_of(x) + h_of(x)
     weighted = any(w != 1.0 for w in wk.values())
 
     def fixed_solve(ks, secs, step):
@@ -1514,18 +1555,22 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         for v, lb in saved.items():
             M.lb[v] = lb
         info = dict(ia, caps_steps=steps, caps_count=0, caps_proven=False,
-                    caps_bound=top if a_bound is None else max(0, min(top, int(math.floor(a_bound + 1e-6)))))
+                    caps_bound=top if a_bound is None else max(0, min(top, int(math.floor(a_bound - getattr(M, "hold_top", 0.0) + 1e-6)))))
         return None, info
-    n, v = n_of(best[0]), v_of(best[0])
+    n, v, hb = n_of(best[0]), vc_of(best[0]), h_of(best[0])
+    if a_bound is not None:                                  # issue 220: the parts' bound with the placeholders kept
+        a_bound -= hb
     bound = top if a_bound is None else int(math.floor(a_bound + 1e-6))     # none from A: the parts that have candidates
     bound = max(n, min(bound, top))                          # (weighted: the weighted bound, no fewer than the plain count)
     proven = ia["status"] == 0 and xa is not None and (bound == n if not weighted else
                                                        a_bound is not None and math.floor(a_bound + 1e-6) <= v + 1e-6)
     M.obj = cost_obj                                         # (B)
     M.con(count, float(v), INF)
+    if hold:                                                 # issue 220: and the placeholders kept
+        M.con([(var, 1.0) for var, g in hold], float(sum(1 for var, g in hold if best[0][var] > 0.5)), INF)
     xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True)
     steps.append(dict(ib, step="cost"))
-    if xb is not None and v_of(xb) >= v - 1e-6:
+    if xb is not None and vc_of(xb) >= v - 1e-6 and h_of(xb) >= hb - 1e-6:
         best = (xb, ib)
     elif C is not None:                                      # (P) B found nothing: the cost window by window
         value = lambda x_: -float(np.dot(M.obj, x_))
@@ -1541,7 +1586,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             ch = [k for k in keys if best[0][cv[k]] > 0.5]
             inside = set(wins[w_])
             x_, i_ = fixed_solve([k for k in ch if k not in inside], min(limit, LNS_TIME), "cost window %s" % (w_,))
-            if x_ is not None and v_of(x_) >= v - 1e-6 and value(x_) > cur + 1e-6:
+            if x_ is not None and vc_of(x_) >= v - 1e-6 and h_of(x_) >= hb - 1e-6 and value(x_) > cur + 1e-6:
                 best, cur = (x_, i_), value(x_)
     for v, lb in saved.items():
         M.lb[v] = lb
@@ -1553,22 +1598,25 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     return x, info
 
 
-def _place_caps(M, P, B, C, banned, a, u, ap):
+def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
-    net): [vars that put a via of net there]})."""
+    net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and placeholders' via variables
+    (a placeholder's net None: every closed site forbids it)."""
     # held: the dog-bones (a ball's own via there), not u (a via of a net is there only with a dog-bone on it; u alone
     # carries no gain of its own, so without this a capacitor would buy a via no ball has)
+    wv = wv or {}
     held, byball = collections.defaultdict(list), {}
-    for (name, s), var in list(a.items()) + list(ap.items()):
+    for (name, s), var in list(a.items()) + list(ap.items()) + [(k, v) for k, v in wv.items() if B.balls[k[0]].net]:
         byball[name, s] = var
         held[s, B.balls[name].net].append(var)
     site_net = collections.defaultdict(list)
     for (s, net), var in u.items():
         site_net[s].append((var, net))
-    for (name, s), var in a.items():
-        if B.balls[name].kind in ("track", "via"):
+    for (name, s), var in list(a.items()) + list(wv.items()):
+        if B.balls[name].kind in ("track", "via") or (name, s) in wv:
             site_net[s].append((var, B.balls[name].net))
     cv = {}
+    straight = getattr(C, "straight", False)
     per_via = collections.defaultdict(list)
     by_cell = collections.defaultdict(list)
     for t_i, T in enumerate(C.types):
@@ -1578,6 +1626,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
             if k in banned:
                 continue
             r = C.cands[k]
+            if straight and r.get("diag"):                   # issue 220: [caps] diagonal's first, straight solve
+                continue
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             gt = held.get((gs, T["gnd"]), [])
@@ -1613,6 +1663,26 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
         if P.cost["cap_share"] and len(terms) > free:
             e = M.var(ub=float(len(terms) - free), integer=True, gain=-P.cost["cap_share"])
             M.con(terms + [(e, -1.0)], -INF, float(free))
+    # issue 220 (round 3): a pad whose copper would overlap a via of its net at another site (caps.py `touch`; a pad on
+    # its pad block has only these) is on that via too when one stands there: per_via counts it with the parts whose
+    # own via it is (h: a via of the net at s; the row binds only then). Before, C40 (on the VDD_GPU block) and C41 (its
+    # rail via at 11,17, which C40's pad overlapped) were two pads on one rail via.
+    touch = collections.defaultdict(list)
+    for k, var in cv.items():
+        r = C.cands[k]
+        T = C.types[r["type"]]
+        for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
+            for q in (r.get("touch") or {}).get(role, ()):
+                touch[tuple(q), net, key].append((var, 1.0))
+    for (s, net, role), tt in sorted(touch.items()):
+        hv = held.get((s, net), [])
+        if not hv:
+            continue
+        h = M.var()
+        for x_ in hv:
+            M.con([(h, 1.0), (x_, -1.0)], 0.0, INF)
+        nb = float(len(tt))
+        M.con(per_via.get((s, net, role), []) + tt + [(h, nb)], -INF, float(P.caps["per_via"][role]) + nb)
     shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
     for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
         if j in cv and k in cv:
@@ -1630,6 +1700,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms + shared.get(c, []), -INF, 1.0)
+    for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
+        if j in cv and k in cv:
+            M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
     return cv, held
 
 
@@ -1837,7 +1910,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         else:
             _, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
         _outward(M, B, pad, pad_rows, v)
-        if B.empty_sites:                                    # issue 206: a dog-bone to an empty position fills the strip
+        for nd, lim in sorted((getattr(B, "_cell_lim", None) or {}).get(pad, {}).items()):     # issue 220 (round 3)
+            if arrive.get(nd):
+                M.con(arrive[nd], -INF, float(lim))
+        if B.empty_sites:                                   # issue 206: a dog-bone to an empty position fills the strip
             by_ns = collections.defaultdict(list)             # it crosses on the pad layer
             for d_ in (a, y, o, ap):
                 for (n_, s_), var in d_.items():
@@ -1985,7 +2061,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                         M.con([(v[q_[0], q_[1], 0], 1.0), (v_, 1.0)], -INF, 1.0)
         else:
             f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
-        if tkeys and w.get("small_tight"):                                 # issue 188: a best-effort small supply
+        _cell_rows(M, B, L, f, src, dict(wts) if U else {}, wkeys)    # issue 220 (round 3)
+        if tkeys and w.get("small_tight"):                               # issue 188: a best-effort small supply
             for k in tkeys:                                                # between two vias pays small_tight
                 for (a_, b_), (f1, f2) in f[k].items():
                     vq = [v[q] for q in B.flank(L, a_, b_)[0] if q in v]
@@ -2259,6 +2336,7 @@ def route(P, B, raw, ties=(), coupled=()):
     rt = P.solve.get("route_time")
     ROUTE_END = time.time() + float(rt) if rt else None     # issue 196 follow-up: the path step's budget
     route.cut = []                                           # ... and what it cut off
+    route.stuck, route.jams = {}, {}                         # issue 220 (round 3): {layer: {node: limit / tracks}}
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' paths, as fixed
@@ -2276,14 +2354,17 @@ def route(P, B, raw, ties=(), coupled=()):
         if not movers:
             continue
         pairs = [(p, q) for p, q in B.pairs if raw.get(p, {}).get("layer") == L and raw.get(q, {}).get("layer") == L]
-        apart, nounit, block, ban, jam = [], set(), set(), set(), {}
+        apart, nounit, block, ban = [], set(), set(), set()
+        # issue 220 (round 3): the cells the integer model was given (B._cell_lim, _solve_bga) hard from the start
+        jam = dict((getattr(B, "_cell_lim", None) or {}).get(L, {}))
+        jam_cost, jam_r, stuck, last_j = (JAM_HARD if jam else JAM_COST), 0, set(jam), {}
         n_w = sum(1 for n in movers if B.balls[n].kind == "track" and B.balls[n].unit)      # issue 178: rounds for crossings
-        for round_ in range(4 * len(pairs) + 4 + JAM_ROUNDS + 2 * n_w):
+        for round_ in range(4 * len(pairs) + 4 + 2 * JAM_ROUNDS + 2 + 2 * n_w):
             if round_ and _route_spent():                    # issue 196 follow-up: the last layout stands
                 route.cut.append({"layer": L, "what": "rounds", "after": round_})
                 break
             fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
-                                                              jam=jam)
+                                                              jam=jam, jam_cost=jam_cost)
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
                 got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
                 paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
@@ -2312,12 +2393,26 @@ def route(P, B, raw, ties=(), coupled=()):
                                        "paths": {n: paths.get(n) for n in sorted(near)},
                                        "at": [c["node"] for c in cross if set(c["balls"]) & set(un[p]["pair"])]})
                     continue
-            # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost
-            more = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
-            more = {n: k for n, k in more.items() if n not in jam}
-            if more and len(jam) < JAM_ROUNDS * 4:
-                jam.update(more)
+            # issue 164 (K115): a cell whose bends the geometry step cannot draw: fewer tracks through it, at a cost.
+            # Issue 220 (round 3): a cell that still does not draw is tightened again (the tracks through it now less
+            # one; before, it was dropped after its first row and the layer accepted with the jam: K276); after
+            # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
+            # every placeholder and kept unit, below a real ball) and the cells are `stuck` (_solve_bga gives them to
+            # the placeholders' level as hard rows); still jammed after the hard rounds: route.jams
+            got_j = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
+            tighter = {n: k for n, k in got_j.items() if k < jam.get(n, INF)}
+            if tighter and jam_r < JAM_ROUNDS * (2 if jam_cost == JAM_HARD else 1):
+                jam.update(tighter)
+                jam_r += 1
+                if jam_cost == JAM_HARD:
+                    stuck |= set(tighter)
                 continue
+            if got_j and jam_cost < JAM_HARD:
+                jam.update(tighter)
+                jam_cost, jam_r = JAM_HARD, JAM_ROUNDS
+                stuck |= set(got_j)
+                continue
+            last_j = got_j
             if any(str(v).startswith("wide:") for v in mine.values()):
                 # issue 178: laid out, a wide track that crosses another (its flow knows nothing of the others' order and
                 # a change of tails would overfill a strip) leaves narrow ("cross") and the layer is solved again
@@ -2347,6 +2442,10 @@ def route(P, B, raw, ties=(), coupled=()):
             if not split:
                 break
             apart += split
+        if stuck:                                            # issue 220 (round 3)
+            route.stuck[L] = {n: jam[n] for n in sorted(stuck) if n in jam}
+        if last_j:
+            route.jams[L] = {n: k + 1 for n, k in sorted(last_j.items())}
         flows[L], sinks[L] = dict(fl, **flows.get(L, {})), dict(sk, **sinks.get(L, {}))     # issue 188: and the small paths
         start.update(st), own.update(mine), side_of.update(chosen)
         if un:
@@ -2470,12 +2569,39 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     return out
 
 
+def _cell_rows(M, B, L, f, src, wts, wkeys):
+    """Issue 220 (round 3): the cells of layer L the paths could not draw (B._cell_lim {layer: {node: limit}}, set by
+    _solve_bga from route.stuck) as hard rows of the integer model: the tracks arriving at that lattice point (each
+    flow into it, a pair unit two, a wide unit its k, and what starts there) at most the limit. The cell capacity the
+    strips do not carry (K276); without B._cell_lim nothing."""
+    lim_ = (getattr(B, "_cell_lim", None) or {}).get(L)
+    if not lim_:
+        return
+    wt = dict(wts)
+    wt.update({k: float(k[2]) for k in wkeys})
+    for nd, lim in sorted(lim_.items()):
+        terms = []
+        for k_, edges in f.items():
+            k_w = float(wt.get(k_, 1.0))
+            for (a_, b_), (f1, f2) in edges.items():
+                if b_ == nd:
+                    terms.append((f1, k_w))
+                elif a_ == nd:
+                    terms.append((f2, k_w))
+            terms += [(var, k_w * kk) for var, kk in src.get((k_, nd), [])]
+        if terms:
+            M.con(terms, -INF, float(lim))
+
+
 JAM_ROUNDS = 4          # issue 164: at most so many rounds of cells that do not draw, per layer
 JAM_COST = 5000.0       # per track more through such a cell than it had less one: far below a ball, above a split
+JAM_HARD = 6.0e5        # issue 220 (round 3): the same once the soft rounds have not cleared it: above a placeholder
+                        # (1e6 / (1 + placeholders), < 5e5 with one) and a kept unit (0.5e6 / (1 + n) < 2.5e5 each),
+                        # below a real ball (1e6)
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset(), force=None, jam=None, force_wide=None):
+                 ban=frozenset(), force=None, jam=None, force_wide=None, jam_cost=JAM_COST):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
@@ -2621,7 +2747,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         terms += [(var, 1.0) for (n, q), var in entry.items() if q == n_]
         terms += [(var, float(B.balls[n].unit)) for (n, q), var in wentry.items() if q == n_]
         if terms:
-            ex = M.var(ub=INF, gain=-JAM_COST)
+            ex = M.var(ub=INF, gain=-jam_cost)
             jam_ex.append(ex)
             M.con(terms + [(ex, -1.0)], -INF, float(lim))
     for x_ in sorted(getattr(B, "_wblock", {}).get(L, ()) if wkeys else ()):
@@ -2718,6 +2844,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 # ---------------------------------------------------------------------------------------------------- one BGA
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
+CELL_ROUNDS = 2       # issue 220 (round 3): the placeholders' level and the paths again with the cells that did not draw
 NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
 
 
@@ -2803,6 +2930,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B.cap_fix, B.cap_cands = None, None
     B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
+    B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -2819,9 +2947,11 @@ def _solve_bga(P, B, share_mode, limit, capacity):
             b.kind = "placeholder"
     passes = kept["passes"]
     level2 = None
-    if ghosts:
-        raw_real = raw
-        raw, level2 = placeholders(P, B, raw, rec, kept, limit)
+    raw_real = raw
+
+    def ghost_level():
+        """The placeholders' level on raw_real (issue 156 and its later rounds). -> raw, level2."""
+        raw, level2 = placeholders(P, B, raw_real, rec, kept, limit)
         more = _ghost_more(P, B, raw_real, raw, level2)
         if more:                                             # issue 211 round 4: once more with the plane vias at the
             raw2_, level2_ = placeholders(P, B, raw_real, rec, kept, limit, more)        # corners of those left free
@@ -2860,12 +2990,52 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                     level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
             if gave:
                 level2["lanes_gave"] = gave
+        return raw, level2
+    if ghosts:
+        raw, level2 = ghost_level()
     ties = rec.get("ties", [])
     if level2 is not None and "ties" in level2:              # issue 169: the ties as the placeholders' level left them
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
-    n0 = len(ROUTE_INFO)
-    flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled)
+    n0, nf = len(ROUTE_INFO), len(FAULTS)
+    got = route(P, B, raw, ties, coupled)
+    # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
+    # a placeholder or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
+    # B._cell_lim) and the placeholders' level and the paths are solved again, at most CELL_ROUNDS times; a round is
+    # kept when it has fewer cells left, then fewer real balls lost, then more placeholders out (else the one before
+    # stands and its paths are laid again)
+    lim_at = lambda: {L: dict(c) for L, c in B._cell_lim.items()}
+    score = lambda lv, g: (sum(len(c) for c in route.jams.values()),
+                           sum(1 for n in g[3] if B.balls[n].kind != "placeholder"),
+                           -((lv["out"] if lv else 0) - sum(1 for n in g[3] if B.balls[n].kind == "placeholder")))
+    note = lambda r_: {L: [[list(n), k] for n, k in sorted(c.items())] for L, c in r_.items()}
+    best = (raw, level2, ties, got, lim_at(), score(level2, got), dict(route.stuck), dict(route.jams))
+    cells = [{"round": 0, "stuck": note(route.stuck), "jams": note(route.jams), "score": list(best[5])}]
+    for cr in range(1, CELL_ROUNDS + 1):
+        g_lost = [n for n in best[3][3] if B.balls[n].kind == "placeholder"]
+        if not ghosts or not best[6] or not (g_lost or best[7]):
+            break
+        for L, c in best[6].items():
+            for n, k in c.items():
+                B._cell_lim.setdefault(L, {})[n] = min(k, B._cell_lim.get(L, {}).get(n, INF))
+        raw_c, level2_c = ghost_level()
+        ties_c = level2_c.pop("ties") if "ties" in level2_c else rec.get("ties", [])
+        del FAULTS[nf:]
+        got_c = route(P, B, raw_c, ties_c, coupled)
+        sc = score(level2_c, got_c)
+        cells.append({"round": cr, "limits": note(B._cell_lim), "stuck": note(route.stuck), "jams": note(route.jams),
+                      "score": list(sc), "placeholders_out": level2_c["out"]})
+        _say("cells round %d: %s (before %s)" % (cr, sc, best[5]))
+        if sc < best[5]:
+            best = (raw_c, level2_c, ties_c, got_c, lim_at(), sc, dict(route.stuck), dict(route.jams))
+            cells[-1]["kept"] = True
+            continue
+        B._cell_lim = best[4]                                # the round before stands: its paths laid again
+        del FAULTS[nf:]
+        best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
+        break
+    raw, level2, ties, got = best[:4]
+    flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "placeholder"):
@@ -2895,6 +3065,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["placeholders"] = level2
+    if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
+        out["cells"] = cells
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed
@@ -2998,6 +3170,10 @@ def cap_result(P, B, C, rec, raw):
                 nots[-1]["tried"] = rec["tried"].get(str(k), 0)
                 nots[-1]["text"] += " (%d other position%s tried)" % (nots[-1]["tried"], "" if nots[-1]["tried"] == 1 else "s")
         rest = rest[len(gone):]
+        drop = (rec.get("dropped") or {}).get(str(t_i), [])  # issue 220: placed before, its positions banned for a ball
+        for ref, X in zip(rest, drop):
+            nots.append({"ref": ref, "why": "ball", "ball": X, "text": "its positions banned for ball %s (they closed its way out)" % X})
+        rest = rest[len(drop):]
         if not rest:
             continue
         if not T["cands"]:
@@ -3048,8 +3224,11 @@ def cap_result(P, B, C, rec, raw):
     if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block
         from Tools.KiCadDesignTools.planning.fanout import caps as caps_
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
+    if "diagonal" in rec:                                    # issue 220
+        out["diagonal"] = rec["diagonal"]
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
+        out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
@@ -3612,6 +3791,7 @@ def _real(P, B, share_mode, limit, capacity):
 
     def one(share):
         B.cap_fix = None
+        B._wayout = None                                     # issue 220: set by _caps
         B._small = None                                      # issue 188: set by the small level of this pass
         want = [b.name for b in B.balls.values() if b.kind in data.MOVERS]
         out = lambda r: sum(1 for n in want if (r or {}).get(n, {}).get("layer")
@@ -3748,7 +3928,10 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     B.cap_fix = None
     base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
     base = {n for n in want if is_out(base_raw, n)}
+    B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the placeholders)
     if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
+        if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
+            return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
         return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0,
                           local=P.caps["backoff"] == "local")
     banned, rounds, given = set(), [], {}
@@ -3865,10 +4048,11 @@ def cap_refs(C, chosen):
     return out
 
 
-def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties):
+def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None):
     """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
     has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
-    None when the solve found nothing in its time (unknown, not all lost)."""
+    None when the solve found nothing in its time (unknown, not all lost). Issue 220: `sites` (a dict) gets each
+    placeholder out by a via: its site."""
     ghosts = list(getattr(B, "_ghosts", []))
     if not ghosts:
         return set()
@@ -3882,7 +4066,17 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties):
             B.balls[n].kind = "nc"
     if raw2 is None:
         return None
+    if sites is not None:
+        sites.update({n: tuple(raw2[n]["site"]) for n in ghosts if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
     return {n for n in ghosts if (raw2.get(n) or {}).get("layer")}
+
+
+def wayout(B, base, base_raw, gsite):
+    """Issue 220: the balls the placing model with the capacitors keeps a via site for: {"real": the real balls out
+    without capacitors whose way out starts at a via (signal and via-only balls), "ghost": the required placeholders
+    the placeholders' count without capacitors gave a via}."""
+    real = sorted(n for n in base if B.balls[n].kind in ("signal", "via") and (base_raw.get(n) or {}).get("site"))
+    return {"real": real, "ghost": sorted(gsite)}
 
 
 def _pinned_exits(B, C, base_raw):
@@ -3924,6 +4118,34 @@ def _pinned_exits(B, C, base_raw):
             if f is not None and b.net not in f:
                 out.setdefault(k, n)
     return out
+
+
+def _usable(B, C, X, parts, on_layer):
+    """Issue 220, the back-off's escalation: the via sites ball X can still use with the parts `parts` placed (none of
+    them closes it for X's net, no via of another net must stand there; on the capacitors' layer one of the nodes the
+    via feeds keeps an open lattice edge) and closes(j, site): candidate j closes that site for X (its forbid, or with
+    the parts' edges every edge at every node the via feeds). -> (sites, closes)."""
+    fx = cap_fix(C, parts)
+    b = B.balls[X]
+    net = b.net
+    taken = {q for q, n_ in fx["must"] if n_ != net}
+    inc = collections.defaultdict(list)
+    if on_layer and C.layer in B.layers:
+        for e in B.edges(C.layer):
+            inc[e[0]].append(e)
+            inc[e[1]].append(e)
+    def shut(s, blocked):
+        fs = [q for q in B.feed(C.layer, s) if inc.get(q)] if on_layer else []
+        return bool(fs) and all(all(e in blocked for e in inc[q]) for q in fs)
+
+    def off(al):
+        return al is not None and (net is None or net not in al)
+    usable = [s for s in b.sites if not off(fx["closed"].get(s)) and s not in taken and not shut(s, fx["blocked"])]
+
+    def closes(j, s):
+        c = C.cands[j]
+        return off(c["forbid"].get(s)) or bool(shut(s, fx["blocked"] | set(c["edges"])))
+    return usable, closes
 
 
 def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ties, is_out):
@@ -3991,7 +4213,43 @@ def _first_fix(B, C, ks):
     return keep
 
 
-def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False):
+def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
+    """Issue 220 (C), [caps] diagonal: the whole path (placing model, count, back-off) first with the straight turns
+    only (the candidates [caps] diagonal added left out: C.straight), then again with every candidate, every part free,
+    the straight result's parts the warm start. The second is kept only when after its whole path the real balls out,
+    the required placeholders out (counted on each one's real balls) and the parts are each no fewer. -> as _caps_path,
+    its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"real", "placeholders",
+    "parts", "seconds"}, "refs": the diagonal result's parts turned by 45 degrees}."""
+    local = P.caps["backoff"] == "local"
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    glim = min(limit, GHOST_TIME * data.cap_time(P, limit)) if local else limit
+    runs = []
+    for straight in (True, False):
+        t_ = time.time()
+        C.straight = straight
+        warm = runs[0][0][5]["chosen"] if runs else ()
+        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
+        placed, pinfo, plan, raw_c, counted, rec = res
+        B.cap_fix = cap_fix(C, rec["chosen"])
+        g = _ghost_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_ghosts", None) else set()
+        n = {"real": sum(1 for x in want if is_out(raw_c, x)), "placeholders": None if g is None else len(g),
+             "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
+        runs.append((res, n))
+    C.straight = False
+    (s_res, s_n), (d_res, d_n) = runs
+    ph = lambda n: -1 if n["placeholders"] is None else n["placeholders"]
+    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"]
+    res = d_res if better else s_res
+    refs = cap_refs(C, d_res[5]["chosen"])
+    res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
+                          "refs": sorted((refs[k] for k in d_res[5]["chosen"] if C.cands[k].get("diag")), key=data._ref_key)}
+    res[5]["seconds"] = round(time.time() - t0, 1)
+    B.cap_fix = cap_fix(C, res[5]["chosen"])
+    _say("diagonal: kept %s (straight %s, diagonal %s)" % (res[5]["diagonal"]["kept"], s_n, d_n))
+    return res
+
+
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False, warm=()):
     """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
     capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
@@ -4004,17 +4262,20 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     ghosts = list(getattr(B, "_ghosts", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
     glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
-    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", [])) if ghosts else set()
+    gsite = {}
+    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite) if ghosts else set()
     if gbase is None:                                        # no count of them in time: the placeholders are not watched
         ghosts, gbase = [], set()
+    B._wayout = wayout(B, base, base_raw, gsite)             # issue 220: the balls whose via site the placing model keeps
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # placeholders whose culprit search found none
+    dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
     C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0))
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     if first is not None:
         ch_ = set(pinfo.get("caps", []))
         B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
@@ -4081,23 +4342,14 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
         r_ = base_raw.get(X) or {}
-        xy = B.via_xy(tuple(r_["site"])) if r_.get("site") else B.xy(B.balls[X].c, B.balls[X].r)
-        pitch = min(B.px, B.py)
-        near = lambda q: math.hypot(q[0] - xy[0], q[1] - xy[1]) <= pitch + 1e-9
-        net = B.balls[X].net
+        rest = [k for k in chosen if k not in ban]
+        usable, closes = _usable(B, C, X, rest, r_.get("layer") == C.layer)
         for k in culprit:                                    # the same type again for the same ball: every candidate of
-            t_ = C.cands[k]["type"]                          # that type that closes what this one closed next to it (K178)
-            blame[X] = t_
-            feats = lambda c_: ({q for q, al in c_["forbid"].items() if net not in al and near(B.via_xy(q))},
-                                {e for e in c_["edges"] if any(near(B.xy(*q)) for q in e)} if r_.get("layer") == C.layer else set())
-            if seen[X, t_]:                                  # what this one and the last culprit both closed there
-                (s1, e1), (s0, e0) = feats(C.cands[k]), feats(C.cands[seen_k[X, t_]])
-                sites, edges = s1 & s0, e1 & e0
-                if sites:                                    # a via site both closed: that alone (edges are many)
-                    edges = set()
+            t_ = C.cands[k]["type"]                          # that type that closes every site X can still use (issue
+            blame[X] = t_                                    # 220; K178 before: what the two culprits both closed)
+            if seen[X, t_] and usable:
                 for j in C.types[t_]["cands"]:
-                    cj = C.cands[j]
-                    if j not in banned and (any(q in sites and net not in al for q, al in cj["forbid"].items()) or edges & set(cj["edges"])):
+                    if j not in banned and all(closes(j, q) for q in usable):
                         ban.add(j)
                 row["escalated"] = len(ban) - len(culprit)
             seen[X, t_] += 1
@@ -4106,9 +4358,13 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         for k in ban:
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
+        n_was = collections.Counter(C.cands[k]["type"] for k in chosen)
         placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others,
                                 quick=local)                 # "local": one count with the others held, nothing more
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
+        n_now = collections.Counter(C.cands[k]["type"] for k in chosen)
+        for t_, n_ in sorted(n_was.items()):                 # issue 220: a part no longer placed because of the ban
+            dropped.setdefault(t_, []).extend([X] * max(0, n_ - n_now[t_]))
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
     for which in ("real", "placeholder"):                    # still short after the rounds: give way, nearest first
@@ -4143,6 +4399,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
            "backoff": "path", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}

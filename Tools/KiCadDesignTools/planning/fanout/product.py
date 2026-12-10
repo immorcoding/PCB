@@ -58,7 +58,9 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
     layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
-    with a block's neck): the guard's rounds, model.solve_bga,
+    with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
+    [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
+    drawn, "score", "kept"}] (model._solve_bga),
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -857,6 +859,8 @@ def _build_bga(P, B, R):
         D["route_cut"] = R["route_cut"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
         D["neck_rounds"] = R["neck_rounds"]
+    if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
+        D["cells"] = R["cells"]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -1032,6 +1036,9 @@ def cap_records(P, B, C, balls, by_site):
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
+    for k in ("yield_pairs", "diagonal"):                    # issue 220: the joint yield check, [caps] diagonal
+        if k in C:
+            out[k] = C[k]
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
         if k in C:
             out[k] = C[k]
@@ -1555,6 +1562,10 @@ def _report_more(w, P, B, D):
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
+    if "cells" in D:                                         # issue 220 (round 3)
+        w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给占位一级当硬约束重解）：%s" % "；".join(
+            "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
+                                                     r["stuck"] or "无", r["jams"] or "无", r["score"]) for r in D["cells"]))
     if "route_cut" in D:                                     # issue 196 follow-up
         w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
             "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
