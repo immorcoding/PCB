@@ -3130,6 +3130,21 @@ def solve_bga(P, B, share_mode, limit, capacity):
     return out
 
 
+def _dump(B, what, **kw):
+    """Issue 228, a debugging aid (off unless PCB_FANOUT_DUMP names a folder): the BGA and what the step is given,
+    pickled to <folder>/<ref>_<what>.pkl, so that one step (the paths) can be run again without the solves before it."""
+    d = os.environ.get("PCB_FANOUT_DUMP")
+    if not d:
+        return
+    import pickle
+    os.makedirs(d, exist_ok=True)
+    try:
+        with open(os.path.join(d, "%s_%s.pkl" % (B.ref, what)), "wb") as f:
+            pickle.dump(dict(kw, B=B), f)
+    except Exception as e:                                   # a debugging aid never stops the solve
+        _say("dump %s: %s" % (what, e))
+
+
 def _neck_low(B, raw):
     """Issue 213: the blocks whose widest way out is below neck with the vias of raw (each a via of the rule area's
     size): [{"net", "least", "site": the own via's site, "pinch": the other nets' sites beside the narrowest step,
@@ -3239,6 +3254,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
+    _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
     # a placeholder or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
