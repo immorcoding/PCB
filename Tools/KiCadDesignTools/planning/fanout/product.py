@@ -535,8 +535,12 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
                 rec["fail"].append("between its ends: %s" % ", ".join(rec["between"]))
             if rec["unit"] and not cls["late"]:
                 lim = data.pair_limit(B, p, L)
-                if lim is not None and max(rec["uncoupled"]) > lim + 1e-6:
-                    rec["fail"].append("estimated alone %.3f mm over %.3f" % (max(rec["uncoupled"]), lim))
+                u_ = unit_of[p]
+                # the last step into the node the partner starts from runs beside the partner (model._pair_units)
+                est_ = [e_ - (min(B.px, B.py) if len(u_["ways"][n]) > 1 and len(u_["ways"][m_]) == 1 else 0.0)
+                        for e_, n, m_ in zip(rec["uncoupled"], (p, q), (q, p))]
+                if lim is not None and max(est_) > lim + 1e-6:
+                    rec["fail"].append("estimated alone %.3f mm over %.3f" % (max(est_), lim))
             if v0 and v1:
                 rec["in_line"] = _in_line(B, p, q, v0, v1)
         recs.append(rec)

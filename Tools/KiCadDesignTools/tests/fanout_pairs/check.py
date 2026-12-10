@@ -1,0 +1,167 @@
+"""Regression benchmark for every differential pair of a BGA (issue 222): data.py (board.toml [pairs] detect, the pairs
+by name, [[pairs.class]] with its width / gap from numbers or a net class, its default layers from the layer roles,
+the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a spare pair
+as one unit or not at all), product.py (per pair: class, via sites, what fails), geometry.py (each class at its own
+width and pitch, the ring-1 lead starting off its pad towards its partner: the pair's pitch inside the field).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_pairs.check
+
+Judged from outside: data files in, fan_assign.json / fan_geom.json and the exit codes out. The solves run in the
+system Python (scipy) through core.heavy; nothing is written into the repository.
+
+The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15), 10 x 10, six layers
+(signal, ground, power, signal, ground, signal: the classes' default layers are L1 and L6), the fan-out on L1, L4, L6:
+   A3 / B3   AP / AN     ring 1 / 2, one behind the other (north): class "a" 0.104 / 0.15 (numbers)
+   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, spare balls ([[group]] spare: a strict unit): class "a"
+   A9 / B9   UDP / UDM   DP / DM names, ring 1 / 2: class "b", net class USBX -> [project.diff_pairs] 0.1146 / 0.11
+   D4 / D5   WP / WN     ring 4, side by side along the north edge: class "a"; the pad layer has no room for a unit
+                         (one track between two pads): through vias on L6, never L4
+   E5 / E6   RCP / RCN   a `late` class "rc" (same layer and side; coupling not required)
+   S1 ..     single nets competing for the same channels, ground balls, balls without a net.
+Expected: the 5 pairs found (names A, DC, UD, W, RC), each on one layer of its class and by one side, none on L4; the
+ring-1 / 2 pairs on L1 without vias, units, the pitch reached inside the field's edge, the ring-1 lead started off its
+pad; the W pair's two vias on adjacent sites on L6; nothing between any two; class a drawn at 0.104, b at 0.1146.
+`noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
+on a list of names (_P / _N, P / N, DP / DM, P_IN / N_IN, nets that only look like halves).
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import os, sys, tempfile, shutil
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+ROWS = """
+A GND S1 AP S2 - - GND S4 UDP GND
+B S5 GND AN GND S6 - S7 GND UDM S8
+C S9 GND S10 GND - GND - GND S12 GND
+D GND S13 - WP WN - GND S14 GND S15
+E GND - S16 GND RCP RCN - GND S17 -
+F - S18 GND - GND - GND S19 - GND
+G - GND - - - GND - - GND -
+H GND - - GND - - GND - - GND
+J - GND - - - DCN - - - GND
+K GND - GND - DCP GND - GND - GND
+"""
+BOARD = """
+[board]
+name = "synpairs"
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+[power]
+ground = "GND"
+nets = []
+[project.diff_pairs]
+usbx = { width = 0.1146, gap = 0.11, via_gap = 0.2 }
+[netclasses]
+USBX = { diff_pair = "usbx", priority = 12 }
+[pairs]
+detect = true
+[[pairs.class]]
+name = "rc"
+match = ["RC*"]
+width = 0.104
+gap = 0.15
+late = true
+[[pairs.class]]
+name = "a"
+match = %s
+width = 0.104
+gap = 0.15
+[[pairs.class]]
+name = "b"
+match = ["UD*"]
+netclass = "USBX"
+"""
+FAN = """[solve]
+time = 60
+[cost]
+layer = { L4 = 1 }
+ring = [10, 10]
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+outward = false
+[[group]]
+name = "spare"
+bga = "U1"
+spare = true
+nets = ["DCP", "DCN"]
+"""
+NAMES = ["DDR_CK_P", "DDR_CK_N", "HDMI_TX_CLKP", "HDMI_TX_CLKN", "USB2_HOST2_DP", "USB2_HOST2_DM", "PCIE30_REFCLKP_IN",
+         "PCIE30_REFCLKN_IN", "DDR_CASN", "PMIC_SLEEP", "XIN24M", "GPU_PWREN", "LVDS_A+"]
+WANT_NAMES = [("DDR_CK_P", "DDR_CK_N", "DDR_CK"), ("HDMI_TX_CLKP", "HDMI_TX_CLKN", "HDMI_TX_CLK"),
+              ("PCIE30_REFCLKP_IN", "PCIE30_REFCLKN_IN", "PCIE30_REFCLK_IN"), ("USB2_HOST2_DP", "USB2_HOST2_DM", "USB2_HOST2_D")]
+
+
+def main():
+    bad, info = [], []
+    got = data.detect_pairs(NAMES)
+    if got != WANT_NAMES:
+        bad.append("names: %s" % got)
+    root = tempfile.mkdtemp(prefix="fanout_pairs_")
+    try:
+        d = syn.folder(root, "pairs", ROWS, FAN, {}, BOARD % '["A*", "DC*", "W*"]')
+        code, prod, problems = assign.run(d, quiet=True)
+        U = prod["bga"]["U1"]
+        gc, gp, _ = geometry.run(d, quiet=True)
+        G = gp["bga"]["U1"]
+        if code != 0 or problems:
+            bad.append("assign exit %d %s" % (code, problems[:3]))
+        if gc != 0 or G["problems"]:
+            bad.append("geometry exit %d %s" % (gc, [p["text"] for p in G["problems"]][:4]))
+        pr = {r["pair"]: r for r in U["pairs"]}
+        if sorted(pr) != ["A", "DC", "RC", "UD", "W"]:
+            bad.append("pairs found %s" % sorted(pr))
+        gpr = {r["pair"]: r for r in G["pairs"]}
+        for name, r in sorted(pr.items()):
+            g = gpr.get(name, {})
+            info.append("%s %s %s %s vias %s why %s %s reach %s off %s unc %s" % (name, r.get("class"), r["layer"], r["side"], r.get("vias"), r["why"], r.get("lost_why"),
+                                                                     g.get("reach"), g.get("offset"), g.get("uncoupled")))
+            if r.get("fail"):
+                bad.append("%s fails: %s" % (name, r["fail"]))
+            if r["layer"] not in ("L1", "L6") or not r["side"]:
+                bad.append("%s: layer %s side %s" % (name, r["layer"], r["side"]))
+            if r["between"] or g.get("between"):
+                bad.append("%s: between %s / %s" % (name, r["between"], g.get("between")))
+            if name != "RC" and not r["unit"]:
+                bad.append("%s: not a unit (%s)" % (name, r["why"]))
+        for name in ("A", "DC", "UD"):
+            r, g = pr.get(name, {}), gpr.get(name, {})
+            if r.get("layer") != "L1" or any(r.get("vias") or []):
+                bad.append("%s: not on L1 from its pads (%s, %s)" % (name, r.get("layer"), r.get("vias")))
+            if not (g.get("reach") is not None and g["reach"] > 0):
+                bad.append("%s: the pitch not reached inside the field (reach %s)" % (name, g.get("reach")))
+        if name and "A" in gpr and not gpr["A"].get("offset"):
+            bad.append("A: the ring-1 lead starts on its pad's centre")
+        w = pr.get("W", {})
+        v = w.get("vias") or [None, None]
+        if w.get("layer") != "L6" or not (v[0] and v[1]) or abs(v[0][0] - v[1][0]) + abs(v[0][1] - v[1][1]) != 1:
+            bad.append("W: layer %s vias %s (L6, adjacent)" % (w.get("layer"), v))
+        widths = {}
+        for t in G["tracks"]:
+            if t["role"] == "lead" and t["ball"] in ("A3", "B3", "A9", "B9"):
+                widths.setdefault(t["ball"], set()).update(t["w"])
+        if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
+            bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
+        # a pair of no class: refused, named
+        d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
+        try:
+            assign.run(d2, quiet=True)
+            bad.append("noclass: no error")
+        except data.FanError as e:
+            if "W (WP / WN)" not in str(e):
+                bad.append("noclass: %s" % e)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_pairs: %s" % "; ".join(bad))
+        print("\n".join(info))
+        return 1
+    print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
+          "adjacent sites on L6, nothing between; a pair of no class refused")
+    print("\n".join(info))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

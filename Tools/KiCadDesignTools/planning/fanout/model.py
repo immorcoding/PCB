@@ -511,6 +511,9 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
         ways = {}
         for b in (p, q):
             ways[b] = [(key, var, path) for key, node, var in starts.get(b, []) for path in walks(B, L, node, J, banned)]
+        # issue 222: a class pair's last step into a node its partner starts from runs beside the partner (the official
+        # boards' ring 2 in the channel beside ring 1): not alone in the estimate
+        own = {b: {node for _, node, _ in starts.get(b, [])} for b in (p, q)} if p in (getattr(B, "pair_cls", None) or {}) else None
         meet = sorted({w_[2][-1] for w_ in ways[p]} & {w_[2][-1] for w_ in ways[q]})
         if not meet:
             continue
@@ -527,7 +530,8 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
                 if path[-1] not in U["mm"][p, q]:
                     continue
                 lim = limit.get((p, q)) if isinstance(limit, dict) else limit      # issue 222: per pair
-                far = lim is not None and long and lone_mm(B, L, b, key, path) > lim + 1e-9
+                beside = own is not None and len(path) > 1 and path[-1] in own[q if b == p else p]
+                far = lim is not None and long and lone_mm(B, L, b, key, path) - (min(B.px, B.py) if beside else 0.0) > lim + 1e-9
                 v = M.var(integer=True, gain=-lone * (len(path) - 1) - (long[p, q] if far else 0.0))
                 U["ap"][b, key].append((v, path))
                 at_m[path[-1]].append((v, 1.0))
@@ -3199,6 +3203,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}       # issue 160: the units of the first level stay units
     move, starved = _ghost_room(P, B, raw, ghosts)           # issue 211 round 4 (small_first = "lanes" only)
+    for n, s in _pair_room(B, raw).items():                  # issue 222: the plane vias at a spare pair's corners
+        move.setdefault(n, s)
     for n in more:                                           # ... and those at a placeholder the first try left
         move.setdefault(n, list(raw[n]["site"]))
     if move:
@@ -3269,6 +3275,26 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     return out, res
+
+
+def _pair_room(B, raw):
+    """Issue 222: the first level decides the real balls with the spare balls as pads, and a ground or supply via on a
+    corner of a spare pair's ball can take the one node where the pair's two tracks meet (the fixture: K6's ground via
+    at the corner between J6 and K5; as two single tracks both still get out, as a unit not). Such [[plane]] / plane
+    balls may move in the placeholders' level to another site of their own (as _ghost_room's). -> {ball: its site}."""
+    out = {}
+    held = {}
+    for n, r in raw.items():
+        if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
+            held.setdefault(tuple(r["site"]), n)
+    for p, q in B.pairs:
+        if not pair_strict(B, p, q):
+            continue
+        for n in (p, q):
+            for s in B.balls[n].corners():
+                if tuple(s) in held:
+                    out.setdefault(held[tuple(s)], list(s))
+    return out
 
 
 def _ghost_more(P, B, raw_real, raw, level2):
