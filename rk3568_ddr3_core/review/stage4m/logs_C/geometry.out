@@ -1,0 +1,5 @@
+U1: 363 / 367 track ends (L1 173, L3 5, L4 90, L6 95), vias 419, ties 27 (+0 left out); findings 1, not drawn 0
+  [pad_block] the pad block of VDD_LOGIC, cut back round the other nets' parts, no longer joins its vias and pads at 0.35 mm (0.00 at most)
+U2: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 7 (+1 left out); findings 0, not drawn 0
+U3: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 3 (+5 left out); findings 0, not drawn 0
+wrote E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/core/fan_geom (.json, .txt)

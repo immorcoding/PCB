@@ -1,0 +1,5 @@
+kicad-cli exit 0
+violations 908 {'courtyards_overlap': 22, 'isolated_copper': 1, 'silk_over_copper': 166, 'silk_overlap': 199, 'skew_out_of_range': 3, 'solder_mask_bridge': 9, 'track_angle': 2, 'track_dangling': 199, 'via_dangling': 199, 'zones_intersect': 108}
+unconnected 325
+track_angle 走线角度 (规则 'corner_angle' 最小角度 134.000°; 实际 90.000°) ['走线 [GND] (B.Cu), 长度: 0.3000 mm', '走线 [GND] (B.Cu), 长度: 0.3000 mm']
+track_angle 走线角度 (规则 'corner_angle' 最小角度 134.000°; 实际 90.000°) ['走线 [GND] (B.Cu), 长度: 0.3000 mm', '走线 [GND] (B.Cu), 长度: 0.3000 mm']

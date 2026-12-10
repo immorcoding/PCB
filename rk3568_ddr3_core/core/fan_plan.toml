@@ -1,0 +1,454 @@
+# fan_plan.toml: written by planning.fanout.plan (issue 204), never edited by hand: change the [[bga.<ref>.supply]]
+# entries of fan.toml and run the planner again. The assignment reads it with [solve] plan = "file".
+
+[[bga.U1.block]]
+net = "VCC_DDR"
+layer = "L3"
+rects = [[-9.1, -10.4, 0, -9.1], [-10.4, -9.1, 0, -5.2], [-10.4, -5.2, 0.65, -3.9], [-10.4, -3.9, 0, -2.925], [-10.4, -2.925, -2.275, -1.3], [-0.975, -2.925, -0.325, -2.6], [-10.4, -1.3, -2.6, -0.65]]
+gap = 0.2
+neck = 0.6
+margin = 0.22
+
+[[bga.U1.block]]
+net = "VDD_CPU"
+layer = "L3"
+rects = [[0, -10.4, 9.1, -9.1], [0, -9.1, 10.4, -5.2], [0.65, -5.2, 10.4, -3.9], [0, -3.9, 10.4, -2.925], [-0.325, -2.925, 10.4, -2.6], [-0.65, -2.6, 3.25, -2.275], [3.9, -2.6, 10.4, -2.275], [-0.65, -2.275, 2.925, -1.95], [5.525, -2.275, 10.4, -1.95], [-0.325, -1.95, 1.95, -1.625], [0, -1.625, 0.325, -1.3], [0.65, -1.625, 1.95, -1.3]]
+gap = 0.2
+neck = 0.6
+margin = 0.22
+
+[[bga.U1.block]]
+net = "VDD_GPU"
+layer = "L3"
+rects = [[-1.3, 0, 0, 1.3], [-3.25, 0.65, -2.6, 1.3], [-3.25, 1.3, 0, 2.275], [-3.25, 2.275, -0.975, 4.225], [-3.25, 4.225, -0.65, 10.4]]
+gap = 0.2
+neck = 0.6
+margin = 0.22
+
+[[bga.U1.block]]
+net = "VDD_LOGIC"
+layer = "L3"
+rects = [[-2.275, -2.925, -0.975, -2.6], [-2.275, -2.6, -0.65, -1.95], [-2.275, -1.95, -0.325, -1.625], [-2.275, -1.625, 0, -1.3], [0.325, -1.625, 0.65, -1.3], [-2.6, -1.3, 1.95, 0], [4.55, -0.65, 10.4, 0], [-2.6, 0, -1.3, 1.3], [0, 0, 10.4, 1.3], [0, 1.3, 1.95, 1.625], [0, 1.625, 0.975, 1.95]]
+gap = 0.2
+neck = 0.6
+margin = 0.22
+
+[[bga.U1.block]]
+net = "VDD_NPU"
+layer = "L3"
+rects = [[1.95, -1.95, 3.25, -1.625], [5.525, -1.95, 10.4, -1.625], [1.95, -1.625, 10.4, -0.65], [1.95, -0.65, 4.55, 0]]
+gap = 0.2
+neck = 0.6
+margin = 0.22
+
+[[bga.U1.block]]
+net = "VCC_DDR"
+layer = "L6"
+rects = [[-2.275, -4.875, -1.625, -4.225], [-0.325, -4.875, 0.325, -4.225], [-4.225, -4.225, -3.575, -3.575], [-3.575, -4.225, -2.925, -3.575], [-2.925, -4.225, -2.275, -3.575], [-2.275, -4.225, -1.625, -3.575], [-1.625, -4.225, -0.975, -3.575], [-0.975, -4.225, -0.325, -3.575], [-0.325, -4.225, 0.325, -3.575], [-3.575, -3.575, -2.925, -2.925], [-2.925, -3.575, -2.275, -2.925], [-2.275, -3.575, -1.625, -2.925], [-3.575, -2.925, -2.925, -2.275], [-2.925, -2.925, -2.275, -2.275], [-4.225, -2.275, -3.575, -1.625], [-3.575, -2.275, -2.925, -1.625], [-2.925, -2.275, -2.275, -1.625], [-3.575, -1.625, -2.925, -0.975]]
+margin = 0.05
+vias = 1
+yield = true
+
+[[bga.U1.block]]
+net = "VDD_CPU"
+layer = "L6"
+rects = [[-0.325, -3.575, 0.325, -2.925], [0.325, -3.575, 0.975, -2.925], [0.975, -3.575, 1.625, -2.925], [1.625, -3.575, 2.275, -2.925], [-0.325, -2.925, 0.325, -2.275], [0.325, -2.925, 0.975, -2.275], [0.975, -2.925, 1.625, -2.275], [1.625, -2.925, 2.275, -2.275], [2.275, -2.925, 2.925, -2.275], [0.325, -2.275, 0.975, -1.625], [0.975, -2.275, 1.625, -1.625], [1.625, -2.275, 2.275, -1.625]]
+margin = 0.05
+vias = 1
+yield = true
+
+[[bga.U1.block]]
+net = "VDD_GPU"
+layer = "L6"
+rects = [[-0.975, 0.325, -0.325, 0.975], [-2.275, 0.975, -1.625, 1.625], [-1.625, 0.975, -0.975, 1.625], [-0.975, 0.975, -0.325, 1.625], [-2.275, 1.625, -1.625, 2.275], [-1.625, 1.625, -0.975, 2.275]]
+margin = 0.05
+vias = 1
+yield = true
+
+[[bga.U1.block]]
+net = "VDD_LOGIC"
+layer = "L6"
+rects = [[-2.275, -2.275, -1.625, -1.625], [-1.625, -2.275, -0.975, -1.625], [-1.625, -1.625, -0.975, -0.975], [-1.625, -0.975, -0.975, -0.325], [-0.975, -0.975, -0.325, -0.325], [-1.625, -0.325, -0.975, 0.325], [-2.275, 0.325, -1.625, 0.975], [0.325, -0.975, 0.975, -0.325], [0.975, -0.975, 1.625, -0.325], [0.325, -0.325, 0.975, 0.325], [0.975, -0.325, 1.625, 0.325], [0.325, 0.325, 0.975, 0.975], [0.975, 0.325, 1.625, 0.975]]
+margin = 0.05
+vias = 1
+yield = true
+
+[[bga.U1.block]]
+net = "VDD_NPU"
+layer = "L6"
+rects = [[2.275, -1.625, 2.925, -0.975], [2.925, -1.625, 3.575, -0.975], [2.275, -0.975, 2.925, -0.325], [2.925, -0.975, 3.575, -0.325], [2.275, -0.325, 2.925, 0.325], [2.925, -0.325, 3.575, 0.325]]
+margin = 0.05
+vias = 1
+yield = true
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-9.1, -1.3, -9.1, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-8.45, -1.3, -8.45, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-7.8, -1.3, -7.8, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-7.15, -1.3, -7.15, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-6.5, -1.3, -6.5, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-5.85, -1.3, -5.85, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-5.2, -1.3, -5.2, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-4.55, -1.3, -4.55, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.9, -3.9, -3.9, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.9, -3.25, -3.9, -3.25]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.9, -2.6, -3.9, -2.6]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.9, -1.95, -3.9, -1.95]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.9, -1.3, -3.9, -1.3]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.25, -3.9, -3.25, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.25, -3.25, -3.25, -3.25]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.25, -2.6, -3.25, -2.6]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-3.25, -1.95, -3.25, -1.95]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-2.6, -3.9, -2.6, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-1.95, -3.9, -1.95, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-1.3, -3.9, -1.3, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-0.65, -4.55, -0.65, -4.55]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [-0.65, -3.9, -0.65, -3.9]
+
+[[bga.U1.reserve]]
+net = "VCC_DDR"
+rect = [0, -4.55, 0, -4.55]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [0.65, -3.25, 0.65, -3.25]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [0.65, -2.6, 0.65, -2.6]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -9.1, 1.3, -9.1]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -8.45, 1.3, -8.45]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -7.8, 1.3, -7.8]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -7.15, 1.3, -7.15]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -6.5, 1.3, -6.5]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -5.85, 1.3, -5.85]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -5.2, 1.3, -5.2]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -4.55, 1.3, -4.55]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -3.9, 1.3, -3.9]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -3.25, 1.3, -3.25]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -2.6, 1.3, -2.6]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.3, -1.95, 1.3, -1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.95, -3.25, 1.95, -3.25]
+
+[[bga.U1.reserve]]
+net = "VDD_CPU"
+rect = [1.95, -2.6, 1.95, -2.6]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 1.95, -2.6, 1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 2.6, -2.6, 2.6]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 3.25, -2.6, 3.25]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 3.9, -2.6, 3.9]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 4.55, -2.6, 4.55]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 5.2, -2.6, 5.2]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 5.85, -2.6, 5.85]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 6.5, -2.6, 6.5]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 7.15, -2.6, 7.15]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 7.8, -2.6, 7.8]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 8.45, -2.6, 8.45]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-2.6, 9.1, -2.6, 9.1]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-1.95, 1.95, -1.95, 1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-1.3, 1.95, -1.3, 1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-0.65, 0.65, -0.65, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-0.65, 1.3, -0.65, 1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_GPU"
+rect = [-0.65, 1.95, -0.65, 1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.95, -0.65, -1.95, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.95, 0, -1.95, 0]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.95, 0.65, -1.95, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.3, -1.95, -1.3, -1.95]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.3, -1.3, -1.3, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-1.3, -0.65, -1.3, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [-0.65, -0.65, -0.65, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [0, -0.65, 0, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [0.65, -0.65, 0.65, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [1.3, -0.65, 1.3, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [1.3, 0, 1.3, 0]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [1.3, 0.65, 1.3, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [1.95, 0.65, 1.95, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [2.6, 0.65, 2.6, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [3.25, 0.65, 3.25, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [3.9, 0.65, 3.9, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [4.55, 0.65, 4.55, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [5.2, 0.65, 5.2, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [5.85, 0.65, 5.85, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [6.5, 0.65, 6.5, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [7.15, 0.65, 7.15, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [7.8, 0.65, 7.8, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [8.45, 0.65, 8.45, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_LOGIC"
+rect = [9.1, 0.65, 9.1, 0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [2.6, -1.3, 2.6, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [2.6, -0.65, 2.6, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [3.25, -1.3, 3.25, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [3.25, -0.65, 3.25, -0.65]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [3.9, -1.3, 3.9, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [4.55, -1.3, 4.55, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [5.2, -1.3, 5.2, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [5.85, -1.3, 5.85, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [6.5, -1.3, 6.5, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [7.15, -1.3, 7.15, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [7.8, -1.3, 7.8, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [8.45, -1.3, 8.45, -1.3]
+
+[[bga.U1.reserve]]
+net = "VDD_NPU"
+rect = [9.1, -1.3, 9.1, -1.3]

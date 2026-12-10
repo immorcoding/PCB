@@ -1,0 +1,24 @@
+3addedf22905b2ba54cc3ab29c492f123d0963c7
+2026年12月 9日 20:23:14
+assign exit 1
+geometry exit 1
+assign seconds 1348 geometry seconds 6
+2026年12月 9日 20:45:48
+real 119 / 119, pairs 5, placeholders 252 / 253 left ['Y22']
+parts 60 / 63, 0603 placed 5, ground vias {'1': 54, '2': 3}, 45 deg 0, bound {'before_widening': {'count': 63, 'placed': 60, 'proven': False}, 'count': 63, 'proven': False}
+  NOT C92 via: the via at [17, 18] has [caps] per_via pads | parts C90(1.95,2.10) C36(1.30,1.48) C56(1.15,2.60) | vias GND U17(1.95,1.95); GND U16(1.30,1.95); GND V16(1.30,2.60)
+  NOT C100 room: another capacitor | parts C94(3.40,1.95) C98(3.40,1.30) C99(4.55,1.80) | vias VDDA0V9_PMU V21(3.90,1.95); USB_AVDD_0V9 P22(4.55,0.00); GND T19(3.25,1.30)
+  NOT C102 room: another capacitor | parts C98(3.40,1.30) C94(3.40,1.95) C99(4.55,1.80) | vias VDDA0V9_PMU V21(3.90,1.95); USB_AVDD_0V9 P22(4.55,0.00); GND T19(3.25,1.30)
+  way out VCC_DDR    per via 0.75  per ball 0.75
+  way out VDD_CPU    per via 0.7192  per ball 0.75
+  way out VDD_GPU    per via 0.7192  per ball 0.75
+  way out VDD_LOGIC  per via 0.75  per ball 0.75
+  way out VDD_NPU    per via 0.65  per ball 0.65
+findings U1 1: ['pad_block']
+must share at class width 100.0 %; min width per ball {'M20': 0.3, 'R20': 0.3, 'R21': 0.3, 'U20': 0.3, 'U21': 0.3, 'V17': 0.3, 'V19': 0.4}
+closest pair with an 0603: C45-C46 0.200
+  block VCC_DDR 7.61 -> 5.74 joined True width 0.35
+  block VDD_CPU 5.07 -> 4.37 joined True width 0.76
+  block VDD_GPU 2.54 -> 2.20 joined True width 0.65
+  block VDD_LOGIC 5.49 -> 4.67 joined False width 0.0
+  block VDD_NPU 2.54 -> 2.23 joined True width 1.25
