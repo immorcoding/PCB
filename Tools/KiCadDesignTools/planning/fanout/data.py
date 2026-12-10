@@ -90,6 +90,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     channel = 10.0                   # per via site of a soft power channel (mode = "avoid") that holds a via
     split = 200.0                    # per differential pair that leaves as two single tracks instead of one unit
                                      # (issue 160): far below a ball out, above every other cost
+    pair_line = 20.0                 # (issue 222, with board.toml [[pairs.class]]) per pair whose two vias are not in
+                                     # line at right angles to the side nearest its balls (a preference, not a rule)
     edge_site = 300.0                # (issue 161) per via on the outermost row of via sites (outside ring 1, any
                                      # net): on by default; above every other cost, far below a ball out, so that
                                      # this row holds a via only where a ball would not get out without it (the
@@ -520,6 +522,39 @@ its two nets is on exactly one signal ball of it: the two leave on one layer (th
 the geometry step and the check); since issue 160 as one unit where they can (fan.toml [pairs], model.py). fan.toml
 declares no pairs (`[[bga.<ref>.pair]]` and any `[pairs]` key but join and uncoupled, as issue 74 had them,
 are refused with a pointer to board.toml).
+
+Issue 222, every differential pair (board.toml; without these keys everything is as before, byte for byte):
+
+    [pairs]
+    detect = true                    # every two nets on one BGA (signal or spare / placeholder balls, one ball each)
+                                     # that are complements by name form a pair: <x>_P / <x>_N, last letter P / N
+                                     # (KiCad's rule), <x>DP / <x>DM, <x>P_IN / <x>N_IN; the pair's name is the P net
+                                     # less its marker (DDR_CK, HDMI_TX_CLK, USB2_HOST2_D, PCIE30_REFCLK_IN). A net with
+                                     # two complements, a pair of a signal and a spare ball: refused
+    [[pairs.pair]]                   # a pair the names do not tell (also without detect)
+    p = "LVDS_A+"
+    n = "LVDS_A-"
+    name = "LVDS_A"                  # optional (default: p)
+    [[pairs.not]]                    # pairs left out of the detection
+    nets = ["*REFCLK*"]              # patterns on either net or the pair's name
+    [[pairs.class]]                  # with detect (or any class) every pair of a BGA needs one: the first whose match
+    name = "hdmi"                    # finds its name or one of its nets; a pair of none is an error that names it
+    match = ["HDMI_TX_*"]
+    netclass = "HDMI"                # the width / gap from board.toml [netclasses] <netclass> diff_pair ->
+                                     # [project.diff_pairs] (the board's own rules); or width = 0.1, gap = 0.15 (mm);
+                                     # or neither: the BGA's fan.toml pair_width / pair_gap (as before issue 222).
+                                     # A net class without a diff_pair is refused: the board has no width / gap for it
+    layers = ["L1", "L6"]            # default: the signal layers with a ground layer and no power layer beside them
+                                     # (board.toml [layers] roles), within the BGA's layers
+    uncoupled_l1 = 0.95              # mm: the longest uncoupled length from the ball centre, leaving on the ball layer
+    uncoupled_via = 3.8              # ... and through vias (the fan-out check and the product fail more)
+    late = false                     # true: same layer and edge still required, the coupling not (reference clocks, AUX)
+
+A pair of a class: its two balls leave on one layer of the class (no other), by one side; through vias on two
+orthogonally adjacent via sites (each its own ball's corner; in line at right angles to the side nearest the balls
+preferred, [cost] pair_line); a unit takes `k` narrow tracks of a strip, the pair's room (2 width + gap) in narrow
+tracks to the nearest whole number, at least 2 (pair_k). Spare / placeholder pairs (issue 188 D)
+leave as units or not at all in the placeholders' level (a strict unit); `late` ones are units where they can.
 """
 import collections, fnmatch, itertools, json, math, os, re, tomllib
 
@@ -536,6 +571,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
         "small_tight": 0.0,
+        "pair_line": 20.0,               # issue 222: read only with board.toml [[pairs.class]] (a pair's two vias not in line
+                                         # at right angles to the side nearest its balls)
         "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates              # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
@@ -577,6 +614,9 @@ REF_CAPS = ("placed", "in_pad", "touch", "stub", "pad_via")    # issue 76: [refe
 REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm", "block_centres")     # issue 179: three; 187: block_centres
 OUT = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}     # issue 161: an outward via site's direction from its ball
 PAIRS = {"join": 1.0, "uncoupled": 1.0}     # fan.toml [pairs] (issue 160)
+PAIR_CLASS = {"name": None, "match": None, "width": None, "gap": None, "netclass": None, "layers": None,
+              "uncoupled_l1": 0.95, "uncoupled_via": 3.8, "late": False}      # board.toml [[pairs.class]] (issue 222)
+PAIR_KEYS = ("group", "detect", "pair", "not", "class")                       # board.toml [pairs] (issue 222)
 PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitch (track + clearance) apart (issue 160)
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
@@ -820,9 +860,56 @@ def walks(B, L, start, J, banned=frozenset()):
 
 
 def pair_ready(B, p, q):
-    """Can the pair (p, q) leave as one unit at all: two signal balls of one flow class."""
+    """Can the pair (p, q) leave as one unit at all: two signal balls of one flow class (issue 222: or two placeholders,
+    a pair of spare balls)."""
     bp, bq = B.balls[p], B.balls[q]
-    return bp.kind == "signal" and bq.kind == "signal" and bp.cls == bq.cls
+    return bp.kind == bq.kind and bp.kind in ("signal", "placeholder") and bp.cls == bq.cls
+
+
+def pair_strict(B, p, q):
+    """Issue 222: a pair of spare balls of a class that is not `late`: in the placeholders' level and the paths it
+    leaves as one unit or not at all."""
+    c = B.pair_cls.get(p) if hasattr(B, "pair_cls") else None
+    return c is not None and not c["late"] and B.balls[p].kind == "placeholder" and B.balls[q].kind == "placeholder"
+
+
+def pair_limit(B, p, L):
+    """Issue 222: how far a track of the pair at P ball p may run alone on layer L by the model's estimate (from its
+    pad, or from its via: less the dog-bone), None for a `late` class or no class (fan.toml [pairs] uncoupled)."""
+    c = B.pair_cls.get(p) if hasattr(B, "pair_cls") else None
+    if c is None or c["late"]:
+        return None
+    if L == B.pad_layer:
+        return c["uncoupled_l1"]
+    return c["uncoupled_via"] - 0.5 * math.hypot(B.px, B.py)
+
+
+def pair_sides(B, p, q):
+    """Issue 222: the sides nearest a pair's two balls, among the sides its flow class may leave by."""
+    allowed = B.classes[B.balls[p].cls]["sides"] or list(SIDES)
+    d = {}
+    for n in (p, q):
+        b = B.balls[n]
+        for sd, v in (("N", b.r), ("S", B.nrow - 1 - b.r), ("W", b.c), ("E", B.ncol - 1 - b.c)):
+            if sd in allowed:
+                d[sd] = min(d.get(sd, v), v)
+    m = min(d.values()) if d else 0
+    return sorted(sd for sd, v in d.items() if v == m)
+
+
+def pair_line_ok(B, p, q, sp, sq):
+    """Issue 222: two adjacent via sites of a pair in line at right angles to a side nearest its balls."""
+    sides = pair_sides(B, p, q)
+    if sp[0] == sq[0]:                                       # one above the other: at right angles to N / S
+        return bool({"N", "S"} & set(sides))
+    return bool({"E", "W"} & set(sides))
+
+
+def unit_tracks(B, key):
+    """Issue 222: the narrow tracks a unit flow key takes in a strip: its class's k (pair_k), else 2."""
+    if len(key) == 3 and key[2] in getattr(B, "pair_cls", {}):
+        return B.pair_cls[key[2]]["k"]
+    return 2
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -924,6 +1011,179 @@ def pair_bases(decls, nets, where="board.toml"):
                     where, d.get("name", "?"), pat, ", ".join(lone)))
             found |= p
     return sorted(found)
+
+
+PAIR_RULES = (("P_IN", "N_IN"), ("DP", "DM"), ("P", "N"))      # issue 222: the name complements, the P side first
+
+
+def pair_name(p, mark):
+    """Issue 222: a detected pair's name: the P net less its marker (DDR_CK_P -> DDR_CK, HDMI_TX_CLKP -> HDMI_TX_CLK,
+    USB2_HOST2_DP -> USB2_HOST2_D, PCIE30_REFCLKP_IN -> PCIE30_REFCLK_IN)."""
+    if mark == "P_IN":
+        return p[:-4] + "_IN"
+    if mark == "DP":
+        return p[:-1]
+    return p[:-2] if p.endswith("_P") else p[:-1]
+
+
+def detect_pairs(nets, where="board.toml [pairs] detect"):
+    """Issue 222: the pairs among `nets` by name: [(P net, N net, name)], sorted by name. A net with two complements
+    among them is refused (which one is its partner the names do not tell)."""
+    nets = set(n for n in nets if n)
+    found = {}
+    for net in sorted(nets):
+        for mp, mn in PAIR_RULES:
+            if net.endswith(mp) and net[:-len(mp)] + mn in nets:
+                found.setdefault(net, []).append((net[:-len(mp)] + mn, mp))
+    used = collections.Counter(n for p, cands in found.items() for n, _ in cands[:1])
+    out = []
+    for p, cands in sorted(found.items()):
+        partners = sorted({n for n, _ in cands})
+        if len(partners) > 1:
+            raise FanError("%s: %s has two complements by name, %s: write the pair with [[pairs.pair]] and leave the "
+                           "other out with [[pairs.not]]" % (where, p, " and ".join(partners)))
+        n, mark = cands[0]
+        if n in found:                                        # (a net is a P and an N: "XP" / "XN" with "XNP"? refuse)
+            raise FanError("%s: %s is the complement of %s and has complements of its own" % (where, n, p))
+        if used[n] > 1:
+            raise FanError("%s: %s is the complement of %s" % (where, n, " and ".join(sorted(q for q, c in found.items() if c[0][0] == n))))
+        out.append((p, n, pair_name(p, mark)))
+    return sorted(out, key=lambda t: t[2])
+
+
+def _layer_default(cfg):
+    """Issue 222: a pair class's default layers: the signal layers with a ground layer beside them and no power layer
+    beside them (board.toml [layers] roles)."""
+    L = list(cfg.layers)
+    out = []
+    for k, l in enumerate(L):
+        if l.role != "signal":
+            continue
+        near = [L[j].role for j in (k - 1, k + 1) if 0 <= j < len(L)]
+        if "ground" in near and "power" not in near:
+            out.append(l.L)
+    return out
+
+
+def _pair_cfg(cfg, P):
+    """Issue 222: board.toml [pairs] detect / [[pairs.pair]] / [[pairs.not]] / [[pairs.class]] read and checked.
+    -> {"on": any of them written, "detect", "pairs": [(p, n, name)], "not": [patterns], "classes": [class]}."""
+    t = cfg.get("pairs", {}) or {}
+    where = "%s [pairs]" % cfg.toml
+    if not isinstance(t, dict) or set(t) - set(PAIR_KEYS):
+        raise FanError("%s: unknown key(s) %s (%s)" % (where, sorted(set(t) - set(PAIR_KEYS)) if isinstance(t, dict) else t, ", ".join(PAIR_KEYS)))
+    det = t.get("detect", False)
+    if not isinstance(det, bool):
+        raise FanError("%s: detect = %r (true or false)" % (where, det))
+    out = {"detect": det, "pairs": [], "not": [], "classes": []}
+    for k, e in enumerate(t.get("pair", [])):
+        if not isinstance(e, dict) or set(e) - {"p", "n", "name"} or not isinstance(e.get("p"), str) or not isinstance(e.get("n"), str):
+            raise FanError("%s: [[pairs.pair]] %d: p = \"<net>\", n = \"<net>\" (, name)" % (cfg.toml, k + 1))
+        out["pairs"].append((e["p"], e["n"], str(e.get("name", e["p"]))))
+    for k, e in enumerate(t.get("not", [])):
+        if not isinstance(e, dict) or set(e) != {"nets"} or not isinstance(e["nets"], list) or not all(isinstance(x, str) for x in e["nets"]):
+            raise FanError("%s: [[pairs.not]] %d: nets = [patterns]" % (cfg.toml, k + 1))
+        out["not"] += e["nets"]
+    dl = _layer_default(cfg)
+    netclasses, dps = cfg.get("netclasses", {}) or {}, cfg.get("project.diff_pairs", {}) or {}
+    for k, e in enumerate(t.get("class", [])):
+        cw = "%s [[pairs.class]] %d" % (cfg.toml, k + 1)
+        if not isinstance(e, dict) or set(e) - set(PAIR_CLASS):
+            raise FanError("%s: unknown key(s) %s (%s)" % (cw, sorted(set(e) - set(PAIR_CLASS)) if isinstance(e, dict) else e, ", ".join(PAIR_CLASS)))
+        c = dict(PAIR_CLASS, **e)
+        cw = "%s [[pairs.class]] %s" % (cfg.toml, c["name"] or k + 1)
+        if not isinstance(c["name"], str) or not c["name"]:
+            raise FanError("%s: name is missing" % cw)
+        if not isinstance(c["match"], list) or not c["match"] or not all(isinstance(x, str) for x in c["match"]):
+            raise FanError("%s: match = [patterns] (on the pair's name or either net)" % cw)
+        if c["netclass"] is not None:
+            if c["width"] is not None or c["gap"] is not None:
+                raise FanError("%s: netclass or width / gap, not both" % cw)
+            nc = netclasses.get(c["netclass"])
+            if not isinstance(nc, dict):
+                raise FanError("%s: netclass %s is not in board.toml [netclasses]" % (cw, c["netclass"]))
+            dp = nc.get("diff_pair")
+            if not dp or not isinstance(dps.get(dp), dict) or "width" not in dps[dp] or "gap" not in dps[dp]:
+                raise FanError("%s: net class %s has no differential width / gap of its own (board.toml [netclasses] %s "
+                               "diff_pair -> [project.diff_pairs]): a board fact for the user, not a number to invent"
+                               % (cw, c["netclass"], c["netclass"]))
+            c["width"], c["gap"] = float(dps[dp]["width"]), float(dps[dp]["gap"])
+        c["own"] = c["width"] is not None or c["gap"] is not None
+        if c["own"] and (c["width"] is None or c["gap"] is None):
+            raise FanError("%s: width and gap both, or netclass, or neither (the BGA's pair_width / pair_gap)" % cw)
+        for key in ("width", "gap", "uncoupled_l1", "uncoupled_via"):
+            v = c[key]
+            if key in ("width", "gap") and not c["own"]:
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+                raise FanError("%s: %s = %r (mm > 0%s)" % (cw, key, v, "; or netclass = \"<net class>\"" if key in ("width", "gap") else ""))
+            c[key] = float(v)
+        if not isinstance(c["late"], bool):
+            raise FanError("%s: late = %r (true or false)" % (cw, c["late"]))
+        if c["layers"] is None:
+            c["layers"] = list(dl)
+        elif not isinstance(c["layers"], list) or [L for L in c["layers"] if L not in P.signal_layers] or not c["layers"]:
+            raise FanError("%s: layers = %r (signal layers of board.toml: %s)" % (cw, c["layers"], " ".join(P.signal_layers)))
+        c["layers"] = [L for L in P.signal_layers if L in c["layers"]]
+        if not c["layers"]:
+            raise FanError("%s: no layer (board.toml [layers] roles give no signal layer with ground and no power beside "
+                           "it): name the layers" % cw)
+        out["classes"].append(c)
+    out["on"] = bool(det or out["pairs"] or out["classes"])
+    return out
+
+
+def _bga_pairs(P, B):
+    """Issue 222: the pairs of one BGA with board.toml's [pairs] keys: [(P ball, N ball, name)] of the [[pairs.group]]
+    bases, the detected ones and the [[pairs.pair]] ones whose two nets each lie on one signal or spare ball of it, less
+    [[pairs.not]]; each with its class (B.pair_cls). Refused: a pair of a signal and a spare ball, a ball in two pairs,
+    a pair of no class, a class whose layers the pair's balls do not have."""
+    C = P.pair_cfg
+    by_net = {}
+    for b in B.balls.values():
+        if b.kind in ("signal", "placeholder") and b.net:
+            by_net.setdefault(b.net, []).append(b.name)
+    nets = {n for n, bs in by_net.items() if len(bs) == 1}
+    cands = [(base + "_P", base + "_N", base) for base in P.pair_bases]
+    if C["detect"]:
+        cands += detect_pairs(nets, "%s [pairs] detect (%s)" % (P.cfg_toml, B.ref))
+    cands += list(C["pairs"])
+    seen, out, bad, at = {}, [], [], {}
+    for p, n, name in cands:
+        if p not in nets or n not in nets or (p, n) in seen:
+            continue
+        if any(_match(C["not"], x) for x in (p, n, name)):
+            continue
+        seen[p, n] = name
+        bp, bn = by_net[p][0], by_net[n][0]
+        for x in (bp, bn):
+            if x in at:
+                raise FanError("%s %s: ball %s (%s) is in two pairs, %s and %s" % (P.cfg_toml, B.ref, x, B.balls[x].net, at[x], name))
+            at[x] = name
+        if B.balls[bp].kind != B.balls[bn].kind:
+            raise FanError("%s %s: pair %s: %s is a %s ball, %s a %s one (fan.toml [[group]] spare): a pair is both or neither"
+                           % (P.cfg_toml, B.ref, name, p, B.balls[bp].kind, n, B.balls[bn].kind))
+        cls = next((c for c in C["classes"] if any(_match(c["match"], x) for x in (name, p, n))), None)
+        if cls is None:
+            bad.append("%s (%s / %s)" % (name, p, n))
+            continue
+        out.append((bp, bn, name, cls))
+    if bad:
+        raise FanError("%s [[pairs.class]]: %d pair(s) of %s in no class (a pair is never a single line): %s" % (
+            P.cfg_toml, len(bad), B.ref, ", ".join(bad)))
+    return sorted(out, key=lambda t: t[2])
+
+
+def pair_k(B, cls):
+    """Issue 222: the narrow tracks (B.track, clearance) a unit of class `cls` takes in a strip: the pair's room
+    (2 width + gap) in narrow tracks ((room + clearance) / (track + clearance)) to the nearest whole number, at least
+    2. Not rounded up: a strip's capacity is the whole number of narrow tracks its free width holds (strip_cap, rounded
+    down), and up would bar a pair from room it has (RK3568 U1: 0.0965 / 0.15 is 2.41 tracks of 0.09 / 0.09; the
+    strip beside one via holds 2 tracks, 0.365 mm free for the pair's 0.343). Where a unit still has less room than
+    its pitch the geometry step narrows its gap and reports the length."""
+    s = B.rules["clearance"]
+    room = 2 * cls["width"] + cls["gap"]
+    return max(2, int(math.floor((room + s) / (B.track + s) + 0.5)))
 
 
 def rule_area(areas, pts, names=None):
@@ -1085,6 +1345,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     P.areas = {n: tuple(float(v) for v in a["rect"]) for n, a in (geo.get("areas") or {}).items() if a.get("rect")}
     P.geo_rules = dict(geo.get("rules", {}))
     P.pair_bases = pair_bases(P.pair_decls, {p.get("net") for p in geo.get("pads", []) if p.get("net")}, cfg.toml)
+    P.cfg_toml = cfg.toml
+    P.pair_cfg = _pair_cfg(cfg, P)                           # issue 222: detection, explicit pairs, classes
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
     P.caps = _caps_table(fan_path, fan.get("caps", {}))      # issue 76
@@ -1667,7 +1929,18 @@ def _bga(P, ref, spec, geo, fan):
     for b in B.balls.values():
         if b.kind == "signal":
             by_net.setdefault(b.net, []).append(b.name)
-    for base in P.pair_bases:
+    B.pair_cls = {}                                          # issue 222: P ball -> its class (board.toml [[pairs.class]])
+    if P.pair_cfg["on"]:
+        for p_, n_, name_, cls_ in _bga_pairs(P, B):
+            B.pairs.append((p_, n_))
+            B.pair_base[p_] = B.pair_base[n_] = name_
+            if cls_ is not None:
+                c_ = dict(cls_, layers=[L for L in cls_["layers"] if L in B.layers])
+                if not c_["own"]:                            # the BGA's pair_width / pair_gap (as before)
+                    c_["width"] = B.draw["pair_width"] or B.track
+                    c_["gap"] = B.draw["pair_gap"] or B.rules["clearance"]
+                B.pair_cls[p_] = dict(c_, k=pair_k(B, c_), pitch=round(c_["width"] + c_["gap"], 4))
+    for base in P.pair_bases if not P.pair_cfg["on"] else ():
         p, n = by_net.get(base + "_P"), by_net.get(base + "_N")
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
@@ -1683,6 +1956,12 @@ def _bga(P, ref, spec, geo, fan):
     for a, b2 in B.pairs:
         ba, bb = B.balls[a], B.balls[b2]
         common = [L for L in ba.layers if L in bb.layers]         # a pair leaves on one layer
+        if a in B.pair_cls:                                       # issue 222: only a layer of its class
+            common = [L for L in common if L in B.pair_cls[a]["layers"]]
+            if not common:
+                raise FanError("%s: pair %s (%s, %s): its balls may leave on %s, its class %s on %s: no layer in common" % (
+                    where, B.pair_base[a], a, b2, " ".join(L for L in ba.layers if L in bb.layers) or "no layer",
+                    B.pair_cls[a]["name"], " ".join(B.pair_cls[a]["layers"])))
         ba.layers, bb.layers = list(common), list(common)
     # issue 160: how many lattice steps each track of a pair may run alone before the two meet (at least one)
     B.join = max(1, int(math.floor(P.pairs["join"] / min(B.px, B.py) + 1e-9)))

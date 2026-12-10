@@ -466,6 +466,11 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
         L = dp["layer"] if dp["layer"] == dq["layer"] else None
         rec = {"pair": B.pair_base[p], "balls": [p, q], "layer": L, "side": None, "unit": p in unit_of, "meet": None,
                "meet_pos": None, "alone": None, "uncoupled": None, "pitch": None, "between": [], "why": None}
+        cls = (getattr(B, "pair_cls", None) or {}).get(p)
+        if cls is not None:                                  # issue 222: its class, its via sites, its rules
+            rec.update({"class": cls["name"], "late": cls["late"], "strict": data.pair_strict(B, p, q),
+                        "vias": [dp["via"]["site"] if dp.get("via") else None, dq["via"]["site"] if dq.get("via") else None],
+                        "fail": []})
         if dp["exit"] and dq["exit"]:
             ep, eq = dp["exit"], dq["exit"]
             rec["side"] = ep["side"] if ep["side"] == eq["side"] else None
@@ -488,6 +493,10 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             rec["uncoupled"] = est
         elif not (dp["layer"] and dq["layer"]):
             rec["why"] = "left"
+            if split_why is not None and split_why.get(p, {}).get("lost"):      # issue 222: a strict pair the paths left in
+                rec["lost_why"] = split_why[p]["why"]
+                if split_why[p].get("balls"):
+                    rec["for"] = split_why[p]["balls"]
         elif not data.pair_ready(B, p, q):
             rec["why"] = "group"
         elif split_why is not None and p in split_why:       # issue 164: the path model forced to the unit says why
@@ -503,8 +512,40 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
                 starts = [s for s in B.balls[n].corners() if s not in vias] if L == B.pad_layer else B.feed(L, tuple(d["via"]["site"]))
                 ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, B.join, vias if L == B.pad_layer else frozenset())})
             rec["why"] = "room" if ends[0] & ends[1] else "join"
+        if cls is not None:                                  # issue 222: what fails the pair
+            v0, v1 = rec["vias"]
+            if not (dp["layer"] and dq["layer"]):
+                if dp["layer"] or dq["layer"]:
+                    rec["fail"].append("one ball out, the other left")
+                elif B.balls[p].kind != "placeholder":
+                    rec["fail"].append("left")
+                elif rec.get("lost_why"):
+                    rec["fail"].append("left: as a unit %s" % rec["lost_why"])
+            elif L is None:
+                rec["fail"].append("split by layer")
+            elif rec["side"] is None:
+                rec["fail"].append("split by side")
+            if L is not None and L not in cls["layers"]:
+                rec["fail"].append("layer %s not of class %s" % (L, cls["name"]))
+            if v0 and v1 and abs(v0[0] - v1[0]) + abs(v0[1] - v1[1]) != 1:
+                rec["fail"].append("vias not on adjacent sites")
+            if L is not None and not rec["unit"] and not cls["late"]:
+                rec["fail"].append("not one unit: %s" % (rec["why"] or "?"))
+            if rec["between"]:
+                rec["fail"].append("between its ends: %s" % ", ".join(rec["between"]))
+            if rec["unit"] and not cls["late"]:
+                lim = data.pair_limit(B, p, L)
+                if lim is not None and max(rec["uncoupled"]) > lim + 1e-6:
+                    rec["fail"].append("estimated alone %.3f mm over %.3f" % (max(rec["uncoupled"]), lim))
+            if v0 and v1:
+                rec["in_line"] = _in_line(B, p, q, v0, v1)
         recs.append(rec)
     return recs
+
+
+def _in_line(B, p, q, v0, v1):
+    """Issue 222: the pair's two via sites in line at right angles to a side nearest its balls (model.pair_line_ok)."""
+    return data.pair_line_ok(B, p, q, tuple(v0), tuple(v1))
 
 
 WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
@@ -850,6 +891,15 @@ def _build_bga(P, B, R):
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
+        if getattr(B, "pair_cls", None):                     # issue 222: per class and what fails
+            pr_ = D["pairs"]
+            totals["pairs_detail"] = {"classes": dict(sorted(collections.Counter(r.get("class") for r in pr_).items())),
+                                      "fail": sum(1 for r in pr_ if r.get("fail")),
+                                      "split": sum(1 for r in pr_ if any(f.startswith("split") for f in r.get("fail", []))),
+                                      "left": sum(1 for r in pr_ if r["why"] == "left"),
+                                      "by_layer": dict(sorted(collections.Counter(r["layer"] for r in pr_ if r["layer"]).items())),
+                                      "in_line": sum(1 for r in pr_ if r.get("in_line")),
+                                      "via_pairs": sum(1 for r in pr_ if r.get("vias") and r["vias"][0] and r["vias"][1])}
     if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
         D["route_cut"] = R["route_cut"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
@@ -1815,6 +1865,10 @@ def report(P, prod, problems=()):
                     if r["unit"] else "拆开出：" + WHY[r["why"]] + ("（%s）" % "、".join(r["for"]) if r.get("for") else ""),
                     "%.4f" % r["pitch"] if r["pitch"] is not None else "-",
                     "，中间夹着 " + "、".join(r["between"]) if r["between"] else ""))
+                if "class" in r:                             # issue 222
+                    w("    类 %s%s，过孔位 %s%s%s" % (r["class"], "（late）" if r["late"] else "", " / ".join(str(v) for v in r["vias"]),
+                                                 "" if r.get("in_line") is None else "，%s" % ("与出口边垂直排" if r["in_line"] else "不与出口边垂直排"),
+                                                 "；不通过：" + "；".join(r["fail"]) if r["fail"] else ""))
         if D["boundary"]:
             w("自己的铜皮块里没有过孔位的电源球（贴着块的边界，放开到任意位）：" + "，".join(D["boundary"]))
         if D["pins"]:

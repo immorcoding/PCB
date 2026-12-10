@@ -311,6 +311,8 @@ def cost_bound(P, B):
         total += extra
     if B.pairs:                                              # issue 160: a pair left as two single tracks
         total += len(B.pairs) * (P.cost["split"] + 2 * P.cost["length"] * span)
+        if getattr(B, "pair_cls", None):                     # issue 222: its vias not in line
+            total += len(B.pairs) * P.cost["pair_line"]
     if P.cost["edge_site"]:                                  # issue 161: the vias on the outermost row of sites
         total += P.cost["edge_site"] * 2 * (B.ncol + B.nrow)
     if P.cost.get("ring_out"):                               # issue 211 round 4: ring 1's inner corners
@@ -464,7 +466,8 @@ def _outward(M, B, L, rows, v, own=None):
 
 
 # ---------------------------------------------------------------------------------------------------- pairs (issue 160)
-walks, pair_ready = data.walks, data.pair_ready
+walks, pair_ready, pair_strict, pair_limit, unit_tracks = data.walks, data.pair_ready, data.pair_strict, data.pair_limit, data.unit_tracks
+pair_sides, pair_line_ok = data.pair_sides, data.pair_line_ok
 # issue 164: each pair a flow of its own ("pair", as issue 160 wrote it) or the pairs of a class one flow ("class", the
 # way issue 160 was built); PCB_FANOUT_PAIR_FLOW chooses for a measurement
 PAIR_FLOW = os.environ.get("PCB_FANOUT_PAIR_FLOW", "pair")
@@ -498,8 +501,8 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
 
     starts: {ball: [(key, node, var)]} the nodes a ball's track may start from on L and the variable of that start
     (a via site's z, the pad's t). gain: {pair: what one unit is worth}; lone: the cost per step alone; a way whose
-    estimated lone length (lone_mm) exceeds `limit` ([pairs] uncoupled: the fan-out check fails it) costs long[pair]
-    (half a split: both tracks so cost as much as a split). -> {"ap": {(ball, key): [(var, path)]},
+    estimated lone length (lone_mm) exceeds `limit` ([pairs] uncoupled: the fan-out check fails it; issue 222: or
+    {pair: limit or None}, its class's) costs long[pair] (half a split: both tracks so cost as much as a split). -> {"ap": {(ball, key): [(var, path)]},
     "mm": {pair: {node: var}}, "use": {(a, b): [(var, 1.0)]}, "at": {node: [(var, 1.0)]}, "src": {(("unit", k),
     node): [(var, 1.0)]}}."""
     U = {"ap": collections.defaultdict(list), "mm": {}, "use": collections.defaultdict(list), "at": collections.defaultdict(list),
@@ -523,7 +526,8 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
             for key, var, path in ways[b]:
                 if path[-1] not in U["mm"][p, q]:
                     continue
-                far = limit is not None and long and lone_mm(B, L, b, key, path) > limit + 1e-9
+                lim = limit.get((p, q)) if isinstance(limit, dict) else limit      # issue 222: per pair
+                far = lim is not None and long and lone_mm(B, L, b, key, path) > lim + 1e-9
                 v = M.var(integer=True, gain=-lone * (len(path) - 1) - (long[p, q] if far else 0.0))
                 U["ap"][b, key].append((v, path))
                 at_m[path[-1]].append((v, 1.0))
@@ -538,6 +542,35 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
             for m, mm in U["mm"][p, q].items():
                 M.con(at_m.get(m, []) + [(mm, -1.0)], 0.0, 0.0)
     return U
+
+
+def _pair_vias(M, B, z, w, least=False):
+    """Issue 222: a pair of a class (board.toml [[pairs.class]]) that leaves through vias has them on two orthogonally
+    adjacent via sites (each one its own ball's corner: z), hard; not in line at right angles to the side nearest its
+    balls costs [cost] pair_line."""
+    if not getattr(B, "pair_cls", None):
+        return
+    by = collections.defaultdict(dict)
+    for (n, s_, L), var in z.items():
+        by[n, L][s_] = var
+    for p, q in B.pairs:
+        if p not in B.pair_cls:
+            continue
+        for L in B.balls[p].layers:
+            zp, zq = by.get((p, L), {}), by.get((q, L), {})
+            if not zp and not zq:
+                continue
+            for a_, za, zb in ((p, zp, zq), (q, zq, zp)):
+                for s_, var in za.items():
+                    adj = [(s_[0] + d0, s_[1] + d1) for d0, d1 in ((1, 0), (-1, 0), (0, 1), (0, -1))] if len(s_) == 2 else []
+                    M.con([(var, 1.0)] + [(zb[x], -1.0) for x in adj if x in zb], -INF, 0.0)
+            if w.get("pair_line") or least:
+                bad = M.var(gain=-(w.get("pair_line") or 0.0))
+                M.pair_line = getattr(M, "pair_line", []) + [bad]
+                for s_, var in zp.items():
+                    good = [(s_[0] + d0, s_[1] + d1) for d0, d1 in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                            if len(s_) == 2 and pair_line_ok(B, p, q, s_, (s_[0] + d0, s_[1] + d1))]
+                    M.con([(var, 1.0), (bad, -1.0)] + [(zq[x], -1.0) for x in good if x in zq], -INF, 0.0)
 
 
 # ---------------------------------------------------------------------------------------------------- plane nets
@@ -1775,9 +1808,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     # placeholders' level (fixed) keeps the units of the first level, as hard ones
     hard = [tuple(pq) for pq in fixed.get("coupled", [])] if fixed is not None else []
     soft = [] if (capacity or fixed is not None or smode) else [pq for pq in B.pairs if pair_ready(B, *pq)]
+    # issue 222: the placeholders' level (fixed): a pair of spare balls of a class leaves as a unit or not at all
+    strict = [pq for pq in B.pairs if pair_strict(B, *pq)] if fixed is not None and not smode else []
     units = {}
     for L in B.layers:
-        here = [pq for pq in soft + hard if L in B.balls[pq[0]].layers]
+        here = [pq for pq in soft + hard + strict if L in B.balls[pq[0]].layers]
         if not here:
             continue
         starts = {}
@@ -1788,18 +1823,26 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 else:
                     starts[n] = [(s, f, z[n, s, L]) for s in B.balls[n].sites if (n, s, L) in z for f in B.feed(L, s)
                                  if not (sfix and f in sfix["nodes"].get(L, ()))]     # issue 188: a small supply's node
+        lim = {pq: pair_limit(B, pq[0], L) for pq in here} if B.pair_cls else P.pairs["uncoupled"]       # issue 222
         units[L] = _pair_units(M, B, L, here, starts, {pq: w["split"] for pq in here}, B.join, lone=w["length"] * min(B.px, B.py),
-                               limit=P.pairs["uncoupled"], long={pq: w["split"] / 2 for pq in here})
+                               limit=lim, long={pq: w["split"] / 2 for pq in here})
     for pq in soft:
         if w["split"] and any(pq in U["mm"] for U in units.values()):
             for var in ([t[pq[0]]] if pq[0] in t else []) + [var for (n, s, L), var in z.items() if n == pq[0]]:
                 M.gain(var, -w["split"])
     for pq in hard:
         M.con([(var, 1.0) for U in units.values() for var in U["mm"].get(pq, {}).values()], 1.0, 1.0)
+    for pq in strict:                                        # issue 222: a unit on the layer it leaves on, or it stays in
+        for L in B.balls[pq[0]].layers:
+            leave = ([(t[pq[0]], -1.0)] if pq[0] in t else []) if L == pad else \
+                [(var, -1.0) for (n_, s_, LL), var in z.items() if n_ == pq[0] and LL == L]
+            mm_ = [(var, 1.0) for var in units.get(L, {"mm": {}})["mm"].get(pq, {}).values()]
+            if leave or mm_:
+                M.con(mm_ + leave, 0.0, 0.0)
 
     def unit_keys(U):
         keys = sorted({k for k, _ in U["src"]}) if U else []
-        return keys, {k: B.classes[k[1]] for k in keys}, {k: 2 for k in keys}, set(keys)
+        return keys, {k: B.classes[k[1]] for k in keys}, {k: unit_tracks(B, k) for k in keys}, set(keys)
 
     # the pad layer: tracks between the pads, from site to site
     classes = sorted({B.balls[n].cls for n in t})
@@ -2035,6 +2078,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             tq = [(var, -1.0) for (n, s, LL), var in z.items() if n == q and LL == L]
             if tp or tq:
                 M.con(tp + tq, 0.0, 0.0)
+    _pair_vias(M, B, z, w, least is not None)                # issue 222: a class pair's two vias on adjacent sites
 
     if fixed is not None:                                    # issue 156: the real balls as the first level left them
         F = fixed["balls"]
@@ -2125,6 +2169,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.obj[t[n]] = VW * max([1.0] + [float(x) for x in rings]) + per + 1.0
         for var, c in ghost_z:
             M.obj[var] = VW * rw(var) + c
+        for var in getattr(M, "pair_line", ()):              # issue 222: a pair's vias not in line, below a via
+            M.obj[var] = 1.0
         M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
         if least.get("fix") is not None:                     # issue 169: the placeholders as the second solve left them,
             F2 = least["fix"]                                # then as many ties as they leave (one each)
@@ -2356,6 +2402,17 @@ def route(P, B, raw, ties=(), coupled=()):
         made = {tuple(u["pair"]) for u in (un or {}).values()}
         free = ROUTE_INFO[-1].get("objective") if ROUTE_INFO else None
         for pq in pairs:                                     # issue 164: why each pair that is not a unit
+            if pq not in made and pair_strict(B, *pq) and set(pq) <= set(gone) and pq not in nounit:
+                # issue 222: a strict pair the paths left in: why not as a unit (as the others' split)
+                if _route_spent():
+                    reasons[pq[0]] = {"why": "budget", "delta": None}
+                else:
+                    reasons[pq[0]] = why_split(P, B, L, movers, vias, w, [a for a in apart if a != pq], blocked, hard, nounit - {pq},
+                                               block, ban, pq, [g for g in gone if g not in pq], jam)
+                    reasons[pq[0]].pop("obj", None)
+                    reasons[pq[0]]["delta"] = None
+                reasons[pq[0]]["lost"] = True
+                continue
             if pq not in made and pair_ready(B, *pq) and not (set(pq) & set(gone)) and _route_spent():
                 reasons[pq[0]] = {"why": "budget", "delta": None}            # issue 196 follow-up
                 route.cut.append({"layer": L, "what": "why_split", "ball": pq[0]})
@@ -2529,9 +2586,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             nodes_of[n] = [q for q in nodes_of[n] if q not in B._jside[n]]
     U = None
     if pl:
+        lim = {pq: pair_limit(B, pq[0], L) for pq in pl} if B.pair_cls else P.pairs["uncoupled"]        # issue 222
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
                         {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
-                        lone=w["length"] * min(B.px, B.py), limit=P.pairs["uncoupled"], long={pq: w["split"] / 2 for pq in pl})
+                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl})
     if force is not None:
         if not U or force not in U["mm"]:
             return "join"
@@ -2560,6 +2618,10 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if U:
             row += [(v, 1.0) for v, _ in U["ap"].get((n, None), [])]
         M.con(row, 1.0, 1.0)
+    for pq in pl:                                            # issue 222: a strict pair leaves as one unit or stays in
+        if pair_strict(B, *pq):
+            M.con([(slack[pq[0]], 1.0), (slack[pq[1]], -1.0)], 0.0, 0.0)
+            M.con([(v, 1.0) for v in (U["mm"].get(pq, {}) if U else {}).values()] + [(slack[pq[0]], 1.0)], 1.0, 1.0)
     # issue 206: the lattice points of the vias on empty positions a track starts from (one track out, nothing through)
     estart = {(B.balls[n]._site[0], B.balls[n]._site[1]) for n in movers
               if L != B.pad_layer and len(getattr(B.balls[n], "_site", None) or ()) == 3}
@@ -2589,7 +2651,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for key, terms in U["src"].items():
             src[key] += terms
         f, sk, _ = _flows(M, B, L, classes + ukeys + wkeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}, **wspec},
-                          weight={**{k: 2 for k in ukeys}, **wwt}, use=U["use"])
+                          weight={**{k: unit_tracks(B, k) for k in ukeys}, **wwt}, use=U["use"])
     elif wkeys:
         ukeys = []
         f, sk, _ = _flows(M, B, L, classes + wkeys, src, cap, w, specs={**specs, **wspec}, weight=wwt)
@@ -2603,7 +2665,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
                     M.gain(f1, -P.cost["small_tight"]), M.gain(f2, -P.cost["small_tight"])
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
-    tracks_of = lambda k_: 2.0 if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
+    tracks_of = lambda k_: float(unit_tracks(B, k_)) if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
     for n_ in sorted(estart):                                # issue 206: one track at a via's empty position, its own
         terms = [(fv, tracks_of(k_)) for k_, edges in f.items() for (a_, b_), fs in edges.items() if n_ in (a_, b_) for fv in fs]
         if terms:
