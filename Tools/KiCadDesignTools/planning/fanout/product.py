@@ -525,7 +525,7 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             for n in (p, q):
                 d = balls[n]
                 starts = [s for s in B.balls[n].corners() if s not in vias] if L == B.pad_layer else B.feed(L, tuple(d["via"]["site"]))
-                J_ = data.pair_steps(B, L, d["via"]["site"] if L != B.pad_layer and d.get("via") else None, B.join)    # issue 228
+                J_ = data.pair_steps(B, L, d["via"]["site"] if L != B.pad_layer and d.get("via") else None, B.join, bool(cls and cls["late"]))    # issue 228
                 ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, J_, vias if L == B.pad_layer else frozenset())})
             rec["why"] = "room" if ends[0] & ends[1] else "join"
         if cls is not None:                                  # issue 222: what fails the pair
@@ -1524,7 +1524,8 @@ def verify(P, prod):
             if np_[ip:] != nq[iq:]:
                 say("pair %s: its two tracks part after they meet at %s" % (r["pair"], list(m)))
                 continue
-            jp, jq = (data.pair_steps(B, dp["layer"], d_["via"]["site"] if d_.get("via") else None, B.join) for d_ in (dp, dq))
+            jp, jq = (data.pair_steps(B, dp["layer"], d_["via"]["site"] if d_.get("via") else None, B.join,
+                                         bool(((getattr(B, "pair_cls", None) or {}).get(p) or {}).get("late"))) for d_ in (dp, dq))
             if ip > jp or iq > jq:                           # (issue 228: a step more from a line centre's via)
                 say("pair %s: %d / %d steps alone, join allows %d / %d" % (r["pair"], ip, iq, jp, jq))
             vn = {(tuple(d_["via"]["site"])[0], tuple(d_["via"]["site"])[1]) for d_ in D["balls"].values()

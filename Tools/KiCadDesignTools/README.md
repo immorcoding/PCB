@@ -150,6 +150,14 @@ strips beside it, its bone closes what it passes; the track room each corridor p
 costs `[cost] corridor` per track and layer (main model, placing model with the parts, placeholders' count); the
 products list each corridor's via rows and room, the fan-out check has the item `corridors` counted from the copper
 (`tests/fanout_corridor`).
+Issue 228: a `late` pair is a unit like any other (strict among spare pairs; only its alone length is free); from a via
+on a line centre a pair's track runs one step more alone (`data.pair_steps`) and alone passes no other centre via's
+lattice point; the first strip from a centre via is laid without the `wide` try (no off-line first segment); two parts'
+ground stubs into a shared via meet at 90 degrees or more (`caps._share_ok`); the placing model's supply step is
+solved again without HiGHS's presolve when that calls it infeasible, its neighbourhoods widen once when stuck, the
+back-off's budget counts from the end of the first placing model; the check takes a lattice group's dog-bone to a line
+site's via. `PCB_FANOUT_DUMP` (a folder) pickles the BGA before the first placing model and before the paths, for
+debugging one step alone.
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose

@@ -2583,13 +2583,15 @@ def pair_adjacent(B, s):
     return [q for q in ((s[0] + d0, s[1] + d1, s[2]) for d0, d1 in steps) if q in line]
 
 
-def pair_steps(B, L, s, J):
+def pair_steps(B, L, s, J, late=True):
     """Issue 228: the steps a pair's track may run alone from a via at site s on layer L (not the pad layer): [pairs]
     join's J, one more from an empty position's centre. A field site's track starts at one of its four corner lattice
     points (half a diagonal from the via), so two adjacent field sites share two of them; a centre's via stands on its
     own lattice point, the only one it starts from, and two adjacent centres share none: one track needs a step more to
-    reach a node beside the other (the official board's PCIE20_REFCLK on the W line)."""
-    if s is None or L == B.pad_layer:
+    reach a node beside the other (the official board's PCIE20_REFCLK on the W line). Only for a `late` pair (late:
+    its class's; its alone length is free): on the RK3568 copy a dp100 pair (MIPI_DSI_TX1_D3) on two centres of
+    column 13 was drawn with bends that do not fit and 0.03 mm into another pair's track (K286)."""
+    if s is None or L == B.pad_layer or not late:
         return J
     s = tuple(s)
     return J + 1 if len(s) == 3 and not s[2] and s in getattr(B, "empty_sites", ()) else J
