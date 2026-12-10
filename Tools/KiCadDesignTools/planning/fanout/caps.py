@@ -1095,6 +1095,17 @@ def _share_ok(a, b):
     ea, eb = a["court_box"], b["court_box"]
     if ea is None or eb is None or poly_dist(ea.corners(), eb.corners()) < g - EPS:
         return False
+    ga, gb = a["gnd"]["path"], b["gnd"]["path"]
+    if ga and gb and len(ga) > 1 and len(gb) > 1:
+        # issue 228: two ground stubs into the shared via come in at 90 degrees or more to each other; at less, their
+        # copper overlaps outside the via (r2 of issue 226: C100 / R8 along one line, DRC track_angle 0 and 45 degrees)
+        for i, j in ((-1, -1), (0, 0), (0, -1), (-1, 0)):
+            if math.hypot(ga[i][0] - gb[j][0], ga[i][1] - gb[j][1]) < 1e-6:
+                pa, pb = ga[1 if i == 0 else -2], gb[1 if j == 0 else -2]
+                va, vb = (pa[0] - ga[i][0], pa[1] - ga[i][1]), (pb[0] - gb[j][0], pb[1] - gb[j][1])
+                if va[0] * vb[0] + va[1] * vb[1] > 1e-6 * math.hypot(*va) * math.hypot(*vb):
+                    return False
+                break
     segs = lambda path: list(zip(path, path[1:])) if path else []
     for x, y in ((a, b), (b, a)):
         w = x["width"]

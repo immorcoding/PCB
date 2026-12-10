@@ -397,7 +397,30 @@ def synthetic216(root, bad):
             bad.append("pairbad: refused without naming pair: %s" % e)
     if data.gap_of({"default": 0.15, "0603": 0.18}, "syn:RK_0603") != 0.18 or data.gap_of({"default": 0.15, "0603": 0.18}, "x:C_0201_0603Metric") != 0.15:
         bad.append("gap_of: the per-package gap does not follow the angles table's naming")
+    got["share_angle"] = share_angles(bad)
     return got
+
+
+def share_angles(bad):
+    """Issue 228, by hand: two ground stubs into one shared via (caps._share_ok) come in at 90 degrees or more to each
+    other: along one line (0, overlapping) and at 45 degrees refused, 90 and 180 taken (the bodies far apart)."""
+    def cand(centre, gpath, rail_site):
+        c = caps.Box(centre, (1.0, 0.0), (0.0, 1.0), 0.3, 0.15)
+        return {"rail": {"site": rail_site, "net": "VA", "path": None}, "gnd": {"site": (0, 0), "net": "GND", "path": gpath},
+                "forbid": {}, "gap": 0.15, "width": 0.254, "court_box": c,
+                "boxes": {"rail": caps.Box((centre[0] - 0.2, centre[1]), (1.0, 0.0), (0.0, 1.0), 0.1, 0.15),
+                          "gnd": caps.Box((centre[0] + 0.2, centre[1]), (1.0, 0.0), (0.0, 1.0), 0.1, 0.15)}}
+    a = cand((0.0, -3.0), [(0.0, -1.5), (0.0, 0.0)], (1, 1))
+    out = {}
+    for deg, path, centre, want in ((0, [(0.0, -0.5), (0.0, 0.0)], (3.0, -3.0), False),
+                                    (45, [(0.5, -0.5), (0.0, 0.0)], (3.0, -3.0), False),
+                                    (90, [(0.5, 0.0), (0.0, 0.0)], (3.0, 0.0), True),
+                                    (180, [(0.0, 1.5), (0.0, 0.0)], (0.0, 3.0), True)):
+        got_ = caps._share_ok(a, cand(centre, path, (2, 2)))
+        out[deg] = got_
+        if got_ != want:
+            bad.append("share angle %d: %s (want %s)" % (deg, got_, want))
+    return " ".join("%d %s" % (k, "ok" if v else "no") for k, v in sorted(out.items()))
 
 
 def synthetic216b(root, bad):

@@ -3139,10 +3139,20 @@ def _dump(B, what, **kw):
     import pickle
     os.makedirs(d, exist_ok=True)
     try:
+        Bc = copy.copy(B)                                    # what does not pickle (functions, solver objects) left out
+        left = []
+        for k, v in list(vars(Bc).items()):
+            try:
+                pickle.dumps(v)
+            except Exception:
+                delattr(Bc, k)
+                left.append(k)
         with open(os.path.join(d, "%s_%s.pkl" % (B.ref, what)), "wb") as f:
-            pickle.dump(dict(kw, B=B), f)
+            pickle.dump(dict(kw, B=Bc, left=left), f)
     except Exception as e:                                   # a debugging aid never stops the solve
         _say("dump %s: %s" % (what, e))
+    if os.environ.get("PCB_FANOUT_DUMP_STOP") == what:       # ... unless asked to stop there
+        raise SystemExit("stopped after the dump %s" % what)
 
 
 def _neck_low(B, raw):
@@ -4597,7 +4607,9 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
     C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
+    _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw)
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     if first is not None:
         ch_ = set(pinfo.get("caps", []))
         B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
@@ -4727,6 +4739,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         rec["placeholders"] = {"baseline": len(gbase)}
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
+    rec["first_steps"] = pre_steps                           # issue 228 (the log only)
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
     rec["seconds"] = round(time.time() - t0, 1)
