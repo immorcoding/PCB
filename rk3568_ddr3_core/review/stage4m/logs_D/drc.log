@@ -1,0 +1,13 @@
+kicad-cli exit 0
+violations 921 {'clearance': 5, 'courtyards_overlap': 23, 'isolated_copper': 2, 'shorting_items': 3, 'silk_over_copper': 168, 'silk_overlap': 199, 'skew_out_of_range': 3, 'solder_mask_bridge': 10, 'track_angle': 2, 'track_dangling': 199, 'via_dangling': 199, 'zones_intersect': 108}
+unconnected 325
+clearance 间距违规 (规则 'bga_clearance' 间距 0.0900 mm; 实际 0.0537 mm) ['走线 [I2S1_SCLK_RX_M0] (B.Cu), 长度: 0.1003 mm', '走线 [DDR_DM3] (B.Cu), 长度: 0.3876 mm']
+clearance 间距违规 (规则 'bga_clearance' 间距 0.0900 mm; 实际 0.0537 mm) ['走线 [I2S1_SCLK_RX_M0] (B.Cu), 长度: 0.4622 mm', '走线 [DDR_DM3] (B.Cu), 长度: 0.3876 mm']
+clearance 间距违规 (规则 'bga_clearance' 间距 0.0900 mm; 实际 0.0809 mm) ['走线 [DDR_DM3] (B.Cu), 长度: 0.1001 mm', '走线 [DDR_DQ30] (B.Cu), 长度: 0.1881 mm']
+shorting_items 短路了两个不同网络的项目 (网络 DDR_DM3 和 DDR_DQ30) ['走线 [DDR_DM3] (B.Cu), 长度: 0.1000 mm', '走线 [DDR_DQ30] (B.Cu), 长度: 0.1881 mm']
+shorting_items 短路了两个不同网络的项目 (网络 DDR_DM3 和 DDR_DQ30) ['走线 [DDR_DM3] (B.Cu), 长度: 0.3766 mm', '走线 [DDR_DQ30] (B.Cu), 长度: 0.6068 mm']
+shorting_items 短路了两个不同网络的项目 (网络 DDR_DQ30 和 DDR_DM3) ['走线 [DDR_DQ30] (B.Cu), 长度: 0.1881 mm', '走线 [DDR_DM3] (B.Cu), 长度: 0.3876 mm']
+clearance 间距违规 (规则 'bga_clearance' 间距 0.0900 mm; 实际 0.0809 mm) ['走线 [DDR_DQ30] (B.Cu), 长度: 0.6068 mm', '走线 [DDR_DM3] (B.Cu), 长度: 0.1001 mm']
+clearance 间距违规 (规则 'bga_clearance' 间距 0.0900 mm; 实际 0.0537 mm) ['走线 [I2S1_SCLK_RX_M0] (B.Cu), 长度: 0.1856 mm', '走线 [DDR_DM3] (B.Cu), 长度: 0.3876 mm']
+track_angle 走线角度 (规则 'corner_angle' 最小角度 134.000°; 实际 90.000°) ['走线 [GND] (B.Cu), 长度: 0.3000 mm', '走线 [GND] (B.Cu), 长度: 0.3000 mm']
+track_angle 走线角度 (规则 'corner_angle' 最小角度 134.000°; 实际 90.000°) ['走线 [GND] (B.Cu), 长度: 0.3000 mm', '走线 [GND] (B.Cu), 长度: 0.3000 mm']

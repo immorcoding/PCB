@@ -4,13 +4,13 @@
    {
     "share": 1,
     "place": {
-     "vars": 12388,
-     "cons": 61488,
-     "seconds": 181.6,
+     "vars": 12989,
+     "cons": 71519,
+     "seconds": 182.6,
      "status": 1,
      "message": "Optimization terminated successfully.",
-     "objective": 14819.793656,
-     "bound": 14819.793656,
+     "objective": 14823.034136,
+     "bound": 14823.034136,
      "caps_count": 60,
      "caps_bound": 63,
      "caps_proven": false,
@@ -19,380 +19,380 @@
        "step": "supply",
        "status": 0,
        "seconds": 0.9,
-       "objective": -0.0,
-       "bound": -0.0
+       "objective": 12700.0,
+       "bound": 12700.0
       },
       {
        "step": "packed on the supply vias",
        "status": 0,
-       "seconds": 1.0,
-       "objective": 47.0,
-       "bound": 47.0
+       "seconds": 0.9,
+       "objective": 12751.0,
+       "bound": 12751.0
       },
       {
        "step": "count",
        "status": 1,
-       "seconds": 57.9
+       "seconds": 60.5
       },
       {
-       "step": "neighbourhood 4 at 1406",
+       "step": "neighbourhood 4 at 1395",
        "status": 2,
        "seconds": 0.8,
-       "fixed": 34
+       "fixed": 36
       },
       {
-       "step": "neighbourhood 4 at 1424",
-       "status": 2,
-       "seconds": 0.8,
-       "fixed": 33
-      },
-      {
-       "step": "neighbourhood 4 at 1442",
-       "status": 2,
-       "seconds": 0.6,
-       "fixed": 28
-      },
-      {
-       "step": "neighbourhood 4 at 1550",
-       "status": 2,
-       "seconds": 5.8,
-       "fixed": 30
-      },
-      {
-       "step": "neighbourhood 4 at 1570",
-       "status": 2,
-       "seconds": 0.6,
-       "fixed": 31
-      },
-      {
-       "step": "neighbourhood 4 at 1586",
-       "status": 2,
-       "seconds": 0.8,
-       "fixed": 34
-      },
-      {
-       "step": "neighbourhood 4 at 1622",
-       "status": 0,
-       "seconds": 2.2,
-       "objective": 58.0,
-       "bound": 58.0,
-       "fixed": 29
-      },
-      {
-       "step": "neighbourhood 7 at 2032",
+       "step": "neighbourhood 4 at 1413",
        "status": 2,
        "seconds": 0.7,
        "fixed": 39
       },
       {
-       "step": "neighbourhood 7 at 2051",
+       "step": "neighbourhood 4 at 1431",
        "status": 2,
        "seconds": 0.6,
+       "fixed": 33
+      },
+      {
+       "step": "neighbourhood 4 at 1539",
+       "status": 2,
+       "seconds": 0.8,
        "fixed": 39
       },
       {
-       "step": "neighbourhood 7 at 2068",
+       "step": "neighbourhood 4 at 1559",
        "status": 2,
        "seconds": 0.6,
        "fixed": 37
       },
       {
-       "step": "neighbourhood 7 at 2086",
+       "step": "neighbourhood 4 at 1575",
        "status": 2,
-       "seconds": 2.3,
-       "fixed": 39
+       "seconds": 0.6,
+       "fixed": 35
       },
       {
-       "step": "neighbourhood 7 at 2071",
+       "step": "neighbourhood 4 at 1611",
+       "status": 0,
+       "seconds": 3.8,
+       "objective": 12762.0,
+       "bound": 12762.0,
+       "fixed": 31
+      },
+      {
+       "step": "neighbourhood 6 at 1868",
+       "status": 0,
+       "seconds": 1.5,
+       "objective": 12762.0,
+       "bound": 12762.0,
+       "fixed": 44
+      },
+      {
+       "step": "neighbourhood 6 at 1869",
        "status": 2,
-       "seconds": 2.5,
-       "fixed": 38
-      },
-      {
-       "step": "neighbourhood 7 at 2072",
-       "status": 0,
-       "seconds": 2.3,
-       "objective": 60.00000000000002,
-       "bound": 60.00000000000002,
-       "fixed": 36
-      },
-      {
-       "step": "neighbourhood 17",
-       "status": 0,
-       "seconds": 2.5,
-       "objective": 63.0,
-       "bound": 63.0,
-       "fixed": 40
-      },
-      {
-       "step": "neighbourhood 23",
-       "status": 0,
-       "seconds": 1.6,
-       "objective": 64.0,
-       "bound": 64.0,
-       "fixed": 50
-      },
-      {
-       "step": "neighbourhood 29 at 5982",
-       "status": 2,
-       "seconds": 0.7,
+       "seconds": 0.8,
        "fixed": 45
       },
       {
-       "step": "neighbourhood 29 at 5965",
-       "status": 2,
-       "seconds": 0.7,
-       "fixed": 42
-      },
-      {
-       "step": "neighbourhood 29 at 6072",
+       "step": "neighbourhood 6 at 1980",
        "status": 0,
-       "seconds": 1.4,
-       "objective": 63.0,
-       "bound": 63.0,
-       "fixed": 48
+       "seconds": 2.4,
+       "objective": 12761.0,
+       "bound": 12761.0,
+       "fixed": 47
       },
       {
-       "step": "neighbourhood 29 at 6009",
-       "status": 2,
-       "seconds": 0.7,
-       "fixed": 42
-      },
-      {
-       "step": "neighbourhood 29 at 6027",
-       "status": 2,
-       "seconds": 0.6,
-       "fixed": 43
-      },
-      {
-       "step": "neighbourhood 29 at 6092",
-       "status": 2,
-       "seconds": 0.6,
-       "fixed": 48
-      },
-      {
-       "step": "neighbourhood 29 at 6082",
+       "step": "neighbourhood 6 at 1874",
        "status": 0,
-       "seconds": 1.2,
-       "objective": 63.0,
-       "bound": 63.0,
-       "fixed": 48
+       "seconds": 1.8,
+       "objective": 12761.0,
+       "bound": 12761.0,
+       "fixed": 45
       },
       {
-       "step": "neighbourhood 32 at 6504",
+       "step": "neighbourhood 6 at 1881",
        "status": 2,
        "seconds": 0.6,
        "fixed": 46
       },
       {
-       "step": "neighbourhood 32 at 6505",
+       "step": "neighbourhood 6 at 1912",
+       "status": 0,
+       "seconds": 1.9,
+       "objective": 12762.0,
+       "bound": 12762.0,
+       "fixed": 44
+      },
+      {
+       "step": "neighbourhood 6 at 1930",
+       "status": 0,
+       "seconds": 1.0,
+       "objective": 12763.0,
+       "bound": 12763.0,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 17",
+       "status": 0,
+       "seconds": 1.4,
+       "objective": 12764.0,
+       "bound": 12764.0,
+       "fixed": 43
+      },
+      {
+       "step": "neighbourhood 29 at 5942",
        "status": 2,
-       "seconds": 0.6,
+       "seconds": 0.7,
        "fixed": 45
       },
       {
-       "step": "neighbourhood 32 at 6450",
-       "status": 0,
-       "seconds": 2.9,
-       "objective": 62.999999999999986,
-       "bound": 62.999999999999986,
-       "fixed": 47
-      },
-      {
-       "step": "neighbourhood 32 at 6506",
+       "step": "neighbourhood 29 at 5925",
        "status": 2,
-       "seconds": 0.6,
+       "seconds": 0.7,
        "fixed": 42
       },
       {
-       "step": "neighbourhood 32 at 6540",
-       "status": 2,
-       "seconds": 0.7,
-       "fixed": 47
-      },
-      {
-       "step": "neighbourhood 32 at 6470",
-       "status": 2,
-       "seconds": 2.4,
-       "fixed": 47
-      },
-      {
-       "step": "neighbourhood 32 at 6545",
+       "step": "neighbourhood 29 at 6032",
        "status": 0,
        "seconds": 1.5,
-       "objective": 64.0,
-       "bound": 64.0,
+       "objective": 12763.0,
+       "bound": 12763.0,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 29 at 5969",
+       "status": 2,
+       "seconds": 0.7,
        "fixed": 45
       },
       {
-       "step": "neighbourhood 32 at 6573",
+       "step": "neighbourhood 29 at 5987",
+       "status": 2,
+       "seconds": 0.6,
+       "fixed": 44
+      },
+      {
+       "step": "neighbourhood 29 at 6052",
+       "status": 2,
+       "seconds": 0.6,
+       "fixed": 49
+      },
+      {
+       "step": "neighbourhood 29 at 6042",
+       "status": 0,
+       "seconds": 1.7,
+       "objective": 12763.0,
+       "bound": 12763.0,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 32 at 6464",
+       "status": 2,
+       "seconds": 0.6,
+       "fixed": 47
+      },
+      {
+       "step": "neighbourhood 32 at 6465",
+       "status": 2,
+       "seconds": 0.6,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 32 at 6410",
+       "status": 0,
+       "seconds": 2.8,
+       "objective": 12763.000000000002,
+       "bound": 12763.0,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 32 at 6466",
+       "status": 2,
+       "seconds": 0.6,
+       "fixed": 45
+      },
+      {
+       "step": "neighbourhood 32 at 6500",
+       "status": 2,
+       "seconds": 0.7,
+       "fixed": 46
+      },
+      {
+       "step": "neighbourhood 32 at 6430",
+       "status": 2,
+       "seconds": 4.8,
+       "fixed": 47
+      },
+      {
+       "step": "neighbourhood 32 at 6505",
        "status": 0,
        "seconds": 1.0,
-       "objective": 63.0,
-       "bound": 63.0,
-       "fixed": 49
+       "objective": 12763.0,
+       "bound": 12763.0,
+       "fixed": 47
       },
       {
-       "step": "neighbourhood 38",
+       "step": "neighbourhood 32 at 6533",
        "status": 0,
-       "seconds": 2.4,
-       "objective": 65.0,
-       "bound": 65.0,
-       "fixed": 49
+       "seconds": 0.9,
+       "objective": 12763.0,
+       "bound": 12763.0,
+       "fixed": 48
       },
       {
-       "step": "neighbourhood 32 at 6450",
+       "step": "neighbourhood 35",
        "status": 0,
-       "seconds": 2.2,
-       "objective": 63.0,
-       "bound": 63.0,
-       "fixed": 49
+       "seconds": 2.6,
+       "objective": 12765.0,
+       "bound": 12765.0,
+       "fixed": 56
       },
       {
-       "step": "neighbourhood 32 at 6470",
-       "status": 2,
-       "seconds": 1.9,
-       "fixed": 50
+       "step": "neighbourhood 32 at 6410",
+       "status": 0,
+       "seconds": 2.9,
+       "objective": 12764.0,
+       "bound": 12764.0,
+       "fixed": 47
       },
       {
        "step": "cost",
        "status": 1,
-       "seconds": 58.5
+       "seconds": 60.5
       },
       {
        "step": "cost window (-2, -2)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14774.089413,
-       "bound": 14774.089413,
+       "seconds": 1.0,
+       "objective": 14787.546627,
+       "bound": 14787.546627,
        "fixed": 58
       },
       {
        "step": "cost window (-2, -1)",
        "status": 0,
-       "seconds": 0.9,
-       "objective": 14780.072256,
-       "bound": 14780.072256,
-       "fixed": 56
+       "seconds": 0.8,
+       "objective": 14789.546627,
+       "bound": 14789.546627,
+       "fixed": 57
       },
       {
        "step": "cost window (-2, 0)",
        "status": 0,
        "seconds": 0.8,
-       "objective": 14782.979256,
-       "bound": 14782.979256,
+       "objective": 14793.549916,
+       "bound": 14793.549916,
        "fixed": 57
       },
       {
        "step": "cost window (-2, 1)",
        "status": 0,
-       "seconds": 0.9,
-       "objective": 14782.979256,
-       "bound": 14782.979256,
+       "seconds": 0.8,
+       "objective": 14793.549916,
+       "bound": 14793.549916,
        "fixed": 59
       },
       {
        "step": "cost window (-1, -2)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14784.219922,
-       "bound": 14784.219922,
-       "fixed": 59
+       "seconds": 1.4,
+       "objective": 14801.254076,
+       "bound": 14801.254076,
+       "fixed": 57
       },
       {
        "step": "cost window (-1, -1)",
        "status": 0,
-       "seconds": 2.0,
-       "objective": 14791.444314,
-       "bound": 14791.444314,
+       "seconds": 1.6,
+       "objective": 14806.745445999999,
+       "bound": 14806.745445999999,
        "fixed": 55
       },
       {
        "step": "cost window (-1, 0)",
        "status": 0,
-       "seconds": 1.1,
-       "objective": 14793.544645,
-       "bound": 14793.544645,
-       "fixed": 56
+       "seconds": 1.0,
+       "objective": 14806.745445999999,
+       "bound": 14806.745445999999,
+       "fixed": 55
       },
       {
        "step": "cost window (-1, 1)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14793.544645,
-       "bound": 14793.544645,
+       "seconds": 0.9,
+       "objective": 14806.745445999999,
+       "bound": 14806.745446,
        "fixed": 57
       },
       {
        "step": "cost window (0, -2)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14795.416808,
-       "bound": 14795.416808,
-       "fixed": 55
+       "seconds": 1.0,
+       "objective": 14808.719507,
+       "bound": 14808.719507,
+       "fixed": 56
       },
       {
        "step": "cost window (0, -1)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14799.817819,
-       "bound": 14799.817819,
+       "seconds": 0.9,
+       "objective": 14808.768186,
+       "bound": 14808.768186,
        "fixed": 57
       },
       {
        "step": "cost window (0, 0)",
        "status": 0,
-       "seconds": 0.8,
-       "objective": 14803.455825,
-       "bound": 14803.455825,
-       "fixed": 55
+       "seconds": 0.9,
+       "objective": 14808.768186,
+       "bound": 14808.768186,
+       "fixed": 54
       },
       {
        "step": "cost window (0, 1)",
        "status": 0,
-       "seconds": 0.9,
-       "objective": 14807.746071,
-       "bound": 14807.746071,
-       "fixed": 54
+       "seconds": 1.0,
+       "objective": 14813.35612,
+       "bound": 14813.35612,
+       "fixed": 55
       },
       {
        "step": "cost window (1, -2)",
        "status": 0,
-       "seconds": 1.0,
-       "objective": 14812.18122,
-       "bound": 14812.18122,
+       "seconds": 1.1,
+       "objective": 14815.790847,
+       "bound": 14815.790847,
        "fixed": 57
       },
       {
        "step": "cost window (1, -1)",
        "status": 0,
        "seconds": 0.8,
-       "objective": 14816.894385,
-       "bound": 14816.894385,
+       "objective": 14820.206323999999,
+       "bound": 14820.206323999999,
        "fixed": 55
       },
       {
        "step": "cost window (1, 0)",
        "status": 0,
-       "seconds": 1.1,
-       "objective": 14819.464842,
-       "bound": 14819.464842,
-       "fixed": 53
+       "seconds": 0.9,
+       "objective": 14822.516985000006,
+       "bound": 14822.516985000006,
+       "fixed": 54
       },
       {
        "step": "cost window (1, 1)",
        "status": 0,
        "seconds": 0.8,
-       "objective": 14819.464842,
-       "bound": 14819.464842,
+       "objective": 14822.889227,
+       "bound": 14822.889227,
        "fixed": 58
       },
       {
        "step": "cost window (2, 2)",
        "status": 0,
        "seconds": 0.8,
-       "objective": 14819.793656,
-       "bound": 14819.793656,
+       "objective": 14823.034136,
+       "bound": 14823.034136,
        "fixed": 59
       }
      ],
@@ -661,13 +661,13 @@
      }
     },
     "assign": {
-     "vars": 49614,
-     "cons": 21994,
+     "vars": 49784,
+     "cons": 22043,
      "seconds": 4.3,
      "status": 0,
      "message": "Optimization terminated successfully.",
-     "objective": 117997149.895,
-     "bound": 117997149.89500001,
+     "objective": 117997209.4,
+     "bound": 117997209.39999999,
      "out_weight": 1000000.0,
      "ties": [
       [
@@ -767,12 +767,8 @@
        "E3"
       ],
       [
-       "F12",
-       "G11"
-      ],
-      [
-       "F14",
-       "G15"
+       "F15",
+       "G14"
       ],
       [
        "F9",
@@ -781,10 +777,6 @@
       [
        "G5",
        "H6"
-      ],
-      [
-       "H11",
-       "J12"
       ],
       [
        "H15",
@@ -799,12 +791,20 @@
        "J5"
       ],
       [
+       "J11",
+       "K10"
+      ],
+      [
+       "J18",
+       "K19"
+      ],
+      [
        "J20",
        "K19"
       ],
       [
-       "K12",
-       "L11"
+       "K10",
+       "L9"
       ],
       [
        "K13",
@@ -819,24 +819,12 @@
        "M14"
       ],
       [
-       "L18",
-       "M17"
-      ],
-      [
-       "L20",
-       "M21"
-      ],
-      [
        "L3",
        "M2"
       ],
       [
-       "L5",
-       "M6"
-      ],
-      [
-       "M11",
-       "N12"
+       "L9",
+       "M10"
       ],
       [
        "M13",
@@ -845,10 +833,6 @@
       [
        "M16",
        "N15"
-      ],
-      [
-       "M18",
-       "N17"
       ],
       [
        "M2",
@@ -863,56 +847,56 @@
        "P15"
       ],
       [
-       "P13",
-       "R12"
+       "N18",
+       "P17"
       ],
       [
        "P14",
        "R15"
       ],
       [
-       "P17",
-       "R18"
+       "R14",
+       "T15"
       ],
       [
-       "R11",
-       "T10"
-      ],
-      [
-       "R15",
-       "T14"
-      ],
-      [
-       "R17",
-       "T18"
+       "R18",
+       "T17"
       ],
       [
        "R19",
        "T18"
       ],
       [
+       "T11",
+       "U10"
+      ],
+      [
        "T13",
        "U12"
       ],
       [
-       "T15",
-       "U14"
+       "T14",
+       "U15"
       ],
       [
-       "U10",
-       "V9"
+       "T17",
+       "U16"
       ],
       [
-       "U15",
-       "V14"
-      ],
-      [
-       "U16",
+       "U14",
        "V15"
+      ],
+      [
+       "U17",
+       "V16"
       ],
       [
        "U7",
        "V8"
+      ],
+      [
+       "U8",
+       "V9"
       ],
       [
        "W10",
@@ -923,8 +907,8 @@
        "AA12"
       ],
       [
-       "Y23",
-       "AA24"
+       "Y24",
+       "AA23"
       ],
       [
        "Y8",
@@ -957,9 +941,9 @@
      "bound_out": 119
     },
     "count": {
-     "vars": 34141,
-     "cons": 17708,
-     "seconds": 2.2,
+     "vars": 34311,
+     "cons": 17757,
+     "seconds": 2.0,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 118.0,
@@ -967,36 +951,28 @@
      "out_weight": 1.0,
      "ties": [
       [
-       "K19",
-       "L20"
-      ],
-      [
-       "M13",
-       "N12"
-      ],
-      [
-       "M13",
-       "N14"
+       "H15",
+       "J14"
       ],
       [
        "N11",
        "P12"
       ],
       [
-       "P17",
-       "R18"
+       "N14",
+       "P15"
       ],
       [
-       "R11",
-       "T10"
+       "P14",
+       "R15"
       ],
       [
-       "R17",
-       "T18"
+       "R14",
+       "T15"
       ],
       [
-       "R19",
-       "T18"
+       "T14",
+       "U15"
       ],
       [
        "W10",
@@ -1107,12 +1083,8 @@
       "E3"
      ],
      [
-      "F12",
-      "G11"
-     ],
-     [
-      "F14",
-      "G15"
+      "F15",
+      "G14"
      ],
      [
       "F9",
@@ -1121,10 +1093,6 @@
      [
       "G5",
       "H6"
-     ],
-     [
-      "H11",
-      "J12"
      ],
      [
       "H15",
@@ -1139,12 +1107,20 @@
       "J5"
      ],
      [
+      "J11",
+      "K10"
+     ],
+     [
+      "J18",
+      "K19"
+     ],
+     [
       "J20",
       "K19"
      ],
      [
-      "K12",
-      "L11"
+      "K10",
+      "L9"
      ],
      [
       "K13",
@@ -1159,24 +1135,12 @@
       "M14"
      ],
      [
-      "L18",
-      "M17"
-     ],
-     [
-      "L20",
-      "M21"
-     ],
-     [
       "L3",
       "M2"
      ],
      [
-      "L5",
-      "M6"
-     ],
-     [
-      "M11",
-      "N12"
+      "L9",
+      "M10"
      ],
      [
       "M13",
@@ -1185,10 +1149,6 @@
      [
       "M16",
       "N15"
-     ],
-     [
-      "M18",
-      "N17"
      ],
      [
       "M2",
@@ -1203,56 +1163,56 @@
       "P15"
      ],
      [
-      "P13",
-      "R12"
+      "N18",
+      "P17"
      ],
      [
       "P14",
       "R15"
      ],
      [
-      "P17",
-      "R18"
+      "R14",
+      "T15"
      ],
      [
-      "R11",
-      "T10"
-     ],
-     [
-      "R15",
-      "T14"
-     ],
-     [
-      "R17",
-      "T18"
+      "R18",
+      "T17"
      ],
      [
       "R19",
       "T18"
      ],
      [
+      "T11",
+      "U10"
+     ],
+     [
       "T13",
       "U12"
      ],
      [
-      "T15",
-      "U14"
+      "T14",
+      "U15"
      ],
      [
-      "U10",
-      "V9"
+      "T17",
+      "U16"
      ],
      [
-      "U15",
-      "V14"
-     ],
-     [
-      "U16",
+      "U14",
       "V15"
+     ],
+     [
+      "U17",
+      "V16"
      ],
      [
       "U7",
       "V8"
+     ],
+     [
+      "U8",
+      "V9"
      ],
      [
       "W10",
@@ -1263,8 +1223,8 @@
       "AA12"
      ],
      [
-      "Y23",
-      "AA24"
+      "Y24",
+      "AA23"
      ],
      [
       "Y8",
@@ -1275,7 +1235,7 @@
      "baseline": {
       "out": 119,
       "status": 0,
-      "seconds": 4.8
+      "seconds": 4.5
      },
      "rounds": [
       {
@@ -1286,115 +1246,87 @@
        "lost": [],
        "place": {
         "status": 1,
-        "seconds": 181.6,
-        "vars": 12388,
-        "cons": 61488,
+        "seconds": 182.6,
+        "vars": 12989,
+        "cons": 71519,
         "caps_bound": 63,
         "caps_proven": false
        },
        "count": {
         "status": 0,
-        "seconds": 2.2
+        "seconds": 2.0
        },
        "placeholders": {
-        "out": 251,
+        "out": 253,
         "of": 253,
-        "lost": [
-         "M25",
-         "AA20"
-        ]
-       },
-       "ball": "M25",
-       "tests": 0,
-       "listed": [],
-       "unresolved": true
-      },
-      {
-       "round": 1,
-       "placed": 60,
-       "out": 119,
-       "of": 119,
-       "lost": [],
-       "place": {},
-       "count": {
-        "status": 0,
-        "seconds": 2.2
-       },
-       "placeholders": {
-        "out": 251,
-        "of": 253,
-        "lost": [
-         "M25",
-         "AA20"
-        ]
-       },
-       "budget": true
+        "lost": []
+       }
       }
      ],
      "chosen": [
-      54,
-      258,
-      284,
-      552,
-      962,
-      1071,
-      1330,
-      1534,
-      1791,
-      1919,
-      2137,
-      2145,
-      2355,
-      2378,
-      2388,
-      3075,
-      3240,
-      3916,
-      4026,
-      4065,
-      4080,
-      4207,
-      4224,
-      4279,
-      4357,
-      4421,
-      4508,
-      4584,
-      4647,
-      4743,
-      4778,
-      4834,
-      4892,
-      4937,
-      4993,
-      5124,
-      5167,
-      5226,
-      5301,
-      5397,
-      5477,
-      5534,
-      5569,
-      5643,
-      5708,
-      5764,
-      5772,
-      5879,
-      5933,
-      6172,
-      6188,
-      6364,
-      6426,
-      6450,
-      6666,
-      6738,
-      6847,
-      6867,
-      6992,
-      7044
+      20,
+      226,
+      425,
+      542,
+      1075,
+      1096,
+      1145,
+      1611,
+      1719,
+      1930,
+      2120,
+      2168,
+      2323,
+      2374,
+      2379,
+      2926,
+      3014,
+      3593,
+      4000,
+      4039,
+      4088,
+      4181,
+      4198,
+      4252,
+      4331,
+      4414,
+      4463,
+      4558,
+      4615,
+      4700,
+      4751,
+      4808,
+      4866,
+      4934,
+      5042,
+      5082,
+      5128,
+      5151,
+      5314,
+      5357,
+      5423,
+      5494,
+      5565,
+      5603,
+      5668,
+      5724,
+      5732,
+      5839,
+      5888,
+      6132,
+      6148,
+      6241,
+      6324,
+      6386,
+      6664,
+      6680,
+      6770,
+      6838,
+      6952,
+      7022
      ],
      "given": {},
-     "banned": 155,
+     "banned": 159,
      "ban_for": {},
      "held": [
       [
@@ -1463,9 +1395,37 @@
       [
        [
         1,
+        14
+       ],
+       "USB2_HOST2_DP"
+      ],
+      [
+       [
+        1,
+        17
+       ],
+       "CIF_CLKIN"
+      ],
+      [
+       [
+        1,
+        18
+       ],
+       "ISP_PRELIGHT_TRIG"
+      ],
+      [
+       [
+        1,
         21
        ],
        "GND"
+      ],
+      [
+       [
+        1,
+        26
+       ],
+       "LCDC_D15"
       ],
       [
        [
@@ -1484,14 +1444,7 @@
       [
        [
         2,
-        4
-       ],
-       "GND"
-      ],
-      [
-       [
-        2,
-        6
+        5
        ],
        "GND"
       ],
@@ -1512,14 +1465,14 @@
       [
        [
         2,
-        13
+        11
        ],
        "GND"
       ],
       [
        [
         2,
-        15
+        13
        ],
        "GND"
       ],
@@ -1528,7 +1481,21 @@
         2,
         17
        ],
+       "CIF_CLKOUT"
+      ],
+      [
+       [
+        2,
+        18
+       ],
        "GND"
+      ],
+      [
+       [
+        2,
+        19
+       ],
+       "CIF_D13"
       ],
       [
        [
@@ -1540,14 +1507,28 @@
       [
        [
         2,
-        25
+        26
        ],
        "GND"
       ],
       [
        [
         3,
-        5
+        2
+       ],
+       "DDR_BA2"
+      ],
+      [
+       [
+        3,
+        4
+       ],
+       "GND"
+      ],
+      [
+       [
+        3,
+        6
        ],
        "GND"
       ],
@@ -1561,16 +1542,65 @@
       [
        [
         3,
-        11
+        8
+       ],
+       "DDR_DQ7"
+      ],
+      [
+       [
+        3,
+        9
+       ],
+       "DDR_DM1"
+      ],
+      [
+       [
+        3,
+        10
+       ],
+       "DDR_DQ15"
+      ],
+      [
+       [
+        3,
+        15
        ],
        "GND"
       ],
       [
        [
         3,
-        20
+        17
+       ],
+       "CIF_VSYNC"
+      ],
+      [
+       [
+        3,
+        19
+       ],
+       "CIF_D12"
+      ],
+      [
+       [
+        3,
+        21
        ],
        "GND"
+      ],
+      [
+       [
+        3,
+        22
+       ],
+       "LCDC_DEN"
+      ],
+      [
+       [
+        3,
+        25
+       ],
+       "LCDC_D21"
       ],
       [
        [
@@ -1582,7 +1612,28 @@
       [
        [
         4,
-        6
+        3
+       ],
+       "DDR_RASN"
+      ],
+      [
+       [
+        4,
+        4
+       ],
+       "DDR_A0"
+      ],
+      [
+       [
+        4,
+        5
+       ],
+       "DDR_A3"
+      ],
+      [
+       [
+        4,
+        7
        ],
        "GND"
       ],
@@ -1591,19 +1642,68 @@
         4,
         8
        ],
-       "GND"
+       "DDR_DM0"
       ],
       [
        [
         4,
-        10
+        11
        ],
        "GND"
       ],
       [
        [
         4,
+        17
+       ],
+       "CIF_HREF"
+      ],
+      [
+       [
+        4,
+        18
+       ],
+       "I2C4_SDA_M0"
+      ],
+      [
+       [
+        4,
+        19
+       ],
+       "CIF_D9"
+      ],
+      [
+       [
+        4,
+        21
+       ],
+       "CIF_D7"
+      ],
+      [
+       [
+        4,
+        23
+       ],
+       "CIF_D0"
+      ],
+      [
+       [
+        4,
+        24
+       ],
+       "LCDC_D9"
+      ],
+      [
+       [
+        4,
         26
+       ],
+       "LCDC_D11"
+      ],
+      [
+       [
+        4,
+        27
        ],
        "GND"
       ],
@@ -1617,23 +1717,79 @@
       [
        [
         5,
-        16
+        4
+       ],
+       "DDR_CASN"
+      ],
+      [
+       [
+        5,
+        5
+       ],
+       "DDR_A2"
+      ],
+      [
+       [
+        5,
+        8
        ],
        "GND"
+      ],
+      [
+       [
+        5,
+        9
+       ],
+       "GND"
+      ],
+      [
+       [
+        5,
+        11
+       ],
+       "DDR_DQ11"
+      ],
+      [
+       [
+        5,
+        18
+       ],
+       "I2C2_SDA_M1"
+      ],
+      [
+       [
+        5,
+        20
+       ],
+       "CIF_D8"
       ],
       [
        [
         5,
         21
        ],
-       "GND"
+       "CIF_D1"
+      ],
+      [
+       [
+        5,
+        22
+       ],
+       "CIF_D2"
       ],
       [
        [
         5,
         24
        ],
-       "GND"
+       "LCDC_D6"
+      ],
+      [
+       [
+        5,
+        26
+       ],
+       "LCDC_D4"
       ],
       [
        [
@@ -1645,9 +1801,23 @@
       [
        [
         6,
+        3
+       ],
+       "DDR_A10"
+      ],
+      [
+       [
+        6,
         4
        ],
        "GND"
+      ],
+      [
+       [
+        6,
+        5
+       ],
+       "DDR_BA0"
       ],
       [
        [
@@ -1661,7 +1831,21 @@
         6,
         8
        ],
-       "GND"
+       "DDR_RZQ"
+      ],
+      [
+       [
+        6,
+        9
+       ],
+       "DDR_DQ13"
+      ],
+      [
+       [
+        6,
+        10
+       ],
+       "DDR_DQ10"
       ],
       [
        [
@@ -1686,10 +1870,87 @@
       ],
       [
        [
+        6,
+        17
+       ],
+       "GND"
+      ],
+      [
+       [
+        6,
+        18
+       ],
+       "CAM_CLKOUT1"
+      ],
+      [
+       [
+        6,
+        20
+       ],
+       "CIF_D4"
+      ],
+      [
+       [
+        6,
+        22
+       ],
+       "GND"
+      ],
+      [
+       [
+        6,
+        23
+       ],
+       "LCDC_D3"
+      ],
+      [
+       [
+        6,
+        24
+       ],
+       "LCDC_D1"
+      ],
+      [
+       [
+        6,
+        25
+       ],
+       "GND"
+      ],
+      [
+       [
+        6,
+        26
+       ],
+       "LCDC_D5"
+      ],
+      [
+       [
+        6,
+        27
+       ],
+       "LCDC_D0"
+      ],
+      [
+       [
         7,
         2
        ],
        "GND"
+      ],
+      [
+       [
+        7,
+        3
+       ],
+       "DDR_CS0N"
+      ],
+      [
+       [
+        7,
+        4
+       ],
+       "DDR_ODT0"
       ],
       [
        [
@@ -1703,14 +1964,14 @@
         7,
         8
        ],
-       "DDR_RZQ"
+       "GND"
       ],
       [
        [
         7,
         9
        ],
-       "GND"
+       "DDR_DQ14"
       ],
       [
        [
@@ -1750,14 +2011,35 @@
       [
        [
         7,
-        19
+        20
        ],
        "GND"
       ],
       [
        [
         7,
-        27
+        21
+       ],
+       "LCDC_D8"
+      ],
+      [
+       [
+        7,
+        23
+       ],
+       "LCDC_D2"
+      ],
+      [
+       [
+        7,
+        25
+       ],
+       "PWM14_M1"
+      ],
+      [
+       [
+        7,
+        28
        ],
        "GND"
       ],
@@ -1773,21 +2055,7 @@
         8,
         5
        ],
-       "GND"
-      ],
-      [
-       [
-        8,
-        7
-       ],
-       "GND"
-      ],
-      [
-       [
-        8,
-        8
-       ],
-       "VCC_DDR"
+       "DDR_WEN"
       ],
       [
        [
@@ -1806,20 +2074,27 @@
       [
        [
         8,
-        11
+        12
        ],
        "VCC_DDR"
       ],
       [
        [
         8,
-        14
+        13
        ],
        "USB_AVDD_1V8"
       ],
       [
        [
         8,
+        14
+       ],
+       "DDR_VREFOUT"
+      ],
+      [
+       [
+        8,
         15
        ],
        "VCCIO6"
@@ -1834,23 +2109,9 @@
       [
        [
         8,
-        17
-       ],
-       "VCCIO6"
-      ],
-      [
-       [
-        8,
-        18
-       ],
-       "GND"
-      ],
-      [
-       [
-        8,
         21
        ],
-       "GND"
+       "GPIO4_D2_D"
       ],
       [
        [
@@ -1862,9 +2123,23 @@
       [
        [
         8,
+        23
+       ],
+       "PWM12_M1"
+      ],
+      [
+       [
+        8,
         25
        ],
-       "GND"
+       "PWM13_M1"
+      ],
+      [
+       [
+        8,
+        26
+       ],
+       "HDMITX_SCL"
       ],
       [
        [
@@ -1883,21 +2158,42 @@
       [
        [
         9,
+        4
+       ],
+       "DDR_BA1"
+      ],
+      [
+       [
+        9,
+        5
+       ],
+       "DDR_A12"
+      ],
+      [
+       [
+        9,
+        6
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        7
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        8
+       ],
+       "VCC_DDR"
+      ],
+      [
+       [
+        9,
         9
-       ],
-       "VCC_DDR"
-      ],
-      [
-       [
-        9,
-        10
-       ],
-       "VCC_DDR"
-      ],
-      [
-       [
-        9,
-        11
        ],
        "VCC_DDR"
       ],
@@ -1906,7 +2202,7 @@
         9,
         12
        ],
-       "VCCA_1V8"
+       "VCC_DDR"
       ],
       [
        [
@@ -1919,6 +2215,27 @@
        [
         9,
         14
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        15
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        16
+       ],
+       "VCCIO6"
+      ],
+      [
+       [
+        9,
+        17
        ],
        "GND"
       ],
@@ -1938,6 +2255,41 @@
       ],
       [
        [
+        9,
+        21
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        24
+       ],
+       "MIPI_CSI_RX_D3P"
+      ],
+      [
+       [
+        9,
+        25
+       ],
+       "MIPI_CSI_RX_D3N"
+      ],
+      [
+       [
+        9,
+        26
+       ],
+       "GND"
+      ],
+      [
+       [
+        9,
+        27
+       ],
+       "MIPI_CSI_RX_CLK0P"
+      ],
+      [
+       [
         10,
         2
        ],
@@ -1946,14 +2298,14 @@
       [
        [
         10,
-        4
+        5
        ],
-       "GND"
+       "DDR_A1"
       ],
       [
        [
         10,
-        7
+        6
        ],
        "GND"
       ],
@@ -1969,21 +2321,14 @@
         10,
         9
        ],
-       "GND"
-      ],
-      [
-       [
-        10,
-        10
-       ],
-       "GND"
+       "VCC_DDR"
       ],
       [
        [
         10,
         11
        ],
-       "GND"
+       "VCC_DDR"
       ],
       [
        [
@@ -1996,20 +2341,20 @@
        [
         10,
         13
+       ],
+       "VCCA_1V8"
+      ],
+      [
+       [
+        10,
+        14
        ],
        "VDDA_0V9"
       ],
       [
        [
         10,
-        14
-       ],
-       "GND"
-      ],
-      [
-       [
-        10,
-        16
+        15
        ],
        "GND"
       ],
@@ -2030,16 +2375,23 @@
       [
        [
         11,
-        5
+        4
        ],
        "GND"
       ],
       [
        [
         11,
-        9
+        5
        ],
-       "VCC_DDR"
+       "DDR_RESETN"
+      ],
+      [
+       [
+        11,
+        6
+       ],
+       "GND"
       ],
       [
        [
@@ -2053,7 +2405,14 @@
         11,
         11
        ],
-       "VDD_LOGIC"
+       "GND"
+      ],
+      [
+       [
+        11,
+        12
+       ],
+       "GND"
       ],
       [
        [
@@ -2102,14 +2461,28 @@
         11,
         20
        ],
+       "PWM15_IR_M1"
+      ],
+      [
+       [
+        11,
+        21
+       ],
        "GND"
       ],
       [
        [
         11,
-        22
+        23
        ],
        "GND"
+      ],
+      [
+       [
+        11,
+        24
+       ],
+       "MIPI_DSI_TX1_D3N"
       ],
       [
        [
@@ -2128,7 +2501,21 @@
       [
        [
         12,
-        6
+        4
+       ],
+       "DDR_DQ18"
+      ],
+      [
+       [
+        12,
+        5
+       ],
+       "DDR_DQ19"
+      ],
+      [
+       [
+        12,
+        7
        ],
        "GND"
       ],
@@ -2151,7 +2538,14 @@
         12,
         10
        ],
-       "GND"
+       "VDD_LOGIC"
+      ],
+      [
+       [
+        12,
+        11
+       ],
+       "VDD_LOGIC"
       ],
       [
        [
@@ -2170,6 +2564,13 @@
       [
        [
         12,
+        14
+       ],
+       "GND"
+      ],
+      [
+       [
+        12,
         18
        ],
        "VCC_3V3"
@@ -2184,20 +2585,6 @@
       [
        [
         12,
-        20
-       ],
-       "GND"
-      ],
-      [
-       [
-        12,
-        21
-       ],
-       "GND"
-      ],
-      [
-       [
-        12,
         23
        ],
        "GND"
@@ -2205,7 +2592,14 @@
       [
        [
         12,
-        25
+        24
+       ],
+       "MIPI_DSI_TX1_D3P"
+      ],
+      [
+       [
+        12,
+        26
        ],
        "GND"
       ],
@@ -2219,9 +2613,16 @@
       [
        [
         13,
-        2
+        3
        ],
        "GND"
+      ],
+      [
+       [
+        13,
+        4
+       ],
+       "DDR_DM2"
       ],
       [
        [
@@ -2247,23 +2648,23 @@
       [
        [
         13,
-        9
+        8
        ],
        "VCC_DDR"
       ],
       [
        [
         13,
-        10
+        9
        ],
        "GND"
       ],
       [
        [
         13,
-        13
+        11
        ],
-       "VDD_LOGIC"
+       "GND"
       ],
       [
        [
@@ -2320,6 +2721,13 @@
         21
        ],
        "GND"
+      ],
+      [
+       [
+        13,
+        22
+       ],
+       "MIPI_DSI_TX1_D2N"
       ],
       [
        [
@@ -2338,6 +2746,13 @@
       [
        [
         14,
+        4
+       ],
+       "DDR_DQ23"
+      ],
+      [
+       [
+        14,
         7
        ],
        "VCC_DDR"
@@ -2352,35 +2767,14 @@
       [
        [
         14,
-        10
-       ],
-       "VDD_CPU"
-      ],
-      [
-       [
-        14,
         11
        ],
-       "VDD_CPU"
+       "VDD_CPU_COM"
       ],
       [
        [
         14,
         12
-       ],
-       "GND"
-      ],
-      [
-       [
-        14,
-        15
-       ],
-       "GND"
-      ],
-      [
-       [
-        14,
-        16
        ],
        "GND"
       ],
@@ -2415,9 +2809,16 @@
       [
        [
         14,
-        23
+        24
        ],
-       "GND"
+       "MIPI_DSI_TX1_D2P"
+      ],
+      [
+       [
+        14,
+        27
+       ],
+       "MIPI_DSI_TX0_CLKN"
       ],
       [
        [
@@ -2436,7 +2837,21 @@
       [
        [
         15,
+        4
+       ],
+       "DDR_DQ21"
+      ],
+      [
+       [
+        15,
         5
+       ],
+       "DDR_DQ22"
+      ],
+      [
+       [
+        15,
+        6
        ],
        "GND"
       ],
@@ -2480,7 +2895,7 @@
         15,
         15
        ],
-       "GND"
+       "VDD_LOGIC"
       ],
       [
        [
@@ -2494,7 +2909,7 @@
         15,
         18
        ],
-       "MIPI_AVDD_0V9"
+       "GND"
       ],
       [
        [
@@ -2520,9 +2935,44 @@
       [
        [
         15,
-        25
+        23
        ],
        "GND"
+      ],
+      [
+       [
+        15,
+        24
+       ],
+       "MIPI_DSI_TX1_CLKP"
+      ],
+      [
+       [
+        15,
+        25
+       ],
+       "MIPI_DSI_TX1_CLKN"
+      ],
+      [
+       [
+        15,
+        26
+       ],
+       "GND"
+      ],
+      [
+       [
+        16,
+        9
+       ],
+       "VDD_CPU"
+      ],
+      [
+       [
+        16,
+        10
+       ],
+       "VDD_CPU"
       ],
       [
        [
@@ -2557,13 +3007,6 @@
         16,
         16
        ],
-       "VDD_LOGIC"
-      ],
-      [
-       [
-        16,
-        17
-       ],
        "GND"
       ],
       [
@@ -2571,7 +3014,7 @@
         16,
         18
        ],
-       "GND"
+       "MIPI_AVDD_0V9"
       ],
       [
        [
@@ -2590,9 +3033,16 @@
       [
        [
         16,
-        24
+        22
        ],
-       "GND"
+       "MIPI_DSI_TX1_D1N"
+      ],
+      [
+       [
+        16,
+        23
+       ],
+       "MIPI_DSI_TX1_D1P"
       ],
       [
        [
@@ -2618,9 +3068,16 @@
       [
        [
         17,
+        4
+       ],
+       "DDR_DQ30"
+      ],
+      [
+       [
+        17,
         5
        ],
-       "GND"
+       "DDR_DM3"
       ],
       [
        [
@@ -2660,7 +3117,21 @@
       [
        [
         17,
-        13
+        11
+       ],
+       "GND"
+      ],
+      [
+       [
+        17,
+        12
+       ],
+       "GND"
+      ],
+      [
+       [
+        17,
+        14
        ],
        "GND"
       ],
@@ -2711,12 +3182,19 @@
         17,
         22
        ],
-       "HDMI_TX_HPDIN"
+       "GND"
       ],
       [
        [
         17,
-        26
+        24
+       ],
+       "GND"
+      ],
+      [
+       [
+        17,
+        27
        ],
        "GND"
       ],
@@ -2737,9 +3215,23 @@
       [
        [
         18,
-        6
+        3
        ],
-       "GND"
+       "I2C3_SDA_M0"
+      ],
+      [
+       [
+        18,
+        4
+       ],
+       "I2C3_SCL_M0"
+      ],
+      [
+       [
+        18,
+        5
+       ],
+       "I2S1_SCLK_RX_M0"
       ],
       [
        [
@@ -2830,7 +3322,21 @@
         18,
         22
        ],
-       "GND"
+       "HDMI_TX_HPDIN"
+      ],
+      [
+       [
+        18,
+        23
+       ],
+       "MIPI_DSI_TX1_D0P"
+      ],
+      [
+       [
+        18,
+        24
+       ],
+       "MIPI_DSI_TX1_D0N"
       ],
       [
        [
@@ -2841,15 +3347,50 @@
       ],
       [
        [
-        19,
-        7
+        18,
+        26
        ],
-       "VCC_1V8"
+       "HDMI_TX_CLKN"
       ],
       [
        [
         19,
-        9
+        2
+       ],
+       "I2S1_LRCK_RX_M0"
+      ],
+      [
+       [
+        19,
+        3
+       ],
+       "I2S1_SDO1_M0"
+      ],
+      [
+       [
+        19,
+        5
+       ],
+       "EMMC_RSTN"
+      ],
+      [
+       [
+        19,
+        6
+       ],
+       "SARADC_VIN6"
+      ],
+      [
+       [
+        19,
+        8
+       ],
+       "GND"
+      ],
+      [
+       [
+        19,
+        10
        ],
        "GND"
       ],
@@ -2905,14 +3446,42 @@
       [
        [
         20,
-        8
+        1
        ],
-       "GND"
+       "I2S1_SDI0_M0"
       ],
       [
        [
         20,
-        10
+        4
+       ],
+       "I2S1_SDO2_M0"
+      ],
+      [
+       [
+        20,
+        6
+       ],
+       "SARADC_VIN4"
+      ],
+      [
+       [
+        20,
+        7
+       ],
+       "VCC_1V8"
+      ],
+      [
+       [
+        20,
+        9
+       ],
+       "VCCIO4"
+      ],
+      [
+       [
+        20,
+        11
        ],
        "GND"
       ],
@@ -2954,9 +3523,30 @@
       [
        [
         20,
+        21
+       ],
+       "I2C0_SDA"
+      ],
+      [
+       [
+        20,
+        22
+       ],
+       "UART2_RX_M0"
+      ],
+      [
+       [
+        20,
+        23
+       ],
+       "PWM5"
+      ],
+      [
+       [
+        20,
         24
        ],
-       "GND"
+       "PWM7_IR"
       ],
       [
        [
@@ -2968,16 +3558,37 @@
       [
        [
         21,
-        7
+        3
        ],
-       "VCCA_1V8"
+       "EMMC_D1"
       ],
       [
        [
         21,
-        9
+        4
        ],
-       "VCCIO4"
+       "EMMC_D6"
+      ],
+      [
+       [
+        21,
+        5
+       ],
+       "EMMC_D5"
+      ],
+      [
+       [
+        21,
+        6
+       ],
+       "SARADC_VIN7"
+      ],
+      [
+       [
+        21,
+        8
+       ],
+       "GND"
       ],
       [
        [
@@ -2999,13 +3610,6 @@
         13
        ],
        "GND"
-      ],
-      [
-       [
-        21,
-        14
-       ],
-       "USB_AVDD_0V9"
       ],
       [
        [
@@ -3031,6 +3635,34 @@
       [
        [
         21,
+        20
+       ],
+       "SDMMC0_DET"
+      ],
+      [
+       [
+        21,
+        21
+       ],
+       "GPIO0_A3_U"
+      ],
+      [
+       [
+        21,
+        22
+       ],
+       "PWM6"
+      ],
+      [
+       [
+        21,
+        23
+       ],
+       "PWM1_M0"
+      ],
+      [
+       [
+        21,
         24
        ],
        "GND"
@@ -3044,6 +3676,13 @@
       ],
       [
        [
+        21,
+        27
+       ],
+       "HDMI_TX_D2P"
+      ],
+      [
+       [
         22,
         1
        ],
@@ -3052,9 +3691,44 @@
       [
        [
         22,
-        8
+        3
        ],
-       "GND"
+       "FSPI_CS0N"
+      ],
+      [
+       [
+        22,
+        4
+       ],
+       "SARADC_VIN3"
+      ],
+      [
+       [
+        22,
+        5
+       ],
+       "SARADC_VIN5"
+      ],
+      [
+       [
+        22,
+        6
+       ],
+       "I2S2_MCLK_M0"
+      ],
+      [
+       [
+        22,
+        7
+       ],
+       "VCCA_1V8"
+      ],
+      [
+       [
+        22,
+        9
+       ],
+       "SDMMC0_D3"
       ],
       [
        [
@@ -3069,6 +3743,13 @@
         11
        ],
        "VCCA1V8_IMAGE"
+      ],
+      [
+       [
+        22,
+        13
+       ],
+       "USB_AVDD_0V9"
       ],
       [
        [
@@ -3094,6 +3775,13 @@
       [
        [
         22,
+        18
+       ],
+       "GND"
+      ],
+      [
+       [
+        22,
         19
        ],
        "GND"
@@ -3101,30 +3789,86 @@
       [
        [
         22,
-        20
+        21
        ],
        "GND"
       ],
       [
        [
         22,
-        27
+        22
+       ],
+       "I2C2_SCL_M0"
+      ],
+      [
+       [
+        22,
+        24
+       ],
+       "PWM4"
+      ],
+      [
+       [
+        22,
+        25
+       ],
+       "PWM2_M0"
+      ],
+      [
+       [
+        22,
+        28
        ],
        "GND"
       ],
       [
        [
         23,
-        6
+        2
+       ],
+       "FSPI_D0"
+      ],
+      [
+       [
+        23,
+        4
+       ],
+       "SARADC_VIN2"
+      ],
+      [
+       [
+        23,
+        5
+       ],
+       "I2S2_LRCK_RX_M0"
+      ],
+      [
+       [
+        23,
+        7
        ],
        "GND"
+      ],
+      [
+       [
+        23,
+        8
+       ],
+       "I2S2_SDO_M0"
+      ],
+      [
+       [
+        23,
+        9
+       ],
+       "SDMMC0_D1"
       ],
       [
        [
         23,
         10
        ],
-       "GND"
+       "USB3_OTG0_ID"
       ],
       [
        [
@@ -3150,9 +3894,16 @@
       [
        [
         23,
-        17
+        16
        ],
-       "GND"
+       "MULTI_PHY1_REFCLKN"
+      ],
+      [
+       [
+        23,
+        18
+       ],
+       "PCIE20_REFCLKP"
       ],
       [
        [
@@ -3164,16 +3915,107 @@
       [
        [
         23,
+        21
+       ],
+       "GPIO0_D4_D"
+      ],
+      [
+       [
+        23,
         22
        ],
        "GND"
       ],
       [
        [
+        23,
+        23
+       ],
+       "CLK32K_IN"
+      ],
+      [
+       [
+        23,
+        27
+       ],
+       "PWM3_IR"
+      ],
+      [
+       [
         24,
-        2
+        1
+       ],
+       "EMMC_D7"
+      ],
+      [
+       [
+        24,
+        3
        ],
        "GND"
+      ],
+      [
+       [
+        24,
+        5
+       ],
+       "SDMMC1_DET"
+      ],
+      [
+       [
+        24,
+        8
+       ],
+       "I2S2_LRCK_TX_M0"
+      ],
+      [
+       [
+        24,
+        10
+       ],
+       "GND"
+      ],
+      [
+       [
+        24,
+        11
+       ],
+       "USB3_OTG0_VBUSDET"
+      ],
+      [
+       [
+        24,
+        13
+       ],
+       "USB3_HOST1_DP"
+      ],
+      [
+       [
+        24,
+        14
+       ],
+       "MULTI_PHY0_REFCLKP"
+      ],
+      [
+       [
+        24,
+        16
+       ],
+       "MULTI_PHY1_REFCLKP"
+      ],
+      [
+       [
+        24,
+        18
+       ],
+       "PCIE20_REFCLKN"
+      ],
+      [
+       [
+        24,
+        22
+       ],
+       "GPIO0_D6_D"
       ],
       [
        [
@@ -3184,10 +4026,45 @@
       ],
       [
        [
-        25,
-        1
+        24,
+        25
        ],
-       "GND"
+       "GPU_PWREN"
+      ],
+      [
+       [
+        24,
+        26
+       ],
+       "SDMMC0_PWREN"
+      ],
+      [
+       [
+        25,
+        3
+       ],
+       "SARADC_VIN1"
+      ],
+      [
+       [
+        25,
+        4
+       ],
+       "SDMMC1_PWREN"
+      ],
+      [
+       [
+        25,
+        6
+       ],
+       "I2S2_SCLK_TX_M0"
+      ],
+      [
+       [
+        25,
+        7
+       ],
+       "SDMMC0_D2"
       ],
       [
        [
@@ -3199,9 +4076,16 @@
       [
        [
         25,
+        9
+       ],
+       "SDMMC0_D0"
+      ],
+      [
+       [
+        25,
         10
        ],
-       "GND"
+       "EDP_TX_AUXP"
       ],
       [
        [
@@ -3215,26 +4099,12 @@
         25,
         13
        ],
-       "GND"
+       "USB3_HOST1_DM"
       ],
       [
        [
         25,
         14
-       ],
-       "GND"
-      ],
-      [
-       [
-        25,
-        16
-       ],
-       "GND"
-      ],
-      [
-       [
-        25,
-        18
        ],
        "GND"
       ],
@@ -3248,14 +4118,84 @@
       [
        [
         25,
-        21
+        20
+       ],
+       "PCIE30_REFCLKN_IN"
+      ],
+      [
+       [
+        25,
+        23
+       ],
+       "GPIO0_D5_D"
+      ],
+      [
+       [
+        25,
+        24
        ],
        "GND"
       ],
       [
        [
         25,
-        24
+        27
+       ],
+       "TSADC_SHUT_M0"
+      ],
+      [
+       [
+        26,
+        1
+       ],
+       "GND"
+      ],
+      [
+       [
+        26,
+        5
+       ],
+       "CLK32K_OUT1"
+      ],
+      [
+       [
+        26,
+        6
+       ],
+       "I2S2_SDI_M0"
+      ],
+      [
+       [
+        26,
+        10
+       ],
+       "GND"
+      ],
+      [
+       [
+        26,
+        13
+       ],
+       "GND"
+      ],
+      [
+       [
+        26,
+        16
+       ],
+       "GND"
+      ],
+      [
+       [
+        26,
+        18
+       ],
+       "GND"
+      ],
+      [
+       [
+        26,
+        21
        ],
        "GND"
       ],
@@ -3269,6 +4209,13 @@
       [
        [
         26,
+        25
+       ],
+       "GPIO0_D3_D"
+      ],
+      [
+       [
+        26,
         26
        ],
        "GND"
@@ -3276,7 +4223,7 @@
       [
        [
         26,
-        28
+        27
        ],
        "NPOR_U"
       ],
@@ -3290,35 +4237,98 @@
       [
        [
         27,
-        3
+        1
+       ],
+       "SARADC_VIN0"
+      ],
+      [
+       [
+        27,
+        4
+       ],
+       "SDMMC1_CLK"
+      ],
+      [
+       [
+        27,
+        9
        ],
        "GND"
       ],
       [
        [
         27,
-        8
+        10
        ],
-       "GND"
+       "EDP_TX_D0N"
+      ],
+      [
+       [
+        27,
+        11
+       ],
+       "EDP_TX_D2N"
       ],
       [
        [
         27,
         13
        ],
-       "GND"
+       "EDP_TX_D3N"
       ],
       [
        [
         27,
-        24
+        14
+       ],
+       "USB3_OTG0_SSRXN"
+      ],
+      [
+       [
+        27,
+        16
+       ],
+       "USB3_OTG0_SSTXN"
+      ],
+      [
+       [
+        27,
+        20
+       ],
+       "PCIE30_TX0N"
+      ],
+      [
+       [
+        27,
+        23
+       ],
+       "PCIE30_RX1N"
+      ],
+      [
+       [
+        27,
+        25
        ],
        "GND"
       ],
       [
        [
         27,
-        27
+        28
+       ],
+       "GND"
+      ],
+      [
+       [
+        28,
+        3
+       ],
+       "GND"
+      ],
+      [
+       [
+        28,
+        13
        ],
        "GND"
       ],
@@ -3332,162 +4342,167 @@
      ],
      "backoff": "path",
      "keep_exit": {
-      "2446": "E14",
-      "2451": "E14",
-      "2991": "E14",
-      "2996": "E14",
-      "3011": "F8",
-      "3018": "F8",
-      "3052": "J7",
+      "2425": "E14",
+      "2430": "E14",
+      "2966": "E14",
+      "2971": "E14",
+      "2986": "F8",
+      "2993": "F8",
+      "3025": "J7",
+      "3031": "J7",
+      "3034": "L7",
+      "3039": "L7",
+      "3047": "J7",
       "3063": "L7",
-      "3069": "L7",
-      "3091": "L7",
-      "3235": "F11",
-      "3486": "E14",
+      "3205": "F11",
+      "3461": "E14",
+      "3490": "F8",
+      "3499": "F7",
+      "3500": "F7",
+      "3501": "F8",
+      "3502": "F8",
+      "3507": "F8",
+      "3508": "F8",
+      "3509": "F7",
+      "3510": "F7",
+      "3511": "F8",
+      "3515": "F8",
       "3516": "F8",
-      "3525": "F7",
-      "3526": "F7",
-      "3527": "F8",
-      "3528": "F8",
-      "3533": "F8",
-      "3534": "F8",
-      "3535": "F7",
-      "3536": "F7",
-      "3537": "F8",
+      "3519": "F8",
+      "3524": "J7",
+      "3525": "J7",
+      "3526": "F8",
+      "3529": "F11",
+      "3535": "F8",
+      "3536": "F8",
+      "3539": "J7",
       "3541": "F8",
-      "3542": "F8",
-      "3545": "F8",
-      "3550": "J7",
-      "3551": "J7",
-      "3552": "F8",
-      "3555": "F11",
-      "3562": "F8",
-      "3563": "F8",
-      "3566": "J7",
-      "3568": "F8",
-      "3569": "J7",
-      "3570": "J7",
-      "3571": "J7",
-      "3573": "F8",
-      "3580": "J7",
-      "3586": "L7",
-      "3587": "L7",
-      "3588": "J7",
-      "3591": "L7",
-      "3602": "L7",
-      "3603": "L7",
-      "3606": "L7",
-      "3607": "L7",
-      "3608": "L7",
-      "3623": "L7",
-      "3625": "L7",
-      "3633": "F7",
+      "3542": "J7",
+      "3543": "J7",
+      "3544": "J7",
+      "3546": "F8",
+      "3547": "J7",
+      "3554": "J7",
+      "3560": "L7",
+      "3561": "L7",
+      "3562": "J7",
+      "3565": "L7",
+      "3575": "L7",
+      "3576": "L7",
+      "3579": "L7",
+      "3580": "L7",
+      "3581": "L7",
+      "3597": "L7",
+      "3599": "L7",
+      "3607": "F7",
+      "3610": "F11",
+      "3611": "F11",
+      "3612": "F7",
+      "3616": "J7",
+      "3617": "F8",
+      "3618": "F8",
+      "3619": "F11",
+      "3624": "J7",
+      "3625": "J7",
+      "3626": "F8",
+      "3627": "F8",
+      "3630": "J7",
+      "3631": "F11",
+      "3632": "F11",
+      "3635": "J7",
       "3636": "F11",
-      "3637": "F11",
-      "3638": "F7",
-      "3642": "J7",
-      "3643": "F8",
-      "3644": "F8",
-      "3645": "F11",
-      "3650": "J7",
-      "3651": "J7",
-      "3652": "F8",
-      "3653": "F8",
-      "3656": "J7",
-      "3657": "F11",
-      "3658": "F11",
-      "3661": "J7",
-      "3662": "F11",
-      "3672": "J7",
-      "3673": "J7",
-      "3674": "J7",
-      "3677": "F8",
-      "3678": "F8",
-      "3680": "J7",
-      "3686": "L7",
+      "3645": "J7",
+      "3646": "J7",
+      "3647": "J7",
+      "3650": "F8",
+      "3651": "F8",
+      "3653": "J7",
+      "3660": "L7",
+      "3661": "L7",
+      "3663": "J7",
+      "3668": "J7",
+      "3678": "L7",
+      "3679": "L7",
+      "3685": "L7",
       "3687": "L7",
-      "3689": "J7",
-      "3694": "J7",
-      "3704": "L7",
-      "3705": "L7",
-      "3711": "L7",
-      "3713": "L7",
-      "3733": "L7",
-      "3748": "F11",
-      "3751": "F11",
-      "3752": "F11",
+      "3707": "L7",
+      "3721": "F11",
+      "3724": "F11",
+      "3725": "F11",
+      "3731": "F11",
+      "3732": "F11",
+      "3734": "F11",
+      "3737": "J7",
+      "3738": "J7",
+      "3739": "F11",
+      "3754": "J7",
+      "3755": "J7",
+      "3756": "F11",
       "3757": "F11",
-      "3758": "F11",
-      "3761": "F11",
-      "3764": "J7",
-      "3765": "J7",
-      "3766": "F11",
-      "3780": "J7",
-      "3781": "J7",
-      "3782": "F11",
-      "3783": "F11",
-      "3796": "L7",
-      "3797": "L7",
-      "3807": "L7",
-      "3813": "L7",
-      "3814": "L7",
-      "3840": "F11",
+      "3770": "L7",
+      "3771": "L7",
+      "3781": "L7",
+      "3787": "L7",
+      "3788": "L7",
+      "3813": "F11",
+      "3814": "F11",
+      "3820": "F11",
+      "3821": "F11",
+      "3828": "F11",
+      "3830": "F11",
       "3841": "F11",
-      "3846": "F11",
-      "3847": "F11",
-      "3854": "F11",
-      "3856": "F11",
-      "3867": "F11",
-      "3868": "F11",
-      "3945": "E14",
-      "3946": "E14",
-      "3956": "E14",
-      "3957": "E14",
-      "3958": "E14",
-      "3973": "E14",
+      "3842": "F11",
+      "3919": "E14",
+      "3920": "E14",
+      "3930": "E14",
+      "3931": "E14",
+      "3932": "E14",
+      "3947": "E14",
+      "3948": "E14",
       "3974": "E14",
-      "4001": "E14",
-      "4002": "E14",
+      "3975": "E14",
+      "3979": "E14",
+      "6753": "J7",
+      "6755": "J7",
+      "6757": "J7",
+      "6764": "J7",
+      "6765": "J7",
+      "6767": "H5",
+      "6768": "F7",
+      "6771": "F7",
+      "6773": "F7",
+      "6775": "F7",
+      "6776": "F7",
+      "6777": "H5",
+      "6778": "H5",
+      "6782": "F7",
+      "6784": "F7",
+      "6786": "F7",
+      "6788": "H5",
+      "6790": "H5",
+      "6791": "J7",
+      "6792": "H5",
       "6793": "J7",
-      "6795": "J7",
-      "6797": "J7",
-      "6804": "J7",
-      "6805": "J7",
-      "6807": "H5",
-      "6808": "F7",
+      "6794": "H5",
+      "6797": "F7",
+      "6798": "F7",
+      "6799": "H5",
+      "6801": "H5",
+      "6802": "J7",
+      "6803": "H5",
+      "6804": "J6",
+      "6808": "H5",
+      "6809": "F7",
+      "6810": "H5",
       "6811": "F7",
-      "6813": "F7",
-      "6815": "F7",
-      "6816": "F7",
-      "6817": "H5",
-      "6818": "H5",
+      "6816": "J7",
+      "6819": "H5",
+      "6820": "F7",
+      "6821": "F7",
       "6822": "F7",
-      "6824": "F7",
-      "6826": "F7",
-      "6828": "H5",
-      "6830": "H5",
-      "6831": "J7",
-      "6832": "H5",
-      "6833": "J7",
-      "6834": "H5",
-      "6837": "F7",
-      "6838": "F7",
-      "6839": "H5",
-      "6841": "H5",
-      "6842": "J7",
-      "6843": "H5",
-      "6844": "J6",
-      "6848": "H5",
-      "6849": "F7",
-      "6850": "H5",
-      "6851": "F7",
-      "6856": "J7",
-      "6859": "H5",
-      "6860": "F7",
-      "6861": "F7",
-      "6862": "F7",
-      "6863": "H5"
+      "6823": "H5"
      },
+     "dropped": {},
      "tried_type": {},
      "placeholders": {
       "baseline": 253
@@ -3504,16 +4519,15 @@
      "tried": {},
      "alone": {
       "29": 1,
-      "31": 3,
       "32": 2
      },
      "widened": [],
-     "seconds": 527.1
+     "seconds": 260.9
     },
     "small": {
      "status": 0,
      "message": "lanes",
-     "seconds": 3.44,
+     "seconds": 3.41,
      "vars": 0,
      "cons": 0,
      "lanes": {
@@ -4642,7 +5656,7 @@
       "rescued": [],
       "unmatched": [],
       "released": [],
-      "seconds": 3.44,
+      "seconds": 3.41,
       "weights": {
        "lane_site": 1.0,
        "length": 1.0,
@@ -4677,14 +5691,14 @@
          253,
          222
         ],
-        "seconds": 5.3,
+        "seconds": 5.1,
         "status": 0,
         "short": [],
         "vias": {},
         "lanes": 8
        }
       ],
-      "seconds": 10.7,
+      "seconds": 10.2,
       "status": 0,
       "short": []
      },
@@ -4699,46 +5713,57 @@
   "used": 0,
   "route": [
    {
-    "vars": 8829,
-    "cons": 4612,
+    "vars": 9080,
+    "cons": 4519,
     "seconds": 0.5,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": 416656.20166666666,
-    "bound": 416656.20166666666,
+    "objective": 416655.2266666666,
+    "bound": 416655.22666666657,
     "layer": "L1",
     "pairs": 5
    },
    {
-    "vars": 1053,
-    "cons": 804,
+    "vars": 1042,
+    "cons": 799,
     "seconds": 0.5,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -2.34,
-    "bound": -2.34,
+    "objective": -1.17,
+    "bound": -1.17,
     "layer": "L3",
     "pairs": 0
    },
    {
-    "vars": 3544,
-    "cons": 2458,
+    "vars": 3323,
+    "cons": 2413,
     "seconds": 0.5,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -29.705000000000002,
-    "bound": -29.705000000000002,
+    "objective": -20.8,
+    "bound": -20.8,
     "layer": "L4",
     "pairs": 0
    },
    {
-    "vars": 13418,
-    "cons": 5000,
+    "vars": 13822,
+    "cons": 5086,
     "seconds": 0.5,
     "status": 0,
     "message": "Optimization terminated successfully.",
-    "objective": -23.79,
-    "bound": -23.790000000000873,
+    "objective": -35.620000000000005,
+    "bound": -35.62000000011176,
+    "layer": "L6",
+    "pairs": 0
+   },
+   {
+    "vars": 13823,
+    "cons": 5087,
+    "seconds": 0.6,
+    "status": 0,
+    "message": "Optimization terminated successfully.",
+    "objective": -35.685,
+    "bound": -35.68500000005588,
     "layer": "L6",
     "pairs": 0
    }
@@ -4747,22 +5772,18 @@
   "split_why": {},
   "placeholders": {
    "of": 253,
-   "out": 252,
-   "bound": 252,
+   "out": 253,
+   "bound": 253,
    "status": 0,
    "message": "Optimization terminated successfully.",
-   "seconds": 10.4,
-   "vars": 61552,
-   "cons": 25256,
+   "seconds": 6.8,
+   "vars": 61756,
+   "cons": 25299,
    "room": {
     "move": {
      "N28": [
       27,
       13
-     ],
-     "AH28": [
-      27,
-      27
      ]
     },
     "by_via": [
@@ -4781,83 +5802,50 @@
        28,
        13
       ]
-     ],
-     "AH28": [
-      [
-       27,
-       27
-      ],
-      [
-       27,
-       27
-      ]
      ]
     }
    },
    "least": {
     "before": {
-     "vias": 119,
+     "vias": 118,
      "layers": {
-      "L1": 133,
-      "L4": 55,
-      "L6": 64
+      "L1": 135,
+      "L4": 47,
+      "L6": 71
      },
      "rings": {
+      "1": 1,
       "2": 16,
-      "3": 21,
-      "4": 26,
-      "5": 28,
-      "6": 17,
-      "7": 9,
+      "3": 16,
+      "4": 23,
+      "5": 31,
+      "6": 19,
+      "7": 10,
       "8": 2
      }
     },
-    "kept": "count",
-    "status": "time limit",
-    "seconds": 180.6,
+    "kept": "least",
+    "status": "optimal",
+    "seconds": 143.6,
+    "ties_status": "optimal",
+    "ties_seconds": 0.7,
     "after": {
-     "vias": 119,
+     "vias": 112,
      "layers": {
-      "L1": 133,
-      "L4": 55,
-      "L6": 64
+      "L1": 141,
+      "L4": 8,
+      "L6": 104
      },
      "rings": {
-      "2": 16,
-      "3": 21,
-      "4": 26,
-      "5": 28,
-      "6": 17,
-      "7": 9,
+      "2": 2,
+      "3": 22,
+      "4": 29,
+      "5": 32,
+      "6": 19,
+      "7": 6,
       "8": 2
      }
     }
-   },
-   "again": {
-    "more": [
-     "Y23",
-     "AA23"
-    ],
-    "out": [
-     252,
-     252
-    ]
-   },
-   "small": {
-    "lost": [
-     "Y22"
-    ],
-    "freed": [
-     "Y22"
-    ],
-    "by": {
-     "Y22": [
-      "V19"
-     ]
-    },
-    "other": [],
-    "seconds": 168.0,
-    "status": 0
    }
   }
  },
@@ -4877,7 +5865,7 @@
     "assign": {
      "vars": 5862,
      "cons": 3300,
-     "seconds": 135.1,
+     "seconds": 135.8,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199784.040000609,
@@ -5027,7 +6015,7 @@
     "assign": {
      "vars": 5859,
      "cons": 3294,
-     "seconds": 27.3,
+     "seconds": 27.4,
      "status": 0,
      "message": "Optimization terminated successfully.",
      "objective": 5199786.860000005,

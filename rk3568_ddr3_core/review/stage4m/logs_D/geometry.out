@@ -1,0 +1,16 @@
+U1: 364 / 367 track ends (L1 181, L3 3, L4 45, L6 135), vias 412, ties 55 (+0 left out); findings 12, not drawn 0
+  [cell] L6 cell [16, 2]: the bends of D17, E17, E18, F18 do not fit (short by 0.1291 mm)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) -0.0191 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) 0.0809 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) -0.0381 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) -0.0381 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) -0.0191 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) 0.0809 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DQ30 (D17) and DDR_DM3 (E17) -0.0381 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DM3 (E17) and I2S1_SCLK_RX_M0 (F18) 0.0537 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DM3 (E17) and I2S1_SCLK_RX_M0 (F18) 0.0537 mm apart (clearance 0.0900)
+  [clearance] L6: tracks of DDR_DM3 (E17) and I2S1_SCLK_RX_M0 (F18) 0.0537 mm apart (clearance 0.0900)
+  [pad_block] the pad block of VDD_LOGIC, cut back round the other nets' parts, no longer joins its vias and pads at 0.35 mm (0.00 at most)
+U2: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 7 (+1 left out); findings 0, not drawn 0
+U3: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 3 (+5 left out); findings 0, not drawn 0
+wrote E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/core/fan_geom (.json, .txt)

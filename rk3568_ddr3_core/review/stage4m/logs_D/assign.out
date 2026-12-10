@@ -1,0 +1,11 @@
+U1: 372 / 372 out (L1 181, L3 4, L4 47, L6 135), vias 412, shared 4, no via 0; solve optimal, 195.7 s
+  real balls 119 / 119 (bound 119); placeholders 253 / 253 (bound 253, proven; optimal, 6.8 s)
+  GND: 209 balls, 178 vias (at least 178), 181 with a dog-bone, 28 on ties
+  VCC_DDR: 14 balls, 14 vias (at least 14), 14 with a dog-bone, 0 on ties
+  VDD_CPU: 10 balls, 10 vias (at least 10), 10 with a dog-bone, 0 on ties
+  VDD_GPU: 5 balls, 5 vias (at least 5), 5 with a dog-bone, 0 on ties
+  VDD_LOGIC: 10 balls, 10 vias (at least 10), 10 with a dog-bone, 0 on ties
+  VDD_NPU: 5 balls, 5 vias (at least 5), 5 with a dog-bone, 0 on ties
+U2: 52 / 52 out (L1 11, L4 27, L6 13), vias 80, shared 0, no via 0; solve optimal, 137.5 s
+U3: 52 / 52 out (L1 11, L4 27, L6 13), vias 80, shared 0, no via 0; solve optimal, 28.5 s
+wrote E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/core/fan_assign (.json, .txt, .log)
