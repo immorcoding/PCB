@@ -2988,12 +2988,16 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
         if b.net in nets and b.kind == "plane":
             anchor[b.net].add((2 * b.c, 2 * b.r))
     for s, v in via_at.items():
-        if v["net"] in nets:
+        if v["net"] in nets and not (len(s) == 3 and s[2]):      # (issue 226: a corridor midpoint is no lattice node)
             anchor[v["net"]].add((2 * s[0] - 1, 2 * s[1] - 1) if len(s) == 2 else (2 * s[0], 2 * s[1]))
+    mid_bones = collections.defaultdict(list)                # issue 226: the diagonal dog-bones to corridor midpoints
     for x in segs:
         if x.layer != pad_layer or x.net not in nets or x.role not in ("bone", "tie", "mesh", "link"):
             continue
         a, b2 = node(x.a), node(x.b)
+        if (a[0] + a[1]) % 2 or (b2[0] + b2[1]) % 2:          # (a point between two nodes: no lattice edge; the lattice
+            mid_bones[x.net].append((x.a, x.b))               # keeps off it, else a crossing at 63 / 72 degrees)
+            continue
         if abs(a[0] - b2[0]) == 2 and abs(a[1] - b2[1]) == 2:      # a diagonal tie: through the site between
             mid = ((a[0] + b2[0]) // 2, (a[1] + b2[1]) // 2)
             must[x.net] |= {frozenset((a, mid)), frozenset((mid, b2))}
@@ -3014,6 +3018,9 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
                 v = via_at.get(s)
                 if (v is not None and v["net"] != net) or s in held or frozenset((P, S)) in must[net]:
                     continue
+                if any(_seg_seg(xy(P), xy(S), a_, b_) < 1 and not {tuple(xy(P)), tuple(xy(S))} & {tuple(a_), tuple(b_)}
+                       for a_, b_ in mid_bones[net]):
+                    continue                                 # issue 226: across a midpoint's dog-bone of the net
                 if v is not None:                            # (issue 206: a via of the net on an empty position is an
                     cls = 0 if mine and P in ball_at else 3  # anchor, not a ball: no dog-bone from it)
                 elif mine and P in ball_at:

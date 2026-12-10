@@ -915,6 +915,8 @@ def _build_bga(P, B, R):
             S["placeholders"]["least"] = L2["least"]
         if "room" in L2:                                     # issue 211 round 4: vias the placeholders' level may move
             S["placeholders"]["room"] = L2["room"]
+        if L2.get("corridor"):                               # issue 226: the corridors' room among the placeholders
+            S["placeholders"]["corridor"] = L2["corridor"]
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
     if getattr(B, "corridors", None):                        # issue 226

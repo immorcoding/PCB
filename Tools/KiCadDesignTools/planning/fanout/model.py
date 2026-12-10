@@ -1878,8 +1878,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity)
-    # issue 226: the placeholders' count (capacity, fixed) also weighs the corridors' room, far below one placeholder out
-    ph_room = bool(capacity and fixed is not None and least is None and small is None and fmin is None and
+    # issue 226: the placeholders' room solve (placeholders(): a neighbourhood of the counted placeholders, the others
+    # fixed) also weighs the corridors' room, far below one placeholder out. Round 1 had it in every placeholders' count:
+    # the count stopped at its time limit with 47 of 253 (K283)
+    ph_room = bool(capacity and fixed is not None and fixed.get("room") and least is None and small is None and fmin is None and
                    corridor_bound(P, B, P.cost.get("corridor", 0.0)))
     if ph_room:
         W = PH_ROOM_W
@@ -2374,6 +2376,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if smode == "solve":                                     # issue 188: the small level's count and objective
         return _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, sterms)
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
+    if ph_room:                                              # issue 226: the room itself (whole tracks), the count above it
+        gap = 0.5
     if least is not None:                                    # issue 167: the placeholders' second solve
         lay = least["layer"]
         ghost_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "placeholder"]
@@ -3612,7 +3616,50 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
         res["least"] = least
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
+    if raw2 is not None:                                     # issue 226: the corridors' room among the placeholders
+        out, res["corridor"] = _ghost_corridor(P, B, out, fixed, rec, kept, limit, ghosts)
     return out, res
+
+
+ROOM_TIME = 120.0       # issue 226: seconds of the placeholders' room solve at most
+
+
+def _ghost_corridor(P, B, out, fixed, rec, kept, limit, ghosts):
+    """Issue 226: after the placeholders' count (and its least solve), the placeholders that may take a via site of a
+    corridor (its flank rows or its line) are solved again with every other ball as it stands, the count of all of them
+    weighing far above the corridors' room (model._corridor_cost); kept only when no fewer placeholders get out and the
+    room is no less. Without corridors or [cost] corridor: nothing. -> (out, record or None)."""
+    if not (P.cost.get("corridor") and getattr(B, "corridor_sites", False) and getattr(B, "corridors", None)):
+        return out, None
+    zone = set()
+    for k in B.corridors:
+        zone |= set(k["flank"][0]) | set(k["flank"][1]) | set(k["centres"]) | set(k["mids"])
+    free = sorted((n for n in ghosts if zone & {tuple(s) for s in B.balls[n].sites}), key=lanes._key)
+    if not free:
+        return out, None
+    balls = dict(fixed["balls"])
+    for n, b in B.balls.items():
+        if n in free:
+            continue
+        if b.kind == "placeholder" or n in (fixed.get("move") or ()):
+            balls[n] = out.get(n)
+    is_out = lambda r: sum(1 for n in ghosts if (r.get(n) or {}).get("layer"))
+    room = lambda r: data.corridor_record(B, {tuple(v["site"]): 1 for v in r.values() if v and v.get("site")})[1]["room"]
+    before, n0 = room(out), is_out(out)
+    raw5, info5 = assign(P, B, rec["share"], set(kept["placed"]), min(limit, ROOM_TIME), True, kept["plan"],
+                         dict(fixed, balls=balls, move=set(), room=True))
+    got = dict(out)
+    if raw5 is not None:
+        for n in free:
+            if n in raw5 and raw5[n]["layer"]:
+                got[n] = raw5[n]
+            else:
+                got.pop(n, None)
+    after, n1 = room(got), is_out(got)
+    keep_ = raw5 is not None and n1 >= n0 and after >= before
+    rec_ = {"free": len(free), "status": info5["status"], "seconds": info5["seconds"], "out": [n0, n1],
+            "room": [before, after], "kept": keep_}
+    return (got if keep_ else out), rec_
 
 
 def _pair_room(B, raw):
