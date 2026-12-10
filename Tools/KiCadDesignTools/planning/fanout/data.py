@@ -553,7 +553,8 @@ Issue 222, every differential pair (board.toml; without these keys everything is
 A pair of a class: its two balls leave on one layer of the class (no other), by one side; through vias on two
 orthogonally adjacent via sites (each its own ball's corner; in line at right angles to the side nearest the balls
 preferred, [cost] pair_line); a unit takes `k` narrow tracks of a strip, the pair's room (2 width + gap) in narrow
-tracks to the nearest whole number, at least 2 (pair_k). Spare / placeholder pairs (issue 188 D)
+tracks rounded up, at least 2 (pair_k; 2 for a class without numbers of its own); a track of a class too wide to
+pass between two vias one pitch apart takes no such strip (pair_squeeze). Spare / placeholder pairs (issue 188 D)
 leave as units or not at all in the placeholders' level (a strict unit); `late` ones are units where they can.
 """
 import collections, fnmatch, itertools, json, math, os, re, tomllib
@@ -1175,15 +1176,24 @@ def _bga_pairs(P, B):
 
 
 def pair_k(B, cls):
-    """Issue 222: the narrow tracks (B.track, clearance) a unit of class `cls` takes in a strip: the pair's room
-    (2 width + gap) in narrow tracks ((room + clearance) / (track + clearance)) to the nearest whole number, at least
-    2. Not rounded up: a strip's capacity is the whole number of narrow tracks its free width holds (strip_cap, rounded
-    down), and up would bar a pair from room it has (RK3568 U1: 0.0965 / 0.15 is 2.41 tracks of 0.09 / 0.09; the
-    strip beside one via holds 2 tracks, 0.365 mm free for the pair's 0.343). Where a unit still has less room than
-    its pitch the geometry step narrows its gap and reports the length."""
+    """Issue 222: the narrow tracks (B.track, clearance) a unit of class `cls` takes in a strip: the fewest whose room
+    (k track + (k - 1) clearance) holds the pair (2 width + gap), at least 2. A class without numbers of its own (the
+    BGA's pair_width / pair_gap) keeps 2, as before issue 222. (Round 1 rounded to the nearest whole number: on the
+    RK3568 copy a 0.104 / 0.15 unit, 2.49 tracks, then passed strips beside one via that hold 0.33 mm for its 0.358.)"""
+    if not cls.get("own", True):
+        return 2
     s = B.rules["clearance"]
     room = 2 * cls["width"] + cls["gap"]
-    return max(2, int(math.floor((room + s) / (B.track + s) + 0.5)))
+    return max(2, int(math.ceil((room + s) / (B.track + s) - 1e-6)))
+
+
+def pair_squeeze(B, cls):
+    """Issue 222: a single track of the class's width does not fit between two vias one pitch apart (each keeps its
+    pad + clearance or its hole + hole to copper, the larger): such a pair's tracks alone take no strip with a via at
+    both sides (RK3568: 0.104 needs 0.654 mm between two 0.30 / 0.15 vias with hole to copper 0.2)."""
+    R = B.rules
+    keep = max(R["via"] / 2 + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
+    return 2 * keep + cls["width"] > min(B.px, B.py) + 1e-9
 
 
 def rule_area(areas, pts, names=None):

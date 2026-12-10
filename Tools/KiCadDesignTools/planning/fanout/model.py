@@ -494,7 +494,7 @@ def lone_mm(B, L, ball, key, path):
     return math.hypot(a[0] - o[0], a[1] - o[1]) + (len(path) - 1) * min(B.px, B.py)
 
 
-def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, limit=None, long=None):
+def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, limit=None, long=None, squeeze=None):
     """The pairs of `pairs` on layer L as units (issue 160): each track from one of its starts runs alone at most J
     steps (a variable per way, integral, at most its start's variable) to a node where the other track arrives too
     (mm[pair, node], the two counts equal); from there the pair is one unit of its class's pair flow.
@@ -504,7 +504,9 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
     estimated lone length (lone_mm) exceeds `limit` ([pairs] uncoupled: the fan-out check fails it; issue 222: or
     {pair: limit or None}, its class's) costs long[pair] (half a split: both tracks so cost as much as a split). -> {"ap": {(ball, key): [(var, path)]},
     "mm": {pair: {node: var}}, "use": {(a, b): [(var, 1.0)]}, "at": {node: [(var, 1.0)]}, "src": {(("unit", k),
-    node): [(var, 1.0)]}}."""
+    node): [(var, 1.0)]}}. Issue 222, squeeze (a layer that is not the pad layer): a set of the via sites that hold a via
+    (the paths) or {site: var} (the assignment): a way of a class pair too wide to pass between two vias
+    (data.pair_squeeze) takes no strip with a via at both sides (dropped, or a row against the two vias)."""
     U = {"ap": collections.defaultdict(list), "mm": {}, "use": collections.defaultdict(list), "at": collections.defaultdict(list),
          "src": collections.defaultdict(list)}
     for p, q in pairs:
@@ -532,7 +534,17 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
                 lim = limit.get((p, q)) if isinstance(limit, dict) else limit      # issue 222: per pair
                 beside = own is not None and len(path) > 1 and path[-1] in own[q if b == p else p]
                 far = lim is not None and long and lone_mm(B, L, b, key, path) - (min(B.px, B.py) if beside else 0.0) > lim + 1e-9
+                tight = []                                   # issue 222: strips between two vias it does not fit
+                if squeeze is not None and L != B.pad_layer and p in B.pair_cls and data.pair_squeeze(B, B.pair_cls[p]):
+                    for a, c in zip(path, path[1:]):
+                        fl = B.flank(L, min(a, c), max(a, c))[0]
+                        tight.append([x for x in fl if x in squeeze])
+                    if isinstance(squeeze, (set, frozenset)) and any(len(x) == 2 for x in tight):
+                        continue
                 v = M.var(integer=True, gain=-lone * (len(path) - 1) - (long[p, q] if far else 0.0))
+                for x in tight if isinstance(squeeze, dict) else ():
+                    if len(x) == 2:
+                        M.con([(v, 1.0), (squeeze[x[0]], 1.0), (squeeze[x[1]], 1.0)], -INF, 2.0)
                 U["ap"][b, key].append((v, path))
                 at_m[path[-1]].append((v, 1.0))
                 per_start[key, var].append((v, 1.0))
@@ -1829,7 +1841,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                                  if not (sfix and f in sfix["nodes"].get(L, ()))]     # issue 188: a small supply's node
         lim = {pq: pair_limit(B, pq[0], L) for pq in here} if B.pair_cls else P.pairs["uncoupled"]       # issue 222
         units[L] = _pair_units(M, B, L, here, starts, {pq: w["split"] for pq in here}, B.join, lone=w["length"] * min(B.px, B.py),
-                               limit=lim, long={pq: w["split"] / 2 for pq in here})
+                               limit=lim, long={pq: w["split"] / 2 for pq in here}, squeeze=v if B.pair_cls and L != pad else None)
     for pq in soft:
         if w["split"] and any(pq in U["mm"] for U in units.values()):
             for var in ([t[pq[0]]] if pq[0] in t else []) + [var for (n, s, L), var in z.items() if n == pq[0]]:
@@ -2593,7 +2605,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         lim = {pq: pair_limit(B, pq[0], L) for pq in pl} if B.pair_cls else P.pairs["uncoupled"]        # issue 222
         U = _pair_units(M, B, L, pl, {n: [(None, q, None) for q in nodes_of[n]] for pq in pl for n in pq},
                         {pq: keep if pq in hard else w["split"] for pq in pl}, B.join, vias if L == B.pad_layer else frozenset(),
-                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl})
+                        lone=w["length"] * min(B.px, B.py), limit=lim, long={pq: w["split"] / 2 for pq in pl},
+                        squeeze=frozenset(vias) if B.pair_cls and L != B.pad_layer else None)
     if force is not None:
         if not U or force not in U["mm"]:
             return "join"
@@ -3288,7 +3301,7 @@ def _pair_room(B, raw):
         if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
             held.setdefault(tuple(r["site"]), n)
     for p, q in B.pairs:
-        if not pair_strict(B, p, q):
+        if p not in B.pair_cls or B.balls[p].kind != "placeholder":       # (round 2: `late` spare pairs too)
             continue
         for n in (p, q):
             for s in B.balls[n].corners():
