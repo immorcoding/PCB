@@ -1,0 +1,1789 @@
+{
+ "A": {
+  "balls_own_via": 430,
+  "balls_any_via_L1": 456,
+  "vias_field": 417,
+  "vias_by_class": {
+   "small": 41,
+   "gnd": 170,
+   "sig": 137,
+   "big": 44,
+   "pair": 25
+  },
+  "via_sizes": {
+   "0.3/0.15": 417
+  },
+  "vias_lattice": {
+   "site": 417
+  },
+  "parts_L6_field": 56,
+  "parts_L6_field_plus1": 56,
+  "parts_planned": 63,
+  "parts_placed_geom": 56,
+  "parts_unplaced": [
+   "C42",
+   "C61",
+   "C63",
+   "C65",
+   "C75",
+   "C100",
+   "C102"
+  ],
+  "gnd_vias_serving": {
+   "1": 60,
+   "2": 0,
+   "3+": 0
+  },
+  "gnd_vias_field": 170,
+  "small_nets": 18,
+  "small_balls": 41,
+  "small_leaving_segments": 39,
+  "small_leaving_nets": 18,
+  "small_leaving_by_layer": {
+   "L3": 4,
+   "L4": 18
+  },
+  "small_len": 252.5,
+  "small_ge02": 47.8,
+  "small_len_noL1": 233.6,
+  "small_ge02_noL1": 43.6,
+  "small_len_byL": {
+   "L1": [
+    18.8,
+    100.0
+   ],
+   "L3": [
+    23.9,
+    15.9
+   ],
+   "L4": [
+    209.2,
+    46.6
+   ],
+   "L6": [
+    0.5,
+    100.0
+   ]
+  },
+  "must": {
+   "M20": {
+    "via": [
+     3.9,
+     -1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     -3.58
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      5.83,
+      "L4"
+     ],
+     [
+      0.2,
+      0.46,
+      "L4"
+     ]
+    ],
+    "infield": 6.29,
+    "ge02": 0.46
+   },
+   "R20": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     -1.62
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      5.73,
+      "L4"
+     ],
+     [
+      0.2,
+      0.46,
+      "L4"
+     ]
+    ],
+    "infield": 6.2,
+    "ge02": 0.46
+   },
+   "R21": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     -1.62
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      5.73,
+      "L4"
+     ],
+     [
+      0.2,
+      0.46,
+      "L4"
+     ]
+    ],
+    "infield": 6.2,
+    "ge02": 0.46
+   },
+   "U20": {
+    "via": [
+     3.9,
+     1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     2.27
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      4.22,
+      "L4"
+     ],
+     [
+      0.2,
+      1.11,
+      "L4"
+     ]
+    ],
+    "infield": 5.33,
+    "ge02": 1.11
+   },
+   "U21": {
+    "via": [
+     3.9,
+     1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     2.27
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      4.22,
+      "L4"
+     ],
+     [
+      0.2,
+      1.11,
+      "L4"
+     ]
+    ],
+    "infield": 5.33,
+    "ge02": 1.11
+   },
+   "V17": {
+    "via": [
+     1.95,
+     1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "N",
+    "exit_at": [
+     -2.33,
+     -9.57
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      7.03,
+      "L4"
+     ],
+     [
+      0.2,
+      7.31,
+      "L4"
+     ]
+    ],
+    "infield": 14.34,
+    "ge02": 7.31
+   },
+   "V18": {
+    "via": [
+     2.6,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.6,
+     2.92
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      4.87,
+      "L3"
+     ],
+     [
+      0.2,
+      1.76,
+      "L3"
+     ]
+    ],
+    "infield": 6.63,
+    "ge02": 1.76
+   },
+   "V19": {
+    "via": [
+     3.25,
+     2.6
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "S",
+    "exit_at": [
+     2.27,
+     9.6
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.09,
+      6.71,
+      "L4"
+     ],
+     [
+      0.2,
+      0.46,
+      "L4"
+     ]
+    ],
+    "infield": 7.17,
+    "ge02": 0.46
+   }
+  },
+  "must_nets": {
+   "M20": "VDDA0V9_IMAGE",
+   "R20": "VDDA_0V9",
+   "R21": "VDDA_0V9",
+   "U20": "VDDA_0V9",
+   "U21": "VDDA_0V9",
+   "V17": "VDDA0V9_IMAGE",
+   "V18": "VDDA0V9_IMAGE",
+   "V19": "VDDA0V9_PMU"
+  },
+  "must_len": 45.96,
+  "must_ge02": 25.2,
+  "L3_area": {
+   "VCC_DDR": [
+    70.2,
+    45.3
+   ],
+   "VDD_CPU": [
+    58.8,
+    33.6
+   ],
+   "VDD_GPU": [
+    26.4,
+    16.0
+   ],
+   "VDD_LOGIC": [
+    24.5,
+    16.5
+   ],
+   "VDD_NPU": [
+    10.7,
+    8.1
+   ]
+  },
+  "neck": {
+   "VCC_DDR": {
+    "least": 0.6004,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VCC_DDR H15",
+    "between": [
+     "the block's edge",
+     "GND G15"
+    ]
+   },
+   "VDD_CPU": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_CPU J15",
+    "between": [
+     "VCCIO_FLASH H18",
+     "GND J17"
+    ]
+   },
+   "VDD_GPU": {
+    "least": 0.6141,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_GPU R13",
+    "between": [
+     "the block's edge",
+     "GND T14"
+    ]
+   },
+   "VDD_LOGIC": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_LOGIC L12",
+    "between": [
+     "GND N15",
+     "GND R14"
+    ]
+   },
+   "VDD_NPU": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_NPU M19",
+    "between": [
+     "GND M21",
+     "GND P21"
+    ]
+   }
+  }
+ },
+ "C": {
+  "balls_own_via": 422,
+  "balls_any_via_L1": 451,
+  "vias_field": 404,
+  "vias_by_class": {
+   "small": 40,
+   "gnd": 163,
+   "sig": 126,
+   "big": 44,
+   "pair": 31
+  },
+  "via_sizes": {
+   "0.3/0.15": 404
+  },
+  "vias_lattice": {
+   "site": 404
+  },
+  "parts_L6_field": 60,
+  "parts_L6_field_plus1": 60,
+  "parts_planned": 63,
+  "parts_placed_geom": 60,
+  "parts_unplaced": [
+   "C92",
+   "C100",
+   "C102"
+  ],
+  "gnd_vias_serving": {
+   "1": 54,
+   "2": 4,
+   "3+": 0
+  },
+  "gnd_vias_field": 163,
+  "small_nets": 18,
+  "small_balls": 41,
+  "small_leaving_segments": 38,
+  "small_leaving_nets": 18,
+  "small_leaving_by_layer": {
+   "L3": 3,
+   "L4": 17
+  },
+  "small_len": 229.0,
+  "small_ge02": 37.5,
+  "small_len_noL1": 210.2,
+  "small_ge02_noL1": 31.9,
+  "small_len_byL": {
+   "L1": [
+    18.8,
+    100.0
+   ],
+   "L3": [
+    31.6,
+    38.5
+   ],
+   "L4": [
+    178.1,
+    30.6
+   ],
+   "L6": [
+    0.5,
+    100.0
+   ]
+  },
+  "must": {
+   "M20": {
+    "via": [
+     3.25,
+     -1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     -1.62
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.88,
+      "L4"
+     ],
+     [
+      0.45,
+      1.27,
+      "L4"
+     ]
+    ],
+    "infield": 6.15,
+    "ge02": 6.15
+   },
+   "R20": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.42
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.35,
+      "L4"
+     ],
+     [
+      0.45,
+      1.03,
+      "L4"
+     ]
+    ],
+    "infield": 5.38,
+    "ge02": 5.38
+   },
+   "R21": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.42
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.35,
+      "L4"
+     ],
+     [
+      0.45,
+      1.03,
+      "L4"
+     ]
+    ],
+    "infield": 5.38,
+    "ge02": 5.38
+   },
+   "U20": {
+    "via": [
+     3.9,
+     1.3
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.85
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.34,
+      "L4"
+     ],
+     [
+      0.45,
+      1.05,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "U21": {
+    "via": [
+     3.9,
+     1.3
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.85
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.34,
+      "L4"
+     ],
+     [
+      0.45,
+      1.05,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "V17": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     2.92,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      7.16,
+      "L3"
+     ],
+     [
+      0.45,
+      0.17,
+      "L3"
+     ]
+    ],
+    "infield": 7.34,
+    "ge02": 7.34
+   },
+   "V18": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     2.92,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      7.16,
+      "L3"
+     ],
+     [
+      0.45,
+      0.17,
+      "L3"
+     ]
+    ],
+    "infield": 7.34,
+    "ge02": 7.34
+   },
+   "V19": {
+    "via": [
+     3.25,
+     2.6
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "S",
+    "exit_at": [
+     3.58,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.4,
+      4.81,
+      "L4"
+     ],
+     [
+      0.45,
+      1.95,
+      "L4"
+     ]
+    ],
+    "infield": 6.76,
+    "ge02": 6.76
+   }
+  },
+  "must_nets": {
+   "M20": "VDDA0V9_IMAGE",
+   "R20": "VDDA_0V9",
+   "R21": "VDDA_0V9",
+   "U20": "VDDA_0V9",
+   "U21": "VDDA_0V9",
+   "V17": "VDDA0V9_IMAGE",
+   "V18": "VDDA0V9_IMAGE",
+   "V19": "VDDA0V9_PMU"
+  },
+  "must_len": 31.02,
+  "must_ge02": 100.0,
+  "L3_area": {
+   "VCC_DDR": [
+    72.6,
+    45.0
+   ],
+   "VDD_CPU": [
+    65.0,
+    38.5
+   ],
+   "VDD_GPU": [
+    22.4,
+    13.4
+   ],
+   "VDD_LOGIC": [
+    26.3,
+    17.9
+   ],
+   "VDD_NPU": [
+    10.2,
+    7.6
+   ]
+  },
+  "neck": {
+   "VCC_DDR": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VCC_DDR H11",
+    "between": [
+     "GND M8",
+     "DDR_VREFOUT P8"
+    ]
+   },
+   "VDD_CPU": {
+    "least": 0.7192,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_CPU L15",
+    "between": [
+     "the block's edge",
+     "GND K14"
+    ]
+   },
+   "VDD_GPU": {
+    "least": 0.7192,
+    "median": 0.7192,
+    "max": 0.75,
+    "at": "VDD_GPU R13",
+    "between": [
+     "the block's edge",
+     "GND V13"
+    ]
+   },
+   "VDD_LOGIC": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_LOGIC L12",
+    "between": [
+     "GND M14+N14",
+     "GND R14"
+    ]
+   },
+   "VDD_NPU": {
+    "least": 0.65,
+    "median": 0.65,
+    "max": 0.65,
+    "at": "VDD_NPU M19",
+    "between": [
+     "the block's edge",
+     "VDDA0V9_IMAGE M20"
+    ]
+   }
+  }
+ },
+ "D": {
+  "balls_own_via": 415,
+  "balls_any_via_L1": 444,
+  "vias_field": 397,
+  "vias_by_class": {
+   "small": 40,
+   "gnd": 163,
+   "sig": 128,
+   "big": 44,
+   "pair": 22
+  },
+  "via_sizes": {
+   "0.3/0.15": 397
+  },
+  "vias_lattice": {
+   "site": 397
+  },
+  "parts_L6_field": 60,
+  "parts_L6_field_plus1": 60,
+  "parts_planned": 63,
+  "parts_placed_geom": 60,
+  "parts_unplaced": [
+   "C92",
+   "C101",
+   "C102"
+  ],
+  "gnd_vias_serving": {
+   "1": 58,
+   "2": 3,
+   "3+": 0
+  },
+  "gnd_vias_field": 163,
+  "small_nets": 18,
+  "small_balls": 41,
+  "small_leaving_segments": 38,
+  "small_leaving_nets": 18,
+  "small_leaving_by_layer": {
+   "L3": 3,
+   "L4": 18
+  },
+  "small_len": 227.7,
+  "small_ge02": 42.2,
+  "small_len_noL1": 208.9,
+  "small_ge02_noL1": 37.0,
+  "small_len_byL": {
+   "L1": [
+    18.8,
+    100.0
+   ],
+   "L3": [
+    19.4,
+    57.8
+   ],
+   "L4": [
+    189.0,
+    34.7
+   ],
+   "L6": [
+    0.5,
+    100.0
+   ]
+  },
+  "must": {
+   "M20": {
+    "via": [
+     3.25,
+     -1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     -1.62
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.79,
+      "L4"
+     ],
+     [
+      0.45,
+      1.27,
+      "L4"
+     ]
+    ],
+    "infield": 6.07,
+    "ge02": 6.07
+   },
+   "R20": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.45
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      3.67,
+      "L4"
+     ],
+     [
+      0.45,
+      1.71,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "R21": {
+    "via": [
+     3.9,
+     -0.0
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.45
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      3.67,
+      "L4"
+     ],
+     [
+      0.45,
+      1.71,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "U20": {
+    "via": [
+     3.9,
+     1.3
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.85
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.34,
+      "L4"
+     ],
+     [
+      0.45,
+      1.05,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "U21": {
+    "via": [
+     3.9,
+     1.3
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.0,
+     0.85
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      4.34,
+      "L4"
+     ],
+     [
+      0.45,
+      1.05,
+      "L4"
+     ]
+    ],
+    "infield": 5.39,
+    "ge02": 5.39
+   },
+   "V17": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     2.92,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      6.6,
+      "L3"
+     ],
+     [
+      0.45,
+      0.82,
+      "L3"
+     ]
+    ],
+    "infield": 7.42,
+    "ge02": 7.42
+   },
+   "V18": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     2.92,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3,
+      6.6,
+      "L3"
+     ],
+     [
+      0.45,
+      0.82,
+      "L3"
+     ]
+    ],
+    "infield": 7.42,
+    "ge02": 7.42
+   },
+   "V19": {
+    "via": [
+     3.25,
+     2.6
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "S",
+    "exit_at": [
+     3.58,
+     11.0
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.4,
+      4.81,
+      "L4"
+     ],
+     [
+      0.45,
+      1.95,
+      "L4"
+     ]
+    ],
+    "infield": 6.76,
+    "ge02": 6.76
+   }
+  },
+  "must_nets": {
+   "M20": "VDDA0V9_IMAGE",
+   "R20": "VDDA_0V9",
+   "R21": "VDDA_0V9",
+   "U20": "VDDA_0V9",
+   "U21": "VDDA_0V9",
+   "V17": "VDDA0V9_IMAGE",
+   "V18": "VDDA0V9_IMAGE",
+   "V19": "VDDA0V9_PMU"
+  },
+  "must_len": 31.03,
+  "must_ge02": 100.0,
+  "L3_area": {
+   "VCC_DDR": [
+    72.6,
+    46.5
+   ],
+   "VDD_CPU": [
+    65.0,
+    39.2
+   ],
+   "VDD_GPU": [
+    22.4,
+    14.2
+   ],
+   "VDD_LOGIC": [
+    26.3,
+    17.4
+   ],
+   "VDD_NPU": [
+    10.2,
+    7.1
+   ]
+  },
+  "neck": {
+   "VCC_DDR": {
+    "least": 0.75,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VCC_DDR H11",
+    "between": [
+     "GND M8",
+     "USB_AVDD_1V8 P9"
+    ]
+   },
+   "VDD_CPU": {
+    "least": 0.7192,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_CPU L15",
+    "between": [
+     "the block's edge",
+     "GND K14"
+    ]
+   },
+   "VDD_GPU": {
+    "least": 0.7192,
+    "median": 0.7192,
+    "max": 0.75,
+    "at": "VDD_GPU R13",
+    "between": [
+     "the block's edge",
+     "GND V13"
+    ]
+   },
+   "VDD_LOGIC": {
+    "least": 0.7192,
+    "median": 0.75,
+    "max": 0.75,
+    "at": "VDD_LOGIC L12",
+    "between": [
+     "the block's edge",
+     "GND L11"
+    ]
+   },
+   "VDD_NPU": {
+    "least": 0.65,
+    "median": 0.65,
+    "max": 0.65,
+    "at": "VDD_NPU M19",
+    "between": [
+     "the block's edge",
+     "VDDA0V9_IMAGE M20"
+    ]
+   }
+  }
+ },
+ "evb1": {
+  "balls_own_via": 399,
+  "balls_any_via_L1": 450,
+  "vias_field": 426,
+  "vias_by_class": {
+   "sig": 129,
+   "pair": 24,
+   "small": 40,
+   "gnd": 188,
+   "big": 45
+  },
+  "via_sizes": {
+   "0.4/0.2": 426
+  },
+  "vias_lattice": {
+   "site": 410,
+   "off": 11,
+   "ballpos": 5
+  },
+  "parts_L6_field": 64,
+  "parts_L6_field_plus1": 68,
+  "gnd_vias_serving": {
+   "1": 63,
+   "2": 15,
+   "3+": 1
+  },
+  "gnd_vias_field": 188,
+  "small_nets": 36,
+  "small_balls": 41,
+  "small_leaving_segments": 36,
+  "small_leaving_nets": 36,
+  "small_leaving_by_layer": {
+   "L3": 5,
+   "L4": 29,
+   "L6": 2
+  },
+  "small_len": 276.5,
+  "small_ge02": 52.8,
+  "small_len_noL1": 253.1,
+  "small_ge02_noL1": 48.9,
+  "small_len_byL": {
+   "L1": [
+    23.5,
+    95.3
+   ],
+   "L3": [
+    42.0,
+    70.9
+   ],
+   "L4": [
+    183.0,
+    36.1
+   ],
+   "L6": [
+    28.0,
+    99.5
+   ]
+  },
+  "must": {
+   "M20": {
+    "via": [
+     3.9,
+     -1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.3,
+     -2.83
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      5.57,
+      "L4"
+     ]
+    ],
+    "infield": 5.57,
+    "ge02": 5.57
+   },
+   "R20": {
+    "via": [
+     3.9,
+     0.65
+    ],
+    "layers": [
+     "L4",
+     "L6"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.76,
+     1.71
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.254,
+      0.6,
+      "L6"
+     ],
+     [
+      0.3048,
+      4.24,
+      "L4"
+     ],
+     [
+      0.508,
+      0.75,
+      "L4"
+     ]
+    ],
+    "infield": 5.59,
+    "ge02": 5.59
+   },
+   "R21": {
+    "via": [
+     3.9,
+     0.65
+    ],
+    "layers": [
+     "L4",
+     "L6"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.76,
+     1.71
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.254,
+      0.6,
+      "L6"
+     ],
+     [
+      0.3048,
+      4.24,
+      "L4"
+     ],
+     [
+      0.508,
+      0.75,
+      "L4"
+     ]
+    ],
+    "infield": 5.59,
+    "ge02": 5.59
+   },
+   "U20": {
+    "via": [
+     3.9,
+     1.95
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.13,
+     7.57
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3556,
+      0.65,
+      "L3"
+     ],
+     [
+      0.4064,
+      5.25,
+      "L3"
+     ],
+     [
+      0.9144,
+      3.98,
+      "L3"
+     ]
+    ],
+    "infield": 9.88,
+    "ge02": 9.88
+   },
+   "U21": {
+    "via": [
+     3.9,
+     1.95
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.13,
+     7.57
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3556,
+      0.65,
+      "L3"
+     ],
+     [
+      0.4064,
+      5.25,
+      "L3"
+     ],
+     [
+      0.9144,
+      3.98,
+      "L3"
+     ]
+    ],
+    "infield": 9.88,
+    "ge02": 9.88
+   },
+   "V17": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     7.97,
+     9.95
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      11.5,
+      "L3"
+     ],
+     [
+      0.508,
+      0.74,
+      "L3"
+     ]
+    ],
+    "infield": 12.23,
+    "ge02": 12.23
+   },
+   "V18": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     7.97,
+     9.95
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      11.5,
+      "L3"
+     ],
+     [
+      0.508,
+      0.74,
+      "L3"
+     ]
+    ],
+    "infield": 12.23,
+    "ge02": 12.23
+   },
+   "V19": {
+    "via": [
+     3.25,
+     1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.19,
+     6.52
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.4064,
+      6.4,
+      "L4"
+     ],
+     [
+      0.508,
+      1.36,
+      "L4"
+     ]
+    ],
+    "infield": 7.76,
+    "ge02": 7.76
+   }
+  },
+  "must_nets": {
+   "M20": "EDP_TX_AVDD_0V9",
+   "R20": "MULTI_PHY_AVDD_0V9",
+   "R21": "MULTI_PHY_AVDD_0V9",
+   "U20": "PCIE30_AVDD_0V9",
+   "U21": "PCIE30_AVDD_0V9",
+   "V17": "HDMI_TX_AVDD_0V9",
+   "V18": "HDMI_TX_AVDD_0V9",
+   "V19": "VDD_PMU_LOGIC_0V9"
+  },
+  "must_len": 41.03,
+  "must_ge02": 100.0,
+  "L3_area": {
+   "GND": 27.0,
+   "VDD_CPU": 39.8,
+   "PCIE30_AVDD_0V9": 6.0,
+   "VDD_NPU": 19.5,
+   "VCC_DDR": 56.2,
+   "VDD_GPU": 39.1,
+   "VDD_LOGIC": 30.4
+  }
+ },
+ "lp4x": {
+  "balls_own_via": 386,
+  "balls_any_via_L1": 439,
+  "vias_field": 410,
+  "vias_by_class": {
+   "sig": 124,
+   "small": 40,
+   "gnd": 179,
+   "big": 47,
+   "pair": 20
+  },
+  "via_sizes": {
+   "0.4/0.1999": 410
+  },
+  "vias_lattice": {
+   "site": 393,
+   "off": 16,
+   "ballpos": 1
+  },
+  "parts_L6_field": 69,
+  "parts_L6_field_plus1": 71,
+  "gnd_vias_serving": {
+   "1": 54,
+   "2": 18,
+   "3+": 2
+  },
+  "gnd_vias_field": 179,
+  "small_nets": 18,
+  "small_balls": 41,
+  "small_leaving_segments": 33,
+  "small_leaving_nets": 18,
+  "small_leaving_by_layer": {
+   "L3": 4,
+   "L4": 17,
+   "L6": 3
+  },
+  "small_len": 249.0,
+  "small_ge02": 70.6,
+  "small_len_noL1": 224.7,
+  "small_ge02_noL1": 67.9,
+  "small_len_byL": {
+   "L1": [
+    24.3,
+    95.4
+   ],
+   "L3": [
+    32.6,
+    62.3
+   ],
+   "L4": [
+    159.1,
+    62.4
+   ],
+   "L6": [
+    33.0,
+    100.0
+   ]
+  },
+  "must": {
+   "M20": {
+    "via": [
+     3.9,
+     -1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     9.3,
+     -2.83
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      5.56,
+      "L4"
+     ]
+    ],
+    "infield": 5.56,
+    "ge02": 5.56
+   },
+   "R20": {
+    "via": [
+     3.9,
+     0.65
+    ],
+    "layers": [
+     "L4",
+     "L6"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.76,
+     1.71
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.254,
+      0.6,
+      "L6"
+     ],
+     [
+      0.3048,
+      4.24,
+      "L4"
+     ],
+     [
+      0.508,
+      0.75,
+      "L4"
+     ]
+    ],
+    "infield": 5.59,
+    "ge02": 5.59
+   },
+   "R21": {
+    "via": [
+     4.55,
+     0.65
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     11.76,
+     1.71
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      4.24,
+      "L4"
+     ],
+     [
+      0.508,
+      0.75,
+      "L4"
+     ]
+    ],
+    "infield": 4.99,
+    "ge02": 4.99
+   },
+   "U20": {
+    "via": [
+     3.9,
+     1.95
+    ],
+    "layers": [
+     "L6"
+    ],
+    "exit": null,
+    "exit_at": null,
+    "reached_edge": false,
+    "pieces": [
+     [
+      0.254,
+      0.8,
+      "L6"
+     ],
+     [
+      0.2286,
+      0.97,
+      "L6"
+     ]
+    ],
+    "infield": 1.77,
+    "ge02": 1.77
+   },
+   "U21": {
+    "via": [
+     4.55,
+     1.95
+    ],
+    "layers": [
+     "L6"
+    ],
+    "exit": null,
+    "exit_at": null,
+    "reached_edge": false,
+    "pieces": [
+     [
+      0.2286,
+      0.88,
+      "L6"
+     ]
+    ],
+    "infield": 0.88,
+    "ge02": 0.88
+   },
+   "V17": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     8.62,
+     19.25
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      7.62,
+      "L3"
+     ],
+     [
+      0.508,
+      4.72,
+      "L3"
+     ]
+    ],
+    "infield": 12.34,
+    "ge02": 12.34
+   },
+   "V18": {
+    "via": [
+     1.95,
+     2.6
+    ],
+    "layers": [
+     "L3"
+    ],
+    "exit": "S",
+    "exit_at": [
+     8.62,
+     19.25
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.3048,
+      7.62,
+      "L3"
+     ],
+     [
+      0.508,
+      4.72,
+      "L3"
+     ]
+    ],
+    "infield": 12.34,
+    "ge02": 12.34
+   },
+   "V19": {
+    "via": [
+     3.25,
+     1.95
+    ],
+    "layers": [
+     "L4"
+    ],
+    "exit": "E",
+    "exit_at": [
+     17.28,
+     12.61
+    ],
+    "reached_edge": true,
+    "pieces": [
+     [
+      0.4064,
+      6.4,
+      "L4"
+     ],
+     [
+      0.508,
+      1.36,
+      "L4"
+     ]
+    ],
+    "infield": 7.76,
+    "ge02": 7.76
+   }
+  },
+  "must_nets": {
+   "M20": "VDDA0V9_IMAGE",
+   "R20": "VDDA_0V9",
+   "R21": "VDDA_0V9",
+   "U20": "VDDA_0V9",
+   "U21": "VDDA_0V9",
+   "V17": "VDDA0V9_IMAGE",
+   "V18": "VDDA0V9_IMAGE",
+   "V19": "VDDA0V9_PMU"
+  },
+  "must_len": 38.89,
+  "must_ge02": 100.0,
+  "L3_area": {
+   "VDD_NPU": 18.5,
+   "GND": 39.2,
+   "VDD_CPU": 39.8,
+   "VDD_GPU": 38.7,
+   "VDD_LOGIC": 29.6,
+   "VCC_DDR": 59.6
+  }
+ }
+}

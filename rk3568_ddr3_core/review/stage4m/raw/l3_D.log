@@ -1,0 +1,50 @@
+== check
+cu_sketch check C:/Users/22137/.claude/jobs/bf26d5cb/tmp/s4m/l3_D/board/zones_proposed.sketch: 0 error(s), 0 warning(s)
+exit 0
+== apply
+cu_sketch check C:/Users/22137/.claude/jobs/bf26d5cb/tmp/s4m/l3_D/board/zones_proposed.sketch: 0 error(s), 0 warning(s)
+6 zones written to C:/Users/22137/.claude/jobs/bf26d5cb/tmp/s4m/l3_D/board/rk3568_ddr3_core.kicad_pcb (0 of this tool's zones replaced); the fills of all 61 zones on the board are cleared, refill with `measure --refill`
+exit 0
+== measure --refill
+铜皮指标  rk3568_ddr3_core.kicad_pcb
+层    铺铜区                    网络           边数  非45°边    块数   碎片    未连接     面积mm2  最窄连接mm     位置 / 先脱开的
+L3   cu-whole:l3_gnd          GND           20       0      1     0       0    1417.35  - (ground: not measured) 
+L3   cu:u1_vcc_ddr            VCC_DDR       10       0      1     0       0      80.33  0.746        (125.18, 122.58) via(125.83, 122.58) via(125.83, 121.92) via(126.47, 121.92)
+L3   cu:u1_vdd_cpu            VDD_CPU        8       0      1     0       0      62.14  1.344        (128.10, 123.63) via(129.07, 123.88)
+L3   cu:u1_vdd_gpu            VDD_GPU        8       0      1     0       0      74.96  0.794        (124.53, 128.43) via(125.83, 127.12)
+L3   cu:u1_vdd_logic          VDD_LOGIC     18       0      1     0       0      36.70  0.500        (124.80, 126.11) via(124.53, 127.12) via(124.53, 126.47)
+L3   cu:u1_vdd_npu            VDD_NPU        6       0      1     0       0      15.78  1.417        (129.72, 125.50) via(130.38, 125.83)
+不同网络最小距离（每层；2.0 mm 以外不找）:
+  L3  0.200 mm  cu:u1_vdd_logic | cu-whole:l3_gnd  at (136.97, 127.28)
+电源面块数: L3 6
+合计: 铺铜区 6，非45°边 0，碎片 0，未连接的碎片 0
+铜皮类未连接数 (DRC): 136  GND 73 VCC_DDR 55 VDD_CPU 2 VDD_GPU 2 VDD_LOGIC 2 VDD_NPU 2   (全板未连接 285；孤立铜皮 isolated_copper 2，花焊盘不足 starved_thermal 0)
+耗时 61.1 s
+exit 0
+== dump
+ok U1 636 F.Cu 0.0 parts 60 vias 412 tracks 2484 arcs 0 zones 133 filled 52
+
+exit 0
+fit residual 0.0000 mm (no reflection 0.0000, reflection 18.9025), rotation 0.00 deg
+balls 636 vias 412 tracks 2484 parts 60 zones 61 layers {'F.Cu': 'L1', 'L2_GND': 'L2', 'L3_PWR': 'L3', 'L4_SIG': 'L4', 'L5_GND': 'L5', 'B.Cu': 'L6'}
+== measure_l3
+== l3D
+  VCC_DDR          area   56.6  pieces 1 [56.59]  vias 14 (on own L3 copper 12) on an island []  slivers 67 (0.938 mm2) [(0.014, 0.18, 0.33, -7.14), (0.014, 0.18, 0.01, -6.17), (0.014, 0.18, 0.01, -6.82), (0.014, 0.18, 0.01, -7.47), (0.014, 0.18, -0.32, -3.24)]
+                   way out: least 0.358 at via (-3.9, -3.25) (narrowest step at (-4.062, -3.738)), median 0.358
+  VDD_CPU          area   41.9  pieces 1 [41.92]  vias 10 (on own L3 copper 9) on an island []  slivers 79 (1.128 mm2) [(0.0364, 0.31, 2.02, -1.62), (0.014, 0.18, 7.81, -2.92), (0.014, 0.18, 7.81, -5.52), (0.014, 0.18, 7.81, -6.17), (0.014, 0.18, 7.48, -2.59)]
+                   way out: least 0.344 at via (0.65, -3.25) (narrowest step at (2.438, -3.413)), median 0.344
+  VDD_GPU          area   52.2  pieces 1 [52.18]  vias 5 (on own L3 copper 5) on an island []  slivers 92 (1.288 mm2) [(0.014, 0.18, -0.32, 3.91), (0.014, 0.18, -0.32, 3.26), (0.014, 0.18, -0.32, 2.61), (0.014, 0.18, -0.64, 7.48), (0.014, 0.18, -0.64, 4.88)]
+                   way out: least 0.470 at via (-0.65, 0.65) (narrowest step at (-0.65, 0.812)), median 0.730
+  VDD_LOGIC        area   31.2  pieces 1 [31.24]  vias 10 (on own L3 copper 9) on an island []  slivers 40 (0.538 mm2) [(0.014, 0.18, 7.48, 1.31), (0.014, 0.18, 7.16, 1.63), (0.014, 0.18, 5.52, 1.31), (0.014, 0.18, 5.2, 2.28), (0.014, 0.18, 5.2, 1.63)]
+                   way out: least 0.090 at via (-1.95, -0.0) (narrowest step at (-2.438, -0.325)), median 0.090
+  VDD_NPU          area   12.8  pieces 1 [12.76]  vias 5 (on own L3 copper 5) on an island []  slivers 15 (0.210 mm2) [(0.014, 0.18, 7.48, -0.64), (0.014, 0.18, 7.16, -0.32), (0.014, 0.18, 6.83, 0.01), (0.014, 0.18, 6.83, -0.64), (0.014, 0.18, 6.51, -0.32)]
+                   way out: least 0.730 at via (2.6, -1.3) (narrowest step at (4.388, -1.3)), median 0.730
+  GND              area   39.7  pieces 1 [39.68]  vias 163 (on own L3 copper 29) on an island []  slivers 32 (0.405 mm2) [(0.014, 0.18, 6.83, 3.91), (0.014, 0.18, 6.51, 7.48), (0.014, 0.18, 6.51, 6.83), (0.014, 0.18, 6.18, 6.51), (0.014, 0.18, 5.86, 6.18)]
+== drc_l3
+whole board: {'unconnected_items': 285, 'track_dangling': 199, 'silk_overlap': 199, 'silk_over_copper': 168, 'via_dangling': 130, 'zones_intersect': 108, 'courtyards_overlap': 23, 'solder_mask_bridge': 10, 'clearance': 4, 'shorting_items': 4, 'skew_out_of_range': 3, 'track_angle': 2, 'isolated_copper': 2}
+involving L3: {'track_dangling': 2, 'unconnected_items': 1}
+  track_dangling
+     ���� [VDDA0V9_IMAGE] (L3_PWR), ����: 2.7250 mm @ (129.400, 134.750)
+     ���� [VCCA1V8_IMAGE] (L3_PWR), ����: 2.7126 mm @ (128.100, 134.762)
+  unconnected_items
+     ���� [VCCA1V8_IMAGE] (L3_PWR), ����: 2.7126 mm | F.Cu �� C68 �ĺ��� 1 [VCCA1V8_IMAGE] @ (128.100, 134.762), (130.550, 158.175)

@@ -1,0 +1,392 @@
+{
+ "board": "rk3568_ddr3_core.kicad_pcb",
+ "ground": [
+  "GND"
+ ],
+ "zones": [
+  {
+   "zone": "cu-whole:l3_gnd",
+   "tool": true,
+   "whole": true,
+   "net": "GND",
+   "layer": "L3",
+   "priority": 0,
+   "edges": 20,
+   "off_grid_edges": 0,
+   "pieces": 5,
+   "fragments": 4,
+   "unconnected_pieces": 0,
+   "area_mm2": 1412.66,
+   "anchors": 77,
+   "neck_mm": null,
+   "neck_note": "ground: not measured",
+   "neck_at": null,
+   "neck_lets_go": []
+  },
+  {
+   "zone": "cu:u1_vcc_ddr",
+   "tool": true,
+   "whole": false,
+   "net": "VCC_DDR",
+   "layer": "L3",
+   "priority": 1,
+   "edges": 10,
+   "off_grid_edges": 0,
+   "pieces": 1,
+   "fragments": 0,
+   "unconnected_pieces": 0,
+   "area_mm2": 79.42,
+   "anchors": 14,
+   "neck_mm": 0.746,
+   "neck_note": "",
+   "neck_at": [
+    123.225,
+    121.923
+   ],
+   "neck_lets_go": [
+    "via(124.53, 123.22)",
+    "via(125.83, 122.58)",
+    "via(125.17, 123.22)",
+    "via(125.17, 122.58)",
+    "via(125.83, 121.92)",
+    "via(126.47, 121.92)"
+   ]
+  },
+  {
+   "zone": "cu:u1_vdd_cpu",
+   "tool": true,
+   "whole": false,
+   "net": "VDD_CPU",
+   "layer": "L3",
+   "priority": 1,
+   "edges": 8,
+   "off_grid_edges": 0,
+   "pieces": 1,
+   "fragments": 0,
+   "unconnected_pieces": 0,
+   "area_mm2": 61.84,
+   "anchors": 10,
+   "neck_mm": 1.626,
+   "neck_note": "",
+   "neck_at": [
+    128.265,
+    123.71
+   ],
+   "neck_lets_go": [
+    "via(129.07, 123.22)"
+   ]
+  },
+  {
+   "zone": "cu:u1_vdd_gpu",
+   "tool": true,
+   "whole": false,
+   "net": "VDD_GPU",
+   "layer": "L3",
+   "priority": 1,
+   "edges": 8,
+   "off_grid_edges": 0,
+   "pieces": 1,
+   "fragments": 0,
+   "unconnected_pieces": 0,
+   "area_mm2": 74.54,
+   "anchors": 5,
+   "neck_mm": 0.746,
+   "neck_note": "",
+   "neck_at": [
+    124.527,
+    128.425
+   ],
+   "neck_lets_go": [
+    "via(123.88, 128.43)"
+   ]
+  },
+  {
+   "zone": "cu:u1_vdd_logic",
+   "tool": true,
+   "whole": false,
+   "net": "VDD_LOGIC",
+   "layer": "L3",
+   "priority": 1,
+   "edges": 18,
+   "off_grid_edges": 0,
+   "pieces": 1,
+   "fragments": 0,
+   "unconnected_pieces": 0,
+   "area_mm2": 36.82,
+   "anchors": 10,
+   "neck_mm": 0.897,
+   "neck_note": "",
+   "neck_at": [
+    126.139,
+    125.819
+   ],
+   "neck_lets_go": [
+    "via(127.78, 126.47)",
+    "via(127.78, 127.78)",
+    "via(127.78, 127.12)",
+    "via(127.12, 125.83)"
+   ]
+  },
+  {
+   "zone": "cu:u1_vdd_npu",
+   "tool": true,
+   "whole": false,
+   "net": "VDD_NPU",
+   "layer": "L3",
+   "priority": 1,
+   "edges": 6,
+   "off_grid_edges": 0,
+   "pieces": 1,
+   "fragments": 0,
+   "unconnected_pieces": 0,
+   "area_mm2": 15.69,
+   "anchors": 5,
+   "neck_mm": 1.417,
+   "neck_note": "",
+   "neck_at": [
+    129.723,
+    125.5
+   ],
+   "neck_lets_go": [
+    "via(130.38, 125.83)"
+   ]
+  }
+ ],
+ "layers": {
+  "L3": {
+   "plane": true,
+   "regions": 6,
+   "pieces": 10,
+   "nets": [
+    "GND",
+    "VCC_DDR",
+    "VDD_CPU",
+    "VDD_GPU",
+    "VDD_LOGIC",
+    "VDD_NPU"
+   ],
+   "min_gap": {
+    "mm": 0.2,
+    "at": [
+     136.975,
+     127.284
+    ],
+    "a": "cu:u1_vdd_logic",
+    "b": "cu-whole:l3_gnd",
+    "nets": [
+     "VDD_LOGIC",
+     "GND"
+    ]
+   },
+   "gaps": [
+    {
+     "mm": 0.2,
+     "at": [
+      136.975,
+      127.284
+     ],
+     "a": "cu:u1_vdd_logic",
+     "b": "cu-whole:l3_gnd",
+     "nets": [
+      "VDD_LOGIC",
+      "GND"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      126.475,
+      124.172
+     ],
+     "a": "cu:u1_vdd_logic",
+     "b": "cu:u1_vdd_cpu",
+     "nets": [
+      "VDD_LOGIC",
+      "VDD_CPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      125.472,
+      123.875
+     ],
+     "a": "cu:u1_vdd_logic",
+     "b": "cu:u1_vcc_ddr",
+     "nets": [
+      "VDD_LOGIC",
+      "VCC_DDR"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      128.425,
+      125.334
+     ],
+     "a": "cu:u1_vdd_logic",
+     "b": "cu:u1_vdd_npu",
+     "nets": [
+      "VDD_LOGIC",
+      "VDD_NPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      126.475,
+      128.778
+     ],
+     "a": "cu:u1_vdd_logic",
+     "b": "cu:u1_vdd_gpu",
+     "nets": [
+      "VDD_LOGIC",
+      "VDD_GPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      136.975,
+      116.134
+     ],
+     "a": "cu-whole:l3_gnd",
+     "b": "cu:u1_vdd_cpu",
+     "nets": [
+      "GND",
+      "VDD_CPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      115.975,
+      125.026
+     ],
+     "a": "cu-whole:l3_gnd",
+     "b": "cu:u1_vcc_ddr",
+     "nets": [
+      "GND",
+      "VCC_DDR"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      136.975,
+      124.674
+     ],
+     "a": "cu-whole:l3_gnd",
+     "b": "cu:u1_vdd_npu",
+     "nets": [
+      "GND",
+      "VDD_NPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      126.326,
+      136.975
+     ],
+     "a": "cu-whole:l3_gnd",
+     "b": "cu:u1_vdd_gpu",
+     "nets": [
+      "GND",
+      "VDD_GPU"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      126.475,
+      123.526
+     ],
+     "a": "cu:u1_vdd_cpu",
+     "b": "cu:u1_vcc_ddr",
+     "nets": [
+      "VDD_CPU",
+      "VCC_DDR"
+     ]
+    },
+    {
+     "mm": 0.2,
+     "at": [
+      136.816,
+      124.525
+     ],
+     "a": "cu:u1_vdd_cpu",
+     "b": "cu:u1_vdd_npu",
+     "nets": [
+      "VDD_CPU",
+      "VDD_NPU"
+     ]
+    },
+    {
+     "mm": 1.5643,
+     "at": [
+      126.541,
+      125.823
+     ],
+     "a": "cu:u1_vdd_cpu",
+     "b": "cu:u1_vdd_gpu",
+     "nets": [
+      "VDD_CPU",
+      "VDD_GPU"
+     ]
+    },
+    {
+     "mm": 1.57,
+     "at": [
+      125.013,
+      126.215
+     ],
+     "a": "cu:u1_vcc_ddr",
+     "b": "cu:u1_vdd_gpu",
+     "nets": [
+      "VCC_DDR",
+      "VDD_GPU"
+     ]
+    }
+   ]
+  }
+ },
+ "copper_nets": [
+  "GND",
+  "VCC_DDR",
+  "VDD_CPU",
+  "VDD_GPU",
+  "VDD_LOGIC",
+  "VDD_NPU"
+ ],
+ "plane_blocks": {
+  "L3": 10
+ },
+ "gap_limit_mm": 2.0,
+ "neck_limit_mm": 5.0,
+ "drc": {
+  "unconnected_total": 284,
+  "unconnected_copper": 135,
+  "unconnected_by_net": {
+   "GND": 73,
+   "VCC_DDR": 54,
+   "VDD_CPU": 2,
+   "VDD_GPU": 2,
+   "VDD_LOGIC": 2,
+   "VDD_NPU": 2
+  },
+  "violations": {
+   "courtyards_overlap": 22,
+   "isolated_copper": 1,
+   "silk_over_copper": 166,
+   "silk_overlap": 199,
+   "skew_out_of_range": 3,
+   "solder_mask_bridge": 9,
+   "track_angle": 2,
+   "track_dangling": 199,
+   "via_dangling": 134,
+   "zones_intersect": 108
+  }
+ },
+ "seconds": 59.6
+}
