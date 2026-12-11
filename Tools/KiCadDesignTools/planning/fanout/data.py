@@ -264,14 +264,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # cap_ring (as issue 76); "ban": no such candidate
     part_gap = 0.28                  # (issue 229) mm, the parts apart exactly: no two courtyards (the footprints' own)
                                      # overlap or touch (KiCad's DRC: caps.CRT_MIN), no two pads nearer than this, a stub
-                                     # the clearance from another part's stub and out of its courtyard (caps._xboxes:
-                                     # closed boxes, a diagonal stub's in 0.1 mm steps; the placing model's rows are the
-                                     # cliques at the corners where two boxes meet, caps.reindex). With it: gap defaults to it,
-                                     # stub_max to 0.4, stub_width to the pad's narrow side (at most 0.254), an 0603
-                                     # pad may stand over two or four via sites of its net (their centres in it:
-                                     # "covers"), and with pair = true and per_via rail >= 2 two parts may share one
-                                     # rail via (per_via_free rail = 1 and [cost] cap_share make that the last resort;
-                                     # totals.rail_shared lists them); the fan-out check's item `courtyard`. Absent: as before
+                                     # the clearance from another net's pads and stubs (it may run under another body),
+                                     # two stubs into one via at least caps.SHARE_ANGLE apart (caps.reindex: the bodies
+                                     # as clique rows at the corners where two boxes meet, the other clashes pair by
+                                     # pair). A candidate is a supply via x a ground via x a pose (on / over the edge /
+                                     # beside on a stub); 45 degrees only with both pads on their vias. Vias are shared
+                                     # by per_via (no pairs). With it: gap defaults to it, stub_max to 0.4 (or a table
+                                     # stub_max = { rail = 0.8, ground = 1.3 }), stub_width to the pad's narrow side (at
+                                     # most 0.254), an 0603 pad may stand over two or four via sites of its net
+                                     # ("covers"); two parts on one supply via (per_via rail 2, per_via_free rail 1 and
+                                     # [cost] cap_share: the last resort) are listed (rail_shared) with their reasons; the
+                                     # fan-out check's item `courtyard`. Absent: as before
     far = { "0201" = 3, "0402" = 2, "0603" = 1 }   # (issue 229) [cost] cap_far times this per package (keys as in
                                      # angles): the smallest package nearest its ball. Absent: 1 each
                                      # (issue 229) a part with no pad on ground whose other pad is on a plane net of the

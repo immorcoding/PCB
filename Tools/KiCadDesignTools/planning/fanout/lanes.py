@@ -365,8 +365,9 @@ class Planner:
         a group of two laid alone."""
         B, out = self.B, []
         own = lambda s, n: S.occupied.get(s) is None or S.G.pinned.get(n) == s
+        ban = getattr(self, "ban", None) or {}               # issue 229: an alternative's search (`alternatives`)
         site_ok = lambda n, s: s in B.balls[n].sites and s not in S.freed and own(s, n) and \
-            (S.G.pinned.get(n) in (None, s)) and s in S.G.cands.get(("b", n), ())
+            (S.G.pinned.get(n) in (None, s)) and s in S.G.cands.get(("b", n), ()) and s not in ban.get(n, ())
         if part is None and len(g["balls"]) == 2:
             for kind, lead, joiner, sl, sj in g["joins"]:
                 if not (site_ok(lead, sl) and site_ok(joiner, sj)):
@@ -821,6 +822,8 @@ class Planner:
         S = self._replay(laid, None)
         out = self._result(S, laid, held, passes, unmatched, rescued, round(time.time() - t0, 2))
         out["record"]["swapped"] = swapped
+        self.laid = {k: list(v) for k, v in laid.items()}     # issue 229: for `alternatives`
+        out["planner"] = self
         return out
 
     def _plan_price(self, laid):
@@ -1111,6 +1114,166 @@ def release(fix, record, group, by, why):
             g["released"] = True
     record["released"].append({"balls": balls, "by": by, "why": why})
     return balls
+
+
+ALTS = 3              # issue 229: the layouts per group the placing model may choose among (the plan's first)
+
+
+def _lane_free(ln):
+    """Issue 229: the sites one lane record keeps free (as _refree has it)."""
+    keep = {tuple(s) for s in ln["under"]}
+    for w_, b_ in zip(ln["wide"], ln["beside"]):
+        if w_:
+            keep |= {tuple(s) for s in b_}
+    return keep
+
+
+def _lane_rec(planner, g, r):
+    """Issue 229: a laid lane as the record has it (the same fields as Planner._result)."""
+    B, o, L, nd = planner.B, r["opt"], r["opt"]["layer"], r["nodes"]
+    lane = {"lead": o["lead"], "joiner": o["joiner"], "join": o["kind"], "layer": L, "site": list(o["sites"][0]),
+            "nodes": [list(q) for q in nd], "thin": r["thin"], "thin_mm": r["thin_mm"], "mm": r["mm"], "side": B.rim_sides(L, nd[-1]),
+            "free": sorted((list(s) for s in r["free"]), key=lambda s: (len(s), s)), "cost": round(r["cost"], 3),
+            "beside_empty": planner._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
+            "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
+            "parts": [], "pars": sorted([list(p_), list(q_)] for p_, q_ in _run_ends(B, L, nd, g["width"], r["pars"]))}
+    if o["kind"] == "via":
+        lane["joiner_site"] = list(o["sites"][1])
+    return lane
+
+
+def _alt(planner, g, lanes_):
+    """Issue 229: one layout of a group for the placing model: {"sites": {ball: via site}, "free": sites kept free,
+    "nodes": {layer: lattice points}, "lanes": the laid lanes, "recs": their records}."""
+    recs = [_lane_rec(planner, g, r) for r in lanes_]
+    sites, nodes, free = {}, collections.defaultdict(set), set()
+    for r, ln in zip(lanes_, recs):
+        o = r["opt"]
+        sites[o["lead"]] = tuple(o["sites"][0])
+        if o["joiner"]:
+            sites[o["joiner"]] = tuple(o["sites"][0] if o["kind"] == "ball" else o["sites"][1])
+        nodes[o["layer"]] |= {tuple(q) for q in r["nodes"]}
+        free |= _lane_free(ln)
+    return {"sites": sites, "free": free, "nodes": dict(nodes), "lanes": lanes_, "recs": recs,
+            "joiners": sorted(r["opt"]["joiner"] for r in lanes_ if r["opt"]["joiner"]),
+            "thin_mm": round(sum(r["thin_mm"] for r in lanes_), 4)}
+
+
+def alternatives(planner, record, k=ALTS):
+    """Issue 229: up to k layouts per group still planned (not released, not thinned): the plan's own first, then the
+    group searched again with the others as laid and every via site an earlier layout of it used banned for its balls;
+    kept when complete (all its balls), no thinner than the first, with the same joins. -> ({group id: [layout]},
+    {((g, i), (h, j))}: two layouts of two groups that cannot both be taken (a via site in common, one's via on a site
+    the other keeps free, one lattice point of one layer in common); only pairs with a later layout in them: each later
+    layout was searched with every other group at its first)."""
+    live = {}
+    for gr in record["groups"]:
+        if gr.get("released") or not gr["lanes"]:
+            continue
+        g = next((x for x in planner.todo if x["balls"] == gr["balls"]), None)
+        if g is not None and not any(set(t["balls"]) & set(g["balls"]) for t in record.get("thinned", [])):
+            live[g["id"]] = g
+    laid = {gid: (planner.laid.get(gid, []) if gid in live else []) for gid in planner.laid}
+    out = {}
+    for gid, g in sorted(live.items()):
+        first = laid[gid]
+        if not first or not planner._whole(g, first):
+            continue
+        alts = [_alt(planner, g, first)]
+        S = planner._replay(laid, gid)
+        banned = set(alts[0]["sites"].values())
+        for _ in range(k - 1):
+            planner.ban = {n: set(banned) for n in g["balls"]}
+            snap = planner._snapshot(S)
+            new, _h = planner._group(S, g)
+            planner._restore(S, snap)
+            planner.ban = {}
+            if not new or not planner._whole(g, new):
+                break
+            a = _alt(planner, g, new)
+            if a["thin_mm"] > alts[0]["thin_mm"] + 1e-9 or a["joiners"] != alts[0]["joiners"]:
+                banned |= set(a["sites"].values())
+                continue
+            alts.append(a)
+            banned |= set(a["sites"].values())
+        out[gid] = alts
+    bad = set()
+    keys = [(gid, i) for gid in sorted(out) for i in range(len(out[gid]))]
+    for x in range(len(keys)):
+        for y in range(x + 1, len(keys)):
+            (g1, i1), (g2, i2) = keys[x], keys[y]
+            if g1 == g2 or (i1 == 0 and i2 == 0):
+                continue
+            a, b = out[g1][i1], out[g2][i2]
+            sa, sb = set(a["sites"].values()), set(b["sites"].values())
+            if sa & sb or sa & b["free"] or sb & a["free"] or any(a["nodes"].get(L, set()) & ns for L, ns in b["nodes"].items()):
+                bad.add((keys[x], keys[y]))
+    return out, bad
+
+
+def base_without(planner, fix, record, gids):
+    """Issue 229: the plan as the placing model takes it with the groups `gids` open (their layout chosen there): their
+    lattice points, strips and free sites out (their balls and joiners stay listed: alternatives keep the joins)."""
+    import copy
+    fix = {k: (copy.deepcopy(v) if k != "groups" else dict(v)) for k, v in fix.items()}
+    record = copy.deepcopy(record)
+    for gid in gids:
+        g = planner.groups[gid]
+        gr = next(x for x in record["groups"] if x["balls"] == g["balls"])
+        for ln in gr["lanes"]:
+            fix["nodes"][ln["layer"]] -= {tuple(q) for q in ln["nodes"]}
+            fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
+            if ln.get("joiner_site"):
+                fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+        gr["lanes"] = []
+    _refree(fix, record)
+    return fix
+
+
+def apply_alts(planner, fix, record, alts, chosen):
+    """Issue 229: the plan with the layouts the placing model chose (chosen: {group id: index}; 0 the plan's own):
+    each such group's lanes taken out of fix and record (as `release` does, without releasing it) and the chosen
+    layout's put in (as Planner._result does), in place (the record is the product's). -> (fix, record)."""
+    B = planner.B
+    for gid, i in sorted(chosen.items()):
+        if not i:
+            continue
+        g = planner.groups[gid]
+        old = [n for n, k in fix["groups"].items() if k == gid]
+        for n in old:
+            r = fix["balls"].pop(n)
+            fix["on_lead"].discard(n)
+            if r.get("nodes"):
+                fix["nodes"][r["layer"]] -= {tuple(q) for q in r["nodes"]}
+            del fix["groups"][n]
+        gr = next(x for x in record["groups"] if x["balls"] == g["balls"])
+        for ln in gr["lanes"]:
+            fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
+            if ln.get("joiner_site"):
+                fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+        a = alts[gid][i]
+        for r in a["lanes"]:
+            o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
+            fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"],
+                                       "wide": list(r["wide"])}
+            fix["nodes"][L] |= set(nd)
+            if o["kind"] == "ball":
+                fix["balls"][o["joiner"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": None, "thin": None,
+                                             "join": o["lead"], "join_kind": "ball"}
+                fix["on_lead"].add(o["joiner"])
+            elif o["kind"] == "via":
+                fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
+                                             "join": o["lead"], "join_kind": "via"}
+                fix["strips"][L].add(o["strip"])
+            fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
+            for n in (o["lead"], o["joiner"]):
+                if n:
+                    fix["groups"][n] = gid
+        gr["lanes"] = [dict(x) for x in a["recs"]]
+        gr["alternative"] = i
+    _refree(fix, record)
+    record["alternatives"] = {str(k): v for k, v in sorted(chosen.items()) if v}
+    return fix, record
 
 
 def lines(R):
