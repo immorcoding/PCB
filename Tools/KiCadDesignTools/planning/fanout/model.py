@@ -249,6 +249,40 @@ class Lp:
         self.lo.append(lo), self.hi.append(hi)
 
     def solve(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
+        """Issue 229: with `lazy` (a callable x -> [rows]: the clashes of the solution as rows "at most one") the rows
+        are added and the model solved again until the solution has none, LAZY_ROUNDS times at most; what is left then
+        is taken out by `lazy_fix` (x -> x). The rounds, rows and seconds add up in self.lazy_stats."""
+        lazy = getattr(self, "lazy", None)
+        x, info = self._solve1(limit, seed, threads, abs_gap, hard, presolve)
+        if lazy is None or x is None:
+            return x, info
+        st = self.__dict__.setdefault("lazy_stats", {"calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0, "fixed": 0, "max_rounds": 0})
+        st["calls"] += 1
+        n_ = 0
+        while n_ < LAZY_ROUNDS:
+            rows = lazy(x)
+            if not rows:
+                break
+            for terms in rows:
+                self.con(terms, -INF, 1.0)
+            st["rows"] += len(rows)
+            n_ += 1
+            x2, i2 = self._solve1(limit, seed, threads, abs_gap, hard, presolve)
+            st["seconds"] = round(st["seconds"] + i2["seconds"], 1)
+            if x2 is None:
+                break
+            x, info = x2, i2
+        st["rounds"] += n_
+        st["max_rounds"] = max(st["max_rounds"], n_)
+        fix = getattr(self, "lazy_fix", None)
+        if fix is not None and lazy(x):
+            x, k = fix(x)
+            st["fixed"] += k
+            if k and "objective" in info:
+                info = dict(info, objective=-float(np.dot(self.obj, x)))
+        return x, info
+
+    def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
@@ -293,6 +327,7 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
+LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
                         # it wins a tie with another ball for a site, never two balls
 PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
@@ -1560,6 +1595,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
+        if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
+            _lazy_hooks(M, caps, cv, set(fix))
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
         M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(ghost)
@@ -1579,6 +1616,17 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             _neck_pairs(M, B, site_terms, u, u, a, wv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
+        if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
+            acc = caps.__dict__.setdefault("lazy_total", {"models": 0, "calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0,
+                                                          "fixed": 0, "max_rounds": 0, "cons_last": 0})
+            st = M.lazy_stats
+            acc["models"] += 1
+            for k_ in ("calls", "rounds", "rows", "fixed"):
+                acc[k_] += st[k_]
+            acc["seconds"] = round(acc["seconds"] + st["seconds"], 1)
+            acc["max_rounds"] = max(acc["max_rounds"], st["max_rounds"])
+            acc["cons_last"] = len(M.lo)
+            info["lazy"] = dict(st)
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
@@ -1824,6 +1872,57 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
                 vars=ia["vars"], cons=ia["cons"])
     info["status"] = ia["status"] if xb is None else ib["status"]
     return x, info
+
+
+class _ClashSet:
+    """Issue 229: `(j, k) in it` judges the two candidates exactly (caps.clash), for the reports' reasons."""
+    def __init__(self, C):
+        self.C = C
+
+    def __contains__(self, jk):
+        from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+        a, b = self.C.cands[jk[0]], self.C.cands[jk[1]]
+        if abs(a["centre"][0] - b["centre"][0]) > 4.0 or abs(a["centre"][1] - b["centre"][1]) > 4.0:
+            return False
+        return caps_.clash(a, b, self.C.part_gap)
+
+
+def _lazy_hooks(M, C, cv, forced=()):
+    """Issue 229: M.lazy / M.lazy_fix for the placing model with [caps] part_gap (no clash rows built beforehand): the
+    clashing pairs of a solution's parts (caps.lazy_clashes) each become a clique row of the two parts' types' candidates
+    round them (caps.lazy_clique); still clashing after the rounds, the lighter of two (not a forced one) is taken out."""
+    from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+    by_type = collections.defaultdict(list)
+    for k in cv:
+        by_type[C.cands[k]["type"]].append(k)
+
+    def rows(x):
+        ch = [k for k, v in cv.items() if x[v] > 0.5]
+        out, seen = [], set()
+        for j, k in caps_.lazy_clashes(C, ch):
+            pool = set(by_type[C.cands[j]["type"]]) | set(by_type[C.cands[k]["type"]])
+            cl = tuple(sorted(caps_.lazy_clique(C, j, k, pool)))
+            if cl not in seen:
+                seen.add(cl)
+                out.append([(cv[q], 1.0) for q in cl])
+        return out
+
+    def fix(x):
+        x = np.array(x, dtype=float)
+        n_ = 0
+        while True:
+            ch = [k for k, v in cv.items() if x[v] > 0.5]
+            bad = caps_.lazy_clashes(C, ch)
+            if not bad:
+                return x, n_
+            j, k = bad[0]
+            if j in forced or k in forced:
+                drop = k if j in forced else j
+            else:
+                drop = k if cap_weight(C, k) <= cap_weight(C, j) else j
+            x[cv[drop]] = 0.0
+            n_ += 1
+    M.lazy, M.lazy_fix = rows, fix
 
 
 def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
@@ -3505,7 +3604,7 @@ def cap_result(P, B, C, rec, raw):
         cells |= set(r["cells"])
     placed, nots = [], []
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = caps.conflicts(C)                                # issue 229: the clashes outside the clique rows
+    clash = _ClashSet(C) if getattr(C, "lazy", False) else caps.conflicts(C)     # issue 229: judged exactly, pair by pair
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -3581,7 +3680,7 @@ def cap_result(P, B, C, rec, raw):
         out["diagonal"] = rec["diagonal"]
     if getattr(C, "exact", False):                           # issue 229
         out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
-        out["clash"] = dict(getattr(C, "index_stats", None) or {})
+        out["clash"] = dict(getattr(C, "index_stats", None) or {}, lazy=getattr(C, "lazy_total", None), cap=getattr(C, "cap_stats", None))
         per = sorted(len(T["cands"]) for T in C.types for _ in T["refs"])    # the candidates per part
         vps = sorted(len({(tuple(C.cands[k]["rail"]["site"]) if C.cands[k]["rail"]["site"] is not None else None,
                            tuple(C.cands[k]["gnd"]["site"])) for k in T["cands"]}) for T in C.types for _ in T["refs"])
@@ -3679,7 +3778,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = caps.conflicts(C)                                # issue 229: the clashes outside the clique rows
+    clash = _ClashSet(C) if getattr(C, "lazy", False) else caps.conflicts(C)     # issue 229: judged exactly, pair by pair
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:

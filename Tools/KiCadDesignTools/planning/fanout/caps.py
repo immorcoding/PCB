@@ -575,6 +575,73 @@ def reindex(C):
     return C.index_stats
 
 
+CANDS_MAX = 40        # issue 229: the candidates kept per part (type), the cheapest; [caps] cands_max
+
+
+def cap_cands(C, n_max):
+    """Issue 229: per type, a candidate dominated by another (the same two via sites, turn and ways, no shorter
+    stubs, no cheaper) is dropped, then the n_max cheapest are kept (the shortest supply stub first on a tie). The
+    candidate list is renumbered. -> {"before", "after", "per_type": [min, median, max]}."""
+    keep = []
+    for t_i, T in enumerate(C.types):
+        best = {}
+        for k in T["cands"]:
+            r = C.cands[k]
+            key = (tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"]), r["theta"] % 180,
+                   r["rail"]["kind"], r["gnd"]["kind"])
+            score = (r["rail"]["len"] + r["gnd"]["len"], r["cost"], k)
+            if key not in best or score < best[key][0]:
+                best[key] = (score, k)
+        ks = sorted((v[1] for v in best.values()), key=lambda k: (C.cands[k]["cost"], C.cands[k]["rail"]["len"], k))
+        keep += ks[:n_max]
+    keep = sorted(set(keep))
+    before = len(C.cands)
+    new = {k: i for i, k in enumerate(keep)}
+    C.cands = [C.cands[k] for k in keep]
+    for i, r in enumerate(C.cands):
+        r["id"] = i
+        r["cells"] = []
+    per = []
+    for T in C.types:
+        T["cands"] = [new[k] for k in T["cands"] if k in new]
+        per.append(len(T["cands"]))
+    per.sort()
+    C.cap_stats = {"before": before, "after": len(C.cands), "per_type": [per[0], per[len(per) // 2], per[-1]] if per else []}
+    return C.cap_stats
+
+
+def lazy_clashes(C, chosen):
+    """Issue 229: the clashing pairs among the chosen candidates (exact: `clash`)."""
+    g = C.part_gap
+    out = []
+    ch = sorted(chosen)
+    for i, j in enumerate(ch):
+        a = C.cands[j]
+        for k in ch[i + 1:]:
+            b = C.cands[k]
+            if abs(a["centre"][0] - b["centre"][0]) > 4.0 or abs(a["centre"][1] - b["centre"][1]) > 4.0:
+                continue
+            if clash(a, b, g):
+                out.append((j, k))
+    return out
+
+
+def lazy_clique(C, j, k, pool, limit=24):
+    """Issue 229: a clique round a clashing pair (j, k): the candidates of `pool` near them (their types' first) that
+    clash with every member, nearest first, at most `limit`."""
+    g = C.part_gap
+    mid = ((C.cands[j]["centre"][0] + C.cands[k]["centre"][0]) / 2, (C.cands[j]["centre"][1] + C.cands[k]["centre"][1]) / 2)
+    near = sorted((q for q in pool if q not in (j, k) and abs(C.cands[q]["centre"][0] - mid[0]) < 2.0 and abs(C.cands[q]["centre"][1] - mid[1]) < 2.0),
+                  key=lambda q: (math.hypot(C.cands[q]["centre"][0] - mid[0], C.cands[q]["centre"][1] - mid[1]), q))
+    out = [j, k]
+    for q in near:
+        if len(out) >= limit:
+            break
+        if all(clash(C.cands[q], C.cands[m], g) for m in out):
+            out.append(q)
+    return out
+
+
 def conflicts(C):
     """Issue 229: the clashes the clique rows do not hold (pairs (j, k), j < k): the placing model's rows of their own."""
     return getattr(C, "_conf", set())
@@ -730,6 +797,9 @@ def build(P, B):
         if cp.get("_stub_pad"):                              # issue 229: the stub as wide as the pad's narrow side
             w0 = min(cp["stub_width"], min(min(c0["pads"][k]["size"]) for k in ("rail", "gnd")))
             wt = [w0] + ([R["track"]] if R["track"] < w0 - EPS else [])
+        if C.exact and R.get("track_max") and not any(b.net == c0["rail"] and b.kind in ("plane", "track") for b in B.balls.values()):
+            w0 = min(wt[0], R["track_max"])                  # issue 229: a signal net's stub takes the area's width limit
+            wt = [w0] + ([R["track"]] if R["track"] < w0 - EPS else [])     # (r1: DRC track_width on DDR_VREFOUT ...)
         far_k = data.far_of(P, c0["lib"])                    # issue 229: cap_far by package (order by package)
         net_sites = sites_of
         if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
@@ -1025,8 +1095,9 @@ def build(P, B):
         C.members.append(members)
         make(t_i, members, T, prune)
     C.make = make
-    if C.exact:                                              # issue 229: the rows of the parts apart, all candidates
-        reindex(C)
+    if C.exact:                                              # issue 229: the candidates per part capped; their clashes
+        cap_cands(C, cp.get("cands_max") or CANDS_MAX)       # go into the placing model lazily (model.Lp.lazy)
+        C.lazy = True
         if C.yields:
             _yield_pairs(C, 0, keep)
     C.block_edges = set()                                    # issue 196 part 2: the capacitors' layer's edges a pad
