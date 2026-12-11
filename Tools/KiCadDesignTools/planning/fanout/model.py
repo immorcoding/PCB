@@ -3508,8 +3508,16 @@ def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
                         got = near[:i]
                         break
         if got is None:
-            out[n] = {"removed": [], "tried": tried, "proof": "the placeholders' level leaves it with all of %s removed"
-                      % " ".join(refs.get(k, str(k)) for k in near)}
+            # the proof: with every placed part taken away the level still leaves it (then no part is to blame); else
+            # a part beyond 2.5 pitches holds it (listed, not removed: the nearest ones did not free it)
+            tried += 1
+            far = frees(set(chosen))
+            out.pop("level", None)
+            out[n] = {"removed": [], "tried": tried,
+                      "proof": ("the placeholders' level leaves it with all of %s removed, and with every part removed"
+                                % " ".join(refs.get(k, str(k)) for k in near)) if not far else None,
+                      "far": ("out only with every part removed (none within 2.5 pitches frees it: %s)"
+                              % " ".join(refs.get(k, str(k)) for k in near)) if far else None}
             continue
         removed += got
         out[n] = {"removed": [refs.get(k, str(k)) for k in got], "tried": tried}
