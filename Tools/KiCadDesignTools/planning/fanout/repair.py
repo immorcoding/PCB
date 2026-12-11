@@ -11,14 +11,15 @@ those offsets, as long as each pair of nearby copper keeps the side it is on now
   parallel    two parallel pieces of different nets that overlap along their direction: the offset difference >=
               their half widths + the clearance (a pair unit's two coupled pieces: = its pitch)
   corner      a vertex of one track whose foot falls inside a piece of another: its distance to that piece's line >=
-              the half widths + clearance; else vertex against vertex along the octilinear direction that separates
-              them most now (a conservative bound)
+              the half widths + clearance; else vertex against vertex along one direction (a conservative bound: the
+              line between the two now, a supporting half-plane; tried second, the octilinear direction that
+              separates them most now)
   vias, pads  the same against fixed points (via: its pad + clearance and its hole + hole to copper; pad layer pads)
   moves       every offset within +- MOVE_MAX of where it is
 
 The repair minimises the total move (sum of |offset changes|, an L1 objective) over the tracks in a window round the
-finding, everything else fixed (a small LP: _lp, a two-phase simplex with Bland's rule; rows that are far from tight
-now are left out and added when a trial breaks them, up to ROUNDS times). A result counts when the copper in and
+finding, everything else fixed (a small LP: _lp, a two-phase simplex, Bland's rule against cycling; rows far from
+tight now (slack above NEAR clearances) are left out first, all of them in the second try). A result counts when the copper in and
 round the window, measured as the self-check measures it, has no finding left and nothing new. Only when the LP has no
 solution, the direction sequences are varied without changing the topology (VARIANTS: a straight piece out of the via
 before a track's first 45 degree piece), then the LP again. What no candidate fixes stays as drawn and is reported.
@@ -30,7 +31,6 @@ SQ2 = math.sqrt(2.0)
 MOVE_MAX = 0.15          # mm: the most a line may move
 WINDOW = 1.5             # pitches round the finding: the tracks whose lines may move
 NEAR = 2.0               # clearances: a row is taken into the LP when its slack is below this many clearances now
-ROUNDS = 4               # LP rounds per candidate (rows added when a trial breaks one)
 EPS = 1e-9
 
 
@@ -42,22 +42,29 @@ def _lp(c, rows, nvar):
     # standard form: a.x - s = b (>=) or a.x = b, b >= 0 (a row times -1 where b < 0; its slack then + s)
     T = []
     nslack = sum(1 for r in rows if r[1] == ">=")
-    ncol = nvar + nslack + m                                 # x, slacks, artificials
+    need_art = [i for i, r in enumerate(rows) if not (r[1] == ">=" and r[2] <= 0)]    # a row that holds at x = 0 starts
+    art_of = {i: k for k, i in enumerate(need_art)}                                    # with its slack in the basis
+    ncol = nvar + nslack + len(need_art)                     # x, slacks, artificials
     basis = []
     k_s = nvar
     for i, (co, op, b) in enumerate(rows):
         row = [0.0] * (ncol + 1)
         for j, a in co.items():
             row[j] += a
+        ks = None
         if op == ">=":
             row[k_s] = -1.0
+            ks = k_s
             k_s += 1
         row[-1] = b
-        if b < 0:
+        if b < 0 or (b == 0 and i not in art_of):
             row = [-v for v in row]
-        row[nvar + nslack + i] = 1.0
+        if i in art_of:
+            row[nvar + nslack + art_of[i]] = 1.0
+            basis.append(nvar + nslack + art_of[i])
+        else:
+            basis.append(ks)
         T.append(row)
-        basis.append(nvar + nslack + i)
 
     def pivot(r, q):
         piv = T[r][q]
@@ -70,17 +77,19 @@ def _lp(c, rows, nvar):
         basis[r] = q
 
     def run(cost, allowed):
-        for _it in range(5000):
-            # reduced costs
-            z = [0.0] * (ncol + 1)
-            for i, bi in enumerate(basis):
-                cb = cost[bi]
-                if cb:
-                    Ti = T[i]
-                    z = [zj + cb * tj for zj, tj in zip(z, Ti)]
-            q = next((j for j in range(ncol) if allowed[j] and j not in basis and cost[j] - z[j] < -1e-9), None)
-            if q is None:
+        # the reduced costs as a row of their own, pivoted with the others; the most negative enters (Bland's rule,
+        # the first negative, after a run of degenerate pivots, so that it cannot cycle)
+        d = list(cost)
+        for i, bi in enumerate(basis):
+            if cost[bi]:
+                d = [a - cost[bi] * b for a, b in zip(d, T[i])]
+        degenerate = 0
+        for _it in range(20000):
+            inb = set(basis)
+            cand = [j for j in range(ncol) if allowed[j] and j not in inb and d[j] < -1e-9]
+            if not cand:
                 return True
+            q = cand[0] if degenerate > 50 else min(cand, key=lambda j: (d[j], j))
             r, best = None, None
             for i in range(len(T)):
                 if T[i][q] > 1e-9:
@@ -89,7 +98,10 @@ def _lp(c, rows, nvar):
                         r, best = i, ratio
             if r is None:
                 return False                                 # unbounded
+            degenerate = degenerate + 1 if best <= 1e-12 else 0
             pivot(r, q)
+            f = d[q]
+            d = [a - f * b for a, b in zip(d, T[r])]
         return False
 
     art = set(range(nvar + nslack, ncol))
@@ -289,7 +301,7 @@ def _lin(u, P, Q=None):
 OCT = [(1, 0), (0, 1), (-1, 0), (0, -1), (1 / SQ2, 1 / SQ2), (-1 / SQ2, 1 / SQ2), (1 / SQ2, -1 / SQ2), (-1 / SQ2, -1 / SQ2)]
 
 
-def _rows(model, others, env, K, near):
+def _rows(model, others, env, K, near, mode="exact"):
     """The LP's rows [(const, {var: coef}, op, need)]: value = const + coefs . offsets op need. near: a row is taken
     when its slack now is below this (grid units)."""
     s = K["s"]
@@ -320,8 +332,11 @@ def _rows(model, others, env, K, near):
             if c - need < near:
                 out.append((c, k, ">=", need))
         else:
-            for E in (A, Bp):
-                best = max(OCT, key=lambda u: u[0] * (X.c[0] - E.c[0]) + u[1] * (X.c[1] - E.c[1]))
+            for E in (A, Bp):                                # exact: along the line between the two now (a
+                ex, ey = X.c[0] - E.c[0], X.c[1] - E.c[1]    # supporting half-plane); else the octilinear direction
+                dd = math.hypot(ex, ey)                      # that separates them most now
+                best = (ex / dd, ey / dd) if dd and mode == "exact" else \
+                    max(OCT, key=lambda u: u[0] * ex + u[1] * ey)
                 c, k = _lin(best, X, E)
                 if c - need < near:
                     out.append((c, k, ">=", need))
@@ -369,10 +384,10 @@ def _rows(model, others, env, K, near):
     return out
 
 
-def _solve(tracks, var_of, others, env, K, near):
+def _solve(tracks, var_of, others, env, K, near, mode="exact"):
     """One LP over the movable lines -> {ball: [(piece, new a, new b)]} or None."""
     model = _model(tracks, var_of)
-    rows = _rows(model, others, env, K, near)
+    rows = _rows(model, others, env, K, near, mode)
     nv = len(var_of)
     norm = {}
     for (ball, li), v in var_of.items():
@@ -469,8 +484,8 @@ def _fix(segs, L, pos, env, K, Seg):
                     var_of[(b, li)] = len(var_of)
         if not var_of:
             continue
-        for near in (2 * K["s"], 20 * K["s"]):
-            got = _solve(tracks, var_of, others, env, K, near)
+        for near, mode in ((2 * K["s"], "exact"), (2 * K["s"], "oct"), (20 * K["s"], "exact"), (20 * K["s"], "oct")):
+            got = _solve(tracks, var_of, others, env, K, near, mode)
             if got is None:
                 continue
             new, swap = [], {}
