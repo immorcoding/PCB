@@ -12,7 +12,10 @@ paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the placeholders' level 
    off      `once` with [solve] path_rounds = 0 (the state before: the pair lost, unknown = "go" lists it);
    single   `once` for the spare single SX (D3): round 1 its window of whole tracks (K324; the stand-in still loses the
             same choice), round 2 the ban: SX out on another site or layer;
-   ban      `once` for the pair with [solve] path_fix = "ban" (K323): out after one round.
+   ban      `once` for the pair with [solve] path_fix = "ban" (K323): out after one round;
+   parts    SX lost whenever it leaves on the pad layer (L1) and every via site of SX closed by any placed part (a
+            stand-in for a part's pads and via, `closing`): the path round puts SX off L1 (a via need), the level leaves
+            it, C1 gives way (K325), SX out by a via; no guard.
 
 Prints one JSON line: {"once": {...}, "always": {...}, "stop": "...", "off": {...}}."""
 import json, shutil, sys, tempfile
@@ -73,14 +76,30 @@ def fake(mode, seen, who, full):
         if all(x.get("layer") in B.layers for x in r) and list(B.layers) == full:     # (not _pad_crossers' pad layer)
             key = tuple(tuple(x["site"]) if x.get("site") else None for x in r) + (r[0]["layer"],)
             seen.append(list(key))
-            if mode == "always" or key == tuple(tuple(x) if isinstance(x, list) else x for x in seen[0]):
+            if mode == "always" or (mode == "pad" and r[0]["layer"] == B.pad_layer) or \
+                    (mode == "once" and key == tuple(tuple(x) if isinstance(x, list) else x for x in seen[0])):
                 got[3] = sorted(set(got[3]) | set(who))
                 got[6] = {L: {k: u for k, u in U.items() if not set(u["pair"]) & set(who)} for L, U in got[6].items()}
         return tuple(got)
     return route, real
 
 
-def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None):
+def closing(B, who):
+    """model.cap_fix wrapped (K325): any placed part closes every via site of the balls of `who` to every net, as a
+    part's pads or via would."""
+    real = model.cap_fix
+    corners = {tuple(s) for n in who for s in B.balls[n].corners()}
+
+    def cap_fix(C, chosen):
+        fix = real(C, chosen)
+        if list(chosen):
+            for s in corners:
+                fix["closed"][s] = frozenset()
+        return fix
+    return cap_fix, real
+
+
+def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None, close=False):
     P = data.load(d)
     P.solve["unknown"] = unknown
     if rounds is not None:
@@ -91,13 +110,16 @@ def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None):
     seen = []
     route, real = fake(mode, seen, who, list(B.layers))
     model.route = route
+    cf, cf0 = closing(B, who) if close else (model.cap_fix, model.cap_fix)
+    model.cap_fix = cf
     try:
         out = model.solve_bga(P, B, P.share["mode"], float(P.solve["time"]), False)
     finally:
-        model.route = real
+        model.route, model.cap_fix = real, cf0
     return {"lost": sorted(out["lost"]), "sites": [(out["balls"].get(n) or {}).get("site") for n in who],
             "layers": [(out["balls"].get(n) or {}).get("layer") for n in who], "seen": seen,
-            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept", "windows", "banned")} for r in out.get("path_rounds", [])],
+            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept", "windows", "banned", "parts_gave")} for r in out.get("path_rounds", [])],
+            "parts": sorted(x["ref"] for x in (out.get("caps") or {}).get("placed", [])),
             "guard": out.get("guard"), "pre": {k: sorted(v) for k, v in (getattr(B, "_pre_parts", None) or {}).items()}}
 
 
@@ -116,6 +138,7 @@ def main():
         res["off"] = one(d, "once", rounds=0)
         res["single"] = one(d, "once", who=SX, fix="window")     # K324: a window first, then the ban
         res["ban"] = one(d, "once", fix="ban")               # K323: the ban at once
+        res["parts"] = one(d, "pad", who=SX, close=True)     # K325: off the pad layer, the part gives way
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(json.dumps(res, sort_keys=True, default=str))

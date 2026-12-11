@@ -190,7 +190,7 @@ def guard232(bad, info):
         return
     pair = ["B2", "B3"]
     o, a, f = y["once"], y["always"], y["off"]
-    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; ban %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["ban"]))
+    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; ban %s; parts %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["ban"], y["parts"]))
     same = bool(o["seen"]) and [list(s or []) for s in o["sites"]] == [list(s) for s in o["seen"][0][:2]]
     if set(pair) & set(o["lost"]) or o["guard"] or not any(r_.get("kept") for r_ in o["rounds"]) or not o["seen"] or same:
         bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
@@ -208,6 +208,11 @@ def guard232(bad, info):
         bad.append("guard232 single: %s (want SX out on another choice after a window round and a ban round)" % s_)
     if set(pair) & set(b_["lost"]) or not any(r_.get("kept") and r_.get("banned") for r_ in b_["rounds"]):
         bad.append("guard232 ban: %s (want the pair out after a ban round)" % b_)
+    g_ = y["parts"]
+    gave = [r_.get("parts_gave") for r_ in g_["rounds"] if r_.get("parts_gave")]
+    if "D3" in g_["lost"] or g_["guard"] or not gave or "C1" not in str(gave) or (g_["layers"] or [None])[0] in (None, "L1") \
+            or "C1" in g_["parts"]:
+        bad.append("guard232 parts: %s (want C1 to give way, SX out by a via, no guard)" % g_)
 
 
 def main():
