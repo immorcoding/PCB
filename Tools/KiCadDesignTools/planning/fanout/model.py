@@ -2045,9 +2045,26 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
             M.con(zs, -INF, 1.0)
-    for c, terms in sorted(by_cell.items()):
-        if len(terms) > 1:
-            M.con(terms + shared.get(c, []), -INF, 1.0)
+    if getattr(C, "two_step", None) and not shared:          # issue 232: a cell row once per set of candidates, and not
+        sets = {}                                            # when another cell's row holds them all
+        for c, terms in sorted(by_cell.items()):
+            if len(terms) > 1:
+                sets.setdefault(frozenset(v for v, _ in terms), c)
+        by_el, kept = collections.defaultdict(list), []
+        for s in sorted(sets, key=lambda s: (-len(s), sorted(s))):     # the largest first
+            rare = min(s, key=lambda e: len(by_el[e]))
+            if any(s <= kept[i] for i in by_el[rare]):
+                continue
+            kept.append(s)
+            for e in s:
+                by_el[e].append(len(kept) - 1)
+        for s in kept:
+            M.con([(v, 1.0) for v in sorted(s)], -INF, 1.0)
+        C.cell_rows = {"cells": sum(1 for t in by_cell.values() if len(t) > 1), "rows": len(kept)}
+    else:
+        for c, terms in sorted(by_cell.items()):
+            if len(terms) > 1:
+                M.con(terms + shared.get(c, []), -INF, 1.0)
     for j, k in sorted(caps.conflicts(C)):                   # issue 229: the clashes outside the clique rows
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
@@ -3756,7 +3773,7 @@ def _two_step_report(P, C, chosen, cand_ref):
             "placed": placed, "moved": sum(1 for p in placed if p["moved"] > 1e-6),
             "stub": {"rail": {"n": len(stubs["rail"]), "median_max": med(stubs["rail"]), "edge_median_max": med(edge["rail"])},
                      "gnd": {"n": len(stubs["gnd"]), "median_max": med(stubs["gnd"]), "edge_median_max": med(edge["gnd"])}},
-            "notice": P.caps.get("_notice")}
+            "notice": P.caps.get("_notice"), "cell_rows": getattr(C, "cell_rows", None)}
 
 
 def _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for):
