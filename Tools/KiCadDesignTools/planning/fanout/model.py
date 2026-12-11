@@ -5240,6 +5240,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             # count instead of being banned (a required ball, a placeholder or a pair still bans); still lost after the
             # rounds, the best-effort lane or the nearest part gives way below as before
             pen = C.__dict__.setdefault("_pen", {})
+            r_ = base_raw.get(X) or {}
+            usable, closes = _usable(B, C, X, [k for k in chosen if k not in ban], r_.get("layer") == C.layer)
+            for k in culprit:                                # (r3: one candidate penalised, the part moved next to it and
+                for j in C.types[C.cands[k]["type"]]["cands"]:     # closed the ball again three rounds running): every
+                    if usable and all(closes(j, q) for q in usable):     # one of its type that closes all the sites
+                        ban.add(j)                           # the ball can still use
             for k in ban:
                 pen[k] = BEST_EFFORT_PEN
             row.update(banned=[], penalised=sorted(ban))
