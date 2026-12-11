@@ -161,6 +161,42 @@ in by (K290); a required ball whose pad-layer way out crosses pair units (`model
 leaves by a via: the pad layer closed to it, its via site held in the placing model, the plane vias on its corners free
 to move (K291, `tests/fanout_pairs` behind). `PCB_FANOUT_DUMP` (a folder) pickles the BGA before the first placing model and before the paths, for
 debugging one step alone.
+Issue 229 (`[caps] part_gap`): the back-side parts apart exactly: no two footprints' courtyards overlap or touch, no
+two pads nearer than `part_gap`, a stub the clearance from another net's pads and stubs, two stubs into one via at
+135 degrees or more (`caps.clash`; the bodies as clique rows at the corners where two boxes meet, every other clash a
+pair row, `caps.reindex`); a candidate is a supply via x a ground via x a pose, a via shared by `per_via` parts (no
+pairs), 45 degrees only with both pads on their vias, `stub_max = { rail, ground }`; the small supplies' lanes come
+with up to `lanes.ALTS` layouts per group and the placing model with the parts picks one (`lanes.alternatives`,
+`apply_alts`; the back-off keeps it); with it `stub_max` 0.4 and the stub as wide as the pad's narrow side by default, an 0603 pad
+over two or four via sites of its net, two parts on one supply via as the last resort (`per_via` rail 2, `per_via_free`
+1, `[cost] cap_share`; listed with their reasons, `rail_shared`), 45 degrees only for the types the straight solve left
+short; `[caps] far` (cap_far per package: the smallest nearest the ball); a part with no pad on ground returns on the
+plane net of its other pad (C25); `[cost] joined` makes the lanes give two balls of one small supply a via each where
+that costs no more; a yielding pad block of several pieces is judged piece by piece; stubs into a shared via at 135
+degrees or more (DRC's corner_angle); the fan-out check's item `courtyard`.
+Issue 232 (`planning/fanout/parts.py`, with `[caps] part_gap`): the parts in two steps, like the tracks. Step 1
+(topology): a candidate is a supply via site x a ground via site x an orientation (0 / 90 / 180 / 270; 45 degrees only
+for two diagonal sites, never an 0603, `diagonal_sites`) x a body centre on the quarter-pitch grid, valid when each pad
+is within reach of its via's copper (`reach_supply` 0.8, `reach_ground` 1.3, pad edge to via edge; `stub_max` an alias
+of `reach_supply` with a notice); enumerated with numpy and pruned per site pair (the two Pareto ends), per supply site
+(`grounds_max` 6 ground sites) and per part (round-robin over its supply sites up to `cands_max` 60); its cells are the
+courtyard shrunk by `nudge` (half a grid step) and its stubs' thin corridors (one part per cell). Step 2 (geometry): the
+chosen parts' centres free within the nudge, an in-process LP (scipy linprog) per cluster: reach (octagonal norm),
+courtyards and pads apart, stubs outside other courtyards and clear of other nets' stubs, pads clear of every site
+another net's via may stand on; least move, then stub length; stubs drawn from the final places (`parts.stub_path`: one
+straight or 45 degree piece from inside the pad where there is one), then the exact check. Feedback: an LP without a
+solution (its elastic twin names the parts, made a set without a solution of its own) or an exact clash is a lazy row
+"not all of these together", at most `rounds_max` 8 rounds; the rest taken out, lightest first. `parts.realise` gives
+the main model and the product the settled geometry; the product's `capacitors.two_step` has step 1's counts per part,
+each part's sites, reach, kinds and move, the feedback and the stubs (`weights` = { supply, ground, diag }: step 1's
+cost per mm and per part at 45 degrees). Fixtures: `tests/fanout_caps` `synthetic232`, `parts232.py` (`--only232`).
+Round 3: per supply site a ground site per 45-degree sector first (`ground_sectors`), then by cost; `[caps] order =
+"size"` (the larger package on the via, the 0201s on stubs, a core rail's 0603 at its field's edge; "far" issue 229's
+order); 45 degrees wherever both pads reach (`weights.diag` between two diagonal sites, `diag_off` otherwise;
+`diagonal_sites = "diagonal"` the round-2 rule); `crt_margin` a rule value; the lane layouts try every corner of each
+ball (`lanes.ALTS_MAX`); the back-off penalises a best-effort track's culprits (`model.BEST_EFFORT_PEN`) instead of
+banning them; a count the held sites hang on that stopped at its time limit is retried, and stops the step when still
+unproven (`_ghost_count`, `_count_proven`, K318).
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose

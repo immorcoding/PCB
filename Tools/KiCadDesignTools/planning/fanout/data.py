@@ -262,6 +262,55 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
                                      # cap_ring (as issue 76); "ban": no such candidate
+    part_gap = 0.28                  # (issue 229) mm, the parts apart exactly: no two courtyards (the footprints' own)
+                                     # overlap or touch (KiCad's DRC: caps.CRT_MIN), no two pads nearer than this, a stub
+                                     # the clearance from another net's pads and stubs (it may run under another body),
+                                     # two stubs into one via at least caps.SHARE_ANGLE apart (caps.reindex: the bodies
+                                     # as clique rows at the corners where two boxes meet, the other clashes pair by
+                                     # pair). A candidate is a supply via x a ground via x a pose (on / over the edge /
+                                     # beside on a stub); 45 degrees only with both pads on their vias. Vias are shared
+                                     # by per_via (no pairs). With it: gap defaults to it, stub_max to 0.4 (or a table
+                                     # stub_max = { rail = 0.8, ground = 1.3 }), stub_width to the pad's narrow side (at
+                                     # most 0.254), an 0603 pad may stand over two or four via sites of its net
+                                     # ("covers"); two parts on one supply via (per_via rail 2, per_via_free rail 1 and
+                                     # [cost] cap_share: the last resort) are listed (rail_shared) with their reasons; the
+                                     # fan-out check's item `courtyard`. Absent: as before
+    far = { "0201" = 3, "0402" = 2, "0603" = 1 }   # (issue 229) [cost] cap_far times this per package (keys as in
+                                     # angles): the smallest package nearest its ball. Absent: 1 each
+                                     # (issue 229) a part with no pad on ground whose other pad is on a plane net of the
+                                     # BGA returns there (C25: DDR_VREFOUT - VCC_DDR; its "ground" pad on that net)
+                                     # issue 232, with part_gap: the parts in two steps (parts.py) instead of issue 229's
+                                     # poses: a candidate is a supply site x a ground site x a turn x a body centre on the
+                                     # quarter-pitch grid; then the chosen ones nudged by an LP and judged exactly
+    reach_supply = 0.8               # (issue 232) mm, the supply pad's edge to its via's copper at most (0: on it);
+                                     # stub_max is read as this (a table { rail, ground } as both), with a notice
+    reach_ground = 1.3               # (issue 232) mm, the same for the ground pad
+    nudge = 0.08125                  # (issue 232) mm, how far step 2 may move a part from its grid place (the cells use
+                                     # the courtyard shrunk by it); default half the grid's step
+    cands_max = 60                   # (issues 229 / 232) candidates kept per part, round-robin over its supply sites
+    grounds_max = 6                  # (issue 232) ground sites kept per supply site (the cheapest)
+    rounds_max = 8                   # (issue 232) feedback rounds of one solve (step 2's sets that cannot stand together)
+    weights = { supply = 2, ground = 1, diag = 1.5, diag_off = 6 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
+                                     # ground reach times these, and diag [cost] units per part at 45 degrees
+    diagonal_sites = true            # (issue 232) 45 / 135 degrees (never an 0603): true wherever both pads reach their
+                                     # vias (round 3; at weights.diag a part), "diagonal" only for two diagonal sites (round
+                                     # 2), false none
+    order = "size"                   # (issue 232 round 3) on a rail with several packages the larger takes the via, the
+                                     # 0201s the stubs, a core rail's 0603 the edge of its ball field; "far": issue 229's
+                                     # order (cap_far by package, the smallest nearest its ball)
+    crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
+    ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
+                                     # reach first, then by cost up to grounds_max
+    spacing = "body"                 # (issue 232 round 3, the user 2026-12-11) two parts apart by their bodies: each keeps
+                                     # body + body_gap / 2 (the length along its pads) free of the others (cells, step 2,
+                                     # the exact check, the product); "courtyard": by the footprints' courtyards (round 2)
+    best_effort = "cost"             # (issue 232 round 3) the back-off for a best-effort small supply's way out: the
+                                     # culprits' candidates penalised the first time (model.BEST_EFFORT_PEN), banned when
+                                     # the same part type blocks the same ball again; "ban": banned at once (round 2)
+    body_gap = 0.30                  # (issue 232 round 3) mm between two bodies (official boards 0.30; JLCPCB's table 0.15 /
+                                     # 0.18 for 0201-0402 / 0603 pairs, its guide 0.3); pads still part_gap apart
+    body = { "0201" = [0.6, 0.3], "0402" = [1.0, 0.5], "0603" = [1.6, 0.8] }   # (issue 232 round 3) mm, length x width
+                                     # (keys as in angles; a package not named keeps its courtyard)
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
@@ -269,6 +318,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     cap_diag = 0.0                   # (issue 186) per capacitor turned by 45 degrees
     cap_share = 0.0                  # (issue 186) per capacitor pad on a via beyond [caps] per_via_free
+    joined = 0.0                     # (issue 229) the lanes (small_first = "lanes"): two balls of a [[track]] join on one
+                                     # via cost this much more than a via each (each via may then carry its own part);
+                                     # one via each is taken when its lanes are no thinner and cost no more than the
+                                     # joined lane plus this (lanes.py, the group's `join_price`). 0: joined first
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
@@ -622,6 +675,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # at right angles to the side nearest its balls)
         "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
                                          # pad layer (corridor_room; only where the BGA has corridors)
+        "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
+                                         # than one via each (0: joined first, as before)
         "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
@@ -658,9 +713,29 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "pair": False,
         "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
         "first": False,             # issue 204: the parts placed before the lanes and held
-        "diagonal": None}           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
+        "diagonal": None,           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
+        # issue 229: the parts apart exactly (their courtyards never overlap, pads at least part_gap apart; caps.py
+        # `clashes`), with it stub_max 0.4 and the stub as wide as the pad's narrow side (at most 0.254) when not written
+        "part_gap": None,
+        "far": None,                # issue 229: [cost] cap_far per package ({ "0201" = 3, "0402" = 2, "0603" = 1 })
+        "cands_max": None,          # issue 229 / 232: with part_gap the candidates kept per part (None: parts.CANDS_MAX)
+        # issue 232 (with part_gap, parts.py): the pads' reach to their vias, step 2's nudge (None: half the grid's step),
+        # the ground sites kept per supply site, the feedback rounds, the weights of step 1's cost
+        "reach_supply": None, "reach_ground": None, "nudge": None, "grounds_max": None, "rounds_max": None, "weights": None,
+        "diagonal_sites": True,
+        "order": "size",            # issue 232 round 3: "size" the larger package on the via, "far" issue 229's order
+        "crt_margin": 0.0005,       # issue 232: mm, two courtyards CRT_MIN and this apart in step 2 (parts.CRT_MARGIN)
+        "ground_sectors": True,     # issue 232 round 3: per supply site a ground site per 45 degree sector first
+        "spacing": "body",          # issue 232 round 3: "body" (body + body_gap / 2 the keep-out), "courtyard" (the footprint's)
+        "body_gap": 0.30,           # issue 232 round 3: mm, two parts' bodies at least this far apart
+        "best_effort": "cost",      # issue 232 round 3: the back-off for a best-effort small supply: "cost" (a penalty,
+                                    # then the ban), "ban" (round 2's)
+        "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
-            "diagonal")             # (and 216's, 204's, 220's)
+            "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
+            "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort")     # (and 216's, 204's, 220's, 229's, 232's)
+PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
+PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -2746,6 +2821,11 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] takes %s" % (fan_path, ", ".join(CAPS)))
     d = dict(CAPS, **t)
     num = lambda v: not isinstance(v, bool) and isinstance(v, (int, float))
+    if isinstance(d["stub_max"], dict):                      # issue 229: { rail = 0.8, ground = 1.3 }, each its own
+        sm = d["stub_max"]
+        if set(sm) != {"rail", "ground"} or not all(num(v) and v > 0 for v in sm.values()):
+            raise FanError("%s: [caps] stub_max = %r (mm > 0, or { rail = mm, ground = mm })" % (fan_path, sm))
+        d["stub_max"], d["_stub_ground"] = float(sm["rail"]), float(sm["ground"])
     for k in ("stub_max", "stub_width"):
         if not num(d[k]) or d[k] <= 0:
             raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))
@@ -2809,6 +2889,66 @@ def _caps_table(fan_path, t):
             raise FanError("%s: [caps] diagonal: packages %r name an 0603 (an 0603 is never turned by 45 degrees)" % (
                 fan_path, dg["packages"]))
         d["diagonal"] = {"angles": sorted({int(a) % 180 for a in dg["angles"]}), "packages": list(dg["packages"])}
+    if d["part_gap"] is not None:                            # issue 229
+        if not mm_ok(d["part_gap"]):
+            raise FanError("%s: [caps] part_gap = %r (mm > 0)" % (fan_path, d["part_gap"]))
+        d["part_gap"] = float(d["part_gap"])
+        if d["gap"] is None:                                 # the pads' envelope as the body (issue 186's third round)
+            d["gap"] = d["part_gap"]
+        # issue 232: the pads' reach (pad edge to via edge) instead of the stub enumeration; stub_max an alias of
+        # reach_supply (a table { rail, ground } of both), with a notice
+        for k in ("reach_supply", "reach_ground", "nudge"):
+            if d[k] is not None and (not num(d[k]) or d[k] < 0 or (k != "nudge" and d[k] == 0)):
+                raise FanError("%s: [caps] %s = %r (mm %s)" % (fan_path, k, d[k], ">= 0" if k == "nudge" else "> 0"))
+            if d[k] is not None:
+                d[k] = float(d[k])
+        if "stub_max" in t:
+            if d["reach_supply"] is None:
+                d["reach_supply"] = d["stub_max"]
+            if d["reach_ground"] is None and d.get("_stub_ground"):
+                d["reach_ground"] = d["_stub_ground"]
+            d["_notice"] = "[caps] stub_max is read as reach_supply%s with part_gap (issue 232)" % (
+                " / reach_ground" if d.get("_stub_ground") else "")
+        if d["reach_supply"] is None:
+            d["reach_supply"] = 0.8
+        if d["reach_ground"] is None:
+            d["reach_ground"] = 1.3
+        d["stub_max"], d["_stub_ground"] = d["reach_supply"], d["reach_ground"]     # (`within`'s default)
+        d["_stub_pad"] = "stub_width" not in t                # the pad's narrow side, at most stub_width
+        if d["_stub_pad"]:
+            d["stub_width"] = PART_STUB_W
+    for k in ("grounds_max", "rounds_max"):                   # issue 232
+        if d[k] is not None and (not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 1):
+            raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
+    if not isinstance(d["diagonal_sites"], bool) and d["diagonal_sites"] != "diagonal":     # issue 232
+        raise FanError("%s: [caps] diagonal_sites = %r (true, false or \"diagonal\")" % (fan_path, d["diagonal_sites"]))
+    if d["order"] not in ("size", "far"):                   # issue 232 round 3
+        raise FanError("%s: [caps] order = %r (\"size\" or \"far\")" % (fan_path, d["order"]))
+    if not num(d["crt_margin"]) or d["crt_margin"] < 0:
+        raise FanError("%s: [caps] crt_margin = %r (mm >= 0)" % (fan_path, d["crt_margin"]))
+    if d["best_effort"] not in ("cost", "ban"):              # issue 232 round 3
+        raise FanError("%s: [caps] best_effort = %r (\"cost\" or \"ban\")" % (fan_path, d["best_effort"]))
+    if d["spacing"] not in ("body", "courtyard"):             # issue 232 round 3
+        raise FanError("%s: [caps] spacing = %r (\"body\" or \"courtyard\")" % (fan_path, d["spacing"]))
+    if not num(d["body_gap"]) or d["body_gap"] < 0:
+        raise FanError("%s: [caps] body_gap = %r (mm >= 0)" % (fan_path, d["body_gap"]))
+    d["body_gap"] = float(d["body_gap"])
+    if d["body"] is not None:
+        if not isinstance(d["body"], dict) or not d["body"] or any(not isinstance(k, str) or not isinstance(v, list) or len(v) != 2
+                                                                   or not all(num(x) and x > 0 for x in v) for k, v in d["body"].items()):
+            raise FanError("%s: [caps] body = %r ({ \"<package>\" = [length, width] } mm, keys as in angles)" % (fan_path, d["body"]))
+        d["body"] = {k: (float(v[0]), float(v[1])) for k, v in d["body"].items()}
+    if not isinstance(d["ground_sectors"], bool):
+        raise FanError("%s: [caps] ground_sectors = %r (true or false)" % (fan_path, d["ground_sectors"]))
+    wts = d["weights"]
+    if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag", "diag_off"} or not all(num(v) and v >= 0 for v in wts.values())):
+        raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n, diag_off = n }, n >= 0)" % (fan_path, wts))
+    if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
+        raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
+    if d["far"] is not None:                                 # issue 229
+        if not isinstance(d["far"], dict) or not d["far"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["far"].items()):
+            raise FanError("%s: [caps] far = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, d["far"]))
+        d["far"] = {k: float(v) for k, v in d["far"].items()}
     if not isinstance(d["first"], bool):                     # issue 204
         raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
@@ -2897,6 +3037,16 @@ def gap_of(gap, lib):
     return max(gap[k] for k in hit) if hit else gap["default"]
 
 
+def far_of(P, lib):
+    """Issue 229: a footprint's factor on [cost] cap_far ([caps] far, keys as in angles; 1 without it): the smallest
+    package nearest its ball (order by package, never by value)."""
+    ft = P.caps.get("far")
+    if not ft:
+        return 1.0
+    hit = pkg_keys(ft, lib)
+    return max(ft[k] for k in hit) if hit else ft.get("default", 1.0)
+
+
 def weight_of(P, lib):
     """Issue 216: a footprint's weight in the placing model's count ([caps] weight; 1 without it): the entry that names
     it (the largest of several), else `default`, else 1."""
@@ -2917,7 +3067,9 @@ def _cap_parts(P, geo):
     part its footprint, its two pads (one on ground, the other its supply: the rail) in the footprint's own frame (top
     side, rotation 0) and its courtyard. B.cap_parts: one record per part, in entry order then by reference. A pattern that
     finds no part, a part named twice, a part that is not two pads with one on ground, a footprint without pads or
-    courtyard in the geometry: FanError naming the part. Also B.cap_fixed: the courtyards of the other parts on the
+    courtyard in the geometry: FanError naming the part. Issue 229: a part with no pad on ground whose one pad is on a
+    plane net of the BGA (C25: DDR_VREFOUT - VCC_DDR) returns there: that pad takes the ground pad's part ("ret": true,
+    the "gnd" net that plane net). Also B.cap_fixed: the courtyards of the other parts on the
     capacitors' side (BGA-centre mm), which no capacitor may meet."""
     if not any(B.cap_entries for B in P.bgas.values()):
         return
@@ -2950,6 +3102,12 @@ def _cap_parts(P, geo):
             if not p.get("courtyard") or len(p["courtyard"]) < 3:
                 raise FanError("%s: capacitor %s: its footprint %s has no courtyard in the geometry" % (P.fan_path, r, p.get("lib")))
             g = [q for q in pads if q["net"] == P.ground]
+            ret = False
+            if not g:                                        # issue 229: no pad on ground (C25: DDR_VREFOUT - VCC_DDR):
+                planes = {b.net for b in B.balls.values() if b.kind == "plane" and b.net}     # the pad on a plane net of
+                g = [q for q in pads if q["net"] in planes]  # the BGA returns there (it takes the ground pad's part)
+                ret = len(g) == 1
+                g = g if ret else []
             if len(g) != 1:
                 raise FanError("%s: capacitor %s: %s (one pad on ground %s, the other on its supply)" % (
                     P.fan_path, r, "neither pad is on ground (%s, %s)" % (pads[0]["net"], pads[1]["net"]) if not g
@@ -2967,7 +3125,10 @@ def _cap_parts(P, geo):
                            "balls": ce["balls"], "within": ce["within"], "was": {"side": p.get("side"), "pos": p.get("pos"), "rot": p.get("rot")}})
             if ce["signal"]:                                 # issue 186: may stand on its net's signal balls' vias
                 B.cap_parts[-1]["signal"] = True
+            if ret:                                          # issue 229: its return pad on a plane net, not ground
+                B.cap_parts[-1]["ret"] = True
             cap_angles(P, p.get("lib"))                      # issue 186: two [caps] angles keys naming it: refused here
+        B.cap_exact = bool(B.cap_parts) and P.caps.get("part_gap") is not None     # issue 229: the check's `courtyard`
         # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them
         B.cap_fixed = []
         if B.cap_parts:

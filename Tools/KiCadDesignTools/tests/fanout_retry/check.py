@@ -10,6 +10,9 @@ answers by call, so that "nothing in its time" is forced (a limit of 0.01 s):
    stop   nothing at either: data.FanError naming model._ghost_count (the assign step stops, exit 2).
    go     the same with [solve] unknown = "go": None, the BGA marked (_ghost_unknown; the product's
           capacitors.placeholders {"unknown": true}, a failure of product.verify).
+   limited (issue 232 round 3) the count stopped at 0.01 s with 1 of 2 out, not proven (r1 / r2: 53 of 249): once more
+          at 0.04 s, 2 out and proven kept.
+   limited_stop  stopped unproven at both limits: data.FanError naming model._ghost_count.
    level  the placeholders' level (model.placeholders) stopped at 0.01 s with 1 of 2 out, bound 2: once more at 0.04 s,
           2 out and optimal kept; the record has "retry" with both answers."""
 import json, subprocess, sys
@@ -34,13 +37,17 @@ def main():
         bad.append("stop %r" % got["stop"])
     if got["go"] != {"got": None, "unknown": True, "limits": [0.01, 0.04]}:
         bad.append("go %r" % got["go"])
+    if got["limited"] != {"got": ["G1", "G2"], "limits": [0.01, 0.04], "proven": True}:
+        bad.append("limited %r" % got["limited"])
+    if not got["limited_stop"] or got["limited_stop"]["limits"] != [0.01, 0.04] or not got["limited_stop"]["named"]:
+        bad.append("limited_stop %r" % got["limited_stop"])
     lv = got["level"]
     if lv["out"] != 2 or lv["status"] != 0 or lv["limits"] != [0.01, 0.04] or not lv["retry"] or lv["retry"]["first"] != {"out": 1, "gap": 1, "status": 1}:
         bad.append("level %r" % lv)
     if bad:
         print("FAIL fanout_retry: " + "; ".join(bad))
         return 1
-    print("OK fanout_retry: the placeholders' count retried at 4 x (found), stopped loudly (named) or marked unknown "
+    print("OK fanout_retry: the placeholders' count retried at 4 x (found; issue 232: also one stopped unproven, 1 -> 2 out, proven; stopped loudly when unproven twice), stopped loudly (named) or marked unknown "
           "([solve] unknown = \"go\"); the placeholders' level stopped with a gap retried, 1 -> 2 out, optimal")
     return 0
 

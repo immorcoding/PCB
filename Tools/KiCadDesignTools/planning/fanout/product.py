@@ -1063,12 +1063,19 @@ def cap_records(P, B, C, balls, by_site):
         rec = {"ref": r["ref"], "lib": c["lib"], "rail": c["rail"], "gnd": c["gnd"], "pos": r["pos"], "theta": r["theta"],
                "centre": r["centre"], "court": r["court"], "ring": r["ring"], "far": r["far"], "dist": r["dist"], "stub": r["stub"],
                "width": r["width"]}
+        for k in ("crt", "covers", "moved", "move"):         # issue 229; issue 232 (moved, move)
+            if k in r:
+                rec[k] = r[k]
+        if c.get("ret"):                                     # issue 229: its return pad on a plane net, not ground
+            rec["ret"] = True
         for side, key in (("rail", "rail"), ("gnd", "gnd")):
             p = r[side]
             s = tuple(p["site"]) if p["site"] is not None else None      # issue 196 part 2: None on a pad block
             rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s) if s else None,
                                  "via": list(B.via_xy(s)) if s else None, "balls": sorted(by_site.get(s, [])) if s else [],
                                  "kind": p["kind"], "path": p["path"], "len": p["len"]}
+            if "reach" in p:                                 # issue 232: pad edge to via edge
+                rec[key + "_pad"]["reach"] = p["reach"]
         placed.append(rec)
     nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
     rails = {}
@@ -1091,7 +1098,8 @@ def cap_records(P, B, C, balls, by_site):
     kinds = collections.Counter(r[k]["kind"] for r in placed for k in ("rail_pad", "gnd_pad"))
     totals = {"wanted": len(B.cap_parts), "placed": len(placed), "in_rings": sum(1 for r in placed if r["ring"]),
               "in": kinds.get("in", 0), "touch": kinds.get("touch", 0), "stub": kinds.get("stub", 0),
-              "narrow_stubs": sum(1 for r in placed if r["width"] < P.caps["stub_width"] - 1e-9),
+              "narrow_stubs": sum(1 for r in placed if r["width"] < (min([P.caps["stub_width"]] + list(spec[r["ref"]]["pads"]["rail"]["size"]))
+                                                                     if P.caps.get("_stub_pad") else P.caps["stub_width"]) - 1e-9),
               "not": dict(sorted(collections.Counter(r["why"] for r in nots).items()))}
     out = {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
@@ -1109,6 +1117,19 @@ def cap_records(P, B, C, balls, by_site):
         totals["ground_vias"] = {str(n): m for n, m in sorted(collections.Counter(on.values()).items())}
         totals["shared"] = sorted(sorted((r["ref"] for r in placed if r["gnd_pad"]["site"] and tuple(r["gnd_pad"]["site"]) == s),
                                          key=data._ref_key) for s, n in on.items() if n > 1)
+    if P.caps.get("part_gap") is not None:                   # issue 229: two parts on one rail via (the last resort),
+        on_r = collections.Counter(tuple(r["rail_pad"]["site"]) for r in placed if r["rail_pad"]["site"])     # each listed
+        totals["rail_shared"] = sorted(sorted((r["ref"] for r in placed if r["rail_pad"]["site"] and tuple(r["rail_pad"]["site"]) == s),
+                                              key=data._ref_key) for s, n in on_r.items() if n > 1)
+        totals["on_stub"] = sum(1 for r in placed if r["rail_pad"]["kind"] in ("stub", "block") and r["gnd_pad"]["kind"] == "stub")
+        totals["covers"] = sum(1 for r in placed if r.get("covers"))
+        cs = [(r["ref"], cap_box_of(r["crt"])) for r in placed if r.get("crt")]
+        totals["courtyards_overlap"] = sum(1 for i, (ra, a) in enumerate(cs) for rb, b in cs[i + 1:]
+                                           if caps_mod().box_sep(a, b) < caps_mod().CRT_MIN - 1e-9)
+        bx = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in placed]
+        gaps = [caps_mod().box_dist(x, y) for i, (ra, pa) in enumerate(bx) for rb, pb in bx[i + 1:]
+                if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) < 4.0 for x in pa for y in pb]
+        totals["pad_gap_min"] = round(min(gaps), 4) if gaps else None
     if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
         totals["block"] = kinds.get("block", 0)
         out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "pieces": [outline.as_json(pc) for pc in pb["pieces"]],     # issue 223
@@ -1119,7 +1140,8 @@ def cap_records(P, B, C, balls, by_site):
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
-    for k in ("yield_pairs", "diagonal"):                    # issue 220: the joint yield check, [caps] diagonal
+    for k in ("yield_pairs", "diagonal", "rail_shared", "clash", "cands_per_part", "two_step"):     # issue 220: the joint yield check, [caps] diagonal;
+                                                                      # issue 229: the shared supply vias, the clashes
         if k in C:
             out[k] = C[k]
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
@@ -1134,6 +1156,23 @@ def cap_box(d):
     """A pad's box of the product as a caps.Box."""
     from Tools.KiCadDesignTools.planning.fanout import caps
     return caps.Box(d["centre"], d["u"], d["v"], d["half"][0], d["half"][1], d.get("rr", 0.0))
+
+
+def caps_mod():
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps
+
+
+def cap_box_of(crt):
+    """Issue 229: a placed part's courtyard (four corners) as a caps.Box."""
+    caps = caps_mod()
+    b = caps.rect_of([tuple(p) for p in crt])
+    if b is None:                                            # corners rounded to 0.1 um (45 degrees): from the edges
+        p = [tuple(q) for q in crt]
+        e1, e2 = (p[1][0] - p[0][0], p[1][1] - p[0][1]), (p[3][0] - p[0][0], p[3][1] - p[0][1])
+        l1, l2 = math.hypot(*e1), math.hypot(*e2)
+        b = caps.Box(((p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2), (e1[0] / l1, e1[1] / l1), (e2[0] / l2, e2[1] / l2), l1 / 2, l2 / 2)
+    return b
 
 
 def verify_caps(B, D, say):
@@ -1209,6 +1248,23 @@ def verify_caps(B, D, say):
                 g = max(own[ra], own[rb])
                 if d < g - 1e-6:
                     say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, g))
+    pg = (K.get("values") or {}).get("part_gap")
+    if pg:                                                   # issue 229: the courtyards apart, the pads part_gap apart
+        cs = [(r, cap_box_of(r["crt"])) for r in K["placed"] if r.get("crt")]
+        for i, (ra, a) in enumerate(cs):
+            for rb, b in cs[i + 1:]:
+                if math.hypot(a.c[0] - b.c[0], a.c[1] - b.c[1]) > 4.0:
+                    continue
+                if caps.box_sep(a, b) < caps.CRT_MIN - 1e-9:
+                    say("caps: the courtyards of %s and %s overlap (%.3f mm)" % (ra["ref"], rb["ref"], caps.box_sep(a, b)))
+                for ka in ("rail_pad", "gnd_pad"):
+                    for kb in ("rail_pad", "gnd_pad"):
+                        pa_, pb_ = ra[ka], rb[kb]
+                        if pa_["net"] == pb_["net"] and pa_["site"] and pa_["site"] == pb_["site"]:
+                            continue                         # two pads on one shared via
+                        d = caps.box_dist(cap_box(pa_["box"]), cap_box(pb_["box"]))
+                        if d < pg - 1e-6:
+                            say("caps: the pads of %s and %s %.3f apart (part_gap %.3f)" % (ra["ref"], rb["ref"], d, pg))
     rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
     for i, (ra, pa) in enumerate(rects):
         ba = caps.rect_of(pa)
@@ -1754,6 +1810,13 @@ def _report_caps(w, P, B, D):
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))
+    if "courtyards_overlap" in T:                            # issue 229
+        w("  外框重叠 %d 处；两颗焊盘最近 %s mm；两焊盘都走短线（不碰过孔）的 %d 颗；0603 焊盘盖住多个本网络孔位的 %d 颗" % (
+            T["courtyards_overlap"], T.get("pad_gap_min"), T.get("on_stub", 0), T.get("covers", 0)))
+        for s in K.get("rail_shared", []):
+            w("  一个电源孔两颗（最后手段）：%s 于 %s：%s" % ("+".join(s["refs"]), s["via"], s["text"]))
+        if K.get("clash"):
+            w("  间距模型：%s" % ", ".join("%s %s" % kv for kv in sorted(K["clash"].items())))
     if K.get("clear"):
         cl = K["clear"]
         w("  中心 ±%g mm 内不在 %s 层出线的球 %d 个%s" % (cl["mm"], K["layer"], len(cl["off"]),

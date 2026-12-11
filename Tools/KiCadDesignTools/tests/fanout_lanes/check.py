@@ -51,6 +51,10 @@ STACK = (ent("VA", "L3") + ent("VB", "L4") + '[[group]]\nname = "s"\nbga = "U1"\
 GUARD_ROWS = "\nA VA GND GND GND GND GND GND\nB - - - - - - -\nC - - - - - - -\n"
 GUARD = (ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
          '[[pin]]\nbga = "U1"\nballs = ["A1"]\nsite = "NE"\n')
+JOIN_ROWS = STACK_ROWS.replace("C VB", "C VA")
+JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\n'
+        '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
+        '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\n')
 DEG_ROWS = "\nA VA GND GND GND GND GND\nB GND GND GND GND GND GND\n"
 DEG = ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
 
@@ -131,6 +135,42 @@ def main(argv):
         else:
             got["guard"] = "the way along row A refused %d time(s) (row A's ground without a site), the lane down to row %s and along it at 0.4" % (
                 a["refused"], "ABC"[a["nodes"][-1][1]])
+        # issue 229, join: B1 and C1 of one small supply (join = "ball"): on one via as before. Issue 232 round 3: the
+        # [cost] joined variant (two lanes, two vias) is no longer required: the lanes' own guard releases both lanes
+        # there (two vias of one small supply cost a plane via: no fixed path, the must check reports them short, exit
+        # 1; it did so on issue 229's own head too) and the key is not used (docs/tools.md K315, K318): reported only
+        js = {}
+        for name, more in (("join", ""), ("joined", "[cost]\njoined = 24.0\n")):
+            sub = [] if name == "joined" else bad
+            U, G, _, _ = run(root, name, JOIN_ROWS, fan("lanes", JOIN, more), sub)
+            R = record(U)
+            lanes_ = [ln for g in R.get("groups", []) for ln in g["lanes"]]
+            vias = sorted({tuple(U["balls"][n]["via"]["site"]) for n in ("B1", "C1") if U["balls"][n].get("via")})
+            js[name] = (len(lanes_), sum(1 for ln in lanes_ if ln.get("joiner")), len(vias), U["left"], len(sub))
+        if js.get("join", (0,))[:3] != (1, 1, 1) or js["join"][3]:
+            bad.append("join: (lanes, joined, vias, left) %s (want 1 lane joined on 1 via)" % js)
+        else:
+            got["join"] = "one via for B1 + C1 as before; [cost] joined (not required): %s lanes, %s vias, %s" % (
+                js["joined"][0], js["joined"][2], "clean" if not js["joined"][4] else "lanes released (K318)")
+        # issue 229, layouts: the stack plan's groups each get the plan's own layout first and more, every one complete
+        # (all its balls), no thinner; issue 232 round 3: every corner of each ball tried, up to lanes.ALTS_MAX, each
+        # layout's via sites (ball -> site) another than every earlier one's
+        from Tools.KiCadDesignTools.planning.fanout import data as data_, lanes as lanes_
+        P_ = data_.load(os.path.join(root, "stack"))
+        B_ = P_.bgas["U1"]
+        res = lanes_.plan(P_, B_)
+        alts, badp = lanes_.alternatives(res["planner"], res["record"])
+        ok_ = bool(alts) and all(1 <= len(a) <= lanes_.ALTS_MAX for a in alts.values())
+        for gid, a in alts.items():
+            seen_ = set()
+            for al in a:
+                s_ = tuple(sorted(al["sites"].items()))
+                ok_ &= s_ not in seen_ and al["thin_mm"] <= a[0]["thin_mm"] + 1e-9 and set(al["sites"]) == set(a[0]["sites"])
+                seen_.add(s_)
+        if not ok_:
+            bad.append("layouts: %s" % {g: [(al["sites"], al["thin_mm"]) for al in a] for g, a in alts.items()})
+        else:
+            got["layouts"] = "%s layouts per group, %d incompatible pairs" % ([len(a) for _, a in sorted(alts.items())], len(badp))
         # degrade
         U, G, code, _ = run(root, "degrade", DEG_ROWS, fan("lanes", DEG), bad, fail=True)
         R = record(U)
@@ -151,7 +191,8 @@ def main(argv):
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s" % (got["stack"], got["guard"], got["degrade"]))
+    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s; issue 229: %s; %s" % (
+        got["stack"], got["guard"], got["degrade"], got.get("join"), got.get("layouts")))
     return 0
 
 

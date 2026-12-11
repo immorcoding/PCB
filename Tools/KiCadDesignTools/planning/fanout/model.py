@@ -249,6 +249,47 @@ class Lp:
         self.lo.append(lo), self.hi.append(hi)
 
     def solve(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
+        """Issue 229: with `lazy` (a callable x -> [rows]: the clashes of the solution as rows "at most one") the rows
+        are added and the model solved again until the solution has none, LAZY_ROUNDS times at most; what is left then
+        is taken out by `lazy_fix` (x -> x). The rounds, rows and seconds add up in self.lazy_stats."""
+        lazy = getattr(self, "lazy", None)
+        x, info = self._solve1(limit, seed, threads, abs_gap, hard, presolve)
+        if lazy is None or x is None:
+            return x, info
+        st = self.__dict__.setdefault("lazy_stats", {"calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0, "fixed": 0, "max_rounds": 0})
+        st["calls"] += 1
+        n_ = 0
+        t_end = time.time() + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this
+        while n_ < getattr(self, "lazy_rounds", LAZY_ROUNDS):    # (issue 232: [caps] rounds_max)
+            rows = lazy(x)
+            if not rows:
+                break
+            for terms in rows:                               # a list of terms ("at most one") or (terms, hi) (issue 232)
+                if isinstance(terms, tuple):
+                    self.con(terms[0], -INF, terms[1])
+                else:
+                    self.con(terms, -INF, 1.0)
+            st["rows"] += len(rows)
+            n_ += 1
+            left = t_end - time.time()
+            if left < 2.0:
+                break
+            x2, i2 = self._solve1(min(float(limit), left), seed, threads, abs_gap, hard, presolve)
+            st["seconds"] = round(st["seconds"] + i2["seconds"], 1)
+            if x2 is None:
+                break
+            x, info = x2, i2
+        st["rounds"] += n_
+        st["max_rounds"] = max(st["max_rounds"], n_)
+        fix = getattr(self, "lazy_fix", None)
+        if fix is not None and lazy(x):
+            x, k = fix(x)
+            st["fixed"] += k
+            if k and "objective" in info:
+                info = dict(info, objective=-float(np.dot(self.obj, x)))
+        return x, info
+
+    def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
@@ -293,6 +334,21 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
+def backoff_action(P, ball, real_lost, keys, seen):
+    """Issue 232 round 3: what the back-off does with the culprits of a lost ball: "penalty" (BEST_EFFORT_PEN of a part
+    in the count) for a best-effort small supply's way out the first time each (ball, culprit type) comes up, with
+    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a placeholder, a pair, a culprit type
+    already penalised for that ball, or best_effort = "ban": round 2's back-off)."""
+    if P.caps.get("best_effort", "cost") != "cost" or not real_lost:
+        return "ban"
+    if ball.kind != "track" or not getattr(ball, "small", False) or getattr(ball, "must", False):
+        return "ban"
+    return "ban" if any(seen[k] for k in keys) else "penalty"
+
+
+BEST_EFFORT_PEN = 0.75  # issue 232 round 3: the part of a part's count a culprit of a best-effort track's way out pays
+LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
+LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
                         # it wins a tie with another ball for a site, never two balls
 PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
@@ -926,6 +982,9 @@ def cap_fix(C, chosen):
     "closed": {site: frozenset(nets it may hold)}, "layer": the capacitors' copper layer, "blocked": {edge} of that
     layer no track may take}."""
     fix = {"must": set(), "closed": {}, "layer": C.layer, "blocked": set()}
+    if getattr(C, "two_step", None):                         # issue 232: the chosen parts with their settled geometry
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        parts.realise(C, list(chosen))
     for k in chosen:
         r = C.cands[k]
         T = C.types[r["type"]]
@@ -1434,6 +1493,20 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
+    LA = getattr(B, "_lane_alts", None) if caps is not None and not quick and lfix is not None else None    # issue 229
+    alt_of, ysel = {}, {}                                    # ball -> group with layouts; (group, i) -> selector
+    if LA is not None:
+        lfix = LA["base_fix"]
+        for gid, alts in LA["alts"].items():
+            for n in alts[0]["sites"]:
+                alt_of[n] = gid
+            row = []
+            for i in range(len(alts)):
+                ysel[gid, i] = M.var(integer=True, gain=-LANE_ALT_COST if i else 0.0)
+                row.append((ysel[gid, i], 1.0))
+            M.con(row, 1.0, 1.0)
+        for (g1, i1), (g2, i2) in sorted(LA["bad"]):
+            M.con([(ysel[g1, i1], 1.0), (ysel[g2, i2], 1.0)], -INF, 1.0)
     if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part;
         # issue 220 (A1): every via-only ball takes part (not only a rail's), with "at least one" when the count without
         # capacitors gave it a via (B._wayout, _caps); (A2) so does each real signal ball that count gave a via site, and
@@ -1482,7 +1555,11 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 a[b.name, s] = M.var(integer=True, gain=1.0)
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
-                if lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
+                if b.name in alt_of:                         # issue 229: its via where the chosen layout has it
+                    alts = LA["alts"][alt_of[b.name]]
+                    M.con([(a[b.name, s], 1.0)] + [(ysel[alt_of[b.name], i], -1.0) for i, al in enumerate(alts)
+                                                   if tuple(al["sites"].get(b.name, ())) == s], 0.0, 0.0)
+                elif lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
                     M.lb[a[b.name, s]] = M.ub[a[b.name, s]] = 1.0 if tuple(lfix["balls"][b.name]["site"]) == s else 0.0
             M.con(row, -INF, 1.0)
     by = collections.defaultdict(list)
@@ -1508,6 +1585,12 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
     for s, terms in site_terms.items():
         M.con(terms, -INF, 0.0 if lfix is not None and (s in lfix["free"] or s in lmid) else 1.0)
+    if LA is not None:                                       # issue 229: a layout's free sites only when it is chosen
+        for (gid, i), y in sorted(ysel.items()):
+            al = LA["alts"][gid][i]
+            for s in sorted(set(al["free"]) | lane_mids(B, {"nodes": al["nodes"], "free": al["free"]}), key=str):
+                if site_terms.get(s) and not (s in lfix["free"] or s in lmid):
+                    M.con(site_terms[s] + [(y, 1.0)], -INF, 1.0)
     _one_side(M, B, site_terms, u, a, wv)                    # issue 196
     B._pinch = P.solve["pinch"]
     if caps is None:
@@ -1536,6 +1619,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
+        if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
+            _lazy_hooks(M, caps, cv, set(fix), held)
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
         M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(ghost)
@@ -1555,9 +1640,29 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             _neck_pairs(M, B, site_terms, u, u, a, wv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
+        if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
+            acc = caps.__dict__.setdefault("lazy_total", {"models": 0, "calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0,
+                                                          "fixed": 0, "max_rounds": 0, "cons_last": 0})
+            st = M.lazy_stats
+            acc["models"] += 1
+            for k_ in ("calls", "rounds", "rows", "fixed"):
+                acc[k_] += st[k_]
+            acc["seconds"] = round(acc["seconds"] + st["seconds"], 1)
+            acc["max_rounds"] = max(acc["max_rounds"], st["max_rounds"])
+            acc["cons_last"] = len(M.lo)
+            info["lazy"] = dict(st)
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
+    pick = {}
+    if LA is not None and x is not None:                     # issue 229: the layouts chosen; the plan follows them
+        pick = {gid: next(i for i in range(len(alts)) if x[ysel[gid, i]] > 0.5) for gid, alts in LA["alts"].items()}
+        B._small, B._lane_record = lanes.apply_alts(LA["planner"], LA["fix"], LA["record"], LA["alts"], pick)
+        B._lane_choice = {"chosen": {str(k): v for k, v in sorted(pick.items()) if v},
+                          "layouts": {str(k): len(v) for k, v in sorted(LA["alts"].items())},
+                          "groups": {str(k): LA["alts"][k][0]["recs"][0]["lead"] for k in sorted(LA["alts"])}}
+        B._lane_alts = None                                  # decided with the parts; the back-off keeps it
+        lfix = B._small
     for n in sorted(lfix["on_lead"]) if lfix is not None and x is not None else ():      # issue 211: on its lead's via
         if lfix["balls"][n]["join"] in got:
             got[n] = tuple(lfix["balls"][n]["site"])
@@ -1572,6 +1677,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
 
 
 WAYOUT_GAIN = 100.0     # issue 220: a required placeholder's via site in the placing model's count (a part weighs 1-2)
+LANE_ALT_COST = 2.0     # issue 229: a lane layout other than the plan's first ([cost] units, a part is [cost] cap)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
 KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
@@ -1670,6 +1776,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     for k in keys:                                           # lanes earns KEEP_BONUS more (it stays unless that costs a part)
         if k in kept:
             wk[k] += KEEP_BONUS
+    pen = getattr(C, "_pen", None) or {}                     # issue 232 round 3: a best-effort track's culprits
+    for k in keys:
+        if k in pen:
+            wk[k] *= 1.0 - pen[k]
     count = [(cv[k], wk[k]) for k in keys]
     M.obj = [0.0] * len(M.obj)
     for k in keys:
@@ -1792,6 +1902,60 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     return x, info
 
 
+class _ClashSet:
+    """Issue 229: `(j, k) in it` judges the two candidates exactly (caps.clash), for the reports' reasons."""
+    def __init__(self, C):
+        self.C = C
+
+    def __contains__(self, jk):
+        from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+        a, b = self.C.cands[jk[0]], self.C.cands[jk[1]]
+        if abs(a["centre"][0] - b["centre"][0]) > 4.0 or abs(a["centre"][1] - b["centre"][1]) > 4.0:
+            return False
+        return caps_.clash(a, b, self.C.part_gap)
+
+
+def _lazy_hooks(M, C, cv, forced=(), held=None):
+    """Issue 229: M.lazy / M.lazy_fix for the placing model with [caps] part_gap (no clash rows built beforehand): the
+    clashing pairs of a solution's parts (caps.lazy_clashes) each become a clique row of the two parts' types' candidates
+    round them (caps.lazy_clique); still clashing after the rounds, the lighter of two (not a forced one) is taken out."""
+    from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+    if getattr(C, "two_step", None):                        # issue 232: step 2 (geometry) and its feedback
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        return parts.hooks(M, C, cv, forced, held)
+    by_type = collections.defaultdict(list)
+    for k in cv:
+        by_type[C.cands[k]["type"]].append(k)
+
+    def rows(x):
+        ch = [k for k, v in cv.items() if x[v] > 0.5]
+        out, seen = [], set()
+        for j, k in caps_.lazy_clashes(C, ch):
+            pool = set(by_type[C.cands[j]["type"]]) | set(by_type[C.cands[k]["type"]])
+            cl = tuple(sorted(caps_.lazy_clique(C, j, k, pool)))
+            if cl not in seen:
+                seen.add(cl)
+                out.append([(cv[q], 1.0) for q in cl])
+        return out
+
+    def fix(x):
+        x = np.array(x, dtype=float)
+        n_ = 0
+        while True:
+            ch = [k for k, v in cv.items() if x[v] > 0.5]
+            bad = caps_.lazy_clashes(C, ch)
+            if not bad:
+                return x, n_
+            j, k = bad[0]
+            if j in forced or k in forced:
+                drop = k if j in forced else j
+            else:
+                drop = k if cap_weight(C, k) <= cap_weight(C, j) else j
+            x[cv[drop]] = 0.0
+            n_ += 1
+    M.lazy, M.lazy_fix = rows, fix
+
+
 def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
     net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and placeholders' via variables
@@ -1813,22 +1977,26 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     straight = getattr(C, "straight", False)
     per_via = collections.defaultdict(list)
     by_cell = collections.defaultdict(list)
+    two = bool(getattr(C, "two_step", None))                 # issue 232
+    closes = collections.defaultdict(list)                   # (site, the vias it closes) -> the parts that close them
     for t_i, T in enumerate(C.types):
         guard = C.guard.get(t_i)
         mine = []
         for k in T["cands"]:
             if k in banned:
                 continue
-            r = C.cands[k]
+            r = C.cands[k].get("_grid") or C.cands[k]        # (issue 232: the grid record of one realised before)
             if straight and r.get("diag"):                   # issue 220: [caps] diagonal's first, straight solve
                 continue
+            if r.get("diag") and getattr(C, "diag_only", None) is not None and r["type"] not in C.diag_only:
+                continue                                     # issue 229: 45 degrees only for the types left short
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             gt = held.get((gs, T["gnd"]), [])
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
-            var = M.var(integer=True, gain=P.cost["cap"] - r["cost"])
+            var = M.var(integer=True, gain=P.cost["cap"] * (1.0 - (getattr(C, "_pen", None) or {}).get(k, 0.0)) - r["cost"])
             cv[k] = var
             mine.append((var, 1.0))
             if rt:
@@ -1836,7 +2004,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             M.con([(var, 1.0)] + [(v, -1.0) for v in gt], -INF, 0.0)
             for q, allowed in sorted(r["forbid"].items()):
                 other = [(v, 1.0) for v, net in site_net.get(q, []) if net not in allowed]
-                if other:
+                if other and two:                            # issue 232: gathered per site and closed vias (below)
+                    closes[q, tuple(sorted(v for v, _ in other))].append(var)
+                elif other:
                     M.con([(var, 1.0)] + other, -INF, 1.0)
             if rs is not None:
                 per_via[rs, T["rail"], "rail"].append((var, 1.0))
@@ -1845,6 +2015,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
                 by_cell[c].append((var, 1.0))
         if mine:
             M.con(mine, -INF, float(len(T["refs"])))
+    for (q, others), vs in sorted(closes.items()):           # issue 232: n parts that close a site to these vias: one
+        n_ = float(len(vs))                                  # row, sum(parts) + n sum(vias) <= n (at most one via there)
+        M.con([(v, 1.0) for v in vs] + [(o, n_) for o in others], -INF, n_)
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2: a pad block's own vias
         inside = [v for (s, nn), vs in held.items() if nn == net and len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])
                   for v in vs]
@@ -1863,7 +2036,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     # rail via at 11,17, which C40's pad overlapped) were two pads on one rail via.
     touch = collections.defaultdict(list)
     for k, var in cv.items():
-        r = C.cands[k]
+        r = C.cands[k].get("_grid") or C.cands[k]
         T = C.types[r["type"]]
         for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
             for q in (r.get("touch") or {}).get(role, ()):
@@ -1878,22 +2051,47 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
         nb = float(len(tt))
         M.con(per_via.get((s, net, role), []) + tt + [(h, nb)], -INF, float(P.caps["per_via"][role]) + nb)
     shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
-    for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
-        if j in cv and k in cv:
+    zpair = {}
+    prs = caps.pairs(C, P)
+    role_of = getattr(C, "_pair_role", {})
+    for j, k in sorted(prs):                                 # issue 216: two parts on one ground via (caps.pairs)
+        if j in cv and k in cv:                              # (issue 229: or on one rail via)
+            role = role_of.get((j, k), "gnd")
             z = M.var()                                      # both placed: z = 1 frees the squares they share
-            of[j].append((z, 1.0))
-            of[k].append((z, 1.0))
+            zpair[j, k] = z
+            of[j, role].append((z, 1.0))
+            of[k, role].append((z, 1.0))
             for c in sorted(set(C.cands[j]["cells"]) & set(C.cands[k]["cells"])):
                 shared[c].append((z, -1.0))
-            on_site[tuple(C.cands[j]["gnd"]["site"])].append((z, 1.0))
-    for j, zs in sorted(of.items()):                         # its pairs share its one ground via: at most one, and only
+            on_site[role, tuple(C.cands[j][role]["site"])].append((z, 1.0))
+    for (j, role), zs in sorted(of.items()):                 # its pairs share its one ground via: at most one, and only
         M.con(zs + [(cv[j], -1.0)], -INF, 0.0)               # with it placed
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
             M.con(zs, -INF, 1.0)
-    for c, terms in sorted(by_cell.items()):
-        if len(terms) > 1:
-            M.con(terms + shared.get(c, []), -INF, 1.0)
+    if getattr(C, "two_step", None) and not shared:          # issue 232: a cell row once per set of candidates, and not
+        sets = {}                                            # when another cell's row holds them all
+        for c, terms in sorted(by_cell.items()):
+            if len(terms) > 1:
+                sets.setdefault(frozenset(v for v, _ in terms), c)
+        by_el, kept = collections.defaultdict(list), []
+        for s in sorted(sets, key=lambda s: (-len(s), sorted(s))):     # the largest first
+            rare = min(s, key=lambda e: len(by_el[e]))
+            if any(s <= kept[i] for i in by_el[rare]):
+                continue
+            kept.append(s)
+            for e in s:
+                by_el[e].append(len(kept) - 1)
+        for s in kept:
+            M.con([(v, 1.0) for v in sorted(s)], -INF, 1.0)
+        C.cell_rows = {"cells": sum(1 for t in by_cell.values() if len(t) > 1), "rows": len(kept)}
+    else:
+        for c, terms in sorted(by_cell.items()):
+            if len(terms) > 1:
+                M.con(terms + shared.get(c, []), -INF, 1.0)
+    for j, k in sorted(caps.conflicts(C)):                   # issue 229: the clashes outside the clique rows
+        if j in cv and k in cv:
+            M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
     for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
@@ -3427,6 +3625,12 @@ def cap_json(C, k):
                      "v": [round(b.v[0], 6), round(b.v[1], 6)], "half": [round(b.hu, 4), round(b.hv, 4)], "rr": round(b.rr, 4)}
     out = {k_: r[k_] for k_ in ("theta", "pos", "centre", "width", "ring", "far", "dist", "stub", "cost", "guard")}
     out["court"] = [list(p) for p in r["court"]]
+    for k_ in ("crt", "covers"):                             # issue 229: the courtyard itself, a pad over several vias
+        if k_ in r:
+            out[k_] = [list(p) for p in r[k_]]
+    for k_ in ("moved", "move"):                             # issue 232: how far step 2 moved it
+        if k_ in r:
+            out[k_] = r[k_]
     for side in ("rail", "gnd"):
         out[side] = dict(r[side], box=box(r["boxes"][side]))
     return out
@@ -3442,6 +3646,9 @@ def cap_result(P, B, C, rec, raw):
     placing model stopped at its limit). A type without any candidate: "site" with what took its positions."""
     rec = rec or {"chosen": [], "given": {}, "ban_for": {}, "rounds": [], "baseline": None, "seconds": 0.0}
     chosen = list(rec["chosen"])
+    if getattr(C, "two_step", None):                         # issue 232: the placed parts as settled (step 2)
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        parts.realise(C, chosen)
     given = {int(k): n for k, n in rec["given"].items()}
     ban_for = {int(k): n for k, n in rec["ban_for"].items()}
     vias = {}
@@ -3458,6 +3665,7 @@ def cap_result(P, B, C, rec, raw):
         cells |= set(r["cells"])
     placed, nots = [], []
     prs = caps.pairs(C, P)                                   # issue 216
+    clash = _ClashSet(C) if getattr(C, "lazy", False) else caps.conflicts(C)     # issue 229: judged exactly, pair by pair
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -3502,9 +3710,10 @@ def cap_result(P, B, C, rec, raw):
                 why["site"] = "no via of %s at %s" % (T["rail"] if r_off else T["gnd"], list(rs if r_off else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
-            if set(r["cells"]) & cells and (not prs or any(set(r["cells"]) & set(C.cands[j]["cells"]) and (min(j, k), max(j, k))
-                                                           not in prs for j in chosen)):   # issue 216: a pair's partner
-                why["room"] = "another capacitor"
+            if (set(r["cells"]) & cells and (not prs or any(set(r["cells"]) & set(C.cands[j]["cells"]) and (min(j, k), max(j, k))
+                                                            not in prs for j in chosen))) or \
+                    any((min(j, k), max(j, k)) in clash and (min(j, k), max(j, k)) not in prs for j in chosen):   # issue 216: a pair's partner
+                why["room"] = "another capacitor"                # (issue 229: or a clash without a common point)
             else:
                 held = [q for q, allowed in r["forbid"].items() if q in vias and vias[q] not in allowed]
                 if held:
@@ -3530,14 +3739,24 @@ def cap_result(P, B, C, rec, raw):
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if "diagonal" in rec:                                    # issue 220
         out["diagonal"] = rec["diagonal"]
+    if getattr(C, "two_step", None):                         # issue 232: step 1's counts per part, step 2's, the feedback
+        out["two_step"] = _two_step_report(P, C, chosen, cand_ref)
+    if getattr(C, "exact", False):                           # issue 229
+        out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
+        out["clash"] = dict(getattr(C, "index_stats", None) or {}, lazy=getattr(C, "lazy_total", None), cap=getattr(C, "cap_stats", None))
+        per = sorted(len(T["cands"]) for T in C.types for _ in T["refs"])    # the candidates per part
+        vps = sorted(len({(tuple(C.cands[k]["rail"]["site"]) if C.cands[k]["rail"]["site"] is not None else None,
+                           tuple(C.cands[k]["gnd"]["site"])) for k in T["cands"]}) for T in C.types for _ in T["refs"])
+        out["cands_per_part"] = {"min": per[0], "median": per[len(per) // 2], "max": per[-1], "total": len(C.cands),
+                                 "via_pairs_min": vps[0], "via_pairs_median": vps[len(vps) // 2], "via_pairs_max": vps[-1]} if per else {}
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
-    if rec.get("backoff") == "path":                         # issue 186, second round
-        out["backoff"] = "path"
+    if rec.get("backoff") in ("path", "local"):              # issue 186, second round (issue 232: its real value)
+        out["backoff"] = rec["backoff"]
         out["keep_exit"] = len(rec.get("keep_exit", {}))
         if "placeholders" in rec:
             out["placeholders"] = rec["placeholders"]
@@ -3547,6 +3766,88 @@ def cap_result(P, B, C, rec, raw):
             d["tried"] = n
             if d["why"] == "ball":
                 d["text"] += " (%d position%s of its type banned for balls)" % (n, "" if n == 1 else "s")
+    return out
+
+
+def _two_step_report(P, C, chosen, cand_ref):
+    """Issue 232: per type step 1's counts (raw, after the Pareto pick, after grounds_max, kept) with their min / median /
+    max over the parts; per placed part its sites, orientation, both reach distances (grid and final) and how far step 2
+    moved it; the feedback (rows, sizes, parts taken out) and step 2's solves; the stubs drawn (median / max, supply and
+    ground: the length outside the pad, and the pad edge to via edge distance)."""
+    def mmm(v):
+        v = sorted(v)
+        return {"min": v[0], "median": v[len(v) // 2], "max": v[-1]} if v else {}
+    per = {k: [] for k in ("raw", "pareto", "grounds", "kept")}
+    for t_i, T in enumerate(C.types):
+        st = C.topo.get(t_i) or {"raw": 0, "pareto": 0, "grounds": 0, "kept": 0}
+        for _ in T["refs"]:
+            for k in per:
+                per[k].append(st.get(k, 0))
+    placed = []
+    for k in sorted(chosen, key=lambda k: data._ref_key(cand_ref.get(k, "?"))):
+        r = C.cands[k]
+        g = r.get("_grid") or r
+        placed.append({"ref": cand_ref.get(k, "?"), "rail": r["rail"]["site"], "gnd": r["gnd"]["site"], "theta": r["theta"],
+                       "reach_grid": g.get("reach"), "reach": {x: r[x].get("reach") for x in ("rail", "gnd")},
+                       "kinds": [r["rail"]["kind"], r["gnd"]["kind"]], "moved": r.get("moved", 0.0)})
+    stubs = {x: sorted(r[x]["len"] for r in (C.cands[k] for k in chosen) if r[x]["kind"] == "stub") for x in ("rail", "gnd")}
+    edge = {x: sorted(r[x].get("reach") or 0.0 for r in (C.cands[k] for k in chosen) if r[x]["kind"] == "stub") for x in ("rail", "gnd")}
+    med = lambda v: (round(v[len(v) // 2], 3), round(v[-1], 3)) if v else None
+    return {"per_part": {k: mmm(v) for k, v in per.items()}, "options": dict(C.two_step, nudge=C.nudge),
+            "feedback": dict(getattr(C, "feedback", None) or {}), "settle": dict(getattr(C, "settle_stats", None) or {}),
+            "placed": placed, "moved": sum(1 for p in placed if p["moved"] > 1e-6),
+            "stub": {"rail": {"n": len(stubs["rail"]), "median_max": med(stubs["rail"]), "edge_median_max": med(edge["rail"])},
+                     "gnd": {"n": len(stubs["gnd"]), "median_max": med(stubs["gnd"]), "edge_median_max": med(edge["gnd"])}},
+            "notice": P.caps.get("_notice"), "cell_rows": getattr(C, "cell_rows", None)}
+
+
+def _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for):
+    """Issue 229: each supply via that carries two parts (the last resort) with its reason: per part, how many of its
+    type's candidates off that via are free with every other part and via as placed (its own vias there, no clash or
+    common point with another part, per_via room, no other net's via on a site it closes). None free: "no other
+    position"; some: the placing model's cost step (cap_share) found no better count without it, or ran out of time."""
+    used = collections.Counter()
+    for j in chosen:
+        r = C.cands[j]
+        if r["rail"]["site"] is not None:
+            used[tuple(r["rail"]["site"]), "rail"] += 1
+        used[tuple(r["gnd"]["site"]), "ground"] += 1
+    at = collections.defaultdict(list)
+    for j in chosen:
+        if C.cands[j]["rail"]["site"] is not None:
+            at[tuple(C.cands[j]["rail"]["site"])].append(j)
+    out = []
+    for s, ks in sorted(at.items()):
+        if len(ks) < 2:
+            continue
+        rec = {"via": list(s), "refs": sorted(cand_ref.get(k, "?") for k in ks), "free": {}}
+        for k in ks:
+            T = C.types[C.cands[k]["type"]]
+            others = [j for j in chosen if j != k]
+            cells = set()
+            for j in others:
+                cells |= set(C.cands[j]["cells"])
+            free = 0
+            for q in T["cands"]:
+                r = C.cands[q]
+                rs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None
+                gs = tuple(r["gnd"]["site"])
+                if q in ban_for or rs == s:
+                    continue
+                if (rs is not None and vias.get(rs) != T["rail"] and not r.get("signal")) or vias.get(gs) != T["gnd"]:
+                    continue
+                if (rs is not None and used[rs, "rail"] >= P.caps["per_via_free"]["rail"]) or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
+                    continue
+                if any(qq in vias and vias[qq] not in al for qq, al in r["forbid"].items()):
+                    continue
+                if any((set(r["cells"]) & set(C.cands[j]["cells"]) or (min(j, q), max(j, q)) in clash) and (min(j, q), max(j, q)) not in prs
+                       for j in others):
+                    continue
+                free += 1
+            rec["free"][cand_ref.get(k, "?")] = free
+        rec["text"] = "no other position for %s" % " / ".join(r_ for r_, n in sorted(rec["free"].items()) if not n) \
+            if any(not n for n in rec["free"].values()) else "free positions %s: kept by the count (cap_share in the cost step)" % rec["free"]
+        out.append(rec)
     return out
 
 
@@ -3572,12 +3873,14 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
     prs = caps.pairs(C, P)                                   # issue 216
+    clash = _ClashSet(C) if getattr(C, "lazy", False) else caps.conflicts(C)     # issue 229: judged exactly, pair by pair
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:
             continue
         T = C.types[t_i]
         caps_n, via_n = collections.Counter(), collections.Counter()
+        vp = {}                                              # issue 229: per via pair, what took it
         n_c = no_via = free = 0
         for k in T["cands"]:
             if k in ban_for:
@@ -3592,6 +3895,9 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                     continue
                 if box is None or C.cands[j].get("court_box") is None or box.meets(C.cands[j]["court_box"]) or set(r["cells"]) & set(C.cands[j]["cells"]):
                     hit.add(cand_ref.get(j, "?"))
+            for j in chosen:                                 # issue 229: a clash without a common point
+                if (min(j, k), max(j, k)) in clash and (min(j, k), max(j, k)) not in prs:
+                    hit.add(cand_ref.get(j, "?"))
             for (s, role), lim in (((rs, "rail"), P.caps["per_via"]["rail"]), ((gs, "ground"), P.caps["per_via"]["ground"])):
                 if len(use.get((s, role), [])) >= lim:
                     hit |= {cand_ref.get(j, "?") for j in use[s, role]}
@@ -3605,9 +3911,19 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
             caps_n.update(hit)
             via_n.update(vh)
             free += not hit and not vh and own
+            e = vp.setdefault((rs, gs), {"rail": list(rs) if rs else None, "gnd": list(gs), "n": 0, "free": 0, "parts": set(),
+                                         "vias": set(), "no_via": 0})
+            e["n"] += 1
+            e["free"] += not hit and not vh and own
+            e["parts"] |= hit
+            e["vias"] |= vh
+            e["no_via"] += not own
         top = lambda c: [k for k, _ in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))]
         d["alone"] = alone.get(str(t_i))
         d["blockers"] = {"candidates": n_c, "caps": top(caps_n)[:8], "vias": top(via_n)[:8], "no_via": no_via, "free": free}
+        if getattr(C, "exact", False):                       # issue 229: each via pair of its candidates and what took it
+            d["via_pairs"] = [dict(e, parts=sorted(e["parts"]), vias=sorted(e["vias"]))
+                              for _, e in sorted(vp.items(), key=lambda kv: (-kv[1]["free"], len(kv[1]["parts"]) + len(kv[1]["vias"]), str(kv[0])))]
 
 
 def placeholders(P, B, raw, rec, kept, limit, more=()):
@@ -4136,6 +4452,20 @@ def _lanes_first(P, B, share, limit, out):
                thin=sum(1 for r in fix["balls"].values() if r.get("nodes") and r["thin"] is None),
                thin_mm=round(sum(ln["thin_mm"] for g in live for ln in g["lanes"]), 3),
                mm=round(sum(ln["mm"] for g in live for ln in g["lanes"]), 3), count=c0["out"])
+    B._lane_alts = None
+    C_ = getattr(B, "cap_cands", None)
+    if B._small is not None and C_ is not None and getattr(C_, "exact", False) and res.get("planner") is not None:
+        # issue 229: each group still planned with up to lanes.ALTS layouts; the placing model with the parts picks one
+        t_a = time.time()
+        alts, bad = lanes.alternatives(res["planner"], R)
+        alts = {g: a for g, a in alts.items() if len(a) > 1}
+        bad = {p for p in bad if p[0][0] in alts and p[1][0] in alts}
+        if alts:
+            B._lane_alts = {"alts": alts, "bad": bad, "planner": res["planner"], "fix": fix, "record": R,
+                            "base_fix": lanes.base_without(res["planner"], fix, R, sorted(alts))}
+        rec["alternatives"] = {"groups": {str(g): len(a) for g, a in sorted(alts.items())}, "incompatible": len(bad),
+                               "seconds": round(time.time() - t_a, 1)}
+        _say("lane layouts: %s" % rec["alternatives"])
     return rec, placed, pinfo, (raw1, c1)
 
 
@@ -4337,7 +4667,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     t0 = time.time()
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
-    base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+    base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count before the parts")
     base = {n for n in want if is_out(base_raw, n)}
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the placeholders)
     if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
@@ -4459,6 +4789,24 @@ def cap_refs(C, chosen):
     return out
 
 
+def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
+    """Issue 232 round 3: a count whose answer later steps hold (B._wayout's real sites, the via need's sites): one that
+    stopped at its time limit (not proven) is tried once more at RETRY x its limit and the better (more balls out) kept;
+    the info gets "retry" with both. -> raw, info (as assign)."""
+    raw, info = assign(P, B, share, set(placed), limit, True, plan, fixed)
+    if raw is not None and (info or {}).get("status") == 0:
+        return raw, info
+    n_out = lambda r_: sum(1 for x in (r_ or {}).values() if x and x.get("layer"))
+    _say("%s: %s in %.0f s, once more with %.0f s" % (what, "nothing" if raw is None else "not proven", limit, RETRY * limit))
+    raw2, info2 = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)
+    first = {"status": (info or {}).get("status"), "out": n_out(raw) if raw is not None else None, "limit": limit}
+    if raw2 is not None and (raw is None or n_out(raw2) >= n_out(raw)):
+        raw, info = raw2, info2
+    if info is not None:
+        info = dict(info, retry={"first": first, "limit": RETRY * limit})
+    return raw, info
+
+
 def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, raws=None):
     """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
     has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
@@ -4474,13 +4822,35 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, r
         mv = _need_room(B, raw_real)                         # issue 228
         if mv:
             fixed["move"] = set(mv)
-        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
-        if raw2 is None:                                     # issue 228 (round 4 follow-up): not dropped because the
-            _say("placeholders' count: nothing in %.0f s, once more with %.0f s" % (limit, RETRY * limit))    # machine
-            raw2, _ = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)                     # was busy
+        raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
+        n_out = lambda r_: sum(1 for n in ghosts if ((r_ or {}).get(n) or {}).get("layer"))
+        stat = {"limit": round(float(limit), 1), "status": (i2 or {}).get("status") if raw2 is not None else None,
+                "seconds": (i2 or {}).get("seconds"), "out": n_out(raw2) if raw2 is not None else None}
+        if raw2 is None or (i2 or {}).get("status") != 0:
+            # issue 228 (round 4 follow-up): not dropped because the machine was busy; issue 232 round 3: a count that
+            # stopped at its time limit is no answer either (r1 / r2: 53 of 249 at 90 s, optimal in 73-78 s on a quiet
+            # machine; the placeholders' watch and M24's via need were lost silently): once more, the better kept
+            _say("placeholders' count: %s in %.0f s, once more with %.0f s" % (
+                "nothing" if raw2 is None else "stopped at %d (not proven)" % stat["out"], limit, RETRY * limit))
+            raw3, i3 = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)
+            stat["retry"] = {"limit": round(float(RETRY * limit), 1), "status": (i3 or {}).get("status") if raw3 is not None else None,
+                             "seconds": (i3 or {}).get("seconds"), "out": n_out(raw3) if raw3 is not None else None}
+            if raw3 is not None and (raw2 is None or (i3 or {}).get("status") == 0 or n_out(raw3) >= n_out(raw2)):
+                raw2, i2 = raw3, i3
+        stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
+        B.__dict__.setdefault("_ghost_stats", []).append(stat)
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
+    if raw2 is not None and not stat["proven"]:              # issue 232 round 3: stopped short at both limits
+        if P.solve.get("unknown", "stop") != "go":
+            raise data.FanError("%s: the placeholders' count (model._ghost_count, before the parts' placing: the "
+                                "placeholders' watch and the via need hang on it) stopped at its time limit in %.0f s and "
+                                "in %.0f s without proving its count (%d out); a run on it is degraded, so the assign step "
+                                "stops ([solve] unknown = \"go\" goes on, listed as a failure; or a longer [solve] time)" % (
+                                    B.ref, limit, RETRY * limit, n_out(raw2)))
+        B._ghost_unknown = True
+        _say("placeholders' count: not proven in %.0f s either: unknown ([solve] unknown = \"go\"), %d kept" % (RETRY * limit, n_out(raw2)))
     if raw2 is None:
         # the steps after it (the placeholders' watch in the parts' placing, the via need of _pad_crossers) would go on
         # without it, silently worse (issue 228, rd2): stop, unless [solve] unknown = "go" (then said in the product
@@ -4558,7 +4928,7 @@ def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
                     mv.setdefault(held[tuple(c)], list(c))
         if mv:
             fixed["move"] = set(mv)
-        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
+        raw2, _ = _count_proven(P, B, share, placed, limit, plan, fixed, "via need's count")     # issue 232 round 3
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
@@ -4728,6 +5098,11 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         t_ = time.time()
         C.straight = straight
         warm = runs[0][0][5]["chosen"] if runs else ()
+        if runs and getattr(C, "exact", False):              # issue 229: the turns only for the parts left unplaced
+            n_t = collections.Counter(C.cands[k]["type"] for k in warm)
+            C.diag_only = {t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"])}
+            if not C.diag_only:                              # every part placed straight: nothing to turn
+                break
         res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
         placed, pinfo, plan, raw_c, counted, rec = res
         B.cap_fix = cap_fix(C, rec["chosen"])
@@ -4736,9 +5111,11 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
              "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
         runs.append((res, n))
     C.straight = False
+    if len(runs) == 1:                                       # issue 229: nothing left to turn
+        runs.append(runs[0])
     (s_res, s_n), (d_res, d_n) = runs
     ph = lambda n: -1 if n["placeholders"] is None else n["placeholders"]
-    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"]
+    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"] and d_res is not s_res
     res = d_res if better else s_res
     refs = cap_refs(C, d_res[5]["chosen"])
     res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
@@ -4763,7 +5140,9 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
     glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
     gsite, graw = {}, {}
-    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
+    B._ghost_stats = []                                      # issue 232 round 3: the count before the parts gets the full
+    gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
+    gstat0 = (getattr(B, "_ghost_stats", None) or [None])[0]  # [solve] time (glim, 90 s, cut it short in r1 / r2)
     if gbase is None:                                        # no count of them in time: the placeholders are not watched
         ghosts, gbase = [], set()
     # issue 228: a required ball whose pad-layer way out would cross a pair's unit leaves by a via and an inner layer;
@@ -4774,7 +5153,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     if need:
         B._via_need = set(need)
         if any(B.balls[n].kind == "signal" for n in need):  # a real one: the real count again
-            base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+            base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count again")
             base = {n for n in want if is_out(base_raw, n)}
         got_ = _need_sites(P, B, share, glim, placed0, plan0, graw.get("raw") or base_raw, base_info.get("ties", []),
                            [n for n in need if n in set(ghosts)])
@@ -4867,6 +5246,29 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             row["nearest"] = True
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
+        bx_ = B.balls[X]
+        if backoff_action(P, bx_, bool(lost), [(X, C.cands[k]["type"]) for k in culprit], seen) == "penalty":
+            # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
+            # count the first time (a required ball, a placeholder or a pair still bans); the same culprit type for the
+            # same ball again: the ban below (r4: eight rounds of penalties on the same three candidates, K321)
+            for k in culprit:
+                seen[X, C.cands[k]["type"]] += 1
+            pen = C.__dict__.setdefault("_pen", {})
+            r_ = base_raw.get(X) or {}
+            usable, closes = _usable(B, C, X, [k for k in chosen if k not in ban], r_.get("layer") == C.layer)
+            for k in culprit:                                # (r3: one candidate penalised, the part moved next to it and
+                for j in C.types[C.cands[k]["type"]]["cands"]:     # closed the ball again three rounds running): every
+                    if usable and all(closes(j, q) for q in usable):     # one of its type that closes all the sites
+                        ban.add(j)                           # the ball can still use
+            for k in ban:
+                pen[k] = BEST_EFFORT_PEN
+            row.update(banned=[], penalised=sorted(ban))
+            others = [k for k in chosen if k not in ban]
+            placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+            placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
+            row["after"] = len(chosen)
+            row["seconds"] = round(time.time() - t_r, 1)
+            continue
         r_ = base_raw.get(X) or {}
         rest = [k for k in chosen if k not in ban]
         usable, closes = _usable(B, C, X, rest, r_.get("layer") == C.layer)
@@ -4924,11 +5326,13 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
-           "backoff": "path", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "backoff": P.caps["backoff"], "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
            "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}
+        if gstat0 is not None:                               # issue 232 round 3: that count's status, seconds, retry
+            rec["placeholders"]["count"] = gstat0
     if getattr(B, "_ghost_unknown", False):                  # issue 228 (round 4 follow-up): [solve] unknown = "go"
         rec["placeholders"] = {"unknown": True}
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}

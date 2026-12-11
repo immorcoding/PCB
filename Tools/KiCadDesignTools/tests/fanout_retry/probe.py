@@ -47,6 +47,23 @@ model.assign = stand_in([None, None])
 B = board({"G1": "nc"})
 r = model._ghost_count(types.SimpleNamespace(solve={"unknown": "go"}), B, 2, 0.01, [], None, {}, [])
 out["go"] = {"got": r, "unknown": getattr(B, "_ghost_unknown", False), "limits": list(calls)}
+# 5. issue 232 round 3: the count stopped at its limit with a poor answer (not proven): once more, the better kept
+calls.clear()
+lim1 = ({"G1": {"layer": "L1", "site": [1, 1]}, "G2": {"layer": None}}, {"status": 1, "seconds": 0.01})
+lim2 = ({"G1": {"layer": "L1", "site": [1, 1]}, "G2": {"layer": "L4", "site": [2, 2]}}, {"status": 0, "seconds": 0.02})
+model.assign = stand_in([lim1, lim2])
+P = types.SimpleNamespace(solve={"unknown": "stop"})
+B = board({"G1": "nc", "G2": "nc"})
+got5 = model._ghost_count(P, B, 2, 0.01, [], None, {}, [])
+out["limited"] = {"got": sorted(got5), "limits": list(calls), "proven": B._ghost_stats[-1]["proven"]}
+# 6. stopped at both limits without proof: the assign step stops, naming the solve
+calls.clear()
+model.assign = stand_in([lim1, lim1])
+try:
+    model._ghost_count(P, board({"G1": "nc", "G2": "nc"}), 2, 0.01, [], None, {}, [])
+    out["limited_stop"] = None
+except data.FanError as e:
+    out["limited_stop"] = {"limits": list(calls), "named": "_ghost_count" in str(e) and "without proving" in str(e)}
 # 4. the placeholders' level stopped at its limit with a gap: once more, the better answer kept and recorded
 calls.clear()
 model._ghost_room = lambda P, B, raw, ghosts: ({}, [])
