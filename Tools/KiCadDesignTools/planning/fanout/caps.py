@@ -42,6 +42,15 @@ that ball leave by that site).
 Issue 216: [caps] gap may be a table per package (data.gap_of: each part's squares reach its own gap less half the
 smallest, so two parts' squares keep the larger of their two gaps); with [caps] pair, `pairs` lists the candidates of
 two parts that may share one ground via although their squares meet (the placing model lets them).
+
+Issue 229, [caps] part_gap: the parts apart exactly instead of the squares. Each candidate carries its footprint's own
+courtyard ("crt", "crt_box") and its region as closed boxes ("xb", _xboxes: the courtyard grown by CRT_MIN / 2, a pad by
+part_gap / 2 where that reaches beyond it, each stub piece by half the clearance); two clash when a box of one meets one
+of the other (`clash`), and `reindex` gives every candidate its `cells`: the rows (cliques) at the corners where two
+boxes meet, which cover every clash and nothing else. An 0603 pad may stand over two or four via sites of its net
+("covers"); with pair = true and per_via rail >= 2, `pairs` offers two parts on one rail via too; the stubs into a
+shared via at least SHARE_ANGLE apart; the stub as wide as the pad's narrow side when stub_width is not written; [caps]
+far weighs cap_far per package; a yielding block of several pieces is judged piece by piece (YieldBlock).
 """
 import collections, heapq, math, time
 
@@ -347,10 +356,11 @@ def _xboxes(rec, g, clr):
     for k in ("rail", "gnd"):
         path = rec[k]["path"] or []
         for a, b in zip(path, path[1:]):
-            n = max(1, int(math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / STUB_PIECE - 1e-9)))
-            for i in range(n):
-                p = (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
-                q = (a[0] + (b[0] - a[0]) * (i + 1) / n, a[1] + (b[1] - a[1]) * (i + 1) / n)
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            n = 1 if abs(dx) < EPS or abs(dy) < EPS else max(1, int(math.ceil(math.hypot(dx, dy) / STUB_PIECE - 1e-9)))
+            for i in range(n):                               # (a piece on the axes is one box: exact)
+                p = (a[0] + dx * i / n, a[1] + dy * i / n)
+                q = (a[0] + dx * (i + 1) / n, a[1] + dy * (i + 1) / n)
                 out.append((min(p[0], q[0]) - r, min(p[1], q[1]) - r, max(p[0], q[0]) + r, max(p[1], q[1]) + r))
     return [tuple(round(v, 6) for v in bx) for bx in out]
 
@@ -375,43 +385,54 @@ def reindex(C):
     in one row clash, as with the squares before). C.index_stats: boxes, points, rows, seconds."""
     import numpy as np
     t0 = time.time()
-    boxes = [(k, bx) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
+    own = [(k, bx) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
+    if not own:
+        for r in C.cands:
+            r["cells"] = []
+        C.index_stats = {"candidates": len(C.cands), "boxes": 0, "points": 0, "rows": 0, "entries": 0, "seconds": 0.0}
+        return C.index_stats
+    K = np.array([k for k, _ in own])
+    X0, Y0, X1, Y1 = (np.array([bx[i] for _, bx in own]) for i in range(4))
     BK = 0.5
+    tol = 1e-7
+    G0, G1 = np.floor(X0 / BK).astype(int), np.floor(X1 / BK).astype(int)
+    H0, H1 = np.floor(Y0 / BK).astype(int), np.floor(Y1 / BK).astype(int)
     grid = collections.defaultdict(list)
-    for i, (k, bx) in enumerate(boxes):
-        for gx in range(int(math.floor(bx[0] / BK)), int(math.floor(bx[2] / BK)) + 1):
-            for gy in range(int(math.floor(bx[1] / BK)), int(math.floor(bx[3] / BK)) + 1):
+    for i in range(len(own)):
+        for gx in range(G0[i], G1[i] + 1):
+            for gy in range(H0[i], H1[i] + 1):
                 grid[gx, gy].append(i)
-    pts = set()
-    for (gx, gy), ids in grid.items():
-        for n_, i in enumerate(ids):
-            ki, a = boxes[i]
-            for j in ids[n_ + 1:]:
-                kj, b = boxes[j]
-                if ki == kj or not _meet(a, b):
-                    continue
-                p = (max(a[0], b[0]), max(a[1], b[1]))
-                if int(math.floor(p[0] / BK)) == gx and int(math.floor(p[1] / BK)) == gy:     # each pair's point once
-                    pts.add((round(p[0], 6), round(p[1], 6)))
-    pts = sorted(pts)
-    members = [set() for _ in pts]
-    if pts:
-        PX = np.array([p[0] for p in pts])
-        PY = np.array([p[1] for p in pts])
+    chunks = []
+    for (gx, gy), ids in grid.items():                      # every two boxes of a bucket at once
+        ids = np.array(ids)
+        if len(ids) < 2:
+            continue
+        a, b = np.triu_indices(len(ids), 1)
+        a, b = ids[a], ids[b]
+        m = (K[a] != K[b]) & (X0[a] <= X1[b] + tol) & (X0[b] <= X1[a] + tol) & (Y0[a] <= Y1[b] + tol) & (Y0[b] <= Y1[a] + tol)
+        px, py = np.maximum(X0[a[m]], X0[b[m]]), np.maximum(Y0[a[m]], Y0[b[m]])
+        mine = (np.floor(px / BK).astype(int) == gx) & (np.floor(py / BK).astype(int) == gy)     # each pair's point once
+        chunks.append(np.stack([px[mine], py[mine]], 1))
+    P_ = np.unique(np.round(np.concatenate(chunks), 6), axis=0) if chunks else np.zeros((0, 2))
+    members = [[] for _ in range(len(P_))]
+    if len(P_):
+        PX, PY = P_[:, 0], P_[:, 1]
+        cx, cy = np.floor(PX / BK).astype(int), np.floor(PY / BK).astype(int)
+        order = np.lexsort((cy, cx))
         pb = collections.defaultdict(list)
-        for i, p in enumerate(pts):
-            pb[int(math.floor(p[0] / BK)), int(math.floor(p[1] / BK))].append(i)
+        for i in order.tolist():
+            pb[int(cx[i]), int(cy[i])].append(i)
         pb = {c: np.array(v) for c, v in pb.items()}
-        for k, bx in boxes:
-            idx = [pb[c] for c in ((gx, gy) for gx in range(int(math.floor(bx[0] / BK)), int(math.floor(bx[2] / BK)) + 1)
-                                   for gy in range(int(math.floor(bx[1] / BK)), int(math.floor(bx[3] / BK)) + 1)) if c in pb]
+        for i in range(len(own)):
+            idx = [pb[c] for c in ((gx, gy) for gx in range(G0[i], G1[i] + 1) for gy in range(H0[i], H1[i] + 1)) if c in pb]
             if not idx:
                 continue
             idx = np.concatenate(idx)
-            m = (PX[idx] >= bx[0] - 1e-7) & (PX[idx] <= bx[2] + 1e-7) & (PY[idx] >= bx[1] - 1e-7) & (PY[idx] <= bx[3] + 1e-7)
-            for i in idx[m].tolist():
-                members[i].add(k)
-    rows = sorted({tuple(sorted(m)) for m in members if len(m) > 1}, key=lambda t: (-len(t), t))
+            m = (PX[idx] >= X0[i] - tol) & (PX[idx] <= X1[i] + tol) & (PY[idx] >= Y0[i] - tol) & (PY[idx] <= Y1[i] + tol)
+            k = int(K[i])
+            for j in idx[m].tolist():
+                members[j].append(k)
+    rows = sorted({tuple(sorted(set(m))) for m in members if len(set(m)) > 1}, key=lambda t: (-len(t), t))
     by_el = collections.defaultdict(list)
     kept = []
     for t in rows:                                           # the largest first: a row inside a kept one is dropped
@@ -427,7 +448,7 @@ def reindex(C):
     for i, (t, _) in enumerate(kept):
         for k in t:
             C.cands[k]["cells"].append(i)
-    C.index_stats = {"candidates": len(C.cands), "boxes": len(boxes), "points": len(pts), "rows": len(kept),
+    C.index_stats = {"candidates": len(C.cands), "boxes": len(own), "points": int(len(P_)), "rows": len(kept),
                      "entries": sum(len(t) for t, _ in kept), "seconds": round(time.time() - t0, 1)}
     C._indexed = len(C.cands)
     return C.index_stats

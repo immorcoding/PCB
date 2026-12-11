@@ -264,9 +264,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # cap_ring (as issue 76); "ban": no such candidate
     part_gap = 0.28                  # (issue 229) mm, the parts apart exactly: no two courtyards (the footprints' own)
                                      # overlap or touch (KiCad's DRC: caps.CRT_MIN), no two pads nearer than this, a stub
-                                     # this far from the other's copper and half of it from its courtyard (caps.clash:
-                                     # the points of a 0.05 lattice inside each part's region, and the pairs that clash
-                                     # without a common point as rows of their own). With it: gap defaults to it,
+                                     # the clearance from another part's stub and out of its courtyard (caps._xboxes:
+                                     # closed boxes, a diagonal stub's in 0.1 mm steps; the placing model's rows are the
+                                     # cliques at the corners where two boxes meet, caps.reindex). With it: gap defaults to it,
                                      # stub_max to 0.4, stub_width to the pad's narrow side (at most 0.254), an 0603
                                      # pad may stand over two or four via sites of its net (their centres in it:
                                      # "covers"), and with pair = true and per_via rail >= 2 two parts may share one
