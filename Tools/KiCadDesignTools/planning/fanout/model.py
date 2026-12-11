@@ -1607,7 +1607,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
         if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
-            _lazy_hooks(M, caps, cv, set(fix))
+            _lazy_hooks(M, caps, cv, set(fix), held)
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
         M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(ghost)
@@ -1898,14 +1898,14 @@ class _ClashSet:
         return caps_.clash(a, b, self.C.part_gap)
 
 
-def _lazy_hooks(M, C, cv, forced=()):
+def _lazy_hooks(M, C, cv, forced=(), held=None):
     """Issue 229: M.lazy / M.lazy_fix for the placing model with [caps] part_gap (no clash rows built beforehand): the
     clashing pairs of a solution's parts (caps.lazy_clashes) each become a clique row of the two parts' types' candidates
     round them (caps.lazy_clique); still clashing after the rounds, the lighter of two (not a forced one) is taken out."""
     from Tools.KiCadDesignTools.planning.fanout import caps as caps_
     if getattr(C, "two_step", None):                        # issue 232: step 2 (geometry) and its feedback
         from Tools.KiCadDesignTools.planning.fanout import parts
-        return parts.hooks(M, C, cv, forced)
+        return parts.hooks(M, C, cv, forced, held)
     by_type = collections.defaultdict(list)
     for k in cv:
         by_type[C.cands[k]["type"]].append(k)

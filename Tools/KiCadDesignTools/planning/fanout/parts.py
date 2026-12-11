@@ -41,6 +41,8 @@ ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
 WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
+EXACT_KINDS = ("courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
+               "nearer its other pad", "beyond its reach", "shorter")     # the exact check's findings, for the counts
 MARGIN = 1e-4           # mm, every separation row of step 2 keeps this much more than its rule (rounding to 0.1 um)
 
 
@@ -444,9 +446,18 @@ def _site_near(C, p, r):
     return out
 
 
-def _model(C, parts, nudge, opts):
-    """The rows of step 2 for parts (list of Part, index = mover). -> rows [(terms, lo, kind, members)], objective
-    pieces, the neighbour graph {i: set}."""
+def _open_to(C, p, q, nets, vias):
+    """Site q may hold (vias given: holds) a via of a net not in `nets` as part p sees it (its grid forbid)."""
+    if vias is not None:
+        return q in vias and vias[q] not in nets
+    al = p.rec["forbid"].get(q)
+    return al is None or bool(set(al) - set(nets))
+
+
+def _model(C, parts, nudge, opts, vias=None):
+    """The rows of step 2 for parts (list of Part, index = mover); vias {site: net}: the vias of the placing model's
+    solution the pads, stubs and bodies keep clear of (None: every site the grid forbid leaves open to another net).
+    -> rows [(terms, lo, kind, members)], the neighbour graph {i: set}."""
     R_s, R_g = opts["reach_supply"], opts["reach_ground"]
     via_r, clr, keep = C.via_r, C.clr, C.keep
     g = C.part_gap
@@ -466,8 +477,7 @@ def _model(C, parts, nudge, opts):
             box, net = p.boxes[role], p.nets[role]
             reach = max(box.hu, box.hv) * 1.5 + keep + 2 * nudge + 0.05
             for q in _site_near(C, box.c, reach):
-                al = fb.get(q)
-                if al is not None and not (set(al) - {net}):
+                if not _open_to(C, p, q, {net}, vias):
                     continue
                 xy = C.site_xy[q]
                 if box.dist(xy) > keep + 2 * nudge + 0.05:
@@ -476,8 +486,7 @@ def _model(C, parts, nudge, opts):
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
         cb = p.env                                           # the body (caps: court, the pads' envelope) round no site
         for q in _site_near(C, cb.c, max(cb.hu, cb.hv) * 1.5 + 2 * nudge):     # a via of a third net may stand on
-            al = fb.get(q)
-            if al is not None and not (set(al) - allnets):
+            if not _open_to(C, p, q, allnets, vias):
                 continue
             xy = C.site_xy[q]
             if cb.dist(xy) > 2 * nudge + 0.02:
@@ -677,24 +686,29 @@ def _infeasible_set(parts, rows, comp, named, nb, nudge):
     return sorted(S)
 
 
-def settle(C, chosen):
-    """Step 2 for the chosen candidates (cached by the set). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may
-    not stand together; one member: not at all), "status", "clusters", "lp", "why": [text]}."""
-    key = frozenset(chosen)
+def settle(C, chosen, vias=None):
+    """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
+    cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
+    at all), "status", "clusters", "lp", "why": [text]}. A clean result is also kept by the set alone (C._clean): a
+    subset of a clean set takes its positions (realise; the back-off's give-way)."""
+    ks = sorted(chosen)
+    near = None
+    if vias is not None:                                     # the vias that matter: within reach of a chosen part
+        near = {}
+        for k in ks:
+            r = C.cands[k].get("_grid") or C.cands[k]
+            for q in _site_near(C, tuple(r["centre"]), 2.5):
+                if q in vias:
+                    near[q] = vias[q]
+    key = (frozenset(ks), frozenset(near.items()) if near is not None else None)
     cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
     if key in cache:
         cache.move_to_end(key)
         return cache[key]
     opts = C.two_step
     nudge = C.nudge
-    for sup, res in reversed(list(cache.items())):           # a clean superset: its positions hold for any subset
-        if key <= sup and not res["bad"]:
-            out = {"moves": {k: res["moves"][k] for k in key}, "bad": [], "status": "subset", "clusters": None, "lp": 0, "why": []}
-            cache[key] = out
-            return out
-    ks = sorted(chosen)
     parts = [_part(C, k) for k in ks]
-    rows, nb = _model(C, parts, nudge, opts)
+    rows, nb = _model(C, parts, nudge, opts, near)
     align = []
     for i, a in enumerate(parts):
         for j in sorted(nb.get(i, ())):
@@ -715,18 +729,29 @@ def settle(C, chosen):
         named = sorted({m for r, s in slack.items() if s > 1e-7 for m in rows[r][3]}) if st2 == 0 else list(comp)
         S = _infeasible_set(parts, rows, set(comp), named, nb, nudge) or list(comp)
         bad.append(sorted(ks[i] for i in S))
-        why.append("no geometry for %s together" % "+".join(str(ks[i]) for i in S))
+        kinds = collections.Counter(rows[r][2] for r, s in slack.items() if s > 1e-7 and set(rows[r][3]) <= set(S))
+        why.append("no geometry for %s together (rows with slack: %s)" % ("+".join(str(ks[i]) for i in S),
+                                                                          ", ".join("%s %d" % kv for kv in sorted(kinds.items()))))
+        C.__dict__.setdefault("settle_kinds", collections.Counter()).update({"lp " + k: 1 for k in kinds})
         for i in comp:                                       # the rest of the cluster as it stood (for the exact check)
             moves[ks[i]] = (0.0, 0.0)
     if not bad:
-        for b_ in exact(C, {k: moves[k] for k in ks}):
+        for b_ in exact(C, {k: moves[k] for k in ks}, near):
             bad.append(b_[0])
             why.append(b_[1])
+            cat = next((w for w in EXACT_KINDS if w in b_[1]), "other")
+            C.__dict__.setdefault("settle_kinds", collections.Counter())["exact " + cat] += 1
     out = {"moves": moves, "bad": bad, "status": "clean" if not bad else "bad", "clusters": len(_clusters(len(parts), nb)), "lp": nlp,
-           "why": why}
+           "why": why, "vias": near}
     cache[key] = out
     while len(cache) > 400:
         cache.popitem(last=False)
+    if not bad:
+        clean = C.__dict__.setdefault("_clean", collections.OrderedDict())
+        clean[frozenset(ks)] = out
+        clean.move_to_end(frozenset(ks))
+        while len(clean) > 200:
+            clean.popitem(last=False)
     st_ = C.__dict__.setdefault("settle_stats", collections.Counter())
     st_["settles"] += 1
     st_["lp"] += nlp
@@ -766,7 +791,7 @@ def geometry(C, k, d):
     return out
 
 
-def exact(C, moves):
+def exact(C, moves, vias=None):
     """The exact check of a settled geometry (moves {k: d}): [(members, text)] for every rule broken: courtyards less
     than CRT_MIN apart, pads nearer than part_gap (two on one shared via of their net: not), a stub through another part's
     courtyard (its last via_r + clearance into a via the other part's pad of its net shares: not), two stubs of
@@ -795,8 +820,10 @@ def exact(C, moves):
                 if min(g["boxes"][other].seg_dist(tuple(a), tuple(b)) for a, b in zip(pth, pth[1:])) < r["width"] / 2 + clr - 1e-6:
                     out.append(([k], "%d: its %s stub nearer its other pad than the clearance" % (k, role)))
                 for q in _site_near(C, tuple(pth[0]), _plen(pth) + keep + r["width"]):
-                    al = r["forbid"].get(q)
-                    if al is not None and not (set(al) - {net(k, role)}):
+                    if vias is not None:
+                        if not (q in vias and vias[q] != net(k, role)):
+                            continue
+                    elif not (r["forbid"].get(q) is None or set(r["forbid"][q]) - {net(k, role)}):
                         continue
                     xy = C.site_xy[q]
                     if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + r["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
@@ -894,7 +921,13 @@ def realise(C, chosen):
     C._real = set()
     if not chosen:
         return {"moves": {}, "bad": []}
-    res = settle(C, chosen)
+    key = frozenset(chosen)
+    clean = getattr(C, "_clean", None) or {}
+    res = clean.get(key)
+    if res is None:                                          # a clean superset's positions hold for its subsets
+        res = next((r_ for s_, r_ in reversed(list(clean.items())) if key <= s_), None)
+    if res is None:
+        res = settle(C, chosen)                              # (every site open to another net kept clear)
     for k in chosen:
         g0 = C.cands[k].get("_grid") or C.cands[k]
         d = res["moves"].get(k, (0.0, 0.0))
@@ -902,6 +935,7 @@ def realise(C, chosen):
         rec = dict(g0)
         rec.update(g)
         rec["_grid"] = g0
+        rec["forbid"] = final_forbid(C, rec, g0["forbid"])
         ek = C._edge_ctx
         rec["edges"] = caps._edges(rec, *ek)
         T = C.types[g0["type"]]
@@ -914,17 +948,49 @@ def realise(C, chosen):
     return res
 
 
-def hooks(M, C, cv, forced=()):
+def final_forbid(C, rec, grid):
+    """The sites a part closes at its final place (as caps._judge has it: within the keep of a pad its net's only,
+    within the keep and half the width of a stub its net's only, inside the body one of its two nets), joined with
+    its grid forbid (both kept: the placing model chose the vias with the grid one; step 2 kept the solution's vias of
+    other nets clear, so what this adds is closed to the later solves)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    out = {q: frozenset(al) for q, al in grid.items()}
+    keep, w = C.keep, rec["width"]
+    nets = {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}
+    court = [tuple(q) for q in rec["court"]]
+    for q in _site_near(C, tuple(rec["centre"]), 2.6):
+        xy = C.site_xy[q]
+        al = None
+        for role in ("rail", "gnd"):
+            if rec["boxes"][role].dist(xy) < keep - 1e-9:
+                al = {nets[role]} if al is None else al & {nets[role]}
+            pth = rec[role]["path"]
+            if pth and any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + w / 2 - 1e-9 for a, b in zip(pth, pth[1:])):
+                al = {nets[role]} if al is None else al & {nets[role]}
+        if caps.in_poly(xy, court):
+            al = set(nets.values()) if al is None else al & set(nets.values())
+        if al is not None:
+            out[q] = frozenset(al) & out[q] if q in out else frozenset(al)
+    return out
+
+
+def hooks(M, C, cv, forced=(), held=None):
     """M.lazy / M.lazy_fix for the placing model (model.Lp.solve): the chosen parts settled (step 2); each set that may
     not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out."""
     from Tools.KiCadDesignTools.planning.fanout import model
     by_k = dict(cv)
     log = C.__dict__.setdefault("feedback", collections.Counter())
 
+    def vias_of(x):
+        """the solution's vias {site: net} (held: {(site, net): [vars]}, model._place_caps)"""
+        if held is None:
+            return None
+        return {s: net for (s, net), vs in held.items() if net is not None and any(x[v] > 0.5 for v in vs)}
+
     def rows(x):
         """the bad sets of the solution, each a row "not all of these together" ([(var, 1)], len - 1)"""
         ch = [k for k, v in cv.items() if x[v] > 0.5]
-        res = settle(C, ch)
+        res = settle(C, ch, vias_of(x))
         out = []
         for grp in res["bad"]:
             if all(k in by_k for k in grp):
@@ -939,7 +1005,7 @@ def hooks(M, C, cv, forced=()):
         n_ = 0
         while True:
             ch = [k for k, v in cv.items() if x[v] > 0.5]
-            res = settle(C, ch)
+            res = settle(C, ch, vias_of(x))
             if not res["bad"]:
                 return x, n_
             grp = res["bad"][0]
