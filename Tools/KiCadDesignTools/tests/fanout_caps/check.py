@@ -459,8 +459,9 @@ def synthetic229(root, bad):
               placed, the other `via`.
     stub229   STUB229: VA (B2) and GND (B5) three pitches apart, nothing else of either net: their nearest via sites
               1.3 apart, an 0201's pads 0.8 end to end, so the pads' edges to the two vias' centres add up to 0.5 (a
-              touching pad's edge stands 0.1 from its via's centre): with stub_max 0.4 (part_gap's default) placed, its
-              stubs together (outside the pads) 0.4 - 0.5 long, each at most 0.4; with stub_max = 0.2 not placed.
+              touching pad's edge stands 0.1 from its via's centre): placed, its stubs together (outside the pads) 0.4 -
+              0.5 long; issue 232: stub_max is the reach (pad edge to via edge: 0.5 - 2 x 0.15 = 0.2 together needed),
+              each within reach_supply 0.8 / reach_ground 1.3; with stub_max = { rail = 0.05, ground = 0.05 } not placed.
     multi229  MULTI229 (a 2 x 2 VA block): an 0603's candidates include pads over two and four VA via sites (by hand: an
               0603 pad 0.8 x 0.9 holds centres 0.65 apart, parts229.py `cover`); placed.
     ret229    RET229: a part between the signal ball SIG (signal = true) and VB (a plane net), no pad on ground: read with
@@ -484,7 +485,9 @@ def synthetic229(root, bad):
     if gc != 0 or gp["bga"]["U1"]["problems"]:
         bad.append("gap229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
     got["gap229"] = "2 placed, courtyards %.3f apart, pads %.3f" % (sep or -1, gp_ or -1)
-    share = 'per_via = { rail = 2, ground = 2 }\nper_via_free = { rail = 1, ground = 2 }\n'
+    # issue 232: two parts on one supply via need supply stubs; the 15 cheapest per site (cands_max 60 over four
+    # sites) all touch, so this case keeps 120
+    share = 'per_via = { rail = 2, ground = 2 }\nper_via_free = { rail = 1, ground = 2 }\ncands_max = 120\n'
     for name, pv, want in (("rail229", share, 2), ("rail229one", 'per_via = { rail = 1, ground = 2 }\n', 1)):
         d, code, prod, _ = run(root, name, RAIL229, fan('refs = ["C1", "C2"]', caps_=cp + pv, cost="[cost]\ncap_share = 100.0\n"),
                                two, bad, (0, 1))
@@ -511,7 +514,7 @@ def synthetic229(root, bad):
         elif [r["why"] for r in K["not"]] not in (["via"], ["site"]):    # its own via full, or no other VA via
             bad.append("rail229one: not %s (want via or site)" % K["not"])
     one = {"C1": ("0201", "VA", "GND")}
-    for name, extra, want in (("stub229", "", 1), ("stub229short", "stub_max = 0.2\n", 0)):
+    for name, extra, want in (("stub229", "", 1), ("stub229short", "stub_max = { rail = 0.05, ground = 0.05 }\n", 0)):
         d, code, prod, _ = run(root, name, STUB229, fan(caps_=cp + extra), one, bad, (0, 1))
         K = prod["bga"]["U1"]["capacitors"]
         if K["totals"]["placed"] != want:
@@ -520,8 +523,10 @@ def synthetic229(root, bad):
         if want:
             r = K["placed"][0]
             outs = [r[k]["len"] for k in ("rail_pad", "gnd_pad") if r[k]["kind"] == "stub"]
-            if not outs or max(outs) > 0.4 + 1e-6 or not 0.4 - 1e-6 <= sum(outs) <= 0.5 + 1e-6:
-                bad.append("stub229: %s / %s stubs %s (want each <= 0.4, together 0.4 - 0.5)" % (r["rail_pad"]["kind"], r["gnd_pad"]["kind"], outs))
+            rch = [r[k].get("reach", 0.0) for k in ("rail_pad", "gnd_pad")]
+            if not outs or rch[0] > 0.8 + 1e-6 or rch[1] > 1.3 + 1e-6 or not 0.4 - 1e-6 <= sum(outs) <= 0.5 + 1e-6:
+                bad.append("stub229: %s / %s stubs %s, reach %s (want reach <= 0.8 / 1.3, stubs together 0.4 - 0.5)" % (
+                    r["rail_pad"]["kind"], r["gnd_pad"]["kind"], outs, rch))
             gc, gp, _ = geometry.run(d, quiet=True)
             if gc != 0 or gp["bga"]["U1"]["problems"]:
                 bad.append("stub229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
