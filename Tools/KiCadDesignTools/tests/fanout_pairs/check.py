@@ -169,9 +169,9 @@ def behind(root, bad, info):
 
 
 def guard232(bad, info):
-    """Issue 232 (K322): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
+    """Issue 232 (K323): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
     through core.heavy). Expected: once: the pair out on other sites than the first, a kept path round, no guard;
-    always: the pair lost and listed by the guard (unknown = "go"), the default stops naming K322; off (no path rounds):
+    always: the pair lost and listed by the guard (unknown = "go"), the default stops naming K323; off (no path rounds):
     the pair lost and listed."""
     import json, subprocess
     from Tools.KiCadDesignTools.core import heavy, paths
@@ -196,8 +196,8 @@ def guard232(bad, info):
         bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
     if not set(pair) <= set(a["lost"]) or not a["guard"] or sorted(sum(a["guard"]["pairs"], [])) != pair:
         bad.append("guard232 always: %s (want the pair lost and listed by the guard)" % a)
-    if not y["stop"] or "K322" not in y["stop"] or "B2" not in y["stop"]:
-        bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K322)" % y["stop"])
+    if not y["stop"] or "K323" not in y["stop"] or "B2" not in y["stop"]:
+        bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K323)" % y["stop"])
     if not set(pair) <= set(f["lost"]) or not f["guard"] or f["rounds"]:
         bad.append("guard232 off: %s (want the pair lost, listed, no path round)" % f)
     s_, b_ = y["single"], y["ban"]
@@ -264,7 +264,7 @@ def main():
         if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
         behind(root, bad, info)                              # issue 228
-        guard232(bad, info)                                  # issue 232 (K322)
+        guard232(bad, info)                                  # issue 232 (K323)
         # a pair of no class: refused, named
         d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
         try:
@@ -282,7 +282,7 @@ def main():
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
           "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
           "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
-          "guard stops (issue 232, K322)")
+          "guard stops (issue 232, K323)")
     print("\n".join(info))
     return 0
 

@@ -499,7 +499,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     arrive = collections.defaultdict(list)
     weight, use = weight or {}, use or {}
     shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
-    win = (getattr(B, "_int_win", None) or {}).get(layer, ())           # issue 232 (K323): whole tracks there
+    win = (getattr(B, "_int_win", None) or {}).get(layer, ())           # issue 232 (K324): whole tracks there
     for a, b in edges:
         cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
@@ -1026,7 +1026,7 @@ def cap_closed(B, L, p, q):
 
 
 def _path_bans(M, B, z, t):
-    """Issue 232 (the pair guard, K322): the choices of the placeholders' level that the paths could not lay
+    """Issue 232 (the pair guard, K323): the choices of the placeholders' level that the paths could not lay
     (B._path_ban, set by _solve_bga's path rounds): ("ball", n, site, L) its via at that site on L (site None: its
     pad-layer exit) switched off; ("pair", p, sp, q, sq, L) the pair's two vias at those sites on L not both (sites
     None: not both on the pad layer)."""
@@ -2251,7 +2251,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         _keep_off(M, B, tx, site_terms, u)
         xd = _diagonals(M, B, tx, site_terms, u)
     _fix_caps(M, B, a, u, y, z, o, ap, t)                      # issue 76: the capacitors the placing model chose
-    _path_bans(M, B, z, t)                                   # issue 232 (K322): what the paths could not lay
+    _path_bans(M, B, z, t)                                   # issue 232 (K323): what the paths could not lay
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
     _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
@@ -2427,14 +2427,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             continue
         src = collections.defaultdict(list)
         feedx = collections.defaultdict(list)
-        win_L = (getattr(B, "_int_win", None) or {}).get(L, set())     # issue 232 (K323): whole tracks there
+        win_L = (getattr(B, "_int_win", None) or {}).get(L, set())     # issue 232 (K324): whole tracks there
         for (k, s), terms in list(zl.items()) + list(wz.items()) + list(tz.items()):
             row = []
             for q in B.feed(L, s):
                 if blk and q in blk:                                 # issue 188: a small supply's node
                     continue
                 x = M.var(integer=True) if k in wkeys or q in win_L else M.var()   # issue 178: a wide unit starts whole
-                                                                                    # at one node (232, K323: any in a window)
+                                                                                    # at one node (232, K324: any in a window)
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
                 if jn:
@@ -3345,11 +3345,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
 CELL_ROUNDS = 2       # issue 220 (round 3): the placeholders' level and the paths again with the cells that did not draw
 NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
-PATH_ROUNDS = 2       # issue 232 (K322): the default of [solve] path_rounds (data.SOLVE)
+PATH_ROUNDS = 2       # issue 232 (K323): the default of [solve] path_rounds (data.SOLVE)
 
 
 def _window(B, n, R):
-    """Issue 232 (K323): the lattice points of each layer ball n may use within R pitches of its ball (Chebyshev, in
+    """Issue 232 (K324): the lattice points of each layer ball n may use within R pitches of its ball (Chebyshev, in
     mm): {layer: {node}}."""
     b = B.balls[n]
     bx, by = B.xy(b.c, b.r)
@@ -3361,14 +3361,14 @@ def _window(B, n, R):
 
 
 def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
-    """Issue 232 (K322, K323): the placeholders' level counts in strips and lets its class flows be fractional; the
+    """Issue 232 (K323, K324): the placeholders' level counts in strips and lets its class flows be fractional; the
     paths lay whole tracks and pair units, so an assignment the level counts out (r4: three spare pairs and a ground
     via south of MIPI_DSI_TX1_D1 on L6) can lose a pair or a placeholder in the paths ("as a unit, room") although
     another optimum of the same level keeps it. For a placeholder the paths lost while the level had it out, [solve]
-    path_fix = "window" (K323) makes every flow of the level integral within [solve] path_window pitches of its ball
+    path_fix = "window" (K324) makes every flow of the level integral within [solve] path_window pitches of its ball
     on each layer it may use (B._int_win, _flows; the windows add up over the rounds), so the level either lays it in
     whole tracks or counts it out honestly; a ball lost again inside its window, and every one with path_fix = "ban"
-    (K322), is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
+    (K323), is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
     _path_bans). The level and the paths are solved again, at most [solve] path_rounds times; a round is kept when it
     loses fewer real balls in the paths, then leaves fewer strict pairs, then fewer placeholders, then fewer cells
     (else the best one stands and its paths are laid again). best: _solve_bga's (raw, level2, ties, got, cell limits,
@@ -3404,7 +3404,7 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
             m = q if n == p else p
             grp = [p, q] if m is not None and (raw_c.get(m) or {}).get("layer") == raw_c[n]["layer"] else [n]
             seen |= set(grp)
-            if mode == "window" and not set(grp) <= won:     # K323: whole tracks round it, the first time
+            if mode == "window" and not set(grp) <= won:     # K324: whole tracks round it, the first time
                 for x in grp:
                     for L, nodes in _window(B, x, R).items():
                         B._int_win.setdefault(L, set()).update(nodes)
@@ -3443,7 +3443,7 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
 
 
 def _pair_guard(P, B, raw, lost):
-    """Issue 232 (K322): after the parts, no real ball and no pair that the counts before the parts had out may be
+    """Issue 232 (K323): after the parts, no real ball and no pair that the counts before the parts had out may be
     missing (real balls and pairs > supplies > placeholders > parts). B._pre_parts (set by _caps_path): {"real", "ghosts"}
     out before the parts. Missing any: the assign step stops (data.FanError, exit 2) unless [solve] unknown = "go",
     which returns them listed ({"real": [...], "pairs": [[p, q]]}, the product's check then fails); None when nothing
@@ -3462,7 +3462,7 @@ def _pair_guard(P, B, raw, lost):
                                  "pairs %s" % ", ".join("%s (%s / %s)" % (B.pair_base.get(p, p), p, q) for p, q in pairs) if pairs else "") if x)
     if P.solve.get("unknown", "stop") != "go":
         raise data.FanError("%s: the counts before the parts had out what the result now misses: %s (model._pair_guard, "
-                            "K322: a real ball or a pair is never lost to a part or to the paths; [solve] unknown = \"go\" "
+                            "K323: a real ball or a pair is never lost to a part or to the paths; [solve] unknown = \"go\" "
                             "goes on, listed as a failure)" % (B.ref, what))
     _say("guard: missing %s ([solve] unknown = \"go\")" % what)
     return {"real": real, "pairs": pairs}
@@ -3578,8 +3578,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see placeholders()
     B._via_need = set()                                           # issue 228: see _pad_crossers
-    B._path_ban = []                                              # issue 232 (K322): see the path rounds below
-    B._int_win, B._win_balls = {}, set()                          # ... (K323): their windows of whole tracks
+    B._path_ban = []                                              # issue 232 (K323): see the path rounds below
+    B._int_win, B._win_balls = {}, set()                          # ... (K324): their windows of whole tracks
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
@@ -3687,7 +3687,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         break
     best, path_rounds = _path_rounds(P, B, best, ghost_level, rec, coupled, nf, bool(ghosts))
     raw, level2, ties, got = best[:4]
-    guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K322): fewer than before the parts: stop
+    guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K323): fewer than before the parts: stop
     flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
         raw[n]["layer"] = None
@@ -3720,7 +3720,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["placeholders"] = level2
     if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
         out["cells"] = cells
-    if path_rounds:                                          # issue 232 (K322)
+    if path_rounds:                                          # issue 232 (K323)
         out["path_rounds"] = path_rounds
     if guard:
         out["guard"] = guard
@@ -5322,7 +5322,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                                                     key=lambda n: (B.balls[n].r, B.balls[n].c))}
         _say("via need: %s" % via_need)
     B._wayout = wayout(B, base, base_raw, gsite)             # issue 220: the balls whose via site the placing model keeps
-    B._pre_parts = {"real": set(base), "ghosts": set(gbase)}  # issue 232 (K322): what the parts may not cost (_pair_guard)
+    B._pre_parts = {"real": set(base), "ghosts": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
@@ -5458,7 +5458,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             lost = sorted(base - {n for n in want if is_out(raw_c, n)})
             if which == "placeholder" and not lost and ghosts:   # only a placeholder a culprit was found for
                 gout = _ghost_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
-                # (issue 232, K322: a pair's ball too, culprit found or not: a pair as a unit ranks above every part)
+                # (issue 232, K323: a pair's ball too, culprit found or not: a pair as a unit ranks above every part)
                 in_pair = {n for pq in B.pairs if pair_strict(B, *pq) for n in pq}
                 lost = [] if gout is None else sorted(n for n in gbase - gout if n in blame or n in in_pair)
             elif which == "placeholder":
