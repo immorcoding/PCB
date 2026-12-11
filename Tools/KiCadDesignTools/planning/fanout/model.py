@@ -270,7 +270,10 @@ class Lp:
                 info["bound"] = float(-res.mip_dual_bound)
         db = getattr(res, "mip_dual_bound", None)            # issue 186: the bound also when nothing was found
         self.last_bound = float(-db) if db is not None and np.isfinite(db) else None
-        if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
+        tr = os.environ.get("FANOUT_TRACE")
+        if tr and tr != "1":                                  # issue 231: each solve as one line in that file, the
+            _trace(tr, args, res, info, limit)                # model's and the answer's digests (where two runs part)
+        elif tr:                                              # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
         return res.x, info
@@ -280,6 +283,28 @@ class _Res:
     """milp's result as Lp.solve reads it."""
     def __init__(self, x, fun, dual, status, message):
         self.x, self.fun, self.mip_dual_bound, self.status, self.message = x, fun, dual, status, message
+
+
+_TRACE_N = [0]
+
+
+def _trace(path, args, res, info, limit):
+    """Issue 231 (debugging only): one JSON line per solve: its number, the callers, the digest of the model (objective,
+    matrix, bounds) and of the answer, the solver's status and seconds."""
+    import hashlib
+    obj, a, lo, hi, integ, lb, ub, opts = args
+    h = hashlib.sha1()
+    for arr in (obj, a.indptr, a.indices, a.data, lo, hi, integ, lb, ub):
+        h.update(np.ascontiguousarray(arr).tobytes())
+    hx = None if res.x is None else hashlib.sha1(np.round(np.asarray(res.x), 6).tobytes()).hexdigest()[:12]
+    f, who = sys._getframe(2), []
+    while f is not None and len(who) < 4:
+        who.append("%s:%d" % (f.f_code.co_name, f.f_lineno))
+        f = f.f_back
+    _TRACE_N[0] += 1
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"n": _TRACE_N[0], "who": who, "model": h.hexdigest()[:12], "x": hx, "limit": float(limit),
+                             **{k: info.get(k) for k in ("vars", "cons", "status", "objective", "bound", "seconds", "message")}}) + "\n")
 
 
 def _milp(obj, a, lo, hi, integ, lb, ub, options):
