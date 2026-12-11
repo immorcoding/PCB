@@ -234,7 +234,7 @@ def issue177(root, bad):
         got[way] = (code, sorted(p["kind"] for p in G["problems"]), [ch(lead_of(G, b)["w"]) for b in ("C3", "C4")], at,
                     G["pairs"][0]["widths"], G["pairs"][0]["gap"])
     need("pair", got, {
-        "before": (1, ["pair_gap", "steps"], [2, 0], [[[-0.6666, -0.3796], [-0.6666, -0.7]], []], [[0.1016, 0.09, 0.1016], [0.1016]], 0.2516),
+        "before": (1, ["pair_gap", "steps"], [2, 0], [[[-0.6666, -0.3796], [-0.6666, -0.695]], []], [[0.1016, 0.09, 0.1016], [0.1016]], 0.2516),
         "177": (1, ["pair_gap"] * 6 + ["steps"] * 2, [1, 1], [[[-0.6666, -0.6895]], [[-0.415, -0.6895]]], [[0.09, 0.1016], [0.09, 0.1016]], 0.2516),
         "now": (0, [], [0, 0], [[], []], [[0.09], [0.09]], 0.24)})
     said.append("pair: changes C3 / C4 %s -> %s (issue 177, both at y %g) -> %s (issue 181: %g all the way, pitch %g, no finding)" % (
@@ -300,7 +300,8 @@ class _Switch:
     """A context: geometry's module switches set as given, back after."""
 
     def __init__(self, **flags):
-        self.flags = flags
+        # issue 228 round 4: a way of before is drawn without the local repair too (it would mend what it shows)
+        self.flags = dict(flags, REPAIR=False) if any(v is False for v in flags.values()) else flags
 
     def __enter__(self):
         self.was = {k: getattr(geometry, k) for k in self.flags}
@@ -491,11 +492,11 @@ def issue171(root, bad):
     got = {}
     for name, mates in (("before", False), ("after", True)):
         d = folder(root, "pair171_" + name, PAIR171, bga="pair_gap = 0.15\n", balls=PAIR171_BALLS, pairs=unit, board=board)
-        geometry.MATES = mates
+        geometry.MATES = geometry.REPAIR = mates            # (issue 228: the before without the repair)
         try:
             code, prod, _ = geometry.run(d, quiet=True)
         finally:
-            geometry.MATES = True
+            geometry.MATES = geometry.REPAIR = True
         G = prod["bga"]["U1"]
         got[name] = (code, sorted((p["kind"], tuple(p["balls"])) for p in G["problems"]), gaps171(G, "C3", "C4"), G["pairs"][0]["gap"])
     need("pair before (the cell's old way)", got["before"], (1, [("pair_gap", ("C3", "C4"))] * 3, [(0.091, True), (0.15, False)], 0.24))
@@ -559,7 +560,9 @@ SPACE69_TRACK = '[[bga.U1.track]]\nnets = ["TM", "TR"]\nlayers = ["L4"]\nwidth =
 # are not enough and the layer is drawn without the preference (track + clearance, 0.18)
 # (issue 175: with `wide` 0.1016 a strip beyond takes wide + space where it has the room: at 0.1016 and 0.11 the ends
 # stand 0.2032 and 0.2116 apart now, 0.1916 and 0.2 before; at 0.12 and 0.127 the room is too small, track + space)
-SPACE69_ENDS = {"none": 0.18, "0.1016": 0.2032, "0.11": 0.2116, "0.12": 0.21, "0.127": 0.217, "0.15": 0.18, "0.2": 0.18}
+# issue 228 round 4: with the shortest segment min_seg_k x 0.09 (not 0.1) the cells take the wide try at 0.12 and 0.127
+# too: wide + space at the ends (0.2216, 0.2286; before 0.21, 0.217, narrow + space)
+SPACE69_ENDS = {"none": 0.18, "0.1016": 0.2032, "0.11": 0.2116, "0.12": 0.2216, "0.127": 0.2286, "0.15": 0.18, "0.2": 0.18}
 # #68: a 2 x 2 block of GND under mesh = true, no via in the middle site: one diagonal through it, never two
 DIAG68 = ["GND GND S1", "GND GND S2"]
 

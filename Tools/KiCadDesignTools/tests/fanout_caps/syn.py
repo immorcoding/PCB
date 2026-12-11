@@ -2,12 +2,14 @@
 (geo.json with `parts`, board.toml, fan.toml). Pitch 0.65, pads 0.30, track / clearance 0.09, via 0.30 / 0.15, hole to
 copper 0.2 (the rule area BGA, the array's centre at (20, 30)). Four copper layers, signal L1 (the balls) and L4 (the
 capacitors' side, the back). Capacitors: RK_0201 (pads 0.25 x 0.30 at +-0.275, courtyard +-0.545 x +-0.295) and
-RK_0402 (pads 0.55 x 0.55 at +-0.45, courtyard +-0.87 x +-0.42), parked on the top side far away."""
+RK_0402 (pads 0.55 x 0.55 at +-0.45, courtyard +-0.87 x +-0.42), RK_0603 (issue 216: pads 0.8 x 0.9 at +-0.7, courtyard
++-1.25 x +-0.6), parked on the top side far away."""
 import json, os
 
 PITCH, PAD, CX, CY = 0.65, 0.30, 20.0, 30.0
 FOOT = {"0201": {"pads": [(-0.275, 0.0), (0.275, 0.0)], "size": [0.25, 0.30], "rr": 0.0625, "court": (0.545, 0.295)},
-        "0402": {"pads": [(-0.45, 0.0), (0.45, 0.0)], "size": [0.55, 0.55], "rr": 0.1375, "court": (0.87, 0.42)}}
+        "0402": {"pads": [(-0.45, 0.0), (0.45, 0.0)], "size": [0.55, 0.55], "rr": 0.1375, "court": (0.87, 0.42)},
+        "0603": {"pads": [(-0.7, 0.0), (0.7, 0.0)], "size": [0.8, 0.9], "rr": 0.2, "court": (1.25, 0.6)}}     # issue 216
 BOARD = """
 [board]
 name = "syncaps"
@@ -43,7 +45,7 @@ def folder(root, name, rows, fan, parts, board=BOARD):
                              "r": PAD / 2, "pos": [round(CX + (c - (nc - 1) / 2) * PITCH, 4), round(CY + (r - (nr - 1) / 2) * PITCH, 4)]})
     h = (max(nc, nr) / 2 + 3) * PITCH
     geo = {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3,
-                                   "min_seg": 0.05},
+                                   "min_seg": 0.05, "min_seg_k": 0.555},     # issue 228: 0.05 at 0.09 wide, as before
            "areas": {"BGA": {"rect": [CX - h, CY - h, CX + h, CY + h]}},
            "parts": {ref: part(ref, *spec) for ref, spec in parts.items()}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"), indent=0)

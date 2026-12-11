@@ -53,6 +53,7 @@ via sites. Nothing is written into the repository.
    (0.65 - 0.275 = 0.375 each side of it); solved without `neck` a GND via lands at (2, 3) beside VA's via and its way
    out is 0.369 (judged afterwards with neck 0.6); solved with `neck = 0.6` at least 0.6, no ball left or without a
    via, and the guard's record (`neck_rounds`) ends clean.
+10. BY BALL (issue 204, [solve] neck_by = "ball"): byball's docstring (0.369 own, 0.75 per ball; 0.10 apart).
 And without the new keys nothing changes: the other fan-out benchmarks' expected numbers (tests/fanout,
 fanout_geom, fanout_fill, fanout_check, fanout_caps, fanout_wide) are the ones before issue 196.
 
@@ -280,6 +281,38 @@ def guard(root, bad, said):
     said.append("guard: without neck %.3f, with neck %.3f, rounds %s" % (got["guard_off"][0], got["guard_on"][0], got["guard_on"][2]))
 
 
+def byball(root, bad, said):
+    """10. BY BALL (issue 204, [solve] neck_by = "ball"): 8 x 7, GND everywhere but VA at B6 and C6 (a [[plane]] entry
+    with mesh = "lattice"); VA's block the whole field. C6's via at (6, 3) between the GND rows j = 2 and 4 (0.75 as
+    WIDTHS' "one"); B6's via at (6, 1) with GND vias at (5, 0) (6, 0) (7, 0) (5, 1) (7, 1). In "joined" site (5, 2),
+    a corner B6 and C6 share, is empty: B6's own via leaves only diagonally through it, between the GND vias at (5, 1)
+    and (6, 2): 0.919 - 0.55 = 0.369, and the lattice joins B6 to C6's via, 0.75 per ball. In "apart" (5, 2) holds a
+    GND via too: B6's via is ringed, 0.65 - 0.55 = 0.10, and it reaches no other via (per ball 0.10)."""
+    grid = [r.split() for r in ["GND " * 8] * 7]
+    grid[1][5] = grid[2][5] = "VA"
+    rows = [" ".join(r) for r in grid]
+    fan = ('[solve]\nneck_by = "ball"\n[[bga.U1.plane]]\nnets = ["VA"]\nmesh = "lattice"\n'
+           '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, -9, 9, 9]\nneck = 0.6\n')
+    d = folder(root, "byball", rows)
+    open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write('geo = "geo.json"\n' + fan + '[bga.U1]\nbone = 0.254\ntie = 0.254\nstub = 0.3\n')
+    P = data.load(d)
+    B = P.bgas["U1"]
+    R = neck.keep_of(B)
+    got = {}
+    for name, free in (("joined", [(5, 2)]), ("apart", [])):
+        gnd = [(i, j) for i in range(1, 8) for j in (2, 4) if (i, j) not in free] + [(5, 1), (7, 1), (5, 0), (6, 0), (7, 0)]
+        site_net = {s: "GND" for s in gnd}
+        site_net.update({(6, 3): "VA", (6, 1): "VA"})
+        vias = [(B.site_xy(*s), n, R, "%s %s" % (n, list(s))) for s, n in sorted(site_net.items())]
+        groups = neck.ball_groups(B, site_net, {"B6": (6, 1), "C6": (6, 3)})
+        r = [x for x in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, groups=groups) if x["net"] == "VA"][0]
+        got[name] = (len(groups["VA"]["B6"]), r["values"]["VA [6, 1]"], r["ball_values"]["B6"], r["ball_values"]["C6"])
+    j, a = got["joined"], got["apart"]
+    if not (j[0] == 2 and j[2] == j[3] >= 0.75 - 1e-9 and j[1] < j[2] and a[0] == 1 and a[2] == a[1]):
+        bad.append("by ball: joined %r, apart %r (want: B6 reaches 2 vias and counts C6's, its own narrower; apart only its own)" % (j, a))
+    said.append("by ball: B6 own %.3f, per ball %.3f through C6's via; apart %.3f" % (j[1], j[2], a[2]))
+
+
 def board(root, bad, said):
     from Tools.KiCadDesignTools.tests.fanout_check import check as cb
     import contextlib, io
@@ -314,7 +347,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="fanout_neck_")
     bad, said = [], []
     try:
-        for step in (widths, tracks, closed, refused, filled, board, solved, guard):
+        for step in (widths, tracks, closed, refused, filled, board, solved, guard, byball):
             try:
                 step(tmp, bad, said)
             except Exception as e:                           # a step that breaks is a finding, the others still run

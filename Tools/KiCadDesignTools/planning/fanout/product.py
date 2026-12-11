@@ -51,11 +51,16 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
                               ball on it)}},
     "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
+    "outlines" (issue 223, with a [[block]] of issue 196): [{"net", "layer", "pieces", "area", "holes", "closed"}] each
+    net's blocks on a layer as polygons, one per connected piece (planning.fanout.outline; "closed" the corners bridged
+    and the steps / notches closed), totals "block_pieces" {"<layer> <net>": pieces},
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
     layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
-    with a block's neck): the guard's rounds, model.solve_bga,
+    with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
+    [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
+    drawn, "score", "kept"}] (model._solve_bga),
     "totals": {... "via", "via_out", "placeholder", "placeholder_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -125,7 +130,7 @@ neighbours of a join = "ball" entry. The report lists them.
 """
 import collections, functools, math
 
-from Tools.KiCadDesignTools.planning.fanout import data
+from Tools.KiCadDesignTools.planning.fanout import data, lanes, outline
 
 VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
@@ -139,7 +144,17 @@ def start_angle(B, L, name, n):
     b = B.balls[name]
     if L == B.pad_layer:
         return {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    if len(b._site) == 3 and b._site[2]:                     # issue 226: a corridor midpoint beside the node: from that
+        return mid_angle(n, b._site)                         # side (the corridor's strip there holds nothing else)
+    if len(b._site) == 3:                                    # issue 206: a via on the node itself (nothing else passes it)
+        return 1
     return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[b._site]
+
+
+def mid_angle(n, site):
+    """Issue 226: the direction (0 N, 2 E, 4 S, 6 W) from the lattice point n to the corridor midpoint `site` beside it."""
+    x, y = data.mid_pos(site)
+    return 2 if x > n[0] else 6 if x < n[0] else 4 if y > n[1] else 0
 
 
 def _paths(B, L, cls, flow, sinks, starts, angles=None):
@@ -222,12 +237,16 @@ def trace(B, L, name, nodes, site):
     n = nodes[0]
     if L == B.pad_layer:
         came = {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
+    elif len(site) == 3 and site[2]:                         # issue 226: from a corridor midpoint, through that side
+        came = mid_angle(n, tuple(site))
+    elif len(site) == 3:                                     # issue 206: from a via on its first point, straight
+        came = None
     else:
         came = {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(site)]
     out = []
     for i, n in enumerate(nodes):
         to = step[nodes[i + 1][0] - n[0], nodes[i + 1][1] - n[1]] if i + 1 < len(nodes) else SIDE_ANG[_side_key(B, L, n)]
-        out.append((n, came, to))
+        out.append((n, (to + 4) % 8 if came is None else came, to))
         came = (to + 4) % 8
     return out
 
@@ -462,6 +481,11 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
         L = dp["layer"] if dp["layer"] == dq["layer"] else None
         rec = {"pair": B.pair_base[p], "balls": [p, q], "layer": L, "side": None, "unit": p in unit_of, "meet": None,
                "meet_pos": None, "alone": None, "uncoupled": None, "pitch": None, "between": [], "why": None}
+        cls = (getattr(B, "pair_cls", None) or {}).get(p)
+        if cls is not None:                                  # issue 222: its class, its via sites, its rules
+            rec.update({"class": cls["name"], "late": cls["late"], "strict": data.pair_strict(B, p, q),
+                        "vias": [dp["via"]["site"] if dp.get("via") else None, dq["via"]["site"] if dq.get("via") else None],
+                        "fail": []})
         if dp["exit"] and dq["exit"]:
             ep, eq = dp["exit"], dq["exit"]
             rec["side"] = ep["side"] if ep["side"] == eq["side"] else None
@@ -478,12 +502,16 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             est = []
             for n in (p, q):
                 b, a = B.balls[n], tuple(u["ways"][n][0])
-                x0 = B.xy(b.c, b.r) if L == B.pad_layer else B.site_xy(*balls[n]["via"]["site"])
+                x0 = B.xy(b.c, b.r) if L == B.pad_layer else B.via_xy(tuple(balls[n]["via"]["site"]))
                 x1 = B.node_xy(L, a)
                 est.append(round(math.hypot(x1[0] - x0[0], x1[1] - x0[1]) + (len(u["ways"][n]) - 1) * min(B.px, B.py), 4))
             rec["uncoupled"] = est
         elif not (dp["layer"] and dq["layer"]):
             rec["why"] = "left"
+            if split_why is not None and split_why.get(p, {}).get("lost"):      # issue 222: a strict pair the paths left in
+                rec["lost_why"] = split_why[p]["why"]
+                if split_why[p].get("balls"):
+                    rec["for"] = split_why[p]["balls"]
         elif not data.pair_ready(B, p, q):
             rec["why"] = "group"
         elif split_why is not None and p in split_why:       # issue 164: the path model forced to the unit says why
@@ -497,10 +525,47 @@ def pair_records(B, balls, units, vias, crossed=(), split_why=None):
             for n in (p, q):
                 d = balls[n]
                 starts = [s for s in B.balls[n].corners() if s not in vias] if L == B.pad_layer else B.feed(L, tuple(d["via"]["site"]))
-                ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, B.join, vias if L == B.pad_layer else frozenset())})
+                J_ = data.pair_steps(B, L, d["via"]["site"] if L != B.pad_layer and d.get("via") else None, B.join, bool(cls and cls["late"]))    # issue 228
+                ends.append({w_[-1] for s in starts for w_ in data.walks(B, L, s, J_, vias if L == B.pad_layer else frozenset())})
             rec["why"] = "room" if ends[0] & ends[1] else "join"
+        if cls is not None:                                  # issue 222: what fails the pair
+            v0, v1 = rec["vias"]
+            if not (dp["layer"] and dq["layer"]):
+                if dp["layer"] or dq["layer"]:
+                    rec["fail"].append("one ball out, the other left")
+                elif B.balls[p].kind != "placeholder":
+                    rec["fail"].append("left")
+                elif rec.get("lost_why"):
+                    rec["fail"].append("left: as a unit %s" % rec["lost_why"])
+            elif L is None:
+                rec["fail"].append("split by layer")
+            elif rec["side"] is None:
+                rec["fail"].append("split by side")
+            if L is not None and L not in cls["layers"]:
+                rec["fail"].append("layer %s not of class %s" % (L, cls["name"]))
+            if v0 and v1 and tuple(v1) not in data.pair_adjacent(B, tuple(v0)):     # (issue 226: on a corridor's line too)
+                rec["fail"].append("vias not on adjacent sites")
+            if L is not None and not rec["unit"]:            # (issue 228: a `late` pair too)
+                rec["fail"].append("not one unit: %s" % (rec["why"] or "?"))
+            if rec["between"]:
+                rec["fail"].append("between its ends: %s" % ", ".join(rec["between"]))
+            if rec["unit"] and not cls["late"]:
+                lim = data.pair_limit(B, p, L)
+                u_ = unit_of[p]
+                # the last step into the node the partner starts from runs beside the partner (model._pair_units)
+                est_ = [e_ - (min(B.px, B.py) if len(u_["ways"][n]) > 1 and len(u_["ways"][m_]) == 1 else 0.0)
+                        for e_, n, m_ in zip(rec["uncoupled"], (p, q), (q, p))]
+                if lim is not None and max(est_) > lim + 1e-6:
+                    rec["fail"].append("estimated alone %.3f mm over %.3f" % (max(est_), lim))
+            if v0 and v1:
+                rec["in_line"] = _in_line(B, p, q, v0, v1)
         recs.append(rec)
     return recs
+
+
+def _in_line(B, p, q, v0, v1):
+    """Issue 222: the pair's two via sites in line at right angles to a side nearest its balls (model.pair_line_ok)."""
+    return data.pair_line_ok(B, p, q, tuple(v0), tuple(v1))
 
 
 WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join 步内没有两根都到得了的会合点（几何上不可能）",
@@ -736,6 +801,10 @@ def _build_bga(P, B, R):
         if r.get("site"):
             s = tuple(r["site"])
             d["via"] = {"site": list(s), "corner": b.corner_name(s), "pos": list(B.via_xy(s))}
+            if s in B.empty_sites:                           # issue 206: on an empty ball position
+                d["via"]["empty"] = True
+            if s in getattr(B, "mid_sites", {}):             # issue 226: between two empty positions of a corridor
+                d["via"]["mid"] = True
             by_site[s].append(name)
             b._site = s
         if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
@@ -747,6 +816,8 @@ def _build_bga(P, B, R):
         if b.small:                                          # issue 188: its class width, the model's thin start, its join
             fx = (R.get("small_first") or {}).get("balls", {}).get(name)
             d["small"] = {"width": b.width, "fixed": fx is not None, "thin": fx["thin"] if fx else None}
+            if fx and fx.get("wide") is not None:            # issue 211: the lanes' steps at class width
+                d["small"]["wide"] = list(fx["wide"])
             if r.get("join"):
                 d["join"], d["join_kind"] = r["join"], r.get("join_kind", "via")
         balls[name] = d
@@ -801,6 +872,16 @@ def _build_bga(P, B, R):
               "nc": sum(b.kind == "nc" for b in B.balls.values()), "out": len(movers) - len(left), "left": len(left),
               "by_layer": {L: by_layer.get(L, 0) for L in B.layers}, "vias": len(vias),
               "shared": sum(len(v["balls"]) > 1 for v in vias), "pairs": len(B.pairs)}
+    if B.empty_sites:                                        # issue 206: the vias on empty ball positions
+        totals["empty_vias"] = sum(1 for s in by_site if s in B.empty_sites)
+    if getattr(B, "corridors", None):                        # issue 226: the corridors, their via rows and room
+        real_at = {s: B.balls[ns[0]].net for s, ns in by_site.items() if any(B.balls[n].kind != "placeholder" for n in ns)}
+        recs, tot = data.corridor_record(B, real_at)
+        recs_p, tot_p = data.corridor_record(B, {s: B.balls[ns[0]].net for s, ns in by_site.items()})
+        for r_, rp in zip(recs, recs_p):
+            r_["plan"] = {"rows": rp["rows"], "vias": rp["vias"], "room_sum": rp["room_sum"]}
+        totals["corridors"] = dict(tot, plan={k: tot_p[k] for k in ("vias", "room", "two_rows", "line_vias")},
+                                   sites=bool(getattr(B, "corridor_sites", False)), mid_vias=sum(1 for s in by_site if s in B.mid_sites))
     channels = []
     for c in B.channels:
         rec = {"from": c["from"], "to": c["to"], "sites": [list(s) for s in c["sites"]], "balls": c["balls"]}
@@ -831,17 +912,41 @@ def _build_bga(P, B, R):
                              "proven": L2["bound"] is not None and L2["bound"] <= len(ghosts) - len(g_left),
                              "status": "optimal" if L2["status"] == 0 else "time limit" if L2["status"] == 1 else L2["message"],
                              "seconds": L2["seconds"], "left": g_left}
+        if L2["bound"] is not None and L2["status"] != 0:    # issue 228 (round 4 follow-up): stopped short of its bound
+            S["placeholders"]["gap"] = max(0, L2["bound"] - S["placeholders"]["out"])
+        if "retry" in L2:
+            S["placeholders"]["retry"] = L2["retry"]
         if "least" in L2:                                    # issue 167: the second solve with the count fixed
             S["placeholders"]["least"] = L2["least"]
+        if "room" in L2:                                     # issue 211 round 4: vias the placeholders' level may move
+            S["placeholders"]["room"] = L2["room"]
+        if L2.get("corridor"):                               # issue 226: the corridors' room among the placeholders
+            S["placeholders"]["corridor"] = L2["corridor"]
         S["bound_out"] = None if r_bound is None or L2["bound"] is None else r_bound + L2["bound"]
     D = {"edge": edge_record(B, balls, by_site, ties)}           # issue 161
+    if getattr(B, "corridors", None):                        # issue 226
+        D["corridors"] = recs
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
+        if getattr(B, "pair_cls", None):                     # issue 222: per class and what fails
+            pr_ = D["pairs"]
+            totals["pairs_detail"] = {"classes": dict(sorted(collections.Counter(r.get("class") for r in pr_).items())),
+                                      "fail": sum(1 for r in pr_ if r.get("fail")),
+                                      "split": sum(1 for r in pr_ if any(f.startswith("split") for f in r.get("fail", []))),
+                                      "left": sum(1 for r in pr_ if r["why"] == "left"),
+                                      "by_layer": dict(sorted(collections.Counter(r["layer"] for r in pr_ if r["layer"]).items())),
+                                      "in_line": sum(1 for r in pr_ if r.get("in_line")),
+                                      "via_pairs": sum(1 for r in pr_ if r.get("vias") and r["vias"][0] and r["vias"][1])}
     if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
         D["route_cut"] = R["route_cut"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
         D["neck_rounds"] = R["neck_rounds"]
+    if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
+        D["cells"] = R["cells"]
+    for k in ("path_rounds", "guard"):                       # issue 232 (K323): the paths' rounds, the guard's list
+        if k in R:
+            D[k] = R[k]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
@@ -852,6 +957,10 @@ def _build_bga(P, B, R):
         D["reserves"] = [{"net": r["net"], "rect": r["rect"], "sites": [list(s) for s in r["sites"]],
                           "vias": [list(s) for s in r["sites"] if s in by_site and B.balls[by_site[s][0]].net == r["net"]]}
                          for r in B.reserves]
+    if getattr(B, "block_outlines", None):                       # issue 223: each block one polygon per piece
+        D["outlines"] = outlines_record(B)
+        totals["block_pieces"] = {"%s %s" % (k[1], k[0]): len(v["pieces"])
+                                  for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))}
     if getattr(B, "block_edges", None) or getattr(B, "block_open", None):    # issue 196 follow-up
         D["blocks_closed"] = {"edges": {L: len(e) for L, e in sorted(B.block_edges.items())},
                               "open": [{"net": k[0], "layer": k[1], "pinned": v} for k, v in sorted(B.block_open.items())]}
@@ -870,6 +979,15 @@ def _build_bga(P, B, R):
         "left": left, "no_via": no_via, "lost": R["lost"], "crossings": crossings,
         "boundary": sorted(n for n, b in B.balls.items() if b.boundary),
         "channels": channels, "pins": pins, "groups": {}, "totals": totals})
+
+
+def outlines_record(B):
+    """Issue 223: per (net, layer) of the [[block]] entries of issue 196, its pieces (planning.fanout.outline): [{"net",
+    "layer", "pieces", "area" (mm2, the union), "holes", "closed" (the closings: kind, at, area, way)}]."""
+    from Tools.KiCadDesignTools.planning.fanout import outline
+    return [{"net": k[0], "layer": k[1], "pieces": len(v["pieces"]), "area": round(sum(outline.area(pc) for pc in v["pieces"]), 4),
+             "holes": sum(len(pc["holes"]) for pc in v["pieces"]), "closed": v["notes"]}
+            for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
 
 
 def small_record(B, balls):
@@ -926,7 +1044,8 @@ def small_first_record(B, balls, S, ghosts=None):
         t["held_by"] = sorted(held, key=lambda m: (B.balls[m].r, B.balls[m].c))
     must = [n for n in mine if B.balls[n].must]              # third round: the tracks whose class width is required
     if must:
-        rec["must"] = {"balls": must, "short": [t for t in rec["thin"] if t["steps"] is None and B.balls[t["ball"]].must]
+        laid = bool((S.get("level") or {}).get("lanes"))     # issue 211: a planned lane that starts thin is short too
+        rec["must"] = {"balls": must, "short": [t for t in rec["thin"] if (t["steps"] is None or laid) and B.balls[t["ball"]].must]
                        + [{"ball": n, "steps": None, "held_by": [], "why": "no fixed path"} for n in must
                           if balls[n]["layer"] and not balls[n].get("join") and not balls[n]["small"]["fixed"]]}
     if ghosts and ghosts.get("small"):
@@ -947,12 +1066,19 @@ def cap_records(P, B, C, balls, by_site):
         rec = {"ref": r["ref"], "lib": c["lib"], "rail": c["rail"], "gnd": c["gnd"], "pos": r["pos"], "theta": r["theta"],
                "centre": r["centre"], "court": r["court"], "ring": r["ring"], "far": r["far"], "dist": r["dist"], "stub": r["stub"],
                "width": r["width"]}
+        for k in ("crt", "covers", "moved", "move"):         # issue 229; issue 232 (moved, move)
+            if k in r:
+                rec[k] = r[k]
+        if c.get("ret"):                                     # issue 229: its return pad on a plane net, not ground
+            rec["ret"] = True
         for side, key in (("rail", "rail"), ("gnd", "gnd")):
             p = r[side]
             s = tuple(p["site"]) if p["site"] is not None else None      # issue 196 part 2: None on a pad block
             rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s) if s else None,
                                  "via": list(B.via_xy(s)) if s else None, "balls": sorted(by_site.get(s, [])) if s else [],
                                  "kind": p["kind"], "path": p["path"], "len": p["len"]}
+            if "reach" in p:                                 # issue 232: pad edge to via edge
+                rec[key + "_pad"]["reach"] = p["reach"]
         placed.append(rec)
     nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
     rails = {}
@@ -975,7 +1101,8 @@ def cap_records(P, B, C, balls, by_site):
     kinds = collections.Counter(r[k]["kind"] for r in placed for k in ("rail_pad", "gnd_pad"))
     totals = {"wanted": len(B.cap_parts), "placed": len(placed), "in_rings": sum(1 for r in placed if r["ring"]),
               "in": kinds.get("in", 0), "touch": kinds.get("touch", 0), "stub": kinds.get("stub", 0),
-              "narrow_stubs": sum(1 for r in placed if r["width"] < P.caps["stub_width"] - 1e-9),
+              "narrow_stubs": sum(1 for r in placed if r["width"] < (min([P.caps["stub_width"]] + list(spec[r["ref"]]["pads"]["rail"]["size"]))
+                                                                     if P.caps.get("_stub_pad") else P.caps["stub_width"]) - 1e-9),
               "not": dict(sorted(collections.Counter(r["why"] for r in nots).items()))}
     out = {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
@@ -988,14 +1115,38 @@ def cap_records(P, B, C, balls, by_site):
         pv = sorted(math.hypot(r[k]["box"]["centre"][0] - r[k]["via"][0], r[k]["box"]["centre"][1] - r[k]["via"][1])
                     for r in placed for k in ("rail_pad", "gnd_pad") if r[k]["via"])
         totals["pad_via"] = [round(pv[len(pv) // 2], 3), round(pv[min(len(pv) - 1, int(0.9 * len(pv)))], 3)] if pv else None
+    if P.caps["pair"]:                                       # issue 216: ground vias by the parts' pads on them
+        on = collections.Counter(tuple(r["gnd_pad"]["site"]) for r in placed if r["gnd_pad"]["site"])
+        totals["ground_vias"] = {str(n): m for n, m in sorted(collections.Counter(on.values()).items())}
+        totals["shared"] = sorted(sorted((r["ref"] for r in placed if r["gnd_pad"]["site"] and tuple(r["gnd_pad"]["site"]) == s),
+                                         key=data._ref_key) for s, n in on.items() if n > 1)
+    if P.caps.get("part_gap") is not None:                   # issue 229: two parts on one rail via (the last resort),
+        on_r = collections.Counter(tuple(r["rail_pad"]["site"]) for r in placed if r["rail_pad"]["site"])     # each listed
+        totals["rail_shared"] = sorted(sorted((r["ref"] for r in placed if r["rail_pad"]["site"] and tuple(r["rail_pad"]["site"]) == s),
+                                              key=data._ref_key) for s, n in on_r.items() if n > 1)
+        totals["on_stub"] = sum(1 for r in placed if r["rail_pad"]["kind"] in ("stub", "block") and r["gnd_pad"]["kind"] == "stub")
+        totals["covers"] = sum(1 for r in placed if r.get("covers"))
+        cs = [(r["ref"], cap_box_of(r["crt"])) for r in placed if r.get("crt")]
+        totals["courtyards_overlap"] = sum(1 for i, (ra, a) in enumerate(cs) for rb, b in cs[i + 1:]
+                                           if caps_mod().box_sep(a, b) < caps_mod().CRT_MIN - 1e-9)
+        bx = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in placed]
+        gaps = [caps_mod().box_dist(x, y) for i, (ra, pa) in enumerate(bx) for rb, pb in bx[i + 1:]
+                if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) < 4.0 for x in pa for y in pb]
+        totals["pad_gap_min"] = round(min(gaps), 4) if gaps else None
     if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
         totals["block"] = kinds.get("block", 0)
-        out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "polys": [[list(map(float, q)) for q in poly] for poly in pb["polys"]],
+        out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "pieces": [outline.as_json(pc) for pc in pb["pieces"]],     # issue 223
+                              "area": round(sum(outline.area(pc) for pc in pb["pieces"]), 4),
                               "margin": pb["margin"], "vias": pb["vias"],
-                              "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block")}
+                              "pads": sorted(r["ref"] for r in placed if r["rail"] == net and r["rail_pad"]["kind"] == "block"),
+                              **({"yield": dict(C["yield"][net], clearance=B.rules["clearance"])} if net in (C.get("yield") or {}) else {})}
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
+    for k in ("yield_pairs", "diagonal", "rail_shared", "clash", "cands_per_part", "two_step"):     # issue 220: the joint yield check, [caps] diagonal;
+                                                                      # issue 229: the shared supply vias, the clashes
+        if k in C:
+            out[k] = C[k]
     for k in ("backoff", "keep_exit", "placeholders"):       # issue 186, second round: [caps] backoff = "path"
         if k in C:
             out[k] = C[k]
@@ -1008,6 +1159,23 @@ def cap_box(d):
     """A pad's box of the product as a caps.Box."""
     from Tools.KiCadDesignTools.planning.fanout import caps
     return caps.Box(d["centre"], d["u"], d["v"], d["half"][0], d["half"][1], d.get("rr", 0.0))
+
+
+def caps_mod():
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps
+
+
+def cap_box_of(crt):
+    """Issue 229: a placed part's courtyard (four corners) as a caps.Box."""
+    caps = caps_mod()
+    b = caps.rect_of([tuple(p) for p in crt])
+    if b is None:                                            # corners rounded to 0.1 um (45 degrees): from the edges
+        p = [tuple(q) for q in crt]
+        e1, e2 = (p[1][0] - p[0][0], p[1][1] - p[0][1]), (p[3][0] - p[0][0], p[3][1] - p[0][1])
+        l1, l2 = math.hypot(*e1), math.hypot(*e2)
+        b = caps.Box(((p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2), (e1[0] / l1, e1[1] / l1), (e2[0] / l2, e2[1] / l2), l1 / 2, l2 / 2)
+    return b
 
 
 def verify_caps(B, D, say):
@@ -1074,13 +1242,32 @@ def verify_caps(B, D, say):
     gap = (K.get("values") or {}).get("gap")
     if gap:                                                  # issue 186, third round: the pads of two parts gap apart
         boxes = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in K["placed"]]
+        own = {r["ref"]: data.gap_of(gap, r["lib"]) for r in K["placed"]}      # issue 216: per package
         for i, (ra, pa) in enumerate(boxes):
             for rb, pb in boxes[i + 1:]:
                 if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) > 4.0:
                     continue
                 d = min(x.seg_dist(q0, q1) for x in pa for y in pb for q0, q1 in zip(y.corners(), y.corners()[1:] + y.corners()[:1]))
-                if d < gap - 1e-6:
-                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, gap))
+                g = max(own[ra], own[rb])
+                if d < g - 1e-6:
+                    say("caps: the pads of %s and %s %.3f apart (gap %.3f)" % (ra, rb, d, g))
+    pg = (K.get("values") or {}).get("part_gap")
+    if pg:                                                   # issue 229: the courtyards apart, the pads part_gap apart
+        cs = [(r, cap_box_of(r["crt"])) for r in K["placed"] if r.get("crt")]
+        for i, (ra, a) in enumerate(cs):
+            for rb, b in cs[i + 1:]:
+                if math.hypot(a.c[0] - b.c[0], a.c[1] - b.c[1]) > 4.0:
+                    continue
+                if caps.box_sep(a, b) < caps.CRT_MIN - 1e-9:
+                    say("caps: the courtyards of %s and %s overlap (%.3f mm)" % (ra["ref"], rb["ref"], caps.box_sep(a, b)))
+                for ka in ("rail_pad", "gnd_pad"):
+                    for kb in ("rail_pad", "gnd_pad"):
+                        pa_, pb_ = ra[ka], rb[kb]
+                        if pa_["net"] == pb_["net"] and pa_["site"] and pa_["site"] == pb_["site"]:
+                            continue                         # two pads on one shared via
+                        d = caps.box_dist(cap_box(pa_["box"]), cap_box(pb_["box"]))
+                        if d < pg - 1e-6:
+                            say("caps: the pads of %s and %s %.3f apart (part_gap %.3f)" % (ra["ref"], rb["ref"], d, pg))
     rects = [(r["ref"], [tuple(p) for p in r["court"]]) for r in K["placed"]]
     for i, (ra, pa) in enumerate(rects):
         ba = caps.rect_of(pa)
@@ -1205,6 +1392,16 @@ def verify(P, prod):
             say("the balls differ from the geometry")
             continue
         share = D["solve"]["share"]
+        # issue 228 (round 4 follow-up): a solve the later steps hung on that gave no answer, or the placeholders' level
+        # stopped at its time limit short of its bound (after its retry): listed, not passed silently
+        if ((D.get("capacitors") or {}).get("placeholders") or {}).get("unknown"):
+            say("the placeholders' count before the parts found nothing in its time ([solve] unknown = \"go\"): the "
+                "placeholders' watch and the via need were left out")
+        Ph_ = (D["solve"].get("placeholders") or {})
+        if Ph_.get("status") not in (None, "optimal") and not Ph_.get("proven"):
+            say("the placeholders' level stopped at its time limit: %s / %s out, bound %s (gap %s)%s" % (
+                Ph_.get("out"), Ph_.get("of"), Ph_.get("bound"), Ph_.get("gap"),
+                ", retried %s s" % Ph_["retry"]["limit"] if Ph_.get("retry") else ""))
         if B.cap_parts:                                           # issue 76
             verify_caps(B, D, say)
         ties = [t["balls"] for t in D.get("ties", [])]
@@ -1216,7 +1413,8 @@ def verify(P, prod):
             if d["via"]:
                 s = tuple(d["via"]["site"])
                 at_site[s].append(n)
-                if s not in b.corners() and B.out_sites.get(s) != n:
+                if s not in b.corners() and B.out_sites.get(s) != n and n not in B.empty_sites.get(s, ()) and \
+                        n not in (getattr(B, "mid_sites", None) or {}).get(s, ()):        # issue 226: a corridor midpoint
                     say("ball %s: via site %s is not at one of its corners (nor its outward site)" % (n, s))
                 if s in B.closed:
                     say("ball %s: via at %s inside a power channel" % (n, s))
@@ -1325,6 +1523,18 @@ def verify(P, prod):
                 say("reserved rectangle of %s: its list of vias does not match the vias" % r["net"])
         # strips: tracks through each against its capacity; no pad-layer track over a via
         vias = set(at_site)
+        e_start = {(d["layer"], tuple(d["via"]["site"][:2])) for d in D["balls"].values()     # issue 206 (226: not a
+                   if d["layer"] and d["via"] and len(d["via"]["site"]) == 3 and not d["via"]["site"][2]     # midpoint)
+                   and d["layer"] != B.pad_layer}
+        lcl = {"pad": set(), "in": set(), "pad_nodes": set()}     # issue 226: the corridor midpoints' vias and bones
+        for s in vias:
+            for k_ in ("pad", "in"):
+                lcl[k_].update((getattr(B, "line_fx", None) or {}).get(s, {}).get(k_ + "_closed", ()))
+        for n, d in D["balls"].items():
+            if d["via"] and tuple(d["via"]["site"]) in (getattr(B, "mid_sites", None) or {}):
+                e_, n_ = data.bone_fx(B, n, tuple(d["via"]["site"]))
+                lcl["pad"].update(e_)
+                lcl["pad_nodes"].update(n_)
         use = collections.Counter()
         filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
                   for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")
@@ -1343,13 +1553,21 @@ def verify(P, prod):
                 say("vias at %s and %s: too near each other" % (list(p_), list(q_)))
         for (L, a, b2), k in sorted(use.items()):
             fl, width = B.flank(L, a, b2)
-            cap = B.caps(L, width)[sum(1 for q in fl if (q in B.at if L == B.pad_layer else q in vias))]
+            if L == B.pad_layer:                             # (issue 226: with the corridor midpoints' stand-ins)
+                st_ = data.stand_at(B, L, (a, b2), vias)
+                cap = B.caps(L, width)[min(2, sum(1 for i, q in enumerate(fl) if q in B.at or st_[i]))]
+            else:
+                cap = B.caps(L, width)[data.flank_count(B, L, (a, b2), vias)]
+            if (a, b2) in lcl["pad" if L == B.pad_layer else "in"] or (L == B.pad_layer and (a in lcl["pad_nodes"] or b2 in lcl["pad_nodes"])):
+                cap = 0                                      # issue 226: closed by a midpoint's via or bone
             if L == B.pad_layer:                             # issue 161: a track that leaves between outward vias
                 near = [x for n_ in (a, b2) for x in B.rim_out(n_) if x in vias]
                 if near:
                     cap = min(cap, B.in_caps["x" if abs(width - B.px) < 1e-9 else "y"][len(near)])
-            elif (a[0], a[1], 0) in vias or (b2[0], b2[1], 0) in vias:
+            elif ((a[0], a[1], 0) in vias and (L, a) not in e_start) or ((b2[0], b2[1], 0) in vias and (L, b2) not in e_start):
                 cap = 0                                      # issue 161: the node an outward via stands on
+            elif (L, a) in e_start or (L, b2) in e_start:
+                cap = 1                                      # issue 206: its own track out of a via on an empty position
             if L == B.pad_layer and (a, b2) in tie_strips:
                 say("%s strip %s-%s: %d track(s) through the strip of a tie" % (L, a, b2, k))
             elif (L, a, b2) in filled:                       # issue 178: the track between two joined vias
@@ -1379,8 +1597,14 @@ def verify(P, prod):
             if np_[ip:] != nq[iq:]:
                 say("pair %s: its two tracks part after they meet at %s" % (r["pair"], list(m)))
                 continue
-            if max(ip, iq) > B.join:
-                say("pair %s: %d / %d steps alone, join allows %d" % (r["pair"], ip, iq, B.join))
+            jp, jq = (data.pair_steps(B, dp["layer"], d_["via"]["site"] if d_.get("via") else None, B.join,
+                                         bool(((getattr(B, "pair_cls", None) or {}).get(p) or {}).get("late"))) for d_ in (dp, dq))
+            if ip > jp or iq > jq:                           # (issue 228: a step more from a line centre's via)
+                say("pair %s: %d / %d steps alone, join allows %d / %d" % (r["pair"], ip, iq, jp, jq))
+            vn = {(tuple(d_["via"]["site"])[0], tuple(d_["via"]["site"])[1]) for d_ in D["balls"].values()
+                  if dp["layer"] != B.pad_layer and d_.get("via") and len(d_["via"]["site"]) == 3 and not d_["via"]["site"][2]}
+            if any(x in vn for x in np_[1:ip + 1] + nq[1:iq + 1]):
+                say("pair %s: a track runs alone through another via's lattice point" % r["pair"])
             if dp.get("lanes") is not None and dq.get("lanes") is not None:
                 order = set()
                 for i in range(len(np_) - 1 - ip):
@@ -1450,9 +1674,12 @@ def verify_small(B, D, vias):
                 out.append("small supply %s: %s pass its node %s on %s" % (n, ", ".join(other), list(q), L))
         if sm["thin"] is None:
             continue
-        for a, c in zip(nodes[sm["thin"]:], nodes[sm["thin"] + 1:]):
+        steps_ = list(zip(nodes, nodes[1:]))
+        for a, c in ([e for e, w_ in zip(steps_, sm["wide"]) if w_] if sm.get("wide") is not None else steps_[sm["thin"]:]):
             fl, width = B.flank(L, min(a, c), max(a, c))
             k, most = sum(1 for s in fl if s in vias), data.max_vias(B, sm["width"], width)
+            if k > most and most == 0 and any(s_ not in vias for s_, _ in data.ext_side(B, L, min(a, c), max(a, c), sm["width"])):
+                continue                                     # issue 206: beside empty positions, that side free
             if k > most:
                 out.append("small supply %s: at %g through %s-%s on %s between %d vias (its width has room beside %d)" % (
                     n, sm["width"], list(a), list(c), L, k, most))
@@ -1510,6 +1737,10 @@ def _report_more(w, P, B, D):
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
+    if "cells" in D:                                         # issue 220 (round 3)
+        w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给占位一级当硬约束重解）：%s" % "；".join(
+            "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
+                                                     r["stuck"] or "无", r["jams"] or "无", r["score"]) for r in D["cells"]))
     if "route_cut" in D:                                     # issue 196 follow-up
         w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
             "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
@@ -1518,6 +1749,10 @@ def _report_more(w, P, B, D):
     if D.get("ties"):
         w("选中的“井”字连线（几何步必须画出，占住两球之间焊盘层的缝）%d 条：%s" % (len(D["ties"]), "，".join(
             "%s-%s%s" % (t["balls"][0], t["balls"][1], "（斜，经 %s）" % t["site"] if "site" in t else "") for t in D["ties"])))
+    for o in D.get("outlines", []):                          # issue 223
+        w("铜皮块 %s %s：%d 块，面积 %.2f mm²%s%s" % (o["layer"], o["net"], o["pieces"], o["area"],
+                                              "，洞 %d 个" % o["holes"] if o["holes"] else "",
+                                              "；收口 %s" % "，".join(_note(n) for n in o["closed"]) if o["closed"] else ""))
     if D.get("blocks_closed"):                               # issue 196 follow-up
         Q = D["blocks_closed"]
         w("铜皮块里不许走别的网络的线：关掉的格边 %s%s" % ("，".join("%s %d 条" % kv for kv in Q["edges"].items()) or "无",
@@ -1526,6 +1761,11 @@ def _report_more(w, P, B, D):
     for r in D.get("reserves", []):
         w("给背面焊盘留的过孔位 %s %s：%d 个位，%s" % (r["net"], r["rect"], len(r["sites"]),
                                          "有本网络的过孔 %s" % " ".join(str(s) for s in r["vias"]) if r["vias"] else "没有本网络的过孔"))
+
+
+def _note(n):
+    from Tools.KiCadDesignTools.planning.fanout import plan
+    return plan.note_text(n)
 
 
 CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per_via", "room": "和别的电容、器件或别的网络的过孔碰",
@@ -1564,6 +1804,22 @@ def _report_caps(w, P, B, D):
     if T.get("pad_via"):                                     # issue 186, third round
         ref = (P.reference.get(B.ref, {}).get("caps") or {}).get("pad_via")
         w("  焊盘心到孔心 中位 %.3f、九成位 %.3f%s" % (T["pad_via"][0], T["pad_via"][1], "（参考 %s）" % ref if ref else ""))
+    for pb in K.get("pad_blocks", []):                       # issue 216: a yielding block cut back round other nets' parts
+        y = pb.get("yield")
+        if y:
+            w("  垫块 %s 让位：面积 %.2f → %.2f mm²，切口 %d 处，%s" % (
+                pb["net"], y["area"], y["after"], len(y["cuts"]), "块上没有本网络的过孔和焊盘" if y["width"] is None else
+                "本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % ("" if y["joined"] else "没有", y["width"], y["need"])))
+    if "ground_vias" in T:                                   # issue 216
+        w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
+                                                 "，".join("+".join(p) for p in T["shared"]) or "无"))
+    if "courtyards_overlap" in T:                            # issue 229
+        w("  外框重叠 %d 处；两颗焊盘最近 %s mm；两焊盘都走短线（不碰过孔）的 %d 颗；0603 焊盘盖住多个本网络孔位的 %d 颗" % (
+            T["courtyards_overlap"], T.get("pad_gap_min"), T.get("on_stub", 0), T.get("covers", 0)))
+        for s in K.get("rail_shared", []):
+            w("  一个电源孔两颗（最后手段）：%s 于 %s：%s" % ("+".join(s["refs"]), s["via"], s["text"]))
+        if K.get("clash"):
+            w("  间距模型：%s" % ", ".join("%s %s" % kv for kv in sorted(K["clash"].items())))
     if K.get("clear"):
         cl = K["clear"]
         w("  中心 ±%g mm 内不在 %s 层出线的球 %d 个%s" % (cl["mm"], K["layer"], len(cl["off"]),
@@ -1610,6 +1866,16 @@ def report(P, prod, problems=()):
             r["clearance"], r["via"], r["hole"], r["hole_clearance"], r["pad"]))
         w("通道容量（两侧 0 / 1 / 2 个障碍）：焊盘层 %s 焊盘之间 %s，其余层过孔之间 %s" % (
             B.pad_layer, D["caps"]["pad_layer"]["x"], D["caps"]["other"]["x"]))
+        if T.get("corridors"):                               # issue 226
+            Tc = T["corridors"]
+            w("空球走廊 %d 条（%s）：真实过孔 %d 个（线上 %d，中点 %d），两侧都有过孔的 %d 条，直走余量（其余层每层、每位置求和）%d；"
+              "连占位的计划：过孔 %d，两侧都有 %d 条，余量 %d" % (
+                  Tc["corridors"], "线上可打孔" if Tc["sites"] else "corridor_sites = false，只列出", Tc["vias"], Tc["line_vias"],
+                  Tc["mid_vias"], Tc["two_rows"], Tc["room"], Tc["plan"]["vias"], Tc["plan"]["two_rows"], Tc["plan"]["room"]))
+            for c in D.get("corridors", []):
+                w("  %-10s 过孔 一侧 %d / 线上 %d / 另一侧 %d（含占位 %d / %d / %d），余量 %d（含占位 %d）" % (
+                    c["name"], c["vias"]["side0"], c["vias"]["line"], c["vias"]["side1"], c["plan"]["vias"]["side0"],
+                    c["plan"]["vias"]["line"], c["plan"]["vias"]["side1"], c["room_sum"], c["plan"]["room_sum"]))
         stat = lambda st: {"optimal": "到停止条件", "time limit": "到时限"}.get(st, st)
         if "real" in S:                                      # issue 156: two levels, the real balls first
             Rr, Ph = S["real"], S["placeholders"]
@@ -1629,6 +1895,11 @@ def report(P, prod, problems=()):
                     " ".join("%s=%g" % kv for kv in sorted((P.cost["layer"] or {}).items())) or "（空）", Lq.get("status", "-"),
                     "，%.1f s" % Lq["seconds"] if "seconds" in Lq else "", fmt(Lq["before"]), fmt(Lq["after"]),
                     "" if Lq["kept"] == "least" else "（保留只数个数的解）"))
+            Rm = Ph.get("room")
+            if Rm:                                           # issue 211 round 4
+                w("  第二级可挪的地 / 电源过孔（挡着占位球的出路或最后的孔位）%d 个，挪了的：%s；贴着通道、只按打孔出的占位球：%s" % (
+                    len(Rm["move"]), "，".join("%s %s→%s" % (n, a, b) for n, (a, b) in (Rm.get("at") or {}).items() if a != b) or "无",
+                    "、".join(Rm["by_via"]) or "无"))
         else:
             w("求解：%s；出得去 %d / %d%s；过孔 %d 个，共用 %d 处（每孔至多 %d 球）" % (
                 stat(S["status"]), T["out"], T["out"] + T["left"],
@@ -1737,6 +2008,18 @@ def report(P, prod, problems=()):
                 w("  必保（must）%d 球：%s" % (len(Q["must"]["balls"]), "全部到本级线宽" if not Q["must"]["short"] else "没到本级线宽的：" + "，".join(
                     "%s（%s）" % (t["ball"], "挡它的过孔 " + "、".join(t["held_by"]) if t.get("held_by") else t.get("why", "-"))
                     for t in Q["must"]["short"])))
+            for line_ in lanes.lines(lv["lanes"]) if lv.get("lanes") else ():      # issue 211
+                w("  " + line_)
+            if lv.get("check"):                              # issue 211: the lanes against the same without them
+                ck = lv["check"]
+                w("    和不带通道比：出得去的真实球 %s → %s；电源球有过孔 / [[plane]] 球够得着 / [[plane]] 过孔数 %s → %s；核对 %d 轮，%s s" % (
+                    ck["before"], ck["after"], " / ".join(str(x) for x in ck["supply"][0]), " / ".join(str(x) for x in ck["supply"][1]),
+                    len(ck["rounds"]), ck["seconds"]))
+            if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
+                LN = lv["lane"]
+                w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(
+                    "%s %s 朝 %s 空 %d 个（%s）" % (n, t["layer"], t["side"] or "-", len(t["sites"]), " ".join("(%d,%d)" % tuple(s) for s in t["sites"]) or "-")
+                    for n, t in LN["tracks"].items()))
             G_ = lv.get("guided")
             if G_:
                 w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (
@@ -1761,6 +2044,10 @@ def report(P, prod, problems=()):
                     if r["unit"] else "拆开出：" + WHY[r["why"]] + ("（%s）" % "、".join(r["for"]) if r.get("for") else ""),
                     "%.4f" % r["pitch"] if r["pitch"] is not None else "-",
                     "，中间夹着 " + "、".join(r["between"]) if r["between"] else ""))
+                if "class" in r:                             # issue 222
+                    w("    类 %s%s，过孔位 %s%s%s" % (r["class"], "（late）" if r["late"] else "", " / ".join(str(v) for v in r["vias"]),
+                                                 "" if r.get("in_line") is None else "，%s" % ("与出口边垂直排" if r["in_line"] else "不与出口边垂直排"),
+                                                 "；不通过：" + "；".join(r["fail"]) if r["fail"] else ""))
         if D["boundary"]:
             w("自己的铜皮块里没有过孔位的电源球（贴着块的边界，放开到任意位）：" + "，".join(D["boundary"]))
         if D["pins"]:

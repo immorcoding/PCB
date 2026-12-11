@@ -14,7 +14,7 @@
 | Width Crystal Oscillator Line | 10 mil 固定 | 0.254 | XTAL 网络类 + `xtal_width` |
 | RoutingVias（孔/外径，min–max） | 12/20；孔 12–30，径 16–50 mil | 0.3048/0.508；孔 0.3048–0.762，径 0.4064–1.27 | 网络类 + `via_size` |
 | HoleSize | 10–120 mil | 0.254–3.048 | 板设置 + `hole_range` |
-| （AD 里没有）最短线段 | — | ≥ 0.1 mm | `min_segment`（`track_segment_length`），2026-11-13 加 |
+| （AD 里没有）最短线段 | — | 规则区外 ≥ 0.1 mm；规则区内 ≥ `min_seg_k` × 线宽（默认 1.0，用户 2026-12-11 定，issue 228） | `min_segment`（`track_segment_length`，2026-11-13 加，放在规则区块之前）；区内 `bga_min_segment` / `bga_min_segment_wide`（规则区块，make_project 按区内最窄 / 最宽线宽写） |
 | MinimumAnnularRing | 2 mil | 0.0508 | 板设置 |
 | HoleToHoleClearance | 10 mil | 0.254 | 板设置 |
 | BoardOutlineClearance | 10 mil | 0.254 | 板设置 min_copper_edge_clearance |
@@ -50,6 +50,7 @@ KiCad 规则文件的行为（写错时整份静默失效、名字拼错匹配�
 - 规则区的间距规则前面加 `A.Type != 'Zone' && B.Type != 'Zone'`，写法见 [规格档 C](rule-profiles/C-bga-065.md)；金丝雀查不出这种作用范围的错，要量一处铺铜到别的铜的实际距离。
 - `corner_angle` 报出的 90° T 型分叉逐条判断；每处违规报两次，计数时按处算。
 - `corner_angle` 只有一个例外：两个同网络的球共用一个过孔时两条狗骨在过孔上成 90°，规格档 C 的 `corner_shared_via` 放行，条件是两条线都在 `planning.fanout.draw` 建的 `fanout_shared_via*` 组里（写法和为什么要靠组见 [规格档 C](rule-profiles/C-bga-065.md) 的“共用过孔处的拐角”）。别的例外不按线的属性写：拐角规则看不到交点上有什么（`docs/tools.md` K73）。
+- 规则区内的最短线段是线宽的 `min_seg_k` 倍（issue 228）：DRC 不能拿线宽算长度，规则区块按条件 `A.Width > 区内最宽` 分两档（KiCad 10 的条件能读 `A.Width`，2026-12-11 实测），档内按下沿算，比扇出几何自查（按每段自己的线宽）松；后写的规则生效，所以通用的 `min_segment` 要放在规则区块之前（make_project 发现它在块后会警告）。
 - `min_segment` 只挡 0.1 mm 以下的线段，0.1–0.35 mm 的小倒角由 `analysis.track_shape` 的 `sharp` 项查。不在 DRC 里提高这个下限：0.2 mm 时四层板多报 5 条正常的焊盘出线，0.3 mm 时多报 20 条。
 
 ## 走线形状（DRC 不查，用 `python -m Tools.KiCadDesignTools.analysis.track_shape <板>` 查）

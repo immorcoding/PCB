@@ -93,7 +93,9 @@ class Profile:
     hole_hole = 0.254         # hole edge to hole edge
     pth_hole_hole = 0.254     # plated pad hole edge to hole edge (the rule file's Through-hole rule, else hole_hole)
     edge_clr = 0.254          # copper to board edge
-    min_seg = 0.1             # DRC: shortest track segment
+    min_seg = 0.1             # DRC: shortest track segment (outside the rule areas)
+    min_seg_k = 1.0           # issue 228 round 4 (user 2026-12-11): inside the rule areas a track's shortest segment is
+                              # this x its width (the fan-out geometry; make_project's bga_min_segment rules)
     lane_min_seg = 0.15       # shortest piece a generator may draw
     chamfer = 0.35            # `sharp`: two corners the same way closer than this read as a right angle
     plane_clr = 0.2           # a plane's clearance round a via of another net (antipad = via + 2 x this); job.profile_of
@@ -296,7 +298,7 @@ class Profile:
             if put:
                 for n in condition.area_names(cond):
                     self.area_values.setdefault(n, {}).update(put)
-            if "min" in cons.get("track_segment_length", {}):
+            if "min" in cons.get("track_segment_length", {}) and sc.kind != "in":     # 228: not the areas' k x width
                 self.min_seg = cons["track_segment_length"]["min"]
             th = condition.requires(cond, "A.Pad_Type", "Through-hole")
             if th and "min" in cons.get("hole_clearance", {}):

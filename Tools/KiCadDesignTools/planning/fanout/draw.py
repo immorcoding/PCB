@@ -38,6 +38,9 @@ nodes (docs/tools.md K145).
 Issue 171: a link of issue 169 names its two ends and its number ("<ball>-<ball>#<k>"); each end's pad is checked as a
 tie's are (before, the number was taken for a ball and every product with links was refused).
 
+Issue 223 (with issue 215): a pad block is drawn as one zone per connected piece (planning.fanout.outline), and a draw
+on a board that has the zones already keeps those wanted as they are and replaces the rest (_pad_zones).
+
 Issue 76: the back-side capacitors of fan_geom.json "capacitors" are placed first (pcbnew: each turned to its side,
 orientation and position, every pad checked against the product's (CAP_TOL) and its net; the board saved, the project
 file kept byte for byte, as the place step does), then the copper is written as above (their stubs among it, role
@@ -190,34 +193,99 @@ def place_caps(board_path, origin, fan, caps):
 PAD_ZONE = "fanout-pad:"   # issue 196 part 2: the name of a pad block's zone (net after the colon)
 
 
+def _ring_key(ring):
+    """A ring (KiCad units) the same however it starts or runs."""
+    r = [tuple(p) for p in ring]
+    if len(r) > 1 and r[0] == r[-1]:
+        r = r[:-1]
+    if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1])) < 0:
+        r = r[::-1]
+    k = min(range(len(r)), key=lambda i: r[i]) if r else 0
+    return tuple(r[k:] + r[:k])
+
+
+def _zone_key(name, layer, net, rule, rings):
+    return (name, layer, net, rule, _ring_key(rings[0]), tuple(sorted(_ring_key(h) for h in rings[1:])))
+
+
 def _pad_zones(board, origin, fan):
-    """Issue 196 part 2: each pad block of fan_geom.json ("capacitors" "pad_blocks") as a zone of its net on its layer
-    (one per rectangle, named PAD_ZONE + net); the zones of an earlier draw removed first. Not filled here. -> count."""
+    """Issue 196 part 2: each pad block of fan_geom.json ("capacitors" "pad_blocks") as zones of its net on its layer
+    (named PAD_ZONE + net); not filled here. Issue 223: one zone per connected piece of the block (its outline, its
+    holes as the zone's holes; planning.fanout.outline; an older product's rectangles are merged here), the minimum
+    width outline.MIN_WIDTH written out. Issue 216: a yielding block's cuts (the other nets' parts grown by the
+    clearance, as checked) as rule areas on that layer that keep the pour out (named PAD_ZONE + "cut:" + net).
+
+    Issue 215 / 223, a draw on a board that has these zones already: a zone of an earlier draw that is wanted as it is
+    (name, layer, net, outline, holes, kind) stays untouched (its fill too), the others are removed and the missing
+    ones added, so that a second draw changes nothing. The new zones are added before any is removed and built with
+    ZONE.AddPolygon: after BOARD.Remove of a filled zone KiCad 10.0.8's python returns a bare SwigPyObject for
+    ZONE.Outline() ("'SwigPyObject' object has no attribute 'NewOutline'", docs/tools.md K274). -> count of the pad
+    zones."""
     import pcbnew
     from pcbnew import FromMM
-    for z in list(board.Zones()):
-        if z.GetZoneName().startswith(PAD_ZONE):
-            board.Remove(z)
-    n = 0
+    from Tools.KiCadDesignTools.planning.fanout import outline
     ncu = board.GetCopperLayerCount()
+    want = []                                                # (key, name, layer, net, rule area, rings in KiCad units)
     for ref in fan.refs:
-        for pb in fan.prod["bga"][ref].get("capacitors", {}).get("pad_blocks", []):
+        pbs = fan.prod["bga"][ref].get("capacitors", {}).get("pad_blocks", [])
+        pcs = outline.of_records(pbs)
+        for pb in pbs:
             k = int(pb["layer"][1:])
             lid = board.GetLayerID("F.Cu" if k == 1 else "B.Cu" if k == ncu else "In%d.Cu" % (k - 1))
-            net = board.FindNet(pb["net"])
-            for poly in pb["polys"]:
-                z = pcbnew.ZONE(board)
-                z.SetLayer(lid)
-                if net is not None:
-                    z.SetNet(net)
-                z.SetZoneName(PAD_ZONE + pb["net"])
-                ol = z.Outline()
-                ol.NewOutline()
-                for x, y in poly:
-                    bx, by = fan.at(ref, (x, y))
-                    ol.Append(FromMM(origin[0] + bx), FromMM(origin[1] + by))
-                board.Add(z)
-                n += 1
+            to_board = lambda ring: [(FromMM(origin[0] + fan.at(ref, p)[0]), FromMM(origin[1] + fan.at(ref, p)[1])) for p in ring]
+            for pc in pcs[pb["net"]]:
+                rings = [to_board(r) for r in outline.rings(pc)]
+                want.append([PAD_ZONE + pb["net"], lid, pb["net"], False, rings])
+            for poly in pb.get("cuts", []):                  # issue 216: a yielding block's cuts, kept out of its pour
+                want.append([PAD_ZONE + "cut:" + pb["net"], lid, None, True, [to_board([tuple(q) for q in poly])]])
+    todo = {}
+    for w in want:
+        todo.setdefault(_zone_key(w[0], w[1], w[2], w[3], w[4]), []).append(w)
+    stale = []
+    for z in list(board.Zones()):                           # read before anything is removed (K274)
+        if not z.GetZoneName().startswith(PAD_ZONE):
+            continue
+        ol = z.Outline()
+        rings = []
+        for i in range(ol.OutlineCount()):
+            rings.append([(ol.Outline(i).CPoint(j).x, ol.Outline(i).CPoint(j).y) for j in range(ol.Outline(i).PointCount())])
+            for h in range(ol.HoleCount(i)):
+                rings.append([(ol.Hole(i, h).CPoint(j).x, ol.Hole(i, h).CPoint(j).y) for j in range(ol.Hole(i, h).PointCount())])
+        rule = bool(z.GetIsRuleArea())
+        same = (ol.OutlineCount() == 1 and (rule or z.GetMinThickness() == FromMM(outline.MIN_WIDTH)) and
+                (not rule or (z.GetDoNotAllowZoneFills() and not z.GetDoNotAllowTracks() and not z.GetDoNotAllowVias())))
+        key = _zone_key(z.GetZoneName(), z.GetLayer(), None if rule else z.GetNetname(), rule, rings) if rings else None
+        if same and key in todo and todo[key]:
+            todo[key].pop()
+        else:
+            stale.append(z)
+    n = sum(1 for w in want if not w[3])
+    for key in todo:                                         # (in the product's order)
+        for name, lid, net, rule, rings in todo[key]:
+            z = pcbnew.ZONE(board)
+            z.SetLayer(lid)
+            z.SetZoneName(name)
+            if rule:
+                z.SetIsRuleArea(True)
+                z.SetDoNotAllowZoneFills(True)
+                z.SetDoNotAllowTracks(False)
+                z.SetDoNotAllowVias(False)
+                z.SetDoNotAllowPads(False)
+                z.SetDoNotAllowFootprints(False)
+            else:
+                ni = board.FindNet(net)
+                if ni is not None:
+                    z.SetNet(ni)
+                z.SetMinThickness(FromMM(outline.MIN_WIDTH))
+            for ring in rings:                               # the outline, then its holes (ZONE.AddPolygon)
+                c = pcbnew.SHAPE_LINE_CHAIN()
+                for x, y in ring:
+                    c.Append(int(x), int(y))
+                c.SetClosed(True)
+                z.AddPolygon(c)
+            board.Add(z)
+    for z in stale:                                          # last (K274)
+        board.Remove(z)
     return n
 
 

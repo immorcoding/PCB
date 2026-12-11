@@ -111,18 +111,32 @@ def field_rect(B):
     return (a[0], a[1], b[0], b[1])
 
 
+def _in_piece(p, pc, tol=1e-7):
+    """Issue 223: p inside a piece of planning.fanout.outline (not in one of its holes) or within tol of its edges."""
+    if not pc["holes"]:
+        return in_poly(p, pc["outline"], tol)
+    if any(pt_seg(p, a, b) <= tol for r in [pc["outline"]] + pc["holes"] for a, b in zip(r, r[1:] + r[:1])):
+        return True
+    return in_poly(p, pc["outline"], -1.0) and not any(in_poly(p, h, -1.0) for h in pc["holes"])
+
+
 class Region:
     """One net's copper on one layer: the union of its shapes, less half the gap along the edges it shares with
-    another net's region of that layer, cut at the field's edge."""
+    another net's region of that layer, cut at the field's edge. Issue 223: a shape is a polygon or a piece of
+    planning.fanout.outline ({"outline", "holes"}); `shapes` then holds every ring (outlines and holes), `parts` the
+    pieces."""
 
     def __init__(self, net, layer, shapes, others, rect):
+        from Tools.KiCadDesignTools.planning.fanout import outline
         self.net, self.layer, self.rect = net, layer, rect
-        self.shapes = [poly for poly, _ in shapes]
+        self.parts = [outline.as_piece(s) for s, _ in shapes]
+        oparts = [(outline.as_piece(s), g) for s, g in others]
+        self.shapes = [r for pc in self.parts for r in outline.rings(pc)]
         self.pieces = []                                     # (a, b, offset)
-        every = [poly for poly, _ in shapes] + [poly for poly, _ in others]
+        every = self.shapes + [r for pc, _ in oparts for r in outline.rings(pc)]
         edges = [(p, q) for poly in every for p, q in zip(poly, poly[1:] + poly[:1])]
-        for poly, gap in shapes:
-            for a, b in zip(poly, poly[1:] + poly[:1]):
+        for pc, gap in zip(self.parts, [g for _, g in shapes]):
+            for a, b in [(a, b) for poly in outline.rings(pc) for a, b in zip(poly, poly[1:] + poly[:1])]:
                 ts = {0.0, 1.0}
                 for c, d in edges:
                     ts.update(t for t in _params(a, b, c, d) if 0.0 < t < 1.0)
@@ -142,7 +156,7 @@ class Region:
                     if i1 == i2:
                         continue
                     o = s2 if i1 else s1
-                    gaps = [g for poly2, g in others if in_poly(o, poly2, 0.0)]
+                    gaps = [g for pc2, g in oparts if _in_piece(o, pc2, 0.0)]
                     off = max([gap] + gaps) / 2.0 if gaps else 0.0
                     cut = _clip(p, q, rect)
                     if cut is None or _on_border(cut[0], cut[1], rect):
@@ -152,7 +166,7 @@ class Region:
                     max(x for poly in self.shapes for x, _ in poly), max(y for poly in self.shapes for _, y in poly))
 
     def _in(self, p, tol=1e-7):
-        return any(in_poly(p, poly, tol) for poly in self.shapes)
+        return any(_in_piece(p, pc, tol) for pc in self.parts)
 
     def clear(self, p):
         """Distance from p to the region's edge (with the gaps); <= 0 outside."""
@@ -175,12 +189,15 @@ def blocks(P, B, entries, where):
     block: none of the above (no neck, no via kept inside it), but B.pad_blocks {net: {"region", "margin", "vias",
     "polys", "layer"}}: the net's capacitors may stand with their supply pad on it (caps.py), at least `vias` vias of
     the net inside it (model.py), no other net's track on that layer through it."""
-    from Tools.KiCadDesignTools.planning.fanout import data
+    from Tools.KiCadDesignTools.planning.fanout import data, outline
     out, new, pads = [], [], []
+    B.neck_by = P.solve.get("neck_by", "via")               # issue 204
     cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     for bl in entries:
         net = data._need(bl, "net", where + " block")
-        bad = set(bl) - {"net", "rect", "rects", "poly", "margin", "layer", "gap", "neck", "vias"}
+        bad = set(bl) - {"net", "rect", "rects", "poly", "outline", "holes", "margin", "layer", "gap", "neck", "vias", "yield"}
+        if "yield" in bl and (not isinstance(bl["yield"], bool) or bl.get("layer") != cap_layer):
+            raise data.FanError("%s: block %s: yield = true is for a pad block (layer = %s, the capacitors' layer)" % (where, net, cap_layer))
         if bad:
             raise data.FanError("%s: block %s: unknown key(s) %s" % (where, net, sorted(bad)))
         shapes = []
@@ -197,10 +214,18 @@ def blocks(P, B, entries, where):
             polys.append([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
         if "poly" in bl:
             polys.append([tuple(float(v) for v in p) for p in bl["poly"]])
+        if "holes" in bl and "outline" not in bl:
+            raise data.FanError("%s: block %s: holes without an outline" % (where, net))
+        if "outline" in bl:                                  # issue 223: a piece, its holes inside it
+            try:
+                polys.append({"outline": [(float(p[0]), float(p[1])) for p in bl["outline"]],
+                              "holes": [[(float(p[0]), float(p[1])) for p in h] for h in bl.get("holes", [])]})
+            except (TypeError, ValueError, IndexError):
+                raise data.FanError("%s: block %s: outline is [[x, y], ...], holes [[[x, y], ...], ...]" % (where, net))
         if not polys:
-            raise data.FanError("%s: block %s: rect, rects or poly is missing" % (where, net))
+            raise data.FanError("%s: block %s: rect, rects, poly or outline is missing" % (where, net))
         rec = {"net": net, "poly": polys[0], "margin": float(bl.get("margin", 0.0))}
-        if any(k in bl for k in ("rects", "layer", "gap", "neck")) or len(polys) > 1:
+        if any(k in bl for k in ("rects", "layer", "gap", "neck", "outline")) or len(polys) > 1:
             lay = bl.get("layer")
             if lay is None:
                 if len(P.power_layers) != 1:
@@ -219,6 +244,7 @@ def blocks(P, B, entries, where):
                     raise data.FanError("%s: block %s on %s (the capacitors' layer): vias = %r (an integer >= 0), no neck" % (
                         where, net, lay, nv))
                 rec["vias"] = nv
+                rec["yield"] = bool(bl.get("yield", False))  # issue 216
                 pads.append(rec)
                 continue
             new.append(rec)
@@ -227,9 +253,23 @@ def blocks(P, B, entries, where):
         out.append(rec)
     regions, necks = {}, {}
     rect = field_rect(B)
+    # issue 223: a net's shapes on one layer as one polygon per connected piece (planning.fanout.outline), the other
+    # nets' shapes on that layer the obstacles of its closing; each piece keeps the largest gap of the net's entries
+    B.block_outlines = {}
+    for key in sorted({(r["net"], r["layer"]) for r in new + pads}):
+        mine = [p for r in new + pads if (r["net"], r["layer"]) == key for p in r["polys"]]
+        other = [p for r in new + pads if r["layer"] == key[1] and r["net"] != key[0] for p in r["polys"]]
+        try:
+            pcs, notes = outline.pieces(mine, other)
+        except outline.OutlineError as e:
+            raise data.FanError("%s: block %s on %s: %s" % (where, key[0], key[1], e))
+        B.block_outlines[key] = {"pieces": pcs, "notes": notes}
+    merged = lambda key: B.block_outlines[key]["pieces"]
+    gap_of = lambda key, rs: max(r["gap"] for r in rs if (r["net"], r["layer"]) == key)
     for key in sorted({(r["net"], r["layer"]) for r in new}):
-        mine = [(p, r["gap"]) for r in new if (r["net"], r["layer"]) == key for p in r["polys"]]
-        other = [(p, r["gap"]) for r in new if r["layer"] == key[1] and r["net"] != key[0] for p in r["polys"]]
+        mine = [(p, gap_of(key, new)) for p in merged(key)]
+        other = [(p, gap_of(k, new)) for k in sorted({(r["net"], r["layer"]) for r in new}) if k[1] == key[1] and k != key
+                 for p in merged(k)]
         regions[key] = Region(key[0], key[1], mine, other, rect)
         nk = [r["neck"] for r in new if (r["net"], r["layer"]) == key and r["neck"] is not None]
         if nk:
@@ -238,12 +278,16 @@ def blocks(P, B, entries, where):
         r["region"] = regions[r["net"], r["layer"]]
     B.pad_blocks = {}                                        # issue 196 part 2
     for net in sorted({r["net"] for r in pads}):
-        mine = [(p, r["gap"]) for r in pads if r["net"] == net for p in r["polys"]]
-        other = [(p, r["gap"]) for r in pads if r["net"] != net for p in r["polys"]]
+        key = (net, cap_layer)
+        mine = [(p, gap_of(key, pads)) for p in merged(key)]
+        other = [(p, gap_of(k, pads)) for k in sorted({(r["net"], r["layer"]) for r in pads}) if k != key for p in merged(k)]
         rs = [r for r in pads if r["net"] == net]
+        # "polys": the pieces' outlines (their union is the block but for the holes: "pieces" has them, issue 223)
         B.pad_blocks[net] = {"region": Region(net, cap_layer, mine, other, rect), "margin": max(r["margin"] for r in rs),
-                             "vias": max(r["vias"] for r in rs), "polys": [pp for r in rs for pp in r["polys"]],
-                             "layer": cap_layer}
+                             "vias": max(r["vias"] for r in rs), "polys": [pc["outline"] for pc in merged(key)],
+                             "pieces": merged(key), "notes": B.block_outlines[key]["notes"], "layer": cap_layer}
+        if any(r["yield"] for r in rs):                      # issue 216: a pour claim, cut back round other nets' parts
+            B.pad_blocks[net]["yield"] = True
     return out, regions, necks
 
 
@@ -540,11 +584,14 @@ class Field:
         return round(low[0], 4), [round((p[0] + q[0]) / 2, 4), round((p[1] + q[1]) / 2, 4)], two
 
 
-def judge(B, regions, necks, vias, rpad, extra=None, tracks=()):
+def judge(B, regions, necks, vias, rpad, extra=None, tracks=(), groups=None):
     """Each (net, layer) region with a neck: every own via's widest way out. vias: [(pos, net, hole radius, label)],
     every via of the BGA (BGA-centre mm); tracks (issue 196 follow-up): [`track`(...)], the
     tracks of every net. -> [{"net", "layer", "neck", "vias", "least", "at", "between", "via", "below": [labels],
-    "median", "outside": [labels], "tracks": [labels of other nets' tracks with copper in the region]}]."""
+    "median", "outside": [labels], "tracks": [labels of other nets' tracks with copper in the region]}].
+    Issue 204: groups {net: {ball: [via positions it reaches on the pad layer]}} (ball_groups) adds the count per
+    ball: a ball has a way out where any via it reaches has one ("ball_least", "ball", "ball_below", "ball_values";
+    its best via's narrowest step in "ball_at", "ball_between")."""
     out = []
     for key in sorted(necks):
         region = regions[key]
@@ -553,7 +600,90 @@ def judge(B, regions, necks, vias, rpad, extra=None, tracks=()):
         best, nxt = F.widest(nw, ew)
         rec = _record(F, key, necks[key], [v for v in vias if v[1] == key[0]], rpad, best, nxt, ew)
         rec["tracks"] = sorted({t[5] for t in F.segs if _cuts(region, t)})
+        if groups is not None:
+            _by_ball(F, rec, groups.get(key[0], {}), [v for v in vias if v[1] == key[0]], rpad, best, nxt, ew)
         out.append(rec)
+    return out
+
+
+def _by_ball(F, rec, balls, own, rpad, best, nxt, ew):
+    """Issue 204: the record's count per ball (judge): each ball's best via among those it reaches."""
+    val = {}
+    for v in own:
+        if F.region.rect[0] - 1e-9 < v[0][0] < F.region.rect[2] + 1e-9 and F.region.rect[1] - 1e-9 < v[0][1] < F.region.rect[3] + 1e-9:
+            w, k = F.via_value(v[0], rpad, best)
+            val[_pk(v[0])] = (round(min(w, CAP), 4), k, v[3])
+    vals = []
+    for b, ps in sorted(balls.items()):
+        got = [val[_pk(p)] for p in ps if _pk(p) in val]
+        if got:
+            w, k, lab = max(got, key=lambda t: (t[0], t[2]))
+            vals.append((w, b, k, lab))
+    rec.update(ball_least=None, ball=None, ball_via=None, ball_below=[], ball_values={}, ball_at=None, ball_between=[])
+    if vals:
+        vals.sort(key=lambda t: (t[0], t[1]))
+        w, b, k, lab = vals[0]
+        rec.update(ball_least=w, ball=b, ball_via=lab, ball_below=[t[1] for t in vals if t[0] < rec["neck"] - 1e-9],
+                   ball_values={t[1]: t[0] for t in vals})
+        if k is not None:
+            got = F.neck_of(k, nxt, ew)
+            if got is not None:
+                rec["ball_at"], rec["ball_between"] = got[1], got[2]
+
+
+def _pk(p):
+    return (round(p[0], 3), round(p[1], 3))
+
+
+def ball_groups(B, via_site_net, ball_site):
+    """Issue 204: per supply net with a neck, each of its balls' via positions on the pad layer: its own via, a via it
+    shares with other balls, and for a [[plane]] net with mesh = "lattice" every via of the net on its lattice piece
+    (geometry.py `_lattice`: half-diagonals from the net's balls and the positions without a ball to the corner sites
+    that are empty or hold a via of the net). The lattice's clearances are not judged here: where the geometry step
+    could not draw a half-diagonal the count per ball is the better by it. via_site_net {site: net}; ball_site {ball:
+    its via site}. -> {net: {ball: [positions]}}."""
+    nets = sorted({k[0] for k in (getattr(B, "necks", None) or {})})
+    at = {(b.c, b.r): b for b in B.balls.values()}
+    out = {}
+    for net in nets:
+        mine = [b for b in B.balls.values() if b.net == net]
+        lattice = any(b.policy is not None and B.planes[b.policy].get("mesh") == "lattice" for b in mine if b.kind == "plane")
+        parent = {}
+
+        def find(x):
+            while parent.setdefault(x, x) != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(x, y):
+            parent[find(x)] = find(y)
+        site_ok = lambda s: via_site_net.get(s) in (None, net)
+        for b in mine:
+            s = ball_site.get(b.name)
+            if s is not None and len(s) == 2:
+                union(("p", b.c, b.r), ("s",) + tuple(s))
+        if lattice:
+            for c in range(B.ncol):
+                for r in range(B.nrow):
+                    o = at.get((c, r))
+                    if o is not None and o.net != net:
+                        continue
+                    for s in ((c, r), (c + 1, r), (c, r + 1), (c + 1, r + 1)):
+                        if site_ok(s):
+                            union(("p", c, r), ("s",) + s)
+        comp = collections.defaultdict(list)
+        for s, n in via_site_net.items():
+            if n == net and len(s) == 2:
+                comp[find(("s",) + tuple(s))].append(s)
+        res = {}
+        for b in mine:
+            sites = set(comp.get(find(("p", b.c, b.r)), []))
+            s = ball_site.get(b.name)
+            if s is not None:
+                sites.add(tuple(s))
+            res[b.name] = [B.via_xy(q) for q in sorted(sites, key=lambda q: (len(q), q))]
+        out[net] = res
     return out
 
 
@@ -681,8 +811,25 @@ def pinches(B):
                 for s in judged:
                     if s != t and F.via_value(B.via_xy(s), rpad, best_t)[0] < nk - 1e-9:
                         out.setdefault((net, s), []).append(t)
+    if getattr(B, "neck_by", "via") == "ball":               # issue 204: kept apart only where a ball has nothing else
+        out = {key: [t for t in ts if not _rescued(B, key[0], key[1], t)] for key, ts in out.items()}
+        out = {key: ts for key, ts in out.items() if ts}
     B._pinches = out
     return out
+
+
+def _rescued(B, net, s, t):
+    """Issue 204, neck_by = "ball": every ball of `net` that may take site s shares another corner site (neither s nor t)
+    with a ball of its net, through which the pad layer joins it to that ball's via (the guard judges the rest)."""
+    mine = [b for b in B.balls.values() if b.net == net]
+    users = [b for b in mine if tuple(s) in {tuple(q) for q in b.sites}]
+    if not users:
+        return False
+    for b in users:
+        corners = {tuple(q) for q in b.sites if len(q) == 2} - {tuple(s), tuple(t)}
+        if not any(o is not b and corners & {tuple(q) for q in o.sites} for o in mine):
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------------------------------- the three users
@@ -709,7 +856,11 @@ def apply(P, prod):
                     at.setdefault(tuple(d["via"]["site"]), []).append(n)
             vias = [(B.via_xy(s), B.balls[ns[0]].net, R, "%s %s" % (B.balls[ns[0]].net, "+".join(ns))) for s, ns in sorted(at.items())]
         vias += [(tuple(v["pos"]), v["net"], R, "%s fill %s" % (v["net"], v["site"])) for v in (D.get("fill") or {}).get("vias", [])]
-        D["power"] = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=product_tracks(B, D))
+        groups = None
+        if getattr(B, "neck_by", "via") == "ball":           # issue 204: the count per ball too
+            vsn = {tuple(v["site"]): v["net"] for v in list(D.get("vias", [])) + list((D.get("fill") or {}).get("vias", []))}
+            groups = ball_groups(B, vsn, {n: tuple(d["via"]["site"]) for n, d in D["balls"].items() if d.get("via")})
+        D["power"] = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=product_tracks(B, D), groups=groups)
     return prod
 
 
@@ -747,9 +898,19 @@ def geometry_item(B, via_at, plan_via, G, problem, segs=(), plan_lines=()):
     vias = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], R, "%s %s" % (v["net"], "+".join(v["balls"]) or list(q)))
             for q, v in sorted(via_at.items())]
     vias += [((pos[0] / G, pos[1] / G), None, R, "placeholder %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
-    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks)
+    groups = None
+    if getattr(B, "neck_by", "via") == "ball":               # issue 204: judged per ball
+        vsn = {q: None for q in plan_via}
+        vsn.update({q: v["net"] for q, v in via_at.items()})
+        groups = ball_groups(B, vsn, {n: q for q, v in via_at.items() for n in v["balls"]})
+    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks, groups=groups)
     for r in recs:
-        if r["below"]:
+        if groups is not None and r.get("ball_below"):     # issue 204
+            problem("neck", "%s %s: %d of its balls have no way out of %g mm through any via they reach; least %s at %s "
+                            "(%s), between %s" % (r["layer"], r["net"], len(r["ball_below"]), r["neck"], r["ball_least"], r["ball"],
+                                                  r["ball_at"], " / ".join(r["ball_between"])),
+                    r["layer"], None if r["ball_at"] is None else (r["ball_at"][0] * G, r["ball_at"][1] * G), [])
+        elif groups is None and r["below"]:
             problem("neck", "%s %s: %d of %d vias have no way out of %g mm; least %s at %s (%s), between %s" % (
                 r["layer"], r["net"], len(r["below"]), r["vias"], r["neck"], r["least"], r["via"], r["at"], " / ".join(r["between"])),
                 r["layer"], None if r["at"] is None else (r["at"][0] * G, r["at"][1] * G), [])
@@ -785,10 +946,16 @@ def check_item(B, cu, C, plan, s, h2c):
                     vias.append((q, None, R, "placeholder %s" % name))
     tracks = [track((a[0] - C[0], a[1] - C[1]), (e[0] - C[0], e[1] - C[1]), n, lay, w, s, "track of %s (%.4f, %.4f)" % (n, a[0], a[1]))
               for n, lay, a, e, w in cu.segs if tuple(a) != tuple(e)]
-    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks)
-    fails = [{"net": r["net"], "layer": r["layer"], "neck": r["neck"], "least": r["least"], "via": r["via"], "at": r["at"],
-              "between": r["between"], "below": len(r["below"]), "of": r["vias"], "tracks": r["tracks"]}
-             for r in recs if r["below"] or r["tracks"]]
+    groups = None
+    if getattr(B, "neck_by", "via") == "ball" and plan is not None:     # issue 204: judged per ball (the assignment's sites)
+        vsn = {tuple(v["site"]): v["net"] for v in plan.get("vias", [])}
+        groups = ball_groups(B, vsn, {n: tuple(d["via"]["site"]) for n, d in plan.get("balls", {}).items() if d.get("via")})
+    recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks, groups=groups)
+    low = (lambda r: r.get("ball_below")) if groups is not None else (lambda r: r["below"])
+    fails = [dict({"net": r["net"], "layer": r["layer"], "neck": r["neck"], "least": r["least"], "via": r["via"], "at": r["at"],
+                   "between": r["between"], "below": len(r["below"]), "of": r["vias"], "tracks": r["tracks"]},
+                  **({"ball_least": r["ball_least"], "ball": r["ball"], "ball_below": len(r["ball_below"])} if groups is not None else {}))
+             for r in recs if low(r) or r["tracks"]]
     return fails, recs
 
 
@@ -801,5 +968,9 @@ def report(w, recs):
             "(%.3f, %.3f)" % tuple(r["at"]) if r["at"] else "-", len(r["below"]),
             "：" + "，".join(r["below"][:12]) + ("…" if len(r["below"]) > 12 else "") if r["below"] else "",
             "；块外的过孔 %d 个" % len(r["outside"]) if r["outside"] else ""))
+        if "ball_least" in r:                                # issue 204: per ball
+            w("  按球：最窄 %s mm（%s，经 %s），不到 neck 的球 %d 个%s" % (
+                "-" if r["ball_least"] is None else "%.3f" % r["ball_least"], r["ball"] or "-", r["ball_via"] or "-",
+                len(r["ball_below"]), "：" + "，".join(r["ball_below"][:12]) if r["ball_below"] else ""))
         if r.get("tracks"):                                  # issue 196 follow-up
             w("  块里有别的网络的线 %d 根：%s%s" % (len(r["tracks"]), "，".join(r["tracks"][:12]), "…" if len(r["tracks"]) > 12 else ""))

@@ -40,11 +40,17 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    widen    (fifth round) geometry.widen_small alone on segments laid by hand: a segment with another net's via
             beside it 0.15 by the via (0.2 does not fit there), 0.2 beyond it; two tracks of two nets 0.285 apart: the one
             taken first 0.2, the other 0.18 beside it, and the other way round in the other order, the gap kept.
+   lane     (issue 202) two must supplies 0.4 wide on L3 and L4 beside rows of signals: without [cost] lane_site both run
+            straight between the sites the signals want, with lane_site = 1 both a little longer along a row of no-net
+            balls (nobody's sites), on top of each other; lane_site = 0 the same product as no key.
+   empty    (issue 206) a row of empty ball positions beside a 0.4 must supply whose way passes a supply's vias on one
+            side and the ground's wanted sites on the other: with empty_sites the ground puts its vias on the empty
+            positions and the supply runs 0.4 beside them; empty_sites = false the same product as no key.
    refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
-import os, shutil, sys, tempfile
+import os, re, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
@@ -261,7 +267,45 @@ def synthetic(root, bad):
             n_ref += 1
     got["refused"] = n_ref
     got["widen"] = widen(bad)
+    got["lane"] = lane(root, bad)
+    got["empty"] = empty(root, bad)
     return got
+
+
+def lane(root, bad):
+    """Issue 202: two must supplies 0.4 wide (no via beside them at 0.65 mm) on two layers, VA at B1 on L3, VB at C1 on
+    L4, east; the rest of rows B and C signals (leaving on L1, their corners their candidates), rows A, D and E balls
+    without a net (not planned: nobody's). Without [cost] lane_site both run straight along row C (the shortest), between
+    the site rows the signals want; with it both go down to row E, a little longer, the sites beside them nobody's, the
+    two on top of each other (the sites past their starts shared). lane_site = 0 gives the same product as no key (times aside)."""
+    rows = ("\nA - - - - - - - -\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD - - - - - - - -\n"
+            "E - - - - - - - -\n")
+    ent = lambda net, L: '[[bga.U1.track]]\nnets = ["%s"]\nlayers = ["%s"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n' % (net, L)
+    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\n' + ent("VA", "L3") + ent("VB", "L4") +
+            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VB"]\nsides = ["E"]\n'
+            '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\nlayers = ["L1"]\n')
+    got, prods = {}, {}
+    for name, cost in (("lane_none", ""), ("lane_0", "[cost]\nlane_site = 0\n"), ("lane_1", "[cost]\nlane_site = 1\n")):
+        d = syn.folder(root, name, rows, base + cost, {})
+        code, prod, problems = assign.run(d, quiet=True)
+        if problems:
+            bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
+        prods[name] = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
+        U = prod["bga"]["U1"]
+        ys = [round((U["balls"][b].get("path") or [[0, None]])[-1][1], 3) for b in ("B1", "C1")]     # the row each ends on
+        lv = (U.get("small_first") or {}).get("level") or {}
+        got[name] = (ys, U["balls"]["B1"].get("layer"), U["balls"]["C1"].get("layer"), lv.get("lane"), lv.get("mm"))
+    if prods["lane_none"] != prods["lane_0"]:
+        bad.append("lane: lane_site = 0 differs from no key")
+    y0, _, _, _, mm0 = got["lane_0"]
+    y1, la, lb, rec, mm1 = got["lane_1"]
+    tr = (rec or {}).get("tracks") or {}
+    ss = [{tuple(s) for s in t["sites"]} for t in tr.values()]
+    same = len(ss) == 2 and len(ss[0] & ss[1]) >= min(len(ss[0]), len(ss[1])) - 2      # on top of each other past their starts
+    if not rec or (la, lb) != ("L3", "L4") or y0[0] != y0[1] or y1[0] != y1[1] or y1[0] <= y0[0] or not same or not mm1 > mm0:
+        bad.append("lane: rows %s without, %s with lane_site (layers %s / %s, %s -> %s mm); record %s" % (y0, y1, la, lb, mm0, mm1, rec))
+    return "both on y %g (%s mm) -> both on y %g (%s mm), %d sites held (the two share all but their starts), cost %s" % (
+        y0[0], mm0, y1[0], mm1, (rec or {}).get("held", 0), (rec or {}).get("cost"))
 
 
 def widen(bad):
@@ -294,6 +338,46 @@ def widen(bad):
     return "by a via %s; neighbours %g / %g, %g / %g" % (" -> ".join("%g x %.2f" % x for x in a), both[0][0], both[0][1], both[1][0], both[1][1])
 
 
+def empty(root, bad):
+    """Issue 206: rows A (VB, a supply pinned to its south-west corners: the site row between A and B full), B (VA, a
+    must supply 0.4 wide at B1, then ground), C without balls, D ground. VA's way east along row B passes between the
+    site row A / B (VB's vias) and the one B / C, which row B's ground wants. Without empty_sites row B's ground takes the
+    B / C sites (outward = false) and VA stays thin most of the way; with it the ground beside row C puts its vias on the empty positions, VA runs
+    0.4 along row B with the B / C sites free (off VB's vias towards row C), every ball out, the geometry clean.
+    empty_sites = false gives the same product as no key (times aside)."""
+    rows = "\nA VB VB VB VB VB VB VB VB\nB VA GND GND GND GND GND GND GND\nC . . . . . . . .\nD GND GND GND GND GND GND GND GND\n"
+    pins = "".join(pin("A%d" % k, "SW") for k in range(1, 9))
+    # (issue 226: row C is a corridor, whose line sites are on by default; this case is issue 206's empty_sites alone)
+    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\ncorridor_sites = false\n%s'
+            '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n'
+            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n' + pins)
+    got, prods = {}, {}
+    for name, key in (("empty_none", ""), ("empty_0", "empty_sites = false\n"), ("empty_1", "empty_sites = true\n")):
+        d = syn.folder(root, name, rows, base % key, {})
+        code, prod, problems = assign.run(d, quiet=True)
+        if problems:
+            bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
+        prods[name] = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
+        U = prod["bga"]["U1"]
+        ev = sorted(n for n, r in U["balls"].items() if (r.get("via") or {}).get("empty"))
+        short = (U["balls"]["B1"].get("small") or {}).get("thin")       # steps thin before 0.4 (None: thin to the edge)
+        gp = None
+        if name == "empty_1":
+            gc, G_, _ = geometry.run(d, quiet=True)
+            gp = G_["bga"]["U1"]
+        got[name] = (ev, short, U["left"], gp)
+    if prods["empty_none"] != prods["empty_0"]:
+        bad.append("empty: empty_sites = false differs from no key")
+    ev0, short0, _, _ = got["empty_0"]
+    ev1, short1, left1, G = got["empty_1"]
+    lead_ = lead(G, "B1") if G else None
+    if ev0 or (short0 is not None and short0 <= 1) or short1 is None or short1 > 1 or len(ev1) < 2 or left1 or not G or G["problems"]             or not lead_ or 0.4 not in lead_["w"]:
+        bad.append("empty: vias on empty positions %s / %s, VA thin steps %s / %s, left %s, geometry %s, VA widths %s" % (
+            ev0, ev1, short0, short1, left1, G and [p_["text"] for p_ in G["problems"]][:3], lead_ and lead_["w"]))
+    return "VA thin %s steps without, %s with empty_sites (%s), %d vias on empty positions (%s)" % (
+        "all" if short0 is None else short0, short1, fmt(lead_ and lead_["w"]), len(ev1), " ".join(ev1))
+
+
 def main(argv):
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_small_")
@@ -306,9 +390,9 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s" % (
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
         got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
-        got["widen"]))
+        got["widen"], got["lane"], got["empty"]))
     return 0
 
 

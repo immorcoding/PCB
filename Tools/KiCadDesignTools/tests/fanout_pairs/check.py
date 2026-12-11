@@ -1,0 +1,296 @@
+"""Regression benchmark for every differential pair of a BGA (issue 222): data.py (board.toml [pairs] detect, the pairs
+by name, [[pairs.class]] with its width / gap from numbers or a net class, its default layers from the layer roles,
+the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a spare pair
+as one unit or not at all), product.py (per pair: class, via sites, what fails), geometry.py (each class at its own
+width and pitch, the ring-1 lead starting off its pad towards its partner: the pair's pitch inside the field).
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_pairs.check
+
+Judged from outside: data files in, fan_assign.json / fan_geom.json and the exit codes out. The solves run in the
+system Python (scipy) through core.heavy; nothing is written into the repository.
+
+The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15), 10 x 10, six layers
+(signal, ground, power, signal, ground, signal: the classes' default layers are L1 and L6), the fan-out on L1, L4, L6:
+   A3 / B3   AP / AN     ring 1 / 2, one behind the other (north): class "a" 0.104 / 0.15 (numbers)
+   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, spare balls ([[group]] spare: a strict unit): class "a"
+   A9 / B9   UDP / UDM   DP / DM names, ring 1 / 2: class "b", net class USBX -> [project.diff_pairs] 0.1146 / 0.11
+   D4 / D5   WP / WN     ring 4, side by side along the north edge: class "a"; the pad layer has no room for a unit
+                         (one track between two pads): through vias on L6, never L4
+   E5 / E6   RCP / RCN   a `late` class "rc" (same layer and side; coupling not required; issue 228: a unit too)
+   S1 ..     single nets competing for the same channels, ground balls, balls without a net.
+Expected: the 5 pairs found (names A, DC, UD, W, RC), each on one layer of its class and by one side, none on L4; the
+ring-1 / 2 pairs on L1 without vias, units, the pitch reached inside the field's edge, the ring-1 lead started off its
+pad; the W pair's two vias on adjacent sites on L6; nothing between any two; class a drawn at 0.104, b at 0.1146.
+`behind` (issue 228, its own array): see behind(). `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
+on a list of names (_P / _N, P / N, DP / DM, P_IN / N_IN, nets that only look like halves).
+
+Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
+"""
+import os, sys, tempfile, shutil
+
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+ROWS = """
+A GND S1 AP S2 - - GND S4 UDP GND
+B S5 GND AN GND S6 - S7 GND UDM S8
+C S9 GND S10 GND - GND - GND S12 GND
+D GND S13 - WP WN - GND S14 GND S15
+E GND - S16 GND RCP RCN - GND S17 -
+F - S18 GND - GND - GND S19 - GND
+G - GND - - - GND - - GND -
+H GND - - GND - - GND - - GND
+J - GND - - - DCN - - - GND
+K GND - GND - DCP GND - GND - GND
+"""
+BOARD = """
+[board]
+name = "synpairs"
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+[power]
+ground = "GND"
+nets = []
+[project.diff_pairs]
+usbx = { width = 0.1146, gap = 0.11, via_gap = 0.2 }
+[netclasses]
+USBX = { diff_pair = "usbx", priority = 12 }
+[pairs]
+detect = true
+[[pairs.class]]
+name = "rc"
+match = ["RC*"]
+width = 0.104
+gap = 0.15
+late = true
+[[pairs.class]]
+name = "a"
+match = %s
+width = 0.104
+gap = 0.15
+[[pairs.class]]
+name = "b"
+match = ["UD*"]
+netclass = "USBX"
+"""
+FAN = """[solve]
+time = 60
+[cost]
+layer = { L4 = 1 }
+ring = [10, 10]
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+outward = false
+[[group]]
+name = "spare"
+bga = "U1"
+spare = true
+nets = ["DCP", "DCN"]
+"""
+NAMES = ["DDR_CK_P", "DDR_CK_N", "HDMI_TX_CLKP", "HDMI_TX_CLKN", "USB2_HOST2_DP", "USB2_HOST2_DM", "PCIE30_REFCLKP_IN",
+         "PCIE30_REFCLKN_IN", "DDR_CASN", "PMIC_SLEEP", "XIN24M", "GPU_PWREN", "LVDS_A+"]
+WANT_NAMES = [("DDR_CK_P", "DDR_CK_N", "DDR_CK"), ("HDMI_TX_CLKP", "HDMI_TX_CLKN", "HDMI_TX_CLK"),
+              ("PCIE30_REFCLKP_IN", "PCIE30_REFCLKN_IN", "PCIE30_REFCLK_IN"), ("USB2_HOST2_DP", "USB2_HOST2_DM", "USB2_HOST2_D")]
+
+
+# issue 228: a spare ball (SX, D6) behind a wall of seven diagonal spare pairs (ring 1 / ring 2, the RK3568 eDP / USB3
+# east side) that may only leave east; a capacitor on the back (L4) so that the "local" back-off runs
+ROWS_BEHIND = """
+A GND - GND - GND - GND DAP
+B - GND - GND - GND DAN DBP
+C GND - GND - GND - DBN DCP
+D - GND - GND - SX DCN DDP
+E GND - GND - GND - DDN DEP
+F - GND - GND - GND DEN DFP
+G GND - VA - GND - DFN DGP
+H - GND - GND - GND DGN -
+"""
+BOARD_BEHIND = syn.BOARD + """
+[pairs]
+detect = true
+[[pairs.class]]
+name = "d"
+match = ["D*"]
+width = 0.09
+gap = 0.12
+"""
+FAN_BEHIND = """[solve]
+time = 60
+[caps]
+solve = "count"
+[bga.U1]
+layers = ["L1", "L4"]
+outward = false
+[[bga.U1.cap]]
+refs = ["C1"]
+[[group]]
+name = "spare"
+bga = "U1"
+spare = true
+nets = ["DAP", "DAN", "DBP", "DBN", "DCP", "DCN", "DDP", "DDN", "DEP", "DEN", "DFP", "DFN", "DGP", "DGN"]
+[[group]]
+name = "sx"
+bga = "U1"
+spare = true
+nets = ["SX"]
+sides = ["E"]
+"""
+
+
+def behind(root, bad, info):
+    """Issue 228: the placeholders' count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
+    not bring it out (without the pairs they do): model._pad_crossers names it, the pad layer is closed to it, its via
+    site is held in the placing model before the part. Expected: the record via_need {balls: [D6], by_via: [D6]}; SX out
+    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 placeholders; C1 placed; the geometry clean."""
+    import json
+    d = syn.folder(root, "behind", ROWS_BEHIND, FAN_BEHIND, {"C1": ("0201", "VA", "GND")}, BOARD_BEHIND)
+    code, prod, problems = assign.run(d, quiet=True)
+    U = prod["bga"]["U1"]
+    L = json.load(open(os.path.join(d, "fan_assign.log"), encoding="utf-8"))["U1"]
+    vn = (L["passes"][0].get("caps") or {}).get("via_need")
+    sx = U["balls"]["D6"]
+    units = sum(1 for r in U["pairs"] if r["unit"] and r["layer"] == "L1")
+    Ph = U["solve"].get("placeholders") or {}
+    gc, gp, _ = geometry.run(d, quiet=True)
+    info.append("behind: via_need %s, SX %s %s, units %d, placeholders %s / %s, parts %s, geometry %d" % (
+        vn, (sx.get("via") or {}).get("site"), sx.get("layer"), units, Ph.get("out"), Ph.get("of"),
+        U["capacitors"]["totals"]["placed"], gc))
+    if code != 0 or problems:
+        bad.append("behind: assign exit %d %s" % (code, problems[:3]))
+    if vn != {"balls": ["D6"], "by_via": ["D6"]}:
+        bad.append("behind: via_need %s (want D6, by a via)" % vn)
+    if not sx.get("via") or sx.get("layer") != "L4" or (sx.get("exit") or {}).get("side") != "E":
+        bad.append("behind: SX %s (want a via, L4, east)" % {k: sx.get(k) for k in ("via", "layer", "exit")})
+    if units != 7 or Ph.get("out") != 15 or Ph.get("of") != 15 or U["capacitors"]["totals"]["placed"] != 1:
+        bad.append("behind: units %d (7), placeholders %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
+                                                                                   U["capacitors"]["totals"]["placed"]))
+    if gc != 0 or gp["bga"]["U1"]["problems"]:
+        bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
+
+
+def guard232(bad, info):
+    """Issue 232 (K323): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
+    through core.heavy). Expected: once: the pair out on other sites than the first, a kept path round, no guard;
+    always: the pair lost and listed by the guard (unknown = "go"), the default stops naming K323; off (no path rounds):
+    the pair lost and listed."""
+    import json, subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = None
+    for _ in range(40):
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_pairs.guard232"], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(30)
+    said = heavy.decode(r.stdout or b"")
+    try:
+        y = json.loads(said.strip().splitlines()[-1])
+    except Exception:
+        bad.append("guard232: no result (exit %s) %s" % (r.returncode, said[-600:]))
+        return
+    pair = ["B2", "B3"]
+    o, a, f = y["once"], y["always"], y["off"]
+    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; ban %s; parts %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["ban"], y["parts"]))
+    same = bool(o["seen"]) and [list(s or []) for s in o["sites"]] == [list(s) for s in o["seen"][0][:2]]
+    if set(pair) & set(o["lost"]) or o["guard"] or not any(r_.get("kept") for r_ in o["rounds"]) or not o["seen"] or same:
+        bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
+    if not set(pair) <= set(a["lost"]) or not a["guard"] or sorted(sum(a["guard"]["pairs"], [])) != pair:
+        bad.append("guard232 always: %s (want the pair lost and listed by the guard)" % a)
+    if not y["stop"] or "K323" not in y["stop"] or "B2" not in y["stop"]:
+        bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K323)" % y["stop"])
+    if not set(pair) <= set(f["lost"]) or not f["guard"] or f["rounds"]:
+        bad.append("guard232 off: %s (want the pair lost, listed, no path round)" % f)
+    s_, b_ = y["single"], y["ban"]
+    first = lambda r_: [list(x) if isinstance(x, list) else x for x in r_["seen"][0]] if r_["seen"] else None
+    now = lambda r_: [list(x) if x else None for x in r_["sites"]] + [r_["layers"][0]]
+    if "D3" in s_["lost"] or not any(r_.get("windows") for r_ in s_["rounds"]) or not any(r_.get("banned") for r_ in s_["rounds"]) \
+            or now(s_) == first(s_):
+        bad.append("guard232 single: %s (want SX out on another choice after a window round and a ban round)" % s_)
+    if set(pair) & set(b_["lost"]) or not any(r_.get("kept") and r_.get("banned") for r_ in b_["rounds"]):
+        bad.append("guard232 ban: %s (want the pair out after a ban round)" % b_)
+    g_ = y["parts"]
+    gave = [r_.get("parts_gave") for r_ in g_["rounds"] if r_.get("parts_gave")]
+    if "D3" in g_["lost"] or g_["guard"] or not gave or "C1" not in str(gave) or (g_["layers"] or [None])[0] in (None, "L1") \
+            or "C1" in g_["parts"]:
+        bad.append("guard232 parts: %s (want C1 to give way, SX out by a via, no guard)" % g_)
+
+
+def main():
+    bad, info = [], []
+    got = data.detect_pairs(NAMES)
+    if got != WANT_NAMES:
+        bad.append("names: %s" % got)
+    root = tempfile.mkdtemp(prefix="fanout_pairs_")
+    try:
+        d = syn.folder(root, "pairs", ROWS, FAN, {}, BOARD % '["A*", "DC*", "W*"]')
+        code, prod, problems = assign.run(d, quiet=True)
+        U = prod["bga"]["U1"]
+        gc, gp, _ = geometry.run(d, quiet=True)
+        G = gp["bga"]["U1"]
+        if code != 0 or problems:
+            bad.append("assign exit %d %s" % (code, problems[:3]))
+        if gc != 0 or G["problems"]:
+            bad.append("geometry exit %d %s" % (gc, [p["text"] for p in G["problems"]][:4]))
+        pr = {r["pair"]: r for r in U["pairs"]}
+        if sorted(pr) != ["A", "DC", "RC", "UD", "W"]:
+            bad.append("pairs found %s" % sorted(pr))
+        gpr = {r["pair"]: r for r in G["pairs"]}
+        for name, r in sorted(pr.items()):
+            g = gpr.get(name, {})
+            info.append("%s %s %s %s vias %s why %s %s reach %s off %s unc %s narrowed %s" % (name, r.get("class"), r["layer"], r["side"], r.get("vias"), r["why"], r.get("lost_why"),
+                                                                                  g.get("reach"), g.get("offset"), g.get("uncoupled"), g.get("narrowed")))
+            if r.get("fail"):
+                bad.append("%s fails: %s" % (name, r["fail"]))
+            if r["layer"] not in ("L1", "L6") or not r["side"]:
+                bad.append("%s: layer %s side %s" % (name, r["layer"], r["side"]))
+            if r["between"] or g.get("between"):
+                bad.append("%s: between %s / %s" % (name, r["between"], g.get("between")))
+            if not r["unit"]:                                # (issue 228: the late RC too)
+                bad.append("%s: not a unit (%s)" % (name, r["why"]))
+        for name in ("A", "DC", "UD"):
+            r, g = pr.get(name, {}), gpr.get(name, {})
+            if r.get("layer") != "L1" or any(r.get("vias") or []):
+                bad.append("%s: not on L1 from its pads (%s, %s)" % (name, r.get("layer"), r.get("vias")))
+            if not (g.get("reach") is not None and g["reach"] > 0):
+                bad.append("%s: the pitch not reached inside the field (reach %s)" % (name, g.get("reach")))
+        if name and "A" in gpr and not gpr["A"].get("offset"):
+            bad.append("A: the ring-1 lead starts on its pad's centre")
+        for name in ("A", "DC", "UD"):                       # round 3: narrowed only between two vias
+            if (gpr.get(name) or {}).get("narrowed"):
+                bad.append("%s narrowed %s" % (name, gpr[name]["narrowed"]))
+        w = pr.get("W", {})
+        v = w.get("vias") or [None, None]
+        if w.get("layer") != "L6" or not (v[0] and v[1]) or abs(v[0][0] - v[1][0]) + abs(v[0][1] - v[1][1]) != 1:
+            bad.append("W: layer %s vias %s (L6, adjacent)" % (w.get("layer"), v))
+        widths = {}
+        for t in G["tracks"]:
+            if t["role"] == "lead" and t["ball"] in ("A3", "B3", "A9", "B9"):
+                widths.setdefault(t["ball"], set()).update(t["w"])
+        if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
+            bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
+        behind(root, bad, info)                              # issue 228
+        guard232(bad, info)                                  # issue 232 (K323)
+        # a pair of no class: refused, named
+        d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
+        try:
+            assign.run(d2, quiet=True)
+            bad.append("noclass: no error")
+        except data.FanError as e:
+            if "W (WP / WN)" not in str(e):
+                bad.append("noclass: %s" % e)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_pairs: %s" % "; ".join(bad))
+        print("\n".join(info))
+        return 1
+    print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
+          "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
+          "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
+          "guard stops (issue 232, K323)")
+    print("\n".join(info))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

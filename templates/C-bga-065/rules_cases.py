@@ -123,6 +123,16 @@ def build(f, cfg, board):
     if first:
         f.case("w19", "%s 整段在规则区 %s 内、L3 上：区内最宽 %s" % (g(over), first, g(a.w_max)), {(W, R("bga_width_inside", first))})
         f.trk("N70", (12, 14), (16, 14), over, "L3")
+        # issue 228 round 4: inside the areas the shortest segment is min_seg_k x the width (bga_min_segment, after the
+        # general min_segment so that it wins there)
+        from Tools.KiCadDesignTools.routing.busroute.profile import Profile
+        kk = Profile.min_seg_k
+        for cid, y, wd, ln, exp in (("s02", 17.0, a.w, round(kk * a.w + 0.005, 4), set()),
+                                    ("s03", 17.5, a.w, 0.05, {("track_segment_length", R("bga_min_segment", first))}),
+                                    ("s04", 18.0, 0.3, round(kk * a.w_max - 0.01, 4), {("track_segment_length", R("bga_min_segment_wide", first))})):
+            f.case(cid, "%s 的线在规则区 %s 内，一段 %s（区内最短 = %g x 线宽，比区内最宽还宽的按它算）%s" % (g(wd), first, g(ln), kk, "：太短" if exp else ""), exp)
+            n_ = f.class_net("PWR") if wd == 0.3 else "N" + cid.upper()
+            f.trk(n_, (11.5, y), (13, y), wd); f.trk(n_, (13, y), (13 + ln, y), wd); f.trk(n_, (13 + ln, y), (15, y), wd)
 
     # ---- vias
     D, H, A = "via_diameter", "drill_out_of_range", "annular_width"
@@ -172,6 +182,13 @@ def build(f, cfg, board):
         f.via("Q07" + n, x1 + 4, y1 + 10, round(d2 - SMALLER, 4), h2)
         f.case("q08" + q, "%s / %s 在规则区 %s 内：孔小于 %s" % (g(d2), g(h2 - SMALLER), name, g(h2)), {(H, R("bga_via", name))})
         f.via("Q08" + n, x1 + 6, y1 + 10, d2, round(h2 - SMALLER, 4))
+        # issue 228 round 4: its group's two shortest-segment rules (rows y1 + 6, y1 + 7)
+        from Tools.KiCadDesignTools.routing.busroute.profile import Profile
+        kk = Profile.min_seg_k
+        for cid, y, wd, ln, rule in (("s03", y1 + 6, b.w, 0.05, "bga_min_segment"), ("s04", y1 + 7, 0.3, round(kk * b.w_max - 0.01, 4), "bga_min_segment_wide")):
+            f.case(cid + q, "%s 的线在规则区 %s 内，一段 %s：太短" % (g(wd), name, g(ln)), {("track_segment_length", R(rule, name))})
+            n_ = f.class_net("PWR") if wd == 0.3 else "S" + cid.upper() + n
+            f.trk(n_, (x1 + 2, y), (x1 + 3, y), wd); f.trk(n_, (x1 + 3, y), (x1 + 3 + ln, y), wd); f.trk(n_, (x1 + 3 + ln, y), (x1 + 5, y), wd)
     # KiCad names the net class in a clearance violation ("netclass 'Default'") only when the rule file has a clearance
     # rule of its own; without one (no rule area, so no bga_clearance) it names no source (docs/tools.md K67)
     cls = "Default" if any("clearance" in r[2] for r in drc_probe.parse_rules(open(cfg.dru, encoding="utf-8").read())) else None
