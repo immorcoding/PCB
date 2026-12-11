@@ -944,6 +944,9 @@ def _build_bga(P, B, R):
         D["neck_rounds"] = R["neck_rounds"]
     if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
         D["cells"] = R["cells"]
+    for k in ("path_rounds", "guard"):                       # issue 232 (K322): the paths' rounds, the guard's list
+        if k in R:
+            D[k] = R[k]
     if more:
         for kind in ("via", "placeholder"):
             k = [n for n, b in B.balls.items() if b.kind == kind]
