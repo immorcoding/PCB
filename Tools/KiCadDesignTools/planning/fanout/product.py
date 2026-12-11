@@ -1808,6 +1808,13 @@ def _report_caps(w, P, B, D):
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))
+    if "courtyards_overlap" in T:                            # issue 229
+        w("  外框重叠 %d 处；两颗焊盘最近 %s mm；两焊盘都走短线（不碰过孔）的 %d 颗；0603 焊盘盖住多个本网络孔位的 %d 颗" % (
+            T["courtyards_overlap"], T.get("pad_gap_min"), T.get("on_stub", 0), T.get("covers", 0)))
+        for s in K.get("rail_shared", []):
+            w("  一个电源孔两颗（最后手段）：%s 于 %s：%s" % ("+".join(s["refs"]), s["via"], s["text"]))
+        if K.get("clash"):
+            w("  间距模型：%s" % ", ".join("%s %s" % kv for kv in sorted(K["clash"].items())))
     if K.get("clear"):
         cl = K["clear"]
         w("  中心 ±%g mm 内不在 %s 层出线的球 %d 个%s" % (cl["mm"], K["layer"], len(cl["off"]),
