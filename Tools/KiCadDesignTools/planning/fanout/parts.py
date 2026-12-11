@@ -103,23 +103,37 @@ def stub_path(box, via, via_r, overlap, in_margin, min_piece):
         straight = [p, v]
         if math.hypot(p[0] - v[0], p[1] - v[1]) >= min_piece - 1e-9:
             return "stub", straight
-    a = (round(c[0], 4), round(c[1], 4))
     v = (round(via[0], 4), round(via[1], 4))
-    dx, dy = v[0] - a[0], v[1] - a[1]
-    m = round(min(abs(dx), abs(dy)), 4)
-    sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
-    if abs(dx) > abs(dy):
-        first = [(round(a[0] + sx * (abs(dx) - m), 4), a[1])]
-    else:
-        first = [(a[0], round(a[1] + sy * (abs(dy) - m), 4))]
-    second = [(round(a[0] + sx * m, 4), round(a[1] + sy * m, 4))]
-    opts = [[a] + first + [v], [a] + second + [v]]
     short = lambda path: min(math.hypot(q[0] - p_[0], q[1] - p_[1]) for p_, q in zip(path, path[1:]))
-    opts = [o for o in opts if all(math.hypot(q[0] - p_[0], q[1] - p_[1]) > 1e-6 for p_, q in zip(o, o[1:]))] or [[a, v]]
-    opts.sort(key=lambda path: (short(path) < min_piece - 1e-9, -short(path)))
-    if straight is not None and short(opts[0]) < min_piece - 1e-9:
+
+    def bent(a):
+        """straight then 45, and 45 then straight, from a"""
+        dx, dy = v[0] - a[0], v[1] - a[1]
+        m = round(min(abs(dx), abs(dy)), 4)
+        sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+        if abs(dx) > abs(dy):
+            first = (round(a[0] + sx * (abs(dx) - m), 4), a[1])
+        else:
+            first = (a[0], round(a[1] + sy * (abs(dy) - m), 4))
+        second = (round(a[0] + sx * m, 4), round(a[1] + sy * m, 4))
+        return [o for o in ([a, first, v], [a, second, v]) if all(math.hypot(q[0] - p_[0], q[1] - p_[1]) > 1e-6 for p_, q in zip(o, o[1:]))]
+    # from the centre first; where a piece comes out shorter than min_piece, from other points inside the pad (a 7 x 7
+    # raster, 1 um inside its edge), the one nearest the centre whose pieces are all long enough
+    best_ = None
+    for i in range(7):
+        for j in range(7):
+            fu, fv = (i - 3) / 3.0, (j - 3) / 3.0
+            lu, lv = fu * (box.hu - 0.001), fv * (box.hv - 0.001)
+            a = (round(c[0] + lu * box.u[0] + lv * box.v[0], 4), round(c[1] + lu * box.u[1] + lv * box.v[1], 4))
+            for o in bent(a):
+                key = (short(o) < min_piece - 1e-9, round(math.hypot(lu, lv), 6), -short(o))
+                if best_ is None or key < best_[0]:
+                    best_ = (key, o)
+    if best_ is None:
+        return "stub", straight or [(round(c[0], 4), round(c[1], 4)), v]
+    if straight is not None and best_[0][0]:
         return "stub", straight                              # nothing better: the straight piece (narrowed later)
-    return "stub", opts[0]
+    return "stub", best_[1]
 
 
 def outside_len(path, box):
@@ -157,7 +171,7 @@ def options(P):
             "reach_ground": cp.get("reach_ground") if cp.get("reach_ground") is not None else REACH_GROUND,
             "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
             "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w,
-            "diagonal_sites": cp.get("diagonal_sites") is not False}
+            "diagonal_sites": cp.get("diagonal_sites") is not False, "_pareto": cp.get("_pareto", 2)}
 
 
 def _vreach(cx, cy, box0, s, via_r):
@@ -194,6 +208,17 @@ def enumerate_type(ctx):
         for keys in ((tie1, dg, ds), (tie2, ds, dg)):        # np.lexsort sorts by the last key first
             i = int(np.lexsort(keys)[0])
             out.add(i)
+        k_more = ctx["opts"].get("_pareto", 2) - 2           # (trials only: more points of the front, evenly spread)
+        if k_more > 0 and len(ds) > 2:
+            o = np.lexsort((tie1, dg, ds))
+            front, best_g = [], np.inf
+            for i in o:
+                if dg[i] < best_g - 1e-9:
+                    front.append(int(i))
+                    best_g = dg[i]
+            for q in range(1, k_more + 1):
+                if len(front) > 2:
+                    out.add(front[int(round(q * (len(front) - 1) / (k_more + 1)))])
         for i in sorted(out):
             picked.append((S, S2, theta, round(float(ox[i]), 4), round(float(oy[i]), 4), float(ds[i]), float(dg[i])))
 

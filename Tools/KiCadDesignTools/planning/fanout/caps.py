@@ -1202,6 +1202,10 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
                      sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites, far_k)
         if rec is None:
             continue
+        if any(math.hypot(b[0] - a[0], b[1] - a[1]) < min_piece(rec["width"]) - 1e-9 for p_ in (rpath, gpath) if p_
+               for a, b in zip(p_, p_[1:])):
+            why["a stub piece shorter than the shortest segment (min_seg_k x its width)"] += 1
+            continue
         for net, path in ((T["rail"], rpath), (T["gnd"], gpath)):
             if not path:
                 continue
