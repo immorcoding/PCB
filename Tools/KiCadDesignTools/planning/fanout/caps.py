@@ -659,6 +659,31 @@ def _fixed_hit(rec, poly, g):
     return False
 
 
+def _keep_box(C, P, c0, theta, back, org):
+    """Issue 232 round 3 ([caps] spacing = "body", the user's decision 2026-12-11): the box a part keeps others out of is
+    its body ([caps] body per package, the length along its pads) grown by body_gap / 2 on every side, so two parts'
+    boxes apart means their bodies body_gap apart (the official boards keep 0.30; JLCPCB's minimum for chip pairs 0.15 /
+    0.18, its guide 0.3); "courtyard": the footprint's own courtyard (round 2). A package without a body entry keeps its
+    courtyard."""
+    cp = P.caps
+    if cp.get("spacing", "body") == "body":
+        hit = data.pkg_keys(cp.get("body") or BODY, c0["lib"])
+        if hit:
+            L, W = (cp.get("body") or BODY)[hit[0]]
+            g = cp.get("body_gap", BODY_GAP) / 2.0
+            pr, pg = c0["pads"]["rail"]["pos"], c0["pads"]["gnd"]["pos"]
+            ax = (pg[0] - pr[0], pg[1] - pr[1])
+            n_ = math.hypot(*ax) or 1.0
+            ax = (ax[0] / n_, ax[1] / n_)
+            u, v = place_vec(theta, back, *ax), place_vec(theta, back, -ax[1], ax[0])
+            return Box((org[0], org[1]), u, v, L / 2 + g, W / 2 + g)
+    return _crt_box(c0, theta, back, org)
+
+
+BODY = {"0201": (0.6, 0.3), "0402": (1.0, 0.5), "0603": (1.6, 0.8)}     # round 3: mm, the chip bodies (EIA), [caps] body
+BODY_GAP = 0.30       # round 3: mm, two parts' bodies at least this far apart ([caps] body_gap)
+
+
 def _crt_box(c0, theta, back, org):
     """Issue 229: the part's courtyard (the footprint's, a rectangle in its own frame) turned and placed, as a Box;
     a courtyard that is no rectangle: the rectangle round it in the part's axes."""
@@ -1241,7 +1266,7 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
             why["in the outer signal rings"] += 1
             continue
         rec["court_box"] = rect_of(court) or _envelope(rp, gp)
-        rec["crt_box"] = _crt_box(c0, theta, back, org)
+        rec["crt_box"] = _keep_box(C, P, c0, theta, back, org)     # round 3: body + body_gap / 2, or the courtyard
         rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
         if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
             why["another part's courtyard"] += 1
