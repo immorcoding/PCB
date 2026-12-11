@@ -45,7 +45,7 @@ def folder(root, name, rows, fan, parts, board=BOARD):
                              "r": PAD / 2, "pos": [round(CX + (c - (nc - 1) / 2) * PITCH, 4), round(CY + (r - (nr - 1) / 2) * PITCH, 4)]})
     h = (max(nc, nr) / 2 + 3) * PITCH
     geo = {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3,
-                                   "min_seg": 0.05},
+                                   "min_seg": 0.05, "min_seg_k": 0.555},     # issue 228: 0.05 at 0.09 wide, as before
            "areas": {"BGA": {"rect": [CX - h, CY - h, CX + h, CY + h]}},
            "parts": {ref: part(ref, *spec) for ref, spec in parts.items()}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"), indent=0)
