@@ -483,39 +483,29 @@ def reindex(C):
         for k in t:
             C.cands[k]["cells"].append(i)
     t1 = time.time()
+    import numpy as np
     g, clr = C.part_gap, C.clr
-    BK = 1.0                                                 # the other clashes, pair by pair
-    reach = {}
-    grid = collections.defaultdict(list)
+    n = len(C.cands)                                         # the other clashes, pair by pair (numpy finds the near ones)
+    bb = np.zeros((n, 4))
     for k, r in enumerate(C.cands):
         pts = list(r["crt_box"].corners()) + [tuple(q) for role in ("rail", "gnd") for q in (r[role]["path"] or [])]
         m = clr + r["width"] + g
-        bb = (min(p[0] for p in pts) - m, min(p[1] for p in pts) - m, max(p[0] for p in pts) + m, max(p[1] for p in pts) + m)
-        reach[k] = bb
-        for gx in range(int(math.floor(bb[0] / BK)), int(math.floor(bb[2] / BK)) + 1):
-            for gy in range(int(math.floor(bb[1] / BK)), int(math.floor(bb[3] / BK)) + 1):
-                grid[gx, gy].append(k)
+        bb[k] = (min(p[0] for p in pts) - m, min(p[1] for p in pts) - m, max(p[0] for p in pts) + m, max(p[1] for p in pts) + m)
     cells = [set(r["cells"]) for r in C.cands]
-    stubby = [bool(r["rail"]["path"] or r["gnd"]["path"]) for r in C.cands]
-    diag = [bool(r["theta"] % 90) for r in C.cands]
-    conf, seen, tested = set(), set(), 0
-    for key, ks in grid.items():
-        for i, j in enumerate(ks):
-            for k in ks[i + 1:]:
-                if (j, k) in seen:
-                    continue
-                seen.add((j, k))
-                a, b = reach[j], reach[k]
-                if a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1]:
-                    continue
-                if not cells[j].isdisjoint(cells[k]):
-                    continue                                 # (a clique row holds them already)
-                if not (stubby[j] or stubby[k] or diag[j] or diag[k]):
-                    continue
-                tested += 1
-                A, B_ = C.cands[j], C.cands[k]
-                if ((diag[j] or diag[k]) and _bodies_clash(A, B_, g)) or _copper_clash(A, B_, clr):
-                    conf.add((min(j, k), max(j, k)))
+    stubby = np.array([bool(r["rail"]["path"] or r["gnd"]["path"]) for r in C.cands] or [False])
+    diag = np.array([bool(r["theta"] % 90) for r in C.cands] or [False])
+    special = stubby | diag
+    conf, tested = set(), 0
+    for j in range(n):
+        ks = np.nonzero((bb[j + 1:, 0] <= bb[j, 2]) & (bb[j + 1:, 2] >= bb[j, 0]) & (bb[j + 1:, 1] <= bb[j, 3]) & (bb[j + 1:, 3] >= bb[j, 1])
+                        & (special[j] | special[j + 1:]))[0] + j + 1
+        for k in ks.tolist():
+            if not cells[j].isdisjoint(cells[k]):
+                continue                                     # (a clique row holds them already)
+            tested += 1
+            A, B_ = C.cands[j], C.cands[k]
+            if ((diag[j] or diag[k]) and _bodies_clash(A, B_, g)) or _copper_clash(A, B_, clr):
+                conf.add((j, k))
     C._conf = conf
     C.index_stats = {"candidates": len(C.cands), "boxes": len(own), "points": npts, "rows": len(kept),
                      "entries": sum(len(t) for t, _ in kept), "pairs_tested": tested, "pairs": len(conf),
