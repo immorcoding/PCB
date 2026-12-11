@@ -168,6 +168,40 @@ def behind(root, bad, info):
         bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
 
 
+def guard232(bad, info):
+    """Issue 232 (K322): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
+    through core.heavy). Expected: once: the pair out on other sites than the first, a kept path round, no guard;
+    always: the pair lost and listed by the guard (unknown = "go"), the default stops naming K322; off (no path rounds):
+    the pair lost and listed."""
+    import json, subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = None
+    for _ in range(40):
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_pairs.guard232"], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(30)
+    said = heavy.decode(r.stdout or b"")
+    try:
+        y = json.loads(said.strip().splitlines()[-1])
+    except Exception:
+        bad.append("guard232: no result (exit %s) %s" % (r.returncode, said[-600:]))
+        return
+    pair = ["B2", "B3"]
+    o, a, f = y["once"], y["always"], y["off"]
+    info.append("guard232: once %s; always %s; stop %s; off %s" % (o, a, (y["stop"] or "")[:80], f))
+    same = bool(o["seen"]) and [list(s or []) for s in o["sites"]] == [list(s) for s in o["seen"][0][:2]]
+    if set(pair) & set(o["lost"]) or o["guard"] or not any(r_.get("kept") for r_ in o["rounds"]) or not o["seen"] or same:
+        bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
+    if not set(pair) <= set(a["lost"]) or not a["guard"] or sorted(sum(a["guard"]["pairs"], [])) != pair:
+        bad.append("guard232 always: %s (want the pair lost and listed by the guard)" % a)
+    if not y["stop"] or "K322" not in y["stop"] or "B2" not in y["stop"]:
+        bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K322)" % y["stop"])
+    if not set(pair) <= set(f["lost"]) or not f["guard"] or f["rounds"]:
+        bad.append("guard232 off: %s (want the pair lost, listed, no path round)" % f)
+
+
 def main():
     bad, info = [], []
     got = data.detect_pairs(NAMES)
@@ -222,6 +256,7 @@ def main():
         if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
         behind(root, bad, info)                              # issue 228
+        guard232(bad, info)                                  # issue 232 (K322)
         # a pair of no class: refused, named
         d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
         try:
