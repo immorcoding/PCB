@@ -127,9 +127,9 @@ def build(f, cfg, board):
         # general min_segment so that it wins there)
         from Tools.KiCadDesignTools.routing.busroute.profile import Profile
         kk = Profile.min_seg_k
-        for cid, y, wd, ln, exp in (("s02", 16.0, a.w, round(kk * a.w + 0.005, 4), set()),
-                                    ("s03", 16.5, a.w, 0.05, {("track_segment_length", R("bga_min_segment", first))})) + \
-                ((("s04", 17.0, a.w_max, round(kk * a.w_max - 0.01, 4), {("track_segment_length", R("bga_min_segment_wide", first))}),)
+        for cid, y, wd, ln, exp in (("s02", 12.6, a.w, round(kk * a.w + 0.005, 4), set()),
+                                    ("s03", 13.1, a.w, 0.05, {("track_segment_length", R("bga_min_segment" if a.w_max > a.w else "bga_min_segment_wide", first))})) + \
+                ((("s04", 13.6, a.w_max, round(kk * a.w_max - 0.01, 4), {("track_segment_length", R("bga_min_segment_wide", first))}),)
                  if kk * a.w_max - 0.01 > kk * a.w else ()):
             f.case(cid, "%s 的线在规则区 %s 内，一段 %s（区内最短 = %g x 线宽）%s" % (g(wd), first, g(ln), kk, "：太短" if exp else ""), exp)
             n_ = "N" + cid.upper()
