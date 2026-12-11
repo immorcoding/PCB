@@ -16,12 +16,12 @@ The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, v
    A9 / B9   UDP / UDM   DP / DM names, ring 1 / 2: class "b", net class USBX -> [project.diff_pairs] 0.1146 / 0.11
    D4 / D5   WP / WN     ring 4, side by side along the north edge: class "a"; the pad layer has no room for a unit
                          (one track between two pads): through vias on L6, never L4
-   E5 / E6   RCP / RCN   a `late` class "rc" (same layer and side; coupling not required)
+   E5 / E6   RCP / RCN   a `late` class "rc" (same layer and side; coupling not required; issue 228: a unit too)
    S1 ..     single nets competing for the same channels, ground balls, balls without a net.
 Expected: the 5 pairs found (names A, DC, UD, W, RC), each on one layer of its class and by one side, none on L4; the
 ring-1 / 2 pairs on L1 without vias, units, the pitch reached inside the field's edge, the ring-1 lead started off its
 pad; the W pair's two vias on adjacent sites on L6; nothing between any two; class a drawn at 0.104, b at 0.1146.
-`noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
+`behind` (issue 228, its own array): see behind(). `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
 on a list of names (_P / _N, P / N, DP / DM, P_IN / N_IN, nets that only look like halves).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -93,6 +93,81 @@ WANT_NAMES = [("DDR_CK_P", "DDR_CK_N", "DDR_CK"), ("HDMI_TX_CLKP", "HDMI_TX_CLKN
               ("PCIE30_REFCLKP_IN", "PCIE30_REFCLKN_IN", "PCIE30_REFCLK_IN"), ("USB2_HOST2_DP", "USB2_HOST2_DM", "USB2_HOST2_D")]
 
 
+# issue 228: a spare ball (SX, D6) behind a wall of seven diagonal spare pairs (ring 1 / ring 2, the RK3568 eDP / USB3
+# east side) that may only leave east; a capacitor on the back (L4) so that the "local" back-off runs
+ROWS_BEHIND = """
+A GND - GND - GND - GND DAP
+B - GND - GND - GND DAN DBP
+C GND - GND - GND - DBN DCP
+D - GND - GND - SX DCN DDP
+E GND - GND - GND - DDN DEP
+F - GND - GND - GND DEN DFP
+G GND - VA - GND - DFN DGP
+H - GND - GND - GND DGN -
+"""
+BOARD_BEHIND = syn.BOARD + """
+[pairs]
+detect = true
+[[pairs.class]]
+name = "d"
+match = ["D*"]
+width = 0.09
+gap = 0.12
+"""
+FAN_BEHIND = """[solve]
+time = 60
+[caps]
+solve = "count"
+[bga.U1]
+layers = ["L1", "L4"]
+outward = false
+[[bga.U1.cap]]
+refs = ["C1"]
+[[group]]
+name = "spare"
+bga = "U1"
+spare = true
+nets = ["DAP", "DAN", "DBP", "DBN", "DCP", "DCN", "DDP", "DDN", "DEP", "DEN", "DFP", "DFN", "DGP", "DGN"]
+[[group]]
+name = "sx"
+bga = "U1"
+spare = true
+nets = ["SX"]
+sides = ["E"]
+"""
+
+
+def behind(root, bad, info):
+    """Issue 228: the placeholders' count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
+    not bring it out (without the pairs they do): model._pad_crossers names it, the pad layer is closed to it, its via
+    site is held in the placing model before the part. Expected: the record via_need {balls: [D6], by_via: [D6]}; SX out
+    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 placeholders; C1 placed; the geometry clean."""
+    import json
+    d = syn.folder(root, "behind", ROWS_BEHIND, FAN_BEHIND, {"C1": ("0201", "VA", "GND")}, BOARD_BEHIND)
+    code, prod, problems = assign.run(d, quiet=True)
+    U = prod["bga"]["U1"]
+    L = json.load(open(os.path.join(d, "fan_assign.log"), encoding="utf-8"))["U1"]
+    vn = (L["passes"][0].get("caps") or {}).get("via_need")
+    sx = U["balls"]["D6"]
+    units = sum(1 for r in U["pairs"] if r["unit"] and r["layer"] == "L1")
+    Ph = U["solve"].get("placeholders") or {}
+    gc, gp, _ = geometry.run(d, quiet=True)
+    info.append("behind: via_need %s, SX %s %s, units %d, placeholders %s / %s, parts %s, geometry %d" % (
+        vn, (sx.get("via") or {}).get("site"), sx.get("layer"), units, Ph.get("out"), Ph.get("of"),
+        U["capacitors"]["totals"]["placed"], gc))
+    if code != 0 or problems:
+        bad.append("behind: assign exit %d %s" % (code, problems[:3]))
+    if vn != {"balls": ["D6"], "by_via": ["D6"]}:
+        bad.append("behind: via_need %s (want D6, by a via)" % vn)
+    if not sx.get("via") or sx.get("layer") != "L4" or (sx.get("exit") or {}).get("side") != "E":
+        bad.append("behind: SX %s (want a via, L4, east)" % {k: sx.get(k) for k in ("via", "layer", "exit")})
+    if units != 7 or Ph.get("out") != 15 or Ph.get("of") != 15 or U["capacitors"]["totals"]["placed"] != 1:
+        bad.append("behind: units %d (7), placeholders %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
+                                                                                   U["capacitors"]["totals"]["placed"]))
+    if gc != 0 or gp["bga"]["U1"]["problems"]:
+        bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
+
+
 def main():
     bad, info = [], []
     got = data.detect_pairs(NAMES)
@@ -123,7 +198,7 @@ def main():
                 bad.append("%s: layer %s side %s" % (name, r["layer"], r["side"]))
             if r["between"] or g.get("between"):
                 bad.append("%s: between %s / %s" % (name, r["between"], g.get("between")))
-            if name != "RC" and not r["unit"]:
+            if not r["unit"]:                                # (issue 228: the late RC too)
                 bad.append("%s: not a unit (%s)" % (name, r["why"]))
         for name in ("A", "DC", "UD"):
             r, g = pr.get(name, {}), gpr.get(name, {})
@@ -146,6 +221,7 @@ def main():
                 widths.setdefault(t["ball"], set()).update(t["w"])
         if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
+        behind(root, bad, info)                              # issue 228
         # a pair of no class: refused, named
         d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
         try:
@@ -161,7 +237,8 @@ def main():
         print("\n".join(info))
         return 1
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
-          "adjacent sites on L6, nothing between; a pair of no class refused")
+          "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
+          "leaves by a via (issue 228)")
     print("\n".join(info))
     return 0
 

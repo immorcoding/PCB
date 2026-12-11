@@ -293,6 +293,8 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
+VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
+                        # it wins a tie with another ball for a site, never two balls
 PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
@@ -1437,6 +1439,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         # of _place_caps then keep a part off the last site of any of them
         wo = getattr(B, "_wayout", None) or {}
         wneed, ghost = set(wo.get("real", ())), set(wo.get("ghost", ()))
+        vneed = (getattr(B, "_via_need", None) or set()) & (wneed | ghost)     # issue 228: a via site held, hard
         for b in B.balls.values():
             if b.kind == "via":
                 row = []
@@ -1455,7 +1458,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                     if b.name in ghost:
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
                 if row:
-                    M.con(row, 1.0 if b.name in wneed else -INF, 1.0)
+                    M.con(row, 1.0 if b.name in wneed or b.name in vneed else -INF, 1.0)
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             continue
@@ -1925,6 +1928,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     sfix = getattr(B, "_small", None) if smode is None else None
     defer = {n for lead, joiner, _ in B.ball_joins for n in (lead, joiner)} if smode == "solve" else set()
     pad = B.pad_layer
+    vneed = getattr(B, "_via_need", None) or set()           # issue 228
     v = {}                                                   # site -> "holds a via"
     site_terms = collections.defaultdict(list)
 
@@ -1965,10 +1969,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if pad in b.layers:
                 t[b.name] = M.var(integer=True, gain=W)
                 row.append((t[b.name], 1.0))
+                if b.name in vneed:                          # issue 228: it leaves by a via (_pad_crossers)
+                    M.ub[t[b.name]] = 0.0
             for s in b.sites:
                 for L in b.layers:
                     if L != pad:
-                        z[b.name, s, L] = M.var(integer=True, gain=W - w["via"])
+                        z[b.name, s, L] = M.var(integer=True, gain=W - w["via"] + (VNEED_GAIN * W if b.name in vneed else 0.0))
                         row.append((z[b.name, s, L], 1.0))
                         site_terms[s].append((z[b.name, s, L], 1.0))
             if row:
@@ -2495,6 +2501,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     info["out"] = movers
     if "bound" in info:                                      # no solution has more balls out than this
         slack = (corridor_bound(P, B, P.cost["corridor"]) if ph_room else 0.0) if capacity else cost_bound(P, B)
+        slack -= VNEED_GAIN * W * sum(1 for n in vneed if n in B.balls and B.balls[n].kind in ("signal", "placeholder"))   # issue 228
         info["bound_out"] = movers if info["status"] == 0 else int(math.floor((info["bound"] + slack) / W + 1e-6))
     return raw, info
 
@@ -3220,6 +3227,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see placeholders()
+    B._via_need = set()                                           # issue 228: see _pad_crossers
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -3608,6 +3616,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     move, starved = _ghost_room(P, B, raw, ghosts)           # issue 211 round 4 (small_first = "lanes" only)
     for n, s in _pair_room(B, raw).items():                  # issue 222: the plane vias at a spare pair's corners
         move.setdefault(n, s)
+    for n, s in _need_room(B, raw).items():                  # issue 228: ... and at a via-need placeholder's corners
+        move.setdefault(n, s)
     for n in more:                                           # ... and those at a placeholder the first try left
         move.setdefault(n, list(raw[n]["site"]))
     if move:
@@ -3744,6 +3754,26 @@ def _pair_room(B, raw):
             for s in B.balls[n].corners():
                 if tuple(s) in held:
                     out.setdefault(held[tuple(s)], list(s))
+    return out
+
+
+def _need_room(B, raw):
+    """Issue 228: a placeholder that must leave by a via (B._via_need) and whose corners hold the real level's plane
+    vias (RK3568: M24's two sites, one of them L24's ground via): those [[plane]] / plane balls may move to another site
+    of their own in the placeholders' counts and level, as _pair_room's. -> {ball: its site}."""
+    need = [n for n in (getattr(B, "_via_need", None) or ()) if n in set(getattr(B, "_ghosts", ()) or ())
+            or B.balls[n].kind == "placeholder"]
+    if not need:
+        return {}
+    held = {}
+    for n, r in raw.items():
+        if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
+            held.setdefault(tuple(r["site"]), n)
+    out = {}
+    for n in need:
+        for s_ in B.balls[n].corners():
+            if tuple(s_) in held:
+                out.setdefault(held[tuple(s_)], list(s_))
     return out
 
 
@@ -4407,7 +4437,7 @@ def cap_refs(C, chosen):
     return out
 
 
-def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None):
+def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, raws=None):
     """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
     has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
     None when the solve found nothing in its time (unknown, not all lost). Issue 220: `sites` (a dict) gets each
@@ -4419,15 +4449,53 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None):
         B.balls[n].kind = "placeholder"
     try:
         fixed = {"balls": {n: raw_real.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": ties or [], "coupled": []}
+        mv = _need_room(B, raw_real)                         # issue 228
+        if mv:
+            fixed["move"] = set(mv)
         raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
     if raw2 is None:
         return None
+    if raws is not None:                                     # issue 228: the whole assignment, for _pad_crossers
+        raws["raw"] = raw2
     if sites is not None:
         sites.update({n: tuple(raw2[n]["site"]) for n in ghosts if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
     return {n for n in ghosts if (raw2.get(n) or {}).get("layer")}
+
+
+def _pad_crossers(P, B, raw, ties):
+    """Issue 228: the required balls (signal balls and placeholders) that leave on the pad layer in `raw` and that the
+    pad layer's paths, the differential pairs laid as units, do not bring out, while without the pairs they do: their
+    way out would cross a pair's unit (its lone or its coupled tracks; RK3568 M24 behind the eDP / USB3 pairs of the
+    east side, K288). The official boards take such a ball down a via next to it and out on an inner layer. Only with
+    pairs on the pad layer. -> sorted balls."""
+    pad = B.pad_layer
+    if not B.pairs or not any((raw.get(p) or {}).get("layer") == pad and (raw.get(q) or {}).get("layer") == pad for p, q in B.pairs):
+        return []
+    on = [n for n, r in raw.items() if r and r.get("layer") == pad and n in B.balls and
+          (B.balls[n].kind == "signal" or n in set(getattr(B, "_ghosts", ())))]
+    if not on:
+        return []
+    ghosts = list(getattr(B, "_ghosts", []))
+    layers, pairs, nf = B.layers, B.pairs, len(FAULTS)
+    full = {n: {"site": None, "layer": None} for n in B.balls}
+    full.update({n: dict(r) for n, r in raw.items() if r})
+    for n in ghosts:
+        B.balls[n].kind = "placeholder"
+    try:
+        B.layers = [pad]
+        lost = set(route(P, B, full, ties, [])[3])
+        if lost & set(on):
+            B.pairs = []
+            lost -= set(route(P, B, full, ties, [])[3])
+    finally:
+        B.layers, B.pairs = layers, pairs
+        for n in ghosts:
+            B.balls[n].kind = "nc"
+        del FAULTS[nf:]
+    return sorted(lost & set(on), key=lambda n: (B.balls[n].r, B.balls[n].c))
 
 
 def wayout(B, base, base_raw, gsite):
@@ -4621,10 +4689,26 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     ghosts = list(getattr(B, "_ghosts", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
     glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
-    gsite = {}
-    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite) if ghosts else set()
+    gsite, graw = {}, {}
+    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
     if gbase is None:                                        # no count of them in time: the placeholders are not watched
         ghosts, gbase = [], set()
+    # issue 228: a required ball whose pad-layer way out would cross a pair's unit leaves by a via and an inner layer;
+    # its via site is held in the placing model before the parts (pairs > balls > parts): the pad layer is closed to it
+    # from here on (assign) and both counts are made again, so that its via site is one B._wayout keeps
+    need = _pad_crossers(P, B, graw.get("raw") or base_raw, base_info.get("ties", []))
+    via_need = None
+    if need:
+        B._via_need = set(need)
+        base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+        base = {n for n in want if is_out(base_raw, n)}
+        gsite = {}
+        gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite) if ghosts else set()
+        if gbase is None:
+            ghosts, gbase = [], set()
+        via_need = {"balls": need, "by_via": sorted((n for n in need if n in gsite or (base_raw.get(n) or {}).get("site")),
+                                                    key=lambda n: (B.balls[n].r, B.balls[n].c))}
+        _say("via need: %s" % via_need)
     B._wayout = wayout(B, base, base_raw, gsite)             # issue 220: the balls whose via site the placing model keeps
     keep_exit = _pinned_exits(B, C, base_raw)
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
@@ -4770,6 +4854,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
     rec["first_steps"] = pre_steps                           # issue 228 (the log only)
+    if via_need is not None:
+        rec["via_need"] = via_need
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
     rec["seconds"] = round(time.time() - t0, 1)
