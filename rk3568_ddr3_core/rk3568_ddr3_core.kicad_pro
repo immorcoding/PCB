@@ -62,6 +62,21 @@
           "gap": 0.15,
           "via_gap": 0.2,
           "width": 0.104
+        },
+        {
+          "gap": 0.12,
+          "via_gap": 0.2,
+          "width": 0.09
+        },
+        {
+          "gap": 0.1,
+          "via_gap": 0.2,
+          "width": 0.1074
+        },
+        {
+          "gap": 0.1,
+          "via_gap": 0.2,
+          "width": 0.1234
         }
       ],
       "drc_exclusions": [],
@@ -611,6 +626,63 @@
         "via_diameter": 0.4,
         "via_drill": 0.2,
         "wire_width": 6
+      },
+      {
+        "bus_width": 6,
+        "clearance": 0.127,
+        "diff_pair_gap": 0.12,
+        "diff_pair_via_gap": 0.2,
+        "diff_pair_width": 0.09,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "DP100",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 12,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.09,
+        "tuning_profile": "",
+        "via_diameter": 0.4,
+        "via_drill": 0.2,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 6,
+        "clearance": 0.127,
+        "diff_pair_gap": 0.1,
+        "diff_pair_via_gap": 0.2,
+        "diff_pair_width": 0.1074,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "DP90",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 13,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.1074,
+        "tuning_profile": "",
+        "via_diameter": 0.4,
+        "via_drill": 0.2,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 6,
+        "clearance": 0.127,
+        "diff_pair_gap": 0.1,
+        "diff_pair_via_gap": 0.2,
+        "diff_pair_width": 0.1234,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "DP85",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 14,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.1234,
+        "tuning_profile": "",
+        "via_diameter": 0.4,
+        "via_drill": 0.2,
+        "wire_width": 6
       }
     ],
     "meta": {
@@ -998,6 +1070,58 @@
       {
         "netclass": "DDR3",
         "pattern": "DDR_DQ31"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "HDMI_TX_*"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "EDP_TX_*"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "MIPI_CSI_RX_*"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "MIPI_DSI_TX*"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "MULTI_PHY*_REFCLK*"
+      },
+      {
+        "netclass": "DP100",
+        "pattern": "PCIE*_REFCLK*"
+      },
+      {
+        "netclass": "DP90",
+        "pattern": "USB2_HOST*_D*"
+      },
+      {
+        "netclass": "DP90",
+        "pattern": "USB3_*_D*"
+      },
+      {
+        "netclass": "DP90",
+        "pattern": "USB3_*_SS*"
+      },
+      {
+        "netclass": "DP85",
+        "pattern": "PCIE20_TX*"
+      },
+      {
+        "netclass": "DP85",
+        "pattern": "PCIE20_RX*"
+      },
+      {
+        "netclass": "DP85",
+        "pattern": "PCIE30_TX*"
+      },
+      {
+        "netclass": "DP85",
+        "pattern": "PCIE30_RX*"
       },
       {
         "netclass": "DDR3",
