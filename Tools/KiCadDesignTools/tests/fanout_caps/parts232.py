@@ -16,6 +16,9 @@ feed    case 4 by a hand-made placing model: part A has two candidates (a1 the c
         a2 south), part B one (b1, its VB stub west across a1's ground stub). Step 1's cells are left empty (what a
         clash step 1 does not see looks like); the count solves, the exact check finds a1 / b1's stubs crossing, one
         feedback round adds "a1 + b1 <= 1", the count again: a2 and b1, both placed, clean.
+backoff r4's back-off loop (issue 232 round 3, K321): model.backoff_action gives a best-effort ball's culprit type a
+        penalty the first time and the ban from the second; a required ball's culprits the ban at once; with [caps]
+        best_effort = "ban" the ban at once (round 2's back-off).
 infeas  step 2's LP with no solution: three 0201 stacked 0.55 apart in y (courtyards 0.59 high, so each pair overlaps
         0.04), nudge 0.01: the elastic LP names them, the set found has no solution alone and none of its parts can go
         (two neighbours: two parts); with nudge 0.05 it settles (the middle one stays, each outer one moved 0.0415 =
@@ -117,6 +120,21 @@ def main():
         res = parts.settle(C, [0, 1, 2])
         inf[str(nud)] = {"bad": res["bad"], "moved": sorted(round(math.hypot(*d), 4) for d in res["moves"].values())}
     out["infeas"] = inf
+    # backoff: model.backoff_action on r4's loop (the same part type blocking the same best-effort ball round after
+    # round): a penalty the first time, the ban from the second; a required ball banned at once; best_effort = "ban"
+    import collections, types
+    seen = collections.Counter()
+    be = types.SimpleNamespace(kind="track", small=True, must=False)
+    req = types.SimpleNamespace(kind="signal", small=False, must=False)
+    P_ = types.SimpleNamespace(caps={})
+    acts = []
+    for _ in range(3):
+        a = model.backoff_action(P_, be, True, [("V21", 7)], seen)
+        acts.append(a)
+        seen["V21", 7] += 1
+    out["backoff"] = {"loop": acts, "required": model.backoff_action(P_, req, True, [("X", 1)], collections.Counter()),
+                      "ban_mode": model.backoff_action(types.SimpleNamespace(caps={"best_effort": "ban"}), be, True, [("Y", 1)],
+                                                       collections.Counter())}
     print(json.dumps(out, sort_keys=True))
 
 

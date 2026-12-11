@@ -688,6 +688,8 @@ def parts232(bad):
     if f["chosen"] != ["a2", "b1"] or f["rounds"] != 1 or not f["clean"]:
         bad.append("parts232 feed: %s (want a2 + b1 after one round, clean)" % f)
     inf = y["infeas"]
+    if y.get("backoff") != {"loop": ["penalty", "ban", "ban"], "required": "ban", "ban_mode": "ban"}:
+        bad.append("parts232 backoff: %s (want penalty, ban, ban; required ban; best_effort = ban: ban)" % y.get("backoff"))
     if inf["0.01"]["bad"] != [[1, 2]] or inf["0.05"]["bad"] or inf["0.05"]["moved"] != [0.0, 0.0415, 0.0415]:
         bad.append("parts232 infeas: %s (want [[1, 2]] at 0.01; clean at 0.05, moved 0 / 0.0415 / 0.0415)" % inf)
     return "case 1 %s / %s, edges to via centres %s, stub %s; feedback %s after %d round; no LP solution: %s" % (

@@ -334,6 +334,18 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
+def backoff_action(P, ball, real_lost, keys, seen):
+    """Issue 232 round 3: what the back-off does with the culprits of a lost ball: "penalty" (BEST_EFFORT_PEN of a part
+    in the count) for a best-effort small supply's way out the first time each (ball, culprit type) comes up, with
+    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a placeholder, a pair, a culprit type
+    already penalised for that ball, or best_effort = "ban": round 2's back-off)."""
+    if P.caps.get("best_effort", "cost") != "cost" or not real_lost:
+        return "ban"
+    if ball.kind != "track" or not getattr(ball, "small", False) or getattr(ball, "must", False):
+        return "ban"
+    return "ban" if any(seen[k] for k in keys) else "penalty"
+
+
 BEST_EFFORT_PEN = 0.75  # issue 232 round 3: the part of a part's count a culprit of a best-effort track's way out pays
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
@@ -5235,10 +5247,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
         bx_ = B.balls[X]
-        if lost and bx_.kind == "track" and getattr(bx_, "small", False) and not getattr(bx_, "must", False):
+        if backoff_action(P, bx_, bool(lost), [(X, C.cands[k]["type"]) for k in culprit], seen) == "penalty":
             # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
-            # count instead of being banned (a required ball, a placeholder or a pair still bans); still lost after the
-            # rounds, the best-effort lane or the nearest part gives way below as before
+            # count the first time (a required ball, a placeholder or a pair still bans); the same culprit type for the
+            # same ball again: the ban below (r4: eight rounds of penalties on the same three candidates, K321)
+            for k in culprit:
+                seen[X, C.cands[k]["type"]] += 1
             pen = C.__dict__.setdefault("_pen", {})
             r_ = base_raw.get(X) or {}
             usable, closes = _usable(B, C, X, [k for k in chosen if k not in ban], r_.get("layer") == C.layer)

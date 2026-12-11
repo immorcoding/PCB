@@ -304,6 +304,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     spacing = "body"                 # (issue 232 round 3, the user 2026-12-11) two parts apart by their bodies: each keeps
                                      # body + body_gap / 2 (the length along its pads) free of the others (cells, step 2,
                                      # the exact check, the product); "courtyard": by the footprints' courtyards (round 2)
+    best_effort = "cost"             # (issue 232 round 3) the back-off for a best-effort small supply's way out: the
+                                     # culprits' candidates penalised the first time (model.BEST_EFFORT_PEN), banned when
+                                     # the same part type blocks the same ball again; "ban": banned at once (round 2)
     body_gap = 0.30                  # (issue 232 round 3) mm between two bodies (official boards 0.30; JLCPCB's table 0.15 /
                                      # 0.18 for 0201-0402 / 0603 pairs, its guide 0.3); pads still part_gap apart
     body = { "0201" = [0.6, 0.3], "0402" = [1.0, 0.5], "0603" = [1.6, 0.8] }   # (issue 232 round 3) mm, length x width
@@ -725,10 +728,12 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "ground_sectors": True,     # issue 232 round 3: per supply site a ground site per 45 degree sector first
         "spacing": "body",          # issue 232 round 3: "body" (body + body_gap / 2 the keep-out), "courtyard" (the footprint's)
         "body_gap": 0.30,           # issue 232 round 3: mm, two parts' bodies at least this far apart
+        "best_effort": "cost",      # issue 232 round 3: the back-off for a best-effort small supply: "cost" (a penalty,
+                                    # then the ban), "ban" (round 2's)
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
-            "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body")     # (and 216's, 204's, 220's, 229's, 232's)
+            "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -2921,6 +2926,8 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] order = %r (\"size\" or \"far\")" % (fan_path, d["order"]))
     if not num(d["crt_margin"]) or d["crt_margin"] < 0:
         raise FanError("%s: [caps] crt_margin = %r (mm >= 0)" % (fan_path, d["crt_margin"]))
+    if d["best_effort"] not in ("cost", "ban"):              # issue 232 round 3
+        raise FanError("%s: [caps] best_effort = %r (\"cost\" or \"ban\")" % (fan_path, d["best_effort"]))
     if d["spacing"] not in ("body", "courtyard"):             # issue 232 round 3
         raise FanError("%s: [caps] spacing = %r (\"body\" or \"courtyard\")" % (fan_path, d["spacing"]))
     if not num(d["body_gap"]) or d["body_gap"] < 0:
