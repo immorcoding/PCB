@@ -499,6 +499,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     arrive = collections.defaultdict(list)
     weight, use = weight or {}, use or {}
     shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
+    win = (getattr(B, "_int_win", None) or {}).get(layer, ())           # issue 232 (K323): whole tracks there
     for a, b in edges:
         cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
@@ -507,9 +508,11 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
             continue
         ln = math.hypot((b[0] - a[0]) * B.px, (b[1] - a[1]) * B.py)
         both = []
+        whole = bool(win) and (a in win or b in win)
         for k in classes:
             wt = float(weight.get(k, 1))
-            f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=k in integer), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=k in integer)
+            ik = whole or k in integer
+            f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik)
             f[k][a, b] = (f1, f2)
             both += [(f1, wt), (f2, wt)]
             bal[k, a] += [(f1, -1.0), (f2, 1.0)]
@@ -2424,12 +2427,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             continue
         src = collections.defaultdict(list)
         feedx = collections.defaultdict(list)
+        win_L = (getattr(B, "_int_win", None) or {}).get(L, set())     # issue 232 (K323): whole tracks there
         for (k, s), terms in list(zl.items()) + list(wz.items()) + list(tz.items()):
             row = []
             for q in B.feed(L, s):
                 if blk and q in blk:                                 # issue 188: a small supply's node
                     continue
-                x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
+                x = M.var(integer=True) if k in wkeys or q in win_L else M.var()   # issue 178: a wide unit starts whole
+                                                                                    # at one node (232, K323: any in a window)
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
                 if jn:
@@ -3340,21 +3345,41 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
 CELL_ROUNDS = 2       # issue 220 (round 3): the placeholders' level and the paths again with the cells that did not draw
 NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
-PATH_ROUNDS = 2       # issue 232 (K322): the placeholders' level and the paths again with what the paths could not lay
+PATH_ROUNDS = 2       # issue 232 (K322): the default of [solve] path_rounds (data.SOLVE)
+
+
+def _window(B, n, R):
+    """Issue 232 (K323): the lattice points of each layer ball n may use within R pitches of its ball (Chebyshev, in
+    mm): {layer: {node}}."""
+    b = B.balls[n]
+    bx, by = B.xy(b.c, b.r)
+    reach = R * max(B.px, B.py) + 1e-9
+    out = {}
+    for L in b.layers or B.layers:
+        out[L] = {q for q in B.nodes(L) if max(abs(B.node_xy(L, q)[0] - bx), abs(B.node_xy(L, q)[1] - by)) <= reach}
+    return out
 
 
 def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
-    """Issue 232 (K322): the placeholders' level counts in strips and lets its class flows be fractional; the paths lay
-    whole tracks and pair units, so an assignment the level counts out (r4: three spare pairs and a ground via south of
-    MIPI_DSI_TX1_D1 on L6) can lose a pair or a placeholder in the paths ("as a unit, room") although another optimum
-    of the same level keeps it. A placeholder the paths lost while the level had it out is banned in that choice (a
-    strict pair: its two via sites together; else its site and layer: B._path_ban, _path_bans) and the level and the
-    paths are solved again, at most PATH_ROUNDS times, the bans adding up; a round is kept when it loses fewer real
-    balls in the paths, then leaves fewer strict pairs, then fewer placeholders, then fewer cells (else the best one
-    stands and its paths are laid again). best: _solve_bga's (raw, level2, ties, got, cell limits, score, stuck, jams).
-    -> best, the rounds' record ([] when there was nothing to do)."""
+    """Issue 232 (K322, K323): the placeholders' level counts in strips and lets its class flows be fractional; the
+    paths lay whole tracks and pair units, so an assignment the level counts out (r4: three spare pairs and a ground
+    via south of MIPI_DSI_TX1_D1 on L6) can lose a pair or a placeholder in the paths ("as a unit, room") although
+    another optimum of the same level keeps it. For a placeholder the paths lost while the level had it out, [solve]
+    path_fix = "window" (K323) makes every flow of the level integral within [solve] path_window pitches of its ball
+    on each layer it may use (B._int_win, _flows; the windows add up over the rounds), so the level either lays it in
+    whole tracks or counts it out honestly; a ball lost again inside its window, and every one with path_fix = "ban"
+    (K322), is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
+    _path_bans). The level and the paths are solved again, at most [solve] path_rounds times; a round is kept when it
+    loses fewer real balls in the paths, then leaves fewer strict pairs, then fewer placeholders, then fewer cells
+    (else the best one stands and its paths are laid again). best: _solve_bga's (raw, level2, ties, got, cell limits,
+    score, stuck, jams). -> best, the rounds' record ([] when there was nothing to do)."""
     if not has_ghosts:
         return best, []
+    n_rounds = int(P.solve.get("path_rounds", PATH_ROUNDS))
+    mode, R = P.solve.get("path_fix", "window"), int(P.solve.get("path_window", 3))
+    B._int_win = getattr(B, "_int_win", None) or {}
+    won = getattr(B, "_win_balls", None) or set()
+    B._win_balls = won
     mate = {x: (p, q) for p, q in B.pairs if pair_strict(B, p, q) for x in (p, q)}
     ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
 
@@ -3367,35 +3392,44 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
                 sum(len(c) for c in route.jams.values()))
     rounds = []
     cur, best_sc = best, score(best[0], best[3][3])
-    for pr in range(1, PATH_ROUNDS + 1):
+    for pr in range(1, n_rounds + 1):
         raw_c, lost_c = cur[0], cur[3][3]
         lostp = [n for n in lost_c if B.balls[n].kind == "placeholder" and (raw_c.get(n) or {}).get("layer")]
-        new, seen = [], set()
+        new, seen, wins = [], set(), []
         site_of = lambda n: tuple(raw_c[n]["site"]) if raw_c[n].get("site") else None
         for n in lostp:
             if n in seen:
                 continue
             p, q = mate.get(n, (None, None))
             m = q if n == p else p
-            if m is not None and (raw_c.get(m) or {}).get("layer") == raw_c[n]["layer"]:
+            grp = [p, q] if m is not None and (raw_c.get(m) or {}).get("layer") == raw_c[n]["layer"] else [n]
+            seen |= set(grp)
+            if mode == "window" and not set(grp) <= won:     # K323: whole tracks round it, the first time
+                for x in grp:
+                    for L, nodes in _window(B, x, R).items():
+                        B._int_win.setdefault(L, set()).update(nodes)
+                won |= set(grp)
+                wins.append(grp)
+            elif len(grp) == 2:
                 new.append(("pair", p, site_of(p), q, site_of(q), raw_c[n]["layer"]))
-                seen |= {p, q}
             else:
                 new.append(("ball", n, site_of(n), raw_c[n]["layer"]))
-                seen.add(n)
         new = [x for x in new if x not in B._path_ban]
-        if not new:
+        if not new and not wins:
             break
         if not rounds:
             rounds.append({"round": 0, "lost": sorted(lost_c), "score": list(best_sc)})
         B._path_ban += new
+        t_r = time.time()
         raw_n, level2_n = ghost_level()
         ties_n = level2_n.pop("ties") if "ties" in level2_n else rec.get("ties", [])
         del FAULTS[nf:]
         got_n = route(P, B, raw_n, ties_n, coupled)
         sc = score(raw_n, got_n[3])
-        row = {"round": pr, "banned": [list(x) for x in new], "placeholders_out": level2_n["out"], "lost": sorted(got_n[3]),
-               "score": list(sc)}
+        row = {"round": pr, "banned": [list(x) for x in new], "windows": wins,
+               "window_nodes": sum(len(v) for v in B._int_win.values()), "placeholders_out": level2_n["out"],
+               "level": {k: level2_n.get(k) for k in ("vars", "cons", "seconds", "status", "bound")},
+               "lost": sorted(got_n[3]), "score": list(sc), "seconds": round(time.time() - t_r, 1)}
         rounds.append(row)
         _say("path round %d: %s (best %s)" % (pr, sc, best_sc))
         cur = (raw_n, level2_n, ties_n, got_n, best[4], sc, dict(route.stuck), dict(route.jams))
@@ -3545,6 +3579,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._least_dead = False                                         # issue 228: see placeholders()
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K322): see the path rounds below
+    B._int_win, B._win_balls = {}, set()                          # ... (K323): their windows of whole tracks
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
