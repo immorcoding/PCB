@@ -1146,7 +1146,8 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
     R_g = opts["reach_ground"]
     w = opts["weights"]
     is0603 = bool(data.pkg_keys({"0603": 1}, c0["lib"]))
-    turns = sorted({int(a) % 180 for a in data.cap_angles(P, c0["lib"]) if int(a) % 90 == 0} | ({45, 135} if not is0603 else set()))
+    turns = sorted({int(a) % 180 for a in data.cap_angles(P, c0["lib"]) if int(a) % 90 == 0} |
+                   ({45, 135} if not is0603 and opts["diagonal_sites"] else set()))     # 45 degrees: diagonal sites only
     shapes = {}
     for base in turns:
         for theta in (base, base + 180):
@@ -1178,7 +1179,7 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rail_sites[BLK] = []
     ctx = {"B": B, "G": G, "via_r": via_r, "keep": keep, "shapes": shapes, "rail_sites": rsites, "blk": blk, "gsites": set(gsites),
            "site_xy": site_xy, "sites_near": sites_near, "R_s": R_s, "R_g": R_g, "in_pad": cp["in_pad"], "opts": opts, "cost": cost,
-           "cover": cover}
+           "cover": cover, "in_margin": IN_MARGIN}
     order, st = parts.enumerate_type(ctx)
     n_max = opts["cands_max"]
     made = 0
@@ -1796,7 +1797,7 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
     rail, gnd = T["rail"], T["gnd"]
     width = None
     for w in widths:                                         # the stubs clear of the other pad
-        if rpath and gp.seg_dist(*rpath) < w / 2 + clr - EPS:
+        if rpath and any(gp.seg_dist(a, b) < w / 2 + clr - EPS for a, b in zip(rpath, rpath[1:])):    # (232: bent too)
             continue
         if gpath and any(rp.seg_dist(a, b) < w / 2 + clr - EPS for a, b in zip(gpath, gpath[1:])):
             continue

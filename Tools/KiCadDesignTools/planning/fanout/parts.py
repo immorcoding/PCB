@@ -38,7 +38,7 @@ REACH_GROUND = 1.3      # mm, default [caps] reach_ground: their ground stubs up
 CANDS_MAX = 60          # default [caps] cands_max: candidates kept per part (round-robin over its supply sites)
 GROUNDS_MAX = 6         # default [caps] grounds_max: ground sites kept per supply site (the cheapest)
 ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
-WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 2.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
+WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
 MARGIN = 1e-4           # mm, every separation row of step 2 keeps this much more than its rule (rounding to 0.1 um)
@@ -154,7 +154,8 @@ def options(P):
     return {"reach_supply": cp.get("reach_supply") if cp.get("reach_supply") is not None else REACH_SUPPLY,
             "reach_ground": cp.get("reach_ground") if cp.get("reach_ground") is not None else REACH_GROUND,
             "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
-            "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w}
+            "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w,
+            "diagonal_sites": cp.get("diagonal_sites") is not False}
 
 
 def _vreach(cx, cy, box0, s, via_r):
@@ -210,11 +211,14 @@ def enumerate_type(ctx):
             j0 = round((s[1] - rp0.c[1] - G.y0) / c)
             ox = G.x0 + (i0 + OX) * c
             oy = G.y0 + (j0 + OY) * c
-            dr, _, _ = _vreach(ox, oy, rp0, s, via_r)
+            dr, lu, lv = _vreach(ox, oy, rp0, s, via_r)
             ds = np.maximum(dr - via_r, 0.0)
             ok = ds <= R_s + 1e-9
-            if not ctx["in_pad"]:                            # a via's centre in the pad only with [caps] in_pad
-                ok &= dr > 1e-12
+            # the supply via's centre in its pad only with [caps] in_pad and where its copper fits in the pad (as
+            # in_pad has it); else the via touches the pad's edge or stands off on a stub
+            inside = (np.abs(lu) <= rp0.hu - ctx["in_margin"]) & (np.abs(lv) <= rp0.hv - ctx["in_margin"])
+            if not ctx["in_pad"] or via_r > min(rp0.hu, rp0.hv) + 1e-9:
+                ok &= ~inside
             dgs, _, _ = _vreach(ox, oy, gp0, s, via_r)       # its own via clear of the other pad
             ok &= dgs >= keep - 1e-9
             if not ok.any():
@@ -229,11 +233,11 @@ def enumerate_type(ctx):
                     ax, ay = abs(g[0] - s[0]), abs(g[1] - s[1])
                     if ax < 1e-6 or abs(ax - ay) > 1e-6:
                         continue
-                dgr, _, _ = _vreach(ox, oy, gp0, g, via_r)
+                dgr, glu, glv = _vreach(ox, oy, gp0, g, via_r)
                 dg = np.maximum(dgr - via_r, 0.0)
                 okg = dg <= R_g + 1e-9
-                if not ctx["in_pad"]:
-                    okg &= dgr > 1e-12
+                if not ctx["in_pad"]:                        # the ground via's centre in its pad: the official boards' sense
+                    okg &= ~((np.abs(glu) <= gp0.hu - ctx["in_margin"]) & (np.abs(glv) <= gp0.hv - ctx["in_margin"]))
                 drg, _, _ = _vreach(ox, oy, rp0, g, via_r)   # the ground via clear of the supply pad
                 okg &= drg >= keep - 1e-9
                 m = int(okg.sum())
