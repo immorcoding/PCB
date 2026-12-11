@@ -225,7 +225,7 @@ BESIDE = True                 # issue 188: two small supplies across one empty v
 WIDEN = True                  # issue 188 (fifth round): with small_first = "must", the small supplies' pieces below their
                               # class width widened after everything is drawn (widen_small; a test switches it off)
 WIDEN_MIN = 0.3               # issue 188: mm, the shortest piece widen_small splits off a segment
-SLIDE = True                  # issue 228 round 4: a cell that does not fit slides its bends (a test switches it off)
+REPAIR = True                 # issue 228 round 4: the local repair where the copper breaks a rule (a test switches it off)
 PAIR_ONE = True               # issue 181: a pair's two tracks at one width from the pad or via to the track end (a test
                               # switches it off: `wide` and the narrow width on a pair as issue 177 drew them)
 SQ2 = math.sqrt(2.0)
@@ -330,13 +330,10 @@ def _cell(h, conns, present, V):
             ex = wx.get(c["ball"], 0)
             off_nw, off_se = ([nw + ex] if nw is not None else []), ([se - ex] if se is not None else [])   # clear of them
             a, b = side(c["a"]), side(c["b"])
-            # issue 228 round 4: the track's own shortest segment (min_seg_k x its width: leg, emin, tmin of "v"), and
-            # "legs" {side: leg}: a side whose straight runs on beyond it far enough needs a shorter leg (the bend
-            # slides towards that side; _legs)
+            # issue 228 round 4: the track's own shortest segment (min_seg_k x its width: leg, emin, tmin of "v")
             cv = dict(V, **(c.get("v") or {}))
             free = side((c["free"], 0))[0] if c.get("free") else None     # issue 228: that side needs no leg
-            legs_m = {side((sd_, 0))[0]: v_ for sd_, v_ in (c.get("legs") or {}).items()}
-            leg = lambda sd, free=free, cv=cv, legs_m=legs_m: legs_m.get(sd, 0 if sd == free else cv["leg"])
+            leg = lambda sd, free=free, cv=cv: 0 if sd == free else cv["leg"]
             ends = {a[0]: a[1], b[0]: b[1]}
             it = {"k": k, "rev": False}
             if set(ends) == {"N", "S"}:
@@ -697,7 +694,7 @@ def _draw_bga(P, B, D, pick=False):
     pair_own = pair_own or bool(lp_of)
     offset_at = {}                                           # issue 222: ball -> how far its lead starts off its pad / via centre
     pair_narrow = {}                                         # issue 222 (round 3): ball -> its length at the narrowest width
-    slid = collections.defaultdict(set)                      # issue 228 round 4: layer -> the cells whose bends slid
+    cell_at = []                                             # issue 228 round 4: (problem, layer, cell centre)
     kept = collections.defaultdict(set)                      # layer -> the pair units at their pitch (frozensets)
     # issue 177: a lane that misses the width it wants (`wide`, a [[track]] width) at a pad or via by at most
     # [geometry] lane_shift moves away from it where the other side has the room (model.cell_jams: "shift" False)
@@ -887,42 +884,8 @@ def _draw_bga(P, B, D, pick=False):
             ms_ = ms_w(lane_w(nm_))
             return {"leg": max(ms_ // 2, 1), "emin": max(r2(ms_ / 2.0), w // 2, 1), "tmin": max(ms_, w)}
 
-        def run_on(name, i, back):
-            """Issue 228 round 4: how far the track runs straight on beyond a side of its cell of step i as it stands
-            (back: the side it comes in by, from the gate of step i - 1 back towards its pad or via; else the side it
-            leaves by, from the gate of step i on), in grid units."""
-            pts = track(name)[0]
-            g = gate(name, i - 1 if back else i)
-            if g not in pts:
-                return 0
-            k = pts.index(g) if back else len(pts) - 1 - pts[::-1].index(g)
-            seq = pts[k::-1] if back else pts[k:]
-            run, d0 = 0, None
-            for p, q in zip(seq, seq[1:]):
-                dx, dy = q[0] - p[0], q[1] - p[1]
-                if not dx and not dy:
-                    continue
-                if d0 is None:
-                    d0 = (dx, dy)
-                elif d0[0] * dy - d0[1] * dx or d0[0] * dx + d0[1] * dy <= 0:
-                    break
-                run += math.hypot(dx, dy)
-            return run
-
-        def legs_of(name, i, came, to, last):
-            """Issue 228 round 4: the legs the track needs inside cell n at its two sides when the bend may slide: the
-            shortest segment less what the straight beyond that side already has (0 where that is enough)."""
-            ms_ = ms_w(lane_w(name))
-            out = {}
-            if i > 0 and came in side_of:
-                out[side_of[came]] = max(0, ms_ - int(run_on(name, i, True)))
-            if not last and to in side_of:
-                out[side_of[to]] = max(0, ms_ - int(run_on(name, i, False)))
-            return out
-
-        def solve(n, slide=False):
-            """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit]).
-            Issue 228 round 4: slide, the legs from what the tracks run straight beyond the cell's sides (legs_of)."""
+        def solve(n):
+            """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit])."""
             cx, cy = centre(n)
             loc = lambda g, sd: (sd, g[0] - cx if sd in "NS" else g[1] - cy)
             conns = [{"ball": name, "i": i,                  # (issue 226: a midpoint's via at the middle of a side)
@@ -932,7 +895,7 @@ def _draw_bga(P, B, D, pick=False):
                       # straight from the via (half a pitch to this cell's side, no bend behind it), so that side needs
                       # no leg of the shortest segment inside the cell
                       "free": side_of[came] if (i == 1 and not pad and came in side_of and centre_start(name)) else None,
-                      "v": seg_v(name), "legs": legs_of(name, i, came, to, last) if slide else None}
+                      "v": seg_v(name)}                       # issue 228 round 4: its own shortest segment
                      for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
             if pad and B.empty_sites:                        # issue 211: a via on an empty position keeps a via's room
@@ -1217,7 +1180,7 @@ def _draw_bga(P, B, D, pick=False):
                 cells that do not fit or hold a segment below the shortest (issue 167)."""
                 for k, S_ in strips.items():
                     S_["mid"] = base[k] + moved.get(k, 0)
-                inner.clear(), bad_at.clear(), slid[L].clear()
+                inner.clear(), bad_at.clear()
                 for n in sorted(cells):
                     got, bad_at[n] = solve(n)
                     inner.update(got)
@@ -1229,16 +1192,6 @@ def _draw_bga(P, B, D, pick=False):
                             centre=centre, pads=[(ball_xy(q.c, q.r), q.net) for q in B.balls.values()] if pad else [],
                             vias=[(v["pos"], v["net"]) for _, v in sorted(via_at.items())] + [(p_, PLAN_NET) for _, (p_, _g) in sorted(held.items())],
                             bones=[x for x in bones if pad], net=lambda nm_: B.balls[nm_].net))
-                # issue 228 round 4: a cell that still does not fit: its bends may slide along their tracks towards a
-                # side where the straight beyond it already has the shortest segment (legs_of), the corner pieces of
-                # whatever size makes the cell fit; the pieces stay inside the cell, the strips stay where they are
-                for n in sorted(cells):
-                    if bad_at[n] and SLIDE:
-                        got, bad = solve(n, slide=True)
-                        if not bad:
-                            inner.update(got)
-                            bad_at[n] = []
-                            slid[L].add(n)
                 flagged = {n for n in cells if bad_at[n]}
                 for name in paths:                               # issue 167: a segment below the shortest, by its cell
                     pts = _clean(track(name)[0])
@@ -1362,6 +1315,7 @@ def _draw_bga(P, B, D, pick=False):
         for n in sorted(cells):
             for t in bad_at[n]:
                 problem("cell", "%s cell %s: %s" % (L, list(n), t), L, centre(n), [c[0] for c in cells[n]])
+                cell_at.append((problems[-1], L, centre(n)))    # issue 228 round 4: dropped when the drawing there is clean
         kept[L] |= {frozenset(kv) for kv in partner.items()}  # issue 171: the units at their pitch on this layer
         # the tracks
         for name in sorted(paths, key=rc):
@@ -1925,6 +1879,37 @@ def _draw_bga(P, B, D, pick=False):
         if cands:
             fit_short[x.ball] = fit_short.get(x.ball, 0) + 1
             x.w = max(cands)
+    # ---- issue 228 round 4: the local repair (planning.fanout.repair) where the copper as drawn breaks a rule: the
+    # tracks round it keep their topology and directions, their lines move by the least total (an LP); a cell whose
+    # bends did not fit is no finding when the copper drawn there breaks no rule. Nothing runs where nothing is found
+    repaired = []
+    if REPAIR:
+        from Tools.KiCadDesignTools.planning.fanout import repair as repair_mod
+        env_ = {L_: {"vias": via_list + [(p_, PLAN_NET) for p_, _g in held.values()],
+                     "pads": [(pd[0], pd[1], pd[2]) for pd in pads] if L_ == pad_layer else []} for L_ in B.layers}
+        pairs_ = collections.defaultdict(dict)
+        if B.draw.get("pair_gap") is not None or gap_of:
+            for L_, us_ in kept.items():
+                for u in us_:
+                    p_, n_ = sorted(u, key=lambda q: _ball_key(B, q))
+                    gp_ = gap_of.get(p_, gi(B.draw["pair_gap"]) if B.draw.get("pair_gap") is not None else None)
+                    if gp_ is not None:
+                        lp_ = lp_of.get(p_, lane_pair)
+                        pairs_[L_][p_], pairs_[L_][n_] = (n_, lp_, gp_, pw_of.get(p_)), (p_, lp_, gp_, pw_of.get(p_))
+        RK = dict(s=s, rvia=rvia, rhole=rhole, h2c=h2c, w=w, cell=cellsize, pitch=pitch, shortest=shortest, pairs=pairs_,
+                  coupled=pair_coupled, tol=PAIR_GAP_TOL, bend_tol=data.BEND_TOL, move_max=gi(repair_mod.MOVE_MAX),
+                  window=int(repair_mod.WINDOW * pitch))
+        repaired = repair_mod.repair(segs, env_, RK, Seg)
+        for r_ in repaired:
+            r_["pos"] = [mm(r_["pos"][0]), mm(r_["pos"][1])]
+            for nm_ in r_["balls"]:                          # the leads as now drawn
+                ch_ = repair_mod._chain(segs, nm_, r_["layer"])
+                if ch_ and nm_ in leads:
+                    leads[nm_] = (r_["layer"], _clean([ch_[0].a] + [x.b for x in ch_]))
+        for pr_, L_, c_ in cell_at:
+            box_ = (c_[0] - h, c_[1] - h, c_[0] + h, c_[1] + h)
+            if not repair_mod.faults([x for x in segs if x.layer == L_], env_[L_], dict(RK, pairs=pairs_.get(L_, {})), box_):
+                problems.remove(pr_)
     # ---- the product's own check
     ix = copper()
     seen = set()
@@ -2136,8 +2121,8 @@ def _draw_bga(P, B, D, pick=False):
         extra_keys["capacitors"] = cap_rec
     if fill_geo is not None:                                 # issue 187
         extra_keys["fill"] = fill_geo
-    if any(slid.values()):                                   # issue 228 round 4: the cells whose bends slid
-        extra_keys["slid"] = {L_: sorted(list(n_) for n_ in slid[L_]) for L_ in sorted(slid) if slid[L_]}
+    if repaired:                                             # issue 228 round 4: the local repairs
+        extra_keys["repair"] = repaired
     if fit_short:                                            # issue 228 round 4: pieces narrowed to their length
         extra_keys["fit_short"] = {n_: fit_short[n_] for n_ in sorted(fit_short, key=lambda n_: _ball_key(B, n_))}
     if power_geo is not None:                                # issue 196
