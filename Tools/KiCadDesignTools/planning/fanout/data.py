@@ -678,9 +678,10 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 229: the parts apart exactly (their courtyards never overlap, pads at least part_gap apart; caps.py
         # `clashes`), with it stub_max 0.4 and the stub as wide as the pad's narrow side (at most 0.254) when not written
         "part_gap": None,
-        "far": None}                # issue 229: [cost] cap_far per package ({ "0201" = 3, "0402" = 2, "0603" = 1 })
+        "far": None,                # issue 229: [cost] cap_far per package ({ "0201" = 3, "0402" = 2, "0603" = 1 })
+        "cands_max": None}          # issue 229: with part_gap the candidates kept per part (None: caps.CANDS_MAX, 40)
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
-            "diagonal", "part_gap", "far")     # (and 216's, 204's, 220's, 229's)
+            "diagonal", "part_gap", "far", "cands_max")     # (and 216's, 204's, 220's, 229's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -2844,6 +2845,8 @@ def _caps_table(fan_path, t):
         d["_stub_pad"] = "stub_width" not in t                # the pad's narrow side, at most stub_width
         if d["_stub_pad"]:
             d["stub_width"] = PART_STUB_W
+    if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
+        raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
     if d["far"] is not None:                                 # issue 229
         if not isinstance(d["far"], dict) or not d["far"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["far"].items()):
             raise FanError("%s: [caps] far = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, d["far"]))
