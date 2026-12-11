@@ -290,7 +290,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     cands_max = 60                   # (issues 229 / 232) candidates kept per part, round-robin over its supply sites
     grounds_max = 6                  # (issue 232) ground sites kept per supply site (the cheapest)
     rounds_max = 8                   # (issue 232) feedback rounds of one solve (step 2's sets that cannot stand together)
-    weights = { supply = 2, ground = 1, diag = 1.5 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
+    weights = { supply = 2, ground = 1, diag = 1.5, diag_off = 6 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
                                      # ground reach times these, and diag [cost] units per part at 45 degrees
     diagonal_sites = true            # (issue 232) 45 / 135 degrees (never an 0603): true wherever both pads reach their
                                      # vias (round 3; at weights.diag a part), "diagonal" only for two diagonal sites (round
@@ -2914,8 +2914,8 @@ def _caps_table(fan_path, t):
     if not isinstance(d["ground_sectors"], bool):
         raise FanError("%s: [caps] ground_sectors = %r (true or false)" % (fan_path, d["ground_sectors"]))
     wts = d["weights"]
-    if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag"} or not all(num(v) and v >= 0 for v in wts.values())):
-        raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n }, n >= 0)" % (fan_path, wts))
+    if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag", "diag_off"} or not all(num(v) and v >= 0 for v in wts.values())):
+        raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n, diag_off = n }, n >= 0)" % (fan_path, wts))
     if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
         raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
     if d["far"] is not None:                                 # issue 229

@@ -1186,11 +1186,15 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
             edge = [B.xy(c, r) for c, r in sorted(mine) if any((c + dc, r + dr) not in mine for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
             far_xy = edge or rail_xy
 
-    def cost(theta, org, ds, dg):
+    def cost(theta, org, ds, dg, S=None, S2=None):
         rp0, gp0, _ = shapes[theta]
         rp, gp = rp0.moved(org), gp0.moved(org)
         c_ = _cost(P, rp, gp, far_xy, depth, far_k) + P.cost["cap_stub"] * (w["supply"] * m_s * ds + w["ground"] * dg)
-        return round(c_ + (w["diag"] if theta % 90 else 0.0), 6)
+        if theta % 90:                                       # round 3: 45 degrees between two diagonal sites at diag,
+            a_, b_ = site_xy.get(S), site_xy.get(S2)         # between any others (both pads reaching) at diag_off
+            on = a_ is not None and b_ is not None and abs(abs(a_[0] - b_[0]) - abs(a_[1] - b_[1])) < 1e-6 and abs(a_[0] - b_[0]) > 1e-6
+            c_ += w["diag"] if on else w.get("diag_off", w["diag"])
+        return round(c_, 6)
 
     blk = (getattr(B, "pad_blocks", None) or {}).get(c0["rail"])
     if blk is not None:

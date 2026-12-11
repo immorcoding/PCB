@@ -38,7 +38,7 @@ REACH_GROUND = 1.3      # mm, default [caps] reach_ground: their ground stubs up
 CANDS_MAX = 60          # default [caps] cands_max: candidates kept per part (round-robin over its supply sites)
 GROUNDS_MAX = 6         # default [caps] grounds_max: ground sites kept per supply site (the cheapest)
 ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
-WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
+WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5, "diag_off": 6.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
 SIZE_STUB = {"0201": 1.0, "0402": 2.0, "0603": 4.0}    # round 3, [caps] order = "size": the supply reach's weight per package
@@ -318,7 +318,7 @@ def enumerate_type(ctx):
     # the cost of each picked one; (2) per supply site the grounds_max cheapest ground sites; (3) round-robin
     rows = []
     for S, S2, theta, x, y, ds, dg in picked:
-        rows.append((ctx["cost"](theta, (x, y), ds, dg), theta, (x, y), S, S2, ds, dg))
+        rows.append((ctx["cost"](theta, (x, y), ds, dg, S, S2), theta, (x, y), S, S2, ds, dg))
     by_s = collections.defaultdict(list)
     for r in rows:
         by_s[r[3]].append(r)
