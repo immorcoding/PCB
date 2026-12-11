@@ -9,7 +9,10 @@ paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the placeholders' level 
             that choice, the level gives other sites, the pair is out; no guard;
    always   on whatever sites: [solve] unknown = "go": the pair listed by the guard and lost; "stop" (the default):
             the assign step stops (data.FanError naming the pair and K322);
-   off      `once` with PATH_ROUNDS = 0 (the state before: the pair lost, unknown = "go" lists it).
+   off      `once` with [solve] path_rounds = 0 (the state before: the pair lost, unknown = "go" lists it);
+   single   `once` for the spare single SX (D3): round 1 its window of whole tracks (K323; the stand-in still loses the
+            same choice), round 2 the ban: SX out on another site or layer;
+   ban      `once` for the pair with [solve] path_fix = "ban" (K322): out after one round.
 
 Prints one JSON line: {"once": {...}, "always": {...}, "stop": "...", "off": {...}}."""
 import json, shutil, sys, tempfile
@@ -21,7 +24,7 @@ MAP = """
 A GND -  GND -  GND -
 B -   PP PN  -  GND -
 C GND -  GND VA GND -
-D -   GND -  GND -  GND
+D -   GND SX GND -  GND
 E GND -  GND -  GND -
 F -   GND -  GND -  GND
 """
@@ -49,43 +52,52 @@ name = "spare"
 bga = "U1"
 spare = true
 nets = ["PP", "PN"]
+[[group]]
+name = "sx"
+bga = "U1"
+spare = true
+nets = ["SX"]
 """
 PAIR = ("B2", "B3")
+SX = ("D3",)
 
 
-def fake(mode, seen):
-    """model.route wrapped: the pair lost on its first via sites (once) or on any (always)."""
+def fake(mode, seen, who, full):
+    """model.route wrapped: the balls of `who` (the pair, or the single SX) lost on their first choice of via sites and
+    layer (once) or on any (always). seen: each choice as the paths got it."""
     real = model.route
 
     def route(P, B, raw, ties=(), coupled=()):
         got = list(real(P, B, raw, ties, coupled))
-        r = [raw.get(n) or {} for n in PAIR]
-        if all(x.get("site") and x.get("layer") in B.layers for x in r):
-            key = (tuple(r[0]["site"]), tuple(r[1]["site"]), r[0]["layer"])
+        r = [raw.get(n) or {} for n in who]
+        if all(x.get("layer") in B.layers for x in r) and list(B.layers) == full:     # (not _pad_crossers' pad layer)
+            key = tuple(tuple(x["site"]) if x.get("site") else None for x in r) + (r[0]["layer"],)
             seen.append(list(key))
             if mode == "always" or key == tuple(tuple(x) if isinstance(x, list) else x for x in seen[0]):
-                got[3] = sorted(set(got[3]) | set(PAIR))
-                got[6] = {L: {k: u for k, u in U.items() if set(u["pair"]) != set(PAIR)} for L, U in got[6].items()}
+                got[3] = sorted(set(got[3]) | set(who))
+                got[6] = {L: {k: u for k, u in U.items() if not set(u["pair"]) & set(who)} for L, U in got[6].items()}
         return tuple(got)
     return route, real
 
 
-def one(d, mode, unknown="go", rounds=None):
+def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None):
     P = data.load(d)
     P.solve["unknown"] = unknown
+    if rounds is not None:
+        P.solve["path_rounds"] = rounds
+    if fix is not None:
+        P.solve["path_fix"] = fix
     B = P.bgas["U1"]
     seen = []
-    route, real = fake(mode, seen)
+    route, real = fake(mode, seen, who, list(B.layers))
     model.route = route
-    keep = model.PATH_ROUNDS
-    if rounds is not None:
-        model.PATH_ROUNDS = rounds
     try:
         out = model.solve_bga(P, B, P.share["mode"], float(P.solve["time"]), False)
     finally:
-        model.route, model.PATH_ROUNDS = real, keep
-    return {"lost": sorted(out["lost"]), "sites": [(out["balls"].get(n) or {}).get("site") for n in PAIR], "seen": seen,
-            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept")} for r in out.get("path_rounds", [])],
+        model.route = real
+    return {"lost": sorted(out["lost"]), "sites": [(out["balls"].get(n) or {}).get("site") for n in who],
+            "layers": [(out["balls"].get(n) or {}).get("layer") for n in who], "seen": seen,
+            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept", "windows", "banned")} for r in out.get("path_rounds", [])],
             "guard": out.get("guard"), "pre": {k: sorted(v) for k, v in (getattr(B, "_pre_parts", None) or {}).items()}}
 
 
@@ -102,6 +114,8 @@ def main():
         except data.FanError as e:
             res["stop"] = str(e)
         res["off"] = one(d, "once", rounds=0)
+        res["single"] = one(d, "once", who=SX)               # K323: a window first, then the ban
+        res["ban"] = one(d, "once", fix="ban")               # K322: the ban at once
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(json.dumps(res, sort_keys=True, default=str))

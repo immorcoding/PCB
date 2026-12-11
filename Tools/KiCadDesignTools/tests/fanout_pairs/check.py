@@ -190,7 +190,7 @@ def guard232(bad, info):
         return
     pair = ["B2", "B3"]
     o, a, f = y["once"], y["always"], y["off"]
-    info.append("guard232: once %s; always %s; stop %s; off %s" % (o, a, (y["stop"] or "")[:80], f))
+    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; ban %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["ban"]))
     same = bool(o["seen"]) and [list(s or []) for s in o["sites"]] == [list(s) for s in o["seen"][0][:2]]
     if set(pair) & set(o["lost"]) or o["guard"] or not any(r_.get("kept") for r_ in o["rounds"]) or not o["seen"] or same:
         bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
@@ -200,6 +200,14 @@ def guard232(bad, info):
         bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K322)" % y["stop"])
     if not set(pair) <= set(f["lost"]) or not f["guard"] or f["rounds"]:
         bad.append("guard232 off: %s (want the pair lost, listed, no path round)" % f)
+    s_, b_ = y["single"], y["ban"]
+    first = lambda r_: [list(x) if isinstance(x, list) else x for x in r_["seen"][0]] if r_["seen"] else None
+    now = lambda r_: [list(x) if x else None for x in r_["sites"]] + [r_["layers"][0]]
+    if "D3" in s_["lost"] or not any(r_.get("windows") for r_ in s_["rounds"]) or not any(r_.get("banned") for r_ in s_["rounds"]) \
+            or now(s_) == first(s_):
+        bad.append("guard232 single: %s (want SX out on another choice after a window round and a ban round)" % s_)
+    if set(pair) & set(b_["lost"]) or not any(r_.get("kept") and r_.get("banned") for r_ in b_["rounds"]):
+        bad.append("guard232 ban: %s (want the pair out after a ban round)" % b_)
 
 
 def main():
