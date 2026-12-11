@@ -980,6 +980,8 @@ class Planner:
                 short.append({"balls": miss, "must": g["must"], "thin": None, "why": "no way", "guard": (held.get(g["id"]) or [])[-3:]})
             elif held.get(g["id"]):
                 rec["refused"] = len(held[g["id"]])
+            if g.get("join_price"):                          # issue 229: [cost] joined, the two ways' prices
+                rec["join_price"] = dict(g["join_price"])
             groups.append(rec)
         share = lambda a: round(a[0] / a[1], 4) if a[1] else None
         both = [mm["must"][0] + mm["best"][0], mm["must"][1] + mm["best"][1]]

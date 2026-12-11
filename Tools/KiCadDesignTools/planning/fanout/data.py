@@ -262,6 +262,20 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
                                      # cap_ring (as issue 76); "ban": no such candidate
+    part_gap = 0.28                  # (issue 229) mm, the parts apart exactly: no two courtyards (the footprints' own)
+                                     # overlap or touch (KiCad's DRC: caps.CRT_MIN), no two pads nearer than this, a stub
+                                     # this far from the other's copper and half of it from its courtyard (caps.clash:
+                                     # the points of a 0.05 lattice inside each part's region, and the pairs that clash
+                                     # without a common point as rows of their own). With it: gap defaults to it,
+                                     # stub_max to 0.4, stub_width to the pad's narrow side (at most 0.254), an 0603
+                                     # pad may stand over two or four via sites of its net (their centres in it:
+                                     # "covers"), and with pair = true and per_via rail >= 2 two parts may share one
+                                     # rail via (per_via_free rail = 1 and [cost] cap_share make that the last resort;
+                                     # totals.rail_shared lists them); the fan-out check's item `courtyard`. Absent: as before
+    far = { "0201" = 3, "0402" = 2, "0603" = 1 }   # (issue 229) [cost] cap_far times this per package (keys as in
+                                     # angles): the smallest package nearest its ball. Absent: 1 each
+                                     # (issue 229) a part with no pad on ground whose other pad is on a plane net of the
+                                     # BGA returns there (C25: DDR_VREFOUT - VCC_DDR; its "ground" pad on that net)
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
@@ -269,6 +283,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     cap_far = 5.0                    # per mm from the capacitor's centre to the nearest ball of its rail (of `balls`)
     cap_diag = 0.0                   # (issue 186) per capacitor turned by 45 degrees
     cap_share = 0.0                  # (issue 186) per capacitor pad on a via beyond [caps] per_via_free
+    joined = 0.0                     # (issue 229) the lanes (small_first = "lanes"): two balls of a [[track]] join on one
+                                     # via cost this much more than a via each (each via may then carry its own part);
+                                     # one via each is taken when its lanes are no thinner and cost no more than the
+                                     # joined lane plus this (lanes.py, the group's `join_price`). 0: joined first
     [bga.U1]
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y

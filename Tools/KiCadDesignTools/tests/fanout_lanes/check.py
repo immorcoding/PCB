@@ -51,6 +51,10 @@ STACK = (ent("VA", "L3") + ent("VB", "L4") + '[[group]]\nname = "s"\nbga = "U1"\
 GUARD_ROWS = "\nA VA GND GND GND GND GND GND\nB - - - - - - -\nC - - - - - - -\n"
 GUARD = (ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
          '[[pin]]\nbga = "U1"\nballs = ["A1"]\nsite = "NE"\n')
+JOIN_ROWS = STACK_ROWS.replace("C VB", "C VA")
+JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\n'
+        '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
+        '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\n')
 DEG_ROWS = "\nA VA GND GND GND GND GND\nB GND GND GND GND GND GND\n"
 DEG = ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
 
@@ -131,6 +135,19 @@ def main(argv):
         else:
             got["guard"] = "the way along row A refused %d time(s) (row A's ground without a site), the lane down to row %s and along it at 0.4" % (
                 a["refused"], "ABC"[a["nodes"][-1][1]])
+        # issue 229, join: B1 and C1 of one small supply (join = "ball"): on one via as before; with [cost] joined one via
+        # each (two lanes, stacked on L3 and L4 as in `stack`), every ball out
+        js = {}
+        for name, more in (("join", ""), ("joined", "[cost]\njoined = 24.0\n")):
+            U, G, _, _ = run(root, name, JOIN_ROWS, fan("lanes", JOIN, more), bad)
+            R = record(U)
+            lanes_ = [ln for g in R.get("groups", []) for ln in g["lanes"]]
+            vias = sorted({tuple(U["balls"][n]["via"]["site"]) for n in ("B1", "C1") if U["balls"][n].get("via")})
+            js[name] = (len(lanes_), sum(1 for ln in lanes_ if ln.get("joiner")), len(vias), U["left"])
+        if js.get("join", (0,))[:3] != (1, 1, 1) or js.get("joined", (0,))[:3] != (2, 0, 2) or js["join"][3] or js["joined"][3]:
+            bad.append("join: (lanes, joined, vias, left) %s (want 1 lane joined on 1 via; with [cost] joined 2 lanes, 2 vias)" % js)
+        else:
+            got["join"] = "one via for B1 + C1 as before; with [cost] joined one each (two lanes)"
         # degrade
         U, G, code, _ = run(root, "degrade", DEG_ROWS, fan("lanes", DEG), bad, fail=True)
         R = record(U)
@@ -151,7 +168,8 @@ def main(argv):
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s" % (got["stack"], got["guard"], got["degrade"]))
+    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s; issue 229: %s" % (
+        got["stack"], got["guard"], got["degrade"], got.get("join")))
     return 0
 
 
