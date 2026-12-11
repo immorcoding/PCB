@@ -162,9 +162,12 @@ leaves by a via: the pad layer closed to it, its via site held in the placing mo
 to move (K291, `tests/fanout_pairs` behind). `PCB_FANOUT_DUMP` (a folder) pickles the BGA before the first placing model and before the paths, for
 debugging one step alone.
 Issue 229 (`[caps] part_gap`): the back-side parts apart exactly: no two footprints' courtyards overlap or touch, no
-two pads nearer than `part_gap`, a stub the clearance from another's stub and out of its courtyard (`caps._xboxes`:
-closed boxes; the placing model's rows are the cliques at the corners where two boxes meet, `caps.reindex`, exact for
-parts on the axes); with it `stub_max` 0.4 and the stub as wide as the pad's narrow side by default, an 0603 pad
+two pads nearer than `part_gap`, a stub the clearance from another net's pads and stubs, two stubs into one via at
+135 degrees or more (`caps.clash`; the bodies as clique rows at the corners where two boxes meet, every other clash a
+pair row, `caps.reindex`); a candidate is a supply via x a ground via x a pose, a via shared by `per_via` parts (no
+pairs), 45 degrees only with both pads on their vias, `stub_max = { rail, ground }`; the small supplies' lanes come
+with up to `lanes.ALTS` layouts per group and the placing model with the parts picks one (`lanes.alternatives`,
+`apply_alts`; the back-off keeps it); with it `stub_max` 0.4 and the stub as wide as the pad's narrow side by default, an 0603 pad
 over two or four via sites of its net, two parts on one supply via as the last resort (`per_via` rail 2, `per_via_free`
 1, `[cost] cap_share`; listed with their reasons, `rail_shared`), 45 degrees only for the types the straight solve left
 short; `[caps] far` (cap_far per package: the smallest nearest the ball); a part with no pad on ground returns on the

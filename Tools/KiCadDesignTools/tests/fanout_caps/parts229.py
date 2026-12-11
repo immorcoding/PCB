@@ -28,7 +28,7 @@ def part(cx, cy, stub=None, gstub=None, gsite=(0, 0), theta=0):
     r = {"boxes": {"rail": caps.Box((cx - 0.275, cy), u, v, 0.125, 0.15), "gnd": caps.Box((cx + 0.275, cy), u, v, 0.125, 0.15)},
          "crt_box": caps.Box((cx, cy), u, v, 0.545, 0.295), "width": 0.254, "theta": theta,
          "rail": {"path": stub, "site": (9, 9), "net": "VA"}, "gnd": {"path": gstub, "site": gsite, "net": "GND"}}
-    r["xb"] = caps._xboxes(r, G)
+    r["xb"] = caps._xboxes(r, G, CLR, 0.15)
     r["_dir"] = {k: caps._stub_dir(r, k) for k in ("rail", "gnd") if caps._stub_dir(r, k) is not None}
     return r
 
@@ -37,7 +37,7 @@ def moved(r, dx):
     """The record moved dx in x (boxes, paths, courtyard)."""
     mb = lambda b: caps.Box((b.c[0] + dx, b.c[1]), b.u, b.v, b.hu, b.hv)
     out = dict(r, boxes={k: mb(b) for k, b in r["boxes"].items()}, crt_box=mb(r["crt_box"]),
-               xb=[(x0 + dx, y0, x1 + dx, y1) for x0, y0, x1, y1 in r["xb"]])
+               xb=[(x0 + dx, y0, x1 + dx, y1) for x0, y0, x1, y1 in r["xb"]], xc=[(t, (x0 + dx, y0, x1 + dx, y1)) for t, (x0, y0, x1, y1) in r["xc"]])
     for k in ("rail", "gnd"):
         out[k] = dict(r[k], path=[(p[0] + dx, p[1]) for p in r[k]["path"]] if r[k]["path"] else None,
                       site=(r[k]["site"][0] + 1000 * int(dx), r[k]["site"][1]))
@@ -54,9 +54,9 @@ def main():
     for name, dx, dy in (("y0.27", 0.0, 0.30 + 0.27), ("y0.29", 0.0, 0.30 + 0.29), ("y0.2905", 0.0, 0.30 + 0.2905),
                          ("y0.292", 0.0, 0.30 + 0.292), ("y0.40", 0.0, 0.30 + 0.40), ("x0.30", 0.80 + 0.30, 0.0)):
         cases.append((name, part(0.0, 0.0), part(dx, dy)))
-    for name, gap in (("stub0.05", 0.05), ("stub0.12", 0.12)):     # a VA stub up to y 0.45 (copper to 0.577), the other's
-        cases.append((name, part(0.0, 0.0, stub=[(-0.275, 0.0), (-0.275, 0.45)]),          # GND pad straight above it
-                      part(-0.55, 0.45 + 0.127 + gap + 0.15)))
+    for name, gap in (("stub0.05", 0.05), ("stub0.12", 0.12)):
+        cases.append((name, part(0.0, 0.0, stub=[(-0.275, 0.0), (-0.275, 1.4)]),           # a VA stub up to y 1.4 (its via), the
+                      part(-0.275 - 0.127 - gap - 0.4, 0.8)))              # other part west of it, its GND pad gap from the copper
     for name, (bx, by), path in (("angle90", (3.0, 3.0), [(0.0, 0.5), (0.0, 0.0)]), ("angle180", (3.0, -3.0), [(0.5, 0.0), (0.0, 0.0)])):
         cases.append((name, part(-3.0, 0.0, gstub=[(-0.5, 0.0), (0.0, 0.0)]), part(bx, by, gstub=path)))   # one GND via at (0, 0)
     out["clash"] = {name: caps.clash(a, b, G, CLR) for name, a, b in cases}

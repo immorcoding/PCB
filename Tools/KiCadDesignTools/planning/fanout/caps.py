@@ -330,12 +330,48 @@ def box_dist(a, b):
     return min(min(b.seg_dist(p, q) for p, q in zip(ca, ca[1:] + ca[:1])), min(a.seg_dist(p, q) for p, q in zip(cb, cb[1:] + cb[:1])))
 
 
-def _xboxes(rec, g):
-    """Issue 229, [caps] part_gap: a candidate's body as closed axis-parallel boxes (x0, y0, x1, y1): its courtyard
-    grown by CRT_MIN / 2 (two parts' courtyards clash when less than CRT_MIN apart: exactly, for parts on the axes) and
-    a pad grown by g / 2 where that reaches beyond it (pads at least part_gap apart; the RK footprints' courtyards stand
-    0.15 round the pads, so with part_gap <= 0.30 the courtyards decide). A part at 45 degrees has none: its clashes
-    are all `conflicts`, judged on its exact shapes."""
+STUB_PIECE = 0.2      # issue 229: mm, a diagonal stub's pieces at most this long, each boxed on its own
+
+
+def _xboxes(rec, g, clr=0.0, via_r=0.0):
+    """Issue 229, [caps] part_gap: a candidate's boxes (closed, axis-parallel: x0, y0, x1, y1). Returned: its body: the
+    courtyard grown by CRT_MIN / 2 (two courtyards clash when less than CRT_MIN apart: exactly, for parts on the axes)
+    and a pad grown by g / 2 where that reaches beyond it (pads at least part_gap apart; the RK footprints' courtyards
+    stand 0.15 round the pads, so with part_gap <= 0.30 the courtyards decide); none for a part at 45 degrees (its
+    body clashes are judged pair by pair). Set as rec["xc"]: its copper, [(kind, box)]: each pad ("pad") and each piece
+    of a stub ("stub", a diagonal one in STUB_PIECE steps), the box round the copper grown by clr / 2, a stub's last
+    via_r + clr before its own via left out (inside the via and its keep: other parts' stubs into one via meet there;
+    their angle is a row of its own). A stub box meeting another part's copper box is a clash, whatever the nets (a
+    stub may still run under another part's body); two pads only through the bodies."""
+    copper = []
+    r = rec["width"] / 2 + clr / 2
+    for k in ("rail", "gnd"):
+        ps = rec["boxes"][k].corners()
+        copper.append(("pad", (min(p[0] for p in ps) - clr / 2, min(p[1] for p in ps) - clr / 2,
+                               max(p[0] for p in ps) + clr / 2, max(p[1] for p in ps) + clr / 2)))
+    for k in ("rail", "gnd"):
+        path = [tuple(q) for q in (rec[k]["path"] or [])]
+        if len(path) < 2:
+            continue
+        end, cut = path[-1], via_r + clr
+        for a, b in zip(path, path[1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L = math.hypot(dx, dy)
+            if L < EPS:
+                continue
+            n = 1 if abs(dx) < EPS or abs(dy) < EPS else max(1, int(math.ceil(L / STUB_PIECE - 1e-9)))
+            for i in range(n):
+                p = (a[0] + dx * i / n, a[1] + dy * i / n)
+                q = (a[0] + dx * (i + 1) / n, a[1] + dy * (i + 1) / n)
+                dp, dq = math.hypot(p[0] - end[0], p[1] - end[1]), math.hypot(q[0] - end[0], q[1] - end[1])
+                if dp <= cut + EPS:
+                    continue                                 # wholly inside the via's keep
+                if dq < cut:                                 # cut back to the keep's edge
+                    t = (dp - cut) / max(dp - dq, EPS)
+                    q = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+                copper.append(("stub", (min(p[0], q[0]) - r, min(p[1], q[1]) - r, max(p[0], q[0]) + r, max(p[1], q[1]) + r)))
+    rnd = lambda bx: tuple(round(v, 6) for v in bx)
+    rec["xc"] = [(t, rnd(bx)) for t, bx in copper]
     if rec["theta"] % 90:
         return []
     h = CRT_MIN / 2
@@ -347,7 +383,7 @@ def _xboxes(rec, g):
         pb = (min(p[0] for p in ps) - g / 2, min(p[1] for p in ps) - g / 2, max(p[0] for p in ps) + g / 2, max(p[1] for p in ps) + g / 2)
         if pb[0] < crt[0] - EPS or pb[1] < crt[1] - EPS or pb[2] > crt[2] + EPS or pb[3] > crt[3] + EPS:
             out.append(pb)
-    return [tuple(round(v, 6) for v in bx) for bx in out]
+    return [rnd(bx) for bx in out]
 
 
 def _meet(a, b):
@@ -372,25 +408,8 @@ def _bodies_clash(a, b, g):
     return any(box_dist(a["boxes"][x], b["boxes"][y]) < g - 1e-7 for x in ("rail", "gnd") for y in ("rail", "gnd"))
 
 
-def _copper_clash(a, b, clr):
-    """Issue 229: a stub of one candidate nearer than the clearance to a pad or stub of another net of the other, or
-    two stubs into one via of one net less than SHARE_ANGLE apart (the official boards share a ground via by up to
-    three parts; one net's copper may touch)."""
-    for x, y in ((a, b), (b, a)):
-        for rx in ("rail", "gnd"):
-            px = x[rx]["path"]
-            if not px or len(px) < 2:
-                continue
-            wx = x["width"] / 2
-            for ry in ("rail", "gnd"):
-                if y[ry]["net"] == x[rx]["net"]:
-                    continue
-                if any(y["boxes"][ry].seg_dist(tuple(p), tuple(q)) < wx + clr - 1e-7 for p, q in zip(px, px[1:])):
-                    return True
-                py = y[ry]["path"]
-                if x is a and py and len(py) > 1 and any(seg_seg(tuple(p), tuple(q), tuple(r), tuple(s)) < wx + y["width"] / 2 + clr - 1e-7
-                                                         for p, q in zip(px, px[1:]) for r, s in zip(py, py[1:])):
-                    return True
+def _angle_clash(a, b):
+    """Issue 229: two stubs into one via less than SHARE_ANGLE (here: three neighbouring 45 degree directions) apart."""
     for role in ("rail", "gnd"):
         da, db = a.get("_dir", {}).get(role), b.get("_dir", {}).get(role)
         if da is not None and db is not None and tuple(a[role]["site"]) == tuple(b[role]["site"]) \
@@ -399,20 +418,33 @@ def _copper_clash(a, b, clr):
     return False
 
 
-def clash(a, b, g, clr):
-    """Issue 229: two candidates may not stand together (their bodies or their copper clash)."""
-    return _bodies_clash(a, b, g) or _copper_clash(a, b, clr)
+def clash(a, b, g, clr=None):
+    """Issue 229: two candidates may not stand together: their bodies clash (on the axes: a body box of one meets one
+    of the other; else `_bodies_clash`), a stub box of one meets a copper box of the other, or their stubs come into
+    one via less than SHARE_ANGLE apart."""
+    if a.get("xb") and b.get("xb"):
+        if any(_meet(p, q) for p in a["xb"] for q in b["xb"]):
+            return True
+    elif _bodies_clash(a, b, g):
+        return True
+    for x, y in ((a, b), (b, a)):
+        if any(t == "stub" and _meet(p, q) for t, p in x.get("xc", ()) for _, q in y.get("xc", ())):
+            return True
+    return _angle_clash(a, b)
 
 
-def _helly_rows(own):
-    """Issue 229: the clique rows of closed boxes `own` [(candidate, box)]: every two boxes of two candidates that meet
-    share the point (larger x0, larger y0); at each such point the candidates with a box holding it are a clique.
-    -> (member tuples, points)."""
+def _helly_rows(own, stubs=False):
+    """Issue 229: clique rows of closed boxes `own` [(candidate, box, tag)]: every two boxes of two candidates that meet
+    (with stubs: one of them a stub, tag 1) share the point (larger x0, larger y0); at each such point the candidates
+    with a box holding it clash pairwise (bodies), or (stubs) every candidate with a stub box there clashes with every
+    other one there and two with only pads there do not: the stubs and each pad-only candidate one row. -> (member
+    tuples, points)."""
     import numpy as np
     if not own:
         return [], 0
-    K = np.array([k for k, _ in own])
-    X0, Y0, X1, Y1 = (np.array([bx[i] for _, bx in own]) for i in range(4))
+    K = np.array([k for k, _, _ in own])
+    T = np.array([t for _, _, t in own])
+    X0, Y0, X1, Y1 = (np.array([bx[i] for _, bx, _ in own]) for i in range(4))
     BK, tol = 0.5, 1e-7
     G0, G1 = np.floor(X0 / BK).astype(int), np.floor(X1 / BK).astype(int)
     H0, H1 = np.floor(Y0 / BK).astype(int), np.floor(Y1 / BK).astype(int)
@@ -429,13 +461,15 @@ def _helly_rows(own):
         a, b = np.triu_indices(len(ids), 1)
         a, b = ids[a], ids[b]
         m = (K[a] != K[b]) & (X0[a] <= X1[b] + tol) & (X0[b] <= X1[a] + tol) & (Y0[a] <= Y1[b] + tol) & (Y0[b] <= Y1[a] + tol)
+        if stubs:
+            m &= (T[a] == 1) | (T[b] == 1)
         px, py = np.maximum(X0[a[m]], X0[b[m]]), np.maximum(Y0[a[m]], Y0[b[m]])
         mine = (np.floor(px / BK).astype(int) == gx) & (np.floor(py / BK).astype(int) == gy)     # each pair's point once
         chunks.append(np.stack([px[mine], py[mine]], 1))
     P_ = np.unique(np.round(np.concatenate(chunks), 6), axis=0) if chunks else np.zeros((0, 2))
     if not len(P_):
         return [], 0
-    members = [set() for _ in range(len(P_))]
+    members = [{} for _ in range(len(P_))]
     PX, PY = P_[:, 0], P_[:, 1]
     cx, cy = np.floor(PX / BK).astype(int), np.floor(PY / BK).astype(int)
     pb = collections.defaultdict(list)
@@ -448,24 +482,57 @@ def _helly_rows(own):
             continue
         idx = np.concatenate(idx)
         m = (PX[idx] >= X0[i] - tol) & (PX[idx] <= X1[i] + tol) & (PY[idx] >= Y0[i] - tol) & (PY[idx] <= Y1[i] + tol)
+        k, t = int(K[i]), int(T[i])
         for j in idx[m].tolist():
-            members[j].add(int(K[i]))
-    return list({tuple(sorted(m)) for m in members if len(m) > 1}), int(len(P_))
+            members[j][k] = max(members[j].get(k, 0), t)
+    rows = set()
+    for m in members:
+        if len(m) < 2:
+            continue
+        if not stubs:
+            rows.add(tuple(sorted(m)))
+            continue
+        st = {k for k, t in m.items() if t == 1}
+        pads = sorted(k for k, t in m.items() if t == 0)
+        if not st:
+            continue
+        if len(pads) <= 1:
+            rows.add(tuple(sorted(st | set(pads))))
+        else:
+            for k in pads:
+                rows.add(tuple(sorted(st | {k})))
+    return [r for r in rows if len(r) > 1], int(len(P_))
 
 
 def reindex(C):
-    """Issue 229, [caps] part_gap: the placing model's rows for the parts apart. The candidates are the via pairs (a
-    via of the part's supply among the balls it serves x a ground via within reach x the poses: pad on the via, over
-    its edge, or beside it on a stub up to stub_max: supply and ground each their own limit), every via a ball's
-    fan-out via. Their clashes (`clash`), judged pairwise on the exact shapes, go into the model two ways: the bodies
-    of parts on the axes as cliques (two closed axis-parallel boxes that meet share the point (larger x0, larger y0);
-    at each such point every candidate with a body box holding it is one clique row, exact), every other clash (a
-    part at 45 degrees, a stub too near another net's copper, two stubs into one via under SHARE_ANGLE) as a pair of
-    its own (C._conf). Rows of the same members once, a row inside another one dropped. Each candidate's `cells`: its
-    clique rows. C.index_stats: boxes, points, rows, pairs, seconds."""
+    """Issue 229, [caps] part_gap: the placing model's rows for the parts apart, as `clash` has it. The candidates are
+    the via pairs (a via of the part's supply among the balls it serves x a ground via within reach x the poses: pad on
+    the via, over its edge, or beside it on a stub up to stub_max: supply and ground each their own limit), every via a
+    ball's fan-out via. Rows: the bodies of parts on the axes as cliques (two closed boxes that meet share the point
+    (larger x0, larger y0); at each such point every candidate with a body box holding it); the copper the same way
+    with the stubs (_helly_rows); per via and three neighbouring directions the stubs coming into it from those; a
+    part at 45 degrees and another whose bodies clash a pair row of its own (C._conf). Rows of the same members once,
+    a row inside another one dropped. Each candidate's `cells`: its clique rows. C.index_stats: boxes, points, rows,
+    pairs, seconds."""
+    import numpy as np
     t0 = time.time()
-    own = [(k, bx) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
+    own = [(k, bx, 0) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
     rows, npts = _helly_rows(own)
+    ownc = [(k, bx, 1 if t == "stub" else 0) for k, r in enumerate(C.cands) for t, bx in r.get("xc", ())]
+    rc, nptc = _helly_rows(ownc, stubs=True)
+    rows += rc
+    win = collections.defaultdict(list)
+    for k, r in enumerate(C.cands):
+        for role in ("rail", "gnd"):
+            d = r.get("_dir", {}).get(role)
+            if d is not None:
+                win[role, tuple(r[role]["site"])].append((d, k))
+    for key, ds in win.items():
+        if len(ds) > 1:
+            for i in range(8):
+                ks = tuple(sorted({k for d, k in ds if (d - i) % 8 <= 2}))
+                if len(ks) > 1:
+                    rows.append(ks)
     rows = sorted(set(rows), key=lambda t: (-len(t), t))
     by_el = collections.defaultdict(list)
     kept = []
@@ -483,34 +550,28 @@ def reindex(C):
         for k in t:
             C.cands[k]["cells"].append(i)
     t1 = time.time()
-    import numpy as np
-    g, clr = C.part_gap, C.clr
-    n = len(C.cands)                                         # the other clashes, pair by pair (numpy finds the near ones)
-    bb = np.zeros((n, 4))
-    for k, r in enumerate(C.cands):
-        pts = list(r["crt_box"].corners()) + [tuple(q) for role in ("rail", "gnd") for q in (r[role]["path"] or [])]
-        m = clr + r["width"] + g
-        bb[k] = (min(p[0] for p in pts) - m, min(p[1] for p in pts) - m, max(p[0] for p in pts) + m, max(p[1] for p in pts) + m)
-    cells = [set(r["cells"]) for r in C.cands]
-    stubby = np.array([bool(r["rail"]["path"] or r["gnd"]["path"]) for r in C.cands] or [False])
-    diag = np.array([bool(r["theta"] % 90) for r in C.cands] or [False])
-    special = stubby | diag
-    conf, tested = set(), 0
-    for j in range(n):
-        ks = np.nonzero((bb[j + 1:, 0] <= bb[j, 2]) & (bb[j + 1:, 2] >= bb[j, 0]) & (bb[j + 1:, 1] <= bb[j, 3]) & (bb[j + 1:, 3] >= bb[j, 1])
-                        & (special[j] | special[j + 1:]))[0] + j + 1
-        for k in ks.tolist():
-            if not cells[j].isdisjoint(cells[k]):
-                continue                                     # (a clique row holds them already)
-            tested += 1
-            A, B_ = C.cands[j], C.cands[k]
-            if ((diag[j] or diag[k]) and _bodies_clash(A, B_, g)) or _copper_clash(A, B_, clr):
-                conf.add((j, k))
+    g = C.part_gap
+    n = len(C.cands)                                         # a part at 45 degrees: its body clashes pair by pair
+    diag = [k for k, r in enumerate(C.cands) if r["theta"] % 90]
+    conf = set()
+    if diag:
+        bb = np.zeros((n, 4))
+        for k, r in enumerate(C.cands):
+            cs = r["crt_box"].corners()
+            bb[k] = (min(p[0] for p in cs) - g, min(p[1] for p in cs) - g, max(p[0] for p in cs) + g, max(p[1] for p in cs) + g)
+        cells = [set(r["cells"]) for r in C.cands]
+        for j in diag:
+            ks = np.nonzero((bb[:, 0] <= bb[j, 2]) & (bb[:, 2] >= bb[j, 0]) & (bb[:, 1] <= bb[j, 3]) & (bb[:, 3] >= bb[j, 1]))[0]
+            for k in ks.tolist():
+                if k == j or not cells[j].isdisjoint(cells[k]):
+                    continue
+                if _bodies_clash(C.cands[j], C.cands[k], g):
+                    conf.add((min(j, k), max(j, k)))
     C._conf = conf
-    C.index_stats = {"candidates": len(C.cands), "boxes": len(own), "points": npts, "rows": len(kept),
-                     "entries": sum(len(t) for t, _ in kept), "pairs_tested": tested, "pairs": len(conf),
-                     "seconds": round(time.time() - t0, 1), "pair_seconds": round(time.time() - t1, 1)}
-    C._indexed = len(C.cands)
+    C.index_stats = {"candidates": n, "boxes": len(own) + len(ownc), "points": npts + nptc, "rows": len(kept),
+                     "entries": sum(len(t) for t, _ in kept), "pairs": len(conf), "seconds": round(time.time() - t0, 1),
+                     "pair_seconds": round(time.time() - t1, 1)}
+    C._indexed = n
     return C.index_stats
 
 
@@ -884,7 +945,7 @@ def build(P, B):
                         continue
                     rec["crt_box"] = _crt_box(c0, theta, back, org)
                     rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
-                    rec["xb"] = _xboxes(rec, C.part_gap)
+                    rec["xb"] = _xboxes(rec, C.part_gap, clr, via_r)
                     rec["_dir"] = {role: _stub_dir(rec, role) for role in ("rail", "gnd") if _stub_dir(rec, role) is not None}
                     cs_ = rec["crt_box"].corners()
                     if any(q[0] < G.x0 or q[1] < G.y0 or q[0] > -G.x0 or q[1] > -G.y0 for q in cs_):
