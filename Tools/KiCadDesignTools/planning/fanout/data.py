@@ -651,9 +651,15 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "pair": False,
         "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
         "first": False,             # issue 204: the parts placed before the lanes and held
-        "diagonal": None}           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
+        "diagonal": None,           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
+        # issue 229: the parts apart exactly (their courtyards never overlap, pads at least part_gap apart; caps.py
+        # `clashes`), with it stub_max 0.4 and the stub as wide as the pad's narrow side (at most 0.254) when not written
+        "part_gap": None,
+        "far": None}                # issue 229: [cost] cap_far per package ({ "0201" = 3, "0402" = 2, "0603" = 1 })
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
-            "diagonal")             # (and 216's, 204's, 220's)
+            "diagonal", "part_gap", "far")     # (and 216's, 204's, 220's, 229's)
+PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
+PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
 GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
@@ -2799,6 +2805,21 @@ def _caps_table(fan_path, t):
             raise FanError("%s: [caps] diagonal: packages %r name an 0603 (an 0603 is never turned by 45 degrees)" % (
                 fan_path, dg["packages"]))
         d["diagonal"] = {"angles": sorted({int(a) % 180 for a in dg["angles"]}), "packages": list(dg["packages"])}
+    if d["part_gap"] is not None:                            # issue 229
+        if not mm_ok(d["part_gap"]):
+            raise FanError("%s: [caps] part_gap = %r (mm > 0)" % (fan_path, d["part_gap"]))
+        d["part_gap"] = float(d["part_gap"])
+        if d["gap"] is None:                                 # the pads' envelope as the body (issue 186's third round)
+            d["gap"] = d["part_gap"]
+        if "stub_max" not in t:
+            d["stub_max"] = PART_STUB_MAX
+        d["_stub_pad"] = "stub_width" not in t                # the pad's narrow side, at most stub_width
+        if d["_stub_pad"]:
+            d["stub_width"] = PART_STUB_W
+    if d["far"] is not None:                                 # issue 229
+        if not isinstance(d["far"], dict) or not d["far"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["far"].items()):
+            raise FanError("%s: [caps] far = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, d["far"]))
+        d["far"] = {k: float(v) for k, v in d["far"].items()}
     if not isinstance(d["first"], bool):                     # issue 204
         raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
@@ -2887,6 +2908,16 @@ def gap_of(gap, lib):
     return max(gap[k] for k in hit) if hit else gap["default"]
 
 
+def far_of(P, lib):
+    """Issue 229: a footprint's factor on [cost] cap_far ([caps] far, keys as in angles; 1 without it): the smallest
+    package nearest its ball (order by package, never by value)."""
+    ft = P.caps.get("far")
+    if not ft:
+        return 1.0
+    hit = pkg_keys(ft, lib)
+    return max(ft[k] for k in hit) if hit else ft.get("default", 1.0)
+
+
 def weight_of(P, lib):
     """Issue 216: a footprint's weight in the placing model's count ([caps] weight; 1 without it): the entry that names
     it (the largest of several), else `default`, else 1."""
@@ -2907,7 +2938,9 @@ def _cap_parts(P, geo):
     part its footprint, its two pads (one on ground, the other its supply: the rail) in the footprint's own frame (top
     side, rotation 0) and its courtyard. B.cap_parts: one record per part, in entry order then by reference. A pattern that
     finds no part, a part named twice, a part that is not two pads with one on ground, a footprint without pads or
-    courtyard in the geometry: FanError naming the part. Also B.cap_fixed: the courtyards of the other parts on the
+    courtyard in the geometry: FanError naming the part. Issue 229: a part with no pad on ground whose one pad is on a
+    plane net of the BGA (C25: DDR_VREFOUT - VCC_DDR) returns there: that pad takes the ground pad's part ("ret": true,
+    the "gnd" net that plane net). Also B.cap_fixed: the courtyards of the other parts on the
     capacitors' side (BGA-centre mm), which no capacitor may meet."""
     if not any(B.cap_entries for B in P.bgas.values()):
         return
@@ -2940,6 +2973,12 @@ def _cap_parts(P, geo):
             if not p.get("courtyard") or len(p["courtyard"]) < 3:
                 raise FanError("%s: capacitor %s: its footprint %s has no courtyard in the geometry" % (P.fan_path, r, p.get("lib")))
             g = [q for q in pads if q["net"] == P.ground]
+            ret = False
+            if not g:                                        # issue 229: no pad on ground (C25: DDR_VREFOUT - VCC_DDR):
+                planes = {b.net for b in B.balls.values() if b.kind == "plane" and b.net}     # the pad on a plane net of
+                g = [q for q in pads if q["net"] in planes]  # the BGA returns there (it takes the ground pad's part)
+                ret = len(g) == 1
+                g = g if ret else []
             if len(g) != 1:
                 raise FanError("%s: capacitor %s: %s (one pad on ground %s, the other on its supply)" % (
                     P.fan_path, r, "neither pad is on ground (%s, %s)" % (pads[0]["net"], pads[1]["net"]) if not g
@@ -2957,7 +2996,10 @@ def _cap_parts(P, geo):
                            "balls": ce["balls"], "within": ce["within"], "was": {"side": p.get("side"), "pos": p.get("pos"), "rot": p.get("rot")}})
             if ce["signal"]:                                 # issue 186: may stand on its net's signal balls' vias
                 B.cap_parts[-1]["signal"] = True
+            if ret:                                          # issue 229: its return pad on a plane net, not ground
+                B.cap_parts[-1]["ret"] = True
             cap_angles(P, p.get("lib"))                      # issue 186: two [caps] angles keys naming it: refused here
+        B.cap_exact = bool(B.cap_parts) and P.caps.get("part_gap") is not None     # issue 229: the check's `courtyard`
         # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them
         B.cap_fixed = []
         if B.cap_parts:

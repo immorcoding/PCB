@@ -2655,6 +2655,8 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
             bb = caps.rect_of([tuple(p) for p in b["court"]])
             if ba is not None and bb is not None and ba.meets(bb):
                 say("the courtyards of %s and %s overlap" % (a["ref"], b["ref"]), a["centre"])
+            if a.get("crt") and b.get("crt") and caps.box_sep(product.cap_box_of(a["crt"]), product.cap_box_of(b["crt"])) < caps.CRT_MIN - 1e-9:
+                say("the courtyards of %s and %s overlap (issue 229: the footprints' own)" % (a["ref"], b["ref"]), a["centre"])
     tracks.sort(key=lambda t: (data._ref_key(t["ball"][4:]), t["net"]))
     unplaced = sorted((r["ref"] for r in K.get("not", [])), key=data._ref_key)      # the draw step parks these
     rec = {"layer": L, "side": K["side"], "placed": placed, "stubs": len(tracks), "unplaced": unplaced}

@@ -1876,15 +1876,20 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
         nb = float(len(tt))
         M.con(per_via.get((s, net, role), []) + tt + [(h, nb)], -INF, float(P.caps["per_via"][role]) + nb)
     shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
-    for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
-        if j in cv and k in cv:
+    zpair = {}
+    prs = caps.pairs(C, P)
+    role_of = getattr(C, "_pair_role", {})
+    for j, k in sorted(prs):                                 # issue 216: two parts on one ground via (caps.pairs)
+        if j in cv and k in cv:                              # (issue 229: or on one rail via)
+            role = role_of.get((j, k), "gnd")
             z = M.var()                                      # both placed: z = 1 frees the squares they share
-            of[j].append((z, 1.0))
-            of[k].append((z, 1.0))
+            zpair[j, k] = z
+            of[j, role].append((z, 1.0))
+            of[k, role].append((z, 1.0))
             for c in sorted(set(C.cands[j]["cells"]) & set(C.cands[k]["cells"])):
                 shared[c].append((z, -1.0))
-            on_site[tuple(C.cands[j]["gnd"]["site"])].append((z, 1.0))
-    for j, zs in sorted(of.items()):                         # its pairs share its one ground via: at most one, and only
+            on_site[role, tuple(C.cands[j][role]["site"])].append((z, 1.0))
+    for (j, role), zs in sorted(of.items()):                 # its pairs share its one ground via: at most one, and only
         M.con(zs + [(cv[j], -1.0)], -INF, 0.0)               # with it placed
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
@@ -1892,6 +1897,10 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms + shared.get(c, []), -INF, 1.0)
+    if getattr(C, "exact", False):                           # issue 229: the clashes without a common point
+        for j, k in sorted(caps.clashes(C)):
+            if j in cv and k in cv:
+                M.con([(cv[j], 1.0), (cv[k], 1.0)] + ([(zpair[j, k], -1.0)] if (j, k) in zpair else []), -INF, 1.0)
     for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
@@ -3421,6 +3430,9 @@ def cap_json(C, k):
                      "v": [round(b.v[0], 6), round(b.v[1], 6)], "half": [round(b.hu, 4), round(b.hv, 4)], "rr": round(b.rr, 4)}
     out = {k_: r[k_] for k_ in ("theta", "pos", "centre", "width", "ring", "far", "dist", "stub", "cost", "guard")}
     out["court"] = [list(p) for p in r["court"]]
+    for k_ in ("crt", "covers"):                             # issue 229: the courtyard itself, a pad over several vias
+        if k_ in r:
+            out[k_] = [list(p) for p in r[k_]]
     for side in ("rail", "gnd"):
         out[side] = dict(r[side], box=box(r["boxes"][side]))
     return out
@@ -3452,6 +3464,7 @@ def cap_result(P, B, C, rec, raw):
         cells |= set(r["cells"])
     placed, nots = [], []
     prs = caps.pairs(C, P)                                   # issue 216
+    clash = caps.clashes(C) if getattr(C, "exact", False) else set()     # issue 229
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -3496,9 +3509,10 @@ def cap_result(P, B, C, rec, raw):
                 why["site"] = "no via of %s at %s" % (T["rail"] if r_off else T["gnd"], list(rs if r_off else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
-            if set(r["cells"]) & cells and (not prs or any(set(r["cells"]) & set(C.cands[j]["cells"]) and (min(j, k), max(j, k))
-                                                           not in prs for j in chosen)):   # issue 216: a pair's partner
-                why["room"] = "another capacitor"
+            if (set(r["cells"]) & cells and (not prs or any(set(r["cells"]) & set(C.cands[j]["cells"]) and (min(j, k), max(j, k))
+                                                            not in prs for j in chosen))) or \
+                    any((min(j, k), max(j, k)) in clash and (min(j, k), max(j, k)) not in prs for j in chosen):   # issue 216: a pair's partner
+                why["room"] = "another capacitor"                # (issue 229: or a clash without a common point)
             else:
                 held = [q for q, allowed in r["forbid"].items() if q in vias and vias[q] not in allowed]
                 if held:
@@ -3566,6 +3580,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
     prs = caps.pairs(C, P)                                   # issue 216
+    clash = caps.clashes(C) if getattr(C, "exact", False) else set()     # issue 229
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:
@@ -3585,6 +3600,9 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                 if (min(j, k), max(j, k)) in prs:          # issue 216: may stand with it on one ground via
                     continue
                 if box is None or C.cands[j].get("court_box") is None or box.meets(C.cands[j]["court_box"]) or set(r["cells"]) & set(C.cands[j]["cells"]):
+                    hit.add(cand_ref.get(j, "?"))
+            for j in chosen:                                 # issue 229: a clash without a common point
+                if (min(j, k), max(j, k)) in clash and (min(j, k), max(j, k)) not in prs:
                     hit.add(cand_ref.get(j, "?"))
             for (s, role), lim in (((rs, "rail"), P.caps["per_via"]["rail"]), ((gs, "ground"), P.caps["per_via"]["ground"])):
                 if len(use.get((s, role), [])) >= lim:

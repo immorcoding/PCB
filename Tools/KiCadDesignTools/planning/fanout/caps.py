@@ -57,6 +57,9 @@ DIRS = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.
 DIRS = [(x / math.hypot(x, y), y / math.hypot(x, y)) for x, y in DIRS]
 RANK = {"in": 0, "touch": 1, "stub": 2}
 EPS = 1e-9
+PT_STEP = 0.05        # issue 229: mm, the lattice of sample points of the exact parts model (part_gap)
+CRT_MIN = 0.001       # issue 229: mm, two courtyards at least this far apart (KiCad's DRC calls touching ones overlapping)
+SHARE_ANGLE = 135.0   # issue 229: degrees, two stubs into one shared via at least this far apart (DRC corner_angle 134)
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -298,6 +301,184 @@ class Grid:
         return [i * self.ny + j for i in range(i0, i1 + 1) for j in range(j0, j1 + 1) if self.square(i, j).seg_dist(a, b) < half - 1e-9]
 
 
+# ---------------------------------------------------------------------------------------------------- issue 229: exact
+class Points:
+    """Issue 229: a square lattice of sample points (step h) over the ball field and three pitches round it, set off
+    from the 0.005 mm lines the positions stand on. A candidate's `cells` (with [caps] part_gap) are the points strictly
+    inside its region (_pieces): two candidates with a point in common clash for sure; those that clash without one
+    (a sliver thinner than h) are `clashes`."""
+
+    def __init__(self, B, h=PT_STEP):
+        self.h = h
+        self.x0 = -(B.ncol / 2.0 + 3) * B.px + h * 0.4137
+        self.y0 = -(B.nrow / 2.0 + 3) * B.py + h * 0.2719
+        self.nx = int(math.ceil(-2 * self.x0 / h)) + 1
+        self.ny = int(math.ceil(-2 * self.y0 / h)) + 1
+
+    def region(self, pieces):
+        """The point ids strictly inside the union of the pieces, None when it leaves the lattice."""
+        import numpy as np
+        x0, y0, x1, y1 = _pieces_bbox(pieces)
+        h = self.h
+        i0, i1 = int(math.ceil((x0 - self.x0) / h)), int(math.floor((x1 - self.x0) / h))
+        j0, j1 = int(math.ceil((y0 - self.y0) / h)), int(math.floor((y1 - self.y0) / h))
+        if i0 < 0 or j0 < 0 or i1 >= self.nx or j1 >= self.ny:
+            return None
+        if i1 < i0 or j1 < j0:
+            return []
+        I, J = np.meshgrid(np.arange(i0, i1 + 1), np.arange(j0, j1 + 1), indexing="ij")
+        X, Y = self.x0 + I * h, self.y0 + J * h
+        m = np.zeros(X.shape, bool)
+        for p in pieces:
+            if p[0] == "box":
+                b, r = p[1], p[2]
+                dx, dy = X - b.c[0], Y - b.c[1]
+                lu, lv = np.abs(dx * b.u[0] + dy * b.u[1]), np.abs(dx * b.v[0] + dy * b.v[1])
+                if r <= 0:
+                    m |= (lu < b.hu - 1e-7) & (lv < b.hv - 1e-7)
+                else:
+                    m |= np.hypot(np.maximum(lu - b.hu, 0.0), np.maximum(lv - b.hv, 0.0)) < r - 1e-7
+            else:
+                a, q, r = p[1], p[2], p[3]
+                ab = (q[0] - a[0], q[1] - a[1])
+                L2 = ab[0] ** 2 + ab[1] ** 2
+                t = np.clip(((X - a[0]) * ab[0] + (Y - a[1]) * ab[1]) / L2, 0, 1) if L2 else np.zeros(X.shape)
+                m |= np.hypot(X - a[0] - t * ab[0], Y - a[1] - t * ab[1]) < r - 1e-7
+        return sorted(int(v) for v in (I * self.ny + J)[m])
+
+
+def _pieces(rec, g):
+    """Issue 229: a candidate's region, as pieces: ("box", the courtyard, 0) (its inside), ("box", a pad, g / 2) (the
+    pad grown by half part_gap), ("cap", a, b, g / 2 + w / 2) (each piece of a stub grown so). Two candidates clash
+    when their regions meet: courtyards overlap (or stand less than CRT_MIN apart), pads less than part_gap apart, a stub
+    less than part_gap from the other's copper or less than half of it from its courtyard."""
+    pc = rec.get("_pc")
+    if pc is None:
+        pc = [("box", rec["crt_box"], 0.0)] + [("box", rec["boxes"][k], g / 2) for k in ("rail", "gnd")]
+        for k in ("rail", "gnd"):
+            path = rec[k]["path"]
+            for a, b in zip(path or [], (path or [])[1:]):
+                pc.append(("cap", tuple(a), tuple(b), g / 2 + rec["width"] / 2))
+        rec["_pc"] = pc
+    return pc
+
+
+def _pieces_bbox(pieces):
+    xs, ys = [], []
+    for p in pieces:
+        if p[0] == "box":
+            for q in p[1].corners():
+                xs += [q[0] - p[2], q[0] + p[2]]
+                ys += [q[1] - p[2], q[1] + p[2]]
+        else:
+            for q in (p[1], p[2]):
+                xs += [q[0] - p[3], q[0] + p[3]]
+                ys += [q[1] - p[3], q[1] + p[3]]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def box_sep(a, b):
+    """Issue 229: how far apart two oriented rectangles stand (the largest gap along their axes; < 0 when they
+    overlap, by how much)."""
+    best = -1e9
+    dx, dy = b.c[0] - a.c[0], b.c[1] - a.c[1]
+    for ax in (a.u, a.v, b.u, b.v):
+        ra = a.hu * abs(ax[0] * a.u[0] + ax[1] * a.u[1]) + a.hv * abs(ax[0] * a.v[0] + ax[1] * a.v[1])
+        rb = b.hu * abs(ax[0] * b.u[0] + ax[1] * b.u[1]) + b.hv * abs(ax[0] * b.v[0] + ax[1] * b.v[1])
+        best = max(best, abs(dx * ax[0] + dy * ax[1]) - ra - rb)
+    return best
+
+
+def box_dist(a, b):
+    """Issue 229: the distance between two oriented rectangles (0 when they meet)."""
+    if box_sep(a, b) < 0:
+        return 0.0
+    ca, cb = a.corners(), b.corners()
+    return min(min(b.seg_dist(p, q) for p, q in zip(ca, ca[1:] + ca[:1])), min(a.seg_dist(p, q) for p, q in zip(cb, cb[1:] + cb[:1])))
+
+
+def _piece_hit(p, q):
+    """Issue 229: two pieces (_pieces) meet."""
+    if p[0] == "cap" and q[0] == "box":
+        p, q = q, p
+    if p[0] == "box" and q[0] == "box":
+        if p[2] <= 0 and q[2] <= 0:
+            return box_sep(p[1], q[1]) < CRT_MIN - EPS
+        return box_dist(p[1], q[1]) < p[2] + q[2] - 1e-7
+    if p[0] == "box":
+        return p[1].seg_dist(q[1], q[2]) < p[2] + q[3] - 1e-7
+    return seg_seg(p[1], p[2], q[1], q[2]) < p[3] + q[3] - 1e-7
+
+
+def clash(a, b, g):
+    """Issue 229: two candidates' regions meet (they may not stand together unless they are a pair: `pairs`)."""
+    pa, pb = _pieces(a, g), _pieces(b, g)
+    return any(_piece_hit(p, q) for p in pa for q in pb)
+
+
+def clashes(C):
+    """Issue 229, [caps] part_gap: the pairs (j, k), j < k, of candidates that clash (`clash`) with no point of their
+    `cells` in common: the placing model's rows beside the points' (exact together). Computed again when candidates
+    were appended (widen). -> set."""
+    st = getattr(C, "_clash", None)
+    if st is not None and st["n"] == len(C.cands):
+        return st["set"]
+    t0 = time.time()
+    g = C.part_gap
+    BK = 1.0
+    bb, grid = {}, collections.defaultdict(list)
+    for k, r in enumerate(C.cands):
+        x0, y0, x1, y1 = _pieces_bbox(_pieces(r, g))
+        bb[k] = (x0 - CRT_MIN, y0 - CRT_MIN, x1 + CRT_MIN, y1 + CRT_MIN)
+        for i in range(int(math.floor(x0 / BK)), int(math.floor(x1 / BK)) + 1):
+            for j in range(int(math.floor(y0 / BK)), int(math.floor(y1 / BK)) + 1):
+                grid[i, j].append(k)
+    cells = {k: frozenset(r["cells"]) for k, r in enumerate(C.cands)}
+    out, tested = set(), 0
+    seen = set()
+    for key in sorted(grid):
+        ks = grid[key]
+        for i, j in enumerate(ks):
+            a = bb[j]
+            for k in ks[i + 1:]:
+                if (j, k) in seen:
+                    continue
+                seen.add((j, k))
+                b = bb[k]
+                if a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1]:
+                    continue
+                if not cells[j].isdisjoint(cells[k]):
+                    continue
+                tested += 1
+                if clash(C.cands[j], C.cands[k], g):
+                    out.add((min(j, k), max(j, k)))
+    C._clash = {"n": len(C.cands), "set": out}
+    C.clash_stats = {"candidates": len(C.cands), "tested": tested, "clashes": len(out), "seconds": round(time.time() - t0, 1)}
+    return out
+
+
+def _fixed_hit(rec, poly, g):
+    """Issue 229: a candidate's region meets another part's courtyard (B.cap_fixed) on its side."""
+    for p in _pieces(rec, g):
+        if p[0] == "box":
+            if poly_dist(p[1].corners(), poly) < max(p[2], CRT_MIN) - EPS:
+                return True
+        elif poly_seg(poly, p[1], p[2]) < p[3] - g / 2 - EPS:      # a stub's copper only (as for the squares)
+            return True
+    return False
+
+
+def _crt_box(c0, theta, back, org):
+    """Issue 229: the part's courtyard (the footprint's, a rectangle in its own frame) turned and placed, as a Box;
+    a courtyard that is no rectangle: the rectangle round it in the part's axes."""
+    pts = [tuple(q) for q in c0["court"]]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    c = place_vec(theta, back, cx, cy)
+    u, v = place_vec(theta, back, 1.0, 0.0), place_vec(theta, back, 0.0, 1.0)
+    return Box((org[0] + c[0], org[1] + c[1]), u, v, (max(xs) - min(xs)) / 2, (max(ys) - min(ys)) / 2)
+
+
 # ---------------------------------------------------------------------------------------------------- the candidates
 class Cands:
     """The candidates of one BGA. types: [{"refs", "rail", "gnd", "entry", "lib", "cands": [index]}]; cands: [dict];
@@ -338,6 +519,9 @@ def build(P, B):
     gap = data.gap_min(cp["gap"])                            # issue 186, third round: pad-copper gap, not courtyards
     G = Grid(B, min(min(B.px, B.py) / 4.0, gap / 2.0) if gap else None)
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
+    C.part_gap = cp.get("part_gap")                          # issue 229: the exact model (points and clashes)
+    C.exact = C.part_gap is not None
+    PT = Points(B) if C.exact else None
     C.per_via = dict(cp["per_via"])                          # issue 220 (round 3): model.cap_fix's touching pads
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
@@ -417,6 +601,11 @@ def build(P, B):
         why = C.why[t_i]
         own_gap = data.gap_of(cp["gap"], c0["lib"])          # issue 216: per package; two parts the larger apart
         grow = own_gap - gap / 2 if gap else 0.0             # the squares: this much round its body and stubs
+        wt = widths
+        if cp.get("_stub_pad"):                              # issue 229: the stub as wide as the pad's narrow side
+            w0 = min(cp["stub_width"], min(min(c0["pads"][k]["size"]) for k in ("rail", "gnd")))
+            wt = [w0] + ([R["track"]] if R["track"] < w0 - EPS else [])
+        far_k = data.far_of(P, c0["lib"])                    # issue 229: cap_far by package (order by package)
         net_sites = sites_of
         if c0.get("signal") and not sites_of.get(c0["rail"]) and sig_sites.get(c0["rail"]):
             net_sites = sig_sites                            # issue 186: on its net's signal balls' vias
@@ -450,6 +639,13 @@ def build(P, B):
                 ways = []                                    # (kind, pad centre - via, stub length outside)
                 if cp["in_pad"] and via_r <= min(rp0.hu, rp0.hv) + EPS:      # the via's copper inside the pad
                     ways.append(("in", (0.0, 0.0), 0.0, None))
+                if cp["in_pad"] and C.exact:                 # issue 229: a pad over 2 or 4 via sites (a bulk part's),
+                    own = Box((0.0, 0.0), rp0.u, rp0.v, rp0.hu, rp0.hv)      # its centre between them
+                    hx, hy = B.px / 2, B.py / 2
+                    for d in ((hx, 0.0), (-hx, 0.0), (0.0, hy), (0.0, -hy), (hx, hy), (-hx, hy), (hx, -hy), (-hx, -hy)):
+                        cov = [(0.0, 0.0), (2 * d[0], 0.0), (0.0, 2 * d[1]), (2 * d[0], 2 * d[1])]
+                        if all(own.inside((o[0] - d[0], o[1] - d[1]), -IN_MARGIN) for o in cov):
+                            ways.append(("in", (round(d[0], 4), round(d[1], 4)), 0.0, None))
                 for d, h in ((rp0.u, rp0.hu), ((-rp0.u[0], -rp0.u[1]), rp0.hu), (rp0.v, rp0.hv), ((-rp0.v[0], -rp0.v[1]), rp0.hv)):
                     k = h + via_r - OVERLAP
                     ways.append(("touch", (-d[0] * k, -d[1] * k), 0.0, None))
@@ -514,7 +710,7 @@ def build(P, B):
                             why["no ground via within reach"] += 1
                             continue
                         gw.sort(key=lambda g: (g[0], g[1], g[2]))
-                        base_cost = _cost(P, rp, gp, rail_xy, depth)
+                        base_cost = _cost(P, rp, gp, rail_xy, depth, far_k)
                         if diag and theta % 90:
                             base_cost += diag
                         for rank, glen, S2, gkind, gpath in gw[:GROUND_WAYS]:
@@ -566,7 +762,7 @@ def build(P, B):
                         if sig in seen:
                             continue
                         seen.add(sig)
-                        cost = _cost(P, rp, gp, rail_xy, depth) + P.cost["cap_stub"] * Lg + (diag if diag and theta % 90 else 0.0)
+                        cost = _cost(P, rp, gp, rail_xy, depth, far_k) + P.cost["cap_stub"] * Lg + (diag if diag and theta % 90 else 0.0)
                         key = (BLK, S2, "block") + (("diag",) if theta % 180 in extra else ())
                         h = heaps[key]
                         n_push += 1
@@ -599,7 +795,7 @@ def build(P, B):
                     court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
                 rpath = [pc, sxy] if kind == "stub" else None
                 rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen,
-                             widths, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites)
+                             wt, keep, clr, sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites, far_k)
                 if rec is None:
                     continue
                 if S == BLK:                                 # issue 196 part 2: no via of its own, the pad block joins it
@@ -618,7 +814,18 @@ def build(P, B):
                 rec["court_box"] = rect_of(court)
                 if gap and rec["court_box"] is None:         # issue 216 (K260): at 45 degrees the corners rounded to
                     rec["court_box"] = _envelope(rp, gp)     # 0.1 um are no exact rectangle: the envelope itself
-                if gap:                                      # the envelope half the gap wider: two parts' squares apart
+                if C.exact:                                  # issue 229: the courtyard itself, the points of the region
+                    rec["crt_box"] = _crt_box(c0, theta, back, org)
+                    rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
+                    cells = PT.region(_pieces(rec, C.part_gap))
+                    if cells is None:
+                        why["outside the grid"] += 1
+                        continue
+                    if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
+                        why["another part's courtyard"] += 1
+                        continue
+                    cells = set(cells)
+                elif gap:                                    # the envelope half the gap wider: two parts' squares apart
                     env = rec["court_box"]
                     big = Box(env.c, env.u, env.v, env.hu + grow, env.hv + grow)
                     cells = G.poly_cells(big.corners(), big)
@@ -630,7 +837,7 @@ def build(P, B):
                 cells = set(cells)
                 for pad in ("rail", "gnd"):
                     path = rec[pad]["path"]
-                    if path:
+                    if path and not C.exact:                 # (issue 229: the stubs are in the region's points)
                         for a, b in zip(path, path[1:]):
                             sc = G.seg_cells(a, b, rec["width"] / 2 + grow)
                             if sc is None:
@@ -642,7 +849,7 @@ def build(P, B):
                 if cells is None:
                     why["outside the grid"] += 1
                     continue
-                if cells & fixed:
+                if not C.exact and cells & fixed:
                     why["another part's courtyard"] += 1
                     continue
                 rec["cells"] = sorted(cells)
@@ -650,10 +857,16 @@ def build(P, B):
                 tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
                 if tch:
                     rec["touch"] = tch
+                if C.exact and rec["rail"]["site"] is not None:      # issue 229: its net's via sites under the pad
+                    cv_ = [q for q in rail_sites if q != BLK and q in site_xy and rp.inside(site_xy[q], -IN_MARGIN)]
+                    if len(cv_) > 1:
+                        rec["covers"] = sorted(cv_)
                 rec["type"] = t_i
                 if dg:                                       # issue 220: a turn [caps] diagonal added
                     rec["diag"] = True
                 rec["gap"] = own_gap                         # issue 216
+                if C.exact:
+                    rec["part_gap"] = C.part_gap             # issue 229
                 rec["id"] = len(C.cands)
                 C.cands.append(rec)
                 T["cands"].append(rec["id"])
@@ -1036,18 +1249,27 @@ def pairs(C, P):
     Two candidates whose squares do not meet are left out (the squares keep them apart already). Of the pairs of one
     ground site and two types the PAIR_KEEP cheapest (the two candidates' cost together) are kept: every pair is a
     variable of the placing model, and all 37318 of the RK3568 SoC (6092 candidates) kept its count solve from any
-    solution in its time (docs/tools.md K260). Computed again when candidates were appended (widen). -> set of (j, k)."""
+    solution in its time (docs/tools.md K260). Computed again when candidates were appended (widen). -> set of (j, k).
+    Issue 229: with [caps] per_via rail >= 2 also two parts on one rail via (the same rail site, different ground
+    sites; the roles swapped in the rules above); with part_gap the bodies are the courtyards (CRT_MIN apart) and two
+    candidates that clash without a common point (`clashes`) are looked at too. C._pair_role: {(j, k): "gnd" | "rail"}."""
     if not P.caps.get("pair"):
         return set()
     st = getattr(C, "_pairs", None)
     if st is not None and st["n"] == len(C.cands):
         return st["set"]
-    by_g = collections.defaultdict(list)
+    roles = ["gnd"] + (["rail"] if P.caps["per_via"]["rail"] >= 2 and getattr(C, "exact", False) else [])
+    cl = clashes(C) if getattr(C, "exact", False) else set()
+    by = collections.defaultdict(list)
     for k, r in enumerate(C.cands):
-        by_g[tuple(r["gnd"]["site"])].append(k)
-    best = collections.defaultdict(list)                     # (site, type, type) -> [(cost, j, k)]
-    for s in sorted(by_g):
-        ks = by_g[s]
+        for role in roles:
+            s = r[role]["site"]
+            if s is not None:
+                by[role, tuple(s), r[role]["net"]].append(k)
+    best = collections.defaultdict(list)                     # (role, site, type, type) -> [(cost, j, k)]
+    for key in sorted(by):
+        role, s = key[0], key[1]
+        ks = by[key]
         for i, j in enumerate(ks):
             q = C.cands[j]
             cj = set(q["cells"])
@@ -1055,21 +1277,29 @@ def pairs(C, P):
                 r = C.cands[k]
                 if q["type"] == r["type"] and len(C.types[r["type"]]["refs"]) < 2:
                     continue
-                if cj & set(r["cells"]) and _share_ok(q, r):
-                    best[s, min(q["type"], r["type"]), max(q["type"], r["type"])].append((round(q["cost"] + r["cost"], 6), j, k))
-    out = set()
+                if (cj & set(r["cells"]) or (min(j, k), max(j, k)) in cl) and _share_ok(q, r, role):
+                    best[role, s, min(q["type"], r["type"]), max(q["type"], r["type"])].append((round(q["cost"] + r["cost"], 6), j, k))
+    out, role_of = set(), {}
     for key in sorted(best):
-        out |= {(j, k) for _, j, k in sorted(best[key])[:PAIR_KEEP]}
+        for _, j, k in sorted(best[key])[:PAIR_KEEP]:
+            jk = (min(j, k), max(j, k))
+            if jk not in role_of:
+                out.add(jk)
+                role_of[jk] = key[0]
     C._pairs = {"n": len(C.cands), "set": out, "offered": sum(len(v) for v in best.values())}
+    C._pair_role = role_of
     return out
 
 
 PAIR_KEEP = 2         # issue 216: the pairs kept per ground site and two types (the cheapest)
 
 
-def _rail_half(r):
-    """Issue 216: the part of a candidate's envelope on its rail pad's side of the middle between the pad centres."""
+def _rail_half(r, role="gnd"):
+    """Issue 216: the part of a candidate's envelope on its rail pad's side of the middle between the pad centres.
+    Issue 229: role "rail" (two parts on one rail via): the half on its ground pad's side."""
     env, rp, gp = r["court_box"], r["boxes"]["rail"], r["boxes"]["gnd"]
+    if role == "rail":
+        rp, gp = gp, rp
     lr, lg = env.local(rp.c), env.local(gp.c)
     ax = 0 if abs(lg[0] - lr[0]) >= abs(lg[1] - lr[1]) else 1
     half = env.hu if ax == 0 else env.hv
@@ -1081,9 +1311,13 @@ def _rail_half(r):
     return Box(c, env.u, env.v, (hi - lo) / 2, env.hv) if ax == 0 else Box(c, env.u, env.v, env.hu, (hi - lo) / 2)
 
 
-def _share_ok(a, b):
-    """Issue 216: two candidates on one ground site may stand together (pairs)."""
-    ra, rb = a["rail"]["site"], b["rail"]["site"]
+def _share_ok(a, b, role="gnd"):
+    """Issue 216: two candidates on one ground site may stand together (pairs). Issue 229: role "rail", on one rail
+    site; with part_gap (candidates with "crt_box") the courtyards CRT_MIN apart, every pad but the two on the shared
+    via part_gap from the other's pads, a stub of the other net half part_gap from the other's courtyard; the two stubs
+    into the shared via at least SHARE_ANGLE apart (DRC's corner_angle 134; issue 228 had 90)."""
+    o = "rail" if role == "gnd" else "gnd"
+    ra, rb = a[o]["site"], b[o]["site"]
     if ra is not None and rb is not None and tuple(ra) == tuple(rb):
         return False
     g = max(a["gap"], b["gap"])
@@ -1092,18 +1326,30 @@ def _share_ok(a, b):
             s = y[pad]["site"]
             if s is not None and y[pad]["net"] not in x["forbid"].get(tuple(s), frozenset([y[pad]["net"]])):
                 return False
-    ea, eb = a["court_box"], b["court_box"]
-    if ea is None or eb is None or poly_dist(ea.corners(), eb.corners()) < g - EPS:
-        return False
-    ga, gb = a["gnd"]["path"], b["gnd"]["path"]
+    exact = "crt_box" in a and "crt_box" in b
+    if exact:
+        g = max(g, a.get("part_gap") or 0.0, b.get("part_gap") or 0.0)
+        if box_sep(a["crt_box"], b["crt_box"]) < CRT_MIN - EPS:
+            return False
+        for pa in ("rail", "gnd"):
+            for pb in ("rail", "gnd"):
+                if not pa == pb == role and box_dist(a["boxes"][pa], b["boxes"][pb]) < g - 1e-7:
+                    return False
+    else:
+        ea, eb = a["court_box"], b["court_box"]
+        if ea is None or eb is None or poly_dist(ea.corners(), eb.corners()) < g - EPS:
+            return False
+    ga, gb = a[role]["path"], b[role]["path"]
     if ga and gb and len(ga) > 1 and len(gb) > 1:
-        # issue 228: two ground stubs into the shared via come in at 90 degrees or more to each other; at less, their
-        # copper overlaps outside the via (r2 of issue 226: C100 / R8 along one line, DRC track_angle 0 and 45 degrees)
+        # issue 228: two stubs into the shared via come in at SHARE_ANGLE or more to each other; at less, their copper
+        # overlaps outside the via (issue 226 r2: C100 / R8 along one line, DRC track_angle 0 and 45 degrees) or DRC's
+        # corner_angle of 134 degrees fails (issue 228 rb: four at 90 degrees)
+        cmax = math.cos(math.radians(SHARE_ANGLE))
         for i, j in ((-1, -1), (0, 0), (0, -1), (-1, 0)):
             if math.hypot(ga[i][0] - gb[j][0], ga[i][1] - gb[j][1]) < 1e-6:
                 pa, pb = ga[1 if i == 0 else -2], gb[1 if j == 0 else -2]
                 va, vb = (pa[0] - ga[i][0], pa[1] - ga[i][1]), (pb[0] - gb[j][0], pb[1] - gb[j][1])
-                if va[0] * vb[0] + va[1] * vb[1] > 1e-6 * math.hypot(*va) * math.hypot(*vb):
+                if va[0] * vb[0] + va[1] * vb[1] > (cmax + 1e-6) * math.hypot(*va) * math.hypot(*vb):
                     return False
                 break
     segs = lambda path: list(zip(path, path[1:])) if path else []
@@ -1113,11 +1359,13 @@ def _share_ok(a, b):
             ss = segs(x[pad]["path"])
             if not ss:
                 continue
-            boxes = [_rail_half(y)] if pad == "gnd" else [y["court_box"]]
-            others = [y["rail"]["path"]] if pad == "gnd" else [y["rail"]["path"], y["gnd"]["path"]]
+            boxes = [_rail_half(y, role)] if pad == role else [y["court_box"]]
+            others = [y[o]["path"]] if pad == role else [y["rail"]["path"], y["gnd"]["path"]]
             for box in boxes:
                 if min(box.seg_dist(p, q) for p, q in ss) - w / 2 < g - EPS:
                     return False
+            if exact and pad != role and min(y["crt_box"].seg_dist(p, q) for p, q in ss) - w / 2 < g / 2 - EPS:
+                return False
             for path in others:
                 for p2, q2 in segs(path):
                     if min(seg_seg(p, q, p2, q2) for p, q in ss) - (w + y["width"]) / 2 < g - EPS:
@@ -1135,17 +1383,17 @@ def _envelope(rp, gp):
     return Box(c, rp.u, rp.v, (u1 - u0) / 2, (v1 - v0) / 2)
 
 
-def _cost(P, rp, gp, rail_xy, depth):
+def _cost(P, rp, gp, rail_xy, depth, far_k=1.0):
     """The cost of a position without its stubs: [cost] cap_ring when it reaches into the signal rings, cap_far per mm
-    from its centre to the nearest ball of its rail."""
+    from its centre to the nearest ball of its rail (issue 229: times [caps] far's factor of its package)."""
     ring = min(depth(p) for p in rp.corners() + gp.corners()) < P.caps["signal_rings"] - EPS
     centre = ((rp.c[0] + gp.c[0]) / 2, (rp.c[1] + gp.c[1]) / 2)
     far = min(math.hypot(centre[0] - x, centre[1] - y) for x, y in rail_xy)
-    return P.cost["cap_ring"] * ring + P.cost["cap_far"] * far
+    return P.cost["cap_ring"] * ring + P.cost["cap_far"] * far_k * far
 
 
 def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen, widths, keep, clr, sites_near,
-           site_xy, pinned, why, rail_xy, depth, rail_sites):
+           site_xy, pinned, why, rail_xy, depth, rail_sites, far_k=1.0):
     """One position with one ground way: its record, or None (counted in `why`)."""
     rail, gnd = T["rail"], T["gnd"]
     width = None
@@ -1199,7 +1447,7 @@ def _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind
     far = min(math.hypot(centre[0] - x, centre[1] - y) for x, y in rail_xy)
     dist = min(math.hypot(rp.c[0] - x, rp.c[1] - y) for x, y in rail_xy)
     stub_mm = L + glen
-    c = cost["cap_ring"] * ring + cost["cap_stub"] * stub_mm + cost["cap_far"] * far
+    c = cost["cap_ring"] * ring + cost["cap_stub"] * stub_mm + cost["cap_far"] * far_k * far
     if cost["cap_diag"] and theta % 90:                      # issue 186
         c += cost["cap_diag"]
     pad =lambda box, net, site, k, path, ln: {"centre": list(_r4(box.c)), "net": net, "site": list(site), "kind": k,
