@@ -555,17 +555,17 @@ def parts229(bad):
     except Exception:
         bad.append("parts229: no result (exit %s) %s" % (r.returncode, (r.stdout + r.stderr)[-400:]))
         return None
-    want_clash = {"y0.27": True, "y0.29": True, "y0.2905": True, "y0.292": False, "y0.40": False, "x0.30": False, "stub0.20": True}
-    got_clash = {k: v["clash"] for k, v in y["clash"].items()}
-    if got_clash != want_clash or any(v["point"] and not v["clash"] for v in y["clash"].values()):
-        bad.append("parts229 clash: %s (want %s; a common point only with a clash)" % (y["clash"], want_clash))
+    want_clash = {"y0.27": True, "y0.29": True, "y0.2905": True, "y0.292": False, "y0.40": False, "x0.30": False,
+                  "stub0.03": True, "stub0.20": False}
+    got_clash = y["clash"]
+    if got_clash != want_clash or y["rows"] != want_clash:
+        bad.append("parts229 clash: %s, rows %s (want %s for both)" % (y["clash"], y["rows"], want_clash))
     if y["cover"] != {"0603": [True, True], "0402": [False, False]}:
         bad.append("parts229 cover: %s (want 0603 two and four, 0402 none)" % y["cover"])
     if y["pieces"] != {"pieces": 2, "need": 4, "joined": True, "cut": False}:
         bad.append("parts229 pieces: %s (want 2 pieces, 4 vias, joined, one piece cut: not)" % y["pieces"])
-    return "clash %s (0.27 by the clashes alone: %s); cover %s; two pieces joined, one cut found" % (
-        " ".join("%s %s" % (k, "yes" if v else "no") for k, v in sorted(got_clash.items())),
-        "yes" if y["clash"]["y0.27"]["clash"] and not y["clash"]["y0.27"]["point"] else "no", y["cover"])
+    return "clash %s (the rows the same); cover %s; two pieces joined, one cut found" % (
+        " ".join("%s %s" % (k, "yes" if v else "no") for k, v in sorted(got_clash.items())), y["cover"])
 
 
 def synthetic216b(root, bad):
