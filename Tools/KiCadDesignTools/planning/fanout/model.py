@@ -1966,7 +1966,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
         for k in T["cands"]:
             if k in banned:
                 continue
-            r = C.cands[k]
+            r = C.cands[k].get("_grid") or C.cands[k]        # (issue 232: the grid record of one realised before)
             if straight and r.get("diag"):                   # issue 220: [caps] diagonal's first, straight solve
                 continue
             if r.get("diag") and getattr(C, "diag_only", None) is not None and r["type"] not in C.diag_only:
@@ -2012,7 +2012,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     # rail via at 11,17, which C40's pad overlapped) were two pads on one rail via.
     touch = collections.defaultdict(list)
     for k, var in cv.items():
-        r = C.cands[k]
+        r = C.cands[k].get("_grid") or C.cands[k]
         T = C.types[r["type"]]
         for role, key, net in (("rail", "rail", T["rail"]), ("gnd", "ground", T["gnd"])):
             for q in (r.get("touch") or {}).get(role, ()):
