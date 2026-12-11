@@ -1902,7 +1902,7 @@ def _draw_bga(P, B, D, pick=False):
     # tracks round it keep their topology and directions, their lines move by the least total (an LP); a cell whose
     # bends did not fit is no finding when the copper drawn there breaks no rule. Nothing runs where nothing is found
     repaired = []
-    if REPAIR:
+    if REPAIR and D.get("repair", True):                 # (model.cell_jams: without it, the cells as the solver left them)
         from Tools.KiCadDesignTools.planning.fanout import repair as repair_mod
         env_ = {L_: {"vias": via_list + [(p_, PLAN_NET) for p_, _g in held.values()],
                      "pads": [(pd[0], pd[1], pd[2]) for pd in pads] if L_ == pad_layer else []} for L_ in B.layers}

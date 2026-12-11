@@ -2793,7 +2793,11 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     # the model counts the strips (track + clearance), so that the cells judged here are the ones they were; "shift":
     # False (issue 177): no lane moved for a width; "pair_one": False (issue 181): the pairs' lanes and pitch as before
     # (a unit's at `wide` + pair_gap), so that the cells judged here are the ones they were and the assignment stays
+    # "repair": False (issue 228 round 4): a cell the solver's lanes do not fit stays a jam here, whatever the geometry
+    # step's local repair would make of the finished drawing (in the paths step it hid jams the final drawing kept, and
+    # cost an hour of LPs)
     D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False, "shift": False, "pair_one": False,
+         "repair": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
     for n, b in B.balls.items():
         r = raw.get(n, {})

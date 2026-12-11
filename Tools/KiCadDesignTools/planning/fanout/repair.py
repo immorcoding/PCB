@@ -19,10 +19,13 @@ those offsets, as long as each pair of nearby copper keeps the side it is on now
 
 The repair minimises the total move (sum of |offset changes|, an L1 objective) over the tracks in a window round the
 finding, everything else fixed (a small LP: _lp, a two-phase simplex, Bland's rule against cycling; rows far from
-tight now (slack above NEAR clearances) are left out first, all of them in the second try). A result counts when the copper in and
-round the window, measured as the self-check measures it, has no finding left and nothing new. Only when the LP has no
-solution, the direction sequences are varied without changing the topology (VARIANTS: a straight piece out of the via
-before a track's first 45 degree piece), then the LP again. What no candidate fixes stays as drawn and is reported.
+tight now (slack above 2 clearances) are left out first; only when a solution fails the check, the rows within 20
+clearances too; bounded: at most PIVOTS pivots, no LP of more than MAX_ROWS rows after duplicates, so that the step
+stays seconds). A result counts when the copper in and round the window, measured as the self-check measures it, has
+fewer findings, none on a moved piece and nothing new. Only when no LP has a solution at all, the direction sequences
+are varied without changing the topology (_variants: a straight piece out of the via before a track's first 45 degree
+piece), then the LP again. What no candidate fixes stays as drawn and is reported. The geometry's callers can switch it
+off (D["repair"] False: model.cell_jams judges the cells as the solver left them).
 Nothing runs where nothing was found: a drawing without findings is byte for byte what it was.
 """
 import collections, math
@@ -30,7 +33,8 @@ import collections, math
 SQ2 = math.sqrt(2.0)
 MOVE_MAX = 0.15          # mm: the most a line may move
 WINDOW = 1.5             # pitches round the finding: the tracks whose lines may move
-NEAR = 2.0               # clearances: a row is taken into the LP when its slack is below this many clearances now
+PIVOTS = 400             # the most simplex pivots per LP (beyond: no solution; bounded, deterministic)
+MAX_ROWS = 300           # an LP with more rows (after duplicates) is not tried: reported as it is
 EPS = 1e-9
 
 
@@ -84,7 +88,7 @@ def _lp(c, rows, nvar):
             if cost[bi]:
                 d = [a - cost[bi] * b for a, b in zip(d, T[i])]
         degenerate = 0
-        for _it in range(20000):
+        for _it in range(PIVOTS):
             inb = set(basis)
             cand = [j for j in range(ncol) if allowed[j] and j not in inb and d[j] < -1e-9]
             if not cand:
@@ -396,7 +400,7 @@ def _solve(tracks, var_of, others, env, K, near, mode="exact"):
     cost = []
     for v in range(nv):
         cost += [1.0 / norm[v], 1.0 / norm[v]]
-    lp_rows = []
+    lp_rows, seen = [], set()
     for c, k, op, need in rows:
         co = {}
         for v, a in k.items():
@@ -405,7 +409,13 @@ def _solve(tracks, var_of, others, env, K, near, mode="exact"):
                 co[2 * v + 1] = co.get(2 * v + 1, 0.0) - a
         if not co:
             continue                                         # between fixed copper: not the LP's
+        key = (op, round(need - c, 1), tuple(sorted((j, round(a, 6)) for j, a in co.items())))
+        if key in seen:                                      # the same row twice (a vertex of two pieces)
+            continue
+        seen.add(key)
         lp_rows.append((co, op, need - c))
+    if len(lp_rows) > MAX_ROWS:
+        return None                                          # too big for a local repair: reported as it is
     mv = K["move_max"]
     for v in range(nv):
         lp_rows.append(({2 * v: -1.0}, ">=", -mv * norm[v]))
@@ -469,7 +479,10 @@ def _fix(segs, L, pos, env, K, Seg):
     mine = {id(p) for c in chains.values() for p in c}
     others = [x for x in lay if id(x) not in mine and (inb(x.a, big) or inb(x.b, big))]
     ids_before = {i for f in before for i in f[2]}
+    solvable = False
     for variant in [None] + _variants({b: _lines(c) for b, c in chains.items()}):
+        if variant is not None and solvable:
+            break                                            # the variants only where no LP had a solution
         tracks = {b: _lines(c) for b, c in chains.items()}
         extra = None
         if variant:
@@ -484,10 +497,15 @@ def _fix(segs, L, pos, env, K, Seg):
                     var_of[(b, li)] = len(var_of)
         if not var_of:
             continue
-        for near, mode in ((2 * K["s"], "exact"), (2 * K["s"], "oct"), (20 * K["s"], "exact"), (20 * K["s"], "oct")):
+        tries = [(2 * K["s"], "exact"), (2 * K["s"], "oct")]
+        while tries:
+            near, mode = tries.pop(0)
             got = _solve(tracks, var_of, others, env, K, near, mode)
             if got is None:
-                continue
+                continue                                     # (more rows cannot help an LP without a solution)
+            solvable = True
+            if near == 2 * K["s"]:
+                tries.insert(0, (20 * K["s"], mode))          # if this one fails the check: the rows a little farther too
             new, swap = [], {}
             for b, rs in got.items():
                 for p, a, bb in rs:
