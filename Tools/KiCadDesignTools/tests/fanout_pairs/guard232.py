@@ -85,16 +85,18 @@ def fake(mode, seen, who, full):
 
 
 def closing(B, who):
-    """model.cap_fix wrapped (K325): any placed part closes every via site of the balls of `who` to every net, as a
-    part's pads or via would."""
+    """model.cap_fix wrapped (K325): any placed part closes every via site of the balls of `who` to their nets, as a
+    part's pads or via would (the parts' own vias stay allowed there)."""
     real = model.cap_fix
     corners = {tuple(s) for n in who for s in B.balls[n].corners()}
+    mine = {B.balls[n].net for n in who}
+    every = frozenset(b.net for b in B.balls.values() if b.net) | {"GND", "VA"}
 
     def cap_fix(C, chosen):
         fix = real(C, chosen)
         if list(chosen):
             for s in corners:
-                fix["closed"][s] = frozenset()
+                fix["closed"][s] = fix["closed"].get(s, every) - mine
         return fix
     return cap_fix, real
 
