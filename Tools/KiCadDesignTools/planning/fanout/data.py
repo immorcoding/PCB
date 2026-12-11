@@ -625,6 +625,9 @@ TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a 
               "balls", "thin", "settle", "exit_from", "beside", "must")        # issue 188
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
+# issue 228 round 4 (user, 2026-12-11): a track's shortest segment is MIN_SEG_K x its width (the rule values'
+# min_seg_k, routing.busroute.profile; this where a geometry file predates the key)
+MIN_SEG_K = 1.0
 SMALL = {"thin": [0.18, 0.15, 0.13], "settle": 0.3, "exit_from": 3.0, "beside": 0.1}   # issue 188: a [[track]] entry's defaults
                                     # with small_first (the official boards'; thin below the area's narrowest and beside below
                                     # its clearance are left out / raised to it when not written)
