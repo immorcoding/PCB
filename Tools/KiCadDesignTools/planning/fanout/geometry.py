@@ -1864,8 +1864,10 @@ def _draw_bga(P, B, D, pick=False):
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
     # ---- issue 228 round 4: a piece shorter than min_seg_k x its width (a short corner or step the width steps made
-    # wide; the cells lay every track at its lane width) takes the widest of its track's own widths and the width it is
-    # long enough for (on 0.01 mm) that fits, not below the narrow width: narrower copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
+    # wide; the cells lay every track at its lane width). A signal: its one width change moves out past it (below).
+    # Anything else (a supply): first the local repair moves its lines so that it reaches its length (below), and only
+    # what it cannot mend takes the widest of its track's own widths and the width it is long enough for (on 0.01 mm),
+    # not below the narrow width (narrow_rest): narrower copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
     # narrow width's shortest stays and is the self-check's `short`
     fit_short = {}
     widths_of = collections.defaultdict(set)
@@ -1888,16 +1890,41 @@ def _draw_bga(P, B, D, pick=False):
             if x.w > w:
                 x.w = w
                 fit_short[nm_] = fit_short.get(nm_, 0) + 1
-    for x in segs:
-        ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
-        if ln >= shortest(x) - 0.5:
-            continue
-        fit_ = int(ln / seg_k) // 100 * 100                  # (or the width it is long enough for, on 0.01 mm)
-        cands = [W_ for W_ in widths_of[(x.net, x.ball)] | {w, wn, fit_} if max(w, wn) <= W_ < x.w and ln >= ms_w(W_) - 0.5] or \
-            [W_ for W_ in (w, wn) if W_ < x.w and ln >= ms_w(W_) - 0.5]
-        if cands:
-            fit_short[x.ball] = fit_short.get(x.ball, 0) + 1
-            x.w = max(cands)
+
+    def narrow_rest():
+        """The pieces still too short after the repair: the widest width they are long enough for (the last resort)."""
+        gone = set()
+        for x in segs:
+            ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
+            if ln >= shortest(x) - 0.5 or id(x) in gone:
+                continue
+            # a cut with no width change (two pieces of one width in line): one piece again
+            y = next((y for y in segs if y is not x and id(y) not in gone and y.ball == x.ball and y.layer == x.layer and
+                      y.role == x.role and y.w == x.w and (y.b == x.a or y.a == x.b) and
+                      (y.b[0] - y.a[0]) * (x.b[1] - x.a[1]) == (y.b[1] - y.a[1]) * (x.b[0] - x.a[0])), None)
+            if y is not None:
+                if y.b == x.a:
+                    y.b = x.b
+                else:
+                    y.a = x.a
+                gone.add(id(x))
+                continue
+            fit_ = int(ln / seg_k) // 100 * 100              # (or the width it is long enough for, on 0.01 mm)
+            cands = [W_ for W_ in widths_of[(x.net, x.ball)] | {w, wn, fit_} if max(w, wn) <= W_ < x.w and ln >= ms_w(W_) - 0.5] or \
+                [W_ for W_ in (w, wn) if W_ < x.w and ln >= ms_w(W_) - 0.5]
+            # a narrower piece of its own track in line with it (a width change inside one line): the two at that width
+            # are one piece, long enough when together they are (the change moves, no new width)
+            d_ = (x.b[0] - x.a[0], x.b[1] - x.a[1])
+            for y in segs:
+                if y is not x and y.ball == x.ball and y.layer == x.layer and y.role == x.role and y.w < x.w and \
+                        (y.b == x.a or y.a == x.b) and (y.b[0] - y.a[0]) * d_[1] == (y.b[1] - y.a[1]) * d_[0] and \
+                        ln + math.hypot(y.b[0] - y.a[0], y.b[1] - y.a[1]) >= ms_w(y.w) - 0.5:
+                    cands.append(y.w)
+            if cands:
+                fit_short[x.ball] = fit_short.get(x.ball, 0) + 1
+                x.w = max(cands)
+        if gone:
+            segs[:] = [x for x in segs if id(x) not in gone]
     # ---- issue 228 round 4: the local repair (planning.fanout.repair) where the copper as drawn breaks a rule: the
     # tracks round it keep their topology and directions, their lines move by the least total (an LP); a cell whose
     # bends did not fit is no finding when the copper drawn there breaks no rule. Nothing runs where nothing is found
@@ -1925,10 +1952,13 @@ def _draw_bga(P, B, D, pick=False):
                 ch_ = repair_mod._chain(segs, nm_, r_["layer"])
                 if ch_ and nm_ in leads:
                     leads[nm_] = (r_["layer"], _clean([ch_[0].a] + [x.b for x in ch_]))
+        narrow_rest()
         for pr_, L_, c_ in cell_at:
             box_ = (c_[0] - h, c_[1] - h, c_[0] + h, c_[1] + h)
             if not repair_mod.faults([x for x in segs if x.layer == L_], env_[L_], dict(RK, pairs=pairs_.get(L_, {})), box_):
                 problems.remove(pr_)
+    else:
+        narrow_rest()
     # ---- the product's own check
     ix = copper()
     seen = set()

@@ -233,8 +233,21 @@ class _Expr:
 def _chain(segs, ball, layer):
     """A track's lead pieces in order (each one's end the next one's start), else None."""
     ps = [x for x in segs if x.role == "lead" and x.ball == ball and x.layer == layer]
-    if not ps or any(p.b != q.a for p, q in zip(ps, ps[1:])):
+    if not ps:
         return None
+    if any(p.b != q.a for p, q in zip(ps, ps[1:])):        # (an exit's piece is appended at the end of segs:
+        ends = {p.a for p in ps}                             # follow the ends from the piece nothing leads into)
+        nxt = {p.a: p for p in ps}
+        first = [p for p in ps if p.a not in {q.b for q in ps}]
+        if len(first) != 1 or len(nxt) != len(ps):
+            return None
+        out, p = [], first[0]
+        while p is not None and len(out) <= len(ps):
+            out.append(p)
+            p = nxt.get(p.b) if p.b in ends else None
+        if len(out) != len(ps):
+            return None
+        ps = out
     return ps
 
 
