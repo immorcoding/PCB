@@ -3743,8 +3743,8 @@ def cap_result(P, B, C, rec, raw):
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
-    if rec.get("backoff") == "path":                         # issue 186, second round
-        out["backoff"] = "path"
+    if rec.get("backoff") in ("path", "local"):              # issue 186, second round (issue 232: its real value)
+        out["backoff"] = rec["backoff"]
         out["keep_exit"] = len(rec.get("keep_exit", {}))
         if "placeholders" in rec:
             out["placeholders"] = rec["placeholders"]
@@ -4655,7 +4655,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     t0 = time.time()
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
-    base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+    base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count before the parts")
     base = {n for n in want if is_out(base_raw, n)}
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the placeholders)
     if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
@@ -4777,6 +4777,24 @@ def cap_refs(C, chosen):
     return out
 
 
+def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
+    """Issue 232 round 3: a count whose answer later steps hold (B._wayout's real sites, the via need's sites): one that
+    stopped at its time limit (not proven) is tried once more at RETRY x its limit and the better (more balls out) kept;
+    the info gets "retry" with both. -> raw, info (as assign)."""
+    raw, info = assign(P, B, share, set(placed), limit, True, plan, fixed)
+    if raw is not None and (info or {}).get("status") == 0:
+        return raw, info
+    n_out = lambda r_: sum(1 for x in (r_ or {}).values() if x and x.get("layer"))
+    _say("%s: %s in %.0f s, once more with %.0f s" % (what, "nothing" if raw is None else "not proven", limit, RETRY * limit))
+    raw2, info2 = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)
+    first = {"status": (info or {}).get("status"), "out": n_out(raw) if raw is not None else None, "limit": limit}
+    if raw2 is not None and (raw is None or n_out(raw2) >= n_out(raw)):
+        raw, info = raw2, info2
+    if info is not None:
+        info = dict(info, retry={"first": first, "limit": RETRY * limit})
+    return raw, info
+
+
 def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, raws=None):
     """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
     has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
@@ -4792,13 +4810,35 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, r
         mv = _need_room(B, raw_real)                         # issue 228
         if mv:
             fixed["move"] = set(mv)
-        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
-        if raw2 is None:                                     # issue 228 (round 4 follow-up): not dropped because the
-            _say("placeholders' count: nothing in %.0f s, once more with %.0f s" % (limit, RETRY * limit))    # machine
-            raw2, _ = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)                     # was busy
+        raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
+        n_out = lambda r_: sum(1 for n in ghosts if ((r_ or {}).get(n) or {}).get("layer"))
+        stat = {"limit": round(float(limit), 1), "status": (i2 or {}).get("status") if raw2 is not None else None,
+                "seconds": (i2 or {}).get("seconds"), "out": n_out(raw2) if raw2 is not None else None}
+        if raw2 is None or (i2 or {}).get("status") != 0:
+            # issue 228 (round 4 follow-up): not dropped because the machine was busy; issue 232 round 3: a count that
+            # stopped at its time limit is no answer either (r1 / r2: 53 of 249 at 90 s, optimal in 73-78 s on a quiet
+            # machine; the placeholders' watch and M24's via need were lost silently): once more, the better kept
+            _say("placeholders' count: %s in %.0f s, once more with %.0f s" % (
+                "nothing" if raw2 is None else "stopped at %d (not proven)" % stat["out"], limit, RETRY * limit))
+            raw3, i3 = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)
+            stat["retry"] = {"limit": round(float(RETRY * limit), 1), "status": (i3 or {}).get("status") if raw3 is not None else None,
+                             "seconds": (i3 or {}).get("seconds"), "out": n_out(raw3) if raw3 is not None else None}
+            if raw3 is not None and (raw2 is None or (i3 or {}).get("status") == 0 or n_out(raw3) >= n_out(raw2)):
+                raw2, i2 = raw3, i3
+        stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
+        B.__dict__.setdefault("_ghost_stats", []).append(stat)
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
+    if raw2 is not None and not stat["proven"]:              # issue 232 round 3: stopped short at both limits
+        if P.solve.get("unknown", "stop") != "go":
+            raise data.FanError("%s: the placeholders' count (model._ghost_count, before the parts' placing: the "
+                                "placeholders' watch and the via need hang on it) stopped at its time limit in %.0f s and "
+                                "in %.0f s without proving its count (%d out); a run on it is degraded, so the assign step "
+                                "stops ([solve] unknown = \"go\" goes on, listed as a failure; or a longer [solve] time)" % (
+                                    B.ref, limit, RETRY * limit, n_out(raw2)))
+        B._ghost_unknown = True
+        _say("placeholders' count: not proven in %.0f s either: unknown ([solve] unknown = \"go\"), %d kept" % (RETRY * limit, n_out(raw2)))
     if raw2 is None:
         # the steps after it (the placeholders' watch in the parts' placing, the via need of _pad_crossers) would go on
         # without it, silently worse (issue 228, rd2): stop, unless [solve] unknown = "go" (then said in the product
@@ -4876,7 +4916,7 @@ def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
                     mv.setdefault(held[tuple(c)], list(c))
         if mv:
             fixed["move"] = set(mv)
-        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
+        raw2, _ = _count_proven(P, B, share, placed, limit, plan, fixed, "via need's count")     # issue 232 round 3
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
@@ -5088,7 +5128,9 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
     glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
     gsite, graw = {}, {}
-    gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
+    B._ghost_stats = []                                      # issue 232 round 3: the count before the parts gets the full
+    gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
+    gstat0 = (getattr(B, "_ghost_stats", None) or [None])[0]  # [solve] time (glim, 90 s, cut it short in r1 / r2)
     if gbase is None:                                        # no count of them in time: the placeholders are not watched
         ghosts, gbase = [], set()
     # issue 228: a required ball whose pad-layer way out would cross a pair's unit leaves by a via and an inner layer;
@@ -5099,7 +5141,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     if need:
         B._via_need = set(need)
         if any(B.balls[n].kind == "signal" for n in need):  # a real one: the real count again
-            base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+            base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count again")
             base = {n for n in want if is_out(base_raw, n)}
         got_ = _need_sites(P, B, share, glim, placed0, plan0, graw.get("raw") or base_raw, base_info.get("ties", []),
                            [n for n in need if n in set(ghosts)])
@@ -5264,11 +5306,13 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
-           "backoff": "path", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "backoff": P.caps["backoff"], "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
            "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}
+        if gstat0 is not None:                               # issue 232 round 3: that count's status, seconds, retry
+            rec["placeholders"]["count"] = gstat0
     if getattr(B, "_ghost_unknown", False):                  # issue 228 (round 4 follow-up): [solve] unknown = "go"
         rec["placeholders"] = {"unknown": True}
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}

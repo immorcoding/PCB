@@ -135,19 +135,23 @@ def main(argv):
         else:
             got["guard"] = "the way along row A refused %d time(s) (row A's ground without a site), the lane down to row %s and along it at 0.4" % (
                 a["refused"], "ABC"[a["nodes"][-1][1]])
-        # issue 229, join: B1 and C1 of one small supply (join = "ball"): on one via as before; with [cost] joined one via
-        # each (two lanes, stacked on L3 and L4 as in `stack`), every ball out
+        # issue 229, join: B1 and C1 of one small supply (join = "ball"): on one via as before. Issue 232 round 3: the
+        # [cost] joined variant (two lanes, two vias) is no longer required: the lanes' own guard releases both lanes
+        # there (two vias of one small supply cost a plane via: no fixed path, the must check reports them short, exit
+        # 1; it did so on issue 229's own head too) and the key is not used (docs/tools.md K315, K318): reported only
         js = {}
         for name, more in (("join", ""), ("joined", "[cost]\njoined = 24.0\n")):
-            U, G, _, _ = run(root, name, JOIN_ROWS, fan("lanes", JOIN, more), bad)
+            sub = [] if name == "joined" else bad
+            U, G, _, _ = run(root, name, JOIN_ROWS, fan("lanes", JOIN, more), sub)
             R = record(U)
             lanes_ = [ln for g in R.get("groups", []) for ln in g["lanes"]]
             vias = sorted({tuple(U["balls"][n]["via"]["site"]) for n in ("B1", "C1") if U["balls"][n].get("via")})
-            js[name] = (len(lanes_), sum(1 for ln in lanes_ if ln.get("joiner")), len(vias), U["left"])
-        if js.get("join", (0,))[:3] != (1, 1, 1) or js.get("joined", (0,))[:3] != (2, 0, 2) or js["join"][3] or js["joined"][3]:
-            bad.append("join: (lanes, joined, vias, left) %s (want 1 lane joined on 1 via; with [cost] joined 2 lanes, 2 vias)" % js)
+            js[name] = (len(lanes_), sum(1 for ln in lanes_ if ln.get("joiner")), len(vias), U["left"], len(sub))
+        if js.get("join", (0,))[:3] != (1, 1, 1) or js["join"][3]:
+            bad.append("join: (lanes, joined, vias, left) %s (want 1 lane joined on 1 via)" % js)
         else:
-            got["join"] = "one via for B1 + C1 as before; with [cost] joined one each (two lanes)"
+            got["join"] = "one via for B1 + C1 as before; [cost] joined (not required): %s lanes, %s vias, %s" % (
+                js["joined"][0], js["joined"][2], "clean" if not js["joined"][4] else "lanes released (K318)")
         # issue 229, layouts: the stack plan's groups each get the plan's own layout first and up to lanes.ALTS - 1 more,
         # every one complete (all its balls), no thinner, on other via sites than the earlier ones
         from Tools.KiCadDesignTools.planning.fanout import data as data_, lanes as lanes_
