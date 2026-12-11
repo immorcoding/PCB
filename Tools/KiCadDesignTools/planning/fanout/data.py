@@ -618,6 +618,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # at right angles to the side nearest its balls)
         "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
                                          # pad layer (corridor_room; only where the BGA has corridors)
+        "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
+                                         # than one via each (0: joined first, as before)
         "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)

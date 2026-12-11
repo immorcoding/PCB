@@ -47,7 +47,7 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
-import json, os, shutil, sys, tempfile
+import json, math, os, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, caps, data, geometry, product
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
@@ -402,8 +402,9 @@ def synthetic216(root, bad):
 
 
 def share_angles(bad):
-    """Issue 228, by hand: two ground stubs into one shared via (caps._share_ok) come in at 90 degrees or more to each
-    other: along one line (0, overlapping) and at 45 degrees refused, 90 and 180 taken (the bodies far apart)."""
+    """Issue 228, by hand: two ground stubs into one shared via (caps._share_ok) come in at caps.SHARE_ANGLE or more to
+    each other: along one line (0, overlapping) and at 45 degrees refused, 180 taken (the bodies far apart); issue 229:
+    90 refused too (DRC's corner_angle 134: four such in the issue-228 run), 135 taken."""
     def cand(centre, gpath, rail_site):
         c = caps.Box(centre, (1.0, 0.0), (0.0, 1.0), 0.3, 0.15)
         return {"rail": {"site": rail_site, "net": "VA", "path": None}, "gnd": {"site": (0, 0), "net": "GND", "path": gpath},
@@ -414,13 +415,157 @@ def share_angles(bad):
     out = {}
     for deg, path, centre, want in ((0, [(0.0, -0.5), (0.0, 0.0)], (3.0, -3.0), False),
                                     (45, [(0.5, -0.5), (0.0, 0.0)], (3.0, -3.0), False),
-                                    (90, [(0.5, 0.0), (0.0, 0.0)], (3.0, 0.0), True),
+                                    (90, [(0.5, 0.0), (0.0, 0.0)], (3.0, 0.0), False),
+                                    (135, [(0.5, 0.5), (0.0, 0.0)], (3.0, 3.0), True),
                                     (180, [(0.0, 1.5), (0.0, 0.0)], (0.0, 3.0), True)):
         got_ = caps._share_ok(a, cand(centre, path, (2, 2)))
         out[deg] = got_
         if got_ != want:
             bad.append("share angle %d: %s (want %s)" % (deg, got_, want))
     return " ".join("%d %s" % (k, "ok" if v else "no") for k, v in sorted(out.items()))
+
+
+RAIL229 = """
+A S1 GND S2  S3
+B S4 VA  GND S5
+C S6 GND S7  S8
+"""
+STUB229 = """
+A S1 S2 S3 S4 S5  S6
+B S7 VA S8 S9 GND S10
+C S11 S12 S13 S14 S15 S16
+"""
+MULTI229 = """
+A S1 S2 S3  S4  S5
+B S6 VA VA  GND S7
+C S8 VA VA  GND S9
+D S10 S11 S12 S13 S14
+"""
+RET229 = """
+A S1 S2  S3  S4
+B S5 SIG VB  S6
+C S7 S8  S9  S10
+"""
+
+
+def synthetic229(root, bad):
+    """Issue 229 ([caps] part_gap = 0.28, the exact parts model; --only229 runs these alone):
+    gap229    BLOCK (two VA, two GND) with two 0201: both placed, their courtyards (the footprint's, 0.145 round the pads
+              here) at least caps.CRT_MIN apart, so their pads at least 0.29 apart (> part_gap); the product's own check
+              and the geometry step clean.
+    rail229   RAIL229: one VA ball (one via), three GND balls round it; two 0201 on VA with per_via rail 2 (per_via_free
+              1, [cost] cap_share 100): both placed on VA's one via (on stubs, they cannot both touch it 0.29 apart),
+              listed in totals.rail_shared, their two stubs at least caps.SHARE_ANGLE apart; with per_via rail 1 one
+              placed, the other `via`.
+    stub229   STUB229: VA (B2) and GND (B5) three pitches apart, nothing else of either net: their nearest via sites
+              1.3 apart, an 0201's pads 0.8 end to end, so the pads' edges to the two vias' centres add up to 0.5 (a
+              touching pad's edge stands 0.1 from its via's centre): with stub_max 0.4 (part_gap's default) placed, its
+              stubs together (outside the pads) 0.4 - 0.5 long, each at most 0.4; with stub_max = 0.2 not placed.
+    multi229  MULTI229 (a 2 x 2 VA block): an 0603's candidates include pads over two and four VA via sites (by hand: an
+              0603 pad 0.8 x 0.9 holds centres 0.65 apart, parts229.py `cover`); placed.
+    ret229    RET229: a part between the signal ball SIG (signal = true) and VB (a plane net), no pad on ground: read with
+              its return on VB ("ret"), placed on SIG's via and a VB via."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\npair = true\n'
+    two = {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VA", "GND")}
+
+    def apart(K):
+        """the least courtyard separation and pad gap of the placed parts"""
+        cs = [(product.cap_box_of(r["crt"]), [product.cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in K["placed"]]
+        seps = [caps.box_sep(a[0], b[0]) for i, a in enumerate(cs) for b in cs[i + 1:]]
+        gaps = [caps.box_dist(x, y) for i, a in enumerate(cs) for b in cs[i + 1:] for x in a[1] for y in b[1]]
+        return (min(seps) if seps else None), (min(gaps) if gaps else None)
+    d, code, prod, _ = run(root, "gap229", BLOCK, fan('refs = ["C1", "C2"]', caps_=cp + 'per_via = { rail = 1, ground = 2 }\n'), two, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    sep, gp_ = apart(K)
+    if K["totals"]["placed"] != 2 or sep is None or sep < caps.CRT_MIN - 1e-9 or gp_ < 0.29 - 1e-6 or K["totals"].get("courtyards_overlap"):
+        bad.append("gap229: placed %d, courtyards %s apart, pads %s (want 2, >= %g, >= 0.29, 0 overlaps)" % (K["totals"]["placed"], sep, gp_, caps.CRT_MIN))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    if gc != 0 or gp["bga"]["U1"]["problems"]:
+        bad.append("gap229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+    got["gap229"] = "2 placed, courtyards %.3f apart, pads %.3f" % (sep or -1, gp_ or -1)
+    share = 'per_via = { rail = 2, ground = 2 }\nper_via_free = { rail = 1, ground = 2 }\n'
+    for name, pv, want in (("rail229", share, 2), ("rail229one", 'per_via = { rail = 1, ground = 2 }\n', 1)):
+        d, code, prod, _ = run(root, name, RAIL229, fan('refs = ["C1", "C2"]', caps_=cp + pv, cost="[cost]\ncap_share = 100.0\n"),
+                               two, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        T = K["totals"]
+        if T["placed"] != want:
+            bad.append("%s: placed %d (want %d): %s" % (name, T["placed"], want, K["not"]))
+            continue
+        if want == 2:
+            sep, gp_ = apart(K)
+            st = [r["rail_pad"]["path"] for r in K["placed"]]
+            ang = None
+            if all(st):
+                va = [(p[-2][0] - p[-1][0], p[-2][1] - p[-1][1]) for p in st]
+                ang = math.degrees(math.acos(max(-1.0, min(1.0, (va[0][0] * va[1][0] + va[0][1] * va[1][1]) / math.hypot(*va[0]) / math.hypot(*va[1])))))
+            if T.get("rail_shared") != [["C1", "C2"]] or sep < caps.CRT_MIN - 1e-9 or (ang is not None and ang < caps.SHARE_ANGLE - 1e-6):
+                bad.append("rail229: rail_shared %s, courtyards %.3f apart, stubs at %s degrees (want [C1, C2], >= %g, >= %g)" % (
+                    T.get("rail_shared"), sep, ang, caps.CRT_MIN, caps.SHARE_ANGLE))
+            gc, gp, _ = geometry.run(d, quiet=True)
+            if gc != 0 or gp["bga"]["U1"]["problems"]:
+                bad.append("rail229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+            got["rail229"] = "both on one VA via (%s / %s, stubs at %s degrees), courtyards %.3f apart" % (
+                K["placed"][0]["rail_pad"]["kind"], K["placed"][1]["rail_pad"]["kind"], "%.0f" % ang if ang is not None else "-", sep)
+        elif [r["why"] for r in K["not"]] != ["via"]:
+            bad.append("rail229one: not %s (want via)" % K["not"])
+    one = {"C1": ("0201", "VA", "GND")}
+    for name, extra, want in (("stub229", "", 1), ("stub229short", "stub_max = 0.2\n", 0)):
+        d, code, prod, _ = run(root, name, STUB229, fan(caps_=cp + extra), one, bad, (0, 1))
+        K = prod["bga"]["U1"]["capacitors"]
+        if K["totals"]["placed"] != want:
+            bad.append("%s: placed %d (want %d): %s" % (name, K["totals"]["placed"], want, K["not"]))
+            continue
+        if want:
+            r = K["placed"][0]
+            outs = [r[k]["len"] for k in ("rail_pad", "gnd_pad") if r[k]["kind"] == "stub"]
+            if not outs or max(outs) > 0.4 + 1e-6 or not 0.4 - 1e-6 <= sum(outs) <= 0.5 + 1e-6:
+                bad.append("stub229: %s / %s stubs %s (want each <= 0.4, together 0.4 - 0.5)" % (r["rail_pad"]["kind"], r["gnd_pad"]["kind"], outs))
+            gc, gp, _ = geometry.run(d, quiet=True)
+            if gc != 0 or gp["bga"]["U1"]["problems"]:
+                bad.append("stub229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
+            got["stub229"] = "%s %s / %s %s" % (r["rail_pad"]["kind"], r["rail_pad"]["len"], r["gnd_pad"]["kind"], r["gnd_pad"]["len"])
+    d, code, prod, _ = run(root, "multi229", MULTI229, fan(caps_=cp), {"C1": ("0603", "VA", "GND")}, bad, (0, 1))
+    P_ = data.load(d)
+    C_ = caps.build(P_, P_.bgas["U1"])
+    cov = sorted({len(r["covers"]) for r in C_.cands if r.get("covers")})
+    K = prod["bga"]["U1"]["capacitors"]
+    if cov[-1:] != [4] or 2 not in cov or K["totals"]["placed"] != 1:
+        bad.append("multi229: candidates over %s VA sites, placed %d (want 2 and 4, 1)" % (cov, K["totals"]["placed"]))
+    got["multi229"] = "candidates over %s sites; placed %s %s" % (cov, K["placed"][0]["rail_pad"]["kind"] if K["placed"] else "-",
+                                                                   len(K["placed"][0].get("covers") or []) if K["placed"] else "-")
+    d, code, prod, _ = run(root, "ret229", RET229, fan('refs = ["C1"]\nsignal = true', caps_=cp), {"C1": ("0201", "SIG", "VB")}, bad, (0, 1))
+    K = prod["bga"]["U1"]["capacitors"]
+    r = K["placed"][0] if K["placed"] else {}
+    if K["totals"]["placed"] != 1 or not r.get("ret") or r["gnd_pad"]["net"] != "VB":
+        bad.append("ret229: placed %d, ret %s, return net %s (want 1, true, VB)" % (K["totals"]["placed"], r.get("ret"), r.get("gnd_pad", {}).get("net")))
+    got["ret229"] = "placed on %s / %s" % (r.get("rail_pad", {}).get("site"), r.get("gnd_pad", {}).get("site"))
+    return got
+
+
+def parts229(bad):
+    """Issue 229: parts229.py (the exact model and the pieces by hand; in the solver's Python: numpy)."""
+    import subprocess
+    from Tools.KiCadDesignTools.core import paths
+    r = subprocess.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_caps.parts229"], cwd=paths.REPO,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        y = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        bad.append("parts229: no result (exit %s) %s" % (r.returncode, (r.stdout + r.stderr)[-400:]))
+        return None
+    want_clash = {"y0.27": True, "y0.29": True, "y0.2905": True, "y0.292": False, "y0.40": False, "x0.30": False, "stub0.20": True}
+    got_clash = {k: v["clash"] for k, v in y["clash"].items()}
+    if got_clash != want_clash or any(v["point"] and not v["clash"] for v in y["clash"].values()):
+        bad.append("parts229 clash: %s (want %s; a common point only with a clash)" % (y["clash"], want_clash))
+    if y["cover"] != {"0603": [True, True], "0402": [False, False]}:
+        bad.append("parts229 cover: %s (want 0603 two and four, 0402 none)" % y["cover"])
+    if y["pieces"] != {"pieces": 2, "need": 4, "joined": True, "cut": False}:
+        bad.append("parts229 pieces: %s (want 2 pieces, 4 vias, joined, one piece cut: not)" % y["pieces"])
+    return "clash %s (0.27 by the clashes alone: %s); cover %s; two pieces joined, one cut found" % (
+        " ".join("%s %s" % (k, "yes" if v else "no") for k, v in sorted(got_clash.items())),
+        "yes" if y["clash"]["y0.27"]["clash"] and not y["clash"]["y0.27"]["point"] else "no", y["cover"])
 
 
 def synthetic216b(root, bad):
@@ -705,7 +850,20 @@ def main(argv):
     store = "--store" in argv
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
+    if "--only229" in argv:                                  # issue 229's cases alone
+        try:
+            got = synthetic229(root, bad)
+            got["parts229"] = parts229(bad)
+            got["share_angle"] = share_angles(bad)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        print("%s fanout_caps (issue 229 alone): %s" % ("FAIL" if bad else "OK", "; ".join("%s %s" % kv for kv in sorted(got.items()))))
+        for b in bad:
+            print("  " + b)
+        return 1 if bad else 0
     try:
+        got229 = synthetic229(root, bad)                     # issue 229
+        got229["parts229"] = parts229(bad)
         got220 = synthetic220(root, bad, diag=True)
         y220 = yield220(bad)
         t220 = synthetic220b(root, bad)                      # issue 220, round 3
@@ -745,7 +903,7 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; rk3568 %s" % (
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issue 229: %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
@@ -753,7 +911,7 @@ def main(argv):
         got.get("weight"), got.get("weight0"), got.get("yield"),
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
-                  for k, v in sorted(got220.items())), y220,
+                  for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

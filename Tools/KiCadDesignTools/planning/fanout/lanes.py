@@ -309,6 +309,7 @@ class Planner:
         self.P, self.B = P, B
         self.demand = {tuple(s_): net for s_, net in (demand or {}).items()}      # site -> the net of the part's via there
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
+        self.join_cost = float(P.cost.get("joined") or 0.0)     # issue 229: a join's price (0: joined first, as before)
         self.small = sorted((n for n, b in B.balls.items() if b.small), key=_key)
         cap_fix = cap_fix or {}
         self.cap_fix = cap_fix
@@ -708,7 +709,7 @@ class Planner:
             return [r] if r else [], held
         snap = self._snapshot(S)
         r, held = self._lay(S, g)
-        if r is not None and r["thin"] == 0:
+        if r is not None and r["thin"] == 0 and self.join_cost <= 0:
             return [r], held
         joined = (self._snapshot(S), r, held)
         self._restore(S, snap)
@@ -720,6 +721,18 @@ class Planner:
                 apart.append(x)
         thin_j = r["thin_mm"] if r is not None else INF
         thin_a = sum(x["thin_mm"] for x in apart) if len(apart) == 2 else INF
+        if self.join_cost > 0 and r is not None and len(apart) == 2 and thin_a <= thin_j + 1e-9:
+            # issue 229, [cost] joined: two balls of one small supply on one via cost this more than one via each (each
+            # via may then carry its own back-side part); both priced on the plan before either was laid
+            cur = self._snapshot(S)
+            self._restore(S, snap)
+            pj, pa = self._price(S, g, [r]), self._price(S, g, apart)
+            self._restore(S, cur)
+            g["join_price"] = {"joined": round(pj, 3), "apart": round(pa, 3), "cost": self.join_cost}
+            if pa <= pj + self.join_cost + 1e-9:
+                return apart, held2
+            self._restore(S, joined[0])
+            return [r], held
         if r is not None and thin_j <= thin_a + 1e-9:
             self._restore(S, joined[0])
             return [r], held
