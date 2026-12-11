@@ -3376,7 +3376,7 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts):
     if not has_ghosts:
         return best, []
     n_rounds = int(P.solve.get("path_rounds", PATH_ROUNDS))
-    mode, R = P.solve.get("path_fix", "window"), int(P.solve.get("path_window", 3))
+    mode, R = P.solve.get("path_fix", "ban"), int(P.solve.get("path_window", 3))
     B._int_win = getattr(B, "_int_win", None) or {}
     won = getattr(B, "_win_balls", None) or set()
     B._win_balls = won

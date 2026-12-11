@@ -114,7 +114,7 @@ def main():
         except data.FanError as e:
             res["stop"] = str(e)
         res["off"] = one(d, "once", rounds=0)
-        res["single"] = one(d, "once", who=SX)               # K323: a window first, then the ban
+        res["single"] = one(d, "once", who=SX, fix="window")     # K323: a window first, then the ban
         res["ban"] = one(d, "once", fix="ban")               # K322: the ban at once
     finally:
         shutil.rmtree(root, ignore_errors=True)
