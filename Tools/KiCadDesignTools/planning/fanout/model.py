@@ -3426,10 +3426,11 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
         t_r = time.time()
         raw_n, level2_n = ghost_level()
         ties_n = level2_n.pop("ties") if "ties" in level2_n else rec.get("ties", [])
-        gave = _parts_give(P, B, rec, kept, raw_n, ties_n, [x[1] for x in new if x[0] == "ball" and x[2] is None
-                                                            and x[3] == B.pad_layer and not (raw_n.get(x[1]) or {}).get("layer")])
-        if gave.get("removed"):                              # K325: a part gave way: the level again without it
-            raw_n, level2_n = ghost_level()
+        gave = _parts_give(P, B, rec, kept, raw_n, level2_n, ghost_level,
+                           [x[1] for x in new if x[0] == "ball" and x[2] is None and x[3] == B.pad_layer
+                            and not (raw_n.get(x[1]) or {}).get("layer")])
+        if gave.get("level"):                                # K325: a part gave way: its level
+            raw_n, level2_n = gave.pop("level")
             ties_n = level2_n.pop("ties") if "ties" in level2_n else rec.get("ties", [])
         del FAULTS[nf:]
         got_n = route(P, B, raw_n, ties_n, coupled)
@@ -3453,23 +3454,25 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
 PARTS_GIVE = 3          # issue 232 (K325): the parts tried one by one for a ball the paths' rounds put off the pad layer
 
 
-def _parts_give(P, B, rec, kept, raw, ties, balls):
+def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
     """Issue 232 (K325): placeholders rank above parts. A placeholder the paths lost on the pad layer (behind pair
     units, K288) is put off it by the path rounds (a ban and a via need); when the level then leaves it, the placed
     parts within 2.5 pitches of it are tried, cheapest and nearest first, at most PARTS_GIVE of them one at a time and
-    then the nearest ones together: with that part (those parts) taken away, does the ball alone get out by a via (every
-    other ball as raw, the plane vias on its corners free to move)? The first that frees it gives way (rec["caps"]: out
-    of "chosen", into "given"; B.cap_fix again). -> {ball: {"removed": [refs], "tried": n, "proof": "no way out by a via
-    with all of [refs] removed" when none frees it}, "removed": [candidates] when any gave way}."""
+    then the nearest ones together: with that part (those parts) taken away, does the placeholders' level (every
+    placeholder free, the real balls as they are, the ball's corners' plane vias free to move) get it out by a via with
+    no fewer placeholders out than now? The first that frees it gives way (rec["caps"]: out of "chosen", into "given";
+    B.cap_fix again). -> {ball: {"removed": [refs], "tried": n, "proof": "the level leaves it with all of [refs]
+    removed" when none frees it}, "removed": [candidates], "level": (raw, level2) of the part's level when any gave
+    way}."""
     C = getattr(B, "cap_cands", None)
     crec = rec.get("caps") if isinstance(rec, dict) else None
     out = {}
     if not balls or C is None or not crec or not crec.get("chosen") or kept is None:
         return out
-    limit = float(P.solve["time"])
     pitch = min(B.px, B.py)
     refs = cap_refs(C, crec["chosen"])
     removed = []
+    n_out = level2.get("out", 0)
     for n in balls:
         chosen = [k for k in crec["chosen"] if k not in removed]
         b = B.balls[n]
@@ -3479,21 +3482,17 @@ def _parts_give(P, B, rec, kept, raw, ties, balls):
         if not near:
             out[n] = {"removed": [], "tried": 0, "proof": "no placed part within 2.5 pitches"}
             continue
-        corners = {tuple(s_) for s_ in b.corners()}
-
         def frees(ks):
             keep_fix = B.cap_fix
             B.cap_fix = cap_fix(C, [k for k in chosen if k not in ks])
             try:
-                fixed = {"balls": {m: raw.get(m) for m in B.balls if m != n}, "ties": ties or [],
-                         "coupled": rec["assign"].get("coupled", [])}
-                mv = {m for m, r in raw.items() if r and r.get("site") and B.balls[m].kind == "plane" and tuple(r["site"]) in corners}
-                if mv:
-                    fixed["move"] = mv
-                raw2, _ = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+                raw2, lv2 = ghost_level()
             finally:
                 B.cap_fix = keep_fix
-            return bool(raw2 and (raw2.get(n) or {}).get("layer"))
+            if (raw2.get(n) or {}).get("layer") and lv2.get("out", 0) > n_out:
+                out["level"] = (raw2, lv2)
+                return True
+            return False
         got, tried = None, 0
         for k in near[:PARTS_GIVE]:
             tried += 1
@@ -3509,7 +3508,7 @@ def _parts_give(P, B, rec, kept, raw, ties, balls):
                         got = near[:i]
                         break
         if got is None:
-            out[n] = {"removed": [], "tried": tried, "proof": "no way out by a via with all of %s removed"
+            out[n] = {"removed": [], "tried": tried, "proof": "the placeholders' level leaves it with all of %s removed"
                       % " ".join(refs.get(k, str(k)) for k in near)}
             continue
         removed += got
@@ -3518,6 +3517,7 @@ def _parts_give(P, B, rec, kept, raw, ties, balls):
             crec.setdefault("given", {})[str(k)] = n
         crec["chosen"] = sorted(k for k in crec["chosen"] if k not in set(got))
         B.cap_fix = cap_fix(C, crec["chosen"])
+        n_out = out["level"][1].get("out", n_out)
         _say("parts give way for %s: %s" % (n, out[n]["removed"]))
     if removed:
         out["removed"] = removed
