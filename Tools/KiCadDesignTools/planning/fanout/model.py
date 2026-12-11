@@ -259,6 +259,7 @@ class Lp:
         st = self.__dict__.setdefault("lazy_stats", {"calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0, "fixed": 0, "max_rounds": 0})
         st["calls"] += 1
         n_ = 0
+        t_end = time.time() + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this
         while n_ < LAZY_ROUNDS:
             rows = lazy(x)
             if not rows:
@@ -267,7 +268,10 @@ class Lp:
                 self.con(terms, -INF, 1.0)
             st["rows"] += len(rows)
             n_ += 1
-            x2, i2 = self._solve1(limit, seed, threads, abs_gap, hard, presolve)
+            left = t_end - time.time()
+            if left < 2.0:
+                break
+            x2, i2 = self._solve1(min(float(limit), left), seed, threads, abs_gap, hard, presolve)
             st["seconds"] = round(st["seconds"] + i2["seconds"], 1)
             if x2 is None:
                 break
@@ -328,6 +332,7 @@ def _milp_child(args, q):
 
 
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
+LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
                         # it wins a tie with another ball for a site, never two balls
 PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
