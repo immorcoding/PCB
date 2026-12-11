@@ -1960,6 +1960,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     straight = getattr(C, "straight", False)
     per_via = collections.defaultdict(list)
     by_cell = collections.defaultdict(list)
+    two = bool(getattr(C, "two_step", None))                 # issue 232
+    closes = collections.defaultdict(list)                   # (site, the vias it closes) -> the parts that close them
     for t_i, T in enumerate(C.types):
         guard = C.guard.get(t_i)
         mine = []
@@ -1985,7 +1987,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             M.con([(var, 1.0)] + [(v, -1.0) for v in gt], -INF, 0.0)
             for q, allowed in sorted(r["forbid"].items()):
                 other = [(v, 1.0) for v, net in site_net.get(q, []) if net not in allowed]
-                if other:
+                if other and two:                            # issue 232: gathered per site and closed vias (below)
+                    closes[q, tuple(sorted(v for v, _ in other))].append(var)
+                elif other:
                     M.con([(var, 1.0)] + other, -INF, 1.0)
             if rs is not None:
                 per_via[rs, T["rail"], "rail"].append((var, 1.0))
@@ -1994,6 +1998,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
                 by_cell[c].append((var, 1.0))
         if mine:
             M.con(mine, -INF, float(len(T["refs"])))
+    for (q, others), vs in sorted(closes.items()):           # issue 232: n parts that close a site to these vias: one
+        n_ = float(len(vs))                                  # row, sum(parts) + n sum(vias) <= n (at most one via there)
+        M.con([(v, 1.0) for v in vs] + [(o, n_) for o in others], -INF, n_)
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2: a pad block's own vias
         inside = [v for (s, nn), vs in held.items() if nn == net and len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])
                   for v in vs]
