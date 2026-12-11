@@ -508,8 +508,8 @@ def synthetic229(root, bad):
                 bad.append("rail229: geometry exit %d %s" % (gc, gp["bga"]["U1"]["problems"][:3]))
             got["rail229"] = "both on one VA via (%s / %s, stubs at %s degrees), courtyards %.3f apart" % (
                 K["placed"][0]["rail_pad"]["kind"], K["placed"][1]["rail_pad"]["kind"], "%.0f" % ang if ang is not None else "-", sep)
-        elif [r["why"] for r in K["not"]] != ["via"]:
-            bad.append("rail229one: not %s (want via)" % K["not"])
+        elif [r["why"] for r in K["not"]] not in (["via"], ["site"]):    # its own via full, or no other VA via
+            bad.append("rail229one: not %s (want via or site)" % K["not"])
     one = {"C1": ("0201", "VA", "GND")}
     for name, extra, want in (("stub229", "", 1), ("stub229short", "stub_max = 0.2\n", 0)):
         d, code, prod, _ = run(root, name, STUB229, fan(caps_=cp + extra), one, bad, (0, 1))
