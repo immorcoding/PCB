@@ -329,28 +329,30 @@ def _cell(h, conns, present, V):
             ex = wx.get(c["ball"], 0)
             off_nw, off_se = ([nw + ex] if nw is not None else []), ([se - ex] if se is not None else [])   # clear of them
             a, b = side(c["a"]), side(c["b"])
+            free = side((c["free"], 0))[0] if c.get("free") else None     # issue 228: that side needs no leg
+            leg = lambda sd, free=free: 0 if sd == free else V["leg"]
             ends = {a[0]: a[1], b[0]: b[1]}
             it = {"k": k, "rev": False}
             if set(ends) == {"N", "S"}:
                 un, us = ends["N"], ends["S"]
                 it.update(alpha=un + h, rev=a[0] == "N")
                 if un > us:
-                    it.update(kind="jog", lo=max([un - h + V["leg"]] + off_nw), hi=min([us + h - V["leg"]] + off_se), pref=(us + un) // 2,
+                    it.update(kind="jog", lo=max([un - h + leg("N")] + off_nw), hi=min([us + h - leg("S")] + off_se), pref=(us + un) // 2,
                               pts=lambda c_, us=us, un=un: [(us, c_ - us), (un, c_ - un)])
             elif set(ends) == {"E", "W"}:
                 ve, vw = ends["E"], ends["W"]
                 it.update(alpha=2 * h + ve + h, rev=a[0] == "W")
                 if vw > ve:
-                    it.update(kind="jog", lo=max([vw - h + V["leg"]] + off_nw), hi=min([ve + h - V["leg"]] + off_se), pref=(ve + vw) // 2,
+                    it.update(kind="jog", lo=max([vw - h + leg("W")] + off_nw), hi=min([ve + h - leg("E")] + off_se), pref=(ve + vw) // 2,
                               pts=lambda c_, ve=ve, vw=vw: [(c_ - ve, ve), (c_ - vw, vw)])
             elif set(ends) == {"N", "W"}:
                 un, vw = ends["N"], ends["W"]
-                lo = max([vw - h + V["leg"], un - h + V["leg"]] + off_nw)
+                lo = max([vw - h + leg("W"), un - h + leg("N")] + off_nw)
                 it.update(alpha=un + h, rev=a[0] == "W", kind="turn", lo=lo, hi=un + vw - V["emin"], pref=lo,
                           pts=lambda c_, un=un, vw=vw: [(un, c_ - un), (c_ - vw, vw)])
             elif set(ends) == {"S", "E"}:
                 us, ve = ends["S"], ends["E"]
-                hi = min([ve + h - V["leg"], us + h - V["leg"]] + off_se)
+                hi = min([ve + h - leg("E"), us + h - leg("S")] + off_se)
                 it.update(alpha=2 * h + ve + h, rev=a[0] == "E", kind="turn", lo=us + ve + V["emin"], hi=hi, pref=hi,
                           pts=lambda c_, us=us, ve=ve: [(us, c_ - us), (c_ - ve, ve)])
             elif a[0] == "src" and a[1] in ("sw", "ne"):
@@ -845,13 +847,25 @@ def _draw_bga(P, B, D, pick=False):
         # give the wide lanes up first (narrow width, space apart), before plain gives the space up
         nowide = {"strips": set(), "cells": set(), "all": not wide_first}
 
+        def centre_start(nm_):
+            """Issue 228: the track starts at a via on an empty position's centre and its first strip's lane is on the
+            via's line (a straight from the via to this cell's side)."""
+            if tuple(sites.get(nm_) or ()) not in B.empty_sites or h < (min_seg or 0) or len(paths[nm_]) < 2:
+                return False
+            v0, g0 = vpos(sites[nm_]), gate(nm_, 0)
+            return (v0[1] == g0[1]) if strips[member[nm_, 0][0]]["ew"] else (v0[0] == g0[0])
+
         def solve(n):
             """The inside of cell n with the strips as they stand -> ({(ball, step): points}, [what does not fit])."""
             cx, cy = centre(n)
             loc = lambda g, sd: (sd, g[0] - cx if sd in "NS" else g[1] - cy)
             conns = [{"ball": name, "i": i,                  # (issue 226: a midpoint's via at the middle of a side)
                       "a": (side_of[came], 0) if i == 0 and came in side_of else ("src", CORNER[came]) if i == 0 else loc(gate(name, i - 1), side_of[came]),
-                      "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to])}
+                      "b": ("sink", D["balls"][name]["exit"]["side"]) if last else loc(gate(name, i), side_of[to]),
+                      # issue 228: the first cell of a track from a via on an empty position's centre: it comes in by a
+                      # straight from the via (half a pitch to this cell's side, no bend behind it), so that side needs
+                      # no leg of the shortest segment inside the cell
+                      "free": side_of[came] if (i == 1 and not pad and came in side_of and centre_start(name)) else None}
                      for name, i, came, to, last in cells[n]]
             present = {k: (keep_mid if there(q) else None) for k, q in corners(n).items()}
             if pad and B.empty_sites:                        # issue 211: a via on an empty position keeps a via's room

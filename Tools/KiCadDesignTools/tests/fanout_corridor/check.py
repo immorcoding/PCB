@@ -151,6 +151,15 @@ def hand(B, bad):
         bad.append("hand: room_terms %s" % data.room_terms(B, "row"))
     if sorted(data.pair_adjacent(B, (3, 3, 0))) != [(2, 3, 0), (4, 3, 0)] or sorted(data.pair_adjacent(B, m)) != [(1, 3, 1), (3, 3, 1)]:
         bad.append("hand: pair_adjacent %s / %s" % (data.pair_adjacent(B, (3, 3, 0)), data.pair_adjacent(B, m)))
+    # issue 228: a bend in the first cell of a track from a line-centre via (it comes in from the south on the cell's
+    # centre line and turns east 0.21 mm south of it, the RK3568 PCIE20_REFCLK case at 0.1 um a unit): with the shortest
+    # segment's leg on that side it is 0.0041 mm short; the straight from the via is that leg
+    V = {"leg": 500, "emin": 708, "sep": 2888, "tmin": 1000, "tmax": 1500, "psep": 3487}
+    pres = {"nw": 3200, "ne": 3200, "se": None, "sw": None}
+    for free, want in ((None, True), ("S", False)):
+        _, bad_ = geometry._cell(3250, [{"ball": "X", "i": 1, "a": ("S", 0), "b": ("E", 2100), "free": free}], pres, V)
+        if bool(bad_) != want:
+            bad.append("hand: first-cell bend with free side %s: %s" % (free, bad_ or "fits"))
     # the check's counting on hand-placed vias (C: the array's centre in the geometry's frame)
     C = B.centre
     at = lambda xy: (C[0] + xy[0], C[1] + xy[1])
