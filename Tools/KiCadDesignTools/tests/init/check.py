@@ -20,7 +20,7 @@ inside it), deleted afterwards unless a check fails.
   D  make_project (KiCad's python): the board's rule file from templates/C-bga-065 with no area rule (a comment
      instead) and the len_rules markers; the template's rule file and rule cases name no board.
   E  three rule areas FINE_A, FINE_B, FINE_C added to place.toml and a rule of the board's own written above the
-     area block: make_project rewrites only the block (bga_width / bga_clearance name each area with intersectsArea,
+     area block: make_project rewrites only the block (bga_width / bga_clearance / bga_min_segment / _wide name each area with intersectsArea,
      bga_width_inside / bga_via with enclosedByArea; the board's rule and every byte outside the block kept); a second
      run writes nothing; the board's rule taken out again before F.
   F  rules.fixture on that board (KiCad DRC, about a minute): 0 mismatches; the third area's cases w12.3, w13.3,
@@ -211,8 +211,8 @@ def main(full=False):
         want(h2 == head + own and t2 == tail, "E text outside the block changed")
         for a in AREAS:
             n_int, n_enc = b2.count("A.intersectsArea('%s')" % a), b2.count("A.enclosedByArea('%s')" % a)
-            want(n_int == 2 and n_enc == 2, "E area %s: %d intersectsArea, %d enclosedByArea (2 and 2 expected)" % (a, n_int, n_enc))
-        want(b2.count("(rule ") == 4, "E %d rules in the block (4 expected)" % b2.count("(rule "))
+            want(n_int == 4 and n_enc == 2, "E area %s: %d intersectsArea, %d enclosedByArea (4 and 2 expected)" % (a, n_int, n_enc))
+        want(b2.count("(rule ") == 6, "E %d rules in the block (6 expected)" % b2.count("(rule "))
         r = heavy.kicad_py("Tools.KiCadDesignTools.project.make_project", rel, encoding="utf-8", errors="replace")
         want(open(dru_path, encoding="utf-8").read() == new and "rewrote" not in r.stdout, "E second run wrote the block again")
         open(dru_path, "w", encoding="utf-8", newline="\n").write(h2[:-len(own)] + b2 + t2)   # the fixture tests the profile's rules
