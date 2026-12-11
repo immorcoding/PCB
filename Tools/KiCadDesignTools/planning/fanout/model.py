@@ -1901,10 +1901,6 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms + shared.get(c, []), -INF, 1.0)
-    if getattr(C, "exact", False):                           # issue 229: the clashes without a common point
-        for j, k in sorted(caps.clashes(C)):
-            if j in cv and k in cv:
-                M.con([(cv[j], 1.0), (cv[k], 1.0)] + ([(zpair[j, k], -1.0)] if (j, k) in zpair else []), -INF, 1.0)
     for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
@@ -3472,7 +3468,7 @@ def cap_result(P, B, C, rec, raw):
         cells |= set(r["cells"])
     placed, nots = [], []
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = caps.clashes(C) if getattr(C, "exact", False) else set()     # issue 229
+    clash = set()                                            # (issue 229: the rows of caps.reindex are exact)
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -3548,7 +3544,7 @@ def cap_result(P, B, C, rec, raw):
         out["diagonal"] = rec["diagonal"]
     if getattr(C, "exact", False):                           # issue 229
         out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
-        out["clash"] = dict(getattr(C, "clash_stats", None) or {}, pairs=len(prs),
+        out["clash"] = dict(getattr(C, "index_stats", None) or {}, pairs=len(prs),
                             rail_pairs=sum(1 for v in getattr(C, "_pair_role", {}).values() if v == "rail"))
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
@@ -3642,7 +3638,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = caps.clashes(C) if getattr(C, "exact", False) else set()     # issue 229
+    clash = set()                                            # (issue 229: the rows of caps.reindex are exact)
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:
