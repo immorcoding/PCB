@@ -1,0 +1,432 @@
+# The core block's BGA fan-out (stage 4, issue 99): the SoC (U1) and the two DDR3L parts (U2 = A, U3 = B) solved
+# together by planning.fanout (assign -> geometry -> draw -> check; format: Tools/KiCadDesignTools/planning/fanout/data.py).
+# Block coordinates (the SoC centre at (0, 0), x east, y south); a target is BGA-centre mm in board axes. The in-area
+# values (track, clearance, via) are each rule area's own (core/place.toml [rule_areas], issue 130). The products
+# fan_assign.json / fan_geom.json beside this file are never edited by hand: a human intervention is a [[pin]].
+#
+# Strategy (user 2026-12-04, tool ticket #153): Rockchip's handbook rules solved by our own model; the official
+# boards' via coordinates are not pinned (comparison only). Supply and ground vias:
+#   GND on U1: at least one via per 1.5 balls, up to four balls on one via, a ball without a dog-bone of its own tied
+#     on L1 to a neighbour that has one (HDG p.175: "every 1.5 balls at least one via, one per ball where possible",
+#     the "井" ties); the model still gives every ball its own via wherever a site is free (K97);
+#   VCC_DDR and the other supplies on U1: one via per ball, never shared (HDG p.172 VCC_DDR; p.164-172 "each power
+#     ball requires a via");
+#   the DRAMs: one via per supply pad and per ground pad (HS p.24-26).
+# Power channels (#52) are a preference, not a ban (mode = "avoid"): a via beside a channel costs, the report lists it.
+#
+# Layers (DESIGN 3, #33, #53, #59): data only on L1 / L6, a byte lane on one outer layer (bytes 0, 3 on L1, bytes 1, 2
+# on L6); balls of rings 1, 2 leave on L1 from the pad, balls of ring 3 and in go down to L6 inside the ball field
+# (bytes 0, 3: DQ7, DM0, DQ30, DM3 come back to L1 outside the rule area, #53); address, command, control and CK:
+# trunk on L1 (rings 1, 2) or L6 (rings 3 to 6), branches on L4 into the DRAMs (#59); the 18 small supplies leave on
+# L4 from a via (#52).
+geo = "out/plan/geo.json"            # planning.bga_dump of the placed board (board folder relative)
+
+[solve]
+plan = "file"                        # issue 204 part two: blocks and reserved sites from fan_plan.toml
+neck_by = "ball"
+cap_time = 45
+seed = 1
+threads = 4
+time = 180                           # at most 600 s per solve (issue 99); a proven solve stops earlier
+route_time = 300                     # issue 196 follow-up (K218)
+prove = "count"
+small_first = "lanes"
+
+[cost]
+cap_share = 100.0                    # issue 229: per part beyond the first on a supply via (the last resort)
+
+# issues 167 / 169 (values of the trial on a copy of this data, t167; K124, K126, K130)
+ring_out = 0.5                       # issue 211 round 4 trial
+plane_via = 30                       # per via of a [[plane]] net, above `tied` (20): GND goes down to its ratio, the rest
+                                     # hangs on ties (orthogonal and diagonal through an empty via site)
+tie_gain = 0.2                       # every tie of a [[plane]] net with reach earns this (K131: 0 / 0.05 / 0.2 gave the
+                                     # largest ground piece 185 / 183 / 182 after the links, so the value matters little)
+layer = { L4 = 1 }                   # the placeholders' second solve: fewest vias, then fewest on L4 (cmp_soc 1b)
+ring = [10, 10]                      # ... with a placeholder via in ring 1 or 2 weighing 10 (HDG p.152: the outer two
+                                     # rings leave on the pad layer; the official boards 0-1 such vias, cmp_soc 1a)
+
+[geometry]
+space = 0.1016                       # track to track where a strip or cell has the room; the SoC area's 0.09 only where
+                                     # it has not (issue 161). 0.1016 is the official boards' least signal-track gap in
+                                     # the SoC field (0.102, cmp_soc 4d); 0.127 before (OPEN.md #67). No effect on U2 / U3,
+                                     # whose area clearance is 0.127 already (K114)
+
+[pairs]                              # a differential pair leaves as one unit (issue 160 / 164); the pairs are
+join = 1.0                           # board.toml [[pairs.group]] ddr3_pair
+uncoupled = 1.67                     # the official boards by the check's own method (geometry.lone, 1.1 pitches, tracks
+                                     # cut at our track ends +-11.0; probes/stage4/official_lone.py, DESIGN 3): LP4X
+                                     # 0.75 - 1.665 per pair, EVB1 0.73 - 2.62 (its DQS3 carries a skew bump in the
+                                     # field); ours 1.179. One value for all three BGAs (the DRAMs' pairs 0.36 - 0.99)
+
+[share]
+mode = "never"                       # no two supply balls on one via (HDG p.172, p.164-172; DRAM side HS p.24-26);
+                                     # ground on U1 follows its [[bga.U1.plane]] entry instead
+
+# ---------------------------------------------------------------------------------------------------- the SoC
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+wide = 0.1016                        # 0.1016 wherever the room allows, 0.09 through the narrow places (#48)
+bone = 0.254                         # dog-bones and ties of the supply and ground balls (#48, #52; HDG p.172, p.175)
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3; the rule values'
+                                     # extend is 0.3, so the value stays written)
+pair_width = 0.0965                  # a pair keeps this one width from ball to track end (issue 181; official 0.0965)
+pair_gap = 0.15                      # the pairs' gap inside the field: official 0.152 inside and outside the fields (cmp_soc,
+                                     # cmp_dram; OPEN.md #60): pitch 0.1016 + 0.15 = 0.2516 (official 0.0965 + 0.152 = 0.249)
+unconnected = "plan"                 # the 268 balls without a net keep a way out as on a full board (#60 decision
+unused = ["M4", "M5", "M7", "P1", "P2", "P4", "P5", "P7", "R4", "R5", "R7"]   # the user 2026-12-08: no copper on either official board, not used by our DDR3
+                                     # 3), solved after the real balls (issue 156: level 1 = the real balls exactly as
+                                     # with "skip", level 2 = the placeholders counted, the real vias fixed); not drawn
+
+[[bga.U1.plane]]
+nets = ["GND"]
+ratio = 1.18                         # with [cost] plane_via the vias go down towards this bound (ceil(209 / 1.18) = 178;
+                                     # official 179 / 188); HDG p.175 asks 1.5 at least. 1.15 left one placeholder in
+                                     # the t167 trial (267 / 268), 1.18 none (K124)
+per_via = 4
+reach = 1
+thin = [0.127, 0.1016]               # issue 179: the widths tried where 0.254 is not clear (official 0.0889-0.127)
+mesh = "lattice"                     # issue 179 (K145-K150): the official 45 degree lattice through the ball centres, no
+                                     # orthogonal ball-to-ball ties. Before: mesh = true                          # HDG p.172 / 175: the "井" ties wherever room is left after the assignment (issue 161 /
+                                     # 164: orthogonal, diagonal through empty via sites, ball to a neighbour's via)
+link = true                          # links (issue 169, K129, K130: the pieces joined through the positions without a
+                                     # ball and the empty via sites, as the official boards do); drawn on the board since
+                                     # issue 171 (K132: the draw step reads the link's name, a link ending on a via keeps
+                                     # more than 90 degrees to the net's tracks there, a ball-to-via link counts in per_via;
+                                     # OPEN.md #70)
+
+# The five large supplies: one via per ball, never shared (as without an entry, HDG p.172, p.164-172), joined on L1
+# by ties (reach 1: a tie may join two balls that both have their via; with tie_gain they are worth keeping room for),
+# then wherever room is left (mesh) and through the empty positions (link)
+[[bga.U1.plane]]
+nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
+reach = 1
+per_via = 4                          # K146: only the geometry and the check (a half-diagonal to a neighbour's via counts
+                                     # as a dog-bone); the model keeps one via per ball (ratio 1)
+thin = false                         # the official supplies are never thinner than 0.254
+mesh = "lattice"
+link = true                          # as the ground's (issue 171, OPEN.md #70)
+
+# SoC DDR_RZQ (H7): a via to R3 on the back beside the ball, no track end
+[[bga.U1.via_only]]                  # issue 99: the balls finished at a back-side part (R8 R9 C104 C105)
+nets = ["PCIE30_RESREF", "HDMI_TX_REXT", "HDMI_TX_HPDIN", "NPOR_U"]
+[[bga.U1.via_only]]
+nets = ["DDR_RZQ"]
+
+# Power channels (#52): the empty rows K, N, T, W and columns 10, 13, 16, 19 of rings 3 to 7, four on each side,
+# kept for the L3 supply copper: soft (user 2026-12-04), a via on a channel's side is used only where it buys a ball out.
+
+# The 18 small supplies (41 balls, DESIGN 4, #52): a via per ball (to the back-side capacitor), out of the ball
+# field on L4
+# as the official boards run them (issue 178): wide (0.2) in the rows with room, 0.45 past the last row of vias; the MIPI
+# and IMAGE rails may take L3 (the power layer, as on both official boards); neighbours of VDDA0V9_IMAGE, VCC_3V3 and
+# VDDA_0V9 may join (one track for two balls, as on the official boards)
+[[bga.U1.track]]
+balls = ["V17", "V18"]               # VDDA0V9_IMAGE 0.3; V17 + V18 on one via (issue 202 trial: the only join kept)
+must = true
+layers = ["L4", "L3"]
+width = 0.3
+join = "ball"
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+balls = ["M20"]                      # VDDA0V9_IMAGE 0.3
+must = true
+layers = ["L4", "L3"]
+width = 0.3
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+balls = ["R20", "R21", "U20", "U21"] # VDDA_0V9 PHY balls 0.3
+must = true
+layers = ["L4"]
+width = 0.3
+join = "via"
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+balls = ["V19"]                      # PMU_VDD_LOGIC 0.4
+must = true
+layers = ["L4"]
+width = 0.4
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+balls = ["R9", "U9"]                 # VCCIO6, two balls on one track 0.25 (not neighbours: to the other's via)
+layers = ["L4"]
+width = 0.25
+join = "via"
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+balls = ["V10", "V11"]               # VCC_3V3, two balls on one via 0.25
+layers = ["L4"]
+width = 0.25
+join = "ball"
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+nets = ["MIPI_AVDD_0V9", "MIPI_AVDD_1V8", "VCCA1V8_IMAGE"]
+layers = ["L4", "L3"]
+width = 0.2
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+[[bga.U1.track]]
+nets = ["VCC_3V3", "VDDA_0V9", "USB_AVDD_0V9", "USB_AVDD_1V8", "VCC3V3_PMU", "VCCA1V8_PMU", "VCCA_1V8", "VCCIO4", "VCCIO6",
+        "VCCIO_ACODEC", "VCCIO_FLASH", "VCCIO_SD", "VCC_1V8", "VDDA0V9_PMU", "VDDA0V9_IMAGE"]
+layers = ["L4"]
+width = 0.2
+thin = [0.18, 0.15, 0.13]
+exit_width = 0.45
+
+# Line groups of the SoC: bytes 0, 1 to DRAM A (west), bytes 2, 3 to DRAM B (north) (#34); the 27 nets of the T to the
+# tee via band beyond the A1 corner (#59: north between the two DRAMs' corners, then 45 degrees towards the
+# equal-length centre (-17.79, -21.16)), by the sides N and W. The far end's order is the DRAM's stubs (peer): the
+# report counts inversions. No targets: with a target at the band's start (-12, -12) for the T (and on the DRAMs'
+# T groups) the stubs crowd into the corner and the geometry step found 130 / 135 / 195 places that do not fit
+# (out/stage4, self-check round 1); without, U1 passes its geometry check.
+# issue 99 / 205: the unused SoC balls named after their pins, one pin each: planned as placeholders (spare)
+[[group]]
+name = "u1_spare"
+bga = "U1"
+spare = true
+nets = ["CAM_CLKOUT0", "CAM_CLKOUT1", "CIF_CLKIN", "CIF_CLKOUT", "CIF_D0", "CIF_D1", "CIF_D10", "CIF_D11", "CIF_D12", "CIF_D13", "CIF_D14", "CIF_D15", "CIF_D2", "CIF_D3", "CIF_D4", "CIF_D5", "CIF_D6", "CIF_D7", "CIF_D8", "CIF_D9", "CIF_HREF", "CIF_VSYNC", "CLK32K_IN", "CLK32K_OUT1", "DDR3_A15", "DDR3_CS1N", "DDR3_ODT1", "EDP_HPDIN_M0", "EDP_TX_AUXN", "EDP_TX_AUXP", "EDP_TX_D0N", "EDP_TX_D0P", "EDP_TX_D1N", "EDP_TX_D1P", "EDP_TX_D2N", "EDP_TX_D2P", "EDP_TX_D3N", "EDP_TX_D3P", "EMMC_CLKOUT", "EMMC_CMD", "EMMC_D0", "EMMC_D1", "EMMC_D2", "EMMC_D3", "EMMC_D4", "EMMC_D5", "EMMC_D6", "EMMC_D7", "EMMC_DATA_STROBE", "EMMC_RSTN", "FLASH_VOL_SEL", "FSPI_CLK", "FSPI_CS0N", "FSPI_D0", "FSPI_D1", "FSPI_D3", "GMAC0_RXD0", "GMAC0_TXD0", "GMAC0_TXD1", "GMAC0_TXEN", "GPIO0_A3_U", "GPIO0_D3_D", "GPIO0_D4_D", "GPIO0_D5_D", "GPIO0_D6_D", "GPIO4_D2_D", "GPU_PWREN", "HDMITX_CEC_M0", "HDMITX_CEC_M1", "HDMITX_SCL", "HDMITX_SDA", "HDMI_TX_CLKN", "HDMI_TX_CLKP", "HDMI_TX_D0N", "HDMI_TX_D0P", "HDMI_TX_D1N", "HDMI_TX_D1P", "HDMI_TX_D2N", "HDMI_TX_D2P", "I2C0_SCL", "I2C0_SDA", "I2C1_SCL", "I2C1_SDA", "I2C2_SCL_M0", "I2C2_SCL_M1", "I2C2_SDA_M0", "I2C2_SDA_M1", "I2C3_SCL_M0", "I2C3_SDA_M0", "I2C4_SCL_M0", "I2C4_SDA_M0", "I2S1_LRCK_RX_M0", "I2S1_LRCK_TX_M0", "I2S1_MCLK_M0", "I2S1_SCLK_RX_M0", "I2S1_SCLK_TX_M0", "I2S1_SDI0_M0", "I2S1_SDO0_M0", "I2S1_SDO1_M0", "I2S1_SDO2_M0", "I2S1_SDO3_M0", "I2S2_LRCK_RX_M0", "I2S2_LRCK_TX_M0", "I2S2_MCLK_M0", "I2S2_SCLK_RX_M0", "I2S2_SCLK_TX_M0", "I2S2_SDI_M0", "I2S2_SDO_M0", "ISP_FLASHTRIGOUT", "ISP_PRELIGHT_TRIG", "LCDC_CLK", "LCDC_D0", "LCDC_D1", "LCDC_D10", "LCDC_D11", "LCDC_D12", "LCDC_D13", "LCDC_D14", "LCDC_D15", "LCDC_D16", "LCDC_D17", "LCDC_D18", "LCDC_D19", "LCDC_D2", "LCDC_D20", "LCDC_D21", "LCDC_D22", "LCDC_D23", "LCDC_D3", "LCDC_D4", "LCDC_D5", "LCDC_D6", "LCDC_D7", "LCDC_D8", "LCDC_D9", "LCDC_DEN", "LCDC_HSYNC", "LCDC_VSYNC", "MIPI_CSI_RX_CLK0N", "MIPI_CSI_RX_CLK0P", "MIPI_CSI_RX_CLK1N", "MIPI_CSI_RX_CLK1P", "MIPI_CSI_RX_D0N", "MIPI_CSI_RX_D0P", "MIPI_CSI_RX_D1N", "MIPI_CSI_RX_D1P", "MIPI_CSI_RX_D2N", "MIPI_CSI_RX_D2P", "MIPI_CSI_RX_D3N", "MIPI_CSI_RX_D3P", "MIPI_DSI_TX0_CLKN", "MIPI_DSI_TX0_CLKP", "MIPI_DSI_TX0_D0N", "MIPI_DSI_TX0_D0P", "MIPI_DSI_TX0_D1N", "MIPI_DSI_TX0_D1P", "MIPI_DSI_TX0_D2N", "MIPI_DSI_TX0_D2P", "MIPI_DSI_TX0_D3N", "MIPI_DSI_TX0_D3P", "MIPI_DSI_TX1_CLKN", "MIPI_DSI_TX1_CLKP", "MIPI_DSI_TX1_D0N", "MIPI_DSI_TX1_D0P", "MIPI_DSI_TX1_D1N", "MIPI_DSI_TX1_D1P", "MIPI_DSI_TX1_D2N", "MIPI_DSI_TX1_D2P", "MIPI_DSI_TX1_D3N", "MIPI_DSI_TX1_D3P", "MULTI_PHY0_REFCLKN", "MULTI_PHY0_REFCLKP", "MULTI_PHY1_REFCLKN", "MULTI_PHY1_REFCLKP", "PCIE20_REFCLKN", "PCIE20_REFCLKP", "PCIE20_RXN", "PCIE20_RXP", "PCIE20_TXN", "PCIE20_TXP", "PCIE30_REFCLKN_IN", "PCIE30_REFCLKP_IN", "PCIE30_RX0N", "PCIE30_RX0P", "PCIE30_RX1N", "PCIE30_RX1P", "PCIE30_TX0N", "PCIE30_TX0P", "PCIE30_TX1N", "PCIE30_TX1P", "PMIC_SLEEP", "PWM0_M0", "PWM12_M1", "PWM13_M1", "PWM14_M0", "PWM14_M1", "PWM15_IR_M0", "PWM15_IR_M1", "PWM1_M0", "PWM2_M0", "PWM3_IR", "PWM4", "PWM5", "PWM6", "PWM7_IR", "REFCLK_OUT", "SARADC_VIN0", "SARADC_VIN1", "SARADC_VIN2", "SARADC_VIN3", "SARADC_VIN4", "SARADC_VIN5", "SARADC_VIN6", "SARADC_VIN7", "SDMMC0_CLK", "SDMMC0_CMD", "SDMMC0_D0", "SDMMC0_D1", "SDMMC0_D2", "SDMMC0_D3", "SDMMC0_DET", "SDMMC0_PWREN", "SDMMC1_CLK", "SDMMC1_CMD", "SDMMC1_D0", "SDMMC1_D1", "SDMMC1_D2", "SDMMC1_D3", "SDMMC1_DET", "SDMMC1_PWREN", "TSADC_SHUT_M0", "UART2_RX_M0", "UART2_TX_M0", "USB2_HOST2_DM", "USB2_HOST2_DP", "USB2_HOST3_DM", "USB2_HOST3_DP", "USB3_HOST1_DM", "USB3_HOST1_DP", "USB3_HOST1_SSRXN", "USB3_HOST1_SSRXP", "USB3_HOST1_SSTXN", "USB3_HOST1_SSTXP", "USB3_OTG0_DM", "USB3_OTG0_DP", "USB3_OTG0_ID", "USB3_OTG0_SSRXN", "USB3_OTG0_SSRXP", "USB3_OTG0_SSTXN", "USB3_OTG0_SSTXP", "USB3_OTG0_VBUSDET", "XIN24M", "XOUT24M"]
+
+[[group]]
+name = "u1_byte0"
+bga = "U1"
+nets = ["DDR_DQ[0-7]", "DDR_DM0", "DDR_DQS0_[PN]"]
+layers = ["L1", "L6"]
+sides = ["W"]
+peer = "U2"
+swap = ["DDR_DQ[0-7]"]
+
+[[group]]
+name = "u1_byte1"
+bga = "U1"
+nets = ["DDR_DQ[89]", "DDR_DQ1[0-5]", "DDR_DM1", "DDR_DQS1_[PN]"]
+layers = ["L1", "L6"]
+sides = ["W"]
+peer = "U2"
+swap = ["DDR_DQ[89]", "DDR_DQ1[0-5]"]
+
+[[group]]
+name = "u1_byte2"
+bga = "U1"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N"]
+peer = "U3"
+swap = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]"]
+
+[[group]]
+name = "u1_byte3"
+bga = "U1"
+nets = ["DDR_DQ2[4-9]", "DDR_DQ3[01]", "DDR_DM3", "DDR_DQS3_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N"]
+peer = "U3"
+swap = ["DDR_DQ2[4-9]", "DDR_DQ3[01]"]
+
+[[group]]
+name = "u1_tee"
+bga = "U1"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L1", "L6"]
+sides = ["N", "W"]
+
+# Rings 1, 2 of every DDR ball leave on L1 from the pad; ring 3 and in go down to L6 (#53, #59; HDG p.152-153).
+# DDR_VREFOUT (P8, ring 8: C25 / C26 on the back and the track to the DRAMs' VREFDQ) is in the second pin; DDR_RZQ is
+# via-only above (no DDR ball of rings 1, 2 is either).
+[[pin]]
+bga = "U1"
+nets = ["DDR_DQ*", "DDR_DM*", "DDR_A*", "DDR_BA*", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_*"]
+rings = [1, 2]
+layer = "L1"
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_DQ*", "DDR_DM*", "DDR_A*", "DDR_BA*", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_*"]
+rings = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+layer = "L6"
+
+# VDD_CPU_COM (M15, ring 12, the VDD_CPU feedback line, DESIGN 4): down to L4 like the small supplies (HDG p.153:
+# from the third ring in, change to an inner layer). Unpinned it crossed eleven rings on L1 between the pads
+# (stage 4 self-check round 1).
+[[pin]]
+bga = "U1"
+balls = ["M15"]
+layer = "L4"
+
+# (The pin of R20's via at SE, the workaround of OPEN.md #69, is gone: the geometry step now gives up the preferred
+# space in a cell that does not fit with it, issue 167 / K121.)
+
+# ---------------------------------------------------------------------------------------------------- DRAM A (U2)
+# Turned 180: rows J-T (address) north, column 1 east towards the SoC; its rule area 0.0965-0.1016 / 0.127 / 0.40 / 0.20.
+[bga.U2]
+layers = ["L1", "L4", "L6"]
+bone = 0.254
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+wide = 0.1016                        # the tracks 0.1016 as before; the area's narrowest (0.0965) is the pairs' alone
+track_min = 0.1016                   # a single track never narrower than 0.1016 in the field (issue 171, OPEN.md #72; also
+                                     # the assignment's capacity width, K135); the pairs keep pair_width
+pair_width = 0.0965                  # the pairs as the official DRAM fields: 0.0965 + 0.152 = pitch 0.2485 (cmp_dram 3,
+pair_gap = 0.152                     # OPEN.md #60; issue 167): they pass a 0.6 strip with 0.127 on both sides
+
+# ZQ (R1 on the back beside the ball): a via, no track end
+[[bga.U2.via_only]]
+nets = ["DDR_ZQ_A"]
+
+[[group]]
+name = "u2_byte0"                    # SoC byte 0 on L1 all the way (0 vias at the DRAM)
+bga = "U2"
+nets = ["DDR_DQ[0-7]", "DDR_DM0", "DDR_DQS0_[PN]"]
+layers = ["L1"]
+sides = ["E", "S"]
+peer = "U1"
+
+[[group]]
+name = "u2_byte1"                    # SoC byte 1 on L6 (the via under the DRAM)
+bga = "U2"
+nets = ["DDR_DQ[89]", "DDR_DQ1[0-5]", "DDR_DM1", "DDR_DQS1_[PN]"]
+layers = ["L6"]
+sides = ["E"]
+peer = "U1"
+
+[[group]]
+name = "u2_tee"                      # the branches from the tee via band, on L4 (#59)
+bga = "U2"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L4"]
+sides = ["N", "E"]
+
+# VREFCA and VREFDQ: their 1 nF on the back and a track (VREFCA to the divider R4 / R5, VREFDQ to the SoC's VREFOUT):
+# a via, leaving on L6
+[[pin]]
+bga = "U2"
+nets = ["DDR_VREFCA", "DDR_VREFOUT"]
+layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- DRAM B (U3)
+# Turned 270: rows J-T (address) west, column 9 south towards the SoC.
+[bga.U3]
+layers = ["L1", "L4", "L6"]
+bone = 0.254
+tie = 0.254
+stub = 0.5                           # track ends 0.5 mm outside the rule area (#60 decision 3)
+wide = 0.1016                        # the tracks 0.1016 as before; the area's narrowest (0.0965) is the pairs' alone
+track_min = 0.1016                   # a single track never narrower than 0.1016 in the field (issue 171, OPEN.md #72; also
+                                     # the assignment's capacity width, K135); the pairs keep pair_width
+pair_width = 0.0965                  # the pairs as the official DRAM fields: 0.0965 + 0.152 = pitch 0.2485 (cmp_dram 3,
+pair_gap = 0.152                     # OPEN.md #60; issue 167): they pass a 0.6 strip with 0.127 on both sides
+
+[[bga.U3.via_only]]
+nets = ["DDR_ZQ_B"]
+
+[[group]]
+name = "u3_byte2"                    # SoC byte 2 on L6
+bga = "U3"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layers = ["L6"]
+sides = ["S"]
+peer = "U1"
+
+[[group]]
+name = "u3_byte3"                    # SoC byte 3 on L1
+bga = "U3"
+nets = ["DDR_DQ2[4-9]", "DDR_DQ3[01]", "DDR_DM3", "DDR_DQS3_[PN]"]
+layers = ["L1"]
+sides = ["S", "E"]
+peer = "U1"
+
+[[group]]
+name = "u3_tee"
+bga = "U3"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L4"]
+sides = ["W", "S"]
+
+[[pin]]
+bga = "U3"
+nets = ["DDR_VREFCA", "DDR_VREFOUT"]
+layer = "L6"
+
+# ---------------------------------------------------------------------------------------------------- references
+# Rockchip's two official boards on the same SoC (LP4X template, EVB1), docs/wiki/bga-fanout.md; numbers from the
+# comparison report (C:/Users/22137/.claude/jobs/bf26d5cb/tmp/cmp_soc/report.md, rows 3a, 3b, 4d): listed beside ours in
+# the fan-out check, never failed. Not a tool key: the official pair pitch inside the field 0.249 (ours 0.2516).
+# The DRAMs (U2, U3) have none: the DRAM report (cmp_dram) gives no number in these terms (EVB1 is DDR4 x16, another
+# ball map; its in-box via and spacing counts include the routing's guard tracks and stitching vias).
+[reference.U1]
+boards = ["LP4X", "EVB1"]
+edge_vias = [0, 1]
+ring1_blocked = [0, 0]
+track_gap = [0.102, 0.102]
+[reference.U1.planes.GND]
+vias = [179, 188]
+pieces = [14, 15]
+largest = [194, 193]
+
+# issue 76 (K154-K160): decided together with the supply and ground vias
+# The back-side capacitors of the SoC (lib/soc_decap_official.csv, 57 parts) and R3 (DDR_RZQ) and C26 (DDR_VREFOUT);
+# C25 (DDR_VREFOUT - VCC_DDR) has no pad on ground: refused by the tool (issue 76), left out here.
+[caps]
+best_effort = "ban"                  # r6 (coordinator): the plain ban (r5: penalty-then-ban cost 10 parts, round 2 ban 2)
+angles = [0, 90]
+solve = "count"
+part_gap = 0.30                       # issue 232 close-out: pads 0.30 apart (r4: two solder-mask bridges at 0.280)
+clear = 5.2
+per_via = { rail = 2, ground = 3 }   # issue 232: GND vias shared by up to three parts (official boards: up to 3)
+per_via_free = { rail = 1, ground = 3 }
+pair = true
+weight = { "0603" = 2 }
+far = { "0201" = 3, "0402" = 2, "0603" = 1 }   # issue 229: order by package, the smallest nearest its ball
+cands_max = 120                      # issue 232: candidates kept per part (dump: 60 -> 51 parts, 120 -> 57; 20.9k rows)
+rounds = 8                           # issue 232 round 3: back-off rounds (r3: four balls lost, three rounds)
+
+[[bga.U1.cap]]
+refs = ["C28", "C29", "C30", "C33", "C34", "C35", "C36", "C37", "C40", "C41", "C42", "C45", "C46", "C49", "C50", "C51", "C52", "C53", "C54", "C55", "C56", "C57", "C58", "C59", "C60", "C61", "C62", "C63", "C64", "C65", "C66", "C67", "C70", "C72", "C73", "C74", "C75", "C79", "C80", "C82", "C83", "C84", "C85", "C86", "C87", "C88", "C89", "C90", "C91", "C92", "C94", "C95", "C98", "C99", "C100", "C101", "C102", "R3", "R8", "R9", "C104", "C105"]
+
+[[bga.U1.cap]]
+refs = ["C26", "C25"]                # issue 229: C25 (DDR_VREFOUT - VCC_DDR) returns on VCC_DDR
+signal = true
+
+# issue 204 part two: the big supplies and the sides their copper leaves by (as the r3 copy run, PR #219); their
+# corridors, L3 territories, reserved sites and L6 pad blocks come from fan_plan.toml ([solve] plan = "file")
+[[bga.U1.supply]]
+net = "VCC_DDR"
+exit = ["W", "N"]
+[[bga.U1.supply]]
+net = "VDD_CPU"
+exit = ["N", "E"]
+[[bga.U1.supply]]
+net = "VDD_NPU"
+exit = ["E"]
+[[bga.U1.supply]]
+net = "VDD_LOGIC"
+exit = ["E"]
+[[bga.U1.supply]]
+net = "VDD_GPU"
+exit = ["S"]
+
+# at the end of the file (top-level [[pin]] tables):
+# issue 196 follow-up, run F: U19 on its SE corner (19, 17) (its L4 way east, as without corridors; on L6 the back-side
+# capacitors close its way), U20 / U21 (VDDA_0V9) on their SE corners (20, 17) / (21, 17), away from (19, 17)
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_VREFOUT"]
+layer = "L4"

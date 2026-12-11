@@ -46,6 +46,9 @@ Default = { via_diameter = 0.4, via_drill = 0.2 }
 PWR = { via_diameter = 0.5, via_drill = 0.3 }
 DDR3 = { track_width = 0.15, via_diameter = 0.4, via_drill = 0.2, priority = 10, clearance = 0.127 }   # single-ended 50 ohm on L1 / L6 (L4: 0.134, DESIGN 8)
 DDR3_DIFF = { diff_pair = "ddr3_outer", via_diameter = 0.4, via_drill = 0.2, priority = 11, clearance = 0.127 }   # DQS and CK pairs, 100 ohm on L1 / L6 (L4: 0.103 / 0.20)
+DP100 = { diff_pair = "dp100", via_diameter = 0.4, via_drill = 0.2, priority = 12 }   # issue 222: HDMI, eDP, MIPI, reference clocks
+DP90 = { diff_pair = "dp90", via_diameter = 0.4, via_drill = 0.2, priority = 13 }     # issue 222: USB2, USB3
+DP85 = { diff_pair = "dp85", via_diameter = 0.4, via_drill = 0.2, priority = 14 }     # issue 222: PCIe 2.0, 3.0
 
 # Net-class membership by net name (stage 2, OPEN.md #25 / #30). KiCad patterns know only '*': DDR_DQ* would also take
 # DDR_DQS*, DDR_CK* also DDR_CKE and DDR_CK_TERM, so those are spelled out. DDR3 = the 50 ohm single-ended DDR nets
@@ -62,6 +65,9 @@ nets = [
     ["DDR3", "DDR_DQ20"], ["DDR3", "DDR_DQ21"], ["DDR3", "DDR_DQ22"], ["DDR3", "DDR_DQ23"], ["DDR3", "DDR_DQ24"],
     ["DDR3", "DDR_DQ25"], ["DDR3", "DDR_DQ26"], ["DDR3", "DDR_DQ27"], ["DDR3", "DDR_DQ28"], ["DDR3", "DDR_DQ29"],
     ["DDR3", "DDR_DQ30"], ["DDR3", "DDR_DQ31"],
+    ["DP100", "HDMI_TX_*"], ["DP100", "EDP_TX_*"], ["DP100", "MIPI_CSI_RX_*"], ["DP100", "MIPI_DSI_TX*"],
+    ["DP100", "MULTI_PHY*_REFCLK*"], ["DP100", "PCIE*_REFCLK*"], ["DP90", "USB2_HOST*_D*"], ["DP90", "USB3_*_D*"], ["DP90", "USB3_*_SS*"],
+    ["DP85", "PCIE20_TX*"], ["DP85", "PCIE20_RX*"], ["DP85", "PCIE30_TX*"], ["DP85", "PCIE30_RX*"],
     ["DDR3", "DDR_DM*"], ["DDR3", "DDR_A*"], ["DDR3", "DDR_BA*"], ["DDR3", "DDR_RASN"], ["DDR3", "DDR_CASN"],
     ["DDR3", "DDR_WEN"], ["DDR3", "DDR_CKE"], ["DDR3", "DDR_CS0N"], ["DDR3", "DDR_ODT0"], ["DDR3", "DDR_RESETN"],
     ["DDR3_DIFF", "DDR_DQS*"], ["DDR3_DIFF", "DDR_CK_P"], ["DDR3_DIFF", "DDR_CK_N"],
@@ -70,6 +76,10 @@ nets = [
 
 [project.diff_pairs]             # the board's differential-pair dimensions (KiCad's diff pair list)
 ddr3_outer = { width = 0.104, gap = 0.15, via_gap = 0.2 }   # L1 / L6, 100 ohm (issue 46); via pitch 0.60 (if-ddr3, issue 37)
+dp100 = { width = 0.09, gap = 0.12, via_gap = 0.2 }   # L1 / L6 100 ohm, HDMI eDP MIPI refclk AUX (user 2026-12-10, JLC calculator, JLC06161H-3313E: 0.0892, board minimum 0.09; L4 0.0958 / 0.16)
+dp90 = { width = 0.1074, gap = 0.10, via_gap = 0.2 }   # L1 / L6 90 ohm, USB2 / USB3 (user 2026-12-10; L4 0.0978 / 0.10)
+dp85 = { width = 0.1234, gap = 0.10, via_gap = 0.2 }   # L1 / L6 85 ohm, PCIe 2 / 3 (user 2026-12-10; L4 0.1135 / 0.10)
+# via_gap 0.2: the board's pair via pitch 0.60 with 0.40 vias (DESIGN 本板取值 差分对：同一对换层过孔中心距)
 
 # The DDR3L parts' footprint: KiCad's FBGA-96 8 x 14 mm (0.8 mm, 9 x 16, A1 top left; its ball grid compared ball by
 # ball with lib/ddr3_96ball_package.md, Micron Rev. P p.27) with this board's 0.38 mm pads (issue 48; stock 0.36). The
@@ -247,6 +257,37 @@ nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU",
 # (fan_assign.json, fan_geom.json: planning.fanout.assign, then planning.fanout.geometry; committed, never edited by
 # hand) the route step draws the fan-out on the board before the groups (planning.fanout.draw). The fan-out's pairs
 # are the [[pairs.group]] below.
+
+[pairs]                          # issue 222: every differential pair of a BGA by name, each in a class below
+detect = true                    # _P / _N, last letter P / N, DP / DM, P_IN / N_IN (fan-out assign prints the list)
+
+[[pairs.class]]                  # the DQS and CK pairs: their fan-out values as before (core/fan.toml pair_width /
+name = "ddr3"                    # pair_gap: U1 0.0965 / 0.15, U2 / U3 0.0965 / 0.152, DESIGN 8). NOTE: net class
+match = ["DDR_*"]                # DDR3_DIFF is 0.104 / 0.15 outside the rule areas; the field keeps 0.0965 (issue 222
+layers = ["L1", "L4", "L6"]      # asks for no narrowing: a user decision). L4: the DRAMs' CK tee (u2_tee, u3_tee);
+uncoupled_l1 = 1.67              # U1's DDR groups keep L1 / L6. uncoupled: fan.toml [pairs] uncoupled, kept as the
+uncoupled_via = 1.67             # DDR classes' value (issue 222)
+
+[[pairs.class]]                  # reference clocks and eDP AUX, 100 ohm (user 2026-12-10, JLC calculator)
+name = "dp100_late"
+match = ["*REFCLK*", "EDP_TX_AUX*"]
+netclass = "DP100"
+late = true                      # same layer and side, coupling not required
+
+[[pairs.class]]                  # HDMI, eDP data, MIPI CSI / DSI, 100 ohm (user 2026-12-10)
+name = "dp100"
+match = ["HDMI_TX_*", "EDP_TX_D*", "MIPI_*"]
+netclass = "DP100"
+
+[[pairs.class]]                  # USB2 (incl. the USB3 ports' D+ / D-) and USB3 SS, 90 ohm (user 2026-12-10)
+name = "dp90"
+match = ["USB2_*", "USB3_*"]
+netclass = "DP90"
+
+[[pairs.class]]                  # PCIe 2.0 / 3.0 TX, RX, 85 ohm (user 2026-12-10)
+name = "dp85"
+match = ["PCIE20_TX*", "PCIE20_RX*", "PCIE30_TX*", "PCIE30_RX*"]
+netclass = "DP85"
 
 [[pairs.group]]                  # the DQS and CK pairs (DESIGN 6, 8; issues 35, 37, 46)
 name = "ddr3_pair"               # rules ddr3_pair_skew, ddr3_pair_gap

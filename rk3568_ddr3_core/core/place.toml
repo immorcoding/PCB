@@ -22,7 +22,7 @@ margin = 1.0
 # is the differential pairs' (core/fan.toml pair_width; the official EVB1 runs its DRAM-field pairs 0.0965 + 0.152,
 # cmp_dram; the fab's least track 0.09; issue 99, 2026-12-04), the other tracks stay 0.1016 (fan.toml wide).
 areas = [
-    { name = "BGA_SOC", ref = "U1", label = "RK3568", width = [0.09, 0.1016] },
+    { name = "BGA_SOC", ref = "U1", label = "RK3568", width = [0.09, 0.1234] },
     { name = "BGA_DDR_A", ref = "U2", label = "DDR3 A", width = [0.0965, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
     { name = "BGA_DDR_B", ref = "U3", label = "DDR3 B", width = [0.0965, 0.1016], via = [0.40, 0.20], clearance = 0.127 },
 ]
