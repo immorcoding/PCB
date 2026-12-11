@@ -297,6 +297,8 @@ VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_cross
                         # it wins a tie with another ball for a site, never two balls
 PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
+RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
+                        # at its limit short of its bound) is tried once more with this many times its limit
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
 
@@ -3629,6 +3631,20 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
     real = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "placeholder"
                and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
+    # issue 228 (round 4 follow-up): stopped at the time limit short of its bound (or with nothing): once more with
+    # RETRY times the limit, kept when it gets more out or proves the count; either way the product says which
+    n_out = lambda r_: sum(1 for n in ghosts if (r_ or {}).get(n, {}).get("layer"))
+    gap_ = lambda r_, i_: None if "bound_out" not in i_ else max(0, min(len(ghosts), i_["bound_out"] - real) - n_out(r_))
+    retry = None
+    if info["status"] != 0 and (raw2 is None or gap_(raw2, info) is None or gap_(raw2, info) > 0):
+        raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), RETRY * limit, True, kept["plan"], fixed)
+        retry = {"limit": round(RETRY * limit, 1), "first": {"out": n_out(raw2), "gap": gap_(raw2, info), "status": info["status"]},
+                 "out": n_out(raw3), "gap": gap_(raw3, info3), "status": info3["status"], "seconds": info3["seconds"]}
+        _say("placeholders' level: stopped at %.0f s (%d out, gap %s), once more with %.0f s: %d out, %s" % (
+            limit, retry["first"]["out"], retry["first"]["gap"], RETRY * limit, retry["out"],
+            "optimal" if info3["status"] == 0 else "gap %s" % retry["gap"]))
+        if raw3 is not None and (raw2 is None or n_out(raw3) > n_out(raw2) or (info3["status"] == 0 and n_out(raw3) >= n_out(raw2))):
+            raw2, info = raw3, info3
     out = dict(raw)
     got = 0
     if raw2 is not None:
@@ -3644,6 +3660,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
         bound = max(got, min(len(ghosts), info["bound_out"] - real))
     res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
+    if retry is not None:                                    # issue 228 (round 4 follow-up)
+        res["retry"] = retry
     if move or starved:                                      # issue 211 round 4
         res["room"] = {"move": {n: move[n] for n in sorted(move, key=lanes._key)}, "by_via": sorted(starved, key=lanes._key)}
     gain = P.cost["tie_gain"] > 0                            # issue 169: the ties are this level's too
@@ -4457,10 +4475,23 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, r
         if mv:
             fixed["move"] = set(mv)
         raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
+        if raw2 is None:                                     # issue 228 (round 4 follow-up): not dropped because the
+            _say("placeholders' count: nothing in %.0f s, once more with %.0f s" % (limit, RETRY * limit))    # machine
+            raw2, _ = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)                     # was busy
     finally:
         for n in ghosts:
             B.balls[n].kind = "nc"
     if raw2 is None:
+        # the steps after it (the placeholders' watch in the parts' placing, the via need of _pad_crossers) would go on
+        # without it, silently worse (issue 228, rd2): stop, unless [solve] unknown = "go" (then said in the product
+        # and failed by its check)
+        if P.solve.get("unknown", "stop") != "go":
+            raise data.FanError("%s: the placeholders' count (model._ghost_count, before the parts' placing: the "
+                                "placeholders' watch and the via need hang on it) found no solution in %.0f s nor in "
+                                "%.0f s; a run without it is degraded, so the assign step stops ([solve] unknown = \"go\" "
+                                "goes on, listed as a failure; or a longer [solve] time)" % (B.ref, limit, RETRY * limit))
+        B._ghost_unknown = True
+        _say("placeholders' count: nothing in %.0f s either: unknown ([solve] unknown = \"go\")" % (RETRY * limit))
         return None
     if raws is not None:                                     # issue 228: the whole assignment, for _pad_crossers
         raws["raw"] = raw2
@@ -4898,6 +4929,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if ghosts:
         rec["placeholders"] = {"baseline": len(gbase)}
+    if getattr(B, "_ghost_unknown", False):                  # issue 228 (round 4 follow-up): [solve] unknown = "go"
+        rec["placeholders"] = {"unknown": True}
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
     rec["first_steps"] = pre_steps                           # issue 228 (the log only)

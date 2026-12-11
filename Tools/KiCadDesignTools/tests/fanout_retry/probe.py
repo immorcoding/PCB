@@ -1,0 +1,63 @@
+"""The cases of tests/fanout_retry, run in the solver's Python (model.py needs scipy): model.assign replaced by a stand-in
+that answers by the limit it is given, so that "nothing in its time" is forced without a real solve. Prints one JSON
+line: the results."""
+import json, types
+
+from Tools.KiCadDesignTools.planning.fanout import data, model
+
+calls = []
+
+
+def stand_in(answers):
+    """model.assign as a stand-in: the i-th call gets answers[i] ((raw, info) or None for nothing)."""
+    def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, **kw):
+        calls.append(round(limit, 3))
+        a = answers[len(calls) - 1]
+        if a is None:
+            return None, {"status": 1, "message": "time limit", "seconds": limit, "vars": 1, "cons": 1}
+        return a
+    return assign
+
+
+def board(kinds):
+    B = types.SimpleNamespace(ref="U9", balls={n: types.SimpleNamespace(kind=k, r=0, c=i) for i, (n, k) in enumerate(kinds.items())})
+    B._ghosts = [n for n, k in kinds.items() if k == "nc"]
+    return B
+
+
+out = {}
+model._need_room = lambda B, raw: {}
+# 1. the placeholders' count: nothing at the limit, the retry (4 x) finds it
+calls.clear()
+model.assign = stand_in([None, ({"G1": {"layer": "L1", "site": [1, 1]}}, {"status": 0})])
+P = types.SimpleNamespace(solve={"unknown": "stop"})
+B = board({"G1": "nc"})
+out["retry"] = {"got": sorted(model._ghost_count(P, B, 2, 0.01, [], None, {}, [])), "limits": list(calls)}
+# 2. nothing at the limit nor at 4 x: the assign step stops, naming the solve
+calls.clear()
+model.assign = stand_in([None, None])
+try:
+    model._ghost_count(P, board({"G1": "nc"}), 2, 0.01, [], None, {}, [])
+    out["stop"] = None
+except data.FanError as e:
+    out["stop"] = {"limits": list(calls), "named": "_ghost_count" in str(e), "text": str(e)[:120]}
+# 3. the same with [solve] unknown = "go": None, said on the BGA
+calls.clear()
+model.assign = stand_in([None, None])
+B = board({"G1": "nc"})
+r = model._ghost_count(types.SimpleNamespace(solve={"unknown": "go"}), B, 2, 0.01, [], None, {}, [])
+out["go"] = {"got": r, "unknown": getattr(B, "_ghost_unknown", False), "limits": list(calls)}
+# 4. the placeholders' level stopped at its limit with a gap: once more, the better answer kept and recorded
+calls.clear()
+model._ghost_room = lambda P, B, raw, ghosts: ({}, [])
+model._pair_room = lambda B, raw: {}
+first = ({"G1": {"layer": "L1", "site": [1, 1]}, "G2": {"layer": None}}, {"status": 1, "message": "time limit", "seconds": 0.01,
+                                                                          "vars": 1, "cons": 1, "bound_out": 2})
+second = ({"G1": {"layer": "L1", "site": [1, 1]}, "G2": {"layer": "L4", "site": [2, 2]}}, {"status": 0, "message": "optimal",
+                                                                                          "seconds": 0.04, "vars": 1, "cons": 1, "bound_out": 2})
+model.assign = stand_in([first, second])
+B = board({"G1": "placeholder", "G2": "placeholder"})
+P = types.SimpleNamespace(solve={"unknown": "stop", "small_first": False}, cost={"tie_gain": 0, "layer": None, "ring": None})
+raw, lev = model.placeholders(P, B, {}, {"ties": [], "assign": {"coupled": []}, "share": 2}, {"placed": [], "plan": None}, 0.01)
+out["level"] = {"out": lev["out"], "status": lev["status"], "retry": lev.get("retry"), "limits": list(calls)}
+print(json.dumps(out))

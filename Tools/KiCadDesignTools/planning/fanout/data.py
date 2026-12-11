@@ -43,6 +43,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # required ones only (the others are tracks like any other, widened at the end as
                                      # without lanes), "all" every small supply (trial only: K244-K248)
     neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
+    unknown = "stop"                 # (issue 228) a solve the later steps hang on (the placeholders' count before the
+                                     # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
+                                     # assign step (exit 2, naming the solve), or "go" on without it (the product's
+                                     # capacitors.placeholders {"unknown": true}, a failure of its check)
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -677,7 +681,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "neck_by": "via",                                                              # issue 204
          "lanes": "must",                                                               # issue 211
          "plan": None,                                                                  # issue 204 part two
-         "neck_rounds": 3}                                                              # issue 204 part two (model.NECK_ROUNDS)
+         "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
+         "unknown": "stop"}                                                             # issue 228 (round 4 follow-up)
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1368,6 +1373,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] plan = %r (\"file\": fan_plan.toml beside this file, planning.fanout.plan)" % (fan_path, P.solve["plan"]))
     if P.solve.get("neck_by") not in ("via", "ball"):        # issue 204
         raise FanError("%s: [solve] neck_by = %r (\"via\" or \"ball\")" % (fan_path, P.solve.get("neck_by")))
+    if P.solve["unknown"] not in ("stop", "go"):            # issue 228 (round 4 follow-up)
+        raise FanError("%s: [solve] unknown = %r (\"stop\" or \"go\")" % (fan_path, P.solve["unknown"]))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up

@@ -912,6 +912,10 @@ def _build_bga(P, B, R):
                              "proven": L2["bound"] is not None and L2["bound"] <= len(ghosts) - len(g_left),
                              "status": "optimal" if L2["status"] == 0 else "time limit" if L2["status"] == 1 else L2["message"],
                              "seconds": L2["seconds"], "left": g_left}
+        if L2["bound"] is not None and L2["status"] != 0:    # issue 228 (round 4 follow-up): stopped short of its bound
+            S["placeholders"]["gap"] = max(0, L2["bound"] - S["placeholders"]["out"])
+        if "retry" in L2:
+            S["placeholders"]["retry"] = L2["retry"]
         if "least" in L2:                                    # issue 167: the second solve with the count fixed
             S["placeholders"]["least"] = L2["least"]
         if "room" in L2:                                     # issue 211 round 4: vias the placeholders' level may move
@@ -1329,6 +1333,16 @@ def verify(P, prod):
             say("the balls differ from the geometry")
             continue
         share = D["solve"]["share"]
+        # issue 228 (round 4 follow-up): a solve the later steps hung on that gave no answer, or the placeholders' level
+        # stopped at its time limit short of its bound (after its retry): listed, not passed silently
+        if ((D.get("capacitors") or {}).get("placeholders") or {}).get("unknown"):
+            say("the placeholders' count before the parts found nothing in its time ([solve] unknown = \"go\"): the "
+                "placeholders' watch and the via need were left out")
+        Ph_ = (D["solve"].get("placeholders") or {})
+        if Ph_.get("status") not in (None, "optimal") and not Ph_.get("proven"):
+            say("the placeholders' level stopped at its time limit: %s / %s out, bound %s (gap %s)%s" % (
+                Ph_.get("out"), Ph_.get("of"), Ph_.get("bound"), Ph_.get("gap"),
+                ", retried %s s" % Ph_["retry"]["limit"] if Ph_.get("retry") else ""))
         if B.cap_parts:                                           # issue 76
             verify_caps(B, D, say)
         ties = [t["balls"] for t in D.get("ties", [])]
