@@ -1971,6 +1971,17 @@ def _draw_bga(P, B, D, pick=False):
                         [x.ball] if "-" not in x.ball else [])
     # issue 76: the back-side capacitors (their stubs drawn, their pads and courtyards against the copper as drawn)
     cap_tracks, cap_rec = ([], None) if not D.get("capacitors") else _caps_drawn(B, D["capacitors"], segs, via_at, plan_via, problem)
+    for t_ in cap_tracks:                                    # issue 228 round 4: a stub's piece shorter than min_seg_k x
+        for i_, (a_, b_) in enumerate(zip(t_["pts"], t_["pts"][1:])):     # its width: the width it is long enough for
+            ln_ = math.hypot(b_[0] - a_[0], b_[1] - a_[1])   # (0.01 mm steps), not below the narrow width; else `short`
+            if ln_ < seg_k * t_["w"][i_] - 1e-6:
+                fit_ = max(mm(wn), math.floor(ln_ / seg_k * 100 + 1e-9) / 100.0)
+                if ln_ >= seg_k * fit_ - 1e-6 and fit_ < t_["w"][i_]:
+                    t_["w"][i_] = fit_
+                    fit_short[t_["ball"]] = fit_short.get(t_["ball"], 0) + 1
+                else:
+                    problem("short", "%s %s: a stub's segment of %.4f mm at %.4f wide (shortest allowed %.4f)" % (
+                        t_["layer"], t_["net"], ln_, t_["w"][i_], seg_k * t_["w"][i_]), t_["layer"], (gi(a_[0]), gi(a_[1])), [])
     # issue 173: the placeholders' plan against the copper as drawn (finding `plan`, as the fan-out check's item of the
     # name on the board): a planned via nearer to a track or via than the rules allow (any layer: its pad the
     # clearance, its hole the hole to copper); a dog-bone, tie, mesh dog-bone or link on the pad layer nearer to a planned
