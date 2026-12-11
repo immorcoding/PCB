@@ -714,6 +714,19 @@ def build(P, B):
     C.part_gap = cp.get("part_gap")                          # issue 229: the exact model (boxes, reindex)
     C.exact = C.part_gap is not None
     C.clr = clr
+    C.two_step = None                                        # issue 232: with part_gap, the parts in two steps (parts.py)
+    if C.exact:
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        C.two_step = parts.options(P)
+        C.grid4 = Grid(B)                                    # the occupancy grid of a quarter pitch (centres on its nodes)
+        C.nudge = C.two_step["nudge"] if C.two_step["nudge"] is not None else C.grid4.c / 2
+        C.via_r = via_r
+        seg_k = float(P.geo_rules.get("min_seg_k", data.MIN_SEG_K))     # issue 228 round 4: a piece's shortest
+        C.min_piece = lambda w, _k=seg_k: _k * w                             # segment, k x its width
+        C.topo = {}                                          # type -> step 1's counts
+        if cp.get("_notice"):                                # stub_max read as the reach
+            import sys
+            print("notice: %s" % cp["_notice"], file=sys.stderr)
     C.per_via = dict(cp["per_via"])                          # issue 220 (round 3): model.cap_fix's touching pads
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
@@ -753,6 +766,7 @@ def build(P, B):
     for e in edges:
         x, y = (e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
+    C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
     fixed = set()
     for f in B.cap_fixed:
         cells = G.poly_cells([tuple(p) for p in f["poly"]])
@@ -817,6 +831,9 @@ def build(P, B):
         rail_sites = {s: ns for s, ns in net_sites[c0["rail"]].items() if guard is None or set(ns) & guard}
         gsites = sites_of.get(c0["gnd"], {})
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
+        if C.two_step:                                       # issue 232: step 1 (topology), parts.py
+            return _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                             sites_near, site_xy, pinned, back)
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
         # judgement (forbidden sites, clearances), the squares and the edges of the cheapest ones that pass
         heaps = collections.defaultdict(list)                # key -> max-heap of (-cost, n, entry)
@@ -1095,7 +1112,11 @@ def build(P, B):
         C.members.append(members)
         make(t_i, members, T, prune)
     C.make = make
-    if C.exact:                                              # issue 229: the candidates per part capped; their clashes
+    if C.two_step:                                           # issue 232: step 2 and its feedback as lazy rows
+        C.lazy = True
+        if C.yields:
+            _yield_pairs(C, 0, keep)
+    elif C.exact:                                            # issue 229: the candidates per part capped; their clashes
         cap_cands(C, cp.get("cands_max") or CANDS_MAX)       # go into the placing model lazily (model.Lp.lazy)
         C.lazy = True
         if C.yields:
@@ -1107,6 +1128,148 @@ def build(P, B):
             if reg._in(a) or reg._in(b) or reg.clear_seg(a, b) < track_keep - EPS:
                 C.block_edges.add(e)
     return C
+
+
+def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near, site_xy,
+              pinned, back):
+    """Issue 232, step 1 (parts.py): the candidates of one type as (supply site, ground site, orientation, centre on the
+    quarter-pitch grid), pruned (parts.enumerate_type), each made a record as _judge has it at its grid position: its
+    stubs drawn there (parts.stub_path) for the forbidden sites (a stub's sites within the keep, its width and the
+    nudge's reach), its cells the courtyard shrunk by the nudge and the stubs' corridors. Kept in the round-robin order
+    until [caps] cands_max are made. C.topo[t_i]: raw, pareto, grounds, kept."""
+    import numpy as np
+    from Tools.KiCadDesignTools.planning.fanout import parts
+    cp, opts = P.caps, C.two_step
+    G = C.grid4
+    nudge = C.nudge
+    R_s = min(opts["reach_supply"], c0["within"]) if c0.get("within") is not None else opts["reach_supply"]
+    R_g = opts["reach_ground"]
+    w = opts["weights"]
+    is0603 = bool(data.pkg_keys({"0603": 1}, c0["lib"]))
+    turns = sorted({int(a) % 180 for a in data.cap_angles(P, c0["lib"]) if int(a) % 90 == 0} | ({45, 135} if not is0603 else set()))
+    shapes = {}
+    for base in turns:
+        for theta in (base, base + 180):
+            shapes[theta] = (_pad_box(c0["pads"]["rail"], theta, back), _pad_box(c0["pads"]["gnd"], theta, back),
+                             [place_vec(theta, back, *q) for q in c0["court"]])
+    rsites = sorted(s for s in rail_sites if s != BLK and s in site_xy)
+    rxy = np.array([site_xy[s] for s in rsites]) if rsites else np.zeros((0, 2))
+
+    def cover(S, theta, ox, oy):
+        """the supply sites under the supply pad (a bulk part's pad over two or four)"""
+        rp0 = shapes[theta][0]
+        s = site_xy[S]
+        near = rxy[(np.abs(rxy[:, 0] - s[0]) < 2.0) & (np.abs(rxy[:, 1] - s[1]) < 2.0)] if len(rxy) else rxy
+        out = np.zeros(len(ox))
+        for q in near:
+            dx, dy = q[0] - (ox + rp0.c[0]), q[1] - (oy + rp0.c[1])
+            lu, lv = dx * rp0.u[0] + dy * rp0.u[1], dx * rp0.v[0] + dy * rp0.v[1]
+            out += (np.abs(lu) <= rp0.hu - IN_MARGIN) & (np.abs(lv) <= rp0.hv - IN_MARGIN)
+        return out
+
+    def cost(theta, org, ds, dg):
+        rp0, gp0, _ = shapes[theta]
+        rp, gp = rp0.moved(org), gp0.moved(org)
+        c_ = _cost(P, rp, gp, rail_xy, depth, far_k) + P.cost["cap_stub"] * (w["supply"] * ds + w["ground"] * dg)
+        return round(c_ + (w["diag"] if theta % 90 else 0.0), 6)
+
+    blk = (getattr(B, "pad_blocks", None) or {}).get(c0["rail"])
+    if blk is not None:
+        rail_sites[BLK] = []
+    ctx = {"B": B, "G": G, "via_r": via_r, "keep": keep, "shapes": shapes, "rail_sites": rsites, "blk": blk, "gsites": set(gsites),
+           "site_xy": site_xy, "sites_near": sites_near, "R_s": R_s, "R_g": R_g, "in_pad": cp["in_pad"], "opts": opts, "cost": cost,
+           "cover": cover}
+    order, st = parts.enumerate_type(ctx)
+    n_max = opts["cands_max"]
+    made = 0
+    min_piece = C.min_piece
+    ext = keep + nudge * math.sqrt(2.0)                      # a stub's sites: the keep, its width, the nudge's reach
+    for cst, theta, org, S, S2, ds, dg in order:
+        if made >= n_max:
+            break
+        rp0, gp0, court0 = shapes[theta]
+        rp, gp = rp0.moved(org), gp0.moved(org)
+        court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
+        w0 = wt[0]
+        if S == BLK:
+            kind, rpath = "block", None
+        else:
+            kind, rpath = parts.stub_path(rp, site_xy[S], via_r, OVERLAP, IN_MARGIN, min_piece(w0))
+        gkind, gpath = parts.stub_path(gp, site_xy[S2], via_r, OVERLAP, IN_MARGIN, min_piece(w0))
+        L, glen = parts.outside_len(rpath, rp), parts.outside_len(gpath, gp)
+        rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen, wt, keep, clr,
+                     sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites, far_k)
+        if rec is None:
+            continue
+        for net, path in ((T["rail"], rpath), (T["gnd"], gpath)):
+            if not path:
+                continue
+            xs, ys = [p[0] for p in path], [p[1] for p in path]
+            m_ = ext + rec["width"]
+            for q in sites_near(min(xs) - m_, min(ys) - m_, max(xs) + m_, max(ys) + m_):
+                if any(seg_pt(site_xy[q], tuple(a), tuple(b)) < ext + rec["width"] / 2 - EPS for a, b in zip(path, path[1:])):
+                    al = rec["forbid"].get(q)
+                    rec["forbid"][q] = frozenset({net} if al is None else set(al) & {net})
+        if net_bad(rec, S, S2, T, pinned):
+            why["its own via or a pinned ball's site closed by its stub"] += 1
+            continue
+        if S == BLK:
+            rec["rail"]["site"] = None
+            rec["block"] = True
+        if near_block(B, rec["boxes"], {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}, clr,
+                      [(k, rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]) is not None:
+            why[NEAR_BLOCK] += 1
+            continue
+        if C.yields and _yield_cut(C, rec, keep) is not None:
+            why[YIELD_SPLIT] += 1
+            continue
+        if rec["ring"] and cp["rings"] == "ban":
+            why["in the outer signal rings"] += 1
+            continue
+        rec["court_box"] = rect_of(court) or _envelope(rp, gp)
+        rec["crt_box"] = _crt_box(c0, theta, back, org)
+        rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
+        if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
+            why["another part's courtyard"] += 1
+            continue
+        vias = [(rec[k]["path"], site_xy[tuple(rec[k]["site"])]) for k in ("rail", "gnd") if rec[k]["path"] and rec[k]["site"] is not None]
+        cells = parts.cells_of(G, rec["crt_box"], vias, nudge, via_r + clr)
+        if cells is None:
+            why["outside the grid"] += 1
+            continue
+        rec["cells"] = cells
+        rec["edges"] = _edges(rec, *C._edge_ctx)
+        tch = _touch(rec, T, site_xy, via_r)
+        if tch:
+            rec["touch"] = tch
+        if rec["rail"]["site"] is not None:                  # its net's via sites under the pad (a bulk part's)
+            cv_ = [q for q in rail_sites if q != BLK and q in site_xy and rp.inside(site_xy[q], -IN_MARGIN)]
+            if len(cv_) > 1:
+                rec["covers"] = sorted(cv_)
+        rec["cost"] = cst                                    # step 1's cost (reach weighted, far, rings, 45 degrees)
+        rec["reach"] = {"rail": round(ds, 4), "gnd": round(dg, 4)}
+        rec["type"] = t_i
+        rec["gap"] = data.gap_of(cp["gap"], c0["lib"])
+        rec["part_gap"] = C.part_gap
+        rec["id"] = len(C.cands)
+        C.cands.append(rec)
+        T["cands"].append(rec["id"])
+        made += 1
+    C.topo[t_i] = dict(st, kept=made)
+    if not T["cands"]:
+        text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or ("no position within reach (%d raw)" % st["raw"])
+        for r in T["refs"]:
+            C.none[r] = text
+
+
+def net_bad(rec, S, S2, T, pinned):
+    """Issue 232: after a stub's sites were closed, its own vias still open to their nets and no pinned ball's site
+    closed to its ball."""
+    if S != BLK and T["rail"] not in rec["forbid"].get(S, {T["rail"]}) and not T.get("signal"):
+        return True
+    if T["gnd"] not in rec["forbid"].get(S2, {T["gnd"]}):
+        return True
+    return any(q in pinned and pinned[q][1] not in al for q, al in rec["forbid"].items())
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"

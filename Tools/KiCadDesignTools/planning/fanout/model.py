@@ -260,12 +260,15 @@ class Lp:
         st["calls"] += 1
         n_ = 0
         t_end = time.time() + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this
-        while n_ < LAZY_ROUNDS:
+        while n_ < getattr(self, "lazy_rounds", LAZY_ROUNDS):    # (issue 232: [caps] rounds_max)
             rows = lazy(x)
             if not rows:
                 break
-            for terms in rows:
-                self.con(terms, -INF, 1.0)
+            for terms in rows:                               # a list of terms ("at most one") or (terms, hi) (issue 232)
+                if isinstance(terms, tuple):
+                    self.con(terms[0], -INF, terms[1])
+                else:
+                    self.con(terms, -INF, 1.0)
             st["rows"] += len(rows)
             n_ += 1
             left = t_end - time.time()
@@ -966,6 +969,9 @@ def cap_fix(C, chosen):
     "closed": {site: frozenset(nets it may hold)}, "layer": the capacitors' copper layer, "blocked": {edge} of that
     layer no track may take}."""
     fix = {"must": set(), "closed": {}, "layer": C.layer, "blocked": set()}
+    if getattr(C, "two_step", None):                         # issue 232: the chosen parts with their settled geometry
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        parts.realise(C, list(chosen))
     for k in chosen:
         r = C.cands[k]
         T = C.types[r["type"]]
@@ -1897,6 +1903,9 @@ def _lazy_hooks(M, C, cv, forced=()):
     clashing pairs of a solution's parts (caps.lazy_clashes) each become a clique row of the two parts' types' candidates
     round them (caps.lazy_clique); still clashing after the rounds, the lighter of two (not a forced one) is taken out."""
     from Tools.KiCadDesignTools.planning.fanout import caps as caps_
+    if getattr(C, "two_step", None):                        # issue 232: step 2 (geometry) and its feedback
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        return parts.hooks(M, C, cv, forced)
     by_type = collections.defaultdict(list)
     for k in cv:
         by_type[C.cands[k]["type"]].append(k)
@@ -3578,6 +3587,8 @@ def cap_json(C, k):
     for k_ in ("crt", "covers"):                             # issue 229: the courtyard itself, a pad over several vias
         if k_ in r:
             out[k_] = [list(p) for p in r[k_]]
+    if "moved" in r:                                         # issue 232: how far step 2 moved it
+        out["moved"] = r["moved"]
     for side in ("rail", "gnd"):
         out[side] = dict(r[side], box=box(r["boxes"][side]))
     return out
@@ -3593,6 +3604,9 @@ def cap_result(P, B, C, rec, raw):
     placing model stopped at its limit). A type without any candidate: "site" with what took its positions."""
     rec = rec or {"chosen": [], "given": {}, "ban_for": {}, "rounds": [], "baseline": None, "seconds": 0.0}
     chosen = list(rec["chosen"])
+    if getattr(C, "two_step", None):                         # issue 232: the placed parts as settled (step 2)
+        from Tools.KiCadDesignTools.planning.fanout import parts
+        parts.realise(C, chosen)
     given = {int(k): n for k, n in rec["given"].items()}
     ban_for = {int(k): n for k, n in rec["ban_for"].items()}
     vias = {}
@@ -3683,6 +3697,8 @@ def cap_result(P, B, C, rec, raw):
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if "diagonal" in rec:                                    # issue 220
         out["diagonal"] = rec["diagonal"]
+    if getattr(C, "two_step", None):                         # issue 232: step 1's counts per part, step 2's, the feedback
+        out["two_step"] = _two_step_report(P, C, chosen, cand_ref)
     if getattr(C, "exact", False):                           # issue 229
         out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
         out["clash"] = dict(getattr(C, "index_stats", None) or {}, lazy=getattr(C, "lazy_total", None), cap=getattr(C, "cap_stats", None))
@@ -3709,6 +3725,38 @@ def cap_result(P, B, C, rec, raw):
             if d["why"] == "ball":
                 d["text"] += " (%d position%s of its type banned for balls)" % (n, "" if n == 1 else "s")
     return out
+
+
+def _two_step_report(P, C, chosen, cand_ref):
+    """Issue 232: per type step 1's counts (raw, after the Pareto pick, after grounds_max, kept) with their min / median /
+    max over the parts; per placed part its sites, orientation, both reach distances (grid and final) and how far step 2
+    moved it; the feedback (rows, sizes, parts taken out) and step 2's solves; the stubs drawn (median / max, supply and
+    ground: the length outside the pad, and the pad edge to via edge distance)."""
+    def mmm(v):
+        v = sorted(v)
+        return {"min": v[0], "median": v[len(v) // 2], "max": v[-1]} if v else {}
+    per = {k: [] for k in ("raw", "pareto", "grounds", "kept")}
+    for t_i, T in enumerate(C.types):
+        st = C.topo.get(t_i) or {"raw": 0, "pareto": 0, "grounds": 0, "kept": 0}
+        for _ in T["refs"]:
+            for k in per:
+                per[k].append(st.get(k, 0))
+    placed = []
+    for k in sorted(chosen, key=lambda k: data._ref_key(cand_ref.get(k, "?"))):
+        r = C.cands[k]
+        g = r.get("_grid") or r
+        placed.append({"ref": cand_ref.get(k, "?"), "rail": r["rail"]["site"], "gnd": r["gnd"]["site"], "theta": r["theta"],
+                       "reach_grid": g.get("reach"), "reach": {x: r[x].get("reach") for x in ("rail", "gnd")},
+                       "kinds": [r["rail"]["kind"], r["gnd"]["kind"]], "moved": r.get("moved", 0.0)})
+    stubs = {x: sorted(r[x]["len"] for r in (C.cands[k] for k in chosen) if r[x]["kind"] == "stub") for x in ("rail", "gnd")}
+    edge = {x: sorted(r[x].get("reach") or 0.0 for r in (C.cands[k] for k in chosen) if r[x]["kind"] == "stub") for x in ("rail", "gnd")}
+    med = lambda v: (round(v[len(v) // 2], 3), round(v[-1], 3)) if v else None
+    return {"per_part": {k: mmm(v) for k, v in per.items()}, "options": dict(C.two_step, nudge=C.nudge),
+            "feedback": dict(getattr(C, "feedback", None) or {}), "settle": dict(getattr(C, "settle_stats", None) or {}),
+            "placed": placed, "moved": sum(1 for p in placed if p["moved"] > 1e-6),
+            "stub": {"rail": {"n": len(stubs["rail"]), "median_max": med(stubs["rail"]), "edge_median_max": med(edge["rail"])},
+                     "gnd": {"n": len(stubs["gnd"]), "median_max": med(stubs["gnd"]), "edge_median_max": med(edge["gnd"])}},
+            "notice": P.caps.get("_notice")}
 
 
 def _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for):

@@ -1,0 +1,948 @@
+"""Issue 232: back-side parts under a BGA in two steps, like the tracks (topology, then geometry).
+
+Step 1, topology (`enumerate_type`, called by caps.build for each type when [caps] part_gap is written): a candidate is
+(supply via site, ground via site, orientation, body centre on the occupancy grid of a quarter pitch). It is valid when,
+with the body there, the supply pad is within reach_supply of its site and the ground pad within reach_ground of its
+site: the Euclidean distance from the pad to the via's copper (pad edge to via edge, 0 when the via overlaps the pad;
+`reach`). No stub is generated or boxed for the choice. Orientations 0 / 90 (+ 180: both polarities); 45 / 135 only for
+two sites diagonal to each other (never an 0603). Pruned in three steps (enumerated with numpy over the grid offsets):
+(1) per (supply site, ground site, orientation) the non-dominated centres, at most two: the supply pad on / nearest its
+via, and the ground pad on / nearest its via; (2) per supply site the `grounds_max` cheapest ground sites; (3) per part
+round-robin over the supply sites (each site's cheapest first) up to `cands_max`. The record a candidate becomes is
+caps._judge's, at the grid position; its `cells` are the occupancy grid's squares its courtyard shrunk by `nudge` meets,
+and a stub's thin corridor from the pad to its via (the last via_r + clearance before the via left out: stubs of one
+net into one shared via may meet there). The placing model allows one part per square (cell rows).
+
+Step 2, geometry (`settle`): for the chosen parts, orientations fixed, each centre free within +-nudge; per cluster an
+LP (scipy linprog, in-process): each pad within reach of its via (octagonal norm), courtyards apart (CRT_MIN, along the
+face axis that separates them best at the grid positions), pads part_gap apart, a stub's points the stub's half width
+outside another part's courtyard (a shared via's own end left out) and the clearance plus the width from another net's
+stub, pads keep from every via site a via of another net may stand on, a courtyard round no such site. Objective: least
+move, then least stub length (supply weighted), then parts of one orientation in one row aligned. The stubs are then
+drawn from the final coordinates (`stub_path`: one straight or 45 degree piece from a point inside the pad where there is
+one, else straight + 45 from its centre) and everything is judged exactly (`exact`).
+
+Feedback (`hooks`, model.Lp.solve's lazy rows): an LP with no solution is solved again with slack on every row; the
+parts with slack name a set that is then made a valid one (grown through its neighbours until it has no solution by
+itself, then cut down while it still has none) and becomes one row "not all of these together"; an exact clash is a row
+for its two parts (or for one part alone). At most [caps] rounds_max rounds per solve; what is left is taken out (the
+lightest first). `realise` applies a settled geometry to the records the main model and the product read.
+"""
+import collections, math
+
+from Tools.KiCadDesignTools.planning.fanout import data
+
+EPS = 1e-9
+REACH_SUPPLY = 0.8      # mm, default [caps] reach_supply: the official boards' supply stubs (pad edge to via edge) up to 0.8
+REACH_GROUND = 1.3      # mm, default [caps] reach_ground: their ground stubs up to 1.3 (tmp/l6gnd)
+CANDS_MAX = 60          # default [caps] cands_max: candidates kept per part (round-robin over its supply sites)
+GROUNDS_MAX = 6         # default [caps] grounds_max: ground sites kept per supply site (the cheapest)
+ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
+WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 2.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
+                                                        # units) and, diag, [cost] units per part at 45 degrees
+MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
+MARGIN = 1e-4           # mm, every separation row of step 2 keeps this much more than its rule (rounding to 0.1 um)
+
+
+# ---------------------------------------------------------------------------------------------------- small geometry
+def box_reach(box, p, via_r):
+    """The distance from a pad (Box) to a via's copper at p: pad edge to via edge, 0 when they overlap."""
+    return max(0.0, box.dist(p) - via_r)
+
+
+def stub_path(box, via, via_r, overlap, in_margin, min_piece):
+    """The connection of a pad (Box) to its via at `via`: ("in", None) the via's centre in the pad; ("touch", None) the
+    via's copper over a straight part of the pad's edge by `overlap`; else ("stub", path): one straight or 45 degree
+    piece from the point inside the pad nearest its centre from which the via lies in one of the 8 directions, else from
+    the pad's centre straight then 45 (or 45 then straight; the order whose pieces are all at least min_piece, else the
+    one whose shortest is longest). Points rounded to 0.1 um, a 45 degree piece exactly 45 degrees."""
+    if box.inside(via, -in_margin):
+        return "in", None
+    if box.dist(via) <= via_r - overlap + EPS and box.touch_ok(via):
+        return "touch", None
+    best = None
+    c = box.c
+    for d in ((1, 0), (0, 1), (1, 1), (1, -1)):
+        n = math.hypot(*d)
+        u = (d[0] / n, d[1] / n)
+        # the line through the via along u: points via + t u; the part inside the pad (shrunk by 1 um)
+        lo, hi = -1e9, 1e9
+        ok = True
+        for ax, h in ((box.u, box.hu), (box.v, box.hv)):
+            h = h - 0.001
+            a0 = (via[0] - c[0]) * ax[0] + (via[1] - c[1]) * ax[1]
+            du = u[0] * ax[0] + u[1] * ax[1]
+            if abs(du) < 1e-12:
+                if abs(a0) > h:
+                    ok = False
+                    break
+                continue
+            t1, t2 = (-h - a0) / du, (h - a0) / du
+            lo, hi = max(lo, min(t1, t2)), min(hi, max(t1, t2))
+        if not ok or lo > hi:
+            continue
+        t0 = (c[0] - via[0]) * u[0] + (c[1] - via[1]) * u[1]    # the point of the line nearest the centre, clipped
+        t = min(max(t0, lo), hi)
+        p = (via[0] + t * u[0], via[1] + t * u[1])
+        dc = math.hypot(p[0] - c[0], p[1] - c[1])
+        if best is None or dc < best[0] - 1e-9:
+            best = (dc, p, d)
+    straight = None
+    if best is not None:
+        _, p, d = best
+        if d[0] and d[1]:                                    # exactly 45 degrees on the 0.1 um grid
+            q = round(abs(p[0] - via[0]), 4)
+            p = (round(via[0] + math.copysign(q, p[0] - via[0]), 4), round(via[1] + math.copysign(q, p[1] - via[1]), 4))
+        elif d[0]:
+            p = (round(p[0], 4), round(via[1], 4))
+        else:
+            p = (round(via[0], 4), round(p[1], 4))
+        v = (round(via[0], 4), round(via[1], 4))
+        straight = [p, v]
+        if math.hypot(p[0] - v[0], p[1] - v[1]) >= min_piece - 1e-9:
+            return "stub", straight
+    a = (round(c[0], 4), round(c[1], 4))
+    v = (round(via[0], 4), round(via[1], 4))
+    dx, dy = v[0] - a[0], v[1] - a[1]
+    m = round(min(abs(dx), abs(dy)), 4)
+    sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+    if abs(dx) > abs(dy):
+        first = [(round(a[0] + sx * (abs(dx) - m), 4), a[1])]
+    else:
+        first = [(a[0], round(a[1] + sy * (abs(dy) - m), 4))]
+    second = [(round(a[0] + sx * m, 4), round(a[1] + sy * m, 4))]
+    opts = [[a] + first + [v], [a] + second + [v]]
+    short = lambda path: min(math.hypot(q[0] - p_[0], q[1] - p_[1]) for p_, q in zip(path, path[1:]))
+    opts = [o for o in opts if all(math.hypot(q[0] - p_[0], q[1] - p_[1]) > 1e-6 for p_, q in zip(o, o[1:]))] or [[a, v]]
+    opts.sort(key=lambda path: (short(path) < min_piece - 1e-9, -short(path)))
+    if straight is not None and short(opts[0]) < min_piece - 1e-9:
+        return "stub", straight                              # nothing better: the straight piece (narrowed later)
+    return "stub", opts[0]
+
+
+def outside_len(path, box):
+    """The length of a stub outside its pad."""
+    if not path:
+        return 0.0
+    tot = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
+    return max(0.0, tot - sum(box.inside_len(a, b) for a, b in zip(path, path[1:])))
+
+
+def cut_path(path, end, cut):
+    """The stub's points with its last `cut` before `end` (its via) left out (None when nothing is left)."""
+    if not path or len(path) < 2:
+        return None
+    out = [tuple(path[0])]
+    for a, b in zip(path, path[1:]):
+        da, db = math.hypot(a[0] - end[0], a[1] - end[1]), math.hypot(b[0] - end[0], b[1] - end[1])
+        if da <= cut + EPS:
+            break
+        if db < cut:
+            t = (da - cut) / max(da - db, EPS)
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+            break
+        out.append(tuple(b))
+    return out if len(out) > 1 else None
+
+
+# ---------------------------------------------------------------------------------------------------- step 1
+def options(P):
+    """The [caps] values of issue 232 with their defaults: reach_supply, reach_ground, nudge (None: half the grid's step),
+    cands_max, grounds_max, rounds_max, weights."""
+    cp = P.caps
+    w = dict(WEIGHTS, **(cp.get("weights") or {}))
+    return {"reach_supply": cp.get("reach_supply") if cp.get("reach_supply") is not None else REACH_SUPPLY,
+            "reach_ground": cp.get("reach_ground") if cp.get("reach_ground") is not None else REACH_GROUND,
+            "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
+            "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w}
+
+
+def _vreach(cx, cy, box0, s, via_r):
+    """numpy: the pad box0 (at the footprint's origin 0) moved to the origins (cx, cy) arrays: its box distance to the
+    point s (raw, without via_r) and whether s is inside (by in_margin later)."""
+    import numpy as np
+    dx = s[0] - (cx + box0.c[0])
+    dy = s[1] - (cy + box0.c[1])
+    lu = dx * box0.u[0] + dy * box0.u[1]
+    lv = dx * box0.v[0] + dy * box0.v[1]
+    eu = np.maximum(np.abs(lu) - box0.hu, 0.0)
+    ev = np.maximum(np.abs(lv) - box0.hv, 0.0)
+    return np.hypot(eu, ev), lu, lv
+
+
+def enumerate_type(ctx):
+    """Step 1 for one type. ctx: dict with B, G (the quarter-pitch Grid), via_r, keep, shapes {theta: (rp0, gp0,
+    court0)}, diag (the turns at 45 degrees), rail_sites [site] (no pad block), blk (the rail's pad block or None),
+    gsites {site}, site_xy, sites_near, R_s, R_g, in_pad, opts, cost(rp, gp, ds, dg, diag) -> float, in_margin.
+    -> (ordered [(cost, theta, org, S, S2, ds, dg)] in the round-robin order), stats {raw, pareto, grounds}."""
+    import numpy as np
+    B, G, via_r, keep = ctx["B"], ctx["G"], ctx["via_r"], ctx["keep"]
+    site_xy, gsites = ctx["site_xy"], ctx["gsites"]
+    R_s, R_g = ctx["R_s"], ctx["R_g"]
+    c = G.c
+    raw = 0
+    picked = []                                              # (S, S2, theta, ox, oy, ds, dg)
+    gnd_list = sorted(gsites)
+    gxy = {g: site_xy[g] for g in gnd_list if g in site_xy}
+
+    def pick(S, S2, theta, ox, oy, ds, dg, tie1, tie2):
+        """at most two of these (numpy arrays of the valid origins): (ds, dg, tie) first and (dg, ds, tie) first"""
+        out = set()
+        for keys in ((tie1, dg, ds), (tie2, ds, dg)):        # np.lexsort sorts by the last key first
+            i = int(np.lexsort(keys)[0])
+            out.add(i)
+        for i in sorted(out):
+            picked.append((S, S2, theta, round(float(ox[i]), 4), round(float(oy[i]), 4), float(ds[i]), float(dg[i])))
+
+    for theta in sorted(ctx["shapes"]):
+        rp0, gp0, _ = ctx["shapes"][theta]
+        is_diag = theta % 90 != 0
+        span = lambda b, R: max(abs(b.u[0]) * b.hu + abs(b.v[0]) * b.hv, abs(b.u[1]) * b.hu + abs(b.v[1]) * b.hv) + R + via_r
+        ext = span(rp0, R_s)
+        n = int(math.ceil(ext / c)) + 1
+        off = np.arange(-n, n + 1)
+        OX, OY = np.meshgrid(off, off)
+        OX, OY = OX.ravel(), OY.ravel()
+        gext = math.hypot(gp0.c[0] - rp0.c[0], gp0.c[1] - rp0.c[1]) + ext + span(gp0, R_g) + c
+        for S in ctx["rail_sites"]:
+            s = site_xy[S]
+            i0 = round((s[0] - rp0.c[0] - G.x0) / c)
+            j0 = round((s[1] - rp0.c[1] - G.y0) / c)
+            ox = G.x0 + (i0 + OX) * c
+            oy = G.y0 + (j0 + OY) * c
+            dr, _, _ = _vreach(ox, oy, rp0, s, via_r)
+            ds = np.maximum(dr - via_r, 0.0)
+            ok = ds <= R_s + 1e-9
+            if not ctx["in_pad"]:                            # a via's centre in the pad only with [caps] in_pad
+                ok &= dr > 1e-12
+            dgs, _, _ = _vreach(ox, oy, gp0, s, via_r)       # its own via clear of the other pad
+            ok &= dgs >= keep - 1e-9
+            if not ok.any():
+                continue
+            ox, oy, ds, dr = ox[ok], oy[ok], ds[ok], dr[ok]
+            cen_s = dr                                       # tie: the pad centred on its via
+            for S2 in ctx["sites_near"](s[0] - gext, s[1] - gext, s[0] + gext, s[1] + gext):
+                if S2 not in gxy or S2 == S:
+                    continue
+                g = gxy[S2]
+                if is_diag:                                  # 45 degrees only for two sites diagonal to each other
+                    ax, ay = abs(g[0] - s[0]), abs(g[1] - s[1])
+                    if ax < 1e-6 or abs(ax - ay) > 1e-6:
+                        continue
+                dgr, _, _ = _vreach(ox, oy, gp0, g, via_r)
+                dg = np.maximum(dgr - via_r, 0.0)
+                okg = dg <= R_g + 1e-9
+                if not ctx["in_pad"]:
+                    okg &= dgr > 1e-12
+                drg, _, _ = _vreach(ox, oy, rp0, g, via_r)   # the ground via clear of the supply pad
+                okg &= drg >= keep - 1e-9
+                m = int(okg.sum())
+                if not m:
+                    continue
+                raw += m
+                cen = np.hypot(ox + rp0.c[0] - s[0], oy + rp0.c[1] - s[1]) + np.hypot(ox + gp0.c[0] - g[0], oy + gp0.c[1] - g[1])
+                pick(S, S2, theta, ox[okg], oy[okg], ds[okg], dg[okg], cen[okg] - 1e-3 * ctx["cover"](S, theta, ox[okg], oy[okg]),
+                     cen[okg])
+    blk = ctx.get("blk")
+    if blk is not None:                                      # issue 196 part 2: the supply pad on its pad block
+        reg, mg = blk["region"], blk["margin"]
+        x0, y0, x1, y1 = reg.box
+        for theta in sorted(ctx["shapes"]):
+            rp0, gp0, _ = ctx["shapes"][theta]
+            if theta % 90:
+                continue
+            i0, i1 = int(math.floor((x0 - rp0.c[0] - G.x0) / c)), int(math.ceil((x1 - rp0.c[0] - G.x0) / c))
+            j0, j1 = int(math.floor((y0 - rp0.c[1] - G.y0) / c)), int(math.ceil((y1 - rp0.c[1] - G.y0) / c))
+            org = []
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    o = (G.x0 + i * c, G.y0 + j * c)
+                    if all(reg.contains(q, mg) for q in rp0.moved(o).corners()):
+                        org.append(o)
+            if not org:
+                continue
+            ox = np.array([o[0] for o in org])
+            oy = np.array([o[1] for o in org])
+            gext = math.hypot(gp0.c[0], gp0.c[1]) + max(gp0.hu, gp0.hv) + R_g + via_r + c
+            for S2 in ctx["sites_near"](x0 - gext, y0 - gext, x1 + gext, y1 + gext):
+                if S2 not in gxy:
+                    continue
+                g = gxy[S2]
+                dgr, _, _ = _vreach(ox, oy, gp0, g, via_r)
+                dg = np.maximum(dgr - via_r, 0.0)
+                drg, _, _ = _vreach(ox, oy, rp0, g, via_r)
+                okg = (dg <= R_g + 1e-9) & (drg >= keep - 1e-9)
+                m = int(okg.sum())
+                if not m:
+                    continue
+                raw += m
+                zero = np.zeros(m)
+                cen = np.hypot(ox[okg] + gp0.c[0] - g[0], oy[okg] + gp0.c[1] - g[1])
+                pick(BLK, S2, theta, ox[okg], oy[okg], zero, dg[okg], cen, cen)
+    # the cost of each picked one; (2) per supply site the grounds_max cheapest ground sites; (3) round-robin
+    rows = []
+    for S, S2, theta, x, y, ds, dg in picked:
+        rows.append((ctx["cost"](theta, (x, y), ds, dg), theta, (x, y), S, S2, ds, dg))
+    by_s = collections.defaultdict(list)
+    for r in rows:
+        by_s[r[3]].append(r)
+    gm = ctx["opts"]["grounds_max"]
+    kept = {}
+    for S, rs in by_s.items():
+        best = {}
+        for r in rs:
+            best[r[4]] = min(best.get(r[4], 1e18), r[0])
+        keep_g = set(sorted(best, key=lambda g: (best[g], g))[:gm])
+        kept[S] = sorted((r for r in rs if r[4] in keep_g), key=lambda r: (r[0], r[5] + r[6], r[1], r[2]))
+    order = sorted(kept, key=lambda S: (kept[S][0][0], str(S)))
+    out = []
+    i = 0
+    while True:
+        got = False
+        for S in order:
+            if i < len(kept[S]):
+                out.append(kept[S][i])
+                got = True
+        if not got:
+            break
+        i += 1
+    return out, {"raw": raw, "pareto": len(rows), "grounds": len(out)}
+
+
+BLK = (-99, -99)        # caps.BLK: the "rail site" of a part whose supply pad stands on its pad block
+
+
+def cells_of(G, crt_box, paths, nudge, cut):
+    """Step 1's squares of a candidate: those its courtyard shrunk by nudge meets, and each stub's thin corridor (its
+    piece outside the last `cut` before its via): [(path, via)] -> sorted list, None when it leaves the grid."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    b = caps.Box(crt_box.c, crt_box.u, crt_box.v, max(crt_box.hu - nudge, 0.01), max(crt_box.hv - nudge, 0.01))
+    axis = abs(b.u[0] * b.v[0] + b.u[1] * b.v[1]) < 1e-9 and (abs(b.u[0]) < 1e-9 or abs(b.u[1]) < 1e-9)
+    cells = G.poly_cells(b.corners(), b if axis else None)
+    if cells is None:
+        return None
+    out = set(cells)
+    for path, via in paths:
+        pts = cut_path(path, via, cut)
+        if not pts:
+            continue
+        for a, q in zip(pts, pts[1:]):
+            sc = G.seg_cells(a, q, 0.002)
+            if sc is None:
+                return None
+            out |= set(sc)
+    return sorted(out)
+
+
+# ---------------------------------------------------------------------------------------------------- step 2
+class Part:
+    """One chosen candidate in step 2: its grid geometry and what moves with it."""
+    __slots__ = ("k", "rec", "boxes", "crt", "env", "vias", "nets", "paths", "width")
+
+
+def _part(C, k):
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    r = C.cands[k].get("_grid") or C.cands[k]
+    p = Part()
+    p.k, p.rec = k, r
+    p.boxes = r["boxes"]
+    p.crt = r["crt_box"]
+    p.env = r.get("court_box") or caps._envelope(r["boxes"]["rail"], r["boxes"]["gnd"])
+    p.width = r["width"]
+    p.nets = {"rail": r["rail"]["net"], "gnd": r["gnd"]["net"]}
+    p.vias = {role: (tuple(C.site_xy[tuple(r[role]["site"])]) if r[role]["site"] is not None and tuple(r[role]["site"]) in C.site_xy
+                     else None) for role in ("rail", "gnd")}
+    p.paths = {role: [tuple(q) for q in r[role]["path"]] if r[role]["path"] else None for role in ("rail", "gnd")}
+    return p
+
+
+def _dirs(*boxes, diag=True):
+    """Unit directions: the axes of the boxes (both signs) and, with diag, their diagonals."""
+    out = []
+    for b in boxes:
+        for a in (b.u, b.v):
+            out += [a, (-a[0], -a[1])]
+            if diag:
+                for s in (1, -1):
+                    d = (a[0] + s * (-a[1]), a[1] + s * a[0])
+                    n = math.hypot(*d)
+                    out += [(d[0] / n, d[1] / n), (-d[0] / n, -d[1] / n)]
+    uniq = []
+    for d in out:
+        if not any(abs(d[0] - e[0]) < 1e-9 and abs(d[1] - e[1]) < 1e-9 for e in uniq):
+            uniq.append(d)
+    return uniq
+
+
+def _apart_rows(A, B_, dirs, need):
+    """Rows keeping two point sets apart along the direction that separates them best at d = 0. A, B_: [(point,
+    mover)] (mover a part index or None). -> (sep0 along it, [(terms {mover: (cx, cy)}, lo)]): sum of terms . d >= lo."""
+    best = None
+    for n in dirs:
+        s = min(n[0] * b[0] + n[1] * b[1] for b, _ in B_) - max(n[0] * a[0] + n[1] * a[1] for a, _ in A)
+        if best is None or s > best[0] + 1e-12:
+            best = (s, n)
+    s0, n = best
+    rows = []
+    for a, ma in A:
+        for b, mb in B_:
+            gap = (n[0] * b[0] + n[1] * b[1]) - (n[0] * a[0] + n[1] * a[1])
+            terms = collections.defaultdict(lambda: [0.0, 0.0])
+            if mb is not None:
+                terms[mb][0] += n[0]
+                terms[mb][1] += n[1]
+            if ma is not None:
+                terms[ma][0] -= n[0]
+                terms[ma][1] -= n[1]
+            terms = {m: tuple(v) for m, v in terms.items() if abs(v[0]) > 1e-12 or abs(v[1]) > 1e-12}
+            rows.append((terms, need - gap))
+    return s0, rows
+
+
+def _box_pts(b, m):
+    return [(q, m) for q in b.corners()]
+
+
+def _reach_rows(box, via, R, m):
+    """A pad within R of its via's centre (box distance), octagonal norm: |lu| <= hu + R, |lv| <= hv + R, |lu| + |lv| <=
+    hu + hv + sqrt(2) R, with l the via in the pad's frame (moving with part m: l = l0 - d . axis). -> rows as
+    _apart_rows ((terms, lo): terms . d >= lo)."""
+    l0u = (via[0] - box.c[0]) * box.u[0] + (via[1] - box.c[1]) * box.u[1]
+    l0v = (via[0] - box.c[0]) * box.v[0] + (via[1] - box.c[1]) * box.v[1]
+    rows = []
+    # s * (l0u - d.u) <= hu + R  ->  s * d.u >= s * l0u - hu - R
+    for s in (1, -1):
+        rows.append(({m: (s * box.u[0], s * box.u[1])}, s * l0u - box.hu - R))
+        rows.append(({m: (s * box.v[0], s * box.v[1])}, s * l0v - box.hv - R))
+    for su in (1, -1):
+        for sv in (1, -1):
+            cx = su * box.u[0] + sv * box.v[0]
+            cy = su * box.u[1] + sv * box.v[1]
+            rows.append(({m: (cx, cy)}, su * l0u + sv * l0v - box.hu - box.hv - math.sqrt(2.0) * R))
+    return rows
+
+
+def _site_near(C, p, r):
+    """The via sites within r of p (C.site_xy, a bucket index built once)."""
+    idx = getattr(C, "_sidx", None)
+    if idx is None:
+        idx = collections.defaultdict(list)
+        for s, (x, y) in C.site_xy.items():
+            idx[int(math.floor(x)), int(math.floor(y))].append(s)
+        C._sidx = idx
+    out = []
+    for i in range(int(math.floor(p[0] - r)), int(math.floor(p[0] + r)) + 1):
+        for j in range(int(math.floor(p[1] - r)), int(math.floor(p[1] + r)) + 1):
+            for s in idx.get((i, j), ()):
+                q = C.site_xy[s]
+                if math.hypot(q[0] - p[0], q[1] - p[1]) <= r:
+                    out.append(s)
+    return out
+
+
+def _model(C, parts, nudge, opts):
+    """The rows of step 2 for parts (list of Part, index = mover). -> rows [(terms, lo, kind, members)], objective
+    pieces, the neighbour graph {i: set}."""
+    R_s, R_g = opts["reach_supply"], opts["reach_ground"]
+    via_r, clr, keep = C.via_r, C.clr, C.keep
+    g = C.part_gap
+    cut = via_r + clr
+    rows = []
+    nb = collections.defaultdict(set)
+    for i, p in enumerate(parts):                            # one part: reach, the via sites of other nets
+        for role, R in (("rail", R_s), ("gnd", R_g)):
+            v = p.vias[role]
+            if v is None:
+                continue
+            for t, lo in _reach_rows(p.boxes[role], v, R + via_r, i):
+                rows.append((t, lo, "reach", (i,)))
+        fb = p.rec["forbid"]
+        allnets = {p.nets["rail"], p.nets["gnd"]}
+        for role in ("rail", "gnd"):
+            box, net = p.boxes[role], p.nets[role]
+            reach = max(box.hu, box.hv) * 1.5 + keep + 2 * nudge + 0.05
+            for q in _site_near(C, box.c, reach):
+                al = fb.get(q)
+                if al is not None and not (set(al) - {net}):
+                    continue
+                xy = C.site_xy[q]
+                if box.dist(xy) > keep + 2 * nudge + 0.05:
+                    continue
+                s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box), keep + MARGIN)
+                rows += [(t, lo, "site", (i,)) for t, lo in rr]
+        cb = p.env                                           # the body (caps: court, the pads' envelope) round no site
+        for q in _site_near(C, cb.c, max(cb.hu, cb.hv) * 1.5 + 2 * nudge):     # a via of a third net may stand on
+            al = fb.get(q)
+            if al is not None and not (set(al) - allnets):
+                continue
+            xy = C.site_xy[q]
+            if cb.dist(xy) > 2 * nudge + 0.02:
+                continue
+            s0, rr = _apart_rows(_box_pts(cb, i), [(xy, None)], _dirs(cb, diag=False), MARGIN)
+            rows += [(t, lo, "site", (i,)) for t, lo in rr]
+    reach_pp = 2 * nudge + max(g, CRT_MIN()) + 0.5
+    for i, a in enumerate(parts):
+        for j in range(i + 1, len(parts)):
+            b = parts[j]
+            if abs(a.crt.c[0] - b.crt.c[0]) > 4.0 or abs(a.crt.c[1] - b.crt.c[1]) > 4.0:
+                continue
+            close = a.crt.dist(b.crt.c) < max(b.crt.hu, b.crt.hv) * 1.5 + reach_pp or \
+                b.crt.dist(a.crt.c) < max(a.crt.hu, a.crt.hv) * 1.5 + reach_pp
+            stubby = False
+            for x, y in ((a, b), (b, a)):
+                for role in ("rail", "gnd"):
+                    pth = x.paths[role]
+                    if pth and min(y.crt.seg_dist(pth[q], pth[q + 1]) for q in range(len(pth) - 1)) < 2 * nudge + x.width + 0.3:
+                        stubby = True
+            if not close and not stubby:
+                continue
+            nb[i].add(j)
+            nb[j].add(i)
+            # courtyards: along their face axes (box_sep's), CRT_MIN apart
+            s0, rr = _apart_rows(_box_pts(a.crt, i), _box_pts(b.crt, j), _dirs(a.crt, b.crt, diag=False), CRT_MIN() + MARGIN)
+            rows += [(t, lo, "court", (i, j)) for t, lo in rr]
+            for ra in ("rail", "gnd"):                       # pads part_gap apart (two on one shared via: not)
+                for rb in ("rail", "gnd"):
+                    if a.nets[ra] == b.nets[rb] and a.vias[ra] is not None and a.vias[ra] == b.vias[rb]:
+                        continue
+                    pa, pb = a.boxes[ra], b.boxes[rb]
+                    if pa.dist(pb.c) > g + 2 * nudge + max(pb.hu, pb.hv) * 1.5 + 0.1:
+                        continue
+                    s0, rr = _apart_rows(_box_pts(pa, i), _box_pts(pb, j), _dirs(pa, pb), g + MARGIN)
+                    rows += [(t, lo, "pad", (i, j)) for t, lo in rr]
+            for (x, xi), (y, yi) in (((a, i), (b, j)), ((b, j), (a, i))):     # a stub outside the other's courtyard
+                for role in ("rail", "gnd"):
+                    pth = x.paths[role]
+                    if not pth:
+                        continue
+                    v = x.vias[role]
+                    shared = any(y.vias[r2] == v and y.nets[r2] == x.nets[role] for r2 in ("rail", "gnd"))
+                    pts = cut_path(pth, v, cut) if shared else pth
+                    if not pts:
+                        continue
+                    if min(y.crt.seg_dist(pts[q], pts[q + 1]) for q in range(len(pts) - 1)) > 2 * nudge + x.width + 0.2:
+                        continue
+                    # the via end (or the cut point near it) stays; the rest moves with its part
+                    mv = [(q, None if k == len(pts) - 1 else xi) for k, q in enumerate(pts)]
+                    s0, rr = _apart_rows(mv, _box_pts(y.crt, yi), _dirs(y.crt) + _seg_normals(pts), x.width / 2 + MARGIN)
+                    rows += [(t, lo, "stub", (xi, yi)) for t, lo in rr]
+            for ra in ("rail", "gnd"):                       # stubs of two nets: the clearance plus the widths
+                for rb in ("rail", "gnd"):
+                    p1, p2 = a.paths[ra], b.paths[rb]
+                    if not p1 or not p2 or a.nets[ra] == b.nets[rb]:
+                        continue
+                    if min(_seg_seg(p1[u], p1[u + 1], p2[w], p2[w + 1]) for u in range(len(p1) - 1)
+                           for w in range(len(p2) - 1)) > 2 * nudge + clr + a.width + b.width:
+                        continue
+                    mv1 = [(q, None if k == len(p1) - 1 else i) for k, q in enumerate(p1)]
+                    mv2 = [(q, None if k == len(p2) - 1 else j) for k, q in enumerate(p2)]
+                    s0, rr = _apart_rows(mv1, mv2, _seg_normals(p1) + _seg_normals(p2) + _dirs(a.crt),
+                                         clr + (a.width + b.width) / 2 + MARGIN)
+                    rows += [(t, lo, "stubs", (i, j)) for t, lo in rr]
+    return rows, nb
+
+
+def CRT_MIN():
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps.CRT_MIN
+
+
+def _seg_normals(path):
+    out = []
+    for a, b in zip(path, path[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if L > EPS:
+            n = (-(b[1] - a[1]) / L, (b[0] - a[0]) / L)
+            out += [n, (-n[0], -n[1])]
+    return out
+
+
+def _seg_seg(a, b, c, d):
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps.seg_seg(a, b, c, d)
+
+
+def _solve(parts, rows, members, nudge, elastic=False, align=()):
+    """The LP of step 2 for the parts `members` (indices) with the rows that only involve them. -> (status, {i: (dx,
+    dy)}, {row index: slack}) (status 0: solved)."""
+    import numpy as np
+    from scipy.optimize import linprog
+    from scipy.sparse import coo_matrix
+    mem = sorted(members)
+    col = {i: n for n, i in enumerate(mem)}
+    nv = 4 * len(mem)                                        # dx, dy, |dx|, |dy| per part
+    use = [r for r in range(len(rows)) if all(m in col for m in rows[r][3])]
+    ns = len(use) if elastic else 0
+    na = len(align)
+    nvar = nv + ns + na
+    c = np.zeros(nvar)
+    for n in range(len(mem)):
+        c[4 * n + 2] = c[4 * n + 3] = MOVE_W
+    # least stub length: each pad toward its via (the via's direction at the grid position) -- a small pull
+    for n, i in enumerate(mem):
+        p = parts[i]
+        for role, w in (("rail", 2.0), ("gnd", 1.0)):
+            v = p.vias[role]
+            if v is None:
+                continue
+            dx, dy = v[0] - p.boxes[role].c[0], v[1] - p.boxes[role].c[1]
+            L = math.hypot(dx, dy)
+            if L > 1e-9:
+                c[4 * n] -= STUB_W * w * dx / L
+                c[4 * n + 1] -= STUB_W * w * dy / L
+    if elastic:
+        c[:] = 0.0
+        c[nv:nv + ns] = 1.0
+    R, Cc, V, ub = [], [], [], []
+    m = 0
+    for q, r in enumerate(use):                              # terms . d >= lo  ->  -terms . d (- slack) <= -lo
+        terms, lo = rows[r][0], rows[r][1]
+        for i, (tx, ty) in terms.items():
+            R += [m, m]
+            Cc += [4 * col[i], 4 * col[i] + 1]
+            V += [-tx, -ty]
+        if elastic:
+            R.append(m)
+            Cc.append(nv + q)
+            V.append(-1.0)
+        ub.append(-lo)
+        m += 1
+    for n in range(len(mem)):                                # |dx| >= +-dx
+        for k in (0, 1):
+            for s in (1.0, -1.0):
+                R += [m, m]
+                Cc += [4 * n + k, 4 * n + 2 + k]
+                V += [s, -1.0]
+                ub.append(0.0)
+                m += 1
+    for q, (i, j, k) in enumerate(align):                    # parts of one orientation in one row: |d_i - d_j| (axis k)
+        if i not in col or j not in col:
+            continue
+        for s in (1.0, -1.0):
+            R += [m, m, m]
+            Cc += [4 * col[i] + k, 4 * col[j] + k, nv + ns + q]
+            V += [s, -s, -1.0]
+            ub.append(0.0)
+            m += 1
+        if not elastic:
+            c[nv + ns + q] = ALIGN_W
+    A = coo_matrix((V, (R, Cc)), shape=(m, nvar)).tocsr() if m else None
+    bounds = []
+    for n in range(len(mem)):
+        bounds += [(-nudge, nudge), (-nudge, nudge), (0, None), (0, None)]
+    bounds += [(0, None)] * ns + [(0, None)] * na
+    res = linprog(c, A_ub=A, b_ub=np.array(ub) if m else None, bounds=bounds, method="highs")
+    if res.status != 0 or res.x is None:
+        return res.status or 2, {}, {}
+    d = {i: (float(res.x[4 * col[i]]), float(res.x[4 * col[i] + 1])) for i in mem}
+    slack = {use[q]: float(res.x[nv + q]) for q in range(ns)} if elastic else {}
+    return 0, d, slack
+
+
+def _clusters(n, nb):
+    seen, out = set(), []
+    for i in range(n):
+        if i in seen:
+            continue
+        comp, todo = [], [i]
+        seen.add(i)
+        while todo:
+            x = todo.pop()
+            comp.append(x)
+            for y in nb.get(x, ()):
+                if y not in seen:
+                    seen.add(y)
+                    todo.append(y)
+        out.append(sorted(comp))
+    return out
+
+
+def _infeasible_set(parts, rows, comp, named, nb, nudge):
+    """A set of parts with no solution by itself, from `named` (the elastic LP's): grown through the neighbours until
+    it has none, then cut down while it still has none (a deletion filter)."""
+    S = set(named) or set(comp)
+    feas = lambda s: _solve(parts, rows, s, nudge)[0] == 0
+    while feas(S):
+        more = {y for x in S for y in nb.get(x, ()) if y in comp} - S
+        if not more:
+            return None
+        S |= more
+    for x in sorted(S, key=lambda x: (x in named, x)):     # the deletion filter, the grown ones first
+        if len(S) > 1 and not feas(S - {x}):
+            S.discard(x)
+    return sorted(S)
+
+
+def settle(C, chosen):
+    """Step 2 for the chosen candidates (cached by the set). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may
+    not stand together; one member: not at all), "status", "clusters", "lp", "why": [text]}."""
+    key = frozenset(chosen)
+    cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    opts = C.two_step
+    nudge = C.nudge
+    for sup, res in reversed(list(cache.items())):           # a clean superset: its positions hold for any subset
+        if key <= sup and not res["bad"]:
+            out = {"moves": {k: res["moves"][k] for k in key}, "bad": [], "status": "subset", "clusters": None, "lp": 0, "why": []}
+            cache[key] = out
+            return out
+    ks = sorted(chosen)
+    parts = [_part(C, k) for k in ks]
+    rows, nb = _model(C, parts, nudge, opts)
+    align = []
+    for i, a in enumerate(parts):
+        for j in sorted(nb.get(i, ())):
+            if j > i and a.rec["theta"] % 180 == parts[j].rec["theta"] % 180:
+                for k_ in (0, 1):
+                    if abs(a.crt.c[k_] - parts[j].crt.c[k_]) < 1e-6:
+                        align.append((i, j, k_))
+    moves, bad, why, nlp = {}, [], [], 0
+    for comp in _clusters(len(parts), nb):
+        st, d, _ = _solve(parts, rows, comp, nudge, align=align)
+        nlp += 1
+        if st == 0:
+            for i in comp:
+                moves[ks[i]] = d[i]
+            continue
+        st2, _, slack = _solve(parts, rows, comp, nudge, elastic=True)
+        nlp += 1
+        named = sorted({m for r, s in slack.items() if s > 1e-7 for m in rows[r][3]}) if st2 == 0 else list(comp)
+        S = _infeasible_set(parts, rows, set(comp), named, nb, nudge) or list(comp)
+        bad.append(sorted(ks[i] for i in S))
+        why.append("no geometry for %s together" % "+".join(str(ks[i]) for i in S))
+        for i in comp:                                       # the rest of the cluster as it stood (for the exact check)
+            moves[ks[i]] = (0.0, 0.0)
+    if not bad:
+        for b_ in exact(C, {k: moves[k] for k in ks}):
+            bad.append(b_[0])
+            why.append(b_[1])
+    out = {"moves": moves, "bad": bad, "status": "clean" if not bad else "bad", "clusters": len(_clusters(len(parts), nb)), "lp": nlp,
+           "why": why}
+    cache[key] = out
+    while len(cache) > 400:
+        cache.popitem(last=False)
+    st_ = C.__dict__.setdefault("settle_stats", collections.Counter())
+    st_["settles"] += 1
+    st_["lp"] += nlp
+    st_["bad"] += len(bad)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- final geometry
+def geometry(C, k, d):
+    """Candidate k moved by d (its grid record untouched): {pos, centre, boxes, crt_box, crt, court, court_box, rail /
+    gnd: {centre, kind, path, len, reach}, stub, moved} with the stubs drawn from the final coordinates."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    r = C.cands[k].get("_grid") or C.cands[k]
+    mv = lambda b: b.moved(d)
+    boxes = {role: mv(r["boxes"][role]) for role in ("rail", "gnd")}
+    out = {"pos": [round(r["pos"][0] + d[0], 4), round(r["pos"][1] + d[1], 4)],
+           "centre": [round(r["centre"][0] + d[0], 4), round(r["centre"][1] + d[1], 4)], "boxes": boxes,
+           "crt_box": mv(r["crt_box"]), "moved": round(math.hypot(*d), 4)}
+    out["crt"] = [tuple(caps._r4(q)) for q in out["crt_box"].corners()]
+    out["court"] = [(round(q[0] + d[0], 4), round(q[1] + d[1], 4)) for q in r["court"]]
+    out["court_box"] = caps.rect_of(out["court"]) or caps._envelope(boxes["rail"], boxes["gnd"])
+    tot = 0.0
+    for role in ("rail", "gnd"):
+        s = r[role]["site"]
+        pr = dict(r[role], centre=list(caps._r4(boxes[role].c)))
+        if s is None:                                         # on its pad block
+            pr.update(path=None, len=0.0, reach=0.0)
+        else:
+            v = C.site_xy[tuple(s)]
+            kind, path = stub_path(boxes[role], v, C.via_r, caps.OVERLAP, caps.IN_MARGIN, C.min_piece(r["width"]))
+            ln = outside_len(path, boxes[role]) if path else 0.0
+            pr.update(kind=kind, path=[list(q) for q in path] if path else None, len=round(ln, 4),
+                      reach=round(box_reach(boxes[role], v, C.via_r), 4))
+            tot += ln
+        out[role] = pr
+    out["stub"] = round(tot, 4)
+    return out
+
+
+def exact(C, moves):
+    """The exact check of a settled geometry (moves {k: d}): [(members, text)] for every rule broken: courtyards less
+    than CRT_MIN apart, pads nearer than part_gap (two on one shared via of their net: not), a stub through another part's
+    courtyard (its last via_r + clearance into a via the other part's pad of its net shares: not), two stubs of
+    different nets nearer than the clearance, two stubs into one via less than SHARE_ANGLE apart, two parts' site-to-site
+    lines crossing; one part alone: its stub nearer another net's possible via (a site its forbid leaves open) than the
+    keep, or nearer its own other pad than the clearance, a pad beyond its reach (octagonal norm, step 2's), a stub piece
+    shorter than the shortest segment."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    opts = C.two_step
+    G = {k: geometry(C, k, d) for k, d in moves.items()}
+    out = []
+    ks = sorted(G)
+    keep, clr, via_r = C.keep, C.clr, C.via_r
+    cut = via_r + clr
+    site = lambda k, role: (tuple(C.cands[k][role]["site"]) if C.cands[k][role]["site"] is not None else None)
+    net = lambda k, role: C.cands[k][role]["net"]
+    for k in ks:
+        g = G[k]
+        r = C.cands[k].get("_grid") or C.cands[k]
+        for role in ("rail", "gnd"):
+            pth = g[role]["path"]
+            other = "gnd" if role == "rail" else "rail"
+            if pth:
+                if any(math.hypot(b[0] - a[0], b[1] - a[1]) < C.min_piece(r["width"]) - 1e-6 for a, b in zip(pth, pth[1:])):
+                    out.append(([k], "%d: a %s stub piece shorter than the shortest segment" % (k, role)))
+                if min(g["boxes"][other].seg_dist(tuple(a), tuple(b)) for a, b in zip(pth, pth[1:])) < r["width"] / 2 + clr - 1e-6:
+                    out.append(([k], "%d: its %s stub nearer its other pad than the clearance" % (k, role)))
+                for q in _site_near(C, tuple(pth[0]), _plen(pth) + keep + r["width"]):
+                    al = r["forbid"].get(q)
+                    if al is not None and not (set(al) - {net(k, role)}):
+                        continue
+                    xy = C.site_xy[q]
+                    if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + r["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
+                        out.append(([k], "%d: its %s stub nearer site %s than a via's keep" % (k, role, list(q))))
+                        break
+            R = opts["reach_supply"] if role == "rail" else opts["reach_ground"]
+            s = site(k, role)
+            if s is not None:
+                v = C.site_xy[s]
+                lu, lv = g["boxes"][role].local(v)
+                eu, ev = max(abs(lu) - g["boxes"][role].hu, 0.0), max(abs(lv) - g["boxes"][role].hv, 0.0)
+                if max(eu, ev, (eu + ev) / math.sqrt(2.0)) > R + via_r + 1e-6:
+                    out.append(([k], "%d: its %s pad beyond its reach" % (k, role)))
+    for i, j in ((a, b) for n, a in enumerate(ks) for b in ks[n + 1:]):
+        A, B_ = G[i], G[j]
+        if abs(A["centre"][0] - B_["centre"][0]) > 4.0 or abs(A["centre"][1] - B_["centre"][1]) > 4.0:
+            continue
+        if caps.box_sep(A["crt_box"], B_["crt_box"]) < caps.CRT_MIN - 1e-7:
+            out.append(([i, j], "%d / %d: courtyards %.4f apart" % (i, j, caps.box_sep(A["crt_box"], B_["crt_box"]))))
+            continue
+        for ra in ("rail", "gnd"):
+            for rb in ("rail", "gnd"):
+                if net(i, ra) == net(j, rb) and site(i, ra) is not None and site(i, ra) == site(j, rb):
+                    continue
+                dd = caps.box_dist(A["boxes"][ra], B_["boxes"][rb])
+                if dd < C.part_gap - 1e-6:
+                    out.append(([i, j], "%d / %d: pads %.4f apart" % (i, j, dd)))
+        for (x, X), (y, Y) in (((i, A), (j, B_)), ((j, B_), (i, A))):
+            for role in ("rail", "gnd"):
+                pth = X[role]["path"]
+                if not pth:
+                    continue
+                s = site(x, role)
+                v = C.site_xy[s]
+                shared = any(site(y, r2) == s and net(y, r2) == net(x, role) for r2 in ("rail", "gnd"))
+                pts = cut_path([tuple(q) for q in pth], v, cut) if shared else [tuple(q) for q in pth]
+                if pts and min(Y["crt_box"].seg_dist(a, b) for a, b in zip(pts, pts[1:])) < (C.cands[x]["width"]) / 2 - 1e-6:
+                    out.append(([x, y], "%d's %s stub through %d's courtyard" % (x, role, y)))
+                for r2 in ("rail", "gnd"):
+                    q2 = Y[r2]["path"]
+                    if not q2 or x > y:
+                        continue
+                    if net(y, r2) != net(x, role):
+                        dd = min(caps.seg_seg(tuple(a), tuple(b), tuple(c_), tuple(e)) for a, b in zip(pth, pth[1:]) for c_, e in zip(q2, q2[1:]))
+                        if dd < clr + (C.cands[x]["width"] + C.cands[y]["width"]) / 2 - 1e-6:
+                            out.append(([x, y], "%d / %d: stubs of two nets %.4f apart" % (x, y, dd)))
+                    elif site(y, r2) == s:                    # into one via: at least SHARE_ANGLE apart
+                        va = (pth[-2][0] - pth[-1][0], pth[-2][1] - pth[-1][1])
+                        vb = (q2[-2][0] - q2[-1][0], q2[-2][1] - q2[-1][1])
+                        cosv = (va[0] * vb[0] + va[1] * vb[1]) / max(math.hypot(*va) * math.hypot(*vb), EPS)
+                        if cosv > math.cos(math.radians(caps.SHARE_ANGLE)) + 1e-6:
+                            out.append(([x, y], "%d / %d: stubs into one via %.0f degrees apart" % (x, y, math.degrees(math.acos(max(-1, min(1, cosv)))))))
+        la = _line(C, i)
+        lb = _line(C, j)
+        if la and lb and _cross(la, lb):
+            out.append(([i, j], "%d / %d: site-to-site lines cross" % (i, j)))
+    seen, uniq = set(), []
+    for m, t in out:
+        key = tuple(sorted(m))
+        if key not in seen:
+            seen.add(key)
+            uniq.append((sorted(m), t))
+    return uniq
+
+
+def _plen(path):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
+
+
+def _line(C, k):
+    r = C.cands[k]
+    a, b = r["rail"]["site"], r["gnd"]["site"]
+    if a is None or b is None or tuple(a) not in C.site_xy:
+        return None
+    return C.site_xy[tuple(a)], C.site_xy[tuple(b)]
+
+
+def _cross(l1, l2):
+    """Two segments cross properly (not at an end, not along one line)."""
+    (a, b), (c, d) = l1, l2
+    cr = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+    d1, d2, d3, d4 = cr(c, d, a), cr(c, d, b), cr(a, b, c), cr(a, b, d)
+    return d1 * d2 < -1e-12 and d3 * d4 < -1e-12
+
+
+def realise(C, chosen):
+    """The chosen candidates' records with their settled geometry (C.cands[k] changed; its grid record kept as "_grid"
+    and put back for every candidate realised before that is not chosen now). edges and touch recomputed from the
+    final coordinates; forbid stays the grid one (step 2 keeps the pads and the courtyard clear of every site it leaves
+    open to other nets)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    for k in list(getattr(C, "_real", ())):
+        if k not in chosen and C.cands[k].get("_grid") is not None:
+            C.cands[k] = C.cands[k]["_grid"]
+    C._real = set()
+    if not chosen:
+        return {"moves": {}, "bad": []}
+    res = settle(C, chosen)
+    for k in chosen:
+        g0 = C.cands[k].get("_grid") or C.cands[k]
+        d = res["moves"].get(k, (0.0, 0.0))
+        g = geometry(C, k, d)
+        rec = dict(g0)
+        rec.update(g)
+        rec["_grid"] = g0
+        ek = C._edge_ctx
+        rec["edges"] = caps._edges(rec, *ek)
+        T = C.types[g0["type"]]
+        tch = caps._touch(rec, T, C.site_xy, C.via_r)
+        rec.pop("touch", None)
+        if tch:
+            rec["touch"] = tch
+        C.cands[k] = rec
+        C._real.add(k)
+    return res
+
+
+def hooks(M, C, cv, forced=()):
+    """M.lazy / M.lazy_fix for the placing model (model.Lp.solve): the chosen parts settled (step 2); each set that may
+    not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out."""
+    from Tools.KiCadDesignTools.planning.fanout import model
+    by_k = dict(cv)
+    log = C.__dict__.setdefault("feedback", collections.Counter())
+
+    def rows(x):
+        """the bad sets of the solution, each a row "not all of these together" ([(var, 1)], len - 1)"""
+        ch = [k for k, v in cv.items() if x[v] > 0.5]
+        res = settle(C, ch)
+        out = []
+        for grp in res["bad"]:
+            if all(k in by_k for k in grp):
+                out.append(([(by_k[k], 1.0) for k in grp], float(len(grp) - 1)))
+                log["rows"] += 1
+                log["size %d" % min(len(grp), 4)] += 1
+        return out
+
+    def fix(x):
+        import numpy as np
+        x = np.array(x, dtype=float)
+        n_ = 0
+        while True:
+            ch = [k for k, v in cv.items() if x[v] > 0.5]
+            res = settle(C, ch)
+            if not res["bad"]:
+                return x, n_
+            grp = res["bad"][0]
+            free = [k for k in grp if k not in forced] or list(grp)
+            drop = min(free, key=lambda k: (model.cap_weight(C, k), -C.cands[k]["cost"], k))
+            x[cv[drop]] = 0.0
+            n_ += 1
+            log["dropped"] += 1
+    M.lazy, M.lazy_fix = rows, fix
+    M.lazy_rounds = C.two_step["rounds_max"]

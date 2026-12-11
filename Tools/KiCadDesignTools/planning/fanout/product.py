@@ -1063,7 +1063,7 @@ def cap_records(P, B, C, balls, by_site):
         rec = {"ref": r["ref"], "lib": c["lib"], "rail": c["rail"], "gnd": c["gnd"], "pos": r["pos"], "theta": r["theta"],
                "centre": r["centre"], "court": r["court"], "ring": r["ring"], "far": r["far"], "dist": r["dist"], "stub": r["stub"],
                "width": r["width"]}
-        for k in ("crt", "covers"):                          # issue 229
+        for k in ("crt", "covers", "moved"):                 # issue 229; issue 232 (moved)
             if k in r:
                 rec[k] = r[k]
         if c.get("ret"):                                     # issue 229: its return pad on a plane net, not ground
@@ -1074,6 +1074,8 @@ def cap_records(P, B, C, balls, by_site):
             rec[key + "_pad"] = {"num": c["pads"][side]["num"], "net": p["net"], "box": p["box"], "site": list(s) if s else None,
                                  "via": list(B.via_xy(s)) if s else None, "balls": sorted(by_site.get(s, [])) if s else [],
                                  "kind": p["kind"], "path": p["path"], "len": p["len"]}
+            if "reach" in p:                                 # issue 232: pad edge to via edge
+                rec[key + "_pad"]["reach"] = p["reach"]
         placed.append(rec)
     nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
     rails = {}
@@ -1138,7 +1140,7 @@ def cap_records(P, B, C, balls, by_site):
                              for net, pb in sorted(B.pad_blocks.items())]
     if P.caps["clear"] is not None:                          # issue 186, third round
         out["clear"] = {"mm": P.caps["clear"], "off": list(B.clear_off), "pinned": list(B.clear_pinned)}
-    for k in ("yield_pairs", "diagonal", "rail_shared", "clash", "cands_per_part"):     # issue 220: the joint yield check, [caps] diagonal;
+    for k in ("yield_pairs", "diagonal", "rail_shared", "clash", "cands_per_part", "two_step"):     # issue 220: the joint yield check, [caps] diagonal;
                                                                       # issue 229: the shared supply vias, the clashes
         if k in C:
             out[k] = C[k]

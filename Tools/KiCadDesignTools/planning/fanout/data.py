@@ -686,9 +686,13 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # `clashes`), with it stub_max 0.4 and the stub as wide as the pad's narrow side (at most 0.254) when not written
         "part_gap": None,
         "far": None,                # issue 229: [cost] cap_far per package ({ "0201" = 3, "0402" = 2, "0603" = 1 })
-        "cands_max": None}          # issue 229: with part_gap the candidates kept per part (None: caps.CANDS_MAX, 40)
+        "cands_max": None,          # issue 229 / 232: with part_gap the candidates kept per part (None: parts.CANDS_MAX)
+        # issue 232 (with part_gap, parts.py): the pads' reach to their vias, step 2's nudge (None: half the grid's step),
+        # the ground sites kept per supply site, the feedback rounds, the weights of step 1's cost
+        "reach_supply": None, "reach_ground": None, "nudge": None, "grounds_max": None, "rounds_max": None, "weights": None}
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
-            "diagonal", "part_gap", "far", "cands_max")     # (and 216's, 204's, 220's, 229's)
+            "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
+            "weights")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -2850,11 +2854,34 @@ def _caps_table(fan_path, t):
         d["part_gap"] = float(d["part_gap"])
         if d["gap"] is None:                                 # the pads' envelope as the body (issue 186's third round)
             d["gap"] = d["part_gap"]
-        if "stub_max" not in t:
-            d["stub_max"] = PART_STUB_MAX
+        # issue 232: the pads' reach (pad edge to via edge) instead of the stub enumeration; stub_max an alias of
+        # reach_supply (a table { rail, ground } of both), with a notice
+        for k in ("reach_supply", "reach_ground", "nudge"):
+            if d[k] is not None and (not num(d[k]) or d[k] < 0 or (k != "nudge" and d[k] == 0)):
+                raise FanError("%s: [caps] %s = %r (mm %s)" % (fan_path, k, d[k], ">= 0" if k == "nudge" else "> 0"))
+            if d[k] is not None:
+                d[k] = float(d[k])
+        if "stub_max" in t:
+            if d["reach_supply"] is None:
+                d["reach_supply"] = d["stub_max"]
+            if d["reach_ground"] is None and d.get("_stub_ground"):
+                d["reach_ground"] = d["_stub_ground"]
+            d["_notice"] = "[caps] stub_max is read as reach_supply%s with part_gap (issue 232)" % (
+                " / reach_ground" if d.get("_stub_ground") else "")
+        if d["reach_supply"] is None:
+            d["reach_supply"] = 0.8
+        if d["reach_ground"] is None:
+            d["reach_ground"] = 1.3
+        d["stub_max"], d["_stub_ground"] = d["reach_supply"], d["reach_ground"]     # (`within`'s default)
         d["_stub_pad"] = "stub_width" not in t                # the pad's narrow side, at most stub_width
         if d["_stub_pad"]:
             d["stub_width"] = PART_STUB_W
+    for k in ("grounds_max", "rounds_max"):                   # issue 232
+        if d[k] is not None and (not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 1):
+            raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
+    wts = d["weights"]
+    if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag"} or not all(num(v) and v >= 0 for v in wts.values())):
+        raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n }, n >= 0)" % (fan_path, wts))
     if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
         raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
     if d["far"] is not None:                                 # issue 229
