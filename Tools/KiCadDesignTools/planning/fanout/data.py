@@ -279,6 +279,20 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # angles): the smallest package nearest its ball. Absent: 1 each
                                      # (issue 229) a part with no pad on ground whose other pad is on a plane net of the
                                      # BGA returns there (C25: DDR_VREFOUT - VCC_DDR; its "ground" pad on that net)
+                                     # issue 232, with part_gap: the parts in two steps (parts.py) instead of issue 229's
+                                     # poses: a candidate is a supply site x a ground site x a turn x a body centre on the
+                                     # quarter-pitch grid; then the chosen ones nudged by an LP and judged exactly
+    reach_supply = 0.8               # (issue 232) mm, the supply pad's edge to its via's copper at most (0: on it);
+                                     # stub_max is read as this (a table { rail, ground } as both), with a notice
+    reach_ground = 1.3               # (issue 232) mm, the same for the ground pad
+    nudge = 0.08125                  # (issue 232) mm, how far step 2 may move a part from its grid place (the cells use
+                                     # the courtyard shrunk by it); default half the grid's step
+    cands_max = 60                   # (issues 229 / 232) candidates kept per part, round-robin over its supply sites
+    grounds_max = 6                  # (issue 232) ground sites kept per supply site (the cheapest)
+    rounds_max = 8                   # (issue 232) feedback rounds of one solve (step 2's sets that cannot stand together)
+    weights = { supply = 2, ground = 1, diag = 1 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
+                                     # ground reach times these, and diag [cost] units per part at 45 degrees
+    diagonal_sites = true            # (issue 232) 45 / 135 degrees for two diagonal sites (never an 0603); false: none
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings

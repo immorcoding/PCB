@@ -174,6 +174,22 @@ short; `[caps] far` (cap_far per package: the smallest nearest the ball); a part
 plane net of its other pad (C25); `[cost] joined` makes the lanes give two balls of one small supply a via each where
 that costs no more; a yielding pad block of several pieces is judged piece by piece; stubs into a shared via at 135
 degrees or more (DRC's corner_angle); the fan-out check's item `courtyard`.
+Issue 232 (`planning/fanout/parts.py`, with `[caps] part_gap`): the parts in two steps, like the tracks. Step 1
+(topology): a candidate is a supply via site x a ground via site x an orientation (0 / 90 / 180 / 270; 45 degrees only
+for two diagonal sites, never an 0603, `diagonal_sites`) x a body centre on the quarter-pitch grid, valid when each pad
+is within reach of its via's copper (`reach_supply` 0.8, `reach_ground` 1.3, pad edge to via edge; `stub_max` an alias
+of `reach_supply` with a notice); enumerated with numpy and pruned per site pair (the two Pareto ends), per supply site
+(`grounds_max` 6 ground sites) and per part (round-robin over its supply sites up to `cands_max` 60); its cells are the
+courtyard shrunk by `nudge` (half a grid step) and its stubs' thin corridors (one part per cell). Step 2 (geometry): the
+chosen parts' centres free within the nudge, an in-process LP (scipy linprog) per cluster: reach (octagonal norm),
+courtyards and pads apart, stubs outside other courtyards and clear of other nets' stubs, pads clear of every site
+another net's via may stand on; least move, then stub length; stubs drawn from the final places (`parts.stub_path`: one
+straight or 45 degree piece from inside the pad where there is one), then the exact check. Feedback: an LP without a
+solution (its elastic twin names the parts, made a set without a solution of its own) or an exact clash is a lazy row
+"not all of these together", at most `rounds_max` 8 rounds; the rest taken out, lightest first. `parts.realise` gives
+the main model and the product the settled geometry; the product's `capacitors.two_step` has step 1's counts per part,
+each part's sites, reach, kinds and move, the feedback and the stubs (`weights` = { supply, ground, diag }: step 1's
+cost per mm and per part at 45 degrees). Fixtures: `tests/fanout_caps` `synthetic232`, `parts232.py` (`--only232`).
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose
