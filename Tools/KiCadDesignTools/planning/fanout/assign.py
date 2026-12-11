@@ -122,15 +122,17 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     fill.apply(P, prod)                 # issue 187: the vias filled in last (only with a [[plane]] fill entry)
     neck.apply(P, prod)                 # issue 196: the supplies' widest way out (only with a block's neck)
     problems = product.verify(P, prod)
+    times = product.split_times(prod)   # issue 231: wall-clock times only in the log (the same data give the same bytes)
     text = product.report(P, prod, problems)
     with open(os.path.join(out, "fan_assign.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(product.dumps(prod))
     with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", []), "split_why": R.get("split_why", {})},
-                             **({"placeholders": R["placeholders"]} if "placeholders" in R else {}))
-                   for ref, R in raw["bga"].items()}, f, indent=1)
+        json.dump(dict({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", []), "split_why": R.get("split_why", {})},
+                                  **({"placeholders": R["placeholders"]} if "placeholders" in R else {}),
+                                  **({"solves": R["solves"]} if "solves" in R else {}))
+                        for ref, R in raw["bga"].items()}, times=times), f, indent=1)
         f.write("\n")
     left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values())
                + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
@@ -140,16 +142,16 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     if not quiet:
         for ref, D in prod["bga"].items():
             T = D["totals"]
-            secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] + (p["count"] or {}).get("seconds", 0.0)
+            secs = sum(p["assign"].get("seconds", 0.0) + p["place"].get("seconds", 0.0) + (p["count"] or {}).get("seconds", 0.0)
                        for p in raw["bga"][ref]["passes"]) + raw["bga"][ref].get("placeholders", {}).get("seconds", 0.0)
             print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
                 ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
                 T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
             if "real" in D["solve"]:                         # issue 156: the two levels
                 Rr, Ph = D["solve"]["real"], D["solve"]["placeholders"]
-                print("  real balls %d / %d (bound %s); placeholders %d / %d (bound %s, %s; %s, %.1f s)" % (
+                print("  real balls %d / %d (bound %s); placeholders %d / %d (bound %s, %s; %s, %s s)" % (
                     Rr["out"], Rr["of"], Rr["bound"], Ph["out"], Ph["of"], Ph["bound"], "proven" if Ph["proven"] else "not proven",
-                    Ph["status"], Ph["seconds"]))
+                    Ph["status"], times.get("bga", {}).get(ref, {}).get("solve", {}).get("placeholders", {}).get("seconds", "-")))
             for net, s in D.get("planes", {}).items():
                 print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
                     net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))

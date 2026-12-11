@@ -1265,6 +1265,36 @@ def dumps(prod):
     return "\n".join(o) + "\n"
 
 
+def is_time_key(k):
+    """Issue 231: a key that holds a wall-clock time (never in the product: two runs of the same data give the same bytes)."""
+    return isinstance(k, str) and (k == "seconds" or k.endswith("_seconds"))
+
+
+def split_times(prod):
+    """Issue 231: every wall-clock time taken out of the product (in place) -> the times at the same places, for the log
+    (fan_assign.log "times"): {key: value or the nested times} with only the branches that held a time."""
+    def walk(v):
+        if isinstance(v, dict):
+            got = {}
+            for k in list(v):
+                if is_time_key(k):
+                    got[k] = v.pop(k)
+                else:
+                    t = walk(v[k])
+                    if t:
+                        got[k] = t
+            return got
+        if isinstance(v, list):
+            got = {}
+            for i, x in enumerate(v):
+                t = walk(x)
+                if t:
+                    got[str(i)] = t
+            return got
+        return {}
+    return walk(prod)
+
+
 # ---------------------------------------------------------------------------------------------------- stub order
 def _clockwise(stubs):
     """[(name, net, pos)] round the BGA centre clockwise (north, east, south, west), cut at the widest gap."""
@@ -1661,7 +1691,7 @@ def _report_more(w, P, B, D):
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
     if "neck_rounds" in D:                                   # issue 213
         w("电源块最窄通路的守卫（neck）：%s" % "；".join(
-            "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
+            "第 %d 轮 %s s：%s" % (r["round"], r.get("seconds", "-"), "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
     if "cells" in D:                                         # issue 220 (round 3)
@@ -1802,8 +1832,8 @@ def report(P, prod, problems=()):
             w("求解（两级）：第一级真实球 %s；出得去 %d / %d%s；过孔 %d 个（含占位的），共用 %d 处（每孔至多 %d 球）" % (
                 stat(S["status"]), Rr["out"], Rr["of"], "（上界 %s）" % Rr["bound"] if Rr["bound"] is not None else "", T["vias"],
                 T["shared"], S["share"]))
-            w("  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：%s，%.1f s；出得去 %d / %d，"
-              "上界 %s%s" % (stat(Ph["status"]), Ph["seconds"], Ph["out"], Ph["of"], Ph["bound"] if Ph["bound"] is not None else "无",
+            w("  第二级占位（真实球的过孔位、层和连线固定，路径可在缝里重排；只数个数，不计代价）：%s，%s s；出得去 %d / %d，"
+              "上界 %s%s" % (stat(Ph["status"]), Ph.get("seconds", "-"), Ph["out"], Ph["of"], Ph["bound"] if Ph["bound"] is not None else "无",
                             "（已证到上界）" if Ph["proven"] else "（未证到上界）"))
             Lq = Ph.get("least")
             if Lq:                                           # issue 167
@@ -1916,7 +1946,7 @@ def report(P, prod, problems=()):
                 n_ph = T_["count"] - (D["solve"].get("real") or {}).get("out", 0)
                 w("  after_count：真实球和无网络球一起的个数 N = %d（其中无网络球 %d；%s，%s s）；小电源一级里留下无网络球 %s；"
                   "最后无网络球出去 %s / %s%s" % (
-                      T_["count"], T_["ghosts"], "已证明" if T_["status"] == 0 else "到时限，界 %s" % T_.get("bound"), T_["seconds"],
+                      T_["count"], T_["ghosts"], "已证明" if T_["status"] == 0 else "到时限，界 %s" % T_.get("bound"), T_.get("seconds", "-"),
                       lv.get("ghosts", "-（这一级没有解）"), ph.get("out"), ph.get("of"),
                       "，比 N 少 %d 个：%s" % (n_ph - ph["out"], "、".join(ph.get("left") or [])) if ph.get("out") is not None and ph["out"] < n_ph else ""))
             if Q["joined"]:
@@ -1934,7 +1964,7 @@ def report(P, prod, problems=()):
                 ck = lv["check"]
                 w("    和不带通道比：出得去的真实球 %s → %s；电源球有过孔 / [[plane]] 球够得着 / [[plane]] 过孔数 %s → %s；核对 %d 轮，%s s" % (
                     ck["before"], ck["after"], " / ".join(str(x) for x in ck["supply"][0]), " / ".join(str(x) for x in ck["supply"][1]),
-                    len(ck["rounds"]), ck["seconds"]))
+                    len(ck["rounds"]), ck.get("seconds", "-")))
             if lv.get("lane"):                               # issue 202: the sites the must tracks hold free
                 LN = lv["lane"]
                 w("  孔位代价（[cost] lane_site = %g）：要空着的孔位 %d 个，代价 %g；" % (LN["coef"], LN["held"], LN["cost"]) + "，".join(
@@ -1943,7 +1973,7 @@ def report(P, prod, problems=()):
             G_ = lv.get("guided")
             if G_:
                 w("  guided：理想线位 %s s（细 %s 条），要空着的孔位 F %d 个；一起数 N = %s（%s s）；F 里的过孔 %s → %s（%s s）%s" % (
-                    G_["ideal"]["seconds"], G_["ideal"].get("thin", "-"), G_["F"], G_["count"]["N"], G_["count"]["seconds"],
+                    G_["ideal"].get("seconds", "-"), G_["ideal"].get("thin", "-"), G_["F"], G_["count"]["N"], G_["count"].get("seconds", "-"),
                     G_["in_F"]["before"], G_["in_F"]["after"], (G_.get("fewest") or {}).get("seconds", "-"),
                     "：" + "、".join(G_["in_F"]["balls"]) if G_["in_F"]["balls"] else ""))
             for L, names in (Q.get("power") or {}).items():

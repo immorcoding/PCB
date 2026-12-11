@@ -1104,7 +1104,7 @@ def lines(R):
     sh = R["share"]
     pct = lambda v: "-" if v is None else "%.1f %%" % (100 * v)
     out.append("通道规划（small_first = \"lanes\"）：%d 球，定下 %d 球、%d 根线；清空的孔位 %d 个；预计 ≥ 档宽的长度 必保 %s / 尽量 %s / 合计 %s；%s s" % (
-        R["balls"], R["planned"], R["tracks"], len(R["free"]), pct(sh["must"]), pct(sh["best"]), pct(sh["all"]), R["seconds"]))
+        R["balls"], R["planned"], R["tracks"], len(R["free"]), pct(sh["must"]), pct(sh["best"]), pct(sh["all"]), R.get("seconds", "-")))
     for g in R["groups"]:
         for ln in g["lanes"]:
             out.append("  %s%s %s %g%s：%s 孔位 (%s) 朝 %s，%d 步%s，贴空球位 %d 步，清空 %d 个，代价 %g" % (
