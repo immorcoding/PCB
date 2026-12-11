@@ -169,7 +169,8 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill", "neck", "pad_block")     # issue 153: only for a BGA that uses them
+MORE = ("ratio", "per_via", "via_only", "reserve", "placeholder", "plan", "lattice", "caps", "fill", "neck", "pad_block",
+        "courtyard")     # issue 153: only for a BGA that uses them (issue 229: courtyard, with [caps] part_gap)
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
@@ -180,7 +181,8 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
          "pad_block": "垫块里有别的网络的线或焊盘（issue 196 第 2 部分及后续）",
          "fill": "补的过孔：板上没有、离别的网络的铜太近、在占位计划上、在器件外框里，或板上留着不是这次分配的过孔",
-         "neck": "电源块里有过孔到球区边的最宽通路不到 neck，或块里有别的网络的线"}
+         "neck": "电源块里有过孔到球区边的最宽通路不到 neck，或块里有别的网络的线",
+         "courtyard": "背面器件：两个外框（封装的 courtyard）重叠或相接，或两颗的焊盘近于 part_gap（共用过孔的同网络焊盘除外）"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -528,6 +530,7 @@ def caps_item(P, B, b, cu, rect, fail):
     inside = lambda p: rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]
     placed, absent, stub_segs, courts = [], [], set(), []
     on_via = collections.defaultdict(list)                   # issue 186: (via, role) -> the pads joined to it
+    pad_via, crts = {}, []                                   # issue 229
     pdist = lambda p, poly: 0.0 if caps.in_poly(p, poly) else min(caps.seg_pt(p, a, c) for a, c in zip(poly, poly[1:] + poly[:1]))
     for c in B.cap_parts:
         f = b.fp.get(c["ref"])
@@ -535,6 +538,8 @@ def caps_item(P, B, b, cu, rect, fail):
             absent.append(c["ref"])
             continue
         court = [tuple(p) for p in (f.get("crt") or [])]
+        if court:
+            crts.append((c["ref"], list(court)))             # issue 229: the footprint's own courtyard
         if P.caps["gap"]:                                    # issue 186, third round: the body is the pads' envelope
             pp_ = [q for p in b.by_ref.get(c["ref"], []) for q in (p.poly or [(p.box[0], p.box[1]), (p.box[2], p.box[3])])]
             if pp_:
@@ -586,6 +591,7 @@ def caps_item(P, B, b, cu, rect, fail):
                                      cu.vias[k_][1]))
             for k_ in hit[:1]:
                 on_via[k_, "ground" if p.net == c["gnd"] else "rail"].append("%s.%s" % (c["ref"], p.num))
+                pad_via[c["ref"], p.num] = k_                # issue 229: two pads on one via may stand closer
             if way is None:
                 fail["caps"].append({"ref": c["ref"], "pad": p.num, "net": p.net, "what": "no via", "pos": pt(p.pos)})
             for k_, (n, lay, a, e, w) in enumerate(cu.segs):
@@ -613,7 +619,30 @@ def caps_item(P, B, b, cu, rect, fail):
         if len(pads) > P.caps["per_via"][role]:
             fail["caps"].append({"ref": pads[0].split(".")[0], "what": "%d capacitor pads on one %s via (per_via %d): %s" % (
                 len(pads), role, P.caps["per_via"][role], " ".join(pads)), "pos": pt(cu.vias[k_][1])})
-    if P.caps["gap"]:                                        # issue 186, third round: pad copper gap apart instead
+    pg = P.caps.get("part_gap")
+    if pg is not None and "courtyard" in fail:               # issue 229: no two courtyards overlap (nor touch: KiCad's
+        box4 = lambda p: [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])]    # DRC)
+        for i, (ra, pa) in enumerate(crts):
+            for rb, pb in crts[i + 1:]:
+                if abs(pa[0][0] - pb[0][0]) > 4 or abs(pa[0][1] - pb[0][1]) > 4:
+                    continue
+                d = caps.poly_dist(pa, pb)
+                if d < caps.CRT_MIN - 1e-9:
+                    fail["courtyard"].append({"ref": ra, "what": "courtyard overlaps %s's" % rb if d <= 0 else
+                                              "courtyard %.4f mm from %s's" % (d, rb), "pos": pt(pa[0])})
+        pads_ = [(c["ref"], p) for c in B.cap_parts if c["ref"] not in absent for p in b.by_ref.get(c["ref"], [])]
+        for i, (ra, p) in enumerate(pads_):
+            for rb, q in pads_[i + 1:]:
+                if ra == rb or abs(p.pos[0] - q.pos[0]) > 3 or abs(p.pos[1] - q.pos[1]) > 3:
+                    continue
+                if p.net == q.net and pad_via.get((ra, p.num)) is not None and pad_via.get((ra, p.num)) == pad_via.get((rb, q.num)):
+                    continue                                 # two pads on one shared via
+                d = caps.poly_dist([tuple(x) for x in (p.poly or box4(p))], [tuple(x) for x in (q.poly or box4(q))])
+                if d < pg - 1e-3:
+                    fail["courtyard"].append({"ref": ra, "what": "pad %s %.3f mm from %s.%s (part_gap %.3f)" % (p.num, d, rb, q.num, pg),
+                                              "pos": pt(p.pos)})
+        courts = []                                          # (the envelopes: the courtyards above)
+    elif P.caps["gap"]:                                      # issue 186, third round: pad copper gap apart instead
         box4 = lambda p: [(p.box[0], p.box[1]), (p.box[2], p.box[1]), (p.box[2], p.box[3]), (p.box[0], p.box[3])]
         pads_of = {c["ref"]: [[tuple(q) for q in (p.poly or box4(p))] for p in b.by_ref.get(c["ref"], [])]
                    for c in B.cap_parts if c["ref"] not in absent}
@@ -684,6 +713,8 @@ def used_more(B):
         kinds.add("lattice")                                # issue 179
     if B.cap_parts:
         kinds.add("caps")                                   # issue 76
+        if getattr(B, "cap_exact", False):
+            kinds.add("courtyard")                          # issue 229
         if getattr(B, "pad_blocks", None):
             kinds.add("pad_block")                          # issue 196 part 2
     if fill_nets(B):
