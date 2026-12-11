@@ -1117,6 +1117,7 @@ def release(fix, record, group, by, why):
 
 
 ALTS = 3              # issue 229: the layouts per group the placing model may choose among (the plan's first)
+ALTS_MAX = 8          # issue 232 round 3: at most this many (every corner of each ball tried)
 
 
 def _lane_free(ln):
@@ -1181,21 +1182,28 @@ def alternatives(planner, record, k=ALTS):
             continue
         alts = [_alt(planner, g, first)]
         S = planner._replay(laid, gid)
-        banned = set(alts[0]["sites"].values())
-        for _ in range(k - 1):
-            planner.ban = {n: set(banned) for n in g["balls"]}
+        seen = {tuple(sorted(alts[0]["sites"].items()))}
+        # issue 232 round 3: every corner of each ball of the group tried as that ball's via (its other sites banned),
+        # kept when the group is whole, no thinner than the plan's first (full width where that was) and joined as it
+        # was; at most ALTS_MAX layouts (the plan's first included). Before: k - 1 searches with every site an earlier
+        # layout used banned for all the balls, which gave R20 / R21 on the RK3568 copy none
+        tries = [(n, s) for n in g["balls"] for s in sorted(planner.B.balls[n].sites, key=str) if s != alts[0]["sites"].get(n)]
+        for n, s in tries:
+            if len(alts) >= max(k, ALTS_MAX):
+                break
+            planner.ban = {n: set(planner.B.balls[n].sites) - {s}}
             snap = planner._snapshot(S)
             new, _h = planner._group(S, g)
             planner._restore(S, snap)
             planner.ban = {}
             if not new or not planner._whole(g, new):
-                break
-            a = _alt(planner, g, new)
-            if a["thin_mm"] > alts[0]["thin_mm"] + 1e-9 or a["joiners"] != alts[0]["joiners"]:
-                banned |= set(a["sites"].values())
                 continue
+            a = _alt(planner, g, new)
+            sig = tuple(sorted(a["sites"].items()))
+            if sig in seen or a["thin_mm"] > alts[0]["thin_mm"] + 1e-9 or a["joiners"] != alts[0]["joiners"]:
+                continue
+            seen.add(sig)
             alts.append(a)
-            banned |= set(a["sites"].values())
         out[gid] = alts
     bad = set()
     keys = [(gid, i) for gid in sorted(out) for i in range(len(out[gid]))]

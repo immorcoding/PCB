@@ -152,20 +152,21 @@ def main(argv):
         else:
             got["join"] = "one via for B1 + C1 as before; [cost] joined (not required): %s lanes, %s vias, %s" % (
                 js["joined"][0], js["joined"][2], "clean" if not js["joined"][4] else "lanes released (K318)")
-        # issue 229, layouts: the stack plan's groups each get the plan's own layout first and up to lanes.ALTS - 1 more,
-        # every one complete (all its balls), no thinner, on other via sites than the earlier ones
+        # issue 229, layouts: the stack plan's groups each get the plan's own layout first and more, every one complete
+        # (all its balls), no thinner; issue 232 round 3: every corner of each ball tried, up to lanes.ALTS_MAX, each
+        # layout's via sites (ball -> site) another than every earlier one's
         from Tools.KiCadDesignTools.planning.fanout import data as data_, lanes as lanes_
         P_ = data_.load(os.path.join(root, "stack"))
         B_ = P_.bgas["U1"]
         res = lanes_.plan(P_, B_)
         alts, badp = lanes_.alternatives(res["planner"], res["record"])
-        ok_ = bool(alts) and all(1 <= len(a) <= lanes_.ALTS for a in alts.values())
+        ok_ = bool(alts) and all(1 <= len(a) <= lanes_.ALTS_MAX for a in alts.values())
         for gid, a in alts.items():
             seen_ = set()
             for al in a:
-                s_ = set(al["sites"].values())
-                ok_ &= not (s_ & seen_) and al["thin_mm"] <= a[0]["thin_mm"] + 1e-9 and set(al["sites"]) == set(a[0]["sites"])
-                seen_ |= s_
+                s_ = tuple(sorted(al["sites"].items()))
+                ok_ &= s_ not in seen_ and al["thin_mm"] <= a[0]["thin_mm"] + 1e-9 and set(al["sites"]) == set(a[0]["sites"])
+                seen_.add(s_)
         if not ok_:
             bad.append("layouts: %s" % {g: [(al["sites"], al["thin_mm"]) for al in a] for g, a in alts.items()})
         else:
