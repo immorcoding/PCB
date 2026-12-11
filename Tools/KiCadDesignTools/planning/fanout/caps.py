@@ -721,6 +721,8 @@ def build(P, B):
         C.grid4 = Grid(B)                                    # the occupancy grid of a quarter pitch (centres on its nodes)
         C.nudge = C.two_step["nudge"] if C.two_step["nudge"] is not None else C.grid4.c / 2
         C.via_r = via_r
+        C.track_min = R["track"]                             # a moved stub narrowed down to this at most (parts.geometry)
+        C._vcell = {}                                        # (via site, net, window) -> a cell of its own (_make_two)
         seg_k = float(P.geo_rules.get("min_seg_k", data.MIN_SEG_K))     # issue 228 round 4: a piece's shortest
         C.min_piece = lambda w, _k=seg_k: _k * w                             # segment, k x its width
         C.topo = {}                                          # type -> step 1's counts
@@ -1238,10 +1240,16 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
             why["another part's courtyard"] += 1
             continue
         vias = [(rec[k]["path"], site_xy[tuple(rec[k]["site"])]) for k in ("rail", "gnd") if rec[k]["path"] and rec[k]["site"] is not None]
-        cells = parts.cells_of(G, rec["crt_box"], vias, nudge, via_r + clr)
+        cells = parts.cells_of(G, rec["crt_box"], vias, nudge, via_r + clr, rec["width"] / 2)
         if cells is None:
             why["outside the grid"] += 1
             continue
+        for k in ("rail", "gnd"):                            # two stubs into one via at least SHARE_ANGLE apart: per via
+            d_ = _stub_dir(rec, k)                           # and three neighbouring 45 degree directions a cell of its own
+            if d_ is not None:
+                for i in range(3):
+                    key = (tuple(rec[k]["site"]), rec[k]["net"], (d_ - i) % 8)
+                    cells.append(C._vcell.setdefault(key, 10 ** 9 + len(C._vcell)))
         rec["cells"] = cells
         rec["edges"] = _edges(rec, *C._edge_ctx)
         tch = _touch(rec, T, site_xy, via_r)

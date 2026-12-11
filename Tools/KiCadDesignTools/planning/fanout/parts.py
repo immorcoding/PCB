@@ -343,9 +343,10 @@ def enumerate_type(ctx):
 BLK = (-99, -99)        # caps.BLK: the "rail site" of a part whose supply pad stands on its pad block
 
 
-def cells_of(G, crt_box, paths, nudge, cut):
-    """Step 1's squares of a candidate: those its courtyard shrunk by nudge meets, and each stub's thin corridor (its
-    piece outside the last `cut` before its via): [(path, via)] -> sorted list, None when it leaves the grid."""
+def cells_of(G, crt_box, paths, nudge, cut, half=0.002):
+    """Step 1's squares of a candidate: those its courtyard shrunk by nudge meets, and each stub's corridor (its copper,
+    half width `half`, outside the last `cut` before its via): [(path, via)] -> sorted list, None when it leaves the
+    grid."""
     from Tools.KiCadDesignTools.planning.fanout import caps
     b = caps.Box(crt_box.c, crt_box.u, crt_box.v, max(crt_box.hu - nudge, 0.01), max(crt_box.hv - nudge, 0.01))
     axis = abs(b.u[0] * b.v[0] + b.u[1] * b.v[1]) < 1e-9 and (abs(b.u[0]) < 1e-9 or abs(b.u[1]) < 1e-9)
@@ -358,7 +359,7 @@ def cells_of(G, crt_box, paths, nudge, cut):
         if not pts:
             continue
         for a, q in zip(pts, pts[1:]):
-            sc = G.seg_cells(a, q, 0.002)
+            sc = G.seg_cells(a, q, half)
             if sc is None:
                 return None
             out |= set(sc)
@@ -799,6 +800,7 @@ def geometry(C, k, d):
     out["court"] = [(round(q[0] + d[0], 4), round(q[1] + d[1], 4)) for q in r["court"]]
     out["court_box"] = caps.rect_of(out["court"]) or caps._envelope(boxes["rail"], boxes["gnd"])
     tot = 0.0
+    width = r["width"]
     for role in ("rail", "gnd"):
         s = r[role]["site"]
         pr = dict(r[role], centre=list(caps._r4(boxes[role].c)))
@@ -807,12 +809,17 @@ def geometry(C, k, d):
         else:
             v = C.site_xy[tuple(s)]
             kind, path = stub_path(boxes[role], v, C.via_r, caps.OVERLAP, caps.IN_MARGIN, C.min_piece(r["width"]))
+            if path:                                         # a piece shorter than min_seg_k x the width: the stub as
+                sh = min(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))     # narrow as its pieces
+                if sh < C.min_piece(width) - 1e-9:           # allow (the geometry step's way), not under the area's narrowest
+                    width = max(getattr(C, "track_min", 0.0), round(math.floor(sh / C.min_piece(1.0) * 1e4) / 1e4, 4))
             ln = outside_len(path, boxes[role]) if path else 0.0
             pr.update(kind=kind, path=[list(q) for q in path] if path else None, len=round(ln, 4),
                       reach=round(box_reach(boxes[role], v, C.via_r), 4))
             tot += ln
         out[role] = pr
     out["stub"] = round(tot, 4)
+    out["width"] = width
     return out
 
 
@@ -840,18 +847,18 @@ def exact(C, moves, vias=None):
             pth = g[role]["path"]
             other = "gnd" if role == "rail" else "rail"
             if pth:
-                if any(math.hypot(b[0] - a[0], b[1] - a[1]) < C.min_piece(r["width"]) - 1e-6 for a, b in zip(pth, pth[1:])):
+                if any(math.hypot(b[0] - a[0], b[1] - a[1]) < C.min_piece(g["width"]) - 1e-6 for a, b in zip(pth, pth[1:])):
                     out.append(([k], "%d: a %s stub piece shorter than the shortest segment" % (k, role)))
-                if min(g["boxes"][other].seg_dist(tuple(a), tuple(b)) for a, b in zip(pth, pth[1:])) < r["width"] / 2 + clr - 1e-6:
+                if min(g["boxes"][other].seg_dist(tuple(a), tuple(b)) for a, b in zip(pth, pth[1:])) < g["width"] / 2 + clr - 1e-6:
                     out.append(([k], "%d: its %s stub nearer its other pad than the clearance" % (k, role)))
-                for q in _site_near(C, tuple(pth[0]), _plen(pth) + keep + r["width"]):
+                for q in _site_near(C, tuple(pth[0]), _plen(pth) + keep + g["width"]):
                     if vias is not None:
                         if not (q in vias and vias[q] != net(k, role)):
                             continue
                     elif not (r["forbid"].get(q) is None or set(r["forbid"][q]) - {net(k, role)}):
                         continue
                     xy = C.site_xy[q]
-                    if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + r["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
+                    if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + g["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
                         out.append(([k], "%d: its %s stub nearer site %s than a via's keep" % (k, role, list(q))))
                         break
             R = opts["reach_supply"] if role == "rail" else opts["reach_ground"]
@@ -885,7 +892,7 @@ def exact(C, moves, vias=None):
                 v = C.site_xy[s]
                 shared = any(site(y, r2) == s and net(y, r2) == net(x, role) for r2 in ("rail", "gnd"))
                 pts = cut_path([tuple(q) for q in pth], v, cut) if shared else [tuple(q) for q in pth]
-                if pts and min(Y["crt_box"].seg_dist(a, b) for a, b in zip(pts, pts[1:])) < (C.cands[x]["width"]) / 2 - 1e-6:
+                if pts and min(Y["crt_box"].seg_dist(a, b) for a, b in zip(pts, pts[1:])) < X["width"] / 2 - 1e-6:
                     out.append(([x, y], "%d's %s stub through %d's courtyard" % (x, role, y)))
                 for r2 in ("rail", "gnd"):
                     q2 = Y[r2]["path"]
@@ -893,7 +900,7 @@ def exact(C, moves, vias=None):
                         continue
                     if net(y, r2) != net(x, role):
                         dd = min(caps.seg_seg(tuple(a), tuple(b), tuple(c_), tuple(e)) for a, b in zip(pth, pth[1:]) for c_, e in zip(q2, q2[1:]))
-                        if dd < clr + (C.cands[x]["width"] + C.cands[y]["width"]) / 2 - 1e-6:
+                        if dd < clr + (X["width"] + Y["width"]) / 2 - 1e-6:
                             out.append(([x, y], "%d / %d: stubs of two nets %.4f apart" % (x, y, dd)))
                     elif site(y, r2) == s:                    # into one via: at least SHARE_ANGLE apart
                         va = (pth[-2][0] - pth[-1][0], pth[-2][1] - pth[-1][1])
