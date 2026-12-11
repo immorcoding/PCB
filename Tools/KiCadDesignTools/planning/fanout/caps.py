@@ -970,9 +970,39 @@ class YieldBlock:
         self.core = self.dist >= YIELD_WIDTH / 2 - 1e-9
         self.items = [p for p in sites if self._at(p) is not None and mask[self._at(p)]]
         lab, _ = ndimage.label(self.core)
-        hits = collections.Counter(c for p in self.items for c in self._touch(lab, p, via_r))
-        self.main = hits.most_common(1)[0][0] if hits else None
-        self.need = [p for p in self.items if self.main in self._touch(lab, p, via_r)]
+        # issue 229 (K273): a block of several pieces (the plan's VDD_LOGIC) is judged piece by piece: in each piece the
+        # core component that joins the most of its vias is its main one, `need` the vias on the main ones, each piece's
+        # own to stay one piece (before: one main component for the whole block, the other pieces never joined)
+        self.plab, self.npieces = ndimage.label(mask)
+        hits = collections.Counter((self.piece(p), c) for p in self.items for c in self._touch(lab, p, via_r))
+        self.mains = {}
+        for (pc, c), n in sorted(hits.items(), key=lambda kv: (-kv[1], kv[0])):
+            self.mains.setdefault(pc, c)
+        self.main = hits.most_common(1)[0][0][1] if hits else None
+        self.need = [p for p in self.items if self.mains.get(self.piece(p)) in self._touch(lab, p, via_r)]
+
+    def piece(self, p):
+        """Issue 229: the piece of the block (its mask's component) the point p lies in, 0 outside."""
+        at = self._at(p)
+        return int(self.plab[at]) if at is not None else 0
+
+    def _groups(self, items, boxes=()):
+        """Issue 229: points (with reach via_r) and boxes (reach their larger half) grouped by the block's piece."""
+        out = collections.defaultdict(list)
+        for p in items:
+            out[self.piece(p)].append((p, self.via_r))
+        for b in boxes:
+            out[self.piece(b.c)].append((b.c, max(b.hu, b.hv)))
+        return out
+
+    def _all_joined(self, lab, groups, touch=None):
+        """Issue 229: every group's points touch one common component of `lab`."""
+        touch = touch or (lambda p, r: self._touch(lab, p, r))
+        for pc, its in sorted(groups.items()):
+            comps = [touch(p, r) for p, r in its]
+            if any(not c for c in comps) or not set.intersection(*comps):
+                return False
+        return True
 
     def _at(self, p):
         i, j = int(math.floor((p[0] - self.x0) / YIELD_GRID)), int(math.floor((p[1] - self.y0) / YIELD_GRID))
@@ -1043,14 +1073,12 @@ class YieldBlock:
         """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken."""
         from scipy import ndimage
         lab, _ = ndimage.label(self.core & ~gone)
-        comps = [self._touch(lab, p, self.via_r) for p in self.need]
-        if any(not c for c in comps):
-            return False
-        return bool(set.intersection(*comps)) if comps else True
+        return self._all_joined(lab, self._groups(self.need))     # issue 229: piece by piece
 
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the
-        via sites `need`) and the own pads `own` [Box] joined at YIELD_WIDTH, the cut cells)."""
+        via sites `need`) and the own pads `own` [Box] joined at YIELD_WIDTH, the cut cells). Issue 229: in each piece
+        of the block its own items and pads joined."""
         from scipy import ndimage
         cut = self.near(shapes, self.clr) & self.mask
         gone = self.near(shapes, self.clr + YIELD_WIDTH / 2) & self.core
@@ -1058,11 +1086,7 @@ class YieldBlock:
         if not gone.any() and items is self.need and not own:
             return True, cut
         lab, _ = ndimage.label(self.core & ~gone)
-        comps = [self._touch(lab, p, self.via_r) for p in items] + [self._touch(lab, b.c, max(b.hu, b.hv)) for b in own]
-        if any(not c for c in comps):
-            return False, cut
-        common = set.intersection(*comps) if comps else {1}
-        return bool(common), cut
+        return self._all_joined(lab, self._groups(items, own)), cut
 
 
 def _in_poly_grid(poly, X, Y):
@@ -1187,8 +1211,7 @@ def yield_report(C, chosen, vias, keep):
         for W in ([round(0.05 + 0.01 * i, 2) for i in range(150)] if width is not None else []):
             lab, _ = ndimage.label(dist >= W / 2 - 1e-9)
             reach = lambda p, r: _comps(yb, lab, p, r, W)
-            comps = [reach(p, yb.via_r) for p in own_v] + [reach(b.c, max(b.hu, b.hv)) for b in own_p]
-            if not comps or any(not c for c in comps) or not set.intersection(*comps):
+            if not (own_v or own_p) or not yb._all_joined(lab, yb._groups(own_v, own_p), reach):    # issue 229: per piece
                 break
             width = W
         for s in live:
@@ -1209,6 +1232,8 @@ def yield_report(C, chosen, vias, keep):
         g2 = YIELD_GRID ** 2
         out[net] = {"area": round(float(yb.mask.sum()) * g2, 2), "after": round(float(left.sum()) * g2, 2), "joined": bool(ok),
                     "width": width, "need": YIELD_WIDTH, "cuts": polys}
+        if yb.npieces > 1:                                   # issue 229: judged piece by piece
+            out[net]["pieces"] = int(yb.npieces)
     return out
 
 
