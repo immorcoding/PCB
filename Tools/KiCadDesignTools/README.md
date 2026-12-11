@@ -190,6 +190,13 @@ solution (its elastic twin names the parts, made a set without a solution of its
 the main model and the product the settled geometry; the product's `capacitors.two_step` has step 1's counts per part,
 each part's sites, reach, kinds and move, the feedback and the stubs (`weights` = { supply, ground, diag }: step 1's
 cost per mm and per part at 45 degrees). Fixtures: `tests/fanout_caps` `synthetic232`, `parts232.py` (`--only232`).
+Round 3: per supply site a ground site per 45-degree sector first (`ground_sectors`), then by cost; `[caps] order =
+"size"` (the larger package on the via, the 0201s on stubs, a core rail's 0603 at its field's edge; "far" issue 229's
+order); 45 degrees wherever both pads reach (`weights.diag` between two diagonal sites, `diag_off` otherwise;
+`diagonal_sites = "diagonal"` the round-2 rule); `crt_margin` a rule value; the lane layouts try every corner of each
+ball (`lanes.ALTS_MAX`); the back-off penalises a best-effort track's culprits (`model.BEST_EFFORT_PEN`) instead of
+banning them; a count the held sites hang on that stopped at its time limit is retried, and stops the step when still
+unproven (`_ghost_count`, `_count_proven`, K318).
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose
