@@ -273,7 +273,8 @@ def main():
         return 1
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
           "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
-          "leaves by a via (issue 228)")
+          "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
+          "guard stops (issue 232, K322)")
     print("\n".join(info))
     return 0
 
