@@ -300,7 +300,8 @@ class _Switch:
     """A context: geometry's module switches set as given, back after."""
 
     def __init__(self, **flags):
-        self.flags = flags
+        # issue 228 round 4: a way of before is drawn without the local repair too (it would mend what it shows)
+        self.flags = dict(flags, REPAIR=False) if any(v is False for v in flags.values()) else flags
 
     def __enter__(self):
         self.was = {k: getattr(geometry, k) for k in self.flags}
@@ -491,11 +492,11 @@ def issue171(root, bad):
     got = {}
     for name, mates in (("before", False), ("after", True)):
         d = folder(root, "pair171_" + name, PAIR171, bga="pair_gap = 0.15\n", balls=PAIR171_BALLS, pairs=unit, board=board)
-        geometry.MATES = mates
+        geometry.MATES = geometry.REPAIR = mates            # (issue 228: the before without the repair)
         try:
             code, prod, _ = geometry.run(d, quiet=True)
         finally:
-            geometry.MATES = True
+            geometry.MATES = geometry.REPAIR = True
         G = prod["bga"]["U1"]
         got[name] = (code, sorted((p["kind"], tuple(p["balls"])) for p in G["problems"]), gaps171(G, "C3", "C4"), G["pairs"][0]["gap"])
     need("pair before (the cell's old way)", got["before"], (1, [("pair_gap", ("C3", "C4"))] * 3, [(0.091, True), (0.15, False)], 0.24))

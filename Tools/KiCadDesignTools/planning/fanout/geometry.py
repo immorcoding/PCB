@@ -878,7 +878,7 @@ def _draw_bga(P, B, D, pick=False):
                 return pw_of.get(nm_, pw)
             if nm_ in wide_lane or nm_ in small_lane:
                 return (wide_lane.get(nm_) or small_lane[nm_]) - 2
-            return max(w, wide or 0)
+            return w
 
         def seg_v(nm_):
             ms_ = ms_w(lane_w(nm_))
@@ -1864,13 +1864,30 @@ def _draw_bga(P, B, D, pick=False):
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
     # ---- issue 228 round 4: a piece shorter than min_seg_k x its width (a short corner or step the width steps made
-    # wide) takes the widest of its track's own widths and the width it is long enough for (on 0.01 mm) that fits, not
-    # below the narrow width: narrower copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
+    # wide; the cells lay every track at its lane width) takes the widest of its track's own widths and the width it is
+    # long enough for (on 0.01 mm) that fits, not below the narrow width: narrower copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
     # narrow width's shortest stays and is the self-check's `short`
     fit_short = {}
     widths_of = collections.defaultdict(set)
     for x in segs:
         widths_of[(x.net, x.ball)].add(x.w)
+    # a signal's track (one width change, issue 177): its change moves out past the last such piece instead, narrow to
+    # there; what is left wide shorter than a wide piece may be, narrow too
+    by_ball = collections.defaultdict(list)
+    for x in segs:
+        if x.role == "lead" and B.balls.get(x.ball) is not None and B.balls[x.ball].kind == "signal" and x.ball not in in_pair:
+            by_ball[x.ball].append(x)
+    for nm_, its_ in by_ball.items():
+        bad_ = [i for i, x in enumerate(its_) if x.w > w and math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) < shortest(x) - 0.5]
+        if not bad_:
+            continue
+        rest_ = its_[bad_[-1] + 1:]
+        if sum(math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) for x in rest_ if x.w > w) < WIDE_MIN * (wide or w):
+            rest_ = []
+        for x in its_[:len(its_) - len(rest_)]:
+            if x.w > w:
+                x.w = w
+                fit_short[nm_] = fit_short.get(nm_, 0) + 1
     for x in segs:
         ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
         if ln >= shortest(x) - 0.5:

@@ -786,11 +786,11 @@ def cell08(root, bad):
                                                                      'tie = 0.254\nstub = 0.5\n')
     json.dump(cell_assignment(), open(os.path.join(d, "fan_assign.json"), "w", encoding="utf-8"))
     # before: the cell as issue 75 spread it (the move switched off), the finding of the geometry step itself
-    geometry.RESPREAD = False
+    geometry.RESPREAD = geometry.REPAIR = False              # (issue 228: the before without the repair)
     try:
         code, prod, text = geometry.run(d, out=os.path.join(root, "cell08_before"), quiet=True)
     finally:
-        geometry.RESPREAD = True
+        geometry.RESPREAD = geometry.REPAIR = True
     D = prod["bga"]["U1"]
     before = least_gap(D)
     found = [(p["kind"], p["balls"], p["pos"]) for p in D["problems"]]
@@ -867,11 +867,11 @@ def space175(root, bad):
         d = prefs.folder(root, "space175_" + name, prefs.F175, top="[geometry]\nspace = 0.1016\n", bga="wide = 0.1016\n",
                          balls=prefs.F175_BALLS, P=0.8, pad=0.32)
         geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
-        geometry.SPACE_FIRST = first
+        geometry.SPACE_FIRST = geometry.REPAIR = first      # (issue 228: the before without the repair)
         try:
             code, D, crc, C, board = on_board(root, "space175_%s_board" % name, d, None, None, geo)
         finally:
-            geometry.SPACE_FIRST = True
+            geometry.SPACE_FIRST = geometry.REPAIR = True
         if C is None:
             bad.append("space175 %s: not drawn: %s" % (name, crc))
             continue
