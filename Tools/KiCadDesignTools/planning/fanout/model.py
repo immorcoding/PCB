@@ -334,6 +334,7 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
+BEST_EFFORT_PEN = 0.75  # issue 232 round 3: the part of a part's count a culprit of a best-effort track's way out pays
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
@@ -1763,6 +1764,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     for k in keys:                                           # lanes earns KEEP_BONUS more (it stays unless that costs a part)
         if k in kept:
             wk[k] += KEEP_BONUS
+    pen = getattr(C, "_pen", None) or {}                     # issue 232 round 3: a best-effort track's culprits
+    for k in keys:
+        if k in pen:
+            wk[k] *= 1.0 - pen[k]
     count = [(cv[k], wk[k]) for k in keys]
     M.obj = [0.0] * len(M.obj)
     for k in keys:
@@ -1979,7 +1984,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
-            var = M.var(integer=True, gain=P.cost["cap"] - r["cost"])
+            var = M.var(integer=True, gain=P.cost["cap"] * (1.0 - (getattr(C, "_pen", None) or {}).get(k, 0.0)) - r["cost"])
             cv[k] = var
             mine.append((var, 1.0))
             if rt:
@@ -5187,6 +5192,21 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             row["nearest"] = True
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
+        bx_ = B.balls[X]
+        if lost and bx_.kind == "track" and getattr(bx_, "small", False) and not getattr(bx_, "must", False):
+            # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
+            # count instead of being banned (a required ball, a placeholder or a pair still bans); still lost after the
+            # rounds, the best-effort lane or the nearest part gives way below as before
+            pen = C.__dict__.setdefault("_pen", {})
+            for k in ban:
+                pen[k] = BEST_EFFORT_PEN
+            row.update(banned=[], penalised=sorted(ban))
+            others = [k for k in chosen if k not in ban]
+            placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+            placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
+            row["after"] = len(chosen)
+            row["seconds"] = round(time.time() - t_r, 1)
+            continue
         r_ = base_raw.get(X) or {}
         rest = [k for k in chosen if k not in ban]
         usable, closes = _usable(B, C, X, rest, r_.get("layer") == C.layer)
