@@ -43,6 +43,8 @@ WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.0}   # [caps] weights: per mm
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
 EXACT_KINDS = ("courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
                "nearer its other pad", "beyond its reach", "shorter")     # the exact check's findings, for the counts
+CRT_MARGIN = 5e-4       # mm, two courtyards at least CRT_MIN and this apart in step 2 (the board check reads them after
+                        # rounding to 0.1 um and KiCad's nm: 0.0010 found where step 2 had 0.0011, issue 232 r1)
 MARGIN = 1e-4           # mm, every separation row of step 2 keeps this much more than its rule (rounding to 0.1 um)
 
 
@@ -553,7 +555,7 @@ def _model(C, parts, nudge, opts, vias=None):
             nb[i].add(j)
             nb[j].add(i)
             # courtyards: along their face axes (box_sep's), CRT_MIN apart
-            s0, rr = _apart_rows(_box_pts(a.crt, i), _box_pts(b.crt, j), _dirs(a.crt, b.crt, diag=False), CRT_MIN() + MARGIN)
+            s0, rr = _apart_rows(_box_pts(a.crt, i), _box_pts(b.crt, j), _dirs(a.crt, b.crt, diag=False), CRT_MIN() + CRT_MARGIN)
             rows += [(t, lo, "court", (i, j)) for t, lo in rr]
             for ra in ("rail", "gnd"):                       # pads part_gap apart (two on one shared via: not)
                 for rb in ("rail", "gnd"):
@@ -688,7 +690,9 @@ def _solve(parts, rows, members, nudge, elastic=False, align=()):
     A = coo_matrix((V, (R, Cc)), shape=(m, nvar)).tocsr() if m else None
     bounds = []
     for n in range(len(mem)):
-        bounds += [(-nudge, nudge), (-nudge, nudge), (0, None), (0, None)]
+        fixed = parts[mem[n]].vias["rail"] is None and parts[mem[n]].rec["rail"]["site"] is None     # on its pad block:
+        lim = 0.0 if fixed else nudge                        # stays (its pad's place in the block was judged at the grid)
+        bounds += [(-lim, lim), (-lim, lim), (0, None), (0, None)]
     bounds += [(0, None)] * ns + [(0, None)] * na
     res = linprog(c, A_ub=A, b_ub=np.array(ub) if m else None, bounds=bounds, method="highs")
     if res.status != 0 or res.x is None:
@@ -893,7 +897,7 @@ def exact(C, moves, vias=None):
         A, B_ = G[i], G[j]
         if abs(A["centre"][0] - B_["centre"][0]) > 4.0 or abs(A["centre"][1] - B_["centre"][1]) > 4.0:
             continue
-        if caps.box_sep(A["crt_box"], B_["crt_box"]) < caps.CRT_MIN - 1e-7:
+        if caps.box_sep(A["crt_box"], B_["crt_box"]) < caps.CRT_MIN + CRT_MARGIN - 1e-4:     # (0.1 um, the nm grid)
             out.append(([i, j], "%d / %d: courtyards %.4f apart" % (i, j, caps.box_sep(A["crt_box"], B_["crt_box"]))))
             continue
         for ra in ("rail", "gnd"):

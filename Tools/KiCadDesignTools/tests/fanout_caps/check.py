@@ -688,8 +688,8 @@ def parts232(bad):
     if f["chosen"] != ["a2", "b1"] or f["rounds"] != 1 or not f["clean"]:
         bad.append("parts232 feed: %s (want a2 + b1 after one round, clean)" % f)
     inf = y["infeas"]
-    if inf["0.01"]["bad"] != [[1, 2]] or inf["0.05"]["bad"] or inf["0.05"]["moved"] != [0.0, 0.0411, 0.0411]:
-        bad.append("parts232 infeas: %s (want [[1, 2]] at 0.01; clean at 0.05, moved 0 / 0.0411 / 0.0411)" % inf)
+    if inf["0.01"]["bad"] != [[1, 2]] or inf["0.05"]["bad"] or inf["0.05"]["moved"] != [0.0, 0.0415, 0.0415]:
+        bad.append("parts232 infeas: %s (want [[1, 2]] at 0.01; clean at 0.05, moved 0 / 0.0415 / 0.0415)" % inf)
     return "case 1 %s / %s, edges to via centres %s, stub %s; feedback %s after %d round; no LP solution: %s" % (
         y["diag"]["kinds"][0], y["diag"]["kinds"][1], y["diag"]["edge_to_centre"], y["diag"]["stub"], "+".join(f["chosen"]), f["rounds"],
         inf["0.01"]["bad"])

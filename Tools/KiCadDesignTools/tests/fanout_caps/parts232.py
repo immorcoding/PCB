@@ -18,8 +18,8 @@ feed    case 4 by a hand-made placing model: part A has two candidates (a1 the c
         feedback round adds "a1 + b1 <= 1", the count again: a2 and b1, both placed, clean.
 infeas  step 2's LP with no solution: three 0201 stacked 0.55 apart in y (courtyards 0.59 high, so each pair overlaps
         0.04), nudge 0.01: the elastic LP names them, the set found has no solution alone and none of its parts can go
-        (two neighbours: two parts); with nudge 0.05 it settles (the middle one stays, each outer one moved 0.0411 =
-        0.04 + CRT_MIN + the rows' margin 0.0001).
+        (two neighbours: two parts); with nudge 0.05 it settles (the middle one stays, each outer one moved 0.0415 =
+        0.04 + CRT_MIN + parts.CRT_MARGIN 0.0005).
 """
 import collections, json, math
 
