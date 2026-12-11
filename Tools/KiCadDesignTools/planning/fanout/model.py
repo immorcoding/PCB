@@ -1901,6 +1901,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
             M.con(terms + shared.get(c, []), -INF, 1.0)
+    for j, k in sorted(caps.conflicts(C)):                   # issue 229: the clashes outside the clique rows
+        if j in cv and k in cv:
+            M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
     for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
@@ -3468,7 +3471,7 @@ def cap_result(P, B, C, rec, raw):
         cells |= set(r["cells"])
     placed, nots = [], []
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = set()                                            # (issue 229: the rows of caps.reindex are exact)
+    clash = caps.conflicts(C)                                # issue 229: the clashes outside the clique rows
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -3544,8 +3547,12 @@ def cap_result(P, B, C, rec, raw):
         out["diagonal"] = rec["diagonal"]
     if getattr(C, "exact", False):                           # issue 229
         out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
-        out["clash"] = dict(getattr(C, "index_stats", None) or {}, pairs=len(prs),
-                            rail_pairs=sum(1 for v in getattr(C, "_pair_role", {}).values() if v == "rail"))
+        out["clash"] = dict(getattr(C, "index_stats", None) or {})
+        per = sorted(len(T["cands"]) for T in C.types for _ in T["refs"])    # the candidates per part
+        vps = sorted(len({(tuple(C.cands[k]["rail"]["site"]) if C.cands[k]["rail"]["site"] is not None else None,
+                           tuple(C.cands[k]["gnd"]["site"])) for k in T["cands"]}) for T in C.types for _ in T["refs"])
+        out["cands_per_part"] = {"min": per[0], "median": per[len(per) // 2], "max": per[-1], "total": len(C.cands),
+                                 "via_pairs_min": vps[0], "via_pairs_median": vps[len(vps) // 2], "via_pairs_max": vps[-1]} if per else {}
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
@@ -3638,13 +3645,14 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
     prs = caps.pairs(C, P)                                   # issue 216
-    clash = set()                                            # (issue 229: the rows of caps.reindex are exact)
+    clash = caps.conflicts(C)                                # issue 229: the clashes outside the clique rows
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:
             continue
         T = C.types[t_i]
         caps_n, via_n = collections.Counter(), collections.Counter()
+        vp = {}                                              # issue 229: per via pair, what took it
         n_c = no_via = free = 0
         for k in T["cands"]:
             if k in ban_for:
@@ -3675,9 +3683,19 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
             caps_n.update(hit)
             via_n.update(vh)
             free += not hit and not vh and own
+            e = vp.setdefault((rs, gs), {"rail": list(rs) if rs else None, "gnd": list(gs), "n": 0, "free": 0, "parts": set(),
+                                         "vias": set(), "no_via": 0})
+            e["n"] += 1
+            e["free"] += not hit and not vh and own
+            e["parts"] |= hit
+            e["vias"] |= vh
+            e["no_via"] += not own
         top = lambda c: [k for k, _ in sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))]
         d["alone"] = alone.get(str(t_i))
         d["blockers"] = {"candidates": n_c, "caps": top(caps_n)[:8], "vias": top(via_n)[:8], "no_via": no_via, "free": free}
+        if getattr(C, "exact", False):                       # issue 229: each via pair of its candidates and what took it
+            d["via_pairs"] = [dict(e, parts=sorted(e["parts"]), vias=sorted(e["vias"]))
+                              for _, e in sorted(vp.items(), key=lambda kv: (-kv[1]["free"], len(kv[1]["parts"]) + len(kv[1]["vias"]), str(kv[0])))]
 
 
 def placeholders(P, B, raw, rec, kept, limit, more=()):

@@ -2772,6 +2772,11 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] takes %s" % (fan_path, ", ".join(CAPS)))
     d = dict(CAPS, **t)
     num = lambda v: not isinstance(v, bool) and isinstance(v, (int, float))
+    if isinstance(d["stub_max"], dict):                      # issue 229: { rail = 0.8, ground = 1.3 }, each its own
+        sm = d["stub_max"]
+        if set(sm) != {"rail", "ground"} or not all(num(v) and v > 0 for v in sm.values()):
+            raise FanError("%s: [caps] stub_max = %r (mm > 0, or { rail = mm, ground = mm })" % (fan_path, sm))
+        d["stub_max"], d["_stub_ground"] = float(sm["rail"]), float(sm["ground"])
     for k in ("stub_max", "stub_width"):
         if not num(d[k]) or d[k] <= 0:
             raise FanError("%s: [caps] %s = %r (mm > 0)" % (fan_path, k, d[k]))

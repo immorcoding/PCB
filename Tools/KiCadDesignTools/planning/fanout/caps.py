@@ -330,38 +330,23 @@ def box_dist(a, b):
     return min(min(b.seg_dist(p, q) for p, q in zip(ca, ca[1:] + ca[:1])), min(a.seg_dist(p, q) for p, q in zip(cb, cb[1:] + cb[:1])))
 
 
-STUB_PIECE = 0.1      # issue 229: mm, a stub's pieces at most this long, each boxed on its own (a diagonal one in steps)
-
-
-def _xboxes(rec, g, clr):
-    """Issue 229, [caps] part_gap: a candidate's region as closed axis-parallel boxes (x0, y0, x1, y1): its courtyard
-    grown by CRT_MIN / 2 (two parts' courtyards then clash when less than CRT_MIN apart: exactly, for parts on the
-    axes; a part at 45 degrees takes the box round its courtyard); a pad grown by g / 2 where that reaches beyond (pads
-    at least part_gap apart; the RK footprints' courtyards stand 0.15 round the pads, so with part_gap <= 0.30 the
-    courtyards decide); each piece of a stub (STUB_PIECE at most) as the box round its copper grown by clr / 2 (stubs
-    the clearance apart, none in another part's courtyard). Two candidates clash when a box of one meets a box of the
-    other (`clash`); `reindex` gives every candidate its `cells`: the cliques of clashing candidates."""
+def _xboxes(rec, g):
+    """Issue 229, [caps] part_gap: a candidate's body as closed axis-parallel boxes (x0, y0, x1, y1): its courtyard
+    grown by CRT_MIN / 2 (two parts' courtyards clash when less than CRT_MIN apart: exactly, for parts on the axes) and
+    a pad grown by g / 2 where that reaches beyond it (pads at least part_gap apart; the RK footprints' courtyards stand
+    0.15 round the pads, so with part_gap <= 0.30 the courtyards decide). A part at 45 degrees has none: its clashes
+    are all `conflicts`, judged on its exact shapes."""
+    if rec["theta"] % 90:
+        return []
     h = CRT_MIN / 2
-    out = []
-    cb = rec["crt_box"]
-    cs = cb.corners()
+    cs = rec["crt_box"].corners()
     crt = (min(p[0] for p in cs) - h, min(p[1] for p in cs) - h, max(p[0] for p in cs) + h, max(p[1] for p in cs) + h)
-    out.append(crt)
+    out = [crt]
     for k in ("rail", "gnd"):
         ps = rec["boxes"][k].corners()
         pb = (min(p[0] for p in ps) - g / 2, min(p[1] for p in ps) - g / 2, max(p[0] for p in ps) + g / 2, max(p[1] for p in ps) + g / 2)
         if pb[0] < crt[0] - EPS or pb[1] < crt[1] - EPS or pb[2] > crt[2] + EPS or pb[3] > crt[3] + EPS:
             out.append(pb)
-    r = rec["width"] / 2 + clr / 2
-    for k in ("rail", "gnd"):
-        path = rec[k]["path"] or []
-        for a, b in zip(path, path[1:]):
-            dx, dy = b[0] - a[0], b[1] - a[1]
-            n = 1 if abs(dx) < EPS or abs(dy) < EPS else max(1, int(math.ceil(math.hypot(dx, dy) / STUB_PIECE - 1e-9)))
-            for i in range(n):                               # (a piece on the axes is one box: exact)
-                p = (a[0] + dx * i / n, a[1] + dy * i / n)
-                q = (a[0] + dx * (i + 1) / n, a[1] + dy * (i + 1) / n)
-                out.append((min(p[0], q[0]) - r, min(p[1], q[1]) - r, max(p[0], q[0]) + r, max(p[1], q[1]) + r))
     return [tuple(round(v, 6) for v in bx) for bx in out]
 
 
@@ -370,31 +355,65 @@ def _meet(a, b):
     return a[0] <= b[2] + 1e-7 and b[0] <= a[2] + 1e-7 and a[1] <= b[3] + 1e-7 and b[1] <= a[3] + 1e-7
 
 
-def clash(a, b, g=None, clr=None):
-    """Issue 229: two candidates' regions (_xboxes, "xb") meet: they may not stand together unless they are a pair
-    (`pairs`)."""
-    return any(_meet(p, q) for p in a["xb"] for q in b["xb"])
+def _stub_dir(rec, role):
+    """Issue 229: the direction (0..7, 45 degree steps) a candidate's stub of `role` comes into its own via from, None
+    without a stub."""
+    path = rec[role]["path"]
+    if not path or len(path) < 2 or rec[role]["site"] is None:
+        return None
+    a, b = path[-2], path[-1]
+    return int(round(math.degrees(math.atan2(a[1] - b[1], a[0] - b[0])) / 45.0)) % 8
 
 
-def reindex(C):
-    """Issue 229, [caps] part_gap: the placing model's rows for the parts apart, exactly as `clash` has it. Two closed
-    axis-parallel boxes that meet share the point (the larger of their x0, the larger of their y0), so the points so
-    made of every two boxes of two candidates that meet, each with every candidate one of whose boxes holds it, are
-    cliques that cover every clash (and nothing else): a row "at most one of them" each. Rows of the same members once,
-    a row whose members another row holds all of left out. Each candidate's `cells`: the rows it is in (two candidates
-    in one row clash, as with the squares before). C.index_stats: boxes, points, rows, seconds."""
+def _bodies_clash(a, b, g):
+    """Issue 229: the bodies of two candidates clash: courtyards less than CRT_MIN apart, or pads less than g."""
+    if box_sep(a["crt_box"], b["crt_box"]) < CRT_MIN - EPS:
+        return True
+    return any(box_dist(a["boxes"][x], b["boxes"][y]) < g - 1e-7 for x in ("rail", "gnd") for y in ("rail", "gnd"))
+
+
+def _copper_clash(a, b, clr):
+    """Issue 229: a stub of one candidate nearer than the clearance to a pad or stub of another net of the other, or
+    two stubs into one via of one net less than SHARE_ANGLE apart (the official boards share a ground via by up to
+    three parts; one net's copper may touch)."""
+    for x, y in ((a, b), (b, a)):
+        for rx in ("rail", "gnd"):
+            px = x[rx]["path"]
+            if not px or len(px) < 2:
+                continue
+            wx = x["width"] / 2
+            for ry in ("rail", "gnd"):
+                if y[ry]["net"] == x[rx]["net"]:
+                    continue
+                if any(y["boxes"][ry].seg_dist(tuple(p), tuple(q)) < wx + clr - 1e-7 for p, q in zip(px, px[1:])):
+                    return True
+                py = y[ry]["path"]
+                if x is a and py and len(py) > 1 and any(seg_seg(tuple(p), tuple(q), tuple(r), tuple(s)) < wx + y["width"] / 2 + clr - 1e-7
+                                                         for p, q in zip(px, px[1:]) for r, s in zip(py, py[1:])):
+                    return True
+    for role in ("rail", "gnd"):
+        da, db = a.get("_dir", {}).get(role), b.get("_dir", {}).get(role)
+        if da is not None and db is not None and tuple(a[role]["site"]) == tuple(b[role]["site"]) \
+                and min((da - db) % 8, (db - da) % 8) <= 2:
+            return True
+    return False
+
+
+def clash(a, b, g, clr):
+    """Issue 229: two candidates may not stand together (their bodies or their copper clash)."""
+    return _bodies_clash(a, b, g) or _copper_clash(a, b, clr)
+
+
+def _helly_rows(own):
+    """Issue 229: the clique rows of closed boxes `own` [(candidate, box)]: every two boxes of two candidates that meet
+    share the point (larger x0, larger y0); at each such point the candidates with a box holding it are a clique.
+    -> (member tuples, points)."""
     import numpy as np
-    t0 = time.time()
-    own = [(k, bx) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
     if not own:
-        for r in C.cands:
-            r["cells"] = []
-        C.index_stats = {"candidates": len(C.cands), "boxes": 0, "points": 0, "rows": 0, "entries": 0, "seconds": 0.0}
-        return C.index_stats
+        return [], 0
     K = np.array([k for k, _ in own])
     X0, Y0, X1, Y1 = (np.array([bx[i] for _, bx in own]) for i in range(4))
-    BK = 0.5
-    tol = 1e-7
+    BK, tol = 0.5, 1e-7
     G0, G1 = np.floor(X0 / BK).astype(int), np.floor(X1 / BK).astype(int)
     H0, H1 = np.floor(Y0 / BK).astype(int), np.floor(Y1 / BK).astype(int)
     grid = collections.defaultdict(list)
@@ -403,7 +422,7 @@ def reindex(C):
             for gy in range(H0[i], H1[i] + 1):
                 grid[gx, gy].append(i)
     chunks = []
-    for (gx, gy), ids in grid.items():                      # every two boxes of a bucket at once
+    for (gx, gy), ids in grid.items():
         ids = np.array(ids)
         if len(ids) < 2:
             continue
@@ -414,25 +433,40 @@ def reindex(C):
         mine = (np.floor(px / BK).astype(int) == gx) & (np.floor(py / BK).astype(int) == gy)     # each pair's point once
         chunks.append(np.stack([px[mine], py[mine]], 1))
     P_ = np.unique(np.round(np.concatenate(chunks), 6), axis=0) if chunks else np.zeros((0, 2))
-    members = [[] for _ in range(len(P_))]
-    if len(P_):
-        PX, PY = P_[:, 0], P_[:, 1]
-        cx, cy = np.floor(PX / BK).astype(int), np.floor(PY / BK).astype(int)
-        order = np.lexsort((cy, cx))
-        pb = collections.defaultdict(list)
-        for i in order.tolist():
-            pb[int(cx[i]), int(cy[i])].append(i)
-        pb = {c: np.array(v) for c, v in pb.items()}
-        for i in range(len(own)):
-            idx = [pb[c] for c in ((gx, gy) for gx in range(G0[i], G1[i] + 1) for gy in range(H0[i], H1[i] + 1)) if c in pb]
-            if not idx:
-                continue
-            idx = np.concatenate(idx)
-            m = (PX[idx] >= X0[i] - tol) & (PX[idx] <= X1[i] + tol) & (PY[idx] >= Y0[i] - tol) & (PY[idx] <= Y1[i] + tol)
-            k = int(K[i])
-            for j in idx[m].tolist():
-                members[j].append(k)
-    rows = sorted({tuple(sorted(set(m))) for m in members if len(set(m)) > 1}, key=lambda t: (-len(t), t))
+    if not len(P_):
+        return [], 0
+    members = [set() for _ in range(len(P_))]
+    PX, PY = P_[:, 0], P_[:, 1]
+    cx, cy = np.floor(PX / BK).astype(int), np.floor(PY / BK).astype(int)
+    pb = collections.defaultdict(list)
+    for i in range(len(P_)):
+        pb[int(cx[i]), int(cy[i])].append(i)
+    pb = {c: np.array(v) for c, v in pb.items()}
+    for i in range(len(own)):
+        idx = [pb[c] for c in ((gx, gy) for gx in range(G0[i], G1[i] + 1) for gy in range(H0[i], H1[i] + 1)) if c in pb]
+        if not idx:
+            continue
+        idx = np.concatenate(idx)
+        m = (PX[idx] >= X0[i] - tol) & (PX[idx] <= X1[i] + tol) & (PY[idx] >= Y0[i] - tol) & (PY[idx] <= Y1[i] + tol)
+        for j in idx[m].tolist():
+            members[j].add(int(K[i]))
+    return list({tuple(sorted(m)) for m in members if len(m) > 1}), int(len(P_))
+
+
+def reindex(C):
+    """Issue 229, [caps] part_gap: the placing model's rows for the parts apart. The candidates are the via pairs (a
+    via of the part's supply among the balls it serves x a ground via within reach x the poses: pad on the via, over
+    its edge, or beside it on a stub up to stub_max: supply and ground each their own limit), every via a ball's
+    fan-out via. Their clashes (`clash`), judged pairwise on the exact shapes, go into the model two ways: the bodies
+    of parts on the axes as cliques (two closed axis-parallel boxes that meet share the point (larger x0, larger y0);
+    at each such point every candidate with a body box holding it is one clique row, exact), every other clash (a
+    part at 45 degrees, a stub too near another net's copper, two stubs into one via under SHARE_ANGLE) as a pair of
+    its own (C._conf). Rows of the same members once, a row inside another one dropped. Each candidate's `cells`: its
+    clique rows. C.index_stats: boxes, points, rows, pairs, seconds."""
+    t0 = time.time()
+    own = [(k, bx) for k, r in enumerate(C.cands) for bx in r.get("xb", ())]
+    rows, npts = _helly_rows(own)
+    rows = sorted(set(rows), key=lambda t: (-len(t), t))
     by_el = collections.defaultdict(list)
     kept = []
     for t in rows:                                           # the largest first: a row inside a kept one is dropped
@@ -448,10 +482,51 @@ def reindex(C):
     for i, (t, _) in enumerate(kept):
         for k in t:
             C.cands[k]["cells"].append(i)
-    C.index_stats = {"candidates": len(C.cands), "boxes": len(own), "points": int(len(P_)), "rows": len(kept),
-                     "entries": sum(len(t) for t, _ in kept), "seconds": round(time.time() - t0, 1)}
+    t1 = time.time()
+    g, clr = C.part_gap, C.clr
+    BK = 1.0                                                 # the other clashes, pair by pair
+    reach = {}
+    grid = collections.defaultdict(list)
+    for k, r in enumerate(C.cands):
+        pts = list(r["crt_box"].corners()) + [tuple(q) for role in ("rail", "gnd") for q in (r[role]["path"] or [])]
+        m = clr + r["width"] + g
+        bb = (min(p[0] for p in pts) - m, min(p[1] for p in pts) - m, max(p[0] for p in pts) + m, max(p[1] for p in pts) + m)
+        reach[k] = bb
+        for gx in range(int(math.floor(bb[0] / BK)), int(math.floor(bb[2] / BK)) + 1):
+            for gy in range(int(math.floor(bb[1] / BK)), int(math.floor(bb[3] / BK)) + 1):
+                grid[gx, gy].append(k)
+    cells = [set(r["cells"]) for r in C.cands]
+    stubby = [bool(r["rail"]["path"] or r["gnd"]["path"]) for r in C.cands]
+    diag = [bool(r["theta"] % 90) for r in C.cands]
+    conf, seen, tested = set(), set(), 0
+    for key, ks in grid.items():
+        for i, j in enumerate(ks):
+            for k in ks[i + 1:]:
+                if (j, k) in seen:
+                    continue
+                seen.add((j, k))
+                a, b = reach[j], reach[k]
+                if a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1]:
+                    continue
+                if not cells[j].isdisjoint(cells[k]):
+                    continue                                 # (a clique row holds them already)
+                if not (stubby[j] or stubby[k] or diag[j] or diag[k]):
+                    continue
+                tested += 1
+                A, B_ = C.cands[j], C.cands[k]
+                if ((diag[j] or diag[k]) and _bodies_clash(A, B_, g)) or _copper_clash(A, B_, clr):
+                    conf.add((min(j, k), max(j, k)))
+    C._conf = conf
+    C.index_stats = {"candidates": len(C.cands), "boxes": len(own), "points": npts, "rows": len(kept),
+                     "entries": sum(len(t) for t, _ in kept), "pairs_tested": tested, "pairs": len(conf),
+                     "seconds": round(time.time() - t0, 1), "pair_seconds": round(time.time() - t1, 1)}
     C._indexed = len(C.cands)
     return C.index_stats
+
+
+def conflicts(C):
+    """Issue 229: the clashes the clique rows do not hold (pairs (j, k), j < k): the placing model's rows of their own."""
+    return getattr(C, "_conf", set())
 
 
 def _fixed_hit(rec, poly, g):
@@ -509,6 +584,7 @@ def build(P, B):
     keep = max(via_r + clr, hole_r + h2c)                    # a via's centre to another net's copper edge
     back = B.cap_layer != "L1"
     stub_max = cp["stub_max"]
+    stub_g = cp.get("_stub_ground") or stub_max              # issue 229: the ground stub's own limit
     min_seg = float(P.geo_rules.get("min_seg", 0.0))          # a stub's pieces not shorter (DRC's min_segment)
     widths = [cp["stub_width"]] + ([R["track"]] if R["track"] < cp["stub_width"] - EPS else [])
     lane = max(0.0, min(B.px, B.py) / 2 - B.track / 2 - clr / 2)     # the farthest a lane stands from its edge's line
@@ -519,6 +595,7 @@ def build(P, B):
     C.grid, C.layer, C.keep, C.lane = G, B.cap_layer, keep, lane
     C.part_gap = cp.get("part_gap")                          # issue 229: the exact model (boxes, reindex)
     C.exact = C.part_gap is not None
+    C.clr = clr
     C.per_via = dict(cp["per_via"])                          # issue 220 (round 3): model.cap_fix's touching pads
     # who may hold a via where: the sites a ball of a net may use
     sites_of = collections.defaultdict(lambda: collections.defaultdict(list))   # net -> site -> [balls]
@@ -675,7 +752,7 @@ def build(P, B):
                             why["its own via too near the other pad"] += 1
                             continue
                         # the ground ways: sites of a ground ball within reach of the ground pad
-                        reach = max(gp.hu, gp.hv) + stub_max + via_r
+                        reach = max(gp.hu, gp.hv) + stub_g + via_r
                         gw = []
                         for S2 in sites_near(gp.c[0] - reach, gp.c[1] - reach, gp.c[0] + reach, gp.c[1] + reach):
                             if S2 not in gsites or S2 == S:
@@ -692,14 +769,14 @@ def build(P, B):
                                 if gp.touch_ok(q):
                                     gw.append((1, 0.0, S2, "touch", None))
                                 continue
-                            if d0 < via_r - EPS or d0 > stub_max + EPS:      # a stub's outside part is at least d0
+                            if d0 < via_r - EPS or d0 > stub_g + EPS:      # a stub's outside part is at least d0
                                 continue
                             best = None
                             for path in octo(_r4(gp.c), q):
                                 if any(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) < min_seg - EPS for a_, b_ in zip(path, path[1:])):
                                     continue                 # a piece below the rule files' shortest segment
                                 ol = outside_len(path, gp)
-                                if ol <= stub_max + EPS and (best is None or ol < best[0] - EPS):
+                                if ol <= stub_g + EPS and (best is None or ol < best[0] - EPS):
                                     best = (ol, path)
                             if best is not None:
                                 gw.append((2, best[0], S2, "stub", best[1]))
@@ -726,7 +803,7 @@ def build(P, B):
         if blk is not None:                                  # issue 196 part 2: the supply pad on its pad block
             reg, mg = blk["region"], blk["margin"]
             rail_sites[BLK] = []
-            reach = max(stub_max, 0.5) + 1.5
+            reach = max(stub_g, 0.5) + 1.5
             for theta, (rp0, gp0, court0) in sorted(shapes.items()):
                 gways = [("in", (0.0, 0.0), 0.0)] if cp["in_pad"] else []
                 for d, h in ((gp0.u, gp0.hu), ((-gp0.u[0], -gp0.u[1]), gp0.hu), (gp0.v, gp0.hv), ((-gp0.v[0], -gp0.v[1]), gp0.hv)):
@@ -734,7 +811,7 @@ def build(P, B):
                     gways.append(("touch", (-d[0] * k, -d[1] * k), 0.0))
                 for d in DIRS:
                     e = gp0.exit(d)
-                    for m in range(1, int(math.floor(stub_max / STEP + 1e-6)) + 1):
+                    for m in range(1, int(math.floor(stub_g / STEP + 1e-6)) + 1):
                         k = e + m * STEP
                         if d[0] and d[1]:
                             q_ = round(k / math.sqrt(2.0), 4)
@@ -811,11 +888,16 @@ def build(P, B):
                 rec["court_box"] = rect_of(court)
                 if gap and rec["court_box"] is None:         # issue 216 (K260): at 45 degrees the corners rounded to
                     rec["court_box"] = _envelope(rp, gp)     # 0.1 um are no exact rectangle: the envelope itself
-                if C.exact:                                  # issue 229: the courtyard itself, the points of the region
+                if C.exact:                                  # issue 229: the courtyard itself, the body's boxes
+                    if theta % 90 and (rec["rail"]["kind"] == "stub" or rec["gnd"]["kind"] == "stub"):
+                        why["45 degrees with a stub (only both pads on their vias)"] += 1
+                        continue
                     rec["crt_box"] = _crt_box(c0, theta, back, org)
                     rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
-                    rec["xb"] = _xboxes(rec, C.part_gap, clr)
-                    if any(bx[0] < G.x0 or bx[1] < G.y0 or bx[2] > -G.x0 or bx[3] > -G.y0 for bx in rec["xb"]):
+                    rec["xb"] = _xboxes(rec, C.part_gap)
+                    rec["_dir"] = {role: _stub_dir(rec, role) for role in ("rail", "gnd") if _stub_dir(rec, role) is not None}
+                    cs_ = rec["crt_box"].corners()
+                    if any(q[0] < G.x0 or q[1] < G.y0 or q[0] > -G.x0 or q[1] > -G.y0 for q in cs_):
                         why["outside the grid"] += 1
                         continue
                     if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
@@ -1283,7 +1365,8 @@ def pairs(C, P):
     solution in its time (docs/tools.md K260). Computed again when candidates were appended (widen). -> set of (j, k).
     Issue 229: with [caps] per_via rail >= 2 also two parts on one rail via (the same rail site, different ground
     sites; the roles swapped in the rules above); with part_gap the bodies are the courtyards (CRT_MIN apart). C._pair_role: {(j, k): "gnd" | "rail"}."""
-    if not P.caps.get("pair"):
+    if not P.caps.get("pair") or getattr(C, "exact", False):    # (issue 229: sharing by per_via, clashes judged
+        C._pair_role = {}                                     # without the pairs: reindex)
         return set()
     st = getattr(C, "_pairs", None)
     if st is not None and st["n"] == len(C.cands):

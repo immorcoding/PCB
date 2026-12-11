@@ -556,7 +556,7 @@ def parts229(bad):
         bad.append("parts229: no result (exit %s) %s" % (r.returncode, (r.stdout + r.stderr)[-400:]))
         return None
     want_clash = {"y0.27": True, "y0.29": True, "y0.2905": True, "y0.292": False, "y0.40": False, "x0.30": False,
-                  "stub0.03": True, "stub0.20": False}
+                  "stub0.05": True, "stub0.12": False, "angle90": True, "angle180": False}
     got_clash = y["clash"]
     if got_clash != want_clash or y["rows"] != want_clash:
         bad.append("parts229 clash: %s, rows %s (want %s for both)" % (y["clash"], y["rows"], want_clash))
