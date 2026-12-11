@@ -55,6 +55,7 @@ def dump(board_path, out_path, origin):
     # where busroute changes to the net class width beyond a rule area: the fan-out's geometry step stands its track
     # ends that far out when fan.toml gives no `stub` (issue 153; a class attribute, so not among vars(pr) above)
     geo["rules"]["extend"] = pr.extend
+    geo["rules"]["min_seg_k"] = pr.min_seg_k               # issue 228 round 4: the shortest segment, k x the width
     nets = sorted(n for n in b.nets if n)
     geo["classes"] = {n: pr.net_class(n) for n in nets}
     geo["width"] = {n: pr.width(n) for n in nets}

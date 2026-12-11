@@ -225,6 +225,8 @@ def _role(rule_text):
     track wholly inside: min, opt = w, max = w_max), "width_touch" (a track that touches: min, opt = w), "via"
     (via_diameter, hole_size, annular_width minimums), "clearance", or None (copied as it is)."""
     from Tools.KiCadDesignTools.routing.busroute.profile import Profile
+    if "(constraint track_segment_length" in rule_text:   # issue 228 round 4: the shortest segment, k x a width
+        return "seg_wide" if "A.Width" in rule_text else "seg"
     p = Profile()
     p._read_dru(_fill(rule_text, [_PLACEHOLDER]))
     vals = p.area_values.get(_PLACEHOLDER, {})
@@ -272,6 +274,12 @@ def _with_values(rule_text, role, v):
         rule_text = _set(rule_text, "annular_width", "min", (v.via[0] - v.via[1]) / 2)
     elif role == "clearance":
         rule_text = _set(rule_text, "clearance", "min", v.clr)
+    elif role in ("seg", "seg_wide"):                       # issue 228 round 4: min_seg_k x the area's narrowest
+        from Tools.KiCadDesignTools.routing.busroute.profile import Profile        # (widest) width
+        W = v.w if role == "seg" else v.w_max
+        rule_text = _set(rule_text, "track_segment_length", "min", Profile.min_seg_k * W)
+        if role == "seg_wide":
+            rule_text = re.sub(r"A\.Width >= [\d.]+mm", "A.Width >= %smm" % _num(W), rule_text)
     return rule_text
 
 
@@ -417,6 +425,12 @@ def rule_file(cfg, path):
             if miss:
                 notes.append("warning: the rule file has no rule-area block (markers %s ... %s) and names no rule area %s "
                              "of place.toml [rule_areas]" % (AREA_BEGIN, AREA_END, ", ".join(miss)))
+    if block is not None and AREA_BLOCK.search(text):     # issue 228 round 4: a general shortest segment after the
+        after = AREA_BLOCK.split(text, maxsplit=1)[-1]      # block would win inside the areas too (later rules win)
+        late = [r[0] for r in drc_probe.parse_rules(after) if "track_segment_length" in r[2] and "Area(" not in (r[1] or "")]
+        if late:
+            notes.append("warning: rule %s comes after the rule-area block: inside the areas it overrides bga_min_segment "
+                         "(min_seg_k x the width, issue 228); move it above the block" % ", ".join(late))
     have = {r[0] for r in drc_probe.parse_rules(text)}
     return did, [r[0] for r in drc_probe.parse_rules(want) if r[0] not in have], notes
 

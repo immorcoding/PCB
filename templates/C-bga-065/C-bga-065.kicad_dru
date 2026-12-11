@@ -52,6 +52,12 @@
   (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
   (constraint hole_to_hole (min 0.45mm)))
 
+# --- Shortest segment outside the rule areas (inside them the area block's bga_min_segment rules, which come
+# later and win: issue 228 round 4; small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
+(rule "min_segment"
+  (condition "A.Type == 'Track'")
+  (constraint track_segment_length (min 0.1mm)))
+
 # >>> rule areas: written by Tools.KiCadDesignTools.project.make_project from place.toml [rule_areas] -- do not edit between the markers
 #: Template notes (lines starting with "#:" are not written into a board's file): {A.intersectsArea} and
 #: {A.enclosedByArea} stand for the board's rule areas; make_project writes (A.intersectsArea('<area>') || ...) with
@@ -88,6 +94,18 @@
 (rule "bga_clearance"
   (condition "A.Type != 'Zone' && B.Type != 'Zone' && {A.intersectsArea}")
   (constraint clearance (min 0.09mm)))
+# Shortest segment inside the rule areas (issue 228 round 4, user 2026-12-11): min_seg_k x the track's width
+# (Tools.KiCadDesignTools.routing.busroute.profile Profile.min_seg_k). DRC takes no length from a width: one rule for
+# every track that touches an area at k x the area's narrowest width, one for the tracks at least the area's widest
+# signal width at k x that width; a wider track (a supply) is held to the latter here, the fan-out geometry's own
+# check holds every piece to k x its own width. After min_segment (above the block) so that these win in the areas.
+(rule "bga_min_segment"
+  (condition "A.Type == 'Track' && {A.intersectsArea}")
+  (constraint track_segment_length (min 0.09mm)))
+
+(rule "bga_min_segment_wide"
+  (condition "A.Type == 'Track' && A.Width >= 0.09mm && {A.intersectsArea}")
+  (constraint track_segment_length (min 0.09mm)))
 # <<< rule areas
 
 # Crystal lines keep 0.254 everywhere (no exception inside the areas). After the area rules so that it wins.
@@ -122,11 +140,6 @@
 (rule "corner_lattice"
   (condition "A.memberOfGroup('fanout_lattice*') && B.memberOfGroup('fanout_lattice*')")
   (constraint track_angle (min 44)))
-
-# --- Shortest segment (small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
-(rule "min_segment"
-  (condition "A.Type == 'Track'")
-  (constraint track_segment_length (min 0.1mm)))
 
 # --- Pour connection: thermal relief for through-hole, solid for SMD ---
 (rule "tht_thermal"

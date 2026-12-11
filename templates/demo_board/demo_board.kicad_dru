@@ -51,6 +51,12 @@
   (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole'")
   (constraint hole_to_hole (min 0.45mm)))
 
+# --- Shortest segment outside the rule areas (inside them the area block's bga_min_segment rules, which come
+# later and win: issue 228 round 4; small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
+(rule "min_segment"
+  (condition "A.Type == 'Track'")
+  (constraint track_segment_length (min 0.1mm)))
+
 # >>> rule areas: written by Tools.KiCadDesignTools.project.make_project from place.toml [rule_areas] -- do not edit between the markers
 # Rule areas (place.toml [rule_areas]): BGA_MCU, BGA_SDRAM
 # The rules of the BGA rule areas, after the general width and via rules (they override them inside the areas) and
@@ -92,11 +98,6 @@
 # Also reports 90-degree T-junctions; triage those case by case.
 (rule "corner_angle"
   (constraint track_angle (min 134)))
-
-# --- Shortest segment (small chamfers of 0.1 - 0.35 mm are left to Tools.KiCadDesignTools.analysis.track_shape) ---
-(rule "min_segment"
-  (condition "A.Type == 'Track'")
-  (constraint track_segment_length (min 0.1mm)))
 
 # --- Pour connection: thermal relief for through-hole, solid for SMD ---
 (rule "tht_thermal"
