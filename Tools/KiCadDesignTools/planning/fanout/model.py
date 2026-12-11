@@ -4498,6 +4498,44 @@ def _pad_crossers(P, B, raw, ties):
     return sorted(lost & set(on), key=lambda n: (B.balls[n].r, B.balls[n].c))
 
 
+def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
+    """Issue 228: the placeholders of `need` (the pad layer closed to them) counted alone, every other ball as `raw` (the
+    placeholders' count) has it, the plane vias on their corners free to move (_need_room). -> {ball: its via site}."""
+    if not need:
+        return {}
+    ghosts = list(getattr(B, "_ghosts", []))
+    for n in ghosts:
+        B.balls[n].kind = "placeholder"
+    try:
+        free = set(need)                                     # and the placeholders on their corners, with partners
+        corners = {tuple(c) for n in need for c in B.balls[n].corners()}
+        mate = {x: y for p_, q_ in B.pairs for x, y in ((p_, q_), (q_, p_))}
+        for n, r in raw.items():
+            if r and r.get("site") and tuple(r["site"]) in corners and B.balls[n].kind == "placeholder":
+                free |= {n} | ({mate[n]} if n in mate else set())
+        fixed = {"balls": {n: (raw.get(n) or {"site": None, "layer": None}) for n in B.balls if n not in free},
+                 "ties": ties or [], "coupled": []}
+        mv = _need_room(B, raw)
+        held = {tuple(r["site"]): n for n, r in raw.items() if r and r.get("site") and n in B.balls and B.balls[n].kind == "plane"}
+        for n in sorted(free - set(need)):                   # the plane vias on a freed pair's corners too (_pair_room)
+            for c in B.balls[n].corners():
+                if tuple(c) in held:
+                    mv.setdefault(held[tuple(c)], list(c))
+        if mv:
+            fixed["move"] = set(mv)
+        raw2, _ = assign(P, B, share, set(placed), limit, True, plan, fixed)
+    finally:
+        for n in ghosts:
+            B.balls[n].kind = "nc"
+    if raw2 is None:
+        return {}
+    lost = sorted(n for n in free - set(need) if (raw.get(n) or {}).get("layer") and not (raw2.get(n) or {}).get("layer"))
+    if lost:                                                 # a ball (a pair) given for it: not taken (balls > one ball)
+        _say("via need: %s would cost %s" % (need, lost))
+        return {}
+    return {n: tuple(raw2[n]["site"]) for n in free if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")}
+
+
 def wayout(B, base, base_raw, gsite):
     """Issue 220: the balls the placing model with the capacitors keeps a via site for: {"real": the real balls out
     without capacitors whose way out starts at a via (signal and via-only balls), "ghost": the required placeholders
@@ -4700,12 +4738,17 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     via_need = None
     if need:
         B._via_need = set(need)
-        base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
-        base = {n for n in want if is_out(base_raw, n)}
-        gsite = {}
-        gbase = _ghost_count(P, B, share, glim, placed0, plan0, base_raw, base_info.get("ties", []), gsite) if ghosts else set()
-        if gbase is None:
-            ghosts, gbase = [], set()
+        if any(B.balls[n].kind == "signal" for n in need):  # a real one: the real count again
+            base_raw, base_info = assign(P, B, share, set(placed0), limit, True, plan0)
+            base = {n for n in want if is_out(base_raw, n)}
+        got_ = _need_sites(P, B, share, glim, placed0, plan0, graw.get("raw") or base_raw, base_info.get("ties", []),
+                           [n for n in need if n in set(ghosts)])
+        for n in need:                                       # out by a via now, or not at all
+            gsite.pop(n, None)
+            if n in got_:
+                gsite[n] = got_[n]
+            elif n in gbase:
+                gbase = gbase - {n}
         via_need = {"balls": need, "by_via": sorted((n for n in need if n in gsite or (base_raw.get(n) or {}).get("site")),
                                                     key=lambda n: (B.balls[n].r, B.balls[n].c))}
         _say("via need: %s" % via_need)
