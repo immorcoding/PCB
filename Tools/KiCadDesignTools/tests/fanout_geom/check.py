@@ -81,7 +81,7 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (south), C4 comes from the north and shifts west by one lane, B4 comes from the north and turns west into the
    empty columns. Half pitch 0.4, a lane 0.2286, the 45 degree pieces need 0.3247 apart in intercept: B4's turn at
    most -0.2994 (its 0.1 legs), D4's lead at most 0.19 (its pad's radius): 0.54 for 0.6494, short by 0.0775 mm. With
-   the move switched off (geometry.RESPREAD) the geometry step lists the cell and four clearances, C4 to D4 0.0506
+   the move switched off (geometry.RESPREAD) the geometry step lists the cell and four clearances, C4 to D4 0.0500 (0.0506 with a shortest segment of 0.1; issue 228: 0.1016 here)
    (the board's numbers). With it, B4's west strip (one track, no pad either side) moves north by two quarter lanes
    (0.1142): the turn's piece at -0.4642, C4's at -0.1347, D4's at 0.19 (out to its pad's radius); the least gap
    between two nets 0.127, the tracks as CELL_AFTER; on the board the fan-out check fails only the hand-made pair
@@ -590,7 +590,9 @@ def on_board(root, name, folder, fan, assignment, geo):
 # (mm), as measured with issue 177's tools. Before it (geometry.NECK and LANES off): 634 / 585 / 533 / 532 changes, up
 # to 14 on one track, 108 / 107 / 106 / 108 tracks with more than one; narrow / wide 397.4 / 772.8, 429.9 / 751.5,
 # 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
-RK177 = {1: (82, 534.0, 636.2), 2: (66, 565.8, 615.5), 3: (65, 576.6, 605.5), 4: (46, 786.5, 438.8)}
+# issue 228 round 4 (the shortest segment min_seg_k x the width; a signal's short wide piece moves its one change out):
+# before it 82 / 66 / 65 / 46 changes, 534.0 / 636.2, 565.8 / 615.5, 576.6 / 605.5, 786.5 / 438.8 mm
+RK177 = {1: (90, 534.7, 635.5), 2: (72, 568.2, 613.1), 3: (73, 579.3, 602.7), 4: (54, 787.1, 438.0)}
 # issue 181: case 4's 49 pairs keep the narrow width all the way (before 52 changes, 757.4 / 467.9 mm)
 
 
@@ -740,8 +742,8 @@ CELL_MAP = {(0, 0): None, (1, 0): None, (0, 6): None, (3, 0): None, (3, 1): "DQS
             (3, 4): None, (3, 5): None, (3, 6): None}
 CELL_BOARD = BOARD_TOML.replace('bases = ["CK"]', 'bases = ["DQS0"]').replace('nets = ["VA"]', 'nets = ["VDD"]')
 # the three tracks after the move, by hand (module text, part 5)
-CELL_AFTER = {"B4": [(1.2, -1.6), (0.8, -1.2), (0.8, -0.7248), (0.5714, -0.4962), (0.5714, 0.1644), (0.45, 0.2858), (0.35, 0.2858),
-                     (0.0, 0.6358), (0.0, 3.7)],
+CELL_AFTER = {"B4": [(1.2, -1.6), (0.8, -1.2), (0.8, -0.7248), (0.5714, -0.4962), (0.5714, 0.1652), (0.4508, 0.2858), (0.3492, 0.2858),
+                     (0.0, 0.635), (0.0, 3.7)],        # issue 228 round 4: the shortest segment 0.1016 (k x 0.1016), was 0.1
               "C4": [(1.2, -0.8), (0.8, -0.4), (0.8, 0.2652), (0.5714, 0.4938), (0.5714, 3.7)],
               "D4": [(1.2, 0.0), (1.2, 0.19), (0.8, 0.59), (0.8, 3.7)]}
 
@@ -794,8 +796,9 @@ def cell08(root, bad):
     D = prod["bga"]["U1"]
     before = least_gap(D)
     found = [(p["kind"], p["balls"], p["pos"]) for p in D["problems"]]
-    want = [("cell", ["B4", "C4", "D4"], [0.8, 0.4])] + [("clearance", ["C4", "D4"], q) for q in ([0.8, -0.4], [0.8, -0.4], [0.8, 0.3748], [0.8, 0.3748])]
-    if code != 1 or found != want or before != 0.0506 or "short by 0.0775 mm" not in text or "DQS0_P (C4) and DQ0 (D4) 0.0506 mm apart" not in text:
+    # (issue 228 round 4: the shortest segment 0.1016 here, k x 0.1016; with 0.1 the second pair at 0.3748, gap 0.0506)
+    want = [("cell", ["B4", "C4", "D4"], [0.8, 0.4])] + [("clearance", ["C4", "D4"], q) for q in ([0.8, -0.4], [0.8, -0.4], [0.8, 0.3756], [0.8, 0.3756])]
+    if code != 1 or found != want or before != 0.05 or "short by" not in text or "DQS0_P (C4) and DQ0 (D4) 0.0500 mm apart" not in text:
         bad.append("0.8 mm cell, without the move: exit %d, least gap %s, findings %r" % (code, before, found))
     # after: the move, then on a board: the fan-out check and a DRC
     code, D, crc, C, board = on_board(root, "cell08_board", d, None, None, geo)
