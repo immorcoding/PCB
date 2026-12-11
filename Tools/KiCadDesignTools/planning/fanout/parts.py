@@ -510,6 +510,21 @@ def _model(C, parts, nudge, opts, vias=None):
                     continue
                 s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box), keep + MARGIN)
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
+        for role in ("rail", "gnd"):                         # a stub the keep and its half width from another net's
+            pth = p.paths[role]                              # via of the solution (vias given; else realise closes them)
+            if not pth or vias is None:
+                continue
+            mv = [(q, None if k == len(pth) - 1 else i) for k, q in enumerate(pth)]
+            xs, ys = [q[0] for q in pth], [q[1] for q in pth]
+            c_ = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+            for q in _site_near(C, c_, _plen(pth) + keep + p.width + 2 * nudge):
+                if not _open_to(C, p, q, {p.nets[role]}, vias):
+                    continue
+                xy = C.site_xy[q]
+                if min(_seg_pt(xy, pth[u], pth[u + 1]) for u in range(len(pth) - 1)) > keep + p.width / 2 + 2 * nudge + 0.05:
+                    continue
+                s0, rr = _apart_rows(mv, [(xy, None)], _seg_normals(pth) + _dirs(p.boxes[role]), keep + p.width / 2 + MARGIN)
+                rows += [(t, lo, "site", (i,)) for t, lo in rr]
         cb = p.env                                           # the body (caps: court, the pads' envelope) round no site
         for q in _site_near(C, cb.c, max(cb.hu, cb.hv) * 1.5 + 2 * nudge):     # a via of a third net may stand on
             if not _open_to(C, p, q, allnets, vias):
@@ -594,6 +609,11 @@ def _seg_normals(path):
             n = (-(b[1] - a[1]) / L, (b[0] - a[0]) / L)
             out += [n, (-n[0], -n[1])]
     return out
+
+
+def _seg_pt(p, a, b):
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    return caps.seg_pt(p, a, b)
 
 
 def _seg_seg(a, b, c, d):
@@ -795,7 +815,7 @@ def geometry(C, k, d):
     boxes = {role: mv(r["boxes"][role]) for role in ("rail", "gnd")}
     out = {"pos": [round(r["pos"][0] + d[0], 4), round(r["pos"][1] + d[1], 4)],
            "centre": [round(r["centre"][0] + d[0], 4), round(r["centre"][1] + d[1], 4)], "boxes": boxes,
-           "crt_box": mv(r["crt_box"]), "moved": round(math.hypot(*d), 4)}
+           "crt_box": mv(r["crt_box"]), "moved": round(math.hypot(*d), 4), "move": [round(d[0], 4), round(d[1], 4)]}
     out["crt"] = [tuple(caps._r4(q)) for q in out["crt_box"].corners()]
     out["court"] = [(round(q[0] + d[0], 4), round(q[1] + d[1], 4)) for q in r["court"]]
     out["court_box"] = caps.rect_of(out["court"]) or caps._envelope(boxes["rail"], boxes["gnd"])

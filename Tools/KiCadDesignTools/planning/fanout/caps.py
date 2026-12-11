@@ -1186,7 +1186,6 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
     n_max = opts["cands_max"]
     made = 0
     min_piece = C.min_piece
-    ext = keep + nudge * math.sqrt(2.0)                      # a stub's sites: the keep, its width, the nudge's reach
     for cst, theta, org, S, S2, ds, dg in order:
         if made >= n_max:
             break
@@ -1207,18 +1206,6 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         if any(math.hypot(b[0] - a[0], b[1] - a[1]) < min_piece(rec["width"]) - 1e-9 for p_ in (rpath, gpath) if p_
                for a, b in zip(p_, p_[1:])):
             why["a stub piece shorter than the shortest segment (min_seg_k x its width)"] += 1
-            continue
-        for net, path in ((T["rail"], rpath), (T["gnd"], gpath)):
-            if not path:
-                continue
-            xs, ys = [p[0] for p in path], [p[1] for p in path]
-            m_ = ext + rec["width"]
-            for q in sites_near(min(xs) - m_, min(ys) - m_, max(xs) + m_, max(ys) + m_):
-                if any(seg_pt(site_xy[q], tuple(a), tuple(b)) < ext + rec["width"] / 2 - EPS for a, b in zip(path, path[1:])):
-                    al = rec["forbid"].get(q)
-                    rec["forbid"][q] = frozenset({net} if al is None else set(al) & {net})
-        if net_bad(rec, S, S2, T, pinned):
-            why["its own via or a pinned ball's site closed by its stub"] += 1
             continue
         if S == BLK:
             rec["rail"]["site"] = None
@@ -1273,16 +1260,6 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or ("no position within reach (%d raw)" % st["raw"])
         for r in T["refs"]:
             C.none[r] = text
-
-
-def net_bad(rec, S, S2, T, pinned):
-    """Issue 232: after a stub's sites were closed, its own vias still open to their nets and no pinned ball's site
-    closed to its ball."""
-    if S != BLK and T["rail"] not in rec["forbid"].get(S, {T["rail"]}) and not T.get("signal"):
-        return True
-    if T["gnd"] not in rec["forbid"].get(S2, {T["gnd"]}):
-        return True
-    return any(q in pinned and pinned[q][1] not in al for q, al in rec["forbid"].items())
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"

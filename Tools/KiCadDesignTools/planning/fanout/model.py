@@ -3611,8 +3611,9 @@ def cap_json(C, k):
     for k_ in ("crt", "covers"):                             # issue 229: the courtyard itself, a pad over several vias
         if k_ in r:
             out[k_] = [list(p) for p in r[k_]]
-    if "moved" in r:                                         # issue 232: how far step 2 moved it
-        out["moved"] = r["moved"]
+    for k_ in ("moved", "move"):                             # issue 232: how far step 2 moved it
+        if k_ in r:
+            out[k_] = r[k_]
     for side in ("rail", "gnd"):
         out[side] = dict(r[side], box=box(r["boxes"][side]))
     return out

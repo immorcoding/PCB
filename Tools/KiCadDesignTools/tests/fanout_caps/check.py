@@ -556,9 +556,11 @@ B S6 VA GND VA S7
 C S8 S9 S10 S11 S12
 """
 ROW232 = """
-A VA - GND
-B VA - GND
-C VA - GND
+A - -  - -   -
+B - VA - GND -
+C - VA - GND -
+D - VA - GND -
+E - -  - -   -
 """
 
 
@@ -571,10 +573,11 @@ def synthetic232(root, bad):
     share232  (case 2) SHARE232, VB reserved so that VA B2 has (1,2), GND (2,2), VA B4 (3,2) in one row 0.65 apart: two
               0201 on the two VA vias share the one GND via (per_via ground 3): both placed, the GND via under two
               parts, courtyards at least CRT_MIN apart, product and geometry clean.
-    row232    (case 3) ROW232 with VB on the outer columns of sites: VA vias at (1, j), GND at (2, j); three parts of a
+    row232    (case 3) ROW232 (VA and GND in ring 2: no outward sites) with VB on their outer corners: VA vias at (2, j),
+              GND at (3, j), j = 1..4; three parts of a
               footprint like the 0201 with a courtyard 0.67 high (0.02 more than the 0.65 pitch: stacked on the grid
               they overlap 0.02), reach 0.2 / 0.2, no 45 degrees: all three placed, at most two moved, each by less
-              than the nudge, only in y (the row's x kept); with nudge = 0 two placed, the third not.
+              than the nudge, only in y (step 2 keeps their x); with nudge = 0 two placed, the third not.
     corner232 (case 5) STUB229 (VA B2, GND B5 three pitches apart), reach 0.3 / 0.3: only VA's east corners reach a GND
               via (1.3 apart; the west ones 1.95), so the part is placed with VA's via on column 2; the same board
               without the part is solved too and its VA site reported (the placing model moves it when that one is west).
@@ -620,17 +623,17 @@ def synthetic232(root, bad):
     # case 3
     syn.FOOT["0201t"] = dict(syn.FOOT["0201"], court=(0.545, 0.335))
     three = {"C%d" % k: ("0201t", "VA", "GND") for k in (1, 2, 3)}
-    side = [(0, j) for j in range(4)] + [(3, j) for j in range(4)]
+    side = [(1, j) for j in range(1, 5)] + [(4, j) for j in range(1, 5)]
     cp3 = cp + "reach_supply = 0.2\nreach_ground = 0.2\ndiagonal_sites = false\n"
     for name, extra, want in (("row232", "", 3), ("row232n0", "nudge = 0.0\n", 2)):
-        d, code, prod, _ = run(root, name, ROW232, fan('refs = ["C1", "C2", "C3"]', caps_=cp3 + extra, bga=res(3, 3, "VB", side)), three, bad, (0, 1))
+        d, code, prod, _ = run(root, name, ROW232, fan('refs = ["C1", "C2", "C3"]', caps_=cp3 + extra, bga=res(5, 5, "VB", side)), three, bad, (0, 1))
         K = prod["bga"]["U1"]["capacitors"]
         mv = [r.get("moved", 0.0) for r in K["placed"]]
-        xs = {round(r["centre"][0], 4) for r in K["placed"]}
+        xs = {r.get("move", [0.0, 0.0])[0] for r in K["placed"]}
         nud = (K.get("two_step") or {}).get("options", {}).get("nudge")
         if K["totals"]["placed"] != want or sum(1 for m in mv if m > 1e-6) > 2 or (mv and max(mv) >= (nud or 0) + 1e-9 and want == 3) \
-                or (want == 3 and len(xs) != 1):
-            bad.append("%s: placed %d, moved %s (nudge %s), x %s (want %d, at most two moved, each < nudge, one x)" % (
+                or (want == 3 and xs != {0.0}):
+            bad.append("%s: placed %d, moved %s (nudge %s), x moves %s (want %d, at most two moved, each < nudge, none in x)" % (
                 name, K["totals"]["placed"], mv, nud, sorted(xs), want))
         elif want == 3:
             clean(name, d)

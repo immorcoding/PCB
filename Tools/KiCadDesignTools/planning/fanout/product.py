@@ -1063,7 +1063,7 @@ def cap_records(P, B, C, balls, by_site):
         rec = {"ref": r["ref"], "lib": c["lib"], "rail": c["rail"], "gnd": c["gnd"], "pos": r["pos"], "theta": r["theta"],
                "centre": r["centre"], "court": r["court"], "ring": r["ring"], "far": r["far"], "dist": r["dist"], "stub": r["stub"],
                "width": r["width"]}
-        for k in ("crt", "covers", "moved"):                 # issue 229; issue 232 (moved)
+        for k in ("crt", "covers", "moved", "move"):         # issue 229; issue 232 (moved, move)
             if k in r:
                 rec[k] = r[k]
         if c.get("ret"):                                     # issue 229: its return pad on a plane net, not ground
