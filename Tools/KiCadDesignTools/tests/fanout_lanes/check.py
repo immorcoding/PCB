@@ -148,6 +148,24 @@ def main(argv):
             bad.append("join: (lanes, joined, vias, left) %s (want 1 lane joined on 1 via; with [cost] joined 2 lanes, 2 vias)" % js)
         else:
             got["join"] = "one via for B1 + C1 as before; with [cost] joined one each (two lanes)"
+        # issue 229, layouts: the stack plan's groups each get the plan's own layout first and up to lanes.ALTS - 1 more,
+        # every one complete (all its balls), no thinner, on other via sites than the earlier ones
+        from Tools.KiCadDesignTools.planning.fanout import data as data_, lanes as lanes_
+        P_ = data_.load(os.path.join(root, "stack"))
+        B_ = P_.bgas["U1"]
+        res = lanes_.plan(P_, B_)
+        alts, badp = lanes_.alternatives(res["planner"], res["record"])
+        ok_ = bool(alts) and all(1 <= len(a) <= lanes_.ALTS for a in alts.values())
+        for gid, a in alts.items():
+            seen_ = set()
+            for al in a:
+                s_ = set(al["sites"].values())
+                ok_ &= not (s_ & seen_) and al["thin_mm"] <= a[0]["thin_mm"] + 1e-9 and set(al["sites"]) == set(a[0]["sites"])
+                seen_ |= s_
+        if not ok_:
+            bad.append("layouts: %s" % {g: [(al["sites"], al["thin_mm"]) for al in a] for g, a in alts.items()})
+        else:
+            got["layouts"] = "%s layouts per group, %d incompatible pairs" % ([len(a) for _, a in sorted(alts.items())], len(badp))
         # degrade
         U, G, code, _ = run(root, "degrade", DEG_ROWS, fan("lanes", DEG), bad, fail=True)
         R = record(U)
@@ -168,8 +186,8 @@ def main(argv):
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s; issue 229: %s" % (
-        got["stack"], got["guard"], got["degrade"], got.get("join")))
+    print("OK fanout_lanes: stack %s; same data twice the same product; guard %s; degrade %s; issue 229: %s; %s" % (
+        got["stack"], got["guard"], got["degrade"], got.get("join"), got.get("layouts")))
     return 0
 
 
