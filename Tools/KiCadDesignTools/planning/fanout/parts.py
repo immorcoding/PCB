@@ -362,17 +362,18 @@ def enumerate_type(ctx):
 BLK = (-99, -99)        # caps.BLK: the "rail site" of a part whose supply pad stands on its pad block
 
 
-def cells_of(G, crt_box, paths, nudge, cut, half=0.002):
-    """Step 1's squares of a candidate: those its courtyard shrunk by nudge meets, and each stub's corridor (its copper,
-    half width `half`, outside the last `cut` before its via): [(path, via)] -> sorted list, None when it leaves the
-    grid."""
+def cells_of(G, crt_box, paths, nudge, cut, half=0.002, extra=()):
+    """Step 1's squares of a candidate: those its courtyard (keep-out box) shrunk by nudge meets, those each box of
+    `extra` (round 3: its pads grown by part_gap / 2) shrunk by nudge meets, and each stub's corridor (its copper, half
+    width `half`, outside the last `cut` before its via): [(path, via)] -> sorted list, None when it leaves the grid."""
     from Tools.KiCadDesignTools.planning.fanout import caps
-    b = caps.Box(crt_box.c, crt_box.u, crt_box.v, max(crt_box.hu - nudge, 0.01), max(crt_box.hv - nudge, 0.01))
-    axis = abs(b.u[0] * b.v[0] + b.u[1] * b.v[1]) < 1e-9 and (abs(b.u[0]) < 1e-9 or abs(b.u[1]) < 1e-9)
-    cells = G.poly_cells(b.corners(), b if axis else None)
-    if cells is None:
-        return None
-    out = set(cells)
+    out = set()
+    for bx in [crt_box] + list(extra):
+        b = caps.Box(bx.c, bx.u, bx.v, max(bx.hu - nudge, 0.01), max(bx.hv - nudge, 0.01))
+        cells = G.poly_cells(b.corners(), b)
+        if cells is None:
+            return None
+        out |= set(cells)
     for path, via in paths:
         pts = cut_path(path, via, cut)
         if not pts:
