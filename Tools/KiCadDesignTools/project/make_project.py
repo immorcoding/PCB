@@ -279,7 +279,7 @@ def _with_values(rule_text, role, v):
         W = v.w if role == "seg" else v.w_max
         rule_text = _set(rule_text, "track_segment_length", "min", Profile.min_seg_k * W)
         if role == "seg_wide":
-            rule_text = re.sub(r"A\.Width >= [\d.]+mm", "A.Width >= %smm" % _num(W), rule_text)
+            rule_text = re.sub(r"A\.Width > [\d.]+mm", "A.Width > %smm" % _num(W), rule_text)
     return rule_text
 
 

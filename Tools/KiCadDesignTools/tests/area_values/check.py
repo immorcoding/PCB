@@ -44,7 +44,7 @@ SCRATCH = "out/bench_area_values"
 AREAS = ["AREA_A", "AREA_B", "AREA_C"]
 WANT = {"AREA_A": AreaValues(0.09, 0.09, 0.09, (0.3, 0.15)), "AREA_B": AreaValues(0.09, 0.1016, 0.09, (0.3, 0.15)),
         "AREA_C": AreaValues(0.1016, 0.1016, 0.127, (0.4, 0.2))}
-NAMES = [r + s for r in ("bga_width", "bga_width_inside", "bga_via", "bga_clearance") for s in ("", "_g2", "_g3")]
+NAMES = [r + s for r in ("bga_width", "bga_width_inside", "bga_via", "bga_clearance", "bga_min_segment", "bga_min_segment_wide") for s in ("", "_g2", "_g3")]
 # the ticket's table: case -> (AREA_A, AREA_B, AREA_C); "ok" passes, else the rule that must report it
 TABLE = [("t1", "线宽 0.09", ("ok", "ok", "bga_width_inside_g3")),
          ("t2", "线宽 0.1016", ("bga_width_inside", "ok", "ok")),
@@ -112,7 +112,8 @@ def generation(d, tpl, fails):
     set_areas(d, "".join('    { name = "%s", width = [0.1016, 0.1016], clearance = 0.127 },\n' % a for a in AREAS))
     make(d)
     b1 = block_of(d)
-    want([r[0] for r in drc_probe.parse_rules(b1)] == ["bga_width", "bga_width_inside", "bga_via", "bga_clearance"]
+    want([r[0] for r in drc_probe.parse_rules(b1)] == ["bga_width", "bga_width_inside", "bga_via", "bga_clearance", "bga_min_segment",
+                                                        "bga_min_segment_wide"]     # issue 228 round 4: the shortest segment
          and "(min 0.1016mm) (opt 0.1016mm) (max 0.1016mm)" in b1 and "(constraint clearance (min 0.127mm))" in b1,
          "A one group of other values: %s" % b1)
     open(os.path.join(d, "place.toml"), "w", encoding="utf-8", newline="\n").write(keep)
