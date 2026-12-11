@@ -1864,8 +1864,8 @@ def _draw_bga(P, B, D, pick=False):
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
     # ---- issue 228 round 4: a piece shorter than min_seg_k x its width (a short corner or step the width steps made
-    # wide) takes the widest width of its track's own that it is long enough for, not below the narrow width: narrower
-    # copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
+    # wide) takes the widest of its track's own widths and the width it is long enough for (on 0.01 mm) that fits, not
+    # below the narrow width: narrower copper keeps every clearance it had. One pass over everything drawn, whatever drew it; what is shorter than the
     # narrow width's shortest stays and is the self-check's `short`
     fit_short = {}
     widths_of = collections.defaultdict(set)
@@ -1875,7 +1875,9 @@ def _draw_bga(P, B, D, pick=False):
         ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
         if ln >= shortest(x) - 0.5:
             continue
-        cands = [W_ for W_ in widths_of[(x.net, x.ball)] | {w, wn} if W_ < x.w and ln >= ms_w(W_) - 0.5]
+        fit_ = int(ln / seg_k) // 100 * 100                  # (or the width it is long enough for, on 0.01 mm)
+        cands = [W_ for W_ in widths_of[(x.net, x.ball)] | {w, wn, fit_} if max(w, wn) <= W_ < x.w and ln >= ms_w(W_) - 0.5] or \
+            [W_ for W_ in (w, wn) if W_ < x.w and ln >= ms_w(W_) - 0.5]
         if cands:
             fit_short[x.ball] = fit_short.get(x.ball, 0) + 1
             x.w = max(cands)

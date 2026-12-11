@@ -361,9 +361,13 @@ def profile_dru():
     text = frozen_dru()
     for name in ("bga_width", "bga_width_inside", "bga_via", "bga_clearance"):
         text = _cut_rule(text, name)
+    # issue 228 round 4: the general shortest segment before the block (as the template has it), so that the block's
+    # bga_min_segment (min_seg_k x the width) wins inside the areas
+    seg = re.search(r'\(rule "min_segment"\n.*?\)\)\)\n', text, re.S).group(0)
+    text = _cut_rule(text, "min_segment")
     block = make_project.area_block(tpl, [n for _, ns, _ in AREA_GROUPS for n in ns], AREA_GROUPS)
     i = text.index('(rule "xtal_width"')
-    return text[:i] + block + "\n" + text[i:] + rule
+    return text[:i] + seg + "\n" + block + "\n" + text[i:] + rule
 
 
 def rule_files(folder):
