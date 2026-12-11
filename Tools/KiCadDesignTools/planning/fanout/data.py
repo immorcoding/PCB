@@ -290,9 +290,17 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     cands_max = 60                   # (issues 229 / 232) candidates kept per part, round-robin over its supply sites
     grounds_max = 6                  # (issue 232) ground sites kept per supply site (the cheapest)
     rounds_max = 8                   # (issue 232) feedback rounds of one solve (step 2's sets that cannot stand together)
-    weights = { supply = 2, ground = 1, diag = 1 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
+    weights = { supply = 2, ground = 1, diag = 1.5 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
                                      # ground reach times these, and diag [cost] units per part at 45 degrees
-    diagonal_sites = true            # (issue 232) 45 / 135 degrees for two diagonal sites (never an 0603); false: none
+    diagonal_sites = true            # (issue 232) 45 / 135 degrees (never an 0603): true wherever both pads reach their
+                                     # vias (round 3; at weights.diag a part), "diagonal" only for two diagonal sites (round
+                                     # 2), false none
+    order = "size"                   # (issue 232 round 3) on a rail with several packages the larger takes the via, the
+                                     # 0201s the stubs, a core rail's 0603 the edge of its ball field; "far": issue 229's
+                                     # order (cap_far by package, the smallest nearest its ball)
+    crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
+    ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
+                                     # reach first, then by cost up to grounds_max
     [cost]                           # (issue 76, read only with a [[cap]] entry)
     cap = 250.0                     # what one capacitor placed earns: far below a ball out (or a supply via), above split
     cap_ring = 20.0                  # per capacitor reaching into the outer signal_rings rings
@@ -704,10 +712,13 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 232 (with part_gap, parts.py): the pads' reach to their vias, step 2's nudge (None: half the grid's step),
         # the ground sites kept per supply site, the feedback rounds, the weights of step 1's cost
         "reach_supply": None, "reach_ground": None, "nudge": None, "grounds_max": None, "rounds_max": None, "weights": None,
-        "diagonal_sites": True}     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
+        "diagonal_sites": True,
+        "order": "size",            # issue 232 round 3: "size" the larger package on the via, "far" issue 229's order
+        "crt_margin": 0.0005,       # issue 232: mm, two courtyards CRT_MIN and this apart in step 2 (parts.CRT_MARGIN)
+        "ground_sectors": True}     # issue 232 round 3: per supply site a ground site per 45 degree sector first     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
-            "weights", "diagonal_sites")     # (and 216's, 204's, 220's, 229's, 232's)
+            "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -2894,8 +2905,14 @@ def _caps_table(fan_path, t):
     for k in ("grounds_max", "rounds_max"):                   # issue 232
         if d[k] is not None and (not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 1):
             raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
-    if not isinstance(d["diagonal_sites"], bool):             # issue 232
-        raise FanError("%s: [caps] diagonal_sites = %r (true or false)" % (fan_path, d["diagonal_sites"]))
+    if not isinstance(d["diagonal_sites"], bool) and d["diagonal_sites"] != "diagonal":     # issue 232
+        raise FanError("%s: [caps] diagonal_sites = %r (true, false or \"diagonal\")" % (fan_path, d["diagonal_sites"]))
+    if d["order"] not in ("size", "far"):                   # issue 232 round 3
+        raise FanError("%s: [caps] order = %r (\"size\" or \"far\")" % (fan_path, d["order"]))
+    if not num(d["crt_margin"]) or d["crt_margin"] < 0:
+        raise FanError("%s: [caps] crt_margin = %r (mm >= 0)" % (fan_path, d["crt_margin"]))
+    if not isinstance(d["ground_sectors"], bool):
+        raise FanError("%s: [caps] ground_sectors = %r (true or false)" % (fan_path, d["ground_sectors"]))
     wts = d["weights"]
     if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag"} or not all(num(v) and v >= 0 for v in wts.values())):
         raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n }, n >= 0)" % (fan_path, wts))

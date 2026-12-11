@@ -721,6 +721,7 @@ def build(P, B):
         C.grid4 = Grid(B)                                    # the occupancy grid of a quarter pitch (centres on its nodes)
         C.nudge = C.two_step["nudge"] if C.two_step["nudge"] is not None else C.grid4.c / 2
         C.via_r = via_r
+        C.crt_margin = float(cp.get("crt_margin", parts.CRT_MARGIN))     # step 2's courtyard margin (a rule value)
         C.track_min = R["track"]                             # a moved stub narrowed down to this at most (parts.geometry)
         C._vcell = {}                                        # (via site, net, window) -> a cell of its own (_make_two)
         seg_k = float(P.geo_rules.get("min_seg_k", data.MIN_SEG_K))     # issue 228 round 4: a piece's shortest
@@ -1170,10 +1171,25 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
             out += (np.abs(lu) <= rp0.hu - IN_MARGIN) & (np.abs(lv) <= rp0.hv - IN_MARGIN)
         return out
 
+    # issue 232 round 3, [caps] order = "size" (default): on a rail with several packages the larger one takes the via
+    # (its supply stub dearer by size, parts.SIZE_STUB), the 0201s the stubs, every package as near its ball (no `far`
+    # factor); a core rail's (plane net's) 0603 is drawn to the edge of its rail's ball field, not its centre. "far": as
+    # before (issue 229: cap_far by package, the smallest nearest)
+    m_s, far_xy = 1.0, rail_xy
+    if cp.get("order", "size") == "size":
+        hit = data.pkg_keys(parts.SIZE_STUB, c0["lib"])
+        m_s = max(parts.SIZE_STUB[k] for k in hit) if hit else 1.0
+        far_k = 1.0
+        core = any(b.net == c0["rail"] and b.kind == "plane" for b in B.balls.values())
+        if is0603 and core:
+            mine = {(b.c, b.r) for b in B.balls.values() if b.net == c0["rail"]}
+            edge = [B.xy(c, r) for c, r in sorted(mine) if any((c + dc, r + dr) not in mine for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+            far_xy = edge or rail_xy
+
     def cost(theta, org, ds, dg):
         rp0, gp0, _ = shapes[theta]
         rp, gp = rp0.moved(org), gp0.moved(org)
-        c_ = _cost(P, rp, gp, rail_xy, depth, far_k) + P.cost["cap_stub"] * (w["supply"] * ds + w["ground"] * dg)
+        c_ = _cost(P, rp, gp, far_xy, depth, far_k) + P.cost["cap_stub"] * (w["supply"] * m_s * ds + w["ground"] * dg)
         return round(c_ + (w["diag"] if theta % 90 else 0.0), 6)
 
     blk = (getattr(B, "pad_blocks", None) or {}).get(c0["rail"])

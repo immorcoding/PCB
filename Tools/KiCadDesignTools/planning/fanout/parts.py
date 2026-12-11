@@ -38,9 +38,10 @@ REACH_GROUND = 1.3      # mm, default [caps] reach_ground: their ground stubs up
 CANDS_MAX = 60          # default [caps] cands_max: candidates kept per part (round-robin over its supply sites)
 GROUNDS_MAX = 6         # default [caps] grounds_max: ground sites kept per supply site (the cheapest)
 ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
-WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
+WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
+SIZE_STUB = {"0201": 1.0, "0402": 2.0, "0603": 4.0}    # round 3, [caps] order = "size": the supply reach's weight per package
 EXACT_KINDS = ("courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
                "nearer its other pad", "beyond its reach", "shorter")     # the exact check's findings, for the counts
 CRT_MARGIN = 5e-4       # mm, two courtyards at least CRT_MIN and this apart in step 2 (the board check reads them after
@@ -173,7 +174,9 @@ def options(P):
             "reach_ground": cp.get("reach_ground") if cp.get("reach_ground") is not None else REACH_GROUND,
             "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
             "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w,
-            "diagonal_sites": cp.get("diagonal_sites") is not False, "_pareto": cp.get("_pareto", 2)}
+            "diagonal_sites": cp.get("diagonal_sites") is not False, "_pareto": cp.get("_pareto", 2),
+            "ground_sectors": cp.get("ground_sectors") is not False,
+            "diag_any": cp.get("diagonal_sites") != "diagonal"}       # round 3: 45 degrees wherever both pads reach
 
 
 def _vreach(cx, cy, box0, s, via_r):
@@ -258,7 +261,7 @@ def enumerate_type(ctx):
                 if S2 not in gxy or S2 == S:
                     continue
                 g = gxy[S2]
-                if is_diag:                                  # 45 degrees only for two sites diagonal to each other
+                if is_diag and not ctx["opts"]["diag_any"]:  # 45 degrees only for two sites diagonal to each other
                     ax, ay = abs(g[0] - s[0]), abs(g[1] - s[1])
                     if ax < 1e-6 or abs(ax - ay) > 1e-6:
                         continue
@@ -325,7 +328,21 @@ def enumerate_type(ctx):
         best = {}
         for r in rs:
             best[r[4]] = min(best.get(r[4], 1e18), r[0])
-        keep_g = set(sorted(best, key=lambda g: (best[g], g))[:gm])
+        order_g = sorted(best, key=lambda g: (best[g], g))
+        keep_g = set()
+        if S in site_xy and ctx["opts"].get("ground_sectors", True):     # issue 232 round 3: per direction sector (8)
+            s = site_xy[S]                                   # round the supply site its cheapest ground site first
+            seen = set()
+            for g in order_g:
+                q = site_xy[g]
+                sec = int(round(math.degrees(math.atan2(q[1] - s[1], q[0] - s[0])) / 45.0)) % 8
+                if sec not in seen:
+                    seen.add(sec)
+                    keep_g.add(g)
+        for g in order_g:                                    # then by cost up to grounds_max
+            if len(keep_g) >= gm:
+                break
+            keep_g.add(g)
         kept[S] = sorted((r for r in rs if r[4] in keep_g), key=lambda r: (r[0], r[5] + r[6], r[1], r[2]))
     order = sorted(kept, key=lambda S: (kept[S][0][0], str(S)))
     out = []
@@ -555,7 +572,7 @@ def _model(C, parts, nudge, opts, vias=None):
             nb[i].add(j)
             nb[j].add(i)
             # courtyards: along their face axes (box_sep's), CRT_MIN apart
-            s0, rr = _apart_rows(_box_pts(a.crt, i), _box_pts(b.crt, j), _dirs(a.crt, b.crt, diag=False), CRT_MIN() + CRT_MARGIN)
+            s0, rr = _apart_rows(_box_pts(a.crt, i), _box_pts(b.crt, j), _dirs(a.crt, b.crt, diag=False), CRT_MIN() + C.crt_margin)
             rows += [(t, lo, "court", (i, j)) for t, lo in rr]
             for ra in ("rail", "gnd"):                       # pads part_gap apart (two on one shared via: not)
                 for rb in ("rail", "gnd"):
@@ -897,7 +914,7 @@ def exact(C, moves, vias=None):
         A, B_ = G[i], G[j]
         if abs(A["centre"][0] - B_["centre"][0]) > 4.0 or abs(A["centre"][1] - B_["centre"][1]) > 4.0:
             continue
-        if caps.box_sep(A["crt_box"], B_["crt_box"]) < caps.CRT_MIN + CRT_MARGIN - 1e-4:     # (0.1 um, the nm grid)
+        if caps.box_sep(A["crt_box"], B_["crt_box"]) < caps.CRT_MIN + C.crt_margin - 1e-4:     # (0.1 um, the nm grid)
             out.append(([i, j], "%d / %d: courtyards %.4f apart" % (i, j, caps.box_sep(A["crt_box"], B_["crt_box"]))))
             continue
         for ra in ("rail", "gnd"):

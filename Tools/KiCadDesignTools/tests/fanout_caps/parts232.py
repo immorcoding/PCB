@@ -62,6 +62,7 @@ def hand_c(recs, sites, nudge=0.08):
     C.via_r, C.clr, C.keep, C.part_gap = VIA_R, CLR, KEEP, 0.28
     C.two_step = {"reach_supply": 0.8, "reach_ground": 1.3, "rounds_max": 8}
     C.nudge = nudge
+    C.crt_margin = parts.CRT_MARGIN
     C.min_piece = lambda w: 0.555 * w
     C.types = [{"refs": ["A", "B"], "weight": 1.0}]
     return C
