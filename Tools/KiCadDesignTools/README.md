@@ -156,7 +156,10 @@ lattice point; the first strip from a centre via is laid without the `wide` try 
 ground stubs into a shared via meet at 90 degrees or more (`caps._share_ok`); the placing model's supply step is
 solved again without HiGHS's presolve when that calls it infeasible, its neighbourhoods widen once when stuck, the
 back-off's budget counts from the end of the first placing model; the check takes a lattice group's dog-bone to a line
-site's via. `PCB_FANOUT_DUMP` (a folder) pickles the BGA before the first placing model and before the paths, for
+site's via. Round 3: the first cell of a track from a line-centre via needs no shortest-segment leg on the side it comes
+in by (K290); a required ball whose pad-layer way out crosses pair units (`model._pad_crossers`, before the parts)
+leaves by a via: the pad layer closed to it, its via site held in the placing model, the plane vias on its corners free
+to move (K291, `tests/fanout_pairs` behind). `PCB_FANOUT_DUMP` (a folder) pickles the BGA before the first placing model and before the paths, for
 debugging one step alone.
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
