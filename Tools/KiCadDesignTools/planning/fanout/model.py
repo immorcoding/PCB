@@ -1820,6 +1820,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             r = C.cands[k]
             if straight and r.get("diag"):                   # issue 220: [caps] diagonal's first, straight solve
                 continue
+            if r.get("diag") and getattr(C, "diag_only", None) is not None and r["type"] not in C.diag_only:
+                continue                                     # issue 229: 45 degrees only for the types left short
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             gt = held.get((gs, T["gnd"]), [])
@@ -3538,6 +3540,10 @@ def cap_result(P, B, C, rec, raw):
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
     if "diagonal" in rec:                                    # issue 220
         out["diagonal"] = rec["diagonal"]
+    if getattr(C, "exact", False):                           # issue 229
+        out["rail_shared"] = _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for)
+        out["clash"] = dict(getattr(C, "clash_stats", None) or {}, pairs=len(prs),
+                            rail_pairs=sum(1 for v in getattr(C, "_pair_role", {}).values() if v == "rail"))
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
@@ -3555,6 +3561,56 @@ def cap_result(P, B, C, rec, raw):
             d["tried"] = n
             if d["why"] == "ball":
                 d["text"] += " (%d position%s of its type banned for balls)" % (n, "" if n == 1 else "s")
+    return out
+
+
+def _rail_shared(P, C, chosen, cand_ref, vias, prs, clash, ban_for):
+    """Issue 229: each supply via that carries two parts (the last resort) with its reason: per part, how many of its
+    type's candidates off that via are free with every other part and via as placed (its own vias there, no clash or
+    common point with another part, per_via room, no other net's via on a site it closes). None free: "no other
+    position"; some: the placing model's cost step (cap_share) found no better count without it, or ran out of time."""
+    used = collections.Counter()
+    for j in chosen:
+        r = C.cands[j]
+        if r["rail"]["site"] is not None:
+            used[tuple(r["rail"]["site"]), "rail"] += 1
+        used[tuple(r["gnd"]["site"]), "ground"] += 1
+    at = collections.defaultdict(list)
+    for j in chosen:
+        if C.cands[j]["rail"]["site"] is not None:
+            at[tuple(C.cands[j]["rail"]["site"])].append(j)
+    out = []
+    for s, ks in sorted(at.items()):
+        if len(ks) < 2:
+            continue
+        rec = {"via": list(s), "refs": sorted(cand_ref.get(k, "?") for k in ks), "free": {}}
+        for k in ks:
+            T = C.types[C.cands[k]["type"]]
+            others = [j for j in chosen if j != k]
+            cells = set()
+            for j in others:
+                cells |= set(C.cands[j]["cells"])
+            free = 0
+            for q in T["cands"]:
+                r = C.cands[q]
+                rs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None
+                gs = tuple(r["gnd"]["site"])
+                if q in ban_for or rs == s:
+                    continue
+                if (rs is not None and vias.get(rs) != T["rail"] and not r.get("signal")) or vias.get(gs) != T["gnd"]:
+                    continue
+                if (rs is not None and used[rs, "rail"] >= P.caps["per_via_free"]["rail"]) or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
+                    continue
+                if any(qq in vias and vias[qq] not in al for qq, al in r["forbid"].items()):
+                    continue
+                if any((set(r["cells"]) & set(C.cands[j]["cells"]) or (min(j, q), max(j, q)) in clash) and (min(j, q), max(j, q)) not in prs
+                       for j in others):
+                    continue
+                free += 1
+            rec["free"][cand_ref.get(k, "?")] = free
+        rec["text"] = "no other position for %s" % " / ".join(r_ for r_, n in sorted(rec["free"].items()) if not n) \
+            if any(not n for n in rec["free"].values()) else "free positions %s: kept by the count (cap_share in the cost step)" % rec["free"]
+        out.append(rec)
     return out
 
 
@@ -4711,6 +4767,11 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         t_ = time.time()
         C.straight = straight
         warm = runs[0][0][5]["chosen"] if runs else ()
+        if runs and getattr(C, "exact", False):              # issue 229: the turns only for the parts left unplaced
+            n_t = collections.Counter(C.cands[k]["type"] for k in warm)
+            C.diag_only = {t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"])}
+            if not C.diag_only:                              # every part placed straight: nothing to turn
+                break
         res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
         placed, pinfo, plan, raw_c, counted, rec = res
         B.cap_fix = cap_fix(C, rec["chosen"])
@@ -4719,9 +4780,11 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
              "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
         runs.append((res, n))
     C.straight = False
+    if len(runs) == 1:                                       # issue 229: nothing left to turn
+        runs.append(runs[0])
     (s_res, s_n), (d_res, d_n) = runs
     ph = lambda n: -1 if n["placeholders"] is None else n["placeholders"]
-    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"]
+    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"] and d_res is not s_res
     res = d_res if better else s_res
     refs = cap_refs(C, d_res[5]["chosen"])
     res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
