@@ -1432,6 +1432,20 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
+    LA = getattr(B, "_lane_alts", None) if caps is not None and not quick and lfix is not None else None    # issue 229
+    alt_of, ysel = {}, {}                                    # ball -> group with layouts; (group, i) -> selector
+    if LA is not None:
+        lfix = LA["base_fix"]
+        for gid, alts in LA["alts"].items():
+            for n in alts[0]["sites"]:
+                alt_of[n] = gid
+            row = []
+            for i in range(len(alts)):
+                ysel[gid, i] = M.var(integer=True, gain=-LANE_ALT_COST if i else 0.0)
+                row.append((ysel[gid, i], 1.0))
+            M.con(row, 1.0, 1.0)
+        for (g1, i1), (g2, i2) in sorted(LA["bad"]):
+            M.con([(ysel[g1, i1], 1.0), (ysel[g2, i2], 1.0)], -INF, 1.0)
     if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part;
         # issue 220 (A1): every via-only ball takes part (not only a rail's), with "at least one" when the count without
         # capacitors gave it a via (B._wayout, _caps); (A2) so does each real signal ball that count gave a via site, and
@@ -1480,7 +1494,11 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 a[b.name, s] = M.var(integer=True, gain=1.0)
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
-                if lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
+                if b.name in alt_of:                         # issue 229: its via where the chosen layout has it
+                    alts = LA["alts"][alt_of[b.name]]
+                    M.con([(a[b.name, s], 1.0)] + [(ysel[alt_of[b.name], i], -1.0) for i, al in enumerate(alts)
+                                                   if tuple(al["sites"].get(b.name, ())) == s], 0.0, 0.0)
+                elif lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
                     M.lb[a[b.name, s]] = M.ub[a[b.name, s]] = 1.0 if tuple(lfix["balls"][b.name]["site"]) == s else 0.0
             M.con(row, -INF, 1.0)
     by = collections.defaultdict(list)
@@ -1506,6 +1524,12 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
     for s, terms in site_terms.items():
         M.con(terms, -INF, 0.0 if lfix is not None and (s in lfix["free"] or s in lmid) else 1.0)
+    if LA is not None:                                       # issue 229: a layout's free sites only when it is chosen
+        for (gid, i), y in sorted(ysel.items()):
+            al = LA["alts"][gid][i]
+            for s in sorted(set(al["free"]) | lane_mids(B, {"nodes": al["nodes"], "free": al["free"]}), key=str):
+                if site_terms.get(s) and not (s in lfix["free"] or s in lmid):
+                    M.con(site_terms[s] + [(y, 1.0)], -INF, 1.0)
     _one_side(M, B, site_terms, u, a, wv)                    # issue 196
     B._pinch = P.solve["pinch"]
     if caps is None:
@@ -1556,6 +1580,15 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     else:
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
+    pick = {}
+    if LA is not None and x is not None:                     # issue 229: the layouts chosen; the plan follows them
+        pick = {gid: next(i for i in range(len(alts)) if x[ysel[gid, i]] > 0.5) for gid, alts in LA["alts"].items()}
+        B._small, B._lane_record = lanes.apply_alts(LA["planner"], LA["fix"], LA["record"], LA["alts"], pick)
+        B._lane_choice = {"chosen": {str(k): v for k, v in sorted(pick.items()) if v},
+                          "layouts": {str(k): len(v) for k, v in sorted(LA["alts"].items())},
+                          "groups": {str(k): LA["alts"][k][0]["recs"][0]["lead"] for k in sorted(LA["alts"])}}
+        B._lane_alts = None                                  # decided with the parts; the back-off keeps it
+        lfix = B._small
     for n in sorted(lfix["on_lead"]) if lfix is not None and x is not None else ():      # issue 211: on its lead's via
         if lfix["balls"][n]["join"] in got:
             got[n] = tuple(lfix["balls"][n]["site"])
@@ -1570,6 +1603,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
 
 
 WAYOUT_GAIN = 100.0     # issue 220: a required placeholder's via site in the placing model's count (a part weighs 1-2)
+LANE_ALT_COST = 2.0     # issue 229: a lane layout other than the plan's first ([cost] units, a part is [cost] cap)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
 KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
@@ -4202,6 +4236,20 @@ def _lanes_first(P, B, share, limit, out):
                thin=sum(1 for r in fix["balls"].values() if r.get("nodes") and r["thin"] is None),
                thin_mm=round(sum(ln["thin_mm"] for g in live for ln in g["lanes"]), 3),
                mm=round(sum(ln["mm"] for g in live for ln in g["lanes"]), 3), count=c0["out"])
+    B._lane_alts = None
+    C_ = getattr(B, "cap_cands", None)
+    if B._small is not None and C_ is not None and getattr(C_, "exact", False) and res.get("planner") is not None:
+        # issue 229: each group still planned with up to lanes.ALTS layouts; the placing model with the parts picks one
+        t_a = time.time()
+        alts, bad = lanes.alternatives(res["planner"], R)
+        alts = {g: a for g, a in alts.items() if len(a) > 1}
+        bad = {p for p in bad if p[0][0] in alts and p[1][0] in alts}
+        if alts:
+            B._lane_alts = {"alts": alts, "bad": bad, "planner": res["planner"], "fix": fix, "record": R,
+                            "base_fix": lanes.base_without(res["planner"], fix, R, sorted(alts))}
+        rec["alternatives"] = {"groups": {str(g): len(a) for g, a in sorted(alts.items())}, "incompatible": len(bad),
+                               "seconds": round(time.time() - t_a, 1)}
+        _say("lane layouts: %s" % rec["alternatives"])
     return rec, placed, pinfo, (raw1, c1)
 
 
