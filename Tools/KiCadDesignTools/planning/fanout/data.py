@@ -824,9 +824,10 @@ class Ball:
         self.exit_from = None
         self.beside = None
         self.must = False           # issue 188, third round: a small supply whose class width is required
-        self.spare = False          # issue 188 (D): a signal ball of a [[group]] with spare = true: the solver plans it as
-                                    # a placeholder (its own levels, never in the solve with the costs); drawn and checked
-                                    # as a signal
+        self.plan_only = False      # issue 234: a ball without a net under unconnected = "low": planned (layer, via site,
+                                    # path), never drawn; the geometry step and the check hold the copper against its
+                                    # plan. A low-priority ball with a net (kind "low", not plan_only) is drawn and
+                                    # checked as a signal
 
     def corners(self):
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
@@ -1006,6 +1007,56 @@ def walks(B, L, start, J, banned=frozenset()):
                 if ok:
                     out.append(tuple(path))
     return out
+
+
+LOW_KEYS = ("nets", "netclasses", "balls")      # issue 234: [bga.<ref>.low]
+
+
+def _low(P, B, spec, where):
+    """Issue 234: [bga.<ref>.low] -> its signal balls become kind "low" (solved after the high-priority ones, drawn as
+    signals). nets: net names or fnmatch patterns; netclasses: the board's net classes (the KiCad project's
+    netclass_patterns: a net is in a class when one of its patterns matches); balls: ball names (signal balls only).
+    Only signal balls are taken (not plane, track or via-only ones); an entry that finds none, a name of no ball and a
+    class the project does not have are refused."""
+    if spec is None:
+        return
+    lw = "%s [bga.%s.low]" % (os.path.basename(P.fan_path), B.ref)
+    if not isinstance(spec, dict) or not spec or set(spec) - set(LOW_KEYS):
+        raise FanError("%s: takes %s (lists), not %s" % (lw, " / ".join(LOW_KEYS), sorted(spec) if isinstance(spec, dict) else repr(spec)))
+    for k, v in spec.items():
+        if not isinstance(v, list) or not v or not all(isinstance(x, str) and x for x in v):
+            raise FanError("%s: %s = %r (a list of names)" % (lw, k, v))
+    sig = {n: b for n, b in B.balls.items() if b.kind == "signal"}
+    hit, none = set(), []
+    for pat in spec.get("nets", []):
+        m = {n for n, b in sig.items() if fnmatch.fnmatchcase(b.net, pat)}
+        hit |= m
+        if not m:
+            none.append("nets %s" % pat)
+    if spec.get("netclasses"):
+        try:
+            ns = json.load(open(P.pro, encoding="utf-8")).get("net_settings", {})
+        except (OSError, ValueError) as e:
+            raise FanError("%s: netclasses: the board's KiCad project %s cannot be read (%s)" % (lw, P.pro, e))
+        names = {c.get("name") for c in ns.get("classes", [])}
+        for c in spec["netclasses"]:
+            if c not in names:
+                raise FanError("%s: netclasses: %s is no net class of %s" % (lw, c, os.path.basename(P.pro)))
+            pats = [x["pattern"] for x in ns.get("netclass_patterns") or [] if x.get("netclass") == c]
+            m = {n for n, b in sig.items() if any(fnmatch.fnmatchcase(b.net, x) for x in pats)}
+            hit |= m
+            if not m:
+                none.append("netclasses %s" % c)
+    for n in spec.get("balls", []):
+        if n not in B.balls:
+            raise FanError("%s: balls: %s is no ball of %s" % (lw, n, B.ref))
+        if n not in sig:
+            raise FanError("%s: balls: %s is a %s ball, not a signal ball" % (lw, n, B.balls[n].kind))
+        hit.add(n)
+    if none:
+        raise FanError("%s: finds no signal ball: %s" % (lw, ", ".join(none)))
+    for n in hit:
+        B.balls[n].kind = "low"
 
 
 def pair_ready(B, p, q):
@@ -1523,6 +1574,7 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     P.geo_rules = dict(geo.get("rules", {}))
     P.pair_bases = pair_bases(P.pair_decls, {p.get("net") for p in geo.get("pads", []) if p.get("net")}, cfg.toml)
     P.cfg_toml = cfg.toml
+    P.pro = cfg.pro                                          # issue 234: [bga.<ref>.low] netclasses (its netclass_patterns)
     P.pair_cfg = _pair_cfg(cfg, P)                           # issue 222: detection, explicit pairs, classes
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
@@ -1613,7 +1665,7 @@ def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
     known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
              "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites",
-             "supply", "corridor_sites", "corridor_len"}
+             "supply", "corridor_sites", "corridor_len", "low"}
     if "pair" in spec:
         raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
                        "<base>_P / <base>_N), not in fan.toml" % (where, ref))
@@ -1734,8 +1786,9 @@ def _bga(P, ref, spec, geo, fan):
     tracks = spec.get("track", [])
     _track_entries(P, B, tracks, where)                      # issue 178: wide = "unit", exit_width, join; power layers
     B.unconnected = spec.get("unconnected", "skip")
-    if B.unconnected not in ("skip", "plan"):
-        raise FanError("%s: unconnected = %r (skip or plan)" % (where, B.unconnected))
+    if B.unconnected not in ("skip", "low"):
+        raise FanError("%s: unconnected = %r (skip or low%s)" % (where, B.unconnected,
+                       "; issue 234 renamed \"plan\" to \"low\"" if B.unconnected == "plan" else ""))
     via_only = spec.get("via_only", [])
     for v in via_only:
         if set(v) - {"nets"} or not isinstance(v.get("nets"), list):
@@ -1763,8 +1816,8 @@ def _bga(P, ref, spec, geo, fan):
         b = Ball(name, c, r, net_of[name])
         B.balls[name], B.at[c, r] = b, name
         if b.net is None:
-            if B.unconnected == "plan" and name not in unused:   # a net of its own: a signal ball that draws nothing
-                b.kind, b.layers = "placeholder", list(B.sig_layers)
+            if B.unconnected == "low" and name not in unused:    # a net of its own: a low-priority ball that draws nothing
+                b.kind, b.layers, b.plan_only = "low", list(B.sig_layers), True
             continue
         # issue 188: the first entry that names the ball in `balls`, else the first whose nets match its net
         k_tr = next((k for k, t in enumerate(tracks) if name in t.get("balls", [])), None)
@@ -1901,16 +1954,16 @@ def _bga(P, ref, spec, geo, fan):
         if g.get("bga") != ref:
             continue
         gw = "%s group %s" % (os.path.basename(P.fan_path), g.get("name"))
-        bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap", "spare"}
+        if "spare" in g:
+            raise FanError("%s: spare: the low-priority balls are named by [bga.%s.low] nets (issue 234)" % (gw, ref))
+        bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap"}
         if bad:
             raise FanError("%s: unknown key(s) %s" % (gw, sorted(bad)))
         _need(g, "name", gw), _need(g, "nets", gw)
         if set(g.get("sides", [])) - set(SIDES) or [L for L in g.get("layers", []) if L not in P.signal_layers]:
             raise FanError("%s: sides %s / layers %s" % (gw, g.get("sides"), g.get("layers")))
         gd = {"name": g["name"], "nets": list(g["nets"]), "layers": g.get("layers"), "order": g.get("order"),
-              "peer": g.get("peer"), "swap": list(g.get("swap", [])), "cls": 0, "spare": g.get("spare", False)}
-        if not isinstance(gd["spare"], bool):
-            raise FanError("%s: spare = %r (true or false)" % (gw, gd["spare"]))
+              "peer": g.get("peer"), "swap": list(g.get("swap", [])), "cls": 0}
         if "sides" in g or "target" in g:
             gd["cls"] = len(B.classes)
             B.classes.append({"name": g["name"], "sides": [s for s in SIDES if s in g.get("sides", B.sides)],
@@ -1924,8 +1977,7 @@ def _bga(P, ref, spec, geo, fan):
             b.group, b.cls = g["name"], g["cls"]
             if g["layers"] is not None and b.kind == "signal":
                 b.layers = [L for L in b.layers if L in g["layers"]]
-            if g["spare"] and b.kind == "signal":           # issue 188 (D): solved as a placeholder, drawn as a signal
-                b.kind, b.spare = "placeholder", True
+    _low(P, B, spec.get("low"), where)                       # issue 234: the low-priority balls (solved second, drawn)
     # via sites: the four corners, without the channels and the sites reserved for another net; a plane ball inside
     # its block
     outward = spec.get("outward", True)
