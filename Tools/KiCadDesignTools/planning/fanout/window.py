@@ -679,9 +679,19 @@ def apply(B, raw2, entries):
     """The window's new vias and layers. With EXCLUSIVE also its lines into B._small as fixed small supplies (their
     nodes closed to every other track); without, the paths step lays them like any track and the geometry step widens
     them where the copper beside them leaves room (small_first "lanes": widen_small)."""
-    if not EXCLUSIVE:
-        return raw2
     sfix = B._small
+    if not EXCLUSIVE:                                        # laid on its path, its lattice points open to the others:
+        use = getattr(B, "_win_use", None) or {}             # the paths step takes its strips (two tracks at 0.2) off
+        for n, r in sorted(entries.items()):                 # the others' room (model.route's cap)
+            if not r["ok"]:
+                continue
+            sfix["balls"][n] = {"site": r["site"], "layer": r["layer"], "nodes": r["nodes"], "thin": None, "window": True}
+            nd = [tuple(q) for q in r["nodes"]]
+            for (p_, q_), w_ in zip(zip(nd, nd[1:]), r["wide"]):
+                e = _edge(p_, q_)
+                use.setdefault(r["layer"], {})[e] = use.get(r["layer"], {}).get(e, 0) + 1 + int(w_)
+        B._win_use = use
+        return raw2
     for n, r in sorted(entries.items()):
         if not r["ok"]:
             continue
@@ -731,7 +741,7 @@ def lay(P, B, raw, ties, coupled, rec, kept, level2):
         out["small_first"] = {"level": rec.get("small"), "kept": rec.get("kept"),
                               "balls": {n: dict({"thin": r["thin"], "steps": len(r["nodes"]) - 1}, **({"wide": list(r["wide"])} if r.get("wide") is not None else {}))
                                         for n, r in sorted(sfix["balls"].items())
-                                        if r.get("nodes") and raw.get(n, {}).get("layer")}}
+                                        if r.get("nodes") and raw.get(n, {}).get("layer") and not r.get("window")}}
     return out
 
 

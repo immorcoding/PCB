@@ -3211,7 +3211,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             return 0, []
         if (p, q) in lcl["in"]:                                               # issue 226: a corridor midpoint's via
             return 0, []
-        return caps[flank_vias(B, L, (p, q), vias)], []                       # (and the midpoints beside the strip)
+        win_ = (getattr(B, "_win_use", None) or {}).get(L, {}).get((p, q), 0)     # issue 235 (trial): a window line
+        return caps[flank_vias(B, L, (p, q), vias)] - win_, []                # (and the midpoints beside the strip)
     n0 = len(M.lb)
     wspec, wwt = {k: B.classes[k[1]] for k in wkeys}, {k: k[2] for k in wkeys}      # issue 178: the wide flows
     if U:
