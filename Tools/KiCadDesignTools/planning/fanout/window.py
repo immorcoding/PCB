@@ -39,6 +39,11 @@ MOVE = 0.05         # per via that leaves its site
 BIG = 8.0
 EXCLUSIVE = True    # a laid line's lattice points are its own (the lanes' rule, as the paths step and the product want
                     # a fixed small supply); a line may instead be released: then it is a track like any other
+THIN_START = False  # a laid line thin from its via, then 0.2: the geometry step's lane steps aside where it turns to
+                    # 0.2 and left a piece below its minimum there (trial window, Y20: 0.071 mm at 0.2); so a laid
+                    # line is at 0.2 from its via to the rim, else it is not laid
+SIDE_RULE = False   # no change of the via's side along a straight run of 0.2 steps: off, the trial window's Y21 changes
+                    # side twice and the geometry step draws it clean (on, nothing in that window was laid)
 HOLD_RELEASED = True  # a line not laid keeps its via, path and free flank sites (step 2: none comes out worse)
 WIDTH = 0.2         # the decided width in the field (issue 235: no classes, 0.2 everywhere inside)
 INF = float("inf")
@@ -370,8 +375,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             f_s[n, L], f_w[n, L] = {}, {}                    # the lanes' thin start; a thin step between two wide runs
             for e in edges:                                  # gave the geometry step pieces below its minimum)
                 if ok[e]:
-                    f1 = M.var(integer=True, gain=-LEN * ln(e))
-                    f2 = M.var(integer=True, gain=-LEN * ln(e))
+                    f1 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if THIN_START else 0.0)
+                    f2 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if THIN_START else 0.0)
                     f_s[n, L][e] = (f1, f2)
                     rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
                     bal[("s", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
@@ -445,7 +450,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 for q in B.feed(L, s):
                     if not inbox(q) or q in blk or q in shut_nodes:
                         continue
-                    x_ = M.var(integer=n in small_set)
+                    x_ = M.var(integer=n in small_set, ub=1.0 if (THIN_START or n not in small_set) else 0.0)
                     if n in small_set:
                         src_s[n, s, L, q] = x_
                         keep_v.setdefault(n, []).append((x_, 1.0))
@@ -598,6 +603,22 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             for s_ in B.flank(Lb, *e)[0]:
                 if s_ not in vias_now and s_ in v and M.lb[v[s_]] != M.ub[v[s_]]:
                     M.con([(v[s_], 1.0)] + [(x_, -k) for x_, k in kp], -INF, 0.0)
+    tag[0] = 'runs'
+    # along a straight run of 0.2 steps no via on one side and then on the other (the lanes' SWITCH): the geometry step
+    # stands a 0.2 lane off a via by 0.05 mm, and a change of side within a run is a jog shorter than its minimum piece
+    # (a step with both sides free keeps the run's side: trial window, Y21)
+    for (n, L), fw in (f_w.items() if SIDE_RULE else ()):
+        for e1 in fw:
+            for e2 in fw:
+                (a1, b1), (a2, b2) = e1, e2
+                if not (b1 == a2 and (b2[0] - a2[0], b2[1] - a2[1]) == (b1[0] - a1[0], b1[1] - a1[1])):
+                    continue                                 # e2 continues e1 straight on
+                s1, s2 = _sides(B, L, e1, v), _sides(B, L, e2, v)
+                both = [(fw[e1][0], 1.0), (fw[e1][1], 1.0), (fw[e2][0], 1.0), (fw[e2][1], 1.0)]
+                for k in (0, 1):                             # a via on one side, then one on the other: no
+                    d = s1[k] + s2[1 - k]
+                    if s1[k] and s2[1 - k] and (any(M.lb[x_] != M.ub[x_] for x_, _ in d) or sum(c * M.lb[x_] for x_, c in d) >= 2):
+                        M.con(d + both, -INF, 3.0)
     tag[0] = 'balance'
     for key, terms in bal.items():
         M.con(terms, 0.0, 0.0)
@@ -870,7 +891,8 @@ def measure(P2, ref, R, caps=None):
     at02 = {n: round(sum(v for w_, v in (r.get("widths") or {}).items() if float(w_) >= 0.199), 3) for n, r in S.items()}
     T = D["totals"]
     return {"at02": at02, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
-            "not_drawn": len(G.get("not_drawn", [])), "out": T["out"], "pairs": T.get("pairs"), "low_out": T.get("low_out"),
+            "not_drawn": len(G.get("not_drawn", [])), "problems": [(p["kind"], p["text"], p.get("pos")) for p in G.get("problems", [])],
+            "out": T["out"], "pairs": T.get("pairs"), "low_out": T.get("low_out"),
             "lost": sorted(R.get("lost", []))}
 
 
@@ -920,13 +942,18 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         before, after = sum(m1["at02"].get(n, 0.0) for n in w["balls"]), sum(m2["at02"].get(n, 0.0) for n in w["balls"])
         worse = sorted(n for n in m2["at02"] if m2["at02"][n] < m1["at02"].get(n, 0.0) - 0.3)
         why = None
+        f1_, f2_ = sum(m1["at02"].values()), sum(m2["at02"].values())
         if after <= before + 1e-9:
             why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
+        elif f2_ < f1_ - 1e-9:                               # the paths laid again elsewhere cost more than it gained
+            why = "the field's 0.2 length dropped (%.2f -> %.2f mm)" % (f1_, f2_)
         elif len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
             why = "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
         elif m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:
             why = "geometry findings grew (%d -> %d, not drawn %d -> %d)" % (m1["findings"], m2["findings"], m1["not_drawn"], m2["not_drawn"])
+            r_["new_findings"] = [p_ for p_ in m2["problems"] if p_ not in m1["problems"]][:10]
         r_.update(at02_before=round(before, 3), at02_after=round(after, 3), worse=worse,
+                  field_at02=[round(f1_, 3), round(f2_, 3)], worse_mm={n: [m1["at02"].get(n, 0.0), m2["at02"][n]] for n in worse},
                   per_line={n: [m1["at02"].get(n, 0.0), m2["at02"].get(n, 0.0)] for n in w["balls"]},
                   findings=[m1["findings"], m2["findings"]], s=round(time.time() - t0, 1))
         del model.ROUTE_INFO[n0:], model.FAULTS[nf:]
@@ -946,6 +973,14 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     if any(r.get("laid") for r in recs):                     # a trial laid paths after the state kept: its paths laid
         got = model.route(P, B, cur["raw"], ties, coupled)   # once more (route's attributes as they stand for it)
     return cur["raw"], got
+
+
+def _sides(B, L, e, v):
+    """The vias at the two sides of strip e of layer L as two lists of (var, 1.0) (its flank site and the corridor
+    midpoints that stand in for it), in the order of B.flank."""
+    fl, _ = B.flank(L, *e)
+    st = data.stand_list(B, L, e)
+    return [([(v[k], 1.0)] if k in v else []) + ([(v[m], 1.0) for m in st[i] if m in v] if st else []) for i, k in enumerate(fl)]
 
 
 def _free_flanks(B, e, raw):
