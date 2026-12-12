@@ -56,7 +56,7 @@ def best_effort(B, balls):
     return out
 
 
-def pick(B, balls, adj=1, side=None):
+def pick(B, balls, adj=1, side=None, which=0):
     """The window (see the module doc). balls: the baseline product's balls of this BGA. -> {"side", "balls", "box":
     [c0, c1, r0, r1] (lattice points of the inner layers), "count": {side: lines}, "clusters": [[balls]]}."""
     be = best_effort(B, balls)
@@ -80,7 +80,7 @@ def pick(B, balls, adj=1, side=None):
         clusters.append(sorted(grp))
     thin = lambda g: sum(len(balls[n]["nodes"]) for n in g)
     clusters.sort(key=lambda g: (-len(g), -thin(g), g))
-    grp = clusters[0]
+    grp = clusters[which]
     cs, rs = [pos[n][0] for n in grp], [pos[n][1] for n in grp]
     c0, c1, r0, r1 = min(cs) - 1, max(cs) + 1, min(rs) - 1, max(rs) + 1      # the corner sites' feed points
     if side == "E":
@@ -111,7 +111,7 @@ def _paths(B, balls):
     return out
 
 
-def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -130,7 +130,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
     in_pair = {n for pq in B.pairs for n in pq}
     small_set = list(win["balls"])
     free_ph = sorted(n for n, b in B.balls.items() if b.kind == "placeholder" and (raw.get(n) or {}).get("site")
-                     and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+                     and (tuple(raw[n]["site"]) in vsite or _empty_in(B, raw[n]["site"], inbox))
+                     and raw[n].get("layer") not in (None, pad) and n not in in_pair)
     free_pl = []
     if variant == "B":
         must = {tuple(k) for k in cfx["must"]}
@@ -183,6 +184,14 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
         _con(terms, lo, hi)
         tags.append(tag[0])
     M.con = con
+    slack = {}
+
+    def lose(n):
+        """elastic (a debugging aid): a ball may stay in at a price far above everything else; the solution names it."""
+        if not elastic:
+            return []
+        slack[n] = M.var(gain=-1e4)
+        return [(slack[n], 1.0)]
     pin = lambda: M.var(lb=1.0, ub=1.0)
     site_terms, u = collections.defaultdict(list), {}
     for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
@@ -203,7 +212,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
                 z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
                 row.append((z[n, s, L], 1.0))
                 site_terms[s].append((z[n, s, L], 1.0))
-        M.con(row, 1.0, 1.0)                                 # out, as now (hard)
+        M.con(row + lose(n), 1.0, 1.0)                       # out, as now (hard)
     by_net = collections.defaultdict(list)
     for n in free_pl:
         b = B.balls[n]
@@ -214,7 +223,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
             a[n, s] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
             row.append((a[n, s], 1.0))
             by_net[s, b.net].append((a[n, s], 1.0))
-        M.con(row, 1.0, 1.0)                                 # its dog-bone, as now
+        M.con(row + lose(n), 1.0, 1.0)                       # its dog-bone, as now
     for (s, net), terms in sorted(by_net.items(), key=lambda kv: (len(kv[0][0]), kv[0][0], str(kv[0][1]))):
         u[s, net] = M.var(integer=True)
         M.con([(u[s, net], 1.0)] + [(v_, -1.0) for v_, _ in terms], 0.0, 0.0)
@@ -222,7 +231,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
     v = {}
     for s in sorted(vsite | set(site_terms), key=lambda s: (len(s), s)):
         terms = site_terms.get(s, [])
-        if s in vsite and any(M.lb[x_] != M.ub[x_] for x_, _ in terms):
+        if any(M.lb[x_] != M.ub[x_] for x_, _ in terms):
             v[s] = M.var()
             M.con([(v[s], 1.0)] + [(x_, -k) for x_, k in terms], 0.0, 0.0)
         elif terms:
@@ -274,8 +283,15 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
     for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):
         lcl_in |= set(B.line_fx[m_]["in_closed"])
     shut_nodes = {(s[0], s[1]) for s in fixed_via if len(s) == 3 and s in B.empty_sites}     # an empty position's via
-    estart = {(raw[n]["site"][0], raw[n]["site"][1]): n for n in path_free if len(raw[n]["site"]) == 3 and tuple(raw[n]["site"]) in B.empty_sites}
-    shut_nodes -= set(estart)                                # (its own track starts there: one track, its own)
+    # a via on an empty position closes its lattice point on every inner layer but to its own track (route's estart):
+    # for a ball whose such via may stay or go, per layer the tracks arriving there (sources counted) <= 1 on the
+    # layer it leaves on, 0 on the others, any number once it has gone
+    estart = {}
+    for n in path_free + free_ph:
+        s3 = tuple(raw[n]["site"])
+        if len(s3) == 3 and s3 in B.empty_sites:
+            estart[s3[0], s3[1]] = (n, s3)
+    shut_nodes -= set(estart)
     out_closed = collections.defaultdict(set)
     for k in B.out_sites:
         if k in fixed_via:
@@ -382,11 +398,18 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
                 row.append((x_, 1.0))
                 bal[("p", B.balls[n].cls), L, q].append((x_, 1.0))
                 arrive_o[L, q].append((x_, 1.0))
-            M.con(row, 1.0, 1.0)                             # out, as now (its site and layer as they are)
+            M.con(row + lose(n), 1.0, 1.0)                   # out, as now (its site and layer as they are)
         tag[0] = 'estart'
-        for q, n in sorted(estart.items()):
-            if arrive_o.get((L, q)) and paths[n][0] == L:
-                M.con(arrive_o[L, q], -INF, 1.0)             # one track at an empty position's via: its own
+        for q, (n, s3) in sorted(estart.items()):
+            terms = arrive_o.get((L, q), []) + arrive_s.get((L, q), [])
+            if not terms:
+                continue
+            if n in pf_set:                                  # it stays
+                M.con(terms, -INF, 1.0 if paths[n][0] == L else 0.0)
+            else:
+                here = [(z[n, s3, L], -1.0)] if (n, s3, L) in z else []
+                stay = [(z[k], BIG) for k in z if k[0] == n and k[1] == s3]
+                M.con(terms + here + stay, -INF, BIG)
         tag[0] = 'sinks'
         # the sinks: a rim point of a side the class may leave by (in the window: its own side), and for a placeholder
         # whose baseline path left the window elsewhere, the point where it did
@@ -490,6 +513,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
     tag[0] = 'solve'
     x, si = M.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
     info.update(status=si["status"], message=si["message"], seconds=si["seconds"], objective=si.get("objective"), bound=si.get("bound"))
+    if elastic and x is not None:
+        info["lost"] = sorted(n for n, var in slack.items() if x[var] > 0.5)
+        return None, {}, info
     if x is None:
         if diag:
             info["diagnose"] = diagnose(M, tags, P)
@@ -532,6 +558,12 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
                 turns={n: sum(1 for (m, L, q), bv in bends.items() if m == n and x[bv] > 0.5) for n in small_set},
                 at02_model_mm={n: round(sum(B.px for (m, L, e), g in gvar.items() if m == n and x[g] > 0.5), 3) for n in small_set})
     return raw2, entries, info
+
+
+def _empty_in(B, site, inbox):
+    """A via on an empty ball position whose lattice point is in the window."""
+    s = tuple(site)
+    return len(s) == 3 and not s[2] and s in B.empty_sites and inbox((s[0], s[1]))
 
 
 def model_at02(B, raw, entries_or_paths):
@@ -643,7 +675,7 @@ def run(P, B, raw, ties, coupled, rec, kept, level2, limit):
     return raw
 
 
-def diagnose(M, tags, P, limit=60.0):
+def diagnose(M, tags, P, limit=30.0):
     """A debugging aid for an infeasible window model: solved again without each block of rows in turn ->
     {block: status}."""
     import copy as _copy
