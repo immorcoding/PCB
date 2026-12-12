@@ -1088,11 +1088,11 @@ def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
     there as a narrow track, at [cost] thin; z - zt (less a join) is its wide track, a unit of the wide flow
     (wide_key: k tracks of every strip it crosses). The counting solve (capacity without `fixed`) has no zt: every such
     track narrow, as before (the count does not depend on the width). The low-priority level (`fixed`, its second
-    solve too) counts them narrow (kept wide there, or free in the second solve, they cost the RK3568 SoC a low-priority ball
+    solve too) counts them narrow (kept wide there, or free in the second solve, they cost the RK3568 SoC a placeholder
     and the 600 s limit: K162); the paths make them wide where room is left. jn[(lead, joiner, lead's site, joiner's
     site, layer)] (integral): the joiner's track goes to the lead's via (B.join_cands: their two vias one pitch apart,
     the strip between them filled) and leaves with the lead's; each ball in one join at most; the low-priority level
-    keeps the first level's (moving those balls' sites and joins there did not get the RK3568 SoC its low-priority ball
+    keeps the first level's (moving those balls' sites and joins there did not get the RK3568 SoC its placeholder
     back, K162). -> zt, jn (empty without such balls)."""
     zt, jn = {}, {}
     if not any(b.kind == "track" and b.unit for b in B.balls.values()):
