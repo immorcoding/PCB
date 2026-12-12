@@ -26,7 +26,7 @@ left (parts placed), before the paths are laid.
 solve() -> (raw2, small entries for B._small, info). apply() writes them into raw and B._small (the window's lines
 become fixed small supplies with their `wide` steps, so that the paths and the geometry step take them as laid).
 """
-import collections, copy, json, math, time
+import collections, copy, json, math, sys, time
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
@@ -85,6 +85,13 @@ def pick(B, balls, adj=1, side=None, which=0):
     thin = lambda g: sum(len(balls[n]["nodes"]) for n in g)
     clusters.sort(key=lambda g: (-len(g), -thin(g), g))
     grp = clusters[which]
+    return {"side": side, "balls": grp, "box": box_of(B, grp, side), "count": dict(count), "clusters": clusters}
+
+
+def box_of(B, grp, side):
+    """The window of a cluster leaving by `side`: its balls' lattice points' box, one point more each way (the corner
+    sites' feed points), to that side's rim, 2 pitches more on both flanks."""
+    pos = {n: (B.balls[n].c, B.balls[n].r) for n in grp}
     cs, rs = [pos[n][0] for n in grp], [pos[n][1] for n in grp]
     c0, c1, r0, r1 = min(cs) - 1, max(cs) + 1, min(rs) - 1, max(rs) + 1      # the corner sites' feed points
     if side == "E":
@@ -99,7 +106,38 @@ def pick(B, balls, adj=1, side=None, which=0):
         r0, r1 = max(0, r0 - 2), min(B.nrow - 1, r1 + 2)
     else:
         c0, c1 = max(0, c0 - 2), min(B.ncol - 1, c1 + 2)
-    return {"side": side, "balls": grp, "box": [c0, c1, r0, r1], "count": dict(count), "clusters": clusters}
+    return [c0, c1, r0, r1]
+
+
+def windows(B, balls, adj=1):
+    """Every window of the field (issue 235 step 3): per side the best-effort small supplies that leave by it, joined
+    when their balls touch (8-neighbourhood, adj) or their paths share a strip (they compete for its room); the
+    sides with more lines first, then the larger clusters. -> [{"side", "balls", "box"}]."""
+    be = best_effort(B, balls)
+    paths = _paths(B, balls)
+    strips = {n: {(paths[n][0], _edge(p_, q_)) for p_, q_ in zip(paths[n][1], paths[n][1][1:])} for n in be if n in paths}
+    count = collections.Counter(s for s in be.values() if s)
+    out = []
+    for side in sorted(count, key=lambda s: (-count[s], s)):
+        mine = sorted(n for n, s in be.items() if s == side)
+        pos = {n: (B.balls[n].c, B.balls[n].r) for n in mine}
+        left = set(mine)
+        while left:
+            n0 = min(left, key=lambda n: (len(n), n))
+            grp, todo = {n0}, [n0]
+            left.discard(n0)
+            while todo:
+                m0 = todo.pop()
+                for m in sorted(left):
+                    if max(abs(pos[m][0] - pos[m0][0]), abs(pos[m][1] - pos[m0][1])) <= adj or strips.get(m, set()) & strips.get(m0, set()):
+                        left.discard(m)
+                        grp.add(m)
+                        todo.append(m)
+            out.append({"side": side, "balls": sorted(grp, key=lambda n: (len(n), n))})
+    out.sort(key=lambda w: (-count[w["side"]], w["side"], -len(w["balls"]), w["balls"]))
+    for w in out:
+        w["box"] = box_of(B, w["balls"], w["side"])
+    return out
 
 
 def _edge(p, q):
@@ -763,7 +801,15 @@ def lay(P, B, raw, ties, coupled, rec, kept, level2):
     lays both sides of the trial so). raw is changed as _solve_bga changes it (the balls the paths lost)."""
     from Tools.KiCadDesignTools.planning.fanout import model
     n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
-    flows, sinks, start, lost, own, side_of, units, crossed = model.route(P, B, raw, ties, coupled)
+    got = model.route(P, B, raw, ties, coupled)
+    return record(P, B, raw, got, ties, coupled, rec, kept, level2, n0, nf)
+
+
+def record(P, B, raw, got, ties, coupled, rec, kept, level2, n0=0, nf=0):
+    """_solve_bga's record of laid paths `got` of raw (raw is changed: the balls the paths lost)."""
+    from Tools.KiCadDesignTools.planning.fanout import model
+    flows, sinks, start, lost, own, side_of, units, crossed = got
+    lost = list(lost)
     for n in lost:
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "low"):
@@ -794,6 +840,8 @@ def lay(P, B, raw, ties, coupled, rec, kept, level2):
         out["route_cut"] = list(getattr(model.route, "cut", []))
     if level2 is not None:
         out["low"] = level2
+    if getattr(B, "cap_cands", None) is not None:
+        out["caps"] = model.cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:
         sfix = getattr(B, "_small", None) or {"balls": {}}
         out["small_first"] = {"level": rec.get("small"), "kept": rec.get("kept"),
@@ -807,41 +855,108 @@ def jsonable(o):
     return json.loads(json.dumps(o, default=lambda x: sorted(x) if isinstance(x, (set, frozenset)) else str(x)))
 
 
-def run(P, B, raw, ties, coupled, rec, kept, level2, limit):
-    """[solve] small_window inside _solve_bga (trial): the paths of raw laid once for the baseline paths (on copies;
-    the record of that solve dropped), the window picked and solved, kept when the model's own 0.2 length grew and
-    every free ball is out (the solve's rows hold that). -> raw (the new one, B._small extended) or raw unchanged.
-    B._small_window: the window's record."""
+def measure(P2, ref, R, caps=None):
+    """The geometry step on one BGA's record R (the product's part of it, then planning.fanout.geometry.draw_bga, on a
+    BGA freshly read: P2): {"at02": {small supply: mm in the field at 0.2 or wider}, "field": {ball: mm}, "findings",
+    "not_drawn", "out", "pairs", "low_out", "lost"}. caps: the product's "capacitors" to use (a replay without the
+    parts' candidates)."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry, product
+    B2 = P2.bgas[ref]
+    D = product._build_bga(P2, B2, jsonable(R))
+    if caps is not None:
+        D["capacitors"] = caps
+    G = geometry.draw_bga(P2, B2, D)
+    S = ((G.get("practice") or {}).get("small_first") or {}).get("balls", {})
+    at02 = {n: round(sum(v for w_, v in (r.get("widths") or {}).items() if float(w_) >= 0.199), 3) for n, r in S.items()}
+    T = D["totals"]
+    return {"at02": at02, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
+            "not_drawn": len(G.get("not_drawn", [])), "out": T["out"], "pairs": T.get("pairs"), "low_out": T.get("low_out"),
+            "lost": sorted(R.get("lost", []))}
+
+
+def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, caps=None, log=None):
+    """[solve] small_window (issue 235): every window of the field (windows()), one after another, each on the state the
+    ones before left. Per window: the model (solve(), variant [solve] small_window), its lines laid (apply), the paths
+    laid again (model.route) and both states measured by the geometry step (measure()); the window's result is kept
+    only when its lines' length at 0.2 or wider grew, no ball, pair or low-priority ball is lost and the findings do
+    not grow; else B._small and the state are as before it. got: the paths of raw as laid. -> (raw, got) of the last
+    state kept; B._small_window: [per window its record]."""
     from Tools.KiCadDesignTools.planning.fanout import model, product
-    n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
-    keep_attrs = {k: copy.copy(getattr(B, k)) for k in ("_wide_hard", "_nowide", "_jblock", "_jside", "_wblock", "_lclosed")
-                  if hasattr(B, k)}
-    sites = {n: getattr(b, "_site", None) for n, b in B.balls.items()}
-    try:
-        R = jsonable(lay(P, B, copy.deepcopy(raw), ties, coupled, rec, kept, level2))
-        balls = product._build_bga(P, B, R)["balls"]
-    finally:
+    if P2 is None:
+        P2 = data.load(P.dir, P.fan_path)
+    variant = P.solve["small_window"]
+    say = log or (lambda t: print(t, file=sys.stderr, flush=True))
+    t_all = time.time()
+    R = jsonable(record(P, B, copy.deepcopy(raw), got, ties, coupled, rec, kept, level2))
+    cur = {"raw": raw, "got": got, "R": R, "m": measure(P2, B.ref, R, caps)}
+    first = cur["m"]
+    recs = []
+    balls0 = product._build_bga(P2, P2.bgas[B.ref], R)["balls"]
+    for i, w in enumerate(windows(B, balls0)):
+        t0 = time.time()
+        balls = product._build_bga(P2, P2.bgas[B.ref], cur["R"])["balls"]
+        laid = {n for n, r in B._small["balls"].items() if r.get("nodes")}
+        w = dict(w, balls=[n for n in w["balls"] if n not in laid and best_effort(B, {n: balls.get(n, {})})])
+        r_ = {"window": i, "side": w["side"], "box": w["box"], "lines": w["balls"]}
+        if not w["balls"]:
+            recs.append(dict(r_, kept=False, why="no line left"))
+            continue
+        raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False)
+        r_.update({k: info.get(k) for k in ("free", "vars", "cons", "integers", "status", "seconds", "released", "moved",
+                                            "freed_sites", "new_sites", "turns", "at02_model_mm")})
+        if raw2 is None or not entries:
+            recs.append(dict(r_, kept=False, why="no solution" if raw2 is None else "no line laid", s=round(time.time() - t0, 1)))
+            say("window %d %s %s: %s" % (i, w["side"], w["balls"], recs[-1]["why"]))
+            continue
+        r_["laid"] = sorted(entries)
+        r_["kept_free"] = sorted({tuple(q) for e in entries.values() for q in _free_flanks(B, e, raw2)})
+        save = copy.deepcopy({k: B._small[k] for k in ("balls", "nodes")})
+        apply(B, raw2, entries)
+        n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
+        got2 = model.route(P, B, copy.deepcopy(raw2), ties, coupled)
+        R2 = jsonable(record(P, B, copy.deepcopy(raw2), got2, ties, coupled, rec, kept, level2))
+        m2 = measure(P2, B.ref, R2, caps)
+        m1 = cur["m"]
+        before, after = sum(m1["at02"].get(n, 0.0) for n in w["balls"]), sum(m2["at02"].get(n, 0.0) for n in w["balls"])
+        worse = sorted(n for n in m2["at02"] if m2["at02"][n] < m1["at02"].get(n, 0.0) - 0.3)
+        why = None
+        if after <= before + 1e-9:
+            why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
+        elif len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
+            why = "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
+        elif m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:
+            why = "geometry findings grew (%d -> %d, not drawn %d -> %d)" % (m1["findings"], m2["findings"], m1["not_drawn"], m2["not_drawn"])
+        r_.update(at02_before=round(before, 3), at02_after=round(after, 3), worse=worse,
+                  per_line={n: [m1["at02"].get(n, 0.0), m2["at02"].get(n, 0.0)] for n in w["balls"]},
+                  findings=[m1["findings"], m2["findings"]], s=round(time.time() - t0, 1))
         del model.ROUTE_INFO[n0:], model.FAULTS[nf:]
-        for k, val in keep_attrs.items():
-            setattr(B, k, val)
-        for n, s in sites.items():
-            B.balls[n]._site = s
-    win = pick(B, balls)
-    raw2, entries, info = solve(P, B, raw, ties, balls, win, variant=P.solve["small_window"], limit=min(300.0, limit))
-    paths = _paths(B, balls)
-    before = model_at02(B, raw, {n: paths[n] for n in win["balls"]})
-    info["at02_model_before"] = before
-    if raw2 is not None:
-        pl = {n: paths[n] for n in win["balls"]}
-        pl.update({n: (e["layer"], [tuple(q) for q in e["nodes"]]) for n, e in entries.items()})
-        after = model_at02(B, raw2, pl)
-        info["at02_model_after"] = after
-        # the model's own measure: at 0.2 only where a line is laid as a lane (no lane in the window before)
-        info["kept"] = sum((info.get("at02_model_mm") or {}).values()) > 1e-9 and all(e["ok"] for e in entries.values())
-        if info["kept"]:
-            raw = apply(B, raw2, entries)
-    B._small_window = jsonable(info)
-    return raw
+        if why:
+            B._small["balls"], B._small["nodes"] = save["balls"], save["nodes"]
+            r_.update(kept=False, why=why)
+        else:
+            cur = {"raw": raw2, "got": got2, "R": R2, "m": m2}
+            r_.update(kept=True, why=None)
+        recs.append(r_)
+        say("window %d %s %s: laid %s, 0.2 %.2f -> %.2f mm, kept %s %s (%.1f s)" % (
+            i, w["side"], w["balls"], r_.get("laid"), before, after, r_["kept"], why or "", r_["s"]))
+    total = lambda m: sum(m["at02"].values())
+    B._small_window = jsonable({"variant": variant, "windows": recs, "seconds": round(time.time() - t_all, 1),
+                                "at02_field": [round(total(first), 3), round(total(cur["m"]), 3)],
+                                "field_mm": [round(sum(first["field"].values()), 3), round(sum(cur["m"]["field"].values()), 3)]})
+    if any(r.get("laid") for r in recs):                     # a trial laid paths after the state kept: its paths laid
+        got = model.route(P, B, cur["raw"], ties, coupled)   # once more (route's attributes as they stand for it)
+    return cur["raw"], got
+
+
+def _free_flanks(B, e, raw):
+    """The free flank sites of a laid line's 0.2 steps."""
+    vias = {tuple(r["site"]) for r in raw.values() if r.get("site")}
+    nd = [tuple(q) for q in e["nodes"]]
+    out = set()
+    for (p_, q_), w_ in zip(zip(nd, nd[1:]), e["wide"]):
+        if w_:
+            out |= {s for s in B.flank(e["layer"], *_edge(p_, q_))[0] if s not in vias}
+    return out
 
 
 def diagnose(M, tags, P, limit=30.0):

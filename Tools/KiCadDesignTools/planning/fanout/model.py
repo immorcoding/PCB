@@ -3681,6 +3681,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._least_dead = False                                         # issue 228: see low_batch()
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
+    B._small_window = None                                        # issue 235: set by window.run_all
     B._int_win, B._win_balls = {}, set()                          # ... (K324): their windows of whole tracks
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
@@ -3751,9 +3752,6 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2)
-    if P.solve.get("small_window") and getattr(B, "_small", None):      # issue 235 (trial, off by default)
-        from Tools.KiCadDesignTools.planning.fanout import window
-        raw = window.run(P, B, raw, ties, coupled, rec, kept, level2, limit)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
     # a low-priority ball or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
@@ -3792,6 +3790,9 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         break
     best, path_rounds = _path_rounds(P, B, best, low_level, rec, coupled, nf, bool(lows), kept)
     raw, level2, ties, got = best[:4]
+    if P.solve.get("small_window") and getattr(B, "_small", None):      # issue 235: the small supplies' windows, last
+        from Tools.KiCadDesignTools.planning.fanout import window      # (nothing after them solves the low-priority
+        raw, got = window.run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got)     # level again)
     guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K323): fewer than before the parts: stop
     flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
@@ -3829,6 +3830,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["path_rounds"] = path_rounds
     if guard:
         out["guard"] = guard
+    if getattr(B, "_small_window", None):                    # issue 235
+        out["small_window"] = B._small_window
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed
