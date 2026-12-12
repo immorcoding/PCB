@@ -1,0 +1,9 @@
+kicad-cli exit 0
+violations 736 {'courtyards_overlap': 6, 'shorting_items': 6, 'silk_over_copper': 154, 'silk_overlap': 158, 'skew_out_of_range': 4, 'solder_mask_bridge': 6, 'track_dangling': 199, 'track_segment_length': 4, 'via_dangling': 199}
+unconnected 339
+shorting_items 短路了两个不同网络的项目 (网络 NPOR_U 和 PCIE30_RESREF) ['F.Cu 上 C105 的焊盘 1 [NPOR_U]', 'F.Cu 上 R8 的焊盘 1 [PCIE30_RESREF]']
+shorting_items 短路了两个不同网络的项目 (网络 HDMI_TX_REXT 和 HDMI_TX_HPDIN) ['F.Cu 上 R9 的焊盘 1 [HDMI_TX_REXT]', 'F.Cu 上 C104 的焊盘 1 [HDMI_TX_HPDIN]']
+shorting_items 短路了两个不同网络的项目 (网络 HDMI_TX_REXT 和 NPOR_U) ['F.Cu 上 R9 的焊盘 1 [HDMI_TX_REXT]', 'F.Cu 上 C105 的焊盘 1 [NPOR_U]']
+shorting_items 短路了两个不同网络的项目 (网络 HDMI_TX_REXT 和 PCIE30_RESREF) ['F.Cu 上 R9 的焊盘 1 [HDMI_TX_REXT]', 'F.Cu 上 R8 的焊盘 1 [PCIE30_RESREF]']
+shorting_items 短路了两个不同网络的项目 (网络 HDMI_TX_HPDIN 和 NPOR_U) ['F.Cu 上 C104 的焊盘 1 [HDMI_TX_HPDIN]', 'F.Cu 上 C105 的焊盘 1 [NPOR_U]']
+shorting_items 短路了两个不同网络的项目 (网络 HDMI_TX_HPDIN 和 PCIE30_RESREF) ['F.Cu 上 C104 的焊盘 1 [HDMI_TX_HPDIN]', 'F.Cu 上 R8 的焊盘 1 [PCIE30_RESREF]']

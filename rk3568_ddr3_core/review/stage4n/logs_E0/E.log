@@ -1,0 +1,33 @@
+d72e924fa99a9bff4ada1fb07f048a16ae5582ff
+2026年12月11日 16:42:15
+assign exit 0
+geometry exit 0
+assign seconds 1315 geometry seconds 9
+2026年12月11日 17:04:19
+real 119 / 119, pairs 48, placeholders 253 / 253 left []
+parts 52 / 64, 0603 placed 5, ground vias {'1': 48, '2': 2}, 45 deg 2, bound {'before_widening': {'count': 64, 'placed': 62, 'proven': False}, 'count': 64, 'proven': False}
+  NOT C25 room: another capacitor | parts C63(-4.06,-1.14) C26(-4.55,0.00) C86(-3.25,-0.16) | vias USB_AVDD_1V8 P9(-3.90,-0.65); VCC_3V3 P10(-3.25,-0.65); GND R10(-3.25,0.00)
+  NOT C56 ball: its positions banned for ball Y14 (they closed its way out)  | parts C54(0.28,2.92) C55(0.97,2.27) C88(-0.81,2.60) | vias GND V15(0.00,2.60); GND V16(0.65,2.60); GND W17(1.30,3.25)
+  NOT C57 ball: given way to ball Y14 (0 other positions tried) (6 positions | parts C54(0.28,2.92) R9(1.46,4.55) C88(-0.81,2.60) | vias VCCA1V8_IMAGE W18(1.95,3.25); MIPI_AVDD_0V9 W15(0.00,3.25); MIPI_AVDD_1V8 Y15(0.00,3.90)
+  NOT C58 ball: given way to ball Y15 (0 other positions tried) (6 positions | parts C54(0.28,2.92) R9(1.46,4.55) C88(-0.81,2.60) | vias VCCA1V8_IMAGE W18(1.95,3.25); MIPI_AVDD_0V9 W15(0.00,3.25); MIPI_AVDD_1V8 Y15(0.00,3.90)
+  NOT C59 ball: given way to ball Y17 (0 other positions tried) (6 positions | parts C54(0.28,2.92) R9(1.46,4.55) C88(-0.81,2.60) | vias VCCA1V8_IMAGE W18(1.95,3.25); MIPI_AVDD_0V9 W15(0.00,3.25); MIPI_AVDD_1V8 Y15(0.00,3.90)
+  NOT C65 ball: given way to ball Y20 (0 other positions tried) (0 positions | parts C94(3.25,2.15) C64(2.60,2.19) C90(1.81,2.28) | vias VDDA0V9_PMU V19(3.25,2.60); SDMMC0_DET Y22(4.88,2.92); VDDA0V9_IMAGE V17+V18(1.95,2.60)
+  NOT C67 ball: given way to ball Y17 (0 other positions tried) (0 positions | parts C90(1.81,2.28) C64(2.60,2.19) C91(4.39,-1.95) | vias VDDA0V9_IMAGE V17+V18(1.95,2.60); VCC3V3_PMU W19(2.60,2.60); GND M21(4.55,-1.95)
+  NOT C70 ball: given way to ball Y20 (0 other positions tried) (0 positions | parts C101(4.55,1.62) C94(3.25,2.15) C104(2.76,5.36) | vias SDMMC0_DET Y22(4.88,2.92); VCC3V3_PMU Y20(3.90,3.90); VCCA1V8_PMU Y21(4.55,3.90)
+  NOT C83 ball: its positions banned for ball H18 (they closed its way out)  | parts C82(1.95,-4.06) C85(3.41,-4.55) C30(0.81,-4.06) | vias VCCIO_ACODEC H17(1.95,-4.55); GND G18(2.92,-4.55); GND J17(1.95,-3.90)
+  NOT C84 ball: its positions banned for ball L22 (they closed its way out)  | parts C66(5.53,-2.44) C91(4.39,-1.95) C46(3.09,-1.79) | vias VCCA1V8_IMAGE M22(5.20,-1.95); USB3_OTG0_ID L23(5.53,-2.92); GND M21(4.55,-1.95)
+  NOT C92 room: another capacitor | parts C90(1.81,2.28) C64(2.60,2.19) C55(0.97,2.27) | vias MIPI_AVDD_0V9 W16(1.30,2.60); VCC3V3_PMU W19(2.60,2.60); GND U17(1.95,1.95)
+  NOT C95 ball: its positions banned for ball V21 (they closed its way out)  | parts C101(4.55,1.62) C94(3.25,2.15) C64(2.60,2.19) | vias VDDA0V9_PMU V21(3.90,1.95); VCC3V3_PMU W19(2.60,2.60); SDMMC0_DET Y22(4.88,2.92)
+  way out VCC_DDR    per via 0.75  per ball 0.75
+  way out VDD_CPU    per via 0.7192  per ball 0.75
+  way out VDD_GPU    per via 0.7192  per ball 0.75
+  way out VDD_LOGIC  per via 0.75  per ball 0.75
+  way out VDD_NPU    per via 0.65  per ball 0.65
+findings U1 0: []
+must share at class width 97.2 %; min width per ball {'M20': 0.3, 'R20': 0.3, 'R21': 0.3, 'U20': 0.3, 'U21': 0.3, 'V17': 0.3, 'V19': 0.18}
+closest pair with an 0603: C29-C37 0.300
+  block VCC_DDR 7.61 -> 6.91 joined True width 0.65
+  block VDD_CPU 5.07 -> 4.10 joined True width 1.14
+  block VDD_GPU 2.54 -> 2.11 joined True width 0.6
+  block VDD_LOGIC 5.82 -> 4.94 joined True width 0.45
+  block VDD_NPU 2.54 -> 1.73 joined True width 1.27

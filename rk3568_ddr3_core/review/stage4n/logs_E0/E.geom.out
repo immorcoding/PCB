@@ -1,0 +1,4 @@
+U1: 364 / 367 track ends (L1 163, L3 4, L4 76, L6 121), vias 430, ties 29 (+0 left out); findings 0, not drawn 0
+U2: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 8 (+0 left out); findings 0, not drawn 0
+U3: 51 / 51 track ends (L1 11, L4 27, L6 13), vias 80, ties 6 (+2 left out); findings 0, not drawn 0
+wrote E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/core/fan_geom (.json, .txt)

@@ -1,0 +1,4 @@
+EXIT 2
+fanout draw: R3 is rk3568_ddr3_core:RK_0201 on the board, the fan-out was made for rk3568_ddr3_core:RK_0402: run bga_dump, assign and geometry again
+
+

@@ -1,0 +1,31 @@
+d72e924fa99a9bff4ada1fb07f048a16ae5582ff
+ M rk3568_ddr3_core/core/fan_assign.json
+ M rk3568_ddr3_core/core/fan_assign.log
+ M rk3568_ddr3_core/core/fan_assign.txt
+ M rk3568_ddr3_core/core/fan_geom.json
+ M rk3568_ddr3_core/core/fan_geom.txt
+2026年12月11日 17:05:45
+assign exit 0
+geometry exit 1
+assign seconds 2269 geometry seconds 8
+2026年12月11日 17:43:42
+real 119 / 119, pairs 48, placeholders 253 / 253 left []
+parts 59 / 64, 0603 placed 5, ground vias {'1': 55, '2': 2}, 45 deg 4, bound {'before_widening': {'count': 64, 'placed': 61, 'proven': False}, 'count': 64, 'proven': False}
+  NOT C26 room: another capacitor | parts C25(-4.07,-0.81) C63(-4.39,0.00) C60(-4.06,0.81) | vias USB_AVDD_1V8 P9(-3.90,0.00); VCC_3V3 P10(-3.25,0.00); USB_AVDD_0V9 R8(-4.55,0.65)
+  NOT C59 ball: its positions banned for ball Y14 (they closed its way out)  | parts C56(-0.34,3.58) C57(1.44,3.58) C58(0.65,3.74) | vias MIPI_AVDD_0V9 W15(0.00,3.25); MIPI_AVDD_0V9 W14(-0.65,3.25); GND W13(-0.97,3.58)
+  NOT C92 room: another capacitor | parts C90(1.46,1.95) C54(1.14,2.60) C66(2.27,2.92) | vias VCCA1V8_IMAGE W18(2.60,2.60); GND V16(1.30,2.60); GND U17(1.30,1.95)
+  NOT C95 ball: its positions banned for ball V21 (they closed its way out)  | parts C94(3.41,2.27) C98(4.39,1.62) R8(2.44,1.46) | vias SDMMC0_DET Y22(4.88,2.92); VCCA1V8_IMAGE W18(2.60,2.60); GND V20(3.90,1.95)
+  NOT C102 room: another capacitor | parts C99(3.41,1.30) C98(4.39,1.62) C94(3.41,2.27) | vias GND V20(3.90,1.95); GND V22(4.55,1.95); GND T19(3.25,1.30)
+  way out VCC_DDR    per via 0.75  per ball 0.75
+  way out VDD_CPU    per via 0.7192  per ball 0.75
+  way out VDD_GPU    per via 0.7192  per ball 0.75
+  way out VDD_LOGIC  per via 0.75  per ball 0.75
+  way out VDD_NPU    per via 0.65  per ball 0.65
+findings U1 1: ['pad_block']
+must share at class width 97.2 %; min width per ball {'M20': 0.3, 'R20': 0.3, 'R21': 0.3, 'U20': 0.3, 'U21': 0.3, 'V17': 0.3, 'V19': 0.18}
+closest pair with an 0603: C28-C46 0.300
+  block VCC_DDR 7.61 -> 6.89 joined True width 0.65
+  block VDD_CPU 5.07 -> 4.13 joined True width 1.33
+  block VDD_GPU 2.54 -> 2.50 joined True width 0.65
+  block VDD_LOGIC 5.82 -> 4.80 joined False width 0.1
+  block VDD_NPU 2.54 -> 2.27 joined True width 0.95

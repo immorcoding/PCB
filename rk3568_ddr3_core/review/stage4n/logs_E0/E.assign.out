@@ -1,0 +1,14 @@
+U1: 48 differential pairs: DDR_CK B4/A4 (ddr3), DDR_DQS0 G1/G2 (ddr3), DDR_DQS1 L2/L1 (ddr3), DDR_DQS2 A11/B11 (ddr3), DDR_DQS3 B15/A15 (ddr3), EDP_TX_AUX L25/M25 (dp100_late), EDP_TX_D0 J28/K27 (dp100), EDP_TX_D1 K28/L27 (dp100), EDP_TX_D2 L28/M27 (dp100), EDP_TX_D3 M28/N27 (dp100), HDMI_TX_CLK AH19/AG19 (dp100), HDMI_TX_D0 AG20/AH20 (dp100), HDMI_TX_D1 AG21/AH21 (dp100), HDMI_TX_D2 AG22/AH22 (dp100), MIPI_CSI_RX_CLK0 AG10/AH10 (dp100), MIPI_CSI_RX_CLK1 AG9/AH9 (dp100), MIPI_CSI_RX_D0 AG12/AH12 (dp100), MIPI_CSI_RX_D1 AG11/AH11 (dp100), MIPI_CSI_RX_D2 AE11/AD11 (dp100), MIPI_CSI_RX_D3 AD9/AE9 (dp100), MIPI_DSI_TX0_CLK AH15/AG15 (dp100), MIPI_DSI_TX0_D0 AH17/AG17 (dp100), MIPI_DSI_TX0_D1 AH16/AG16 (dp100), MIPI_DSI_TX0_D2 AH14/AG14 (dp100), MIPI_DSI_TX0_D3 AH13/AG13 (dp100), MIPI_DSI_TX1_CLK AD15/AE15 (dp100), MIPI_DSI_TX1_D0 AD18/AE18 (dp100), MIPI_DSI_TX1_D1 AD17/AC17 (dp100), MIPI_DSI_TX1_D2 AD14/AC14 (dp100), MIPI_DSI_TX1_D3 AD12/AE12 (dp100), MULTI_PHY0_REFCLK R24/R25 (dp100_late), MULTI_PHY1_REFCLK U25/U24 (dp100_late), PCIE20_REFCLK V24/V25 (dp100_late), PCIE20_RX Y27/Y28 (dp85), PCIE20_TX W27/W28 (dp85), PCIE30_REFCLK_IN Y25/AA25 (dp100_late), PCIE30_RX0 AC28/AC27 (dp85), PCIE30_RX1 AD28/AD27 (dp85), PCIE30_TX0 AA28/AA27 (dp85), PCIE30_TX1 AB28/AB27 (dp85), USB2_HOST2_D R2/R1 (dp90), USB2_HOST3_D T2/T1 (dp90), USB3_HOST1_D P24/P25 (dp90), USB3_HOST1_SSRX U28/U27 (dp90), USB3_HOST1_SSTX V28/V27 (dp90), USB3_OTG0_D P27/P28 (dp90), USB3_OTG0_SSRX R28/R27 (dp90), USB3_OTG0_SSTX T28/T27 (dp90)
+U2: 3 differential pairs: DDR_CK J7/K7 (ddr3), DDR_DQS0 F3/G3 (ddr3), DDR_DQS1 C7/B7 (ddr3)
+U3: 3 differential pairs: DDR_CK J7/K7 (ddr3), DDR_DQS2 F3/G3 (ddr3), DDR_DQS3 C7/B7 (ddr3)
+U1: 372 / 372 out (L1 163, L3 5, L4 78, L6 121), vias 430, shared 3, no via 0; solve optimal, 156.8 s
+  real balls 119 / 119 (bound 119); placeholders 253 / 253 (bound 253, proven; optimal, 76.8 s)
+  GND: 209 balls, 178 vias (at least 178), 180 with a dog-bone, 29 on ties
+  VCC_DDR: 14 balls, 14 vias (at least 14), 14 with a dog-bone, 0 on ties
+  VDD_CPU: 10 balls, 10 vias (at least 10), 10 with a dog-bone, 0 on ties
+  VDD_GPU: 5 balls, 5 vias (at least 5), 5 with a dog-bone, 0 on ties
+  VDD_LOGIC: 10 balls, 10 vias (at least 10), 10 with a dog-bone, 0 on ties
+  VDD_NPU: 5 balls, 5 vias (at least 5), 5 with a dog-bone, 0 on ties
+U2: 52 / 52 out (L1 11, L4 27, L6 13), vias 80, shared 0, no via 0; solve optimal, 42.9 s
+U3: 52 / 52 out (L1 11, L4 27, L6 13), vias 80, shared 0, no via 0; solve optimal, 23.1 s
+wrote E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/core/fan_assign (.json, .txt, .log)
