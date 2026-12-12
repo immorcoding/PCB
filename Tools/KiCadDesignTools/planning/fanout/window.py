@@ -212,6 +212,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 tie_off[tuple(s)].add(B.balls[p].net)
     banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
     pblocks = sorted((getattr(B, "pad_blocks", None) or {}).items())
+    must_v = {(tuple(k[0]), k[1]) for k in cfx["must"]}
 
     def allowed(n, s, cur):
         b = B.balls[n]
@@ -257,6 +258,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     for n in small_set + free_low:
         b = B.balls[n]
         ss = [s for s in b.sites if allowed(n, tuple(s), cur[n])]
+        if (cur[n], b.net) in must_v:                        # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
+            ss = [cur[n]]
         lay = [L for L in b.layers if L != pad]
         cands[n] = ss
         row = []
