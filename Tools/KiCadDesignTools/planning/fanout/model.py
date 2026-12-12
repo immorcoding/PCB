@@ -5508,24 +5508,6 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
           want=list(want), base_info=base_info, limit=limit, local=local, ghosts=ghosts, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit, first=first)
-    return _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, warm, base, ghosts,
-                        gbase, gstat0, via_need, keep_exit, first)
-
-
-def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, warm, base, ghosts, gbase,
-                 gstat0, via_need, keep_exit, first):
-    """Issue 186, [caps] backoff = "path" / "local" from the first placing model on (_caps_path's second half, where its
-    dump "place" stands: issue 232 neighbours replays it from there): the placing model with the parts, the back-off rounds, the
-    parts that give way, the record. -> as _caps_path."""
-    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
-    t_cap = data.cap_time(P, limit)
-    plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
-    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
-    banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
-    seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
-    seen_k = {}                                              # (ball, type) -> the last culprit candidate
-    unresolved = set()                                       # placeholders whose culprit search found none
-    dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     if first is not None:
@@ -5537,15 +5519,40 @@ def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_in
     if "objective" in pinfo and not P.caps["gap"]:
         placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned)
 
-    def take(placed_, pinfo_, fallback):
-        ch = pinfo_.pop("caps", [])
-        hd = pinfo_.pop("_held", set())
-        if "objective" not in pinfo_:
-            return fallback
-        pl = {"cover": set(pinfo_["cover"]), "target": dict(pinfo_["vias"])} if "cover" in pinfo_ else None
-        return placed_, pinfo_, pl, ch, hd
-    placed, pinfo, plan, chosen, held = take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
+    placed, pinfo, plan, chosen, held = _take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
+    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, ghosts=ghosts,
+              gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
+              chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
+    _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, **st)     # issue 232 neighbours: replays
+    return _caps_loop(P, B, share, limit, C, placed0, pinfo0, **st)
+
+
+def _take(placed_, pinfo_, fallback):
+    """A placing model's result as the back-off keeps it: (placed, pinfo less "caps" / "_held", plan, chosen, held),
+    or `fallback` when it found no solution."""
+    ch = pinfo_.pop("caps", [])
+    hd = pinfo_.pop("_held", set())
+    if "objective" not in pinfo_:
+        return fallback
+    pl = {"cover": set(pinfo_["cover"]), "target": dict(pinfo_["vias"])} if "cover" in pinfo_ else None
+    return placed_, pinfo_, pl, ch, hd
+
+
+def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, ghosts, gbase, gstat0,
+               via_need, keep_exit, placed, pinfo, plan, chosen, held, first, pre, pre_steps, widened):
+    """_caps_path's back-off rounds, the parts that give way and the record, from the first placing model's result on
+    (split off where the dump "rounds" stands, issue 232 neighbours: a replay starts here with C built again and the
+    widened types widened again). -> as _caps_path."""
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    t_cap = data.cap_time(P, limit)
+    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
+    take = _take
+    banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
+    seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
+    seen_k = {}                                              # (ball, type) -> the last culprit candidate
+    unresolved = set()                                       # placeholders whose culprit search found none
+    dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
     t_b = time.time() if local else t0
