@@ -2104,7 +2104,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
             M.con(zs, -INF, 1.0)
-    C._zcount = len(zpair)                                   # issue 232 (ground share): the pairs in this model
+    C._zcount = max(getattr(C, "_zcount", 0) or 0, len(zpair))      # issue 232 (ground share): the most pairs in one model
     M.share_z = [zpair[jk] for jk in sorted(zpair)]          # (their z, for the trial key [caps] _share_gain)
     if getattr(C, "two_step", None):                         # issue 232: a cell row once per set of candidates, and not
         sets = {}                                            # when another cell's row holds them all (ground share: a
@@ -4022,7 +4022,7 @@ def cap_result(P, B, C, rec, raw):
         if getattr(C, "two_step", None) and P.caps.get("pair") and P.caps.get("pair_exact"):     # issue 232 ground share
             gs_ = collections.Counter(tuple(C.cands[k]["gnd"]["site"]) for k in chosen)
             out["ground_share"] = {"offered": len((getattr(C, "_pairs", None) or {}).get("set", ())),
-                                   "in_model": getattr(C, "_zcount", None),
+                                   "in_model": getattr(C, "_zcount", None),     # (the most in one placing model)
                                    "vias": {str(n): sum(1 for v in gs_.values() if v == n) for n in sorted(set(gs_.values()))}}
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
