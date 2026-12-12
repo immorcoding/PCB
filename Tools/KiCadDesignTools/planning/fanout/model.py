@@ -3751,6 +3751,9 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2)
+    if P.solve.get("small_window") and getattr(B, "_small", None):      # issue 235 (trial, off by default)
+        from Tools.KiCadDesignTools.planning.fanout import window
+        raw = window.run(P, B, raw, ties, coupled, rec, kept, level2, limit)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
     # a low-priority ball or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,

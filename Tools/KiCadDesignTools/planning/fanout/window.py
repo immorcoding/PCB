@@ -1,0 +1,597 @@
+"""Issue 235, step 1 (a trial; `[solve] small_window`, off by default): the best-effort small supplies' 0.2 corridors
+re-solved in one window of the ball field, together with the balls around them, on the state the placeholders' level
+left (parts placed), before the paths are laid.
+
+  window  pick(): the side of the field where the best-effort small supplies (kind "track", not a fixed lane) leave
+          most often; on that side the largest cluster of such balls that touch (8-neighbourhood, `adj`); its bounding
+          box of lattice points extended to that side's rim node, one point inwards (so that every corner site of the
+          cluster's balls has its four feed points inside) and 2 pitches on both flanks.
+  free    the cluster's small supplies (via site among their 2-tuple sites, layer among theirs, path inside the
+          window: one integral flow each); the placeholders with their via site in the window (not in a pair; site,
+          non-pad layer, path: one flow per class and layer, as the integer model has them); variant "B" also the
+          plane balls whose own via (served to no other ball) is in the window and no placed part needs: a dog-bone
+          to one of their 2-tuple sites there (the tie a ball has stays; no sharing, so each net keeps its via count).
+  fixed   everything else as raw has it, and every path outside the free balls as the baseline paths laid it (its
+          tracks take their strips and points in the window).
+  rows    a via site holds one via; the sites the must lanes keep free, closed sites of the parts, B.clash, the neck
+          pinches (model._neck_pairs), a fixed tie's sites kept off other nets, the pad-layer site a fixed pad-layer
+          track passes, the must lanes' class-width strips (as assign keeps them); strips: the tracks of the layer's
+          via count (model._in_cap, corridor stand-ins included) less the fixed tracks; a small supply's lattice point
+          is its own (no other track there, as the lanes'); every free ball out (hard).
+  gain    per small supply and step: "at 0.2" (g <= the step taken, g <= 2 - the vias at the step's two flanks:
+          data.max_vias(0.2) is 1 at 0.65 mm), G_02 per mm; less LEN per mm and BEND per turn of the small supplies
+          (a turn: a horizontal and a vertical step at one point), PH_LEN per mm of the placeholders' flows and MOVE
+          per via moved. A free site is one variable (v[s] = 0) however many lines use it.
+
+solve() -> (raw2, small entries for B._small, info). apply() writes them into raw and B._small (the window's lines
+become fixed small supplies with their `wide` steps, so that the paths and the geometry step take them as laid).
+"""
+import collections, copy, json, math, time
+
+from Tools.KiCadDesignTools.planning.fanout import data
+
+G_02 = 2.0          # per mm of a small supply at 0.2 in the window
+LEN = 1.0           # per mm of a small supply's path (lanes.LENGTH)
+BEND = 1.0          # per turn of a small supply's path (lanes.BEND)
+PH_LEN = 0.05       # per mm of a placeholder's flow
+MOVE = 0.05         # per via that leaves its site
+BIG = 8.0
+WIDTH = 0.2         # the decided width in the field (issue 235: no classes, 0.2 everywhere inside)
+INF = float("inf")
+
+
+def _side_of(prod_ball):
+    return ((prod_ball or {}).get("exit") or {}).get("side")
+
+
+def best_effort(B, balls):
+    """The best-effort small supplies of the product's balls that have a path of their own: {ball: side}."""
+    out = {}
+    for n, d in balls.items():
+        if d.get("kind") != "track" or not d.get("layer") or not d.get("nodes") or d.get("join"):
+            continue
+        if (d.get("small") or {}).get("fixed"):
+            continue
+        out[n] = _side_of(d)
+    return out
+
+
+def pick(B, balls, adj=1, side=None):
+    """The window (see the module doc). balls: the baseline product's balls of this BGA. -> {"side", "balls", "box":
+    [c0, c1, r0, r1] (lattice points of the inner layers), "count": {side: lines}, "clusters": [[balls]]}."""
+    be = best_effort(B, balls)
+    count = collections.Counter(s for s in be.values() if s)
+    if side is None:
+        side = sorted(count, key=lambda s: (-count[s], s))[0]
+    mine = sorted(n for n, s in be.items() if s == side)
+    pos = {n: (B.balls[n].c, B.balls[n].r) for n in mine}
+    left, clusters = set(mine), []
+    while left:
+        n0 = min(left)
+        grp, todo = {n0}, [n0]
+        left.discard(n0)
+        while todo:
+            p = pos[todo.pop()]
+            for m in sorted(left):
+                if max(abs(pos[m][0] - p[0]), abs(pos[m][1] - p[1])) <= adj:
+                    left.discard(m)
+                    grp.add(m)
+                    todo.append(m)
+        clusters.append(sorted(grp))
+    thin = lambda g: sum(len(balls[n]["nodes"]) for n in g)
+    clusters.sort(key=lambda g: (-len(g), -thin(g), g))
+    grp = clusters[0]
+    cs, rs = [pos[n][0] for n in grp], [pos[n][1] for n in grp]
+    c0, c1, r0, r1 = min(cs) - 1, max(cs) + 1, min(rs) - 1, max(rs) + 1      # the corner sites' feed points
+    if side == "E":
+        c1 = B.ncol
+    elif side == "W":
+        c0 = -1
+    elif side == "N":
+        r0 = -1
+    else:
+        r1 = B.nrow
+    if side in "EW":
+        r0, r1 = max(0, r0 - 2), min(B.nrow - 1, r1 + 2)
+    else:
+        c0, c1 = max(0, c0 - 2), min(B.ncol - 1, c1 + 2)
+    return {"side": side, "balls": grp, "box": [c0, c1, r0, r1], "count": dict(count), "clusters": clusters}
+
+
+def _edge(p, q):
+    return (min(p, q), max(p, q))
+
+
+def _paths(B, balls):
+    """{ball: (layer, [nodes as tuples])} of the product's paths."""
+    out = {}
+    for n, d in balls.items():
+        if d.get("layer") and d.get("nodes"):
+            out[n] = (d["layer"], [tuple(q) for q in d["nodes"]])
+    return out
+
+
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
+    """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
+    product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
+    from Tools.KiCadDesignTools.planning.fanout import model
+    t_build = time.time()
+    c0, c1, r0, r1 = win["box"]
+    inbox = lambda q: c0 <= q[0] <= c1 and r0 <= q[1] <= r1
+    pad = B.pad_layer
+    sfix = getattr(B, "_small", None) or {"balls": {}, "nodes": {}, "strips": {}, "free": set()}
+    paths = _paths(B, balls)
+    cfx = getattr(B, "cap_fix", None) or {"must": set(), "closed": {}, "layer": None, "blocked": set()}
+    vsite = {(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1) if all(inbox(q) for q in B.feed(B.layers[-1], (i, j)))}
+    at = collections.defaultdict(list)                       # site -> the balls with a via there
+    for n, r in raw.items():
+        if r.get("site"):
+            at[tuple(r["site"])].append(n)
+    in_pair = {n for pq in B.pairs for n in pq}
+    small_set = list(win["balls"])
+    free_ph = sorted(n for n, b in B.balls.items() if b.kind == "placeholder" and (raw.get(n) or {}).get("site")
+                     and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+    free_pl = []
+    if variant == "B":
+        must = {tuple(k) for k in cfx["must"]}
+        for n, b in sorted(B.balls.items()):
+            r = raw.get(n) or {}
+            if b.kind != "plane" or not r.get("site"):
+                continue
+            s = tuple(r["site"])
+            if s in vsite and len(at[s]) == 1 and (s, b.net) not in must:
+                free_pl.append(n)
+    free = set(small_set) | set(free_ph) | set(free_pl)
+    fixed_via = {s: [n for n in ns if n not in free] for s, ns in at.items()}
+    fixed_via = {s: ns for s, ns in fixed_via.items() if ns}
+    # the pad-layer sites the fixed pad-layer tracks pass (a via there would close them)
+    l1_nodes = {q for n, (L, nd) in paths.items() if L == pad and n not in free for q in nd}
+    tie_off, diag_off = collections.defaultdict(set), set()  # site -> nets it may hold (a fixed tie beside it)
+    for p, q in ties:
+        k = model.tie_key(B, p, q)
+        if k[0] == "d":
+            diag_off.add(tuple(k[1]))
+        elif B.tie_keep:
+            for s in k:
+                tie_off[tuple(s)].add(B.balls[p].net)
+    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
+
+    def allowed(n, s, cur):
+        b = B.balls[n]
+        if s == cur:
+            return True
+        if len(s) != 2 or s not in vsite or s in l1_nodes or s in fixed_via or s in banned or s in diag_off:
+            return False
+        if B.is_edge(s) or s in B.avoid:
+            return False
+        if s in cfx["closed"] and (b.net is None or b.net not in cfx["closed"][s]):
+            return False
+        if s in tie_off and b.net not in tie_off[s]:
+            return False
+        return True
+    M = model.Lp()
+    pin = lambda: M.var(lb=1.0, ub=1.0)
+    site_terms, u = collections.defaultdict(list), {}
+    for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
+        for net in sorted({B.balls[n].net for n in ns}, key=str):
+            u[s, net] = pin()
+            site_terms[s].append((u[s, net], 1.0))
+    z, a = {}, {}                                            # (ball, site, layer) / (ball, site) -> var
+    cur = {n: tuple(raw[n]["site"]) for n in free}
+    cands = {}
+    for n in small_set + free_ph:
+        b = B.balls[n]
+        ss = [s for s in b.sites if allowed(n, tuple(s), cur[n])]
+        lay = [L for L in b.layers if L != pad]
+        cands[n] = ss
+        row = []
+        for s in ss:
+            for L in lay:
+                z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
+                row.append((z[n, s, L], 1.0))
+                site_terms[s].append((z[n, s, L], 1.0))
+        M.con(row, 1.0, 1.0)                                 # out, as now (hard)
+    by_net = collections.defaultdict(list)
+    for n in free_pl:
+        b = B.balls[n]
+        ss = [tuple(s) for s in b.sites if allowed(n, tuple(s), cur[n])]
+        cands[n] = ss
+        row = []
+        for s in ss:
+            a[n, s] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
+            row.append((a[n, s], 1.0))
+            by_net[s, b.net].append((a[n, s], 1.0))
+        M.con(row, 1.0, 1.0)                                 # its dog-bone, as now
+    for (s, net), terms in sorted(by_net.items(), key=lambda kv: (len(kv[0][0]), kv[0][0], str(kv[0][1]))):
+        u[s, net] = M.var(integer=True)
+        M.con([(u[s, net], 1.0)] + [(v_, -1.0) for v_, _ in terms], 0.0, 0.0)
+        site_terms[s].append((u[s, net], 1.0))
+    v = {}
+    for s in sorted(vsite | set(site_terms), key=lambda s: (len(s), s)):
+        terms = site_terms.get(s, [])
+        if s in vsite and any(M.lb[x_] != M.ub[x_] for x_, _ in terms):
+            v[s] = M.var()
+            M.con([(v[s], 1.0)] + [(x_, -k) for x_, k in terms], 0.0, 0.0)
+        elif terms:
+            v[s] = terms[0][0] if len(terms) == 1 else pin()
+    for p_, q_ in B.clash:                                   # an outward via and a via too near it
+        if p_ in v and q_ in v and (M.lb[v[p_]] != M.ub[v[p_]] or M.lb[v[q_]] != M.ub[v[q_]]):
+            M.con([(v[p_], 1.0), (v[q_], 1.0)], -INF, 1.0)
+    model._neck_pairs(M, B, site_terms, u, u, z, a)           # issue 213 (the fixed rows that do not hold: dropped below)
+    if getattr(B, "one_side", None):
+        model._one_side(M, B, site_terms, u, z, a)
+    for n_, r_ in sorted(sfix["balls"].items()):             # the must lanes' class-width strips (as assign keeps them)
+        if not r_.get("nodes") or r_.get("thin") is None:
+            continue
+        for p_, q_ in model._wide_steps(r_):
+            fl, width = B.flank(r_["layer"], min(p_, q_), max(p_, q_))
+            m_ = data.max_vias(B, B.balls[n_].width, width)
+            vq = [v[k] for k in fl if k in v]
+            if not any(M.lb[x_] != M.ub[x_] for x_ in vq):
+                continue
+            ext = data.ext_side(B, r_["layer"], min(p_, q_), max(p_, q_), B.balls[n_].width) if m_ == 0 else []
+            if ext:
+                ev = [v[s_] for s_, _ in ext if s_ in v]
+                if len(ev) == len(ext):
+                    M.con([(x_, 1.0) for x_ in ev], -INF, float(len(ev) - 1))
+            elif m_ == 1 and len(vq) == 2:
+                M.con([(x_, 1.0) for x_ in vq], -INF, 1.0)
+            elif m_ <= 0:
+                for x_ in vq:
+                    M.ub[x_] = 0.0
+    # ---- the flows of the window's layers
+    lays = sorted({L for n in small_set + free_ph for L in B.balls[n].layers if L != pad})
+    fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
+    for n, (L, nd) in paths.items():
+        if n in free or L == pad:
+            continue
+        for q in nd:
+            if inbox(q):
+                fnodes[L].add(q)
+        for p_, q_ in zip(nd, nd[1:]):
+            if inbox(p_) and inbox(q_):
+                fuse[L][_edge(p_, q_)] += 1
+    vias_all = set(at)
+    lcl_in = set()
+    for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):
+        lcl_in |= set(B.line_fx[m_]["in_closed"])
+    shut_nodes = {(s[0], s[1]) for s in fixed_via if len(s) == 3 and s in B.empty_sites}     # an empty position's via
+    out_closed = collections.defaultdict(set)
+    for k in B.out_sites:
+        if k in fixed_via:
+            for L in lays:
+                e = model.rim_edge(B, L, (k[0], k[1]))
+                if e is not None:
+                    out_closed[L].add(e)
+    jblock = getattr(B, "_jblock", None) or {}
+    f_s = {}                                                 # (ball, layer) -> {edge: (f1, f2)}
+    f_p = {}                                                 # (class, layer) -> {edge: (f1, f2)}
+    gvar, bends, sinks_s, src_s = {}, {}, {}, {}
+    rows_of = collections.defaultdict(list)                  # (layer, edge) -> free track terms
+    arrive_s, arrive_o = collections.defaultdict(list), collections.defaultdict(list)
+    bal = collections.defaultdict(list)
+    info = {"lays": lays}
+    for L in lays:
+        blk = set(map(tuple, sfix["nodes"].get(L, ()))) if sfix.get("nodes") else set()
+        sst = set(sfix["strips"].get(L, ())) if sfix.get("strips") else set()
+        shut = set((getattr(B, "block_edges", None) or {}).get(L, ()))
+        edges = [e for e in B.edges(L) if inbox(e[0]) and inbox(e[1])]
+        nodes = sorted({q for e in edges for q in e})
+        ok = {}
+        for e in edges:
+            p_, q_ = e
+            closed = (p_ in shut_nodes or q_ in shut_nodes or model.cap_closed(B, L, p_, q_) or e in jblock.get(L, ())
+                      or p_ in blk or q_ in blk or e in sst or e in lcl_in or e in shut or e in out_closed[L])
+            ok[e] = not closed
+        smalls = [n for n in small_set if L in B.balls[n].layers]
+        phcls = sorted({B.balls[n].cls for n in free_ph if L in B.balls[n].layers})
+        ln = lambda e: math.hypot((e[1][0] - e[0][0]) * B.px, (e[1][1] - e[0][1]) * B.py)
+        for n in smalls:
+            f_s[n, L] = {}
+            for e in edges:
+                if ok[e]:
+                    f1 = M.var(integer=True, gain=-LEN * ln(e))
+                    f2 = M.var(integer=True, gain=-LEN * ln(e))
+                    f_s[n, L][e] = (f1, f2)
+                    rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
+                    bal[("s", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
+                    bal[("s", n), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
+                    arrive_s[L, e[1]].append((f1, 1.0)), arrive_s[L, e[0]].append((f2, 1.0))
+        for k in phcls:
+            f_p[k, L] = {}
+            for e in edges:
+                if ok[e]:
+                    cap0 = float(B.caps(L, B.flank(L, *e)[1])[0])
+                    f1, f2 = M.var(ub=cap0, gain=-PH_LEN * ln(e)), M.var(ub=cap0, gain=-PH_LEN * ln(e))
+                    f_p[k, L][e] = (f1, f2)
+                    rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
+                    bal[("p", k), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
+                    bal[("p", k), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
+                    arrive_o[L, e[1]].append((f1, 1.0)), arrive_o[L, e[0]].append((f2, 1.0))
+        # the strips: free tracks + fixed tracks <= the capacity with the vias at their sides
+        extra = []
+        for e in edges:
+            terms = rows_of.get((L, e), [])
+            if not terms:
+                continue
+            fl, width = B.flank(L, *e)
+            caps = B.caps(L, width)
+            vq = model.flank_vias(B, L, e, v)
+            c0_, pieces = model._in_cap(B, caps, vq)
+            fx = float(fuse[L].get(e, 0))
+            if pieces is None:                               # convex: the product of the two sides
+                both = M.var()
+                M.con([(both, 1.0)] + [(x_, -1.0) for x_, _ in vq[0]], -INF, 0.0)
+                M.con([(both, 1.0)] + [(x_, -1.0) for x_, _ in vq[1]], -INF, 0.0)
+                M.con([(both, 1.0)] + [(x_, -1.0) for x_, _ in vq[0] + vq[1]], -1.0, INF)
+                pc = [(x_, float(caps[0] - caps[1])) for side in vq for x_, _ in side] + [(both, -float(caps[0] - 2 * caps[1] + caps[2]))]
+                M.con(terms + pc, -INF, c0_ - fx)
+                continue
+            M.con(terms + [(x_, k_) for x_, k_ in pieces[0] if x_ is not None], -INF, c0_ - fx)
+            if len(pieces) > 1:
+                rhs = caps[1] + (caps[1] - caps[2])
+                M.con(terms + [(x_, k_) for x_, k_ in pieces[1] if x_ is not None], -INF, float(rhs) - fx)
+        # the sources: a free ball's track starts at a feed point of its via on the layer it leaves on
+        for n in smalls + [m for m in free_ph if L in B.balls[m].layers]:
+            kind = ("s", n) if n in small_set else ("p", B.balls[n].cls)
+            for s in cands[n]:
+                if (n, s, L) not in z:
+                    continue
+                row = []
+                for q in B.feed(L, s):
+                    if not inbox(q) or q in blk or q in shut_nodes:
+                        continue
+                    x_ = M.var(integer=n in small_set)
+                    if n in small_set:
+                        src_s[n, L, q] = x_
+                    row.append((x_, 1.0))
+                    bal[kind, L, q].append((x_, 1.0))
+                    (arrive_s if n in small_set else arrive_o)[L, q].append((x_, 1.0))
+                M.con(row + [(z[n, s, L], -1.0)], 0.0, 0.0)
+        # the sinks: a rim point of a side the class may leave by (in the window: its own side), and for a placeholder
+        # whose baseline path left the window elsewhere, the point where it did
+        for n in smalls:
+            sides = B.classes[B.balls[n].cls]["sides"]
+            for q in nodes:
+                rs = B.rim_sides(L, q)
+                if rs and any(s_ in sides for s_ in rs):
+                    sk = M.var(integer=True)
+                    sinks_s[n, L, q] = sk
+                    bal[("s", n), L, q].append((sk, -1.0))
+        bnd = collections.Counter()
+        for m in free_ph:
+            if m in paths and paths[m][0] == L:
+                nd = paths[m][1]
+                for p_, q_ in zip(nd, nd[1:]):
+                    if inbox(p_) and not inbox(q_):
+                        bnd[B.balls[m].cls, p_] += 1
+                        break
+        for k in phcls:
+            sides = B.classes[k]["sides"]
+            for q in nodes:
+                rs = B.rim_sides(L, q)
+                ub = INF if (rs and any(s_ in sides for s_ in rs)) else float(bnd.get((k, q), 0))
+                if ub > 0:
+                    sk = M.var(ub=ub)
+                    bal[("p", k), L, q].append((sk, -1.0))
+        # a small supply's point is its own: no other track and no fixed track there
+        if smalls:
+            for q in nodes:
+                if B.rim_sides(L, q):
+                    continue
+                ws = M.var(integer=True, ub=0.0 if (q in fnodes[L] or q in blk) else 1.0)
+                if arrive_s.get((L, q)):
+                    M.con(arrive_s[L, q] + [(ws, -1.0)], -INF, 0.0)
+                if arrive_o.get((L, q)):
+                    M.con(arrive_o[L, q] + [(ws, BIG)], -INF, BIG)
+        # turns and the steps at 0.2
+        for n in smalls:
+            fe = f_s[n, L]
+            use = lambda e: [(fe[e][0], 1.0), (fe[e][1], 1.0)]
+            for q in nodes:
+                if B.rim_sides(L, q):
+                    continue
+                hs = [_edge(q, (q[0] + d, q[1])) for d in (-1, 1)]
+                vs = [_edge(q, (q[0], q[1] + d)) for d in (-1, 1)]
+                hs, vs = [e for e in hs if e in fe], [e for e in vs if e in fe]
+                if hs and vs:
+                    bv = M.var(gain=-BEND)
+                    bends[n, L, q] = bv
+                    for eh in hs:
+                        for ev in vs:
+                            M.con(use(eh) + use(ev) + [(bv, -1.0)], -INF, 1.0)
+            for e in fe:
+                fl, width = B.flank(L, *e)
+                m_ = data.max_vias(B, WIDTH, width)
+                if m_ < 0:
+                    continue
+                g = M.var(gain=G_02 * ln(e))
+                gvar[n, L, e] = g
+                M.con([(g, 1.0)] + [(x_, -1.0) for x_, _ in use(e)], -INF, 0.0)
+                sides_ = model.flank_vias(B, L, e, v)
+                if m_ == 2 or not sides_:
+                    continue
+                if m_ == 1:                                  # one flank free (a flank without a site is free)
+                    if len(sides_) == 2:
+                        M.con([(g, 1.0)] + [(x_, 1.0) for side in sides_ for x_, _ in side], -INF, 2.0)
+                else:
+                    ext = data.ext_side(B, L, e[0], e[1], WIDTH)
+                    if ext:
+                        ev = [v[s_] for s_, _ in ext if s_ in v]
+                        if len(ev) == len(ext):
+                            M.con([(g, 1.0)] + [(x_, 1.0) for x_ in ev], -INF, float(len(ev)))
+                    else:
+                        for side in sides_:
+                            M.con([(g, 1.0)] + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
+    for key, terms in bal.items():
+        M.con(terms, 0.0, 0.0)
+    # rows whose variables are all fixed and that do not hold (pinches the state had already, say): dropped
+    import numpy as np
+    lb, ub = np.array(M.lb), np.array(M.ub)
+    rows, cols, vals = np.array(M.rows, dtype=int), np.array(M.cols, dtype=int), np.array(M.vals)
+    fixed_c = lb[cols] == ub[cols]
+    nrow = len(M.lo)
+    allfix = np.ones(nrow, dtype=bool)
+    np.logical_and.at(allfix, rows, fixed_c)
+    val = np.zeros(nrow)
+    np.add.at(val, rows, vals * lb[cols])
+    lo, hi = np.array(M.lo), np.array(M.hi)
+    bad = allfix & ((val < lo - 1e-9) | (val > hi + 1e-9))
+    for i in np.nonzero(bad)[0]:
+        M.lo[i], M.hi[i] = -INF, INF
+    info.update(dropped=int(bad.sum()), box=list(win["box"]), side=win["side"], balls=small_set,
+                free={"small": len(small_set), "placeholders": len(free_ph), "plane": len(free_pl)},
+                free_names={"placeholders": free_ph, "plane": free_pl},
+                vars=len(M.lb), cons=len(M.lo), integers=int(sum(M.integ)), build_s=round(time.time() - t_build, 1),
+                sites=len(vsite))
+    x, si = M.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
+    info.update(status=si["status"], message=si["message"], seconds=si["seconds"], objective=si.get("objective"), bound=si.get("bound"))
+    if x is None:
+        return None, {}, info
+    raw2 = {n: dict(r) for n, r in raw.items()}
+    for (n, s, L), var in z.items():
+        if x[var] > 0.5:
+            raw2[n] = dict(raw2[n], site=list(s), layer=L)
+    for (n, s), var in a.items():
+        if x[var] > 0.5:
+            raw2[n] = dict(raw2[n], site=list(s))
+    entries = {}
+    for n in small_set:
+        L = raw2[n]["layer"]
+        s = tuple(raw2[n]["site"])
+        fe = f_s[n, L]
+        step = collections.defaultdict(list)
+        for (p_, q_), (f1, f2) in fe.items():
+            if x[f1] > 0.5:
+                step[p_].append(q_)
+            if x[f2] > 0.5:
+                step[q_].append(p_)
+        st = next((q for q in B.feed(L, s) if (n, L, q) in src_s and x[src_s[n, L, q]] > 0.5), None)
+        nd, seen = [st], {st}
+        while st is not None and not B.rim_sides(L, nd[-1]):
+            nxt = next((m for m in step.get(nd[-1], []) if m not in seen), None)
+            if nxt is None:
+                break
+            nd.append(nxt)
+            seen.add(nxt)
+        wide = [bool(gvar.get((n, L, _edge(p_, q_))) is not None and x[gvar[n, L, _edge(p_, q_)]] > 0.5) for p_, q_ in zip(nd, nd[1:])]
+        thin = next((i for i, w_ in enumerate(wide) if w_), len(wide))
+        entries[n] = {"site": list(s), "layer": L, "nodes": [list(q) for q in nd], "thin": thin, "wide": wide,
+                      "ok": bool(nd and B.rim_sides(L, nd[-1]))}
+    moved = {k: sorted(n for n in names if tuple(raw2[n]["site"]) != cur[n]) for k, names in
+             (("small", small_set), ("placeholders", free_ph), ("plane", free_pl))}
+    vias_before = {tuple(raw[n]["site"]) for n in raw if raw[n].get("site")}
+    vias_after = {tuple(raw2[n]["site"]) for n in raw2 if raw2[n].get("site")}
+    info.update(moved=moved, freed_sites=sorted(vias_before - vias_after), new_sites=sorted(vias_after - vias_before),
+                turns={n: sum(1 for (m, L, q), bv in bends.items() if m == n and x[bv] > 0.5) for n in small_set},
+                at02_model_mm={n: round(sum(B.px for (m, L, e), g in gvar.items() if m == n and x[g] > 0.5), 3) for n in small_set})
+    return raw2, entries, info
+
+
+def model_at02(B, raw, entries_or_paths):
+    """The model's own estimate of the length at 0.2 of given paths with the vias of raw: {ball: mm}."""
+    vias = {tuple(r["site"]) for r in raw.values() if r.get("site")}
+    out = {}
+    for n, (L, nd) in entries_or_paths.items():
+        mm = 0.0
+        for p_, q_ in zip(nd, nd[1:]):
+            e = _edge(p_, q_)
+            fl, width = B.flank(L, *e)
+            if data.flank_count(B, L, e, vias) <= data.max_vias(B, WIDTH, width):
+                mm += B.px
+        out[n] = round(mm, 3)
+    return out
+
+
+def apply(B, raw2, entries):
+    """The window's lines into B._small as fixed small supplies (their nodes closed to every other track)."""
+    sfix = B._small
+    for n, r in sorted(entries.items()):
+        if not r["ok"]:
+            continue
+        sfix["balls"][n] = {"site": r["site"], "layer": r["layer"], "nodes": r["nodes"], "thin": r["thin"], "wide": r["wide"]}
+        sfix["nodes"][r["layer"]] |= {tuple(q) for q in r["nodes"]}
+    return raw2
+
+
+def lay(P, B, raw, ties, coupled, rec, kept, level2):
+    """The paths of raw (one model.route) and _solve_bga's record of them, without its cell / path rounds (a replay
+    lays both sides of the trial so). raw is changed as _solve_bga changes it (the balls the paths lost)."""
+    from Tools.KiCadDesignTools.planning.fanout import model
+    n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
+    flows, sinks, start, lost, own, side_of, units, crossed = model.route(P, B, raw, ties, coupled)
+    for n in lost:
+        raw[n]["layer"] = None
+        if B.balls[n].kind in ("signal", "placeholder"):
+            raw[n]["site"] = None
+    wide = getattr(model.route, "wide", {})
+    for n, r in raw.items():
+        if r.get("join") and r["join"] in lost:
+            lost.append(n)
+            r["layer"] = None
+            r.pop("join")
+        elif B.balls[n].kind == "track" and B.balls[n].unit and n in wide:
+            r["wide"] = wide[n]["wide"]
+            if not wide[n]["wide"]:
+                r["thin"] = {k: v for k, v in wide[n].items() if k != "wide"}
+        elif B.balls[n].kind == "track" and B.balls[n].unit:
+            r.pop("wide", None)
+    passes = kept["passes"]
+    out = {"passes": passes, "used": passes.index(rec), "share": rec["share"], "no_via": rec["no_via"], "balls": raw,
+           "flows": flows, "sinks": sinks, "start": start, "lost": lost, "own": own, "side": side_of,
+           "status": rec["assign"]["status"], "message": rec["assign"]["message"], "route_info": model.ROUTE_INFO[n0:],
+           "faults": [f for f in model.FAULTS[nf:] if f["bga"] == B.ref]}
+    if B.tie_cands or B.diag_cands:
+        out["ties"] = ties
+    if B.pairs:
+        out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
+        out["split_why"] = getattr(model.route, "why", {})
+    if P.solve.get("route_time"):
+        out["route_cut"] = list(getattr(model.route, "cut", []))
+    if level2 is not None:
+        out["placeholders"] = level2
+    if B.small_first:
+        sfix = getattr(B, "_small", None) or {"balls": {}}
+        out["small_first"] = {"level": rec.get("small"), "kept": rec.get("kept"),
+                              "balls": {n: dict({"thin": r["thin"], "steps": len(r["nodes"]) - 1}, **({"wide": list(r["wide"])} if r.get("wide") is not None else {}))
+                                        for n, r in sorted(sfix["balls"].items())
+                                        if r.get("nodes") and raw.get(n, {}).get("layer")}}
+    return out
+
+
+def jsonable(o):
+    return json.loads(json.dumps(o, default=lambda x: sorted(x) if isinstance(x, (set, frozenset)) else str(x)))
+
+
+def run(P, B, raw, ties, coupled, rec, kept, level2, limit):
+    """[solve] small_window inside _solve_bga (trial): the paths of raw laid once for the baseline paths (on copies;
+    the record of that solve dropped), the window picked and solved, kept when the model's own 0.2 length grew and
+    every free ball is out (the solve's rows hold that). -> raw (the new one, B._small extended) or raw unchanged.
+    B._small_window: the window's record."""
+    from Tools.KiCadDesignTools.planning.fanout import model, product
+    n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
+    keep_attrs = {k: copy.copy(getattr(B, k)) for k in ("_wide_hard", "_nowide", "_jblock", "_jside", "_wblock", "_lclosed")
+                  if hasattr(B, k)}
+    sites = {n: getattr(b, "_site", None) for n, b in B.balls.items()}
+    try:
+        R = jsonable(lay(P, B, copy.deepcopy(raw), ties, coupled, rec, kept, level2))
+        balls = product._build_bga(P, B, R)["balls"]
+    finally:
+        del model.ROUTE_INFO[n0:], model.FAULTS[nf:]
+        for k, val in keep_attrs.items():
+            setattr(B, k, val)
+        for n, s in sites.items():
+            B.balls[n]._site = s
+    win = pick(B, balls)
+    raw2, entries, info = solve(P, B, raw, ties, balls, win, variant=P.solve["small_window"], limit=min(300.0, limit))
+    paths = _paths(B, balls)
+    before = model_at02(B, raw, {n: paths[n] for n in win["balls"]})
+    info["at02_model_before"] = before
+    if raw2 is not None:
+        after = model_at02(B, raw2, {n: (e["layer"], [tuple(q) for q in e["nodes"]]) for n, e in entries.items()})
+        info["at02_model_after"] = after
+        info["kept"] = sum(after.values()) > sum(before.values()) + 1e-9 and all(e["ok"] for e in entries.values())
+        if info["kept"]:
+            raw = apply(B, raw2, entries)
+    B._small_window = jsonable(info)
+    return raw
