@@ -832,7 +832,6 @@ def _build_bga(P, B, R):
         wt, room = wide_room(B, L, own, got, {tuple(r["site"]) for r in R["balls"].values() if r.get("site")},
                              {data.join_strip(R["balls"][r["join"]]["site"], r["site"]) for r in R["balls"].values()
                               if r.get("join") and r.get("layer") == L})
-        keep = keep | set((R.get("small_first") or {}).get("window", ()))     # issue 235 (trial): laid as planned
         paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep,
                                            weight=wt, room=room)
         crossings += cross
