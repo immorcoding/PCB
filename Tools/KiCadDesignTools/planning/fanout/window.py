@@ -744,6 +744,9 @@ def lay(P, B, raw, ties, coupled, rec, kept, level2):
                               "balls": {n: dict({"thin": r["thin"], "steps": len(r["nodes"]) - 1}, **({"wide": list(r["wide"])} if r.get("wide") is not None else {}))
                                         for n, r in sorted(sfix["balls"].items())
                                         if r.get("nodes") and raw.get(n, {}).get("layer") and not r.get("window")}}
+        win_ = sorted(n for n, r in sfix["balls"].items() if r.get("window") and raw.get(n, {}).get("layer"))
+        if win_:                                             # issue 235 (trial): their tails kept in the product's layout
+            out["small_first"]["window"] = win_
     return out
 
 
