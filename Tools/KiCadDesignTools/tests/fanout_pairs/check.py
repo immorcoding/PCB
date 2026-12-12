@@ -1,6 +1,6 @@
 """Regression benchmark for every differential pair of a BGA (issue 222): data.py (board.toml [pairs] detect, the pairs
 by name, [[pairs.class]] with its width / gap from numbers or a net class, its default layers from the layer roles,
-the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a spare pair
+the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a low-priority pair
 as one unit or not at all), product.py (per pair: class, via sites, what fails), geometry.py (each class at its own
 width and pitch, the ring-1 lead starting off its pad towards its partner: the pair's pitch inside the field).
 
@@ -12,7 +12,7 @@ system Python (scipy) through core.heavy; nothing is written into the repository
 The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15), 10 x 10, six layers
 (signal, ground, power, signal, ground, signal: the classes' default layers are L1 and L6), the fan-out on L1, L4, L6:
    A3 / B3   AP / AN     ring 1 / 2, one behind the other (north): class "a" 0.104 / 0.15 (numbers)
-   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, spare balls ([[group]] spare: a strict unit): class "a"
+   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, low-priority balls ([bga.U1.low]: a strict unit): class "a"
    A9 / B9   UDP / UDM   DP / DM names, ring 1 / 2: class "b", net class USBX -> [project.diff_pairs] 0.1146 / 0.11
    D4 / D5   WP / WN     ring 4, side by side along the north edge: class "a"; the pad layer has no room for a unit
                          (one track between two pads): through vias on L6, never L4
@@ -84,7 +84,8 @@ outward = false
 [[group]]
 name = "spare"
 bga = "U1"
-spare = true
+nets = ["DCP", "DCN"]
+[bga.U1.low]
 nets = ["DCP", "DCN"]
 """
 NAMES = ["DDR_CK_P", "DDR_CK_N", "HDMI_TX_CLKP", "HDMI_TX_CLKN", "USB2_HOST2_DP", "USB2_HOST2_DM", "PCIE30_REFCLKP_IN",
@@ -93,7 +94,7 @@ WANT_NAMES = [("DDR_CK_P", "DDR_CK_N", "DDR_CK"), ("HDMI_TX_CLKP", "HDMI_TX_CLKN
               ("PCIE30_REFCLKP_IN", "PCIE30_REFCLKN_IN", "PCIE30_REFCLK_IN"), ("USB2_HOST2_DP", "USB2_HOST2_DM", "USB2_HOST2_D")]
 
 
-# issue 228: a spare ball (SX, D6) behind a wall of seven diagonal spare pairs (ring 1 / ring 2, the RK3568 eDP / USB3
+# issue 228: a low-priority ball (SX, D6) behind a wall of seven diagonal low-priority pairs (ring 1 / ring 2, the RK3568 eDP / USB3
 # east side) that may only leave east; a capacitor on the back (L4) so that the "local" back-off runs
 ROWS_BEHIND = """
 A GND - GND - GND - GND DAP
@@ -126,22 +127,22 @@ refs = ["C1"]
 [[group]]
 name = "spare"
 bga = "U1"
-spare = true
 nets = ["DAP", "DAN", "DBP", "DBN", "DCP", "DCN", "DDP", "DDN", "DEP", "DEN", "DFP", "DFN", "DGP", "DGN"]
 [[group]]
 name = "sx"
 bga = "U1"
-spare = true
 nets = ["SX"]
 sides = ["E"]
+[bga.U1.low]
+nets = ["D[A-G][PN]", "SX"]
 """
 
 
 def behind(root, bad, info):
-    """Issue 228: the placeholders' count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
+    """Issue 228: the low-priority count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
     not bring it out (without the pairs they do): model._pad_crossers names it, the pad layer is closed to it, its via
     site is held in the placing model before the part. Expected: the record via_need {balls: [D6], by_via: [D6]}; SX out
-    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 placeholders; C1 placed; the geometry clean."""
+    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 low-priority balls; C1 placed; the geometry clean."""
     import json
     d = syn.folder(root, "behind", ROWS_BEHIND, FAN_BEHIND, {"C1": ("0201", "VA", "GND")}, BOARD_BEHIND)
     code, prod, problems = assign.run(d, quiet=True)
@@ -150,9 +151,9 @@ def behind(root, bad, info):
     vn = (L["passes"][0].get("caps") or {}).get("via_need")
     sx = U["balls"]["D6"]
     units = sum(1 for r in U["pairs"] if r["unit"] and r["layer"] == "L1")
-    Ph = U["solve"].get("placeholders") or {}
+    Ph = U["solve"].get("low") or {}
     gc, gp, _ = geometry.run(d, quiet=True)
-    info.append("behind: via_need %s, SX %s %s, units %d, placeholders %s / %s, parts %s, geometry %d" % (
+    info.append("behind: via_need %s, SX %s %s, units %d, low-priority balls %s / %s, parts %s, geometry %d" % (
         vn, (sx.get("via") or {}).get("site"), sx.get("layer"), units, Ph.get("out"), Ph.get("of"),
         U["capacitors"]["totals"]["placed"], gc))
     if code != 0 or problems:
@@ -162,7 +163,7 @@ def behind(root, bad, info):
     if not sx.get("via") or sx.get("layer") != "L4" or (sx.get("exit") or {}).get("side") != "E":
         bad.append("behind: SX %s (want a via, L4, east)" % {k: sx.get(k) for k in ("via", "layer", "exit")})
     if units != 7 or Ph.get("out") != 15 or Ph.get("of") != 15 or U["capacitors"]["totals"]["placed"] != 1:
-        bad.append("behind: units %d (7), placeholders %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
+        bad.append("behind: units %d (7), low-priority balls %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
                                                                                    U["capacitors"]["totals"]["placed"]))
     if gc != 0 or gp["bga"]["U1"]["problems"]:
         bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
@@ -285,7 +286,7 @@ def main():
         print("\n".join(info))
         return 1
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
-          "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
+          "adjacent sites on L6, nothing between; a pair of no class refused; a low-priority ball behind seven pair units "
           "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
           "guard stops (issue 232, K323)")
     print("\n".join(info))

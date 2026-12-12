@@ -9,7 +9,7 @@ and, X still not drawing with the 1 track of the next solve, accepted the layer 
 handed to the geometry step. Now X is tightened again while it does not draw: tracks through X per solve 3, 1, 0,
 every ball out, no cell left (route.jams empty), none stuck.
 HARD: K = 0 at all four lattice points S1's via can start from (no way round): the soft rounds do not clear it, the
-price goes up (JAM_HARD, below a real ball): S1 stays out, the cell is listed (route.stuck, route.jams).
+price goes up (JAM_HARD, below a high-priority ball): S1 stays out, the cell is listed (route.stuck, route.jams).
 
 Prints one JSON line: {"jam": {"through": [tracks through X per solve], "final", "lost", "jams"}, "hard": {...}}."""
 import json, shutil, sys, tempfile

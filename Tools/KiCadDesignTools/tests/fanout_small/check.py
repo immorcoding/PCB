@@ -1,7 +1,7 @@
 """Regression benchmark for the small supplies' level of the BGA fan-out (issue 188): data.py ([solve] small_first;
 [[bga.<ref>.track]] balls, width as the class width, thin, settle, exit_from, exit_width, join = "ball" | "via", beside),
 model.py (the small level after the count: its flows, its nodes alone, the class width only through strips with room,
-fixed for the later solves; the placeholders it holds back), product.py (fan_assign.json balls' "small" / "join_kind",
+fixed for the later solves; the low-priority balls it holds back), product.py (fan_assign.json balls' "small" / "join_kind",
 "small_first", its own check), geometry.py (the thin start, the class width `settle` past the last tight place, the exit
 widening within exit_from of the field's edge, two small supplies `beside` apart, "practice.small_first").
 
@@ -23,18 +23,18 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
             field's edge: within 3 with the default, within 1 with exit_from = 1 (not further in than with 3).
    join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
    balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
-   ghost    VS at A1, VT at B1, a ball without a net at A2 (unconnected = "plan"), only L4 to leave on: without
-            small_first all leave (the placeholder 1 / 1); with it VS and VT take the two rows of lattice points, the placeholder
+   low      VS at A1, VT at B1, a ball without a net at A2 (unconnected = "low"), only L4 to leave on: without
+            small_first all leave (the low-priority ball 1 / 1); with it VS and VT take the two rows of lattice points, the low-priority ball
             is held back, listed with VS as what holds it.
-   after    (second round, A) three rows, VS at A1, VT at B1, a placeholder at A2, small_first = "after_count": the count
-            with the placeholder is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
-            the placeholder 1 / 1, both small supplies at class width.
+   after    (second round, A) three rows, VS at A1, VT at B1, a low-priority ball at A2, small_first = "after_count": the count
+            with the low-priority ball is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
+            the low-priority ball 1 / 1, both small supplies at class width.
    must     (fourth round) VS must = true at A1, VT best effort at B1, small_first = "must": VS alone in its level and
             fixed at 0.2, VT not fixed, both out (the count with VS fixed still 2), VT as wide as the geometry step gets it
             (fifth round: widen_small takes it to 0.2 where clear).
    tight    (fourth round) VS best effort whose straight way crosses a strip between two vias (column 3 pinned): with
             [cost] small_tight = 200 it goes one step round (strips between two vias on its way 1 -> 0).
-   spare    (D) a signal ball SP1 of a [[group]] with spare = true: kind "placeholder" in the assignment (its own level),
+   low_net  (D) a signal ball SP1 of [bga.U1.low] (it has a net): kind "low" in the assignment (its own level),
             drawn by the geometry step as a lead.
    plain    the row case without small_first: no "small_first" in the products.
    widen    (fifth round) geometry.widen_small alone on segments laid by hand: a segment with another net's via
@@ -177,39 +177,39 @@ def synthetic(root, bad):
     if (ca, cb) != (0.3, 0.2) or 0.3 not in wa:
         bad.append("balls: classes %s / %s, A1 widths %s" % (ca, cb, wa))
     got["balls"] = "A1 %s, B1 %s" % (ca, cb)
-    # ghost: the placeholder held back by the small supply's row
+    # low: the low-priority ball held back by the small supply's row
     rows1 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\n"
     text = lambda first: fan([('nets = ["VS", "VT"]', KEYS if first else "width = 0.2\n")], first=first, layers='["L4"]', group=("VS", "VT")).replace(
-        "[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\nsides = [\"E\"]\n")     # the placeholder east too
-    D0, _, _ = run(root, "ghost0", rows1, text(False), bad)
-    D1, _, _ = run(root, "ghost1", rows1, text(True), bad)
-    g0, g1 = D0["solve"]["placeholders"]["out"], D1["solve"]["placeholders"]["out"]
-    hold = (D1.get("small_first") or {}).get("placeholders") or {}
+        "[bga.U1]\n", "[bga.U1]\nunconnected = \"low\"\nsides = [\"E\"]\n")     # the low-priority ball east too
+    D0, _, _ = run(root, "low0", rows1, text(False), bad)
+    D1, _, _ = run(root, "low1", rows1, text(True), bad)
+    g0, g1 = D0["solve"]["low"]["out"], D1["solve"]["low"]["out"]
+    hold = (D1.get("small_first") or {}).get("low") or {}
     if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or "A1" not in hold.get("by", {}).get("A2", []):
-        bad.append("ghost: placeholders %s without, %s with small_first; held %s" % (g0, g1, hold))
-    got["ghost"] = "placeholder %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
-    # after_count (A): three rows, the small level must keep the placeholder's count: VS and VT take two rows, A2 the third
+        bad.append("low: low-priority balls %s without, %s with small_first; held %s" % (g0, g1, hold))
+    got["low"] = "low-priority ball %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
+    # after_count (A): three rows, the small level must keep the low-priority ball's count: VS and VT take two rows, A2 the third
     rows3 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\nC GND GND GND GND GND GND\n"
     text3 = fan([('nets = ["VS", "VT"]', KEYS)], layers='["L4"]', group=("VS", "VT")).replace(
-        "small_first = true\n", "small_first = \"after_count\"\n").replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\nsides = [\"E\"]\n")
+        "small_first = true\n", "small_first = \"after_count\"\n").replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"low\"\nsides = [\"E\"]\n")
     D, G, _ = run(root, "after", rows3, text3, bad)
     lv = (D.get("small_first") or {}).get("level") or {}
     tot = lv.get("total") or {}
-    ga = D["solve"]["placeholders"]["out"]
+    ga = D["solve"]["low"]["out"]
     at_cls = (pf(G).get("all") or {}).get("at_class")
-    if ga != 1 or tot.get("count") != 3 or lv.get("ghosts") != 1 or at_cls != 2 or D["solve"]["real"]["out"] != 2:
-        bad.append("after_count: placeholders %s, count with them %s, the small level's placeholders %s, at class width %s" % (
-            ga, tot, lv.get("ghosts"), at_cls))
-    got["after"] = "count 3 (2 real + 1 placeholder) kept, placeholder %d / 1, %s small supplies at class width" % (ga, at_cls)
-    # guided (third round): the same three rows, the placeholder kept off the sites the class width wants free
+    if ga != 1 or tot.get("count") != 3 or lv.get("low") != 1 or at_cls != 2 or D["solve"]["high"]["out"] != 2:
+        bad.append("after_count: low-priority balls %s, count with them %s, the small level's low-priority balls %s, at class width %s" % (
+            ga, tot, lv.get("low"), at_cls))
+    got["after"] = "count 3 (2 high + 1 low-priority ball) kept, low-priority ball %d / 1, %s small supplies at class width" % (ga, at_cls)
+    # guided (third round): the same three rows, the low-priority ball kept off the sites the class width wants free
     D, G, _ = run(root, "guided", rows3, text3.replace("small_first = \"after_count\"", "small_first = \"guided\""), bad)
     lv = (D.get("small_first") or {}).get("level") or {}
     gd = lv.get("guided") or {}
-    gg = D["solve"]["placeholders"]["out"]
+    gg = D["solve"]["low"]["out"]
     at_g = (pf(G).get("all") or {}).get("at_class")
     if gg != 1 or (gd.get("count") or {}).get("N") != 3 or not gd.get("F") or (gd.get("in_F") or {}).get("after") != 0 or at_g != 2:
-        bad.append("guided: placeholders %s, steps %s, at class width %s" % (gg, gd, at_g))
-    got["guided"] = "N 3, F %s sites, vias in F %s -> %s, placeholder %d / 1, %s at class width" % (
+        bad.append("guided: low-priority balls %s, steps %s, at class width %s" % (gg, gd, at_g))
+    got["guided"] = "N 3, F %s sites, vias in F %s -> %s, low-priority ball %d / 1, %s at class width" % (
         gd.get("F"), (gd.get("in_F") or {}).get("before"), (gd.get("in_F") or {}).get("after"), gg, at_g)
     # must (fourth round): VS must = true alone in its level and fixed, VT best effort widened by the geometry step
     textm = fan([('nets = ["VS"]', KEYS + "must = true\n"), ('nets = ["VT"]', KEYS)], group=("VS", "VT"), more=ROWPINS).replace(
@@ -240,15 +240,15 @@ def synthetic(root, bad):
     if twos[1] != 0 or twos[0] < 1:
         bad.append("small_tight: strips between two vias on VS's way %s (0 / 200)" % twos)
     got["tight"] = "strips between two vias on the way %d -> %d" % tuple(twos)
-    # spare (D): a signal ball of a [[group]] with spare = true: planned as a placeholder, drawn as a signal
-    textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\nspare = true\n'
-    D, G, _ = run(root, "spare", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
-        "[bga.U1]\n", "[bga.U1]\nunconnected = \"plan\"\n"), bad)
+    # low_net (D): a signal ball of [bga.U1.low] (with a net): planned as a low-priority ball, drawn as a signal
+    textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\n[bga.U1.low]\nnets = ["SP*"]\n'
+    D, G, _ = run(root, "low_net", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
+        "[bga.U1]\n", "[bga.U1]\nunconnected = \"low\"\n"), bad)
     sp = D["balls"]["A2"]
     ls = lead(G, "A2")
-    if sp["kind"] != "placeholder" or D["solve"]["placeholders"]["out"] != 1 or not ls or "A2" in G["left"]:
-        bad.append("spare: kind %s, placeholders %s, drawn %s, left %s" % (sp["kind"], D["solve"].get("placeholders"), bool(ls), G["left"]))
-    got["spare"] = "SP1 planned as a placeholder (%s), drawn on %s" % (sp["kind"], ls and ls["layer"])
+    if sp["kind"] != "low" or D["solve"]["low"]["out"] != 1 or not ls or "A2" in G["left"]:
+        bad.append("low_net: kind %s, low-priority balls %s, drawn %s, left %s" % (sp["kind"], D["solve"].get("low"), bool(ls), G["left"]))
+    got["low_net"] = "SP1 planned as a low-priority ball (%s), drawn on %s" % (sp["kind"], ls and ls["layer"])
     # plain: no small_first, no new keys
     D, G, _ = run(root, "plain", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', "width = 0.2\n")], first=False, group=("VS", "VT")), bad)
     if "small_first" in D or "small" in D["balls"]["A1"] or "small_first" in (G.get("practice") or {}):
@@ -390,8 +390,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; ghost %s; after_count %s; guided %s; must %s; small_tight %s; spare %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["ghost"], got["after"], got["guided"], got["must"], got["tight"], got["spare"], got["refused"],
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; low %s; after_count %s; guided %s; must %s; small_tight %s; low_net %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["low"], got["after"], got["guided"], got["must"], got["tight"], got["low_net"], got["refused"],
         got["widen"], got["lane"], got["empty"]))
     return 0
 

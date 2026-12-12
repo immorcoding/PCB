@@ -28,8 +28,8 @@ row and the line (corridor_room).
           alone, data.pair_steps); drawn clean.
    lead   the signal SX (C4) on L6 from the centre D4, then by hand from the midpoint D4-D5: its lead drawn from the
           side of its first cell, at 0 / 45 / 90 degrees, clean.
-   ghost  `few` with the balls without a net as placeholders (unconnected = "plan"): the placeholders' room solve
-          (model._ghost_corridor) keeps every placeholder out and the room no less.
+   low    `few` with the balls without a net as low-priority balls (unconnected = "low"): the low-priority room solve
+          (model._low_corridor) keeps every low-priority ball out and the room no less.
    hand   (data, no solve) the midpoint between D3 and D4: it clashes with the two flank sites beside it and the two
           centres, not with the four corner sites one pitch away (0.727 mm); its via closes the L4 strip D3-D4 and the
           L1 strip between the two positions, and stands at the flank of the four strips across the corridor beside
@@ -61,7 +61,7 @@ CASES = {"few": ("- - GND - - GND - - -", "- - - - GND - - - -"),
          "dense": ("- GND GND GND GND GND GND GND -", "- GND GND GND GND GND GND GND -"),
          "pair": ("- - GND REFP REFN GND - - -", OUTER),
          "lead": ("- - - SX - - - - -", OUTER),
-         "ghost": ("- - GND - - GND - - -", "- - - - GND - - - -")}
+         "low": ("- - GND - - GND - - -", "- - - - GND - - - -")}
 BOARD = """
 [board]
 name = "syncorr"
@@ -185,7 +185,7 @@ def main():
         got, prods = {}, {}
         for name, (rc, re_) in CASES.items():
             rows = MAP % (OUTER, OUTER, rc, re_, OUTER, OUTER)
-            fan = FAN.replace("outward = false", "outward = false\nunconnected = \"plan\"") if name == "ghost" else FAN
+            fan = FAN.replace("outward = false", "outward = false\nunconnected = \"low\"") if name == "low" else FAN
             d = syn.folder(root, name, rows, fan + {"pair": PIN, "lead": PIN_LEAD}.get(name, ""), {}, BOARD)
             code, prod, problems = assign.run(d, quiet=True)
             U = prod["bga"]["U1"]
@@ -209,12 +209,12 @@ def main():
         U = got["both"][1]
         if corr(U).get("two_rows") or corr(U).get("line_vias") != 6 or U["no_via"]:
             bad.append("both: two rows %s, line vias %s (6), no via %s" % (corr(U).get("two_rows"), corr(U).get("line_vias"), U["no_via"]))
-        U = got["ghost"][1]                                 # the placeholders' room solve: no fewer out, no less room
-        Ph = U["solve"].get("placeholders") or {}
+        U = got["low"][1]                                 # the low-priority room solve: no fewer out, no less room
+        Ph = U["solve"].get("low") or {}
         cr = Ph.get("corridor") or {}
-        info.append("ghost: placeholders %s / %s, room solve %s" % (Ph.get("out"), Ph.get("of"), cr))
+        info.append("low: low-priority balls %s / %s, room solve %s" % (Ph.get("out"), Ph.get("of"), cr))
         if not cr or cr["out"][1] < cr["out"][0] or (cr["kept"] and cr["room"][1] < cr["room"][0]) or Ph.get("out") != Ph.get("of"):
-            bad.append("ghost: %s / %s out, room solve %s" % (Ph.get("out"), Ph.get("of"), cr))
+            bad.append("low: %s / %s out, room solve %s" % (Ph.get("out"), Ph.get("of"), cr))
         U = got["dense"][1]
         if U["no_via"] or corr(U).get("vias") != 14:
             bad.append("dense: no via %s, corridor vias %s (14)" % (U["no_via"], corr(U).get("vias")))

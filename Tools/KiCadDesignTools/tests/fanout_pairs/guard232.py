@@ -1,16 +1,16 @@
 """Issue 232 (K323): the paths' rounds and the guard after the parts, by hand (model.solve_bga on a small array in the
 solver's Python: numpy, scipy; check.py runs it through core.heavy).
 
-A 6 x 6 array (tests/fanout_caps/syn.py), a spare pair PP / PN (B2 / B3, class "g" on L4 only: it leaves by two vias,
+A 6 x 6 array (tests/fanout_caps/syn.py), a low-priority pair PP / PN (B2 / B3, class "g" on L4 only: it leaves by two vias,
 a strict unit) among ground balls, one 0201 between VA and GND on the back (L4) so that the parts' path (_caps_path)
 runs and records what is out before the parts. The paths step is wrapped (`fake`): it loses the pair, as RK3568 r4's
-paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the placeholders' level counted it out,
+paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the low-priority level counted it out,
    once     on the first pair of via sites the level gives it (any other pair of sites is laid): the path round bans
             that choice, the level gives other sites, the pair is out; no guard;
    always   on whatever sites: [solve] unknown = "go": the pair listed by the guard and lost; "stop" (the default):
             the assign step stops (data.FanError naming the pair and K323);
    off      `once` with [solve] path_rounds = 0 (the state before: the pair lost, unknown = "go" lists it);
-   single   `once` for the spare single SX (D3): round 1 its window of whole tracks (K324; the stand-in still loses the
+   single   `once` for the low-priority single SX (D3): round 1 its window of whole tracks (K324; the stand-in still loses the
             same choice), round 2 the ban: SX out on another site or layer;
    ban      `once` for the pair with [solve] path_fix = "ban" (K323): out after one round;
    parts    SX lost whenever it leaves on the pad layer (L1) and every via site of SX closed by any placed part (a
@@ -53,13 +53,13 @@ refs = ["C1"]
 [[group]]
 name = "spare"
 bga = "U1"
-spare = true
 nets = ["PP", "PN"]
 [[group]]
 name = "sx"
 bga = "U1"
-spare = true
 nets = ["SX"]
+[bga.U1.low]
+nets = ["PP", "PN", "SX"]
 """
 PAIR = ("B2", "B3")
 SX = ("D3",)

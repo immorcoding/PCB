@@ -21,9 +21,9 @@ between columns i - 1, i and rows j - 1, j; a 4 x 4 array has 25 sites, 16 of th
    (2, 1) holds SX's track: `track`; the other 8 inside sites filled (their distance to SX's pad and track is 0.4596 -
    0.15 - 0.15 = 0.16 and 0.4596 - 0.045 - 0.15 = 0.26, both above the clearance). Blocks: the 5 sites without SX at a
    corner, all filled.
-5. PLACEHOLDER (ALL with B2 and C3 balls without a net, unconnected = "plan"): B2 planned on L1 from its pad through
+5. PLAN_ONLY (ALL with B2 and C3 balls without a net, unconnected = "low"): B2 planned on L1 from its pad through
    (1, 1) and north out by (1, 0); C3 planned with a via at (3, 3) on L4 east out of the field: (1, 1) and (3, 3)
-   `placeholder`, the other 7 filled. Blocks: (3, 1) and (1, 3), both filled.
+   `plan_only`, the other 7 filled. Blocks: (3, 1) and (1, 3), both filled.
 6. PART (ALL with C3 = VA, its via at (3, 2); one back-side capacitor C1 on L6 between GND and VA: its GND pad 0.4 x 0.4
    centred on site (2, 2) with a stub to B1's GND via at (1, 2), its VA pad on VA's via (3, 2), its courtyard over the
    sites (2, 2), (3, 2), (2, 3), (3, 3)): (2, 2) lies on the capacitor's GND pad and is filled (the exception for the
@@ -42,7 +42,7 @@ from Tools.KiCadDesignTools.tests.fanout_geom import prefs
 lead = prefs.lead
 ALL = ["GND GND GND GND"] * 4
 TRACK = ["GND GND GND GND", "GND SX GND GND", "GND GND GND GND", "GND GND GND GND"]
-GHOST = ["GND GND GND GND", "GND ~ GND GND", "GND GND ~ GND", "GND GND GND GND"]
+PLAN_ONLY = ["GND GND GND GND", "GND ~ GND GND", "GND GND ~ GND", "GND GND GND GND"]
 PART = ["GND GND GND GND", "GND GND GND GND", "GND GND VA GND", "GND GND GND GND"]
 PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\n%s'
 INSIDE = sorted((i, j) for i in range(1, 4) for j in range(1, 4))
@@ -115,16 +115,16 @@ def main():
         need("track", (sites(F), why(F).get((2, 1)), S["blocks"], S["blocks_after"]), ([q for q in INSIDE if q != (2, 1)], "track", 5, 5))
         need("track: geometry", (code, G["problems"]), (0, []))
         said.append("track: (2, 1) left, 8 filled")
-        # 5. PLACEHOLDER
-        ghost = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
-        F, G, code = pick(tmp, "ghost", GHOST, lattice % "true", extra='unconnected = "plan"\n',
-                          balls={"B2": ghost(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"}),
-                                 "C3": ghost(via={"site": [3, 3]}, layer="L4", nodes=[[3, 2], [4, 2]], exit={"side": "E"})})
+        # 5. PLAN_ONLY
+        planned = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
+        F, G, code = pick(tmp, "plan_only", PLAN_ONLY, lattice % "true", extra='unconnected = "low"\n',
+                          balls={"B2": planned(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"}),
+                                 "C3": planned(via={"site": [3, 3]}, layer="L4", nodes=[[3, 2], [4, 2]], exit={"side": "E"})})
         S = F["nets"]["GND"]
-        need("placeholder", (sites(F), why(F).get((1, 1)), why(F).get((3, 3)), S["blocks"], S["blocks_after"]),
-             ([q for q in INSIDE if q not in ((1, 1), (3, 3))], "placeholder", "placeholder", 2, 2))
-        need("placeholder: geometry", (code, G["problems"]), (0, []))
-        said.append("placeholders: (1, 1) path, (3, 3) via left")
+        need("plan_only", (sites(F), why(F).get((1, 1)), why(F).get((3, 3)), S["blocks"], S["blocks_after"]),
+             ([q for q in INSIDE if q not in ((1, 1), (3, 3))], "plan_only", "plan_only", 2, 2))
+        need("plan_only: geometry", (code, G["problems"]), (0, []))
+        said.append("plan-only balls: (1, 1) path, (3, 3) via left")
         # 6. PART
         balls, caps = cap_case()
         F, G, code = pick(tmp, "part", PART, lattice % "true", balls=balls, caps=caps)

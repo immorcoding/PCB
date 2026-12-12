@@ -84,7 +84,7 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    comparison, by hand: a tie takes its strip (no track through it), reach 0 / 1 / 2 give 5 / 4 / 3 balls out on a
    chain whose sites are mostly reserved (K94), ratio 1 there is short by 2 (exit 1, listed), per_via 2 / 1 share or
    list, a soft channel used once and not at all, a reserved rectangle that gets its net's via, a via-only ball out
-   with its via, a placeholder counted (plan) or not (skip). Must fail: a tie the assignment chose next to another
+   with its via, a low-priority ball counted (plan) or not (skip). Must fail: a tie the assignment chose next to another
    net's via (tests/fanout_geom's 5 x 5 assignment) is a `tie` finding of the geometry step. The RK3568 package with
    GND under ratio 1.5, per_via 4, reach 1 and every other supply one via per ball (fan_plane.toml, stored product
    expect_plane.json, solved with the costs, 300 s per solve; --full solves it again, --full --store rewrites it): all
@@ -94,20 +94,20 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    stored solve (2026-12-04, 83 s, proven optimal): 208 GND vias, no ball on a tie: with nothing else on the package
    one via per ball lets every signal out, and a ball on a tie costs more than anything it could save (K97).
 
-4. Issue 156, placeholders in two levels (planes.TWO, planes.two_level; and planes.unused, `unused` of 2026-12-08: t_room
-   with two of its balls without a net left out, 4 placeholders, the real balls unchanged, two refusals): four small arrays with balls without a net,
-   each solved with unconnected = "plan" and without it. The real balls' via sites and layers are the same in both
-   runs (the first level is the run without placeholders), the run without them equals the enumeration's best for the
-   real balls, and the placeholders out equal the enumeration's maximum for the very real level the solver chose
-   (planes.enumerate_two_level: the maximum flow of real balls and placeholders with those vias and ties, less the
-   real balls; every real ball is out in these cases), the bound proven, the placeholders left listed: t_none 5 + 0 / 1,
-   t_room 7 + 3 / 6, t_gnd 5 + (1 .. 3) / 5 (the real level's two GND vias, equally good for the real balls, decide it;
+4. Issue 156, low-priority balls in two levels (planes.TWO, planes.two_level; and planes.unused, `unused` of 2026-12-08: t_room
+   with two of its balls without a net left out, 4 low-priority balls, the high-priority balls unchanged, two refusals): four small arrays with balls without a net,
+   each solved with unconnected = "low" and without it. The high-priority balls' via sites and layers are the same in both
+   runs (the first level is the run without low-priority balls), the run without them equals the enumeration's best for the
+   high-priority balls, and the low-priority balls out equal the enumeration's maximum for the very high-priority level the solver chose
+   (planes.enumerate_two_level: the maximum flow of high-priority balls and low-priority balls with those vias and ties, less the
+   high-priority balls; every high-priority ball is out in these cases), the bound proven, the low-priority balls left listed: t_none 5 + 0 / 1,
+   t_room 7 + 3 / 6, t_gnd 5 + (1 .. 3) / 5 (the high-priority level's two GND vias, equally good for the high-priority balls, decide it;
    the solver's choice gives 3), t_tie 4 + 0 / 2. The 636-ball package as in fan_plane.toml, every signal ball whose
-   net does not name DDR without a net (geo_plan.json, written by plan_folder: 87 real signal balls, 255
-   placeholders; fan_plan.toml; stored product expect_plan.json, --full solves it again in two levels, --full --store
-   rewrites it): all 87 real balls out, the placeholders out, their bound and whether it is proven printed. The stored
-   solve (2026-12-04, 507 s in all): the real level's solve with the costs at its 300 s limit, all 87 out (the count
-   proven); the placeholders 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
+   net does not name DDR without a net (geo_plan.json, written by plan_folder: 87 high-priority signal balls, 255
+   low-priority balls; fan_plan.toml; stored product expect_plan.json, --full solves it again in two levels, --full --store
+   rewrites it): all 87 high-priority balls out, the low-priority balls out, their bound and whether it is proven printed. The stored
+   solve (2026-12-04, 507 s in all): the high-priority level's solve with the costs at its 300 s limit, all 87 out (the count
+   proven); the low-priority balls 228 / 255, bound 228 proven, in 198 s; the 27 left are listed in the product.
 
 5. Issue 161 (issue161 below): a 5 x 2 array whose two ground balls of row A stand between the four north slots of
    row B's five signals, solved without the outward site (outward = false: 2 of row B on L1, 3 down a via, 3 vias on
@@ -126,14 +126,14 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    signals that leave straight from their pads: [cost] plane_via 0 gives every GND ball its own via (16), 30 (above
    tied 20) the 4 vias ratio asks for, the 12 other balls one tie from a ball with a via (5 of them diagonal, through
    an empty via site, never two in one site), the assignment's pieces 4, one piece of 16 once the geometry step's mesh
-   pass has drawn the rest; the placeholders' second solve: S1 - S2 / S3 . . (L1 / L4) where the count alone took a via
+   pass has drawn the rest; the low-priority second solve: S1 - S2 / S3 . . (L1 / L4) where the count alone took a via
    to L4 and `layer = {}` takes the pad, and S1 S2 S3 / S4 - S5 (L1 / L4 / L6) where the count alone took L6 and
-   `layer = {L6 = 1}` takes L4; the real balls as without the key.
+   `layer = {L6 = 1}` takes L4; the high-priority balls as without the key.
 
 8. Issue 169 (planes.tie_gain, planes.ring): MESH_ROWS with plane_via 30 and tie_gain 1: every tie that can be drawn
    is chosen, 33 (24 orthogonal, 9 diagonal), one piece in the assignment (12 ties, 4 pieces without); GAIN_ROWS (SX in
    the block, out across it): 27 ties (8 diagonal) at tie_gain 0.05 and 1, every signal on the layer it had without
-   tie_gain (SX's side is one of two as far, either may come out); RING_ROWS: the placeholders B3 (ring 2) and C3
+   tie_gain (SX's side is one of two as far, either may come out); RING_ROWS: the low-priority balls B3 (ring 2) and C3
    (ring 3) and one free slot, ring = [1, 10] keeps B3 off a via, [1, 1, 10] C3.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
@@ -498,9 +498,9 @@ def rk3568(root, bad, full, store):
                 bad.append("RK3568 case %d: the stored product fails the product check: %r" % (k, problems[:3]))
             B = P.bgas["U1"]
             T = prod["bga"]["U1"]["totals"]
-            real = sum(1 for n, b in B.balls.items() if b.kind == "signal" and prod["bga"]["U1"]["balls"][n]["layer"])
-            if T["out"] != real:
-                bad.append("RK3568 case %d: totals say %d out, the balls %d" % (k, T["out"], real))
+            high = sum(1 for n, b in B.balls.items() if b.kind == "signal" and prod["bga"]["U1"]["balls"][n]["layer"])
+            if T["out"] != high:
+                bad.append("RK3568 case %d: totals say %d out, the balls %d" % (k, T["out"], high))
         D = prod["bga"]["U1"]
         outs.append(D["totals"]["out"])
         judge(k, outs[-1], bad)
@@ -610,17 +610,17 @@ def issue153(root, bad, full, store):
     code, D, n, _ = got["e_via"]
     need("e_via", (D["balls"]["A2"]["via"] is not None, D["balls"]["A2"]["layer"], D["totals"]["via"], D["totals"]["via_out"]) == (True, None, 1, 1),
          "RZQ %r" % D["balls"]["A2"])
-    need("e_plan", (got["e_plan"][1]["totals"]["placeholder"], got["e_plan"][2]["out"], got["e_plan"][1]["totals"]["left"],
+    need("e_plan", (got["e_plan"][1]["totals"]["low"], got["e_plan"][2]["out"], got["e_plan"][1]["totals"]["left"],
                     got["e_skip"][2]["out"], got["e_skip"][1]["totals"]["left"]) == (1, 5, 1, 5, 0), "plan / skip")
-    # the geometry step draws them: every chosen tie, the via-only ball's via, nothing of the placeholder; no finding
+    # the geometry step draws them: every chosen tie, the via-only ball's via, nothing of the plan-only ball; no finding
     for name in ("a", "b", "c_reach2", "e_via", "e_plan"):
         D = got[name][1]
         gcode, gprod, _ = geometry.run(got[name][3], quiet=True)
         Gb = gprod["bga"]["U1"]
         drawn = {tuple(t["ball"].split("-")) for t in Gb["tracks"] if t["role"] == "tie"}
-        ghost = [t for t in Gb["tracks"] if name == "e_plan" and t["ball"] == "B2"]
-        need(name + " drawn", not Gb["problems"] and all(tuple(t["balls"]) in drawn for t in D["ties"]) and not ghost,
-             "geometry findings %r, ties %r, drawn %r, placeholder %r" % (Gb["problems"][:3], D["ties"], sorted(drawn), ghost))
+        plan_only = [t for t in Gb["tracks"] if name == "e_plan" and t["ball"] == "B2"]
+        need(name + " drawn", not Gb["problems"] and all(tuple(t["balls"]) in drawn for t in D["ties"]) and not plan_only,
+             "geometry findings %r, ties %r, drawn %r, plan-only ball %r" % (Gb["problems"][:3], D["ties"], sorted(drawn), plan_only))
     # a tie the assignment chose that cannot be drawn is a finding of the geometry step: tests/fanout_geom's 5 x 5
     # assignment with VA under an entry with reach, C4 without its via, joined to B4 by a tie beside S7's via
     from Tools.KiCadDesignTools.tests.fanout_geom import check as G
@@ -693,13 +693,13 @@ def slim_plan(prod):
     """slim_plane() and the two levels' numbers."""
     s = slim_plane(prod)
     S = prod["bga"]["U1"]["solve"]
-    s["bga"]["U1"]["solve"].update(real=S["real"], placeholders=S["placeholders"])
+    s["bga"]["U1"]["solve"].update(high=S["high"], low=S["low"])
     return s
 
 
 def issue156(root, bad, full, store):
-    """Issue 156, the placeholders in two levels: the small arrays of planes.TWO against the enumeration, and the
-    636-ball package with GND by ratio and 255 placeholders (fan_plan.toml; stored product expect_plan.json, --full
+    """Issue 156, the low-priority balls in two levels: the small arrays of planes.TWO against the enumeration, and the
+    636-ball package with GND by ratio and 255 low-priority balls (fan_plan.toml; stored product expect_plan.json, --full
     solves it again, --full --store rewrites it)."""
     got, said = planes.two_level(root, bad)
     said.append(planes.unused(root, bad, got["t_room"][1]))     # [bga.<ref>] unused (user 2026-12-08)
@@ -720,20 +720,20 @@ def issue156(root, bad, full, store):
         problems = product.verify(P, prod)
     D = prod["bga"]["U1"]
     S, B = D["solve"], P.bgas["U1"]
-    ghosts = sorted(n for n, b in B.balls.items() if b.kind == "placeholder")
-    reals = [n for n, b in B.balls.items() if b.kind == "signal"]
-    Rr, Ph = S["real"], S["placeholders"]
-    left = sorted(n for n in ghosts if not D["balls"][n]["layer"])
-    ok = (not problems and len(ghosts) == 255 and len(reals) == 87 and Rr["out"] == 87 and Ph["of"] == 255
+    lows = sorted(n for n, b in B.balls.items() if b.kind == "low")
+    highs = [n for n, b in B.balls.items() if b.kind == "signal"]
+    Rr, Ph = S["high"], S["low"]
+    left = sorted(n for n in lows if not D["balls"][n]["layer"])
+    ok = (not problems and len(lows) == 255 and len(highs) == 87 and Rr["out"] == 87 and Ph["of"] == 255
           and Ph["out"] == 255 - len(left) and sorted(Ph["left"]) == left and Ph["bound"] is not None and Ph["bound"] >= Ph["out"]
           and Ph["proven"] == (Ph["bound"] == Ph["out"]) and not D["no_via"] and not D["planes"]["GND"]["none"])
     if not ok:
-        bad.append("RK3568 with placeholders: problems %r, real %r, placeholders %r (%d left)" % (problems[:3], Rr, {
+        bad.append("RK3568 with low-priority balls: problems %r, high %r, low-priority balls %r (%d left)" % (problems[:3], Rr, {
             k: Ph[k] for k in ("out", "of", "bound", "proven", "status", "seconds")}, len(left)))
-    line = "RK3568 with 255 placeholders (%s): real %d / %d, placeholders %d / %d, bound %s (%s), level 2 %s in %.1f s" % (
+    line = "RK3568 with 255 low-priority balls (%s): high-priority %d / %d, low-priority %d / %d, bound %s (%s), level 2 %s in %.1f s" % (
         "solved in %.0f s" % secs if secs else "stored product checked", Rr["out"], Rr["of"], Ph["out"], Ph["of"], Ph["bound"],
         "proven" if Ph["proven"] else "not proven", Ph["status"], Ph["seconds"])
-    return "two levels: small arrays real = without placeholders, placeholders = enumeration (%s); %s" % (", ".join(said), line)
+    return "two levels: small arrays high = without low-priority balls, low = enumeration (%s); %s" % (", ".join(said), line)
 
 
 # ---------------------------------------------------------------------------------------------------- issue 161
@@ -775,8 +775,8 @@ def issue161(root, bad):
 # ---------------------------------------------------------------------------------------------------- issue 167
 def issue167(root, bad):
     """Issue 167: the plane nets' ties and vias in one model (planes.MESH_ROWS, [cost] plane_via 0 / 30, diagonal ties)
-    and the placeholders' second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
-    return "issue 167: %s; placeholders' second solve: %s" % ("; ".join(planes.mesh(root, bad)), "; ".join(planes.least(root, bad)))
+    and the low-priority second solve (planes.LEAST: the count fixed, fewer vias, then [cost] layer)."""
+    return "issue 167: %s; low-priority second solve: %s" % ("; ".join(planes.mesh(root, bad)), "; ".join(planes.least(root, bad)))
 
 
 def issue169(root, bad):

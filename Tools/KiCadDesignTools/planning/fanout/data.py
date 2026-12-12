@@ -401,7 +401,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # against its plan
     [bga.U1.low]                     # (issue 234) the low-priority balls: solved after the others (issue 156: the
     nets = ["CIF_*", "XIN24M"]       # high-priority balls first, exactly as if these were not there, then these alone,
-    netclasses = ["SPARE"]           # counted, with every high-priority ball's via site and layer fixed), drawn and
+    netclasses = ["SLOW_IO"]         # counted, with every high-priority ball's via site and layer fixed), drawn and
     balls = ["A3"]                   # checked as signals. Every ball not named here is high priority (the default).
                                      # nets: net names or fnmatch patterns; netclasses: the board's net classes (the
                                      # KiCad project's netclass_patterns); balls: ball names. Only signal balls are

@@ -789,7 +789,7 @@ def _draw_bga(P, B, D, pick=False):
             if pad:
                 return {"nw": (n[0] - 1, n[1] - 1), "ne": (n[0], n[1] - 1), "se": (n[0], n[1]), "sw": (n[0] - 1, n[1])}
             return {"nw": (n[0], n[1]), "ne": (n[0] + 1, n[1]), "se": (n[0] + 1, n[1] + 1), "sw": (n[0], n[1] + 1)}
-        # issue 173: a plan-only ball's planned via is there for the lanes as a real via is (the assignment counted it so)
+        # issue 173: a plan-only ball's planned via is there for the lanes as a drawn via is (the assignment counted it so)
         there = (lambda k: k in B.at or (k[0], k[1], 0) in via_at) if pad else (lambda k: k in via_at or k in held)    # 206: a via
                                                              # on an empty position stands where a pad would
         keep_edge = rpad + s if pad else via_keep            # to a track's edge

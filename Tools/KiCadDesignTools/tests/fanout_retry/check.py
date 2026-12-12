@@ -1,19 +1,19 @@
 """Regression benchmark (issue 228, round 4 follow-up): a solve the later steps of the assignment hang on is not
-dropped because of the wall clock (rd2: the placeholders' count before the parts found nothing in 180 s on a busy
-machine, and the run went on without the placeholders' watch and the via need, losing M24, L23, a pair and a part).
+dropped because of the wall clock (rd2: the low-priority count before the parts found nothing in 180 s on a busy
+machine, and the run went on without the low-priority watch and the via need, losing M24, L23, a pair and a part).
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_retry.check
 
 The cases run in the solver's Python (probe.py, through core.heavy) with model.assign replaced by a stand-in that
 answers by call, so that "nothing in its time" is forced (a limit of 0.01 s):
-   retry  the placeholders' count (model._ghost_count): nothing at 0.01 s, the retry at model.RETRY x (0.04 s) finds it.
-   stop   nothing at either: data.FanError naming model._ghost_count (the assign step stops, exit 2).
-   go     the same with [solve] unknown = "go": None, the BGA marked (_ghost_unknown; the product's
-          capacitors.placeholders {"unknown": true}, a failure of product.verify).
+   retry  the low-priority count (model._low_count): nothing at 0.01 s, the retry at model.RETRY x (0.04 s) finds it.
+   stop   nothing at either: data.FanError naming model._low_count (the assign step stops, exit 2).
+   go     the same with [solve] unknown = "go": None, the BGA marked (_low_unknown; the product's
+          capacitors.low {"unknown": true}, a failure of product.verify).
    limited (issue 232 round 3) the count stopped at 0.01 s with 1 of 2 out, not proven (r1 / r2: 53 of 249): once more
           at 0.04 s, 2 out and proven kept.
-   limited_stop  stopped unproven at both limits: data.FanError naming model._ghost_count.
-   level  the placeholders' level (model.placeholders) stopped at 0.01 s with 1 of 2 out, bound 2: once more at 0.04 s,
+   limited_stop  stopped unproven at both limits: data.FanError naming model._low_count.
+   level  the low-priority level (model.low_batch) stopped at 0.01 s with 1 of 2 out, bound 2: once more at 0.04 s,
           2 out and optimal kept; the record has "retry" with both answers."""
 import json, subprocess, sys
 
@@ -47,8 +47,8 @@ def main():
     if bad:
         print("FAIL fanout_retry: " + "; ".join(bad))
         return 1
-    print("OK fanout_retry: the placeholders' count retried at 4 x (found; issue 232: also one stopped unproven, 1 -> 2 out, proven; stopped loudly when unproven twice), stopped loudly (named) or marked unknown "
-          "([solve] unknown = \"go\"); the placeholders' level stopped with a gap retried, 1 -> 2 out, optimal")
+    print("OK fanout_retry: the low-priority count retried at 4 x (found; issue 232: also one stopped unproven, 1 -> 2 out, proven; stopped loudly when unproven twice), stopped loudly (named) or marked unknown "
+          "([solve] unknown = \"go\"); the low-priority level stopped with a gap retried, 1 -> 2 out, optimal")
     return 0
 
 

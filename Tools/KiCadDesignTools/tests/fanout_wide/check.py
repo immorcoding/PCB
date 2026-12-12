@@ -28,11 +28,11 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    refused  wide = "x", exit_width without wide = "unit", exit_width below width: exit 2.
 2. The RK3568 SoC (rk3568/: the issue 76 fixture's geometry and board.toml, the core's fan.toml cut to U1 with the 18
    small supplies as wide = "unit" entries and pair_width 0.0965): the stored product expect.json passes the product
-   check and the geometry step draws it with no finding; the numbers stored beside it (numbers.json: real balls out,
-   pair units, placeholders out, small supplies wide / narrow / joined, on L3, the share of their length in the field
-   at 0.2 or wider, the exit median) hold, and the real balls out and the pair units are not below those of the same
+   check and the geometry step draws it with no finding; the numbers stored beside it (numbers.json: high-priority balls out,
+   pair units, low-priority balls out, small supplies wide / narrow / joined, on L3, the share of their length in the field
+   at 0.2 or wider, the exit median) hold, and the high-priority balls out and the pair units are not below those of the same
    U1 data without the new keys (`before` in numbers.json: the core board copy's U1 solved by origin/main, 115 / 115 and
-   5; its placeholders, 268, are listed, not held: K162); the official boards' numbers are fan.toml [reference.U1]
+   5; its low-priority balls, 268, are listed, not held: K162); the official boards' numbers are fan.toml [reference.U1]
    small (listed beside ours). --full solves it again (a few minutes), --full --store rewrites both.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -174,8 +174,8 @@ def rk_numbers(prod, gp):
     D = prod["bga"]["U1"]
     S = D["solve"]
     A = gp["bga"]["U1"]["practice"]["small"]["all"]
-    return {"real": S["real"]["out"], "of": S["real"]["of"], "pairs_unit": D["totals"].get("pairs_unit"),
-            "placeholders": S["placeholders"]["out"], "small_wide": D["small"]["wide"], "small_thin": len(D["small"]["thin"]),
+    return {"high": S["high"]["out"], "of": S["high"]["of"], "pairs_unit": D["totals"].get("pairs_unit"),
+            "low": S["low"]["out"], "small_wide": D["small"]["wide"], "small_thin": len(D["small"]["thin"]),
             "small_joined": len(D["small"]["joined"]), "small_L3": D["small"]["layers"].get("L3", 0), "at_width": A["at_width"],
             "exit_median": A["exit_median"], "geometry_findings": len(gp["bga"]["U1"]["problems"])}
 
@@ -202,8 +202,8 @@ def rk3568(bad, full, store):
     npath = os.path.join(RK, "numbers.json")
     want = json.load(open(npath, encoding="utf-8")) if os.path.isfile(npath) else {}
     before = want.get("before") or {}
-    for k in ("real", "pairs_unit"):
-        if before and (mine[k] or 0) < before.get(k, 0):     # (placeholders: listed beside, K162)
+    for k in ("high", "pairs_unit"):
+        if before and (mine[k] or 0) < before.get(k, 0):     # (low-priority balls: listed beside, K162)
             bad.append("rk3568: %s %s, without the new keys %s" % (k, mine[k], before[k]))
     if mine["geometry_findings"]:
         bad.append("rk3568: geometry findings %s" % [p["text"] for p in gp["bga"]["U1"]["problems"]][:5])
@@ -237,8 +237,8 @@ def main(argv):
         return 1
     print("OK fanout_wide: open %s; blocked %s; budget %s; exit %s; join %s; power %s; refused %d; rk3568 %s" % (
         got.get("open"), got.get("blocked"), got.get("budget"), got.get("exit"), got.get("join"), got.get("power"), got.get("refused", 0),
-        "real %d / %d, pair units %s, placeholders %d; small wide %d, narrow %d, joined %d, on L3 %d; at width %.1f%% "
-        "(official %s), exit median %s" % (rk["real"], rk["of"], rk["pairs_unit"], rk["placeholders"], rk["small_wide"], rk["small_thin"],
+        "high-priority %d / %d, pair units %s, low-priority %d; small wide %d, narrow %d, joined %d, on L3 %d; at width %.1f%% "
+        "(official %s), exit median %s" % (rk["high"], rk["of"], rk["pairs_unit"], rk["low"], rk["small_wide"], rk["small_thin"],
                                            rk["small_joined"], rk["small_L3"], 100 * rk["at_width"], rk["ref"].split(" / ")[0], rk["exit_median"])
         if rk else "-"))
     return 0
