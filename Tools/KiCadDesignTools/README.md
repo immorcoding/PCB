@@ -123,6 +123,16 @@ through strips with the room, a thin start from the via (`thin`, `settle`), wide
 (`exit_from`, `exit_width`), two side by side `beside` apart, joined on one via (`join = "ball"`) or to the other's via
 (`"via"`); the low-priority balls it holds back listed with their blockers, `practice.small_first` in the geometry and the
 fan-out check, `[reference.<ref>] small = { share, edge04 }`.
+Issue 235 (`[solve] small_window`, off by default; `"B"` the plane vias in a window free as well, `"A"` them fixed): after
+the paths' rounds the best-effort small supplies are taken window by window (`planning.fanout.window`; per side the lines
+that leave by it, joined when their balls touch or their paths share a strip; the window their box to the rim, two
+pitches wider), each solved again with the low-priority balls and the plane vias around it for the longest 0.2 run. A
+line is laid (a lane of lattice points of its own, at 0.2 from its via to the rim, then fixed in `B._small` like the
+must lanes) or released (it keeps its via, path and free flank sites); a window's result is kept only when the
+geometry step, run on that BGA, measures more 0.2 on its lines and on the field, nothing is lost and no finding is
+added. Its values (`G_02`, `LEN`, `BEND`, `THIN_START`, `SIDE_RULE`, `HOLD_RELEASED`) live in `window.py`; the product's
+`small_window` and the report's lines give each window (lines laid / released, vias moved, model size, seconds, kept or
+why not). Benchmark `tests/fanout_window`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

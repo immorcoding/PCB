@@ -1,30 +1,32 @@
-"""Issue 235, step 1 (a trial; `[solve] small_window`, off by default): the best-effort small supplies' 0.2 corridors
-re-solved in one window of the ball field, together with the balls around them, on the state the low-priority level
-left (parts placed), before the paths are laid.
+"""Issue 235 (`[solve] small_window`, off by default): the best-effort small supplies' 0.2 corridors, window by window,
+solved again together with the balls around them on the state the paths' rounds left (parts placed), then the paths
+laid again (model._solve_bga calls run_all after _path_rounds, before the pair guard).
 
-  window  pick(): the side of the field where the best-effort small supplies (kind "track", not a fixed lane) leave
-          most often; on that side the largest cluster of such balls that touch (8-neighbourhood, `adj`); its bounding
-          box of lattice points extended to that side's rim node, one point inwards (so that every corner site of the
-          cluster's balls has its four feed points inside) and 2 pitches on both flanks.
-  free    the cluster's small supplies (via site among their 2-tuple sites, layer among theirs, path inside the
-          window: one integral flow each); the low-priority balls with their via site in the window (not in a pair; site,
-          non-pad layer, path: one flow per class and layer, as the integer model has them); variant "B" also the
-          plane balls whose own via (served to no other ball) is in the window and no placed part needs: a dog-bone
-          to one of their 2-tuple sites there (the tie a ball has stays; no sharing, so each net keeps its via count).
-  fixed   everything else as raw has it, and every path outside the free balls as the baseline paths laid it (its
-          tracks take their strips and points in the window).
-  rows    a via site holds one via; the sites the must lanes keep free, closed sites of the parts, B.clash, the neck
-          pinches (model._neck_pairs), a fixed tie's sites kept off other nets, the pad-layer site a fixed pad-layer
-          track passes, the must lanes' class-width strips (as assign keeps them); strips: the tracks of the layer's
-          via count (model._in_cap, corridor stand-ins included) less the fixed tracks; a small supply's lattice point
-          is its own (no other track there, as the lanes'); every free ball out (hard).
-  gain    per small supply and step: "at 0.2" (g <= the step taken, g <= 2 - the vias at the step's two flanks:
-          data.max_vias(0.2) is 1 at 0.65 mm), G_02 per mm; less LEN per mm and BEND per turn of the small supplies
-          (a turn: a horizontal and a vertical step at one point), LOW_LEN per mm of the low-priority balls' flows and MOVE
-          per via moved. A free site is one variable (v[s] = 0) however many lines use it.
-
-solve() -> (raw2, small entries for B._small, info). apply() writes them into raw and B._small (the window's lines
-become fixed small supplies with their `wide` steps, so that the paths and the geometry step take them as laid).
+  windows windows(): per side the best-effort small supplies (kind "track", not a fixed lane) that leave by it, joined
+          when their balls touch (8-neighbourhood) or their present paths share a strip; sides with more lines first,
+          then larger clusters. A window (box_of): the cluster's lattice points' box, one point more each way, to that
+          side's rim, two pitches more on both flanks.
+  free    the window's lines (via site among their 2-tuple sites, layer among theirs, path); the low-priority balls
+          with their via in the window (also one on an empty position), not in a pair; variant "B" also the plane balls
+          whose own via (served to no other ball, needed by no placed part) is in the window: a dog-bone to one of
+          their 2-tuple sites there (ties stay, no sharing: each net keeps its via count); the paths (not the sites) of
+          the other balls whose track starts in the window, pairs aside.
+  fixed   everything else as raw has it, and every other path as laid (its tracks take their strips and points).
+  a line  laid: its lattice points its own (as the lanes', which the paths step and the product want of a fixed small
+          supply), at 0.2 from its via to the rim (THIN_START: a thin start left a 0.071 mm jog in the geometry step),
+          a 0.2 step only with a free flank (data.max_vias) and taking two tracks of its strip; or released: a track
+          like any other that keeps its via, path and free flank sites (HOLD_RELEASED). The state as it is (every line
+          released) is always a solution (the current-state check, `current=True`, names a row it would break).
+  rows    a via site holds one via; the sites the must lanes keep free and their class-width strips, the parts'
+          closed sites, B.clash, the neck pinches (model._neck_pairs), a fixed tie's sites off other nets, a pad-layer
+          site a fixed pad-layer track passes; strips: the tracks of the via count (model._in_cap, corridor stand-ins)
+          less the fixed ones; every free ball out (hard).
+  gain    G_02 per mm at 0.2 less LEN per mm of a line (G_02 < LEN: no detour or cycle pays by the gain alone), BEND
+          per turn, LOW_LEN per mm of a low-priority flow, MOVE per via moved.
+  kept    run_all lays the paths again with the window's result and measures both states with the geometry step on
+          that BGA (measure()): kept only when the window's lines and the field have more 0.2, no ball, pair or
+          low-priority ball is lost and no finding or undrawn track is added; else B._small and the state are as
+          before. B._small_window: the record (the product's `small_window`).
 """
 import collections, copy, json, math, sys, time
 
