@@ -137,7 +137,35 @@ def main():
                       "ban_mode": model.backoff_action(types.SimpleNamespace(caps={"best_effort": "ban"}), be, True, [("Y", 1)],
                                                        collections.Counter())}
     out["neighbours"] = neighbours()
+    out["pair_exact"] = pair_exact()
     print(json.dumps(out, sort_keys=True))
+
+
+def pair_exact():
+    """Issue 232 (ground share, [caps] pair_exact): caps.pairs in the two-step model. One GND via g at (0, 0); 0201 a
+    at (-0.55, 0) (0 degrees: rail pad west at -0.825 on its via (-1, 0), ground pad at -0.275 into g) and b mirrored at
+    (0.55, 0) (180 degrees, rail via (1, 0)): courtyards (0.545 half long) 0.01 apart (>= CRT_MIN), every pad of two
+    nets far apart, the two ground pads on g (one net: exempt), the stubs into g from opposite sides: legal. Their
+    step-1 cells meet (cell 2, the pads grown by part_gap / 2 round g), and each has a stub direction's virtual cell.
+    c at (0.45, 0), 180 degrees: its courtyard over a's (illegal). With pair_exact: (a, b) offered, (a, c) / (b, c) not;
+    without: nothing (issue 229, per_via alone)."""
+    import types
+    sites = {(0, 0): (-1.0, 0.0), (1, 0): (0.0, 0.0), (2, 0): (1.0, 0.0), (3, 0): (0.9, 0.0)}
+    recs = [part("a", (-0.55, 0.0), 0, (0, 0), (1, 0), sites=sites), part("b", (0.55, 0.0), 180, (2, 0), (1, 0), sites=sites),
+            part("c", (0.45, 0.0), 180, (3, 0), (1, 0), sites=sites)]
+    for r, cells in zip(recs, ([1, 2, 10 ** 9 + 1], [2, 3, 10 ** 9 + 2], [2, 4, 10 ** 9 + 3])):
+        r["cells"], r["gap"], r["part_gap"] = cells, 0.0, 0.3
+    res = {}
+    for name, flag in (("on", True), ("off", False)):
+        C = hand_c([dict(r) for r in recs], sites)
+        C.exact = True
+        C.types = [{"refs": ["A", "B", "C"], "weight": 1.0}]
+        P = types.SimpleNamespace(caps={"pair": True, "pair_exact": flag, "per_via": {"rail": 2, "ground": 3}})
+        res[name] = sorted(list(p) for p in caps.pairs(C, P))
+    a, b = recs[0], recs[1]
+    res["sep"] = round(caps.box_sep(a["crt_box"], b["crt_box"]), 4)
+    res["kinds"] = [a["gnd"]["kind"], b["gnd"]["kind"]]
+    return res
 
 
 def neighbours():

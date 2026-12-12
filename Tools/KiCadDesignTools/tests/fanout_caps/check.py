@@ -700,6 +700,10 @@ def parts232(bad):
                "tie": {"placed": 3, "near": {"free": 1, "held": 1, "placed": 3, "kept": "near"}, "moved": [["A", None, [-1.0, 0.0]]]}}
     if nb != want_nb:
         bad.append("parts232 neighbours: %s (want %s)" % (nb, want_nb))
+    pe = y.get("pair_exact") or {}                           # issue 232 ground share: the pairs in the two-step model
+    want_pe = {"on": [[0, 1]], "off": [], "sep": 0.01, "kinds": ["stub", "stub"]}
+    if pe != want_pe:
+        bad.append("parts232 pair_exact: %s (want %s)" % (pe, want_pe))
     return "case 1 %s / %s, edges to via centres %s, stub %s; feedback %s after %d round; no LP solution: %s; back-off neighbours " \
            "none %s / near %s / near at 1 pitch %s / tie %s parts" % (
         y["diag"]["kinds"][0], y["diag"]["kinds"][1], y["diag"]["edge_to_centre"], y["diag"]["stub"], "+".join(f["chosen"]), f["rounds"],
