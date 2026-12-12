@@ -30,7 +30,8 @@ import collections, copy, json, math, time
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
-G_02 = 2.0          # per mm of a small supply at 0.2 in the window
+G_02 = 0.5          # per mm of a small supply at 0.2 in the window: below LEN, so that no detour or cycle earns
+                    # anything by the 0.2 gain alone (at 2.0 the first run's lines took cycles and detours to collect it)
 LEN = 1.0           # per mm of a small supply's path (lanes.LENGTH)
 BEND = 1.0          # per turn of a small supply's path (lanes.BEND)
 PH_LEN = 0.05       # per mm of a placeholder's flow
@@ -557,6 +558,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 break
             nd.append(nxt)
             seen.add(nxt)
+        info.setdefault("cycles", {})[n] = sum(1 for (p_, q_), (f1, f2) in fe.items() for f in (f1, f2) if x[f] > 0.5) - (len(nd) - 1)
         wide = [bool(gvar.get((n, L, _edge(p_, q_))) is not None and x[gvar[n, L, _edge(p_, q_)]] > 0.5) for p_, q_ in zip(nd, nd[1:])]
         thin = next((i for i, w_ in enumerate(wide) if w_), len(wide))
         entries[n] = {"site": list(s), "layer": L, "nodes": [list(q) for q in nd], "thin": thin, "wide": wide,
