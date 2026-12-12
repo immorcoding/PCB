@@ -1802,7 +1802,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     for k in keys:
         if k in pen:
             wk[k] *= 1.0 - pen[k]
-    stay = getattr(C, "_stay", None) or {}                   # issue 233: a freed part where it stood (a tie-break)
+    stay = getattr(C, "_stay", None) or {}                   # issue 232 neighbours: a freed part where it stood (a tie-break)
     for k in keys:
         if k in stay:
             wk[k] += stay[k]
@@ -3622,7 +3622,7 @@ def _dump(B, what, **kw):
                 delattr(Bc, k)
                 left.append(k)
         kw2 = {}
-        for k, v in kw.items():                              # (issue 233: so is what the step is given, item by item)
+        for k, v in kw.items():                              # (issue 232 neighbours: so is what the step is given, item by item)
             try:
                 pickle.dumps(v)
                 kw2[k] = v
@@ -5340,13 +5340,13 @@ def _first_fix(B, C, ks):
     return keep
 
 
-BACKOFF_RADIUS = 2.5    # issue 233: [caps] backoff_radius when not written, in ball pitches
-STAY_GAIN = 0.02        # issue 233: what a freed part earns in the count for staying where it stood (a tie-break) ...
+BACKOFF_RADIUS = 2.5    # issue 232 neighbours: [caps] backoff_radius when not written, in ball pitches
+STAY_GAIN = 0.02        # issue 232 neighbours: what a freed part earns in the count for staying where it stood (a tie-break) ...
 STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a penalised part's 0.25: never a part)
 
 
 def backoff_hold(P, B, C, others, X, culprit):
-    """Issue 233, [caps] backoff_free: which of the placed parts `others` a back-off round's placing model holds. "none":
+    """Issue 232 (neighbours), [caps] backoff_free: which of the placed parts `others` a back-off round's placing model holds. "none":
     all of them (as before: the banned part only gets a position its held neighbours leave); "near": those farther than
     backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move. ->
     (held, free), both candidate lists in the order of `others`."""
@@ -5360,7 +5360,7 @@ def backoff_hold(P, B, C, others, X, culprit):
 
 
 def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local):
-    """Issue 233: a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban or the penalty. With
+    """Issue 232 (neighbours): a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban or the penalty. With
     [caps] backoff_free = "near" the parts backoff_hold frees may move (each earns STAY_GAIN for staying, all together
     at most STAY_TOTAL: the count decides, the tie keeps them); a solve that is not proven or places fewer than the parts
     held is followed by the one with every other part held (as before), the better kept (parts first, then the
@@ -5393,7 +5393,7 @@ def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culp
 
 
 def _moved(C, before, after):
-    """Issue 233: the parts a back-off round's placing model moved: per type the candidates of `before` it no longer
+    """Issue 232 (neighbours): the parts a back-off round's placing model moved: per type the candidates of `before` it no longer
     has paired with the new ones nearest first. -> [[ref (after), from (x, y) or None, to (x, y) or None]]: from None a
     part placed anew (the banned one back), to None one no longer placed."""
     a_set, b_set = set(after), set(before)
@@ -5515,7 +5515,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
 def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, warm, base, ghosts, gbase,
                  gstat0, via_need, keep_exit, first):
     """Issue 186, [caps] backoff = "path" / "local" from the first placing model on (_caps_path's second half, where its
-    dump "place" stands: issue 233 replays it from there): the placing model with the parts, the back-off rounds, the
+    dump "place" stands: issue 232 neighbours replays it from there): the placing model with the parts, the back-off rounds, the
     parts that give way, the record. -> as _caps_path."""
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     t_cap = data.cap_time(P, limit)
@@ -5616,7 +5616,7 @@ def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_in
             others = [k for k in chosen if k not in ban]
             placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local)
             placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
-            if near is not None:                             # issue 233: the parts near the ball were free to move
+            if near is not None:                             # issue 232 neighbours: the parts near the ball were free to move
                 row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
             row["after"] = len(chosen)
             row["seconds"] = round(time.time() - t_r, 1)
@@ -5642,7 +5642,7 @@ def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_in
         placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit,
                                              local)          # "local": one count with the others held, nothing more
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
-        if near is not None:                                 # issue 233: the parts near the ball were free to move
+        if near is not None:                                 # issue 232 neighbours: the parts near the ball were free to move
             row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
         n_now = collections.Counter(C.cands[k]["type"] for k in chosen)
         for t_, n_ in sorted(n_was.items()):                 # issue 220: a part no longer placed because of the ban
