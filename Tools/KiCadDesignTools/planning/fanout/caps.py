@@ -1285,6 +1285,7 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
                     key = (tuple(rec[k]["site"]), rec[k]["net"], (d_ - i) % 8)
                     cells.append(C._vcell.setdefault(key, 10 ** 9 + len(C._vcell)))
         rec["cells"] = cells
+        rec["_dir"] = {k: _stub_dir(rec, k) for k in ("rail", "gnd") if _stub_dir(rec, k) is not None}   # (clash's angle test)
         rec["edges"] = _edges(rec, *C._edge_ctx)
         tch = _touch(rec, T, site_xy, via_r)
         if tch:
