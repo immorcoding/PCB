@@ -82,7 +82,7 @@ class Guard:
     """The matching of the balls that need a via to via sites. Demands: ("b", ball) one site of its own; ("n", net, k)
     the k-th via of a [[plane]] net (any site of its balls)."""
 
-    def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, ghosts=(), cover=None):
+    def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, lows=(), cover=None):
         closed = closed or {}
         ok = lambda b, s: s not in closed or (b.net is not None and b.net in closed[s])
         self.cands, self.match, self.at, self.gone, self.active = {}, {}, {}, set(), set()
@@ -97,13 +97,13 @@ class Guard:
         for p, q, s in getattr(B, "diag_cands", ()):
             self.ties[p].append((q, tuple(s))), self.ties[q].append((p, tuple(s)))
         self.by_site = collections.defaultdict(set)          # site -> the [[plane]] balls whose cover it touches
-        ghosts = set(ghosts)
+        lows = set(lows)
         need = data.need_vias(B)
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
         for n in sorted(B.balls, key=_key):
             b = B.balls[n]
-            kind = "placeholder" if n in ghosts else b.kind
+            kind = "low" if n in lows else b.kind
             if kind == "nc" or not b.sites:
                 continue
             cs = tuple(s for s in b.sites if ok(b, s))
@@ -118,7 +118,7 @@ class Guard:
                 self.cands["b", n] = cs
             elif kind == "track" or kind == "via":
                 self.cands["b", n] = cs
-            elif kind in ("signal", "placeholder"):
+            elif kind in ("signal", "low"):
                 if needs_via(B, b):
                     self.cands["b", n] = cs
                 elif list(b.layers) == [B.pad_layer]:
@@ -305,7 +305,7 @@ def _shut(B, L, W, net):
 
 
 class Planner:
-    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
+    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, lows=(), cover=None, demand=None):
         self.P, self.B = P, B
         self.demand = {tuple(s_): net for s_, net in (demand or {}).items()}      # site -> the net of the part's via there
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
@@ -314,7 +314,7 @@ class Planner:
         cap_fix = cap_fix or {}
         self.cap_fix = cap_fix
         self.guard_args = dict(placed=placed, targets=targets, held=sorted(cap_fix.get("must", ()), key=str),
-                               closed=dict(cap_fix.get("closed", {})), ghosts=tuple(sorted(ghosts)), cover=cover)
+                               closed=dict(cap_fix.get("closed", {})), lows=tuple(sorted(lows)), cover=cover)
         self.nodes = {L: set(B.nodes(L)) for L in B.layers if L != B.pad_layer}
         self.shut = {}
         self.groups = self._groups()
@@ -326,8 +326,8 @@ class Planner:
         for (net_, s_), ts in neck.pinches(B).items():
             for t in ts:
                 self.pinch_t[tuple(t)].add(net_)
-        ghosts_ = set(ghosts)
-        self.others = sorted((n for n, b in B.balls.items() if n not in ghosts_ and not b.small
+        lows_ = set(lows)
+        self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 
     # ---- groups
@@ -1038,12 +1038,12 @@ def _run_ends(B, L, nodes, W, pars):
     return out
 
 
-def plan(P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
+def plan(P, B, placed=None, targets=None, cap_fix=None, lows=(), cover=None, demand=None):
     """The lanes of B's small supplies. placed: the balls the placing model gave a via (None: all); targets: {net:
     vias} of the [[plane]] nets (None: what their ratio asks); cover: the balls of those nets the placing model reached
     (None: all); cap_fix: model.cap_fix (the capacitors' vias "must" and the sites they close to other nets "closed");
-    ghosts: the balls without a net that are planned (placeholders)."""
-    return Planner(P, B, placed, targets, cap_fix, ghosts, cover, demand).run()
+    lows: the low-priority balls (a level that runs without them has them of another kind meanwhile)."""
+    return Planner(P, B, placed, targets, cap_fix, lows, cover, demand).run()
 
 
 def _refree(fix, record):

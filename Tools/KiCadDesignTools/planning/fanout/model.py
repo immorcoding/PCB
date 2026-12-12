@@ -27,7 +27,7 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
               them); feeds f[b <- b'] <= x, <= "b' reached within one step fewer" (h[b'] for the first step), and not
               for a ball with its own dog-bone: h[b] + sum f >= 1 within `reach` steps; a tie only where it feeds;
               each net sum_s u >= ceil(balls / ratio). A via-only ball: one site of its own or none (out when it has
-              one). A placeholder (a ball without a net, unconnected = "plan"): a signal ball. A soft channel's
+              one). A low-priority ball (fan.toml [bga.<ref>.low], or a ball without a net under unconnected = "low"): a signal ball. A soft channel's
               site costs [cost] channel when it holds a via.
   objective   balls out (weight OUT), then, far below it: shared vias, signal vias, the distance of each stub to
               its group's target, the path length (fan.toml [cost]); issue 153: [cost] tied per ball of a [[plane]]
@@ -62,8 +62,8 @@ A strip between two vias that holds one track holds no unit, so the model moves 
 A pair that leaves otherwise costs [cost] split (the two tracks then leave as before: one layer, one side); a way
 whose estimated lone length (pad or via to its first node, then a pitch a step) exceeds [pairs] uncoupled costs half
 of it, every lone step its length. The counting solve has no units (they change no count). The paths (route) keep
-the units of the assignment far above the placeholders and make the other pairs units where that costs less than a
-split; the placeholders' level (issue 156) keeps the first level's units as hard ones. A pair's flow knows nothing of
+the units of the assignment far above the low-priority balls and make the other pairs units where that costs less than a
+split; the low-priority level (issue 156) keeps the first level's units as hard ones. A pair's flow knows nothing of
 the other flows' order (docs/tools.md K110): a layer whose units, laid out (product.embed), cross another track is
 solved again with that node kept free of every other track while the pair is a unit (`block`); a unit that turns
 back within one cell (no room for a pair's inner and outer track) may not take that strip again (`ban`); only what
@@ -84,13 +84,13 @@ above every other cost, far below a ball out, so that row holds a via only where
 it; the outward site costs nothing. Without an outward site in the data (no rule area room, `outward = false`) the
 model is as before but for edge_site.
 
-Placeholders (unconnected = "plan") are solved in two levels (issue 156; one level with them in the costs did not
-converge in 30 minutes on the RK3568 core board): first everything above for the real balls alone, the placeholders
+Low-priority balls (data.py: [bga.<ref>.low], unconnected = "low") are solved in two levels (issue 156; one level with them in the costs did not
+converge in 30 minutes on the RK3568 core board): first everything above for the high-priority balls alone, the low-priority balls
 being pads and nothing more (the same model and assignment as with unconnected = "skip"); then the main model once
-more with every real ball's via site, layer and ties fixed (a ball it left stays left; its path may move in the
-strips), counting the placeholders alone, no cost (`placeholders`). What the second level cannot place is listed
-with the bound it proved; it never goes back to the real balls. In the paths (route) a placeholder without a path
-costs less than a real ball over all placeholders together.
+more with every high-priority ball's via site, layer and ties fixed (a ball it left stays left; its path may move in the
+strips), counting the low-priority balls alone, no cost (`low_batch`). What the second level cannot place is listed
+with the bound it proved; it never goes back to the high-priority balls. In the paths (route) a low-priority ball without a path
+costs less than a high-priority ball over all low-priority balls together.
 
 Issue 167, only with the new keys (without them the model is as before, byte for byte):
   [cost] plane_via  the plane nets' ties and vias in one model. A ball of a [[plane]] net with reach may also be tied to
@@ -101,17 +101,17 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               ratio (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
               gives the assignment's pieces, the geometry step's mesh pass joins what it still can. Written as 0 the
               diagonals are offered without a cost per via (K123: that alone moves equal-cost choices).
-  [cost] layer  the placeholders' level, once its count is proven: the same model with the count fixed (a constraint)
-              and an objective of its own, each placeholder via 1 + (the largest layer cost x placeholders), each
-              placeholder on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
+  [cost] layer  the low-priority level, once its count is proven: the same model with the count fixed (a constraint)
+              and an objective of its own, each low-priority via 1 + (the largest layer cost x low-priority balls), each
+              low-priority ball on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
               At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
               which and the before / after numbers.
 
 Issue 169, only with the new keys:
   [cost] tie_gain  a tie (orthogonal, and diagonal with plane_via) need not feed a ball (`_policy(free=True)`, in the
-              main model and the placeholders' level, not in the placing model) and each earns tie_gain: the ties are
+              main model and the low-priority level, not in the placing model) and each earns tie_gain: the ties are
               as many as the strips and sites the signals leave, and the solver leaves them where it costs nothing.
-  [cost] ring  the placeholders' second solve weighs each placeholder via by its ring (ring k: ring[k - 1], else 1).
+  [cost] ring  the low-priority second solve weighs each low-priority via by its ring (ring k: ring[k - 1], else 1).
 
 Issue 76, only with a [[bga.<ref>.cap]] entry (without one the model is as before, byte for byte): the back-side
 capacitors are decided with the supply and ground vias, the signals after them. caps.py gives each type of capacitor
@@ -122,7 +122,7 @@ ground site, c[k] + a via of a net its closed sites do not allow <= 1, each type
 one candidate, each via at most [caps] per_via pads; the capacitors earn [cost] cap less their cost, below everything
 the placing model had (scaled so that one supply via outweighs them all). The chosen ones are fixed in the main model
 and the paths (cap_fix: their vias there, the closed sites closed, the edges closed on the capacitors' layer; the other
-layers as before) and in the placeholders' level. Back (_caps): the count without capacitors once; while the count
+layers as before) and in the low-priority level. Back (_caps): the count without capacitors once; while the count
 with them has fewer balls out, the capacitors within two pitches of a ball that no longer gets out are banned with
 every candidate whose courtyard overlaps theirs, and both are solved again ([caps] rounds); still short, the capacitor
 nearest such a ball is taken away (one by one, the count again each time). cap_result gives every part its place or
@@ -134,15 +134,15 @@ an integral flow of its class and room (wide_key: ("wide", class, k), k = data.p
 clearance))) that takes k tracks of every strip it crosses, as a pair unit takes 2: a strip between two vias that holds
 one narrow track holds no wide one, and the model moves the vias off its way by itself. zt[ball, site, layer] <= z: the
 ball leaves there narrow instead (one track of its class's flow) at [cost] thin (`_wide`). The counting solve has no zt
-(every such track narrow: the width changes no count); the placeholders' level keeps each real ball wide or narrow as
+(every such track narrow: the width changes no count); the low-priority level keeps each high-priority ball wide or narrow as
 the first level left it. An entry's layers may name a power layer (board.toml role "power"): B.layers holds it, the
 other balls' layers do not, so only these nets' flows are built there. join = true (data.py join_cands): jn[lead,
 joiner, site, site, layer] (integral, <= both z, one join per ball): the joiner's track goes to the lead's via (the two
 vias one pitch apart, straight; the strip between them filled, its capacity times jn taken) and its unit leaves with
 the lead's (its source less jn). The paths (route) take the assignment's joins as they are (their strips closed, the
-joiner without a path), keep its wide tracks above every placeholder (a kept pair unit's price) and make the others
+joiner without a path), keep its wide tracks above every low-priority ball (a kept pair unit's price) and make the others
 wide where that costs less than [cost] thin; each narrow one has its reason from its layer solved once more with it
-forced wide (why_thin): "room", "ball" (the balls it would cost, placeholders too), "time", "cost".
+forced wide (why_thin): "room", "ball" (the balls it would cost, low-priority balls too), "time", "cost".
 
 Issue 186, only with its keys (without them the model is as issue 76 had it, byte for byte): [caps] angles per package
 and [cost] cap_diag (caps.py), [caps] prune (caps.py, how many candidates are kept), [solve] cap_time (the placing
@@ -151,7 +151,7 @@ asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or
 = "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
 capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
 placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`). [caps] backoff = "path" (second
-round, `_caps_path`): one lost ball a round (the real count first, then the placeholders' level on it: `_ghost_count`),
+round, `_caps_path`): one lost ball a round (the high-priority count first, then the low-priority level on it: `_low_count`),
 its culprit by taking placed parts away one at a time, then in pairs (`_culprit`), only that candidate banned and the
 placing model solved again with every other part held; balls pinned to the capacitors' layer keep their exit from the
 start (`_pinned_exits`); the product's rounds name the ball, the culprit, the candidate banned and the parts placed after.
@@ -159,9 +159,9 @@ start (`_pinned_exits`); the product's rounds name the ball, the culprit, the ca
 Issue 196, only with a channel of mode = "one_side" (without one the model is as before, byte for byte): each such
 channel has a 0/1 variable that picks the side; on one side every site's vias of other nets sum to at most it, on the
 other to at most one less it (`_one_side`: the net's own vias at a site are left out of that sum). In the placing
-model and in the main model (and so in the placeholders' level, which is the main model with the real balls fixed).
+model and in the main model (and so in the low-priority level, which is the main model with the high-priority balls fixed).
 After the counting solve (with capacitors: after their back-off) the main model is solved once more (`assign(...,
-small=...)`): every real ball as there, at least as many out as the count had; the small supplies' tracks (the [[track]]
+small=...)`): every high-priority ball as there, at least as many out as the count had; the small supplies' tracks (the [[track]]
 entries with width) in flows of their own on their layers, per class and class width an integral thin flow and one at
 that width: a track starts thin or at its width at a lattice point beside its via, a thin one turns to its width at any
 point inside (conv), and the one at its width passes only strips with no more vias at their sides than that width
@@ -171,23 +171,23 @@ its strips are its own. Joins: join = "ball", two neighbours on one via at a com
 track); "via", the joiner's track to the lead's via (sjn, its strip filled). The objective is the small supplies' alone
 (SMALL_W, lexicographic in effect): tracks thin at the field's edge, then the thin length, then their length. What it
 gives (small_fix: via site, layer, path, where it turns to its width, joins) is fixed (B._small) for the solve with the
-costs, the placeholders' levels and the paths: their via sites and layers pinned, their lattice points and join strips
+costs, the low-priority levels and the paths: their via sites and layers pinned, their lattice points and join strips
 closed to every other track, no other via beside their class width where it would leave no room; the paths take the
 small supplies' paths as flows of their own (small_name). The solve with the costs short of the count: the small level's
-own assignment is kept ("kept": "small"). With placeholders left, their count is solved once more with the small
+own assignment is kept ("kept": "small"). With low-priority balls left, their count is solved once more with the small
 supplies' points open (`_small_blockers`): those that get out only so are listed with the small supplies whose paths
 pass within one step of their via's corners.
-[solve] small_first = "after_count" (issue 188, second round; the placeholders, spare balls among them, count like the
-real balls): after the real balls' count, the real balls and the placeholders are counted together, nothing fixed, the
-real balls' own count held (`floor`): N. The small level then has the placeholders in it too, free to move, each out
-worth SMALL_GHOST (above every small-supply term; a hard row "at least N" gave HiGHS no solution in 300 s, K207); the
+[solve] small_first = "after_count" (issue 188, second round; the low-priority balls count like the
+high-priority balls): after the high-priority balls' count, the high-priority balls and the low-priority balls are counted together, nothing fixed, the
+high-priority balls' own count held (`floor`): N. The small level then has the low-priority balls in it too, free to move, each out
+worth SMALL_LOW (above every small-supply term; a hard row "at least N" gave HiGHS no solution in 300 s, K207); the
 solve with the costs holds them where the small level put them (`hold`: their room is kept), and their own level
 decides them again; its layer solve ([cost] layer) runs at its time limit too (C). Without a small-level solution the
-solve with the costs runs as before (no placeholders in it) and the small supplies are routed like other tracks.
+solve with the costs runs as before (no low-priority balls in it) and the small supplies are routed like other tracks.
 Issue 202, [cost] lane_site (> 0, only with small_first = "must"): in the must level each via site that some must
 track's class width needs free (a strip with room for no via: both its sides; with room for one: one of two that could
 hold a via) has one 0/1 over all layers (_lane_z; a via there excludes it), weighed lane_site times the number of other
-balls with that site among their candidates (lane_weights: real balls, placeholders, supply and ground balls; at least
+balls with that site among their candidates (lane_weights: high-priority balls, low-priority balls, supply and ground balls; at least
 1), so that two must tracks on two layers over one row of sites pay for it once. Objective (LANE_W): tracks thin at the
 field's edge, then the thin length, then the sites, then the length; the record's "lane" (sites held, cost, per must
 track its layer, side and sites). 0: as before.
@@ -205,9 +205,9 @@ pad-layer strip it crosses and closes the site node it passes (data.bone_fx; als
 a class pair's two vias may be two line sites of one kind one pitch apart (data.pair_adjacent). The room each
 corridor position loses (data.corridor_room through room_terms: a 0/1 per row of the position, n / line / s, and per
 pair of rows the loss table needs) costs [cost] corridor per track and layer (_corridor_cost) in the main model, the
-placing model's cost with the capacitors and (PH_ROOM_W) the placeholders' count. A midpoint on a lane's lattice point
+placing model's cost with the capacitors and (PH_ROOM_W) the low-priority count. A midpoint on a lane's lattice point
 or beside a site a lane keeps free takes no via (lane_mids).
-Issue 228: a `late` spare pair is strict like the others (a unit or not at all); a late pair's track from a via on an
+Issue 228: a `late` low-priority pair is strict like the others (a unit or not at all); a late pair's track from a via on an
 empty position's centre may run one step more alone (data.pair_steps) and no track alone passes another centre via's
 lattice point (_pair_units `centres`). The placing model's supply step is solved again without HiGHS's presolve when
 that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE); the "local" back-off's budget counts
@@ -334,12 +334,12 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
-def backoff_action(P, ball, real_lost, keys, seen):
+def backoff_action(P, ball, high_lost, keys, seen):
     """Issue 232 round 3: what the back-off does with the culprits of a lost ball: "penalty" (BEST_EFFORT_PEN of a part
     in the count) for a best-effort small supply's way out the first time each (ball, culprit type) comes up, with
-    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a placeholder, a pair, a culprit type
+    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a low-priority ball, a pair, a culprit type
     already penalised for that ball, or best_effort = "ban": round 2's back-off)."""
-    if P.caps.get("best_effort", "cost") != "cost" or not real_lost:
+    if P.caps.get("best_effort", "cost") != "cost" or not high_lost:
         return "ban"
     if ball.kind != "track" or not getattr(ball, "small", False) or getattr(ball, "must", False):
         return "ban"
@@ -351,7 +351,7 @@ LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, 
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
                         # it wins a tie with another ball for a site, never two balls
-PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' count when it weighs the corridors' room
+PH_ROOM_W = 1.0e4       # issue 226: one low-priority ball out in the low-priority count when it weighs the corridors' room
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
 RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
                         # at its limit short of its bound) is tried once more with this many times its limit
@@ -378,7 +378,7 @@ def _milp_hard(args, limit):
 def cost_bound(P, B):
     """An upper bound of what the cost terms can add up to (so that one ball out always weighs more)."""
     span = (B.ncol + B.nrow + 4) * max(B.px, B.py)
-    movers = [b for b in B.balls.values() if b.kind in ("signal", "track", "placeholder")]
+    movers = [b for b in B.balls.values() if b.kind in ("signal", "track", "low")]
     far = max([math.hypot(B.ncol * B.px, B.nrow * B.py) + math.hypot(*c["target"]) for c in B.classes if c["target"]] or [0.0])
     planes = sum(1 for b in B.balls.values() if b.kind == "plane")
     total = len(movers) * (P.cost["via"] + P.cost["target"] * far + P.cost["length"] * span) + P.cost["share"] * planes / 2
@@ -927,7 +927,7 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
     (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
     _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
     guard found (B.neck_extra: [(net, s, [t...])]) is banned as issue 213 asks: the site s for the net's vias, each t
-    for every other net's (a placeholder's too).
+    for every other net's (a low-priority ball's too).
     Issue 213, second round (A): a capacitor's own ground via does not count: parts {(net, s, t): [candidate vars]} in
     the placing model (the row is own + other <= 1 + the parts with their supply via at s and ground via at t), and
     in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row.
@@ -1026,7 +1026,7 @@ def cap_closed(B, L, p, q):
 
 
 def _path_bans(M, B, z, t):
-    """Issue 232 (the pair guard, K323): the choices of the placeholders' level that the paths could not lay
+    """Issue 232 (the pair guard, K323): the choices of the low-priority level that the paths could not lay
     (B._path_ban, set by _solve_bga's path rounds): ("ball", n, site, L) its via at that site on L (site None: its
     pad-layer exit) switched off; ("pair", p, sp, q, sq, L) the pair's two vias at those sites on L not both (sites
     None: not both on the pad layer)."""
@@ -1087,19 +1087,19 @@ def _wide(M, B, z, w, capacity, fixed, least=None, narrow=False):
     """Issue 178: the wide = "unit" balls in the main model. zt[(ball, site, layer)] (integral, <= z): the ball leaves
     there as a narrow track, at [cost] thin; z - zt (less a join) is its wide track, a unit of the wide flow
     (wide_key: k tracks of every strip it crosses). The counting solve (capacity without `fixed`) has no zt: every such
-    track narrow, as before (the count does not depend on the width). The placeholders' level (`fixed`, its second
-    solve too) counts them narrow (kept wide there, or free in the second solve, they cost the RK3568 SoC a placeholder
+    track narrow, as before (the count does not depend on the width). The low-priority level (`fixed`, its second
+    solve too) counts them narrow (kept wide there, or free in the second solve, they cost the RK3568 SoC a low-priority ball
     and the 600 s limit: K162); the paths make them wide where room is left. jn[(lead, joiner, lead's site, joiner's
     site, layer)] (integral): the joiner's track goes to the lead's via (B.join_cands: their two vias one pitch apart,
-    the strip between them filled) and leaves with the lead's; each ball in one join at most; the placeholders' level
-    keeps the first level's (moving those balls' sites and joins there did not get the RK3568 SoC its placeholder
+    the strip between them filled) and leaves with the lead's; each ball in one join at most; the low-priority level
+    keeps the first level's (moving those balls' sites and joins there did not get the RK3568 SoC its low-priority ball
     back, K162). -> zt, jn (empty without such balls)."""
     zt, jn = {}, {}
     if not any(b.kind == "track" and b.unit for b in B.balls.values()):
         return zt, jn
     F = fixed["balls"] if fixed is not None else None
-    # the counting solve and the placeholders' level: every such track narrow (K162)
-    if not capacity and not narrow:                         # narrow: the fallback of _real (K169)
+    # the counting solve and the low-priority level: every such track narrow (K162)
+    if not capacity and not narrow:                         # narrow: the fallback of _high (K169)
         for (n, s, L), var in list(z.items()):
             b = B.balls[n]
             if b.kind != "track" or not b.unit:
@@ -1162,7 +1162,7 @@ SMALL_W = (1000.0, 5.0, 0.02)   # the small level's objective: per track that re
 SMALL_GAP = 0.01                # the small level's absolute gap (half a mm of track length)
 SMALL_MUST = 100.0              # third round: a must = true track thin at the field's edge weighs this many times more
 SMALL_F_MUST = 100.0            # "guided": a via at a site a must track's class width wants free costs this, another 1
-SMALL_GHOST = 1e5               # "after_count": per placeholder out on the small level (above 100 tracks thin at the edge)
+SMALL_LOW = 1e5               # "after_count": per low-priority ball out on the small level (above 100 tracks thin at the edge)
 SMALL_BIG = 16.0                # a node's most tracks of the other flows (four strips of three and four vias' starts)
 LANE_W = (0.01, 1e-4, 1e-3)     # issue 202, with [cost] lane_site: per unit of lane_site times a site's candidates (a
                                 # few hundred units stay below one strip of thin start, 3.25), per mm of track (below one
@@ -1315,29 +1315,29 @@ def _lane_z(M, acc, v, s):
     return acc["lane_z"][s]
 
 
-def lane_weights(B, must, ghosts=()):
-    """Issue 202: per via site the number of balls other than `must` with that site among their candidates: the real
-    balls, the placeholders (`ghosts`, kind "nc" while the must level runs), the supply and ground balls (their sites,
+def lane_weights(B, must, lows=()):
+    """Issue 202: per via site the number of balls other than `must` with that site among their candidates: the
+    balls, the low-priority balls (`lows`, kind "nc" while the must level runs), the supply and ground balls (their sites,
     else their corners that are not closed)."""
     w = collections.Counter()
     for n, b in B.balls.items():
-        if n in must or (b.kind == "nc" and n not in ghosts):
+        if n in must or (b.kind == "nc" and n not in lows):
             continue
         for s in (b.sites or [s_ for s_ in b.corners() if s_ not in B.closed]):
             w[s] += 1
     return w
 
 
-def _ghost_vars(B, t, z):
-    """Issue 188: the variables of the placeholders' ways out (t, z)."""
-    return {var for n, var in t.items() if B.balls[n].kind == "placeholder"} | \
-           {var for (n, s, L), var in z.items() if B.balls[n].kind == "placeholder"}
+def _low_vars(B, t, z):
+    """Issue 188: the variables of the low-priority balls' ways out (t, z)."""
+    return {var for n, var in t.items() if B.balls[n].kind == "low"} | \
+           {var for (n, s, L), var in z.items() if B.balls[n].kind == "low"}
 
 
 def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, sterms):
-    """Issue 188: the small level solved: at least small["count"] real balls out (the counting solve's number), the
+    """Issue 188: the small level solved: at least small["count"] high-priority balls out (the counting solve's number), the
     objective SMALL_W alone (tracks thin at the field's edge, thin length, length of the small supplies' tracks).
-    -> raw (every real ball's via site and layer, the joins: "join", "join_kind" "ball" | "via") or None, info with
+    -> raw (every high-priority ball's via site and layer, the joins: "join", "join_kind" "ball" | "via") or None, info with
     "small": {"paths": {ball: {"layer", "nodes", "thin" (steps before its class width; None: thin to the edge), "ok"}},
     "thin", "thin_mm", "mm"}."""
     A_, B_, C_ = SMALL_W
@@ -1355,15 +1355,15 @@ def _small_solve(P, B, M, small, limit, t, z, o, a, y, ap, tx, jb, zj, sjn, ster
     for var, ln in sterms["len"]:
         M.obj[var] += C_ * ln
     outs = [(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values())] + [(var, 2.0) for var in zj.values()]
-    gv = _ghost_vars(B, t, z)
-    real = [(var, k) for var, k in outs if var not in gv]
-    M.con(real, float(small["count"]), INF)
+    gv = _low_vars(B, t, z)
+    high = [(var, k) for var, k in outs if var not in gv]
+    M.con(high, float(small["count"]), INF)
     if small.get("total") is not None:
-        # "after_count": the placeholders count above everything the small level weighs (SMALL_GHOST each, more than
+        # "after_count": the low-priority balls count above everything the small level weighs (SMALL_LOW each, more than
         # every small supply thin at the edge), not as a hard row: with "at least N" HiGHS found no solution in 300 s on
         # the RK3568 copy (K207); the result says how many it kept beside N
         for var in gv:
-            M.obj[var] -= SMALL_GHOST
+            M.obj[var] -= SMALL_LOW
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     if x is None:
         return None, info
@@ -1511,7 +1511,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     M = Lp()
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
-    wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / placeholder
+    wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
@@ -1531,12 +1531,12 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             M.con([(ysel[g1, i1], 1.0), (ysel[g2, i2], 1.0)], -INF, 1.0)
     if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part;
         # issue 220 (A1): every via-only ball takes part (not only a rail's), with "at least one" when the count without
-        # capacitors gave it a via (B._wayout, _caps); (A2) so does each real signal ball that count gave a via site, and
-        # each required placeholder the placeholders' count gave one as a gain (WAYOUT_GAIN per ball): the forbid rows
+        # capacitors gave it a via (B._wayout, _caps); (A2) so does each high-priority signal ball that count gave a via site, and
+        # each required low-priority ball the low-priority count gave one as a gain (WAYOUT_GAIN per ball): the forbid rows
         # of _place_caps then keep a part off the last site of any of them
         wo = getattr(B, "_wayout", None) or {}
-        wneed, ghost = set(wo.get("real", ())), set(wo.get("ghost", ()))
-        vneed = (getattr(B, "_via_need", None) or set()) & (wneed | ghost)     # issue 228: a via site held, hard
+        wneed, wlow = set(wo.get("high", ())), set(wo.get("low", ()))
+        vneed = (getattr(B, "_via_need", None) or set()) & (wneed | wlow)     # issue 228: a via site held, hard
         for b in B.balls.values():
             if b.kind == "via":
                 row = []
@@ -1546,13 +1546,13 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                     site_terms[s].append((a[b.name, s], 1.0))
                 if row:
                     M.con(row, 1.0 if b.name in wneed else -INF, 1.0)
-            elif (b.name in wneed and b.kind == "signal") or b.name in ghost:
+            elif (b.name in wneed and b.kind == "signal") or b.name in wlow:
                 row = []
                 for s in b.sites:
                     wv[b.name, s] = M.var(integer=True)
                     row.append((wv[b.name, s], 1.0))
                     site_terms[s].append((wv[b.name, s], 1.0))
-                    if b.name in ghost:
+                    if b.name in wlow:
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed else -INF, 1.0)
@@ -1644,8 +1644,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
             _lazy_hooks(M, caps, cv, set(fix), held)
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
-        M.hold = hold                                        # issue 220: the placeholders' gains, kept in the count
-        M.hold_top = WAYOUT_GAIN * len(ghost)
+        M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
+        M.hold_top = WAYOUT_GAIN * len(wlow)
         if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
             for var, g in hold:
                 M.gain(var, g * P.cost["cap"])
@@ -1698,7 +1698,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     return got, info
 
 
-WAYOUT_GAIN = 100.0     # issue 220: a required placeholder's via site in the placing model's count (a part weighs 1-2)
+WAYOUT_GAIN = 100.0     # issue 220: a required low-priority ball's via site in the placing model's count (a part weighs 1-2)
 LANE_ALT_COST = 2.0     # issue 229: a lane layout other than the plan's first ([cost] units, a part is [cost] cap)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
@@ -1719,7 +1719,7 @@ CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culpri
 ROUND_TIME = 60.0       # issue 186: seconds of each solve of a round's placing model (the other parts held)
 BACKOFF_BUDGET = 2400.0  # issue 186: seconds of the "path" back-off's rounds; past it the nearest parts give way
 LOCAL_BUDGET = 8.0      # issue 186: the "local" back-off (placing included) in [solve] cap_time units
-GHOST_TIME = 2.0        # issue 186: a placeholders' count in the "local" back-off, in cap_time units
+LOW_TIME = 2.0        # issue 186: a low-priority count in the "local" back-off, in cap_time units
 POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
 
 
@@ -1811,7 +1811,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     M.obj = [0.0] * len(M.obj)
     for k in keys:
         M.obj[cv[k]] = -wk[k]
-    hold = getattr(M, "hold", None) or []                   # issue 220: the placeholders' via sites, above every part
+    hold = getattr(M, "hold", None) or []                   # issue 220: the low-priority balls' via sites, above every part
     for var, g in hold:
         M.obj[var] = -g
     saved = {}
@@ -1822,7 +1822,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     steps, best = [], None
     n_of = lambda x: sum(1 for k in keys if x[cv[k]] > 0.5)
     vc_of = lambda x: sum(wk[k] for k in keys if x[cv[k]] > 0.5)     # issue 216: the weighted count (n_of without weights)
-    h_of = lambda x: sum(g for var, g in hold if x[var] > 0.5)      # issue 220: the placeholders kept, as gains
+    h_of = lambda x: sum(g for var, g in hold if x[var] > 0.5)      # issue 220: the low-priority balls kept, as gains
     v_of = lambda x: vc_of(x) + h_of(x)
     weighted = any(w != 1.0 for w in wk.values())
 
@@ -1889,7 +1889,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
                     caps_bound=top if a_bound is None else max(0, min(top, int(math.floor(a_bound - getattr(M, "hold_top", 0.0) + 1e-6)))))
         return None, info
     n, v, hb = n_of(best[0]), vc_of(best[0]), h_of(best[0])
-    if a_bound is not None:                                  # issue 220: the parts' bound with the placeholders kept
+    if a_bound is not None:                                  # issue 220: the parts' bound with the low-priority balls kept
         a_bound -= hb
     bound = top if a_bound is None else int(math.floor(a_bound + 1e-6))     # none from A: the parts that have candidates
     bound = max(n, min(bound, top))                          # (weighted: the weighted bound, no fewer than the plain count)
@@ -1897,7 +1897,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
                                                        a_bound is not None and math.floor(a_bound + 1e-6) <= v + 1e-6)
     M.obj = cost_obj                                         # (B)
     M.con(count, float(v), INF)
-    if hold:                                                 # issue 220: and the placeholders kept
+    if hold:                                                 # issue 220: and the low-priority balls kept
         M.con([(var, 1.0) for var, g in hold], float(sum(1 for var, g in hold if best[0][var] > 0.5)), INF)
     xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True)
     steps.append(dict(ib, step="cost"))
@@ -1985,8 +1985,8 @@ def _lazy_hooks(M, C, cv, forced=(), held=None):
 
 def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
-    net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and placeholders' via variables
-    (a placeholder's net None: every closed site forbids it)."""
+    net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and low-priority balls' via variables
+    (a low-priority ball's net None: every closed site forbids it)."""
     # held: the dog-bones (a ball's own via there), not u (a via of a net is there only with a dog-bone on it; u alone
     # carries no gain of its own, so without this a capacitor would buy a via no ball has)
     wv = wv or {}
@@ -2129,19 +2129,19 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
-    fixed (issue 156, the placeholders' level): {"balls": {ball: {"site", "layer"} or None (left)}, "ties": [[ball,
+    fixed (issue 156, the low-priority level): {"balls": {ball: {"site", "layer"} or None (left)}, "ties": [[ball,
     ball]]}: every ball named keeps that via site and layer (its path may move), the ties are those; the balls not
-    named (the placeholders) are free.
-    least (issue 167, with fixed): {"count": n, "layer": {layer: cost}}: at least n placeholders out, the objective
-    their vias first (each one more than every layer cost together), then [cost] layer per placeholder on that layer.
-    small (issue 188, the small supplies' level): {"count": n}: at least n real balls out, the small supplies' tracks in
+    named (the low-priority balls) are free.
+    least (issue 167, with fixed): {"count": n, "layer": {layer: cost}}: at least n low-priority balls out, the objective
+    their vias first (each one more than every layer cost together), then [cost] layer per low-priority ball on that layer.
+    small (issue 188, the small supplies' level): {"count": n}: at least n high-priority balls out, the small supplies' tracks in
     flows of their own (a thin start, then their class width), each node of a layer theirs alone or the others', the
     objective theirs alone (SMALL_W); info["small"] has their paths. With B._small (that level's result) every small
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity)
-    # issue 226: the placeholders' room solve (placeholders(): a neighbourhood of the counted placeholders, the others
-    # fixed) also weighs the corridors' room, far below one placeholder out. Round 1 had it in every placeholders' count:
+    # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
+    # fixed) also weighs the corridors' room, far below one low-priority ball out. Round 1 had it in every low-priority count:
     # the count stopped at its time limit with 47 of 253 (K283)
     ph_room = bool(capacity and fixed is not None and fixed.get("room") and least is None and small is None and fmin is None and
                    corridor_bound(P, B, P.cost.get("corridor", 0.0)))
@@ -2191,7 +2191,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(zs + [(y[b.name, s], -1.0)], -INF, 0.0)
             if b.name not in defer:                          # issue 188: a join on one via: _small_rows' row
                 M.con(row, 1.0, 1.0)
-        elif b.kind in ("signal", "placeholder"):
+        elif b.kind in ("signal", "low"):
             row = []
             if pad in b.layers:
                 t[b.name] = M.var(integer=True, gain=W)
@@ -2279,10 +2279,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         _corridor_cost(M, B, lambda s_: [(v[s_], 1.0)] if s_ in v else [], P.cost["corridor"] if ph_room else w.get("corridor", 0.0))
 
     # issue 160: a pair as one unit, in the solve with the costs (a pair that does not costs [cost] split); the
-    # placeholders' level (fixed) keeps the units of the first level, as hard ones
+    # low-priority level (fixed) keeps the units of the first level, as hard ones
     hard = [tuple(pq) for pq in fixed.get("coupled", [])] if fixed is not None else []
     soft = [] if (capacity or fixed is not None or smode) else [pq for pq in B.pairs if pair_ready(B, *pq)]
-    # issue 222: the placeholders' level (fixed): a pair of spare balls of a class leaves as a unit or not at all
+    # issue 222: the low-priority level (fixed): a low-priority pair of a class leaves as a unit or not at all
     strict = [pq for pq in B.pairs if pair_strict(B, *pq)] if fixed is not None and not smode else []
     units = {}
     for L in B.layers:
@@ -2570,14 +2570,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(tp + tq, 0.0, 0.0)
     _pair_vias(M, B, z, w, least is not None)                # issue 222: a class pair's two vias on adjacent sites
 
-    if fixed is not None:                                    # issue 156: the real balls as the first level left them
+    if fixed is not None:                                    # issue 156: the high-priority balls as the first level left them
         F = fixed["balls"]
         site_of = lambda n: tuple(F[n]["site"]) if F.get(n) and F[n].get("site") else None
         layer_of = lambda n: F[n].get("layer") if F.get(n) else None
 
         def pin(var, on):
             M.lb[var] = M.ub[var] = 1.0 if on else 0.0
-        free_ = fixed.get("move") or set()                   # issue 211 round 4: plane balls the placeholders may move
+        free_ = fixed.get("move") or set()                   # issue 211 round 4: plane balls the low-priority balls may move
         for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
             if n in F and n not in free_:
                 pin(var, site_of(n) == s)
@@ -2625,7 +2625,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for m_ in sorted(lane_mids(B, sfix)) if not sfix.get("open") else ():
             if m_ in v:                                      # issue 226: a corridor midpoint on a lane or by its free site
                 M.ub[v[m_]] = 0.0
-    if hold:                                                 # issue 188 "after_count": the placeholders where the small
+    if hold:                                                 # issue 188 "after_count": the low-priority balls where the small
         for n, var in t.items():                             # level left them (the solve with the costs keeps their room)
             if n in hold:
                 M.lb[var] = M.ub[var] = 1.0 if (hold[n] or {}).get("layer") == pad else 0.0
@@ -2633,9 +2633,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if n in hold:
                 r_ = hold[n] or {}
                 M.lb[var] = M.ub[var] = 1.0 if r_.get("layer") == L and tuple(r_.get("site") or ()) == s else 0.0
-    if floor:                                                # issue 188 "after_count": the real balls' count kept
-        gv = _ghost_vars(B, t, z)
-        M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values()) if var not in gv], float(floor["real"]), INF)
+    if floor:                                                # issue 188 "after_count": the high-priority balls' count kept
+        gv = _low_vars(B, t, z)
+        M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values()) if var not in gv], float(floor["high"]), INF)
     if fmin is not None:                                     # issue 188 "guided": the count held, the fewest vias at the
         M.obj = [0.0] * len(M.obj)                           # sites the small supplies' class width wants free
         M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values())], float(fmin["count"]), INF)
@@ -2647,33 +2647,33 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
     if ph_room:                                              # issue 226: the room itself (whole tracks), the count above it
         gap = 0.5
-    if least is not None:                                    # issue 167: the placeholders' second solve
+    if least is not None:                                    # issue 167: the low-priority second solve
         lay = least["layer"]
-        ghost_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "placeholder"]
-        ghost_z = [(var, lay.get(L, 0.0)) for (n, s, L), var in z.items() if B.balls[n].kind == "placeholder"]
-        rings = least.get("ring") or []                      # issue 169: a placeholder via's weight by its ring
-        ring_of = {var: B.ring(B.balls[n].c, B.balls[n].r) for (n, s, L), var in z.items() if B.balls[n].kind == "placeholder"}
+        low_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "low"]
+        low_z = [(var, lay.get(L, 0.0)) for (n, s, L), var in z.items() if B.balls[n].kind == "low"]
+        rings = least.get("ring") or []                      # issue 169: a low-priority via's weight by its ring
+        ring_of = {var: B.ring(B.balls[n].c, B.balls[n].r) for (n, s, L), var in z.items() if B.balls[n].kind == "low"}
         rw = lambda var: rings[ring_of[var] - 1] if ring_of[var] <= len(rings) else 1.0
         per = max(list(lay.values()) + [0.0])
-        VW = 1.0 + per * sum(1 for b in B.balls.values() if b.kind == "placeholder")
+        VW = 1.0 + per * sum(1 for b in B.balls.values() if b.kind == "low")
         M.obj = [0.0] * len(M.obj)
-        for var, c in ghost_t:
+        for var, c in low_t:
             M.obj[var] = c
-        for n in least.get("dear_pad") or ():                # issue 211 round 4: a starved placeholder (_ghost_room)
+        for n in least.get("dear_pad") or ():                # issue 211 round 4: a starved low-priority ball (_low_room)
             if n in t:                                       # leaves by a via where one can be had
                 M.obj[t[n]] = VW * max([1.0] + [float(x) for x in rings]) + per + 1.0
-        for var, c in ghost_z:
+        for var, c in low_z:
             M.obj[var] = VW * rw(var) + c
         for var in getattr(M, "pair_line", ()):              # issue 222: a pair's vias not in line, below a via
             M.obj[var] = 1.0
-        M.con([(var, 1.0) for var, _ in ghost_t + ghost_z], float(least["count"]), INF)
-        if least.get("fix") is not None:                     # issue 169: the placeholders as the second solve left them,
+        M.con([(var, 1.0) for var, _ in low_t + low_z], float(least["count"]), INF)
+        if least.get("fix") is not None:                     # issue 169: the low-priority balls as the second solve left them,
             F2 = least["fix"]                                # then as many ties as they leave (one each)
             for n, var in t.items():
-                if B.balls[n].kind == "placeholder":
+                if B.balls[n].kind == "low":
                     M.lb[var] = M.ub[var] = 1.0 if F2.get(n, {}).get("layer") == pad else 0.0
             for (n, s_, L), var in z.items():
-                if B.balls[n].kind == "placeholder":
+                if B.balls[n].kind == "low":
                     on = F2.get(n, {}).get("layer") == L and tuple(F2[n].get("site") or ()) == s_
                     M.lb[var] = M.ub[var] = 1.0 if on else 0.0
             M.obj = [0.0] * len(M.obj)
@@ -2688,10 +2688,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
         raw = {}
         for n, var in t.items():
-            if x[var] > 0.5 and B.balls[n].kind == "placeholder":
+            if x[var] > 0.5 and B.balls[n].kind == "low":
                 raw[n] = {"site": None, "layer": pad}
         for (n, s, L), var in z.items():
-            if x[var] > 0.5 and B.balls[n].kind == "placeholder":
+            if x[var] > 0.5 and B.balls[n].kind == "low":
                 raw[n] = {"site": list(s), "layer": L}
         moved_ = (fixed or {}).get("move") or set()          # issue 211 round 4: the plane balls it may move
         for (n, s), var in list(a.items()) + list(ap.items()):
@@ -2731,7 +2731,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     info["out"] = movers
     if "bound" in info:                                      # no solution has more balls out than this
         slack = (corridor_bound(P, B, P.cost["corridor"]) if ph_room else 0.0) if capacity else cost_bound(P, B)
-        slack -= VNEED_GAIN * W * sum(1 for n in vneed if n in B.balls and B.balls[n].kind in ("signal", "placeholder"))   # issue 228
+        slack -= VNEED_GAIN * W * sum(1 for n in vneed if n in B.balls and B.balls[n].kind in ("signal", "low"))   # issue 228
         info["bound_out"] = movers if info["status"] == 0 else int(math.floor((info["bound"] + slack) / W + 1e-6))
     return raw, info
 
@@ -2755,7 +2755,7 @@ def route(P, B, raw, ties=(), coupled=()):
     and {ball: side} of the pairs that have a flow of their own, {layer: {P ball: unit}} the pairs that leave as one
     unit and [pairs] whose unit crossed another track or flipped when laid out, left as two tracks (issue 160).
     ties: the chosen ties [[ball, ball]], whose strips no pad-layer track passes (issue 153);
-    coupled: the pairs the assignment left as units (kept as such far above the placeholders; the other pairs become
+    coupled: the pairs the assignment left as units (kept as such far above the low-priority balls; the other pairs become
     units where that costs less than [cost] split).
 
     A pair leaves by one side. The flow of a class does not know pairs: the two tracks of one may part round a corner
@@ -2793,12 +2793,12 @@ def route(P, B, raw, ties=(), coupled=()):
     flows, sinks, start, lost, own, side_of, units, crossed = {}, {}, {}, [], {}, {}, {}, set()
     reasons = {}
     hard = {tuple(pq) for pq in coupled}
-    # issue 178: the tracks the assignment left wide stay so above the placeholders (with placeholders the first
+    # issue 178: the tracks the assignment left wide stay so above the low-priority balls (with low-priority balls the first
     # level's choice is not kept: their level counts every such track narrow, the paths then make it wide where that
-    # costs less than [cost] thin, a placeholder weighing more); its joins' strips are closed, a joined ball has no path
+    # costs less than [cost] thin, a low-priority ball weighing more); its joins' strips are closed, a joined ball has no path
     # of its own (its track is the lead's)
-    ghosts_ = any(b.kind == "placeholder" for b in B.balls.values())
-    B._wide_hard = set() if ghosts_ else {n for n, r in raw.items() if r.get("wide")}
+    lows_ = any(b.kind == "low" for b in B.balls.values())
+    B._wide_hard = set() if lows_ else {n for n, r in raw.items() if r.get("wide")}
     B._jblock, B._jside = collections.defaultdict(set), collections.defaultdict(set)
     for n, r in raw.items():
         if r.get("join"):
@@ -2870,8 +2870,8 @@ def route(P, B, raw, ties=(), coupled=()):
             # Issue 220 (round 3): a cell that still does not draw is tightened again (the tracks through it now less
             # one; before, it was dropped after its first row and the layer accepted with the jam: K276); after
             # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
-            # every placeholder and kept unit, below a real ball) and the cells are `stuck` (_solve_bga gives them to
-            # the placeholders' level as hard rows); still jammed after the hard rounds: route.jams
+            # every low-priority ball and kept unit, below a high-priority ball) and the cells are `stuck` (_solve_bga gives them to
+            # the low-priority level as hard rows); still jammed after the hard rounds: route.jams
             got_j = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
             tighter = {n: k for n, k in got_j.items() if k < jam.get(n, INF)}
             if tighter and jam_r < JAM_ROUNDS * (2 if jam_cost == JAM_HARD else 1):
@@ -2967,7 +2967,7 @@ def route(P, B, raw, ties=(), coupled=()):
 def why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam=None):
     """Issue 178: why the wide = "unit" ball n leaves layer L narrow: the layer solved again with its track forced wide
     (the via sites and layers as they are). -> {"why": "room" (no wide way out with these vias), "ball" (it would cost
-    the balls named, placeholders too: "balls"), "time" (the path model stopped at its time limit), "cell" (its wide
+    the balls named, low-priority balls too: "balls"), "time" (the path model stopped at its time limit), "cell" (its wide
     way passes a cell the geometry step does not draw: cell_jams), "cost" (a wide way exists at no ball's expense; the
     costs chose the narrow one); "cross" (route: laid out, it crossed another track) comes from route itself}."""
     got = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, jam=jam, force_wide=n)
@@ -3018,7 +3018,7 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, here)
     if not got:
         return {}
-    # "plan": False (issue 173): the lanes as the model counts them, not kept off the placeholders' planned vias (the
+    # "plan": False (issue 173): the lanes as the model counts them, not kept off the low-priority balls' planned vias (the
     # assignment's results stay as they were); "space_first": False (issue 175): the lanes without the wide ones, as
     # the model counts the strips (track + clearance), so that the cells judged here are the ones they were; "shift":
     # False (issue 177): no lane moved for a width; "pair_one": False (issue 181): the pairs' lanes and pitch as before
@@ -3083,16 +3083,16 @@ def _cell_rows(M, B, L, f, src, wts, wkeys):
 
 JAM_ROUNDS = 4          # issue 164: at most so many rounds of cells that do not draw, per layer
 JAM_COST = 5000.0       # per track more through such a cell than it had less one: far below a ball, above a split
-JAM_HARD = 6.0e5        # issue 220 (round 3): the same once the soft rounds have not cleared it: above a placeholder
-                        # (1e6 / (1 + placeholders), < 5e5 with one) and a kept unit (0.5e6 / (1 + n) < 2.5e5 each),
-                        # below a real ball (1e6)
+JAM_HARD = 6.0e5        # issue 220 (round 3): the same once the soft rounds have not cleared it: above a low-priority ball
+                        # (1e6 / (1 + low-priority balls), < 5e5 with one) and a kept unit (0.5e6 / (1 + n) < 2.5e5 each),
+                        # below a high-priority ball (1e6)
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
                  ban=frozenset(), force=None, jam=None, force_wide=None, jam_cost=JAM_COST):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
-    `hard`: the pairs kept as units (above the placeholders); `nounit`: pairs that leave as two tracks (a unit of
+    `hard`: the pairs kept as units (above the low-priority balls); `nounit`: pairs that leave as two tracks (a unit of
     theirs crossed another track or did not stay side by side when laid out); `block` (issue 164): {(P ball, node)} a
     node no other track may pass when that pair leaves as a unit (it crossed one there when laid out); `ban`:
     {(P ball, (a, b))} a strip that pair's unit may not take (it turned back within one cell there); `force`: a pair
@@ -3100,7 +3100,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     `jam` {node: tracks}: a cell the geometry step could not draw (cell_jams), each track more through it costs JAM_COST.
     Issue 178: a [[track]] wide = "unit" ball leaves wide (its class's wide flow, wide_key: k tracks of every strip)
     or narrow at [cost] thin; one the assignment left wide (B._wide_hard) narrow only at the price of a kept pair unit
-    (above every placeholder); the strips the assignment's joins fill (B._jblock) are closed; `force_wide`: a ball
+    (above every low-priority ball); the strips the assignment's joins fill (B._jblock) are closed; `force_wide`: a ball
     that must leave wide (why_thin; no solution -> None)."""
     M = Lp()
     key_of = {}
@@ -3125,11 +3125,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     hard_w = [n for n in unit_w if n in getattr(B, "_wide_hard", ())]
     wkeys = sorted({wide_key(B.balls[n]) for n in unit_w})
     jblock = getattr(B, "_jblock", {}).get(L, set())
-    # a ball without a path costs 1e6; a placeholder (issue 156) less than that over all of them: never a real ball
-    # for any number of placeholders. Issue 160: a pair the assignment left as a unit is kept so above all the
-    # placeholders (each such pair worth less than a ball over all of them); issue 178: so is a track it left wide
+    # a ball without a path costs 1e6; a low-priority ball (issue 156) less than that over all of them: never a high-priority ball
+    # for any number of low-priority balls. Issue 160: a pair the assignment left as a unit is kept so above all the
+    # low-priority balls (each such pair worth less than a ball over all of them); issue 178: so is a track it left wide
     keep = 0.5e6 / (1 + n_hard + len(hard_w))
-    ghost = (keep if n_hard or hard_w else 1e6) / (1 + sum(1 for n in movers if B.balls[n].kind == "placeholder"))
+    low_w = (keep if n_hard or hard_w else 1e6) / (1 + sum(1 for n in movers if B.balls[n].kind == "low"))
     nodes_of = {}
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' nodes and join strips
     blk = sfix["nodes"].get(L, set()) if sfix else set()
@@ -3155,7 +3155,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     wentry = {}
     for n in movers:
         b = B.balls[n]
-        slack[n] = M.var(integer=True, gain=-(ghost if b.kind == "placeholder" else 1e6))
+        slack[n] = M.var(integer=True, gain=-(low_w if b.kind == "low" else 1e6))
         row = [(slack[n], 1.0)]
         for q in nodes_of[n]:
             x = M.var(integer=True)
@@ -3348,7 +3348,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 
 # ---------------------------------------------------------------------------------------------------- one BGA
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
-CELL_ROUNDS = 2       # issue 220 (round 3): the placeholders' level and the paths again with the cells that did not draw
+CELL_ROUNDS = 2       # issue 220 (round 3): the low-priority level and the paths again with the cells that did not draw
 NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
 PATH_ROUNDS = 2       # issue 232 (K323): the default of [solve] path_rounds (data.SOLVE)
 
@@ -3365,20 +3365,20 @@ def _window(B, n, R):
     return out
 
 
-def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=None):
-    """Issue 232 (K323, K324): the placeholders' level counts in strips and lets its class flows be fractional; the
-    paths lay whole tracks and pair units, so an assignment the level counts out (r4: three spare pairs and a ground
-    via south of MIPI_DSI_TX1_D1 on L6) can lose a pair or a placeholder in the paths ("as a unit, room") although
-    another optimum of the same level keeps it. For a placeholder the paths lost while the level had it out, [solve]
+def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
+    """Issue 232 (K323, K324): the low-priority level counts in strips and lets its class flows be fractional; the
+    paths lay whole tracks and pair units, so an assignment the level counts out (r4: three low-priority pairs and a ground
+    via south of MIPI_DSI_TX1_D1 on L6) can lose a pair or a low-priority ball in the paths ("as a unit, room") although
+    another optimum of the same level keeps it. For a low-priority ball the paths lost while the level had it out, [solve]
     path_fix = "window" (K324) makes every flow of the level integral within [solve] path_window pitches of its ball
     on each layer it may use (B._int_win, _flows; the windows add up over the rounds), so the level either lays it in
     whole tracks or counts it out honestly; a ball lost again inside its window, and every one with path_fix = "ban"
     (K323), is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
     _path_bans). The level and the paths are solved again, at most [solve] path_rounds times; a round is kept when it
-    loses fewer real balls in the paths, then leaves fewer strict pairs, then fewer placeholders, then fewer cells
+    loses fewer high-priority balls in the paths, then leaves fewer strict pairs, then fewer low-priority balls, then fewer cells
     (else the best one stands and its paths are laid again). best: _solve_bga's (raw, level2, ties, got, cell limits,
     score, stuck, jams). -> best, the rounds' record ([] when there was nothing to do)."""
-    if not has_ghosts:
+    if not has_lows:
         return best, []
     n_rounds = int(P.solve.get("path_rounds", PATH_ROUNDS))
     mode, R = P.solve.get("path_fix", "ban"), int(P.solve.get("path_window", 3))
@@ -3386,20 +3386,20 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
     won = getattr(B, "_win_balls", None) or set()
     B._win_balls = won
     mate = {x: (p, q) for p, q in B.pairs if pair_strict(B, p, q) for x in (p, q)}
-    ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
+    lows = [n for n, b in B.balls.items() if b.kind == "low"]
 
     def score(raw_, lost_):
         gone = set(lost_)
         out_ = lambda n: n not in gone and (raw_.get(n) or {}).get("layer")
-        return (sum(1 for n in gone if B.balls[n].kind != "placeholder"),
+        return (sum(1 for n in gone if B.balls[n].kind != "low"),
                 sum(1 for pq in set(mate.values()) if not (out_(pq[0]) and out_(pq[1]))),
-                sum(1 for n in ghosts if not out_(n)),
+                sum(1 for n in lows if not out_(n)),
                 sum(len(c) for c in route.jams.values()))
     rounds = []
     cur, best_sc = best, score(best[0], best[3][3])
     for pr in range(1, n_rounds + 1):
         raw_c, lost_c = cur[0], cur[3][3]
-        lostp = [n for n in lost_c if B.balls[n].kind == "placeholder" and (raw_c.get(n) or {}).get("layer")]
+        lostp = [n for n in lost_c if B.balls[n].kind == "low" and (raw_c.get(n) or {}).get("layer")]
         new, seen, wins = [], set(), []
         site_of = lambda n: tuple(raw_c[n]["site"]) if raw_c[n].get("site") else None
         for n in lostp:
@@ -3429,9 +3429,9 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
             if x[0] == "ball" and x[2] is None and x[3] == B.pad_layer:      # corners' plane vias may move, _need_room)
                 B._via_need = set(getattr(B, "_via_need", None) or ()) | {x[1]}
         t_r = time.time()
-        raw_n, level2_n = ghost_level()
+        raw_n, level2_n = low_level()
         ties_n = level2_n.pop("ties") if "ties" in level2_n else rec.get("ties", [])
-        gave = _parts_give(P, B, rec, kept, raw_n, level2_n, ghost_level,
+        gave = _parts_give(P, B, rec, kept, raw_n, level2_n, low_level,
                            [x[1] for x in new if x[0] == "ball" and x[2] is None and x[3] == B.pad_layer
                             and not (raw_n.get(x[1]) or {}).get("layer")])
         if gave.get("level"):                                # K325: a part gave way: its level
@@ -3441,7 +3441,7 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
         got_n = route(P, B, raw_n, ties_n, coupled)
         sc = score(raw_n, got_n[3])
         row = {"round": pr, "banned": [list(x) for x in new], "windows": wins, "parts_gave": gave or None,
-               "window_nodes": sum(len(v) for v in B._int_win.values()), "placeholders_out": level2_n["out"],
+               "window_nodes": sum(len(v) for v in B._int_win.values()), "low_out": level2_n["out"],
                "level": {k: level2_n.get(k) for k in ("vars", "cons", "seconds", "status", "bound")},
                "lost": sorted(got_n[3]), "score": list(sc), "seconds": round(time.time() - t_r, 1)}
         rounds.append(row)
@@ -3459,13 +3459,13 @@ def _path_rounds(P, B, best, ghost_level, rec, coupled, nf, has_ghosts, kept=Non
 PARTS_GIVE = 3          # issue 232 (K325): the parts tried one by one for a ball the paths' rounds put off the pad layer
 
 
-def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
-    """Issue 232 (K325): placeholders rank above parts. A placeholder the paths lost on the pad layer (behind pair
+def _parts_give(P, B, rec, kept, raw, level2, low_level, balls):
+    """Issue 232 (K325): low-priority balls rank above parts. A low-priority ball the paths lost on the pad layer (behind pair
     units, K288) is put off it by the path rounds (a ban and a via need); when the level then leaves it, the placed
     parts within 2.5 pitches of it are tried, cheapest and nearest first, at most PARTS_GIVE of them one at a time and
-    then the nearest ones together: with that part (those parts) taken away, does the placeholders' level (every
-    placeholder free, the real balls as they are, the ball's corners' plane vias free to move) get it out by a via with
-    no fewer placeholders out than now? The first that frees it gives way (rec["caps"]: out of "chosen", into "given";
+    then the nearest ones together: with that part (those parts) taken away, does the low-priority level (every
+    low-priority ball free, the high-priority balls as they are, the ball's corners' plane vias free to move) get it out by a via with
+    no fewer low-priority balls out than now? The first that frees it gives way (rec["caps"]: out of "chosen", into "given";
     B.cap_fix again). -> {ball: {"removed": [refs], "tried": n, "proof": "the level leaves it with all of [refs]
     removed" when none frees it}, "removed": [candidates], "level": (raw, level2) of the part's level when any gave
     way}."""
@@ -3491,7 +3491,7 @@ def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
             keep_fix = B.cap_fix
             B.cap_fix = cap_fix(C, [k for k in chosen if k not in ks])
             try:
-                raw2, lv2 = ghost_level()
+                raw2, lv2 = low_level()
             finally:
                 B.cap_fix = keep_fix
             if (raw2.get(n) or {}).get("layer") and lv2.get("out", 0) > n_out:
@@ -3519,7 +3519,7 @@ def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
             far = frees(set(chosen))
             out.pop("level", None)
             out[n] = {"removed": [], "tried": tried,
-                      "proof": ("the placeholders' level leaves it with all of %s removed, and with every part removed"
+                      "proof": ("the low-priority level leaves it with all of %s removed, and with every part removed"
                                 % " ".join(refs.get(k, str(k)) for k in near)) if not far else None,
                       "far": ("out only with every part removed (none within 2.5 pitches frees it: %s)"
                               % " ".join(refs.get(k, str(k)) for k in near)) if far else None}
@@ -3538,29 +3538,29 @@ def _parts_give(P, B, rec, kept, raw, level2, ghost_level, balls):
 
 
 def _pair_guard(P, B, raw, lost):
-    """Issue 232 (K323): after the parts, no real ball and no pair that the counts before the parts had out may be
-    missing (real balls and pairs > supplies > placeholders > parts). B._pre_parts (set by _caps_path): {"real", "ghosts"}
+    """Issue 232 (K323): after the parts, no high-priority ball and no pair that the counts before the parts had out may be
+    missing (high-priority balls and pairs > supplies > low-priority balls > parts). B._pre_parts (set by _caps_path): {"high", "low"}
     out before the parts. Missing any: the assign step stops (data.FanError, exit 2) unless [solve] unknown = "go",
-    which returns them listed ({"real": [...], "pairs": [[p, q]]}, the product's check then fails); None when nothing
+    which returns them listed ({"high": [...], "pairs": [[p, q]]}, the product's check then fails); None when nothing
     is missing or the BGA has no parts."""
     pre = getattr(B, "_pre_parts", None)
     if not pre:
         return None
     gone = set(lost)
     out_ = lambda n: n not in gone and bool((raw.get(n) or {}).get("layer") or (B.balls[n].kind == "via" and (raw.get(n) or {}).get("site")))
-    had = pre["real"] | pre["ghosts"]
-    real = sorted((n for n in pre["real"] if not out_(n)), key=lambda n: (B.balls[n].r, B.balls[n].c))
+    had = pre["high"] | pre["low"]
+    high = sorted((n for n in pre["high"] if not out_(n)), key=lambda n: (B.balls[n].r, B.balls[n].c))
     pairs = [list(pq) for pq in B.pairs if pq[0] in had and pq[1] in had and not (out_(pq[0]) and out_(pq[1]))]
-    if not real and not pairs:
+    if not high and not pairs:
         return None
-    what = "; ".join(x for x in ("real balls %s" % " ".join(real) if real else "",
+    what = "; ".join(x for x in ("high-priority balls %s" % " ".join(high) if high else "",
                                  "pairs %s" % ", ".join("%s (%s / %s)" % (B.pair_base.get(p, p), p, q) for p, q in pairs) if pairs else "") if x)
     if P.solve.get("unknown", "stop") != "go":
         raise data.FanError("%s: the counts before the parts had out what the result now misses: %s (model._pair_guard, "
-                            "K323: a real ball or a pair is never lost to a part or to the paths; [solve] unknown = \"go\" "
+                            "K323: a high-priority ball or a pair is never lost to a part or to the paths; [solve] unknown = \"go\" "
                             "goes on, listed as a failure)" % (B.ref, what))
     _say("guard: missing %s ([solve] unknown = \"go\")" % what)
-    return {"real": real, "pairs": pairs}
+    return {"high": high, "pairs": pairs}
 
 
 def solve_bga(P, B, share_mode, limit, capacity):
@@ -3579,7 +3579,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         return _solve_bga(P, B, share_mode, limit, capacity)
     rounds, nf = [], len(FAULTS)
     best = None
-    worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["placeholders"]["of"] - o["placeholders"]["out"] if o.get("placeholders") else 0),
+    worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["low"]["of"] - o["low"]["out"] if o.get("low") else 0),
                        len(o.get("caps", {}).get("not", [])))            # a required no-net ball counts as a ball
     while True:
         t0 = time.time()
@@ -3671,14 +3671,14 @@ def _neck_low(B, raw):
 
 
 def _solve_bga(P, B, share_mode, limit, capacity):
-    """One BGA. With placeholders (unconnected = "plan", issue 156) in two levels: first the real balls as if there
+    """One BGA. With low-priority balls (issue 156; issue 234: named by the data) in two levels: first the high-priority balls as if there
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
-    the placeholders alone with every real ball's via site, layer and ties fixed (`placeholders`)."""
+    the low-priority balls alone with every high-priority ball's via site, layer and ties fixed (`low_batch`)."""
     B.cap_fix, B.cap_cands = None, None
     B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
-    B._least_dead = False                                         # issue 228: see placeholders()
+    B._least_dead = False                                         # issue 228: see low_batch()
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
     B._int_win, B._win_balls = {}, set()                          # ... (K324): their windows of whole tracks
@@ -3687,26 +3687,26 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
-    ghosts = [b for b in B.balls.values() if b.kind == "placeholder"]
-    B._ghost_names = [b.name for b in ghosts]                # issue 188 "after_count": _real counts them in again
-    B._ghosts = [b.name for b in ghosts]                    # issue 186: the back-off "path" counts them
-    for b in ghosts:
+    lows = [b for b in B.balls.values() if b.kind == "low"]
+    B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
+    B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
+    for b in lows:
         b.kind = "nc"
     try:
-        raw, rec, kept = _real(P, B, share_mode, limit, capacity)
+        raw, rec, kept = _high(P, B, share_mode, limit, capacity)
     finally:
-        for b in ghosts:
-            b.kind = "placeholder"
+        for b in lows:
+            b.kind = "low"
     passes = kept["passes"]
     level2 = None
-    raw_real = raw
+    raw_high = raw
 
-    def ghost_level():
-        """The placeholders' level on raw_real (issue 156 and its later rounds). -> raw, level2."""
-        raw, level2 = placeholders(P, B, raw_real, rec, kept, limit)
-        more = _ghost_more(P, B, raw_real, raw, level2)
+    def low_level():
+        """The low-priority level on raw_high (issue 156 and its later rounds). -> raw, level2."""
+        raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
+        more = _low_more(P, B, raw_high, raw, level2)
         if more:                                             # issue 211 round 4: once more with the plane vias at the
-            raw2_, level2_ = placeholders(P, B, raw_real, rec, kept, limit, more)        # corners of those left free
+            raw2_, level2_ = low_batch(P, B, raw_high, rec, kept, limit, more)        # corners of those left free
             level2_["again"] = {"more": more, "out": [level2["out"], level2_["out"]]}
             if level2_["out"] > level2["out"]:
                 raw, level2 = raw2_, level2_
@@ -3716,10 +3716,10 @@ def _solve_bga(P, B, share_mode, limit, capacity):
             level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)      # issue 188: which small supply holds them
         R_ = getattr(B, "_lane_record", None)
         if getattr(B, "_small", None) and R_ is not None and B._small.get("free") is not None:
-            # issue 211 (round 2): a placeholder held back by best-effort lanes: those lanes run thin near it, the next
-            # round release them; the real balls stay as they are (a released ball keeps its via and layer)
+            # issue 211 (round 2): a low-priority ball held back by best-effort lanes: those lanes run thin near it, the next
+            # round release them; the high-priority balls stay as they are (a released ball keeps its via and layer)
             fix_, tried, gave = B._small, set(), []
-            for rnd in range(LANE_GHOST_ROUNDS):
+            for rnd in range(LANE_LOW_ROUNDS):
                 by = (level2.get("small") or {}).get("by") or {}
                 if level2["out"] == level2["of"] or not by:
                     break
@@ -3728,56 +3728,56 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                 for gh, holders in sorted(by.items(), key=lambda kv: (len(kv[0]), kv[0])):
                     at = (B.balls[gh].c, B.balls[gh].r)
                     for g in sorted({fix_["groups"][m] for m in holders if m in fix_["groups"]} - must_g):
-                        if (gh, g) not in tried and lanes.thin_out(fix_, R_, g, at, LANE_REACH, [gh], "a placeholder held back"):
+                        if (gh, g) not in tried and lanes.thin_out(fix_, R_, g, at, LANE_REACH, [gh], "a low-priority ball held back"):
                             tried.add((gh, g))
                             n_ += 1
                         else:
-                            n_ += len(lanes.release(fix_, R_, g, [gh], "a placeholder held back"))
+                            n_ += len(lanes.release(fix_, R_, g, [gh], "a low-priority ball held back"))
                 if not n_:
                     break
-                raw, level2 = placeholders(P, B, raw_real, rec, kept, limit)
+                raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
                 gave.append({"round": rnd, "out": level2["out"], "changed": n_})
-                _say("placeholders round %d: %d / %d out after %d changes" % (rnd, level2["out"], level2["of"], n_))
+                _say("low-priority balls round %d: %d / %d out after %d changes" % (rnd, level2["out"], level2["of"], n_))
                 if level2["out"] < level2["of"]:
                     level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
             if gave:
                 level2["lanes_gave"] = gave
         return raw, level2
-    if ghosts:
-        raw, level2 = ghost_level()
+    if lows:
+        raw, level2 = low_level()
     ties = rec.get("ties", [])
-    if level2 is not None and "ties" in level2:              # issue 169: the ties as the placeholders' level left them
+    if level2 is not None and "ties" in level2:              # issue 169: the ties as the low-priority level left them
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
-    # a placeholder or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
-    # B._cell_lim) and the placeholders' level and the paths are solved again, at most CELL_ROUNDS times; a round is
-    # kept when it has fewer cells left, then fewer real balls lost, then more placeholders out (else the one before
+    # a low-priority ball or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
+    # B._cell_lim) and the low-priority level and the paths are solved again, at most CELL_ROUNDS times; a round is
+    # kept when it has fewer cells left, then fewer high-priority balls lost, then more low-priority balls out (else the one before
     # stands and its paths are laid again)
     lim_at = lambda: {L: dict(c) for L, c in B._cell_lim.items()}
     score = lambda lv, g: (sum(len(c) for c in route.jams.values()),
-                           sum(1 for n in g[3] if B.balls[n].kind != "placeholder"),
-                           -((lv["out"] if lv else 0) - sum(1 for n in g[3] if B.balls[n].kind == "placeholder")))
+                           sum(1 for n in g[3] if B.balls[n].kind != "low"),
+                           -((lv["out"] if lv else 0) - sum(1 for n in g[3] if B.balls[n].kind == "low")))
     note = lambda r_: {L: [[list(n), k] for n, k in sorted(c.items())] for L, c in r_.items()}
     best = (raw, level2, ties, got, lim_at(), score(level2, got), dict(route.stuck), dict(route.jams))
     cells = [{"round": 0, "stuck": note(route.stuck), "jams": note(route.jams), "score": list(best[5])}]
     for cr in range(1, CELL_ROUNDS + 1):
-        g_lost = [n for n in best[3][3] if B.balls[n].kind == "placeholder"]
-        if not ghosts or not best[6] or not (g_lost or best[7]):
+        g_lost = [n for n in best[3][3] if B.balls[n].kind == "low"]
+        if not lows or not best[6] or not (g_lost or best[7]):
             break
         for L, c in best[6].items():
             for n, k in c.items():
                 B._cell_lim.setdefault(L, {})[n] = min(k, B._cell_lim.get(L, {}).get(n, INF))
-        raw_c, level2_c = ghost_level()
+        raw_c, level2_c = low_level()
         ties_c = level2_c.pop("ties") if "ties" in level2_c else rec.get("ties", [])
         del FAULTS[nf:]
         got_c = route(P, B, raw_c, ties_c, coupled)
         sc = score(level2_c, got_c)
         cells.append({"round": cr, "limits": note(B._cell_lim), "stuck": note(route.stuck), "jams": note(route.jams),
-                      "score": list(sc), "placeholders_out": level2_c["out"]})
+                      "score": list(sc), "low_out": level2_c["out"]})
         _say("cells round %d: %s (before %s)" % (cr, sc, best[5]))
         if sc < best[5]:
             best = (raw_c, level2_c, ties_c, got_c, lim_at(), sc, dict(route.stuck), dict(route.jams))
@@ -3787,13 +3787,13 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         del FAULTS[nf:]
         best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
         break
-    best, path_rounds = _path_rounds(P, B, best, ghost_level, rec, coupled, nf, bool(ghosts), kept)
+    best, path_rounds = _path_rounds(P, B, best, low_level, rec, coupled, nf, bool(lows), kept)
     raw, level2, ties, got = best[:4]
     guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K323): fewer than before the parts: stop
     flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
         raw[n]["layer"] = None
-        if B.balls[n].kind in ("signal", "placeholder"):
+        if B.balls[n].kind in ("signal", "low"):
             raw[n]["site"] = None
     wide = getattr(route, "wide", {})                        # issue 178: wide or narrow as the paths left them
     for n, r in raw.items():
@@ -3819,7 +3819,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     if P.solve.get("route_time"):                            # issue 196 follow-up
         out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
-        out["placeholders"] = level2
+        out["low"] = level2
     if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
         out["cells"] = cells
     if path_rounds:                                          # issue 232 (K323)
@@ -3838,16 +3838,16 @@ def _solve_bga(P, B, share_mode, limit, capacity):
 
 
 def _small_blockers(P, B, raw, rec, kept, limit):
-    """Issue 188: the placeholders the small level's paths hold back: the placeholders' count solved once more with the
+    """Issue 188: the low-priority balls the small level's paths hold back: the low-priority count solved once more with the
     small supplies' nodes and join strips open to them and no via kept off their class width's strips (their own vias
     and layers as before); each one that gets out only so
     is listed with the small supplies whose paths pass within one lattice step of its via's corners on the layer it took
-    (else the nearest such path). -> {"lost", "freed": [ghost], "by": {ghost: [small balls]}, "other": lost and not
+    (else the nearest such path). -> {"lost", "freed": [low ball], "by": {low ball: [small balls]}, "other": lost and not
     freed, "seconds", "status"}."""
     sfix = B._small
-    lost = sorted((n for n, b in B.balls.items() if b.kind == "placeholder" and not raw.get(n, {}).get("layer")),
+    lost = sorted((n for n, b in B.balls.items() if b.kind == "low" and not raw.get(n, {}).get("layer")),
                   key=lambda n: (B.balls[n].r, B.balls[n].c))
-    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
+    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}
     B._small = dict(sfix, nodes={}, strips={}, open=True)
     try:
@@ -3860,7 +3860,7 @@ def _small_blockers(P, B, raw, rec, kept, limit):
         r = raw2[n]
         L = r["layer"]
         # where it stands: its ball's lattice point and, with a via, that via's corners (the small supplies' layers are
-        # not the pad layer: a placeholder that now leaves on another layer was held by their points on theirs)
+        # not the pad layer: a low-priority ball that now leaves on another layer was held by their points on theirs)
         near = {(B.balls[n].c, B.balls[n].r)} | (set(B.feed(L, tuple(r["site"]))) if r.get("site") and len(r["site"]) == 2 else set())
         dist = {}
         for m, s in sfix["balls"].items():
@@ -4015,8 +4015,8 @@ def cap_result(P, B, C, rec, raw):
     if rec.get("backoff") in ("path", "local"):              # issue 186, second round (issue 232: its real value)
         out["backoff"] = rec["backoff"]
         out["keep_exit"] = len(rec.get("keep_exit", {}))
-        if "placeholders" in rec:
-            out["placeholders"] = rec["placeholders"]
+        if "low" in rec:
+            out["low"] = rec["low"]
         for d in nots:
             t_i = type_of.get(d["ref"])
             n = int(rec.get("tried_type", {}).get(str(t_i), 0)) if t_i is not None else 0
@@ -4183,37 +4183,37 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                               for _, e in sorted(vp.items(), key=lambda kv: (-kv[1]["free"], len(kv[1]["parts"]) + len(kv[1]["vias"]), str(kv[0])))]
 
 
-def placeholders(P, B, raw, rec, kept, limit, more=()):
-    """Issue 156, the second level: every real ball keeps the via site and layer (and every tie) the first level gave
-    it, a ball it left stays left; its path may move in the strips. The placeholders take what is left, counted only
-    (no cost of theirs, none of the real balls' counts again): as many out as can be. -> raw with the placeholders
-    added, {"of", "out", "bound" (no assignment of the placeholders gets more out: proven when out), "status",
+def low_batch(P, B, raw, rec, kept, limit, more=()):
+    """Issue 156, the second level: every high-priority ball keeps the via site and layer (and every tie) the first level gave
+    it, a ball it left stays left; its path may move in the strips. The low-priority balls take what is left, counted only
+    (no cost of theirs, none of the high-priority balls' counts again): as many out as can be. -> raw with the low-priority balls
+    added, {"of", "out", "bound" (no assignment of the low-priority balls gets more out: proven when out), "status",
     "message", "seconds", "vars", "cons"}."""
-    ghosts = [n for n, b in B.balls.items() if b.kind == "placeholder"]
-    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": rec.get("ties", []),
+    lows = [n for n, b in B.balls.items() if b.kind == "low"]
+    fixed = {"balls": {n: raw.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": rec.get("ties", []),
              "coupled": rec["assign"].get("coupled", [])}       # issue 160: the units of the first level stay units
-    move, starved = _ghost_room(P, B, raw, ghosts)           # issue 211 round 4 (small_first = "lanes" only)
-    for n, s in _pair_room(B, raw).items():                  # issue 222: the plane vias at a spare pair's corners
+    move, starved = _low_room(P, B, raw, lows)           # issue 211 round 4 (small_first = "lanes" only)
+    for n, s in _pair_room(B, raw).items():                  # issue 222: the plane vias at a low-priority pair's corners
         move.setdefault(n, s)
-    for n, s in _need_room(B, raw).items():                  # issue 228: ... and at a via-need placeholder's corners
+    for n, s in _need_room(B, raw).items():                  # issue 228: ... and at a via-need low-priority ball's corners
         move.setdefault(n, s)
-    for n in more:                                           # ... and those at a placeholder the first try left
+    for n in more:                                           # ... and those at a low-priority ball the first try left
         move.setdefault(n, list(raw[n]["site"]))
     if move:
         fixed["move"] = set(move)
     raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
-    real = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "placeholder"
+    high = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low"
                and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
     # issue 228 (round 4 follow-up): stopped at the time limit short of its bound (or with nothing): once more with
     # RETRY times the limit, kept when it gets more out or proves the count; either way the product says which
-    n_out = lambda r_: sum(1 for n in ghosts if (r_ or {}).get(n, {}).get("layer"))
-    gap_ = lambda r_, i_: None if "bound_out" not in i_ else max(0, min(len(ghosts), i_["bound_out"] - real) - n_out(r_))
+    n_out = lambda r_: sum(1 for n in lows if (r_ or {}).get(n, {}).get("layer"))
+    gap_ = lambda r_, i_: None if "bound_out" not in i_ else max(0, min(len(lows), i_["bound_out"] - high) - n_out(r_))
     retry = None
     if info["status"] != 0 and (raw2 is None or gap_(raw2, info) is None or gap_(raw2, info) > 0):
         raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), RETRY * limit, True, kept["plan"], fixed)
         retry = {"limit": round(RETRY * limit, 1), "first": {"out": n_out(raw2), "gap": gap_(raw2, info), "status": info["status"]},
                  "out": n_out(raw3), "gap": gap_(raw3, info3), "status": info3["status"], "seconds": info3["seconds"]}
-        _say("placeholders' level: stopped at %.0f s (%d out, gap %s), once more with %.0f s: %d out, %s" % (
+        _say("low-priority level: stopped at %.0f s (%d out, gap %s), once more with %.0f s: %d out, %s" % (
             limit, retry["first"]["out"], retry["first"]["gap"], RETRY * limit, retry["out"],
             "optimal" if info3["status"] == 0 else "gap %s" % retry["gap"]))
         if raw3 is not None and (raw2 is None or n_out(raw3) > n_out(raw2) or (info3["status"] == 0 and n_out(raw3) >= n_out(raw2))):
@@ -4221,7 +4221,7 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     out = dict(raw)
     got = 0
     if raw2 is not None:
-        for n in ghosts:
+        for n in lows:
             if n in raw2 and raw2[n]["layer"]:
                 out[n] = raw2[n]
                 got += 1
@@ -4230,8 +4230,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                 out[n] = dict(raw[n], site=raw2[n]["site"])
     bound = None
     if "bound_out" in info:
-        bound = max(got, min(len(ghosts), info["bound_out"] - real))
-    res = {"of": len(ghosts), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
+        bound = max(got, min(len(lows), info["bound_out"] - high))
+    res = {"of": len(lows), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
     if retry is not None:                                    # issue 228 (round 4 follow-up)
         res["retry"] = retry
@@ -4241,12 +4241,12 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
     if gain:
         res["ties"] = info.get("ties", rec.get("ties", []))
     if P.cost["layer"] is not None or P.cost["ring"] is not None or gain:
-        # issue 167: the count proven, the same number again with the fewest placeholder vias, then the fewest on the
+        # issue 167: the count proven, the same number again with the fewest low-priority vias, then the fewest on the
         # layers [cost] layer weighs; at the time limit the counted assignment stays (and says so)
-        tally = lambda r: {"vias": sum(1 for n in ghosts if r.get(n, {}).get("layer") and r[n].get("site")),
-                           "layers": dict(sorted(collections.Counter(r[n]["layer"] for n in ghosts if r.get(n, {}).get("layer")).items())),
+        tally = lambda r: {"vias": sum(1 for n in lows if r.get(n, {}).get("layer") and r[n].get("site")),
+                           "layers": dict(sorted(collections.Counter(r[n]["layer"] for n in lows if r.get(n, {}).get("layer")).items())),
                            **({"rings": {str(k): v for k, v in sorted(collections.Counter(
-                               B.ring(B.balls[n].c, B.balls[n].r) for n in ghosts if r.get(n, {}).get("layer") and r[n].get("site")).items())}}
+                               B.ring(B.balls[n].c, B.balls[n].r) for n in lows if r.get(n, {}).get("layer") and r[n].get("site")).items())}}
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
@@ -4258,8 +4258,8 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                                             **({"dear_pad": sorted(starved)} if starved else {})))
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
-            if raw3 is not None and (info3["status"] == 0 or after) and sum(1 for n in ghosts if n in raw3) >= got:
-                for n in ghosts:
+            if raw3 is not None and (info3["status"] == 0 or after) and sum(1 for n in lows if n in raw3) >= got:
+                for n in lows:
                     if n in raw3:
                         out[n] = raw3[n]
                     else:
@@ -4271,7 +4271,7 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                         if n in raw3:
                             out[n] = dict(raw[n], site=raw3[n]["site"])
                         fixed["balls"][n] = out[n]
-                if gain:                                     # issue 169: then the ties those placeholders leave
+                if gain:                                     # issue 169: then the ties those low-priority balls leave
                     raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
                                          least={"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"], "fix": raw3})
                     least["ties_status"] = "optimal" if info4["status"] == 0 else "time limit" if info4["status"] == 1 else info4["message"]
@@ -4279,41 +4279,41 @@ def placeholders(P, B, raw, rec, kept, limit, more=()):
                     if raw4 is not None:
                         res["ties"] = info4.get("ties", res["ties"])
             if least["kept"] == "count" and info3["status"] == 1 and not after:
-                B._least_dead = True                         # (the cells rounds' placeholders' levels skip it)
+                B._least_dead = True                         # (the cells rounds' low-priority levels skip it)
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
         res["least"] = least
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
-    if raw2 is not None:                                     # issue 226: the corridors' room among the placeholders
-        out, res["corridor"] = _ghost_corridor(P, B, out, fixed, rec, kept, limit, ghosts)
+    if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
+        out, res["corridor"] = _low_corridor(P, B, out, fixed, rec, kept, limit, lows)
     return out, res
 
 
-ROOM_TIME = 120.0       # issue 226: seconds of the placeholders' room solve at most
+ROOM_TIME = 120.0       # issue 226: seconds of the low-priority room solve at most
 
 
-def _ghost_corridor(P, B, out, fixed, rec, kept, limit, ghosts):
-    """Issue 226: after the placeholders' count (and its least solve), the placeholders that may take a via site of a
+def _low_corridor(P, B, out, fixed, rec, kept, limit, lows):
+    """Issue 226: after the low-priority count (and its least solve), the low-priority balls that may take a via site of a
     corridor (its flank rows or its line) are solved again with every other ball as it stands, the count of all of them
-    weighing far above the corridors' room (model._corridor_cost); kept only when no fewer placeholders get out and the
+    weighing far above the corridors' room (model._corridor_cost); kept only when no fewer low-priority balls get out and the
     room is no less. Without corridors or [cost] corridor: nothing. -> (out, record or None)."""
     if not (P.cost.get("corridor") and getattr(B, "corridor_sites", False) and getattr(B, "corridors", None)):
         return out, None
     zone = set()
     for k in B.corridors:
         zone |= set(k["flank"][0]) | set(k["flank"][1]) | set(k["centres"]) | set(k["mids"])
-    free = sorted((n for n in ghosts if zone & {tuple(s) for s in B.balls[n].sites}), key=lanes._key)
+    free = sorted((n for n in lows if zone & {tuple(s) for s in B.balls[n].sites}), key=lanes._key)
     if not free:
         return out, None
     balls = dict(fixed["balls"])
     for n, b in B.balls.items():
         if n in free:
             continue
-        if b.kind == "placeholder" or n in (fixed.get("move") or ()):
+        if b.kind == "low" or n in (fixed.get("move") or ()):
             balls[n] = out.get(n)
-    is_out = lambda r: sum(1 for n in ghosts if (r.get(n) or {}).get("layer"))
+    is_out = lambda r: sum(1 for n in lows if (r.get(n) or {}).get("layer"))
     room = lambda r: data.corridor_record(B, {tuple(v["site"]): 1 for v in r.values() if v and v.get("site")})[1]["room"]
     before, n0 = room(out), is_out(out)
     raw5, info5 = assign(P, B, rec["share"], set(kept["placed"]), min(limit, ROOM_TIME), True, kept["plan"],
@@ -4333,17 +4333,17 @@ def _ghost_corridor(P, B, out, fixed, rec, kept, limit, ghosts):
 
 
 def _pair_room(B, raw):
-    """Issue 222: the first level decides the real balls with the spare balls as pads, and a ground or supply via on a
-    corner of a spare pair's ball can take the one node where the pair's two tracks meet (the fixture: K6's ground via
+    """Issue 222: the first level decides the high-priority balls with the low-priority balls as pads, and a ground or supply via on a
+    corner of a low-priority pair's ball can take the one node where the pair's two tracks meet (the fixture: K6's ground via
     at the corner between J6 and K5; as two single tracks both still get out, as a unit not). Such [[plane]] / plane
-    balls may move in the placeholders' level to another site of their own (as _ghost_room's). -> {ball: its site}."""
+    balls may move in the low-priority level to another site of their own (as _low_room's). -> {ball: its site}."""
     out = {}
     held = {}
     for n, r in raw.items():
         if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
             held.setdefault(tuple(r["site"]), n)
     for p, q in B.pairs:
-        if p not in B.pair_cls or B.balls[p].kind != "placeholder":       # (round 2: `late` spare pairs too)
+        if p not in B.pair_cls or B.balls[p].kind != "low":       # (round 2: `late` low-priority pairs too)
             continue
         for n in (p, q):
             for s in B.balls[n].corners():
@@ -4353,11 +4353,11 @@ def _pair_room(B, raw):
 
 
 def _need_room(B, raw):
-    """Issue 228: a placeholder that must leave by a via (B._via_need) and whose corners hold the real level's plane
+    """Issue 228: a low-priority ball that must leave by a via (B._via_need) and whose corners hold the high-priority level's plane
     vias (RK3568: M24's two sites, one of them L24's ground via): those [[plane]] / plane balls may move to another site
-    of their own in the placeholders' counts and level, as _pair_room's. -> {ball: its site}."""
-    need = [n for n in (getattr(B, "_via_need", None) or ()) if n in set(getattr(B, "_ghosts", ()) or ())
-            or B.balls[n].kind == "placeholder"]
+    of their own in the low-priority counts and level, as _pair_room's. -> {ball: its site}."""
+    need = [n for n in (getattr(B, "_via_need", None) or ()) if n in set(getattr(B, "_lows", ()) or ())
+            or B.balls[n].kind == "low"]
     if not need:
         return {}
     held = {}
@@ -4372,8 +4372,8 @@ def _need_room(B, raw):
     return out
 
 
-def _ghost_more(P, B, raw_real, raw, level2):
-    """Issue 211 round 4, small_first = "lanes" only: the placeholders the placeholders' level left; the [[plane]] /
+def _low_more(P, B, raw_high, raw, level2):
+    """Issue 211 round 4, small_first = "lanes" only: the low-priority balls the low-priority level left; the [[plane]] /
     plane balls whose first-level via stands on a corner of one of them (and that it could not move yet) may move in a
     second try (r4_c: AB11's ground via at [10, 21], AA11 then without a way; in r3_a the same via stood at [10, 22]).
     -> sorted balls (none: no second try)."""
@@ -4381,29 +4381,29 @@ def _ghost_more(P, B, raw_real, raw, level2):
     if P.solve["small_first"] != "lanes" or not fx or fx.get("free") is None or level2["out"] >= level2["of"]:
         return []
     at = {}
-    for n, r in raw_real.items():
+    for n, r in raw_high.items():
         if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
             at.setdefault(tuple(r["site"]), n)
     done = set(((level2.get("room") or {}).get("move") or {}))
-    left = [n for n, b in B.balls.items() if b.kind == "placeholder" and not (raw.get(n) or {}).get("layer")]
+    left = [n for n, b in B.balls.items() if b.kind == "low" and not (raw.get(n) or {}).get("layer")]
     out = {at[tuple(s)] for p in left for s in B.balls[p].corners() if tuple(s) in at} - done
     return sorted(out, key=lanes._key)
 
 
-def _ghost_room(P, B, raw, ghosts):
-    """Issue 211 round 4, small_first = "lanes" only (else nothing): the first level decides the real balls with the
-    placeholders as pads, and a ground or supply via that could stand at either of two sites at the same cost may take a
-    placeholder's last way (RK3568, run r3_a: A1's via at [1, 1] instead of its outward site, B2 then left; Y23's at
+def _low_room(P, B, raw, lows):
+    """Issue 211 round 4, small_first = "lanes" only (else nothing): the first level decides the high-priority balls with the
+    low-priority balls as pads, and a ground or supply via that could stand at either of two sites at the same cost may take a
+    low-priority ball's last way (RK3568, run r3_a: A1's via at [1, 1] instead of its outward site, B2 then left; Y23's at
     [22, 20] while the lanes keep Y22's two northern sites free, Y22 then 14.6 mm on L1). Which [[plane]] / plane balls
-    the placeholders' level may move to another site of their own (the rest of the first level held as before):
-      - a ring-1 ball whose via stands on a corner of a placeholder of ring 1 or 2 inside the field (the official boards:
+    the low-priority level may move to another site of their own (the rest of the first level held as before):
+      - a ring-1 ball whose via stands on a corner of a low-priority ball of ring 1 or 2 inside the field (the official boards:
         ring 1's ground takes the outward site or none, 1 of 38 an inner corner);
-      - a ball whose via stands on a site of a placeholder that needs a via (lanes.needs_via) and has none of its sites
+      - a ball whose via stands on a site of a low-priority ball that needs a via (lanes.needs_via) and has none of its sites
         left (each holds another via or is kept free by the lanes).
-    A placeholder that needs a via and has a site the lanes keep free among its own (`by_via`) has its leaving on the
+    A low-priority ball that needs a via and has a site the lanes keep free among its own (`by_via`) has its leaving on the
     pad layer counted dearer than any via in the layers' solve: the freed row is a lane's room, not a way on L1 from
     the seventh ring (r4_a: Y22 7 steps on L1 along row W / Y).
-    -> ({ball: its site in the first level}, {placeholders by a via})."""
+    -> ({ball: its site in the first level}, {low-priority balls by a via})."""
     fx = getattr(B, "_small", None)
     if P.solve["small_first"] != "lanes" or not fx or fx.get("free") is None:
         return {}, set()
@@ -4416,7 +4416,7 @@ def _ghost_room(P, B, raw, ghosts):
         held.setdefault(tuple(s), "%s (part)" % net)
     plane = lambda n: n in B.balls and B.balls[n].kind == "plane"
     move, starved = {}, set()
-    for p in sorted(ghosts, key=lanes._key):
+    for p in sorted(lows, key=lanes._key):
         b = B.balls[p]
         ring = B.ring(b.c, b.r)
         if ring <= 2:
@@ -4477,30 +4477,30 @@ def want_free(B, fx, vias):
     return F
 
 
-def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
+def _must_level(P, B, share, placed, limit, plan, counted, raw_c, lows_, out):
     """Issue 188, [solve] small_first = "must" (fourth round): the small level with the must = true supplies alone (every
-    other ball out of the model), fixed like the first round's (B._small); before it the real balls and the placeholders
-    counted together without it (N, to hold the result against), after it the real balls' count again with it fixed.
+    other ball out of the model), fixed like the first round's (B._small); before it the high-priority balls and the low-priority balls
+    counted together without it (N, to hold the result against), after it the high-priority balls' count again with it fixed.
     -> the record, the count's raw and info with the must supplies fixed (None, None without a solution)."""
     rec = {}
     must = {n for n, b in B.balls.items() if b.small and b.must}
-    if ghosts_:
-        for g in ghosts_:
-            B.balls[g].kind = "placeholder"
+    if lows_:
+        for g in lows_:
+            B.balls[g].kind = "low"
         try:
-            raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
+            raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"high": counted["out"]})
         finally:
-            for g in ghosts_:
+            for g in lows_:
                 B.balls[g].kind = "nc"
         rec["total"] = {"count": sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"])),
-                        "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
+                        "low": sum(1 for g in lows_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
                         "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-    # every other real ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
+    # every other high-priority ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
     # takes part as a via-only ball: it keeps a corner site of its own, which the must tracks' sides then do not take
     # (without them the count with the must tracks fixed had no solution at all on the RK3568 copy: K209)
     lane = None
     if P.cost.get("lane_site"):                              # issue 202: the sites' weights before the kinds change
-        lane = {"coef": P.cost["lane_site"], "w": lane_weights(B, must, set(ghosts_ or ()))}
+        lane = {"coef": P.cost["lane_site"], "w": lane_weights(B, must, set(lows_ or ()))}
     saved, vianeed = {}, []
     for n, b in B.balls.items():
         if n in must or b.kind == "plane":
@@ -4508,7 +4508,7 @@ def _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out):
         if b.kind in ("track", "via") or (b.kind == "signal" and B.pad_layer not in b.layers and b.sites):
             saved[n], b.kind = b.kind, "via"
             vianeed.append(n)
-        elif b.kind in ("signal", "placeholder"):
+        elif b.kind in ("signal", "low"):
             saved[n], b.kind = b.kind, "nc"
     B._lane = lane
     try:
@@ -4565,8 +4565,8 @@ def _say(text):
 
 LANE_REACH = 2           # a lane gives way: its steps within this many lattice steps of the ball run thin
 LANE_GIVE = 3            # ... the groups tried per ball (thin first, then released, the nearest first)
-LANE_GIVE_TIME = 120.0   # ... seconds of counts in all for the real balls (each ball tried once)
-LANE_GHOST_ROUNDS = 3    # ... rounds of the placeholders' level with lanes giving way
+LANE_GIVE_TIME = 120.0   # ... seconds of counts in all for the high-priority balls (each ball tried once)
+LANE_LOW_ROUNDS = 3    # ... rounds of the low-priority level with lanes giving way
 
 
 def _lane_groups_near(B, fix, at, reach):
@@ -4582,7 +4582,7 @@ def _lane_groups_near(B, fix, at, reach):
 
 
 def _lanes_give(P, B, lost, test, why):
-    """Issue 211 (round 2): a real ball lost with the lanes (and the parts) in place: the best-effort lanes near it
+    """Issue 211 (round 2): a high-priority ball lost with the lanes (and the parts) in place: the best-effort lanes near it
     give way before a part does: their steps near the ball thin (the sites beside them free again), then the nearest
     groups released one by one; kept when `test(ball)` has it out again, else undone. -> the balls brought back."""
     fix, R = getattr(B, "_small", None), getattr(B, "_lane_record", None)
@@ -4619,12 +4619,12 @@ def _lanes_first(P, B, share, limit, out):
     """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve) before
     anything else, fixed like the small level's (B._small, with "free": the sites no via may take): the placing model
     (and with it the capacitors), the counts and the solve with the costs all take them as given. Checked once against
-    the same without lanes: the supply vias placed and the real balls counted with no lane (the base), then with the
+    the same without lanes: the supply vias placed and the high-priority balls counted with no lane (the base), then with the
     lanes; while that is short of the base (a supply ball without a via, a [[plane]] ball no longer reached, a ball that
     no longer gets out), the group whose lane lies nearest each ball lost is released (its balls are tracks like others
     again) and both run again, LANE_ROUNDS times; still short, or no count at all: the best-effort groups, then every
     group. -> the record, placed, pinfo, (the count's raw, its info)."""
-    ghosts_ = sorted(getattr(B, "_ghost_names", ()) or ())
+    lows_ = sorted(getattr(B, "_low_names", ()) or ())
     plan_of = lambda pinfo: {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
     score = lambda placed, pinfo: (len(placed), len(pinfo.get("cover", ())), sum((pinfo.get("vias") or {}).values()))
     placed0, pinfo0 = place(P, B, share, min(limit, 60.0))
@@ -4640,7 +4640,7 @@ def _lanes_first(P, B, share, limit, out):
         if P.caps.get("first"):
             B._parts_first = list(chosen_d)
     _say("parts without lanes: %s" % parts0)
-    res = lanes.plan(P, B, ghosts=ghosts_, demand=demand)
+    res = lanes.plan(P, B, lows=lows_, demand=demand)
     _say("planned: %s" % {k: res["record"][k] for k in ("planned", "tracks", "share")})
     fix, R = res["fix"], res["record"]
     B._lane_record = R
@@ -4726,24 +4726,24 @@ def _lanes_first(P, B, share, limit, out):
     return rec, placed, pinfo, (raw1, c1)
 
 
-def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
-    """Issue 188, [solve] small_first = "guided" (third round). The placeholders never enter the small level:
-    1. the small level alone (the placeholders out of it, as small_first = true) only to learn the sites its class-width
+def _guided(P, B, share, placed, limit, plan, counted, lows_, out):
+    """Issue 188, [solve] small_first = "guided" (third round). The low-priority balls never enter the small level:
+    1. the small level alone (the low-priority balls out of it, as small_first = true) only to learn the sites its class-width
        tracks want free (want_free: F), nothing fixed;
-    2. the real balls and the placeholders counted together (the real balls' count held): N; then, the count held at N,
+    2. the high-priority balls and the low-priority balls counted together (the high-priority balls' count held): N; then, the count held at N,
        the fewest vias of any net at the sites of F (`fmin`);
-    3. the small level again with the placeholders held where step 2 put them (their via sites and layers pinned:
+    3. the small level again with the low-priority balls held where step 2 put them (their via sites and layers pinned:
        `hold`), so that their count holds by construction.
-    The placeholders are of kind "placeholder" during the call (the caller's). -> raw_s, info_s, the record, the
-    placeholders' pins (None without a step-3 solution)."""
+    The low-priority balls are of kind "low" during the call (the caller's). -> raw_s, info_s, the record, the
+    low-priority balls' pins (None without a step-3 solution)."""
     steps = {}
-    for g in ghosts_:
+    for g in lows_:
         B.balls[g].kind = "nc"
     try:
         raw1, info1 = assign(P, B, share, set(placed), limit, False, plan, small={"count": counted["out"]})
     finally:
-        for g in ghosts_:
-            B.balls[g].kind = "placeholder"
+        for g in lows_:
+            B.balls[g].kind = "low"
     steps["ideal"] = {k: info1[k] for k in ("status", "seconds", "vars")}
     F = {}
     if raw1 is not None:
@@ -4752,13 +4752,13 @@ def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
         steps["ideal"].update(thin=info1["small"]["thin"], thin_mm=info1["small"]["thin_mm"])
     steps["F"] = len(F)
     count_of = lambda r: sum(1 for n, x in (r or {}).items() if x["layer"] or (B.balls[n].kind == "via" and x["site"]))
-    raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
+    raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"high": counted["out"]})
     N = count_of(raw_t)
-    steps["count"] = {"N": N, "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
+    steps["count"] = {"N": N, "low": sum(1 for g in lows_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
                       "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
     base = raw_t
     if F and raw_t is not None:
-        raw_f, info_f = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]}, fmin={"sites": F, "count": N})
+        raw_f, info_f = assign(P, B, share, set(placed), limit, True, plan, floor={"high": counted["out"]}, fmin={"sites": F, "count": N})
         steps["fewest"] = {"status": info_f["status"], "seconds": info_f["seconds"]}
         if raw_f is not None and count_of(raw_f) >= N:
             base = raw_f
@@ -4768,7 +4768,7 @@ def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
     if base is None:
         return None, info_t, {"status": info_t["status"], "message": "no count", "seconds": info_t["seconds"], "vars": info_t["vars"],
                               "cons": info_t["cons"], "guided": steps}, None
-    pin = {g: base.get(g) for g in ghosts_}
+    pin = {g: base.get(g) for g in lows_}
     # the signal balls held too (the solve with the costs decides them again): only the small supplies and the supply
     # and ground vias move here (with every signal free HiGHS found no solution in 300 s on the RK3568 copy, K208)
     sig = {n: base.get(n) for n, b in B.balls.items() if b.kind in ("signal", "via")}
@@ -4779,12 +4779,12 @@ def _guided(P, B, share, placed, limit, plan, counted, ghosts_, out):
         return None, info_s, rec, None
     B._small = small_fix(B, raw_s, info_s)
     rec.update({k: info_s["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=out(raw_s), kept=len(B._small["balls"]),
-               ghosts=sum(1 for g in ghosts_ if (raw_s.get(g) or {}).get("layer")))
+               lows=sum(1 for g in lows_ if (raw_s.get(g) or {}).get("layer")))
     return raw_s, info_s, rec, pin
 
 
-def _real(P, B, share_mode, limit, capacity):
-    """The real balls (the solve as it was before issue 156). -> raw, the pass used, {"passes", "placed", "plan"}."""
+def _high(P, B, share_mode, limit, capacity):
+    """The high-priority balls (the solve as it was before issue 156). -> raw, the pass used, {"passes", "placed", "plan"}."""
     passes, extra = [], {}
 
     def one(share):
@@ -4817,26 +4817,26 @@ def _real(P, B, share_mode, limit, capacity):
             raw_c, counted = lane_count if lane_count is not None else assign(P, B, share, set(placed), limit, True, plan)
             counted["out"] = out(raw_c)
         small_rec = raw_s = info_s = None
-        ghosts_ = sorted(getattr(B, "_ghost_names", ()) or ())
+        lows_ = sorted(getattr(B, "_low_names", ()) or ())
         mode_ = P.solve["small_first"]
-        after = mode_ in ("after_count", "guided") and bool(ghosts_) and counted is not None
+        after = mode_ in ("after_count", "guided") and bool(lows_) and counted is not None
         total, pin_ = None, None
-        if after:                                            # issue 188 (A): the placeholders take part from here on
-            for g in ghosts_:
-                B.balls[g].kind = "placeholder"
+        if after:                                            # issue 188 (A): the low-priority balls take part from here on
+            for g in lows_:
+                B.balls[g].kind = "low"
         try:
             if after and mode_ == "guided":                  # issue 188, third round
-                raw_s, info_s, small_rec, pin_ = _guided(P, B, share, placed, limit, plan, counted, ghosts_, out)
+                raw_s, info_s, small_rec, pin_ = _guided(P, B, share, placed, limit, plan, counted, lows_, out)
             if after and mode_ != "guided":
-                # issue 188 (A): the count of the real balls and the placeholders together, nothing fixed (the real
+                # issue 188 (A): the count of the high-priority balls and the low-priority balls together, nothing fixed (the high-priority
                 # balls' own count held): the small level keeps it
-                raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"real": counted["out"]})
+                raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"high": counted["out"]})
                 n_t = sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
-                total = {"count": n_t, "ghosts": sum(1 for g in ghosts_ if (raw_t or {}).get(g, {}).get("layer")),
+                total = {"count": n_t, "low": sum(1 for g in lows_ if (raw_t or {}).get(g, {}).get("layer")),
                          "status": info_t["status"], "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
             if B.small_first and counted is not None and mode_ == "must":
                 # issue 188, fourth round: the must = true supplies alone, fixed; the count again with them fixed
-                small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, ghosts_, out)
+                small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, lows_, out)
                 if counted2 is not None:
                     raw_c, counted = raw_c2, counted2
             if mode_ == "lanes":                             # issue 211: laid before everything (_lanes_first)
@@ -4852,19 +4852,19 @@ def _real(P, B, share_mode, limit, capacity):
                     B._small = small_fix(B, raw_s, info_s)
                     small_rec.update({k: info_s["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=out(raw_s),
                                      kept=len(B._small["balls"]))
-                    if after:                                # the placeholders where the small level put them, held
-                        pin_ = {g: raw_s.get(g) for g in ghosts_}
-                        small_rec["ghosts"] = sum(1 for g in ghosts_ if (raw_s.get(g) or {}).get("layer"))
+                    if after:                                # the low-priority balls where the small level put them, held
+                        pin_ = {g: raw_s.get(g) for g in lows_}
+                        small_rec["low"] = sum(1 for g in lows_ if (raw_s.get(g) or {}).get("layer"))
             if after and pin_ is None:                       # no small level: the solve with the costs as before
-                for g in ghosts_:
+                for g in lows_:
                     B.balls[g].kind = "nc"
             raw, info = assign(P, B, share, set(placed), limit, capacity, plan, hold=pin_)
         finally:
-            for g in ghosts_ if after else ():
+            for g in lows_ if after else ():
                 B.balls[g].kind = "nc"
-        if after:                                            # the placeholders' own level decides them again
-            raw = {n: r for n, r in raw.items() if n not in set(ghosts_)} if raw is not None else None
-            raw_s = {n: r for n, r in raw_s.items() if n not in set(ghosts_)} if raw_s is not None else None
+        if after:                                            # the low-priority balls' own level decides them again
+            raw = {n: r for n, r in raw.items() if n not in set(lows_)} if raw is not None else None
+            raw_s = {n: r for n, r in raw_s.items() if n not in set(lows_)} if raw_s is not None else None
         kept = "count" if capacity else "cost"
         if raw_s is not None and counted["out"] > out(raw):
             # issue 188: the solve with the costs stopped short of the count with the small supplies fixed: the small
@@ -4908,7 +4908,7 @@ def _real(P, B, share_mode, limit, capacity):
         raw2, rec2 = one(int(P.share["balls"]))
         if (len(rec2["no_via"]), rec2["left"]) < (len(rec["no_via"]), rec["left"]):
             raw, rec = raw2, rec2
-    B.cap_fix = extra[id(rec)].pop("cap_fix")                # the pass used (the placeholders and the paths read it)
+    B.cap_fix = extra[id(rec)].pop("cap_fix")                # the pass used (the low-priority balls and the paths read it)
     B._small = extra[id(rec)].pop("small")                   # issue 188: so are its small supplies
     return raw, rec, dict(extra[id(rec)], passes=passes)
 
@@ -4924,9 +4924,9 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     t0 = time.time()
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
-    base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count before the parts")
+    base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the high-priority count before the parts")
     base = {n for n in want if is_out(base_raw, n)}
-    B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the placeholders)
+    B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the low-priority balls)
     if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
         if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
             return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
@@ -5047,7 +5047,7 @@ def cap_refs(C, chosen):
 
 
 def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
-    """Issue 232 round 3: a count whose answer later steps hold (B._wayout's real sites, the via need's sites): one that
+    """Issue 232 round 3: a count whose answer later steps hold (B._wayout's high-priority sites, the via need's sites): one that
     stopped at its time limit (not proven) is tried once more at RETRY x its limit and the better (more balls out) kept;
     the info gets "retry" with both. -> raw, info (as assign)."""
     raw, info = assign(P, B, share, set(placed), limit, True, plan, fixed)
@@ -5064,30 +5064,30 @@ def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
     return raw, info
 
 
-def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, raws=None):
-    """Issue 186: the placeholders' level (issue 156) on a counting solve's real balls: every real ball held as raw_real
-    has it, the placeholders counted (B._ghosts, kind "nc" while the real balls are solved). -> the placeholders out,
+def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None):
+    """Issue 186: the low-priority level (issue 156) on a counting solve's high-priority balls: every high-priority ball held as raw_high
+    has it, the low-priority balls counted (B._lows, kind "nc" while the high-priority balls are solved). -> the low-priority balls out,
     None when the solve found nothing in its time (unknown, not all lost). Issue 220: `sites` (a dict) gets each
-    placeholder out by a via: its site."""
-    ghosts = list(getattr(B, "_ghosts", []))
-    if not ghosts:
+    low-priority ball out by a via: its site."""
+    lows = list(getattr(B, "_lows", []))
+    if not lows:
         return set()
-    for n in ghosts:
-        B.balls[n].kind = "placeholder"
+    for n in lows:
+        B.balls[n].kind = "low"
     try:
-        fixed = {"balls": {n: raw_real.get(n) for n, b in B.balls.items() if b.kind != "placeholder"}, "ties": ties or [], "coupled": []}
-        mv = _need_room(B, raw_real)                         # issue 228
+        fixed = {"balls": {n: raw_high.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": ties or [], "coupled": []}
+        mv = _need_room(B, raw_high)                         # issue 228
         if mv:
             fixed["move"] = set(mv)
         raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
-        n_out = lambda r_: sum(1 for n in ghosts if ((r_ or {}).get(n) or {}).get("layer"))
+        n_out = lambda r_: sum(1 for n in lows if ((r_ or {}).get(n) or {}).get("layer"))
         stat = {"limit": round(float(limit), 1), "status": (i2 or {}).get("status") if raw2 is not None else None,
                 "seconds": (i2 or {}).get("seconds"), "out": n_out(raw2) if raw2 is not None else None}
         if raw2 is None or (i2 or {}).get("status") != 0:
             # issue 228 (round 4 follow-up): not dropped because the machine was busy; issue 232 round 3: a count that
             # stopped at its time limit is no answer either (r1 / r2: 53 of 249 at 90 s, optimal in 73-78 s on a quiet
-            # machine; the placeholders' watch and M24's via need were lost silently): once more, the better kept
-            _say("placeholders' count: %s in %.0f s, once more with %.0f s" % (
+            # machine; the low-priority watch and M24's via need were lost silently): once more, the better kept
+            _say("low-priority count: %s in %.0f s, once more with %.0f s" % (
                 "nothing" if raw2 is None else "stopped at %d (not proven)" % stat["out"], limit, RETRY * limit))
             raw3, i3 = assign(P, B, share, set(placed), RETRY * limit, True, plan, fixed)
             stat["retry"] = {"limit": round(float(RETRY * limit), 1), "status": (i3 or {}).get("status") if raw3 is not None else None,
@@ -5095,40 +5095,40 @@ def _ghost_count(P, B, share, limit, placed, plan, raw_real, ties, sites=None, r
             if raw3 is not None and (raw2 is None or (i3 or {}).get("status") == 0 or n_out(raw3) >= n_out(raw2)):
                 raw2, i2 = raw3, i3
         stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
-        B.__dict__.setdefault("_ghost_stats", []).append(stat)
+        B.__dict__.setdefault("_low_stats", []).append(stat)
     finally:
-        for n in ghosts:
+        for n in lows:
             B.balls[n].kind = "nc"
     if raw2 is not None and not stat["proven"]:              # issue 232 round 3: stopped short at both limits
         if P.solve.get("unknown", "stop") != "go":
-            raise data.FanError("%s: the placeholders' count (model._ghost_count, before the parts' placing: the "
-                                "placeholders' watch and the via need hang on it) stopped at its time limit in %.0f s and "
+            raise data.FanError("%s: the low-priority count (model._low_count, before the parts' placing: the "
+                                "low-priority watch and the via need hang on it) stopped at its time limit in %.0f s and "
                                 "in %.0f s without proving its count (%d out); a run on it is degraded, so the assign step "
                                 "stops ([solve] unknown = \"go\" goes on, listed as a failure; or a longer [solve] time)" % (
                                     B.ref, limit, RETRY * limit, n_out(raw2)))
-        B._ghost_unknown = True
-        _say("placeholders' count: not proven in %.0f s either: unknown ([solve] unknown = \"go\"), %d kept" % (RETRY * limit, n_out(raw2)))
+        B._low_unknown = True
+        _say("low-priority count: not proven in %.0f s either: unknown ([solve] unknown = \"go\"), %d kept" % (RETRY * limit, n_out(raw2)))
     if raw2 is None:
-        # the steps after it (the placeholders' watch in the parts' placing, the via need of _pad_crossers) would go on
+        # the steps after it (the low-priority watch in the parts' placing, the via need of _pad_crossers) would go on
         # without it, silently worse (issue 228, rd2): stop, unless [solve] unknown = "go" (then said in the product
         # and failed by its check)
         if P.solve.get("unknown", "stop") != "go":
-            raise data.FanError("%s: the placeholders' count (model._ghost_count, before the parts' placing: the "
-                                "placeholders' watch and the via need hang on it) found no solution in %.0f s nor in "
+            raise data.FanError("%s: the low-priority count (model._low_count, before the parts' placing: the "
+                                "low-priority watch and the via need hang on it) found no solution in %.0f s nor in "
                                 "%.0f s; a run without it is degraded, so the assign step stops ([solve] unknown = \"go\" "
                                 "goes on, listed as a failure; or a longer [solve] time)" % (B.ref, limit, RETRY * limit))
-        B._ghost_unknown = True
-        _say("placeholders' count: nothing in %.0f s either: unknown ([solve] unknown = \"go\")" % (RETRY * limit))
+        B._low_unknown = True
+        _say("low-priority count: nothing in %.0f s either: unknown ([solve] unknown = \"go\")" % (RETRY * limit))
         return None
     if raws is not None:                                     # issue 228: the whole assignment, for _pad_crossers
         raws["raw"] = raw2
     if sites is not None:
-        sites.update({n: tuple(raw2[n]["site"]) for n in ghosts if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
-    return {n for n in ghosts if (raw2.get(n) or {}).get("layer")}
+        sites.update({n: tuple(raw2[n]["site"]) for n in lows if (raw2.get(n) or {}).get("layer") and raw2[n].get("site")})
+    return {n for n in lows if (raw2.get(n) or {}).get("layer")}
 
 
 def _pad_crossers(P, B, raw, ties):
-    """Issue 228: the required balls (signal balls and placeholders) that leave on the pad layer in `raw` and that the
+    """Issue 228: the required balls (signal balls and low-priority balls) that leave on the pad layer in `raw` and that the
     pad layer's paths, the differential pairs laid as units, do not bring out, while without the pairs they do: their
     way out would cross a pair's unit (its lone or its coupled tracks; RK3568 M24 behind the eDP / USB3 pairs of the
     east side, K288). The official boards take such a ball down a via next to it and out on an inner layer. Only with
@@ -5137,15 +5137,15 @@ def _pad_crossers(P, B, raw, ties):
     if not B.pairs or not any((raw.get(p) or {}).get("layer") == pad and (raw.get(q) or {}).get("layer") == pad for p, q in B.pairs):
         return []
     on = [n for n, r in raw.items() if r and r.get("layer") == pad and n in B.balls and
-          (B.balls[n].kind == "signal" or n in set(getattr(B, "_ghosts", ())))]
+          (B.balls[n].kind == "signal" or n in set(getattr(B, "_lows", ())))]
     if not on:
         return []
-    ghosts = list(getattr(B, "_ghosts", []))
+    lows = list(getattr(B, "_lows", []))
     layers, pairs, nf = B.layers, B.pairs, len(FAULTS)
     full = {n: {"site": None, "layer": None} for n in B.balls}
     full.update({n: dict(r) for n, r in raw.items() if r})
-    for n in ghosts:
-        B.balls[n].kind = "placeholder"
+    for n in lows:
+        B.balls[n].kind = "low"
     try:
         B.layers = [pad]
         lost = set(route(P, B, full, ties, [])[3])
@@ -5154,26 +5154,26 @@ def _pad_crossers(P, B, raw, ties):
             lost -= set(route(P, B, full, ties, [])[3])
     finally:
         B.layers, B.pairs = layers, pairs
-        for n in ghosts:
+        for n in lows:
             B.balls[n].kind = "nc"
         del FAULTS[nf:]
     return sorted(lost & set(on), key=lambda n: (B.balls[n].r, B.balls[n].c))
 
 
 def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
-    """Issue 228: the placeholders of `need` (the pad layer closed to them) counted alone, every other ball as `raw` (the
-    placeholders' count) has it, the plane vias on their corners free to move (_need_room). -> {ball: its via site}."""
+    """Issue 228: the low-priority balls of `need` (the pad layer closed to them) counted alone, every other ball as `raw` (the
+    low-priority count) has it, the plane vias on their corners free to move (_need_room). -> {ball: its via site}."""
     if not need:
         return {}
-    ghosts = list(getattr(B, "_ghosts", []))
-    for n in ghosts:
-        B.balls[n].kind = "placeholder"
+    lows = list(getattr(B, "_lows", []))
+    for n in lows:
+        B.balls[n].kind = "low"
     try:
-        free = set(need)                                     # and the placeholders on their corners, with partners
+        free = set(need)                                     # and the low-priority balls on their corners, with partners
         corners = {tuple(c) for n in need for c in B.balls[n].corners()}
         mate = {x: y for p_, q_ in B.pairs for x, y in ((p_, q_), (q_, p_))}
         for n, r in raw.items():
-            if r and r.get("site") and tuple(r["site"]) in corners and B.balls[n].kind == "placeholder":
+            if r and r.get("site") and tuple(r["site"]) in corners and B.balls[n].kind == "low":
                 free |= {n} | ({mate[n]} if n in mate else set())
         fixed = {"balls": {n: (raw.get(n) or {"site": None, "layer": None}) for n in B.balls if n not in free},
                  "ties": ties or [], "coupled": []}
@@ -5187,7 +5187,7 @@ def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
             fixed["move"] = set(mv)
         raw2, _ = _count_proven(P, B, share, placed, limit, plan, fixed, "via need's count")     # issue 232 round 3
     finally:
-        for n in ghosts:
+        for n in lows:
             B.balls[n].kind = "nc"
     if raw2 is None:
         return {}
@@ -5199,11 +5199,11 @@ def _need_sites(P, B, share, limit, placed, plan, raw, ties, need):
 
 
 def wayout(B, base, base_raw, gsite):
-    """Issue 220: the balls the placing model with the capacitors keeps a via site for: {"real": the real balls out
-    without capacitors whose way out starts at a via (signal and via-only balls), "ghost": the required placeholders
-    the placeholders' count without capacitors gave a via}."""
-    real = sorted(n for n in base if B.balls[n].kind in ("signal", "via") and (base_raw.get(n) or {}).get("site"))
-    return {"real": real, "ghost": sorted(gsite)}
+    """Issue 220: the balls the placing model with the capacitors keeps a via site for: {"high": the high-priority balls out
+    without capacitors whose way out starts at a via (signal and via-only balls), "low": the required low-priority balls
+    the low-priority count without capacitors gave a via}."""
+    high = sorted(n for n in base if B.balls[n].kind in ("signal", "via") and (base_raw.get(n) or {}).get("site"))
+    return {"high": high, "low": sorted(gsite)}
 
 
 def _pinned_exits(B, C, base_raw):
@@ -5275,11 +5275,11 @@ def _usable(B, C, X, parts, on_layer):
     return usable, closes
 
 
-def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ties, is_out):
+def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, low, ties, is_out):
     """Issue 186, back-off "path" (1): which placed capacitor keeps X out. The candidates: those that close X's via site
     of the count without capacitors for its net, then those that close lattice edges of that layer within a pitch of
     it, then the others within two pitches (nearest first), CULPRIT_LIST at most; each one taken away alone, the count
-    (for a placeholder: the real count and then the placeholders' level) solved again; none brings X back: pairs, then
+    (for a low-priority ball: the high-priority count and then the low-priority level) solved again; none brings X back: pairs, then
     up to [caps] culprits together. -> (the culprit candidates or [], the solves tried, the list)."""
     b = B.balls[X]
     r = base_raw.get(X) or {}
@@ -5310,8 +5310,8 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
             ch2 = [k for k in chosen if k not in combo]
             B.cap_fix = cap_fix(C, ch2)
             raw2, info2 = assign(P, B, share, set(placed), lim, True, plan)
-            if ghost:
-                back = X in (_ghost_count(P, B, share, lim, placed, plan, raw2 or {}, info2.get("ties", [])) or set())
+            if low:
+                back = X in (_low_count(P, B, share, lim, placed, plan, raw2 or {}, info2.get("ties", [])) or set())
             else:
                 back = is_out(raw2, X)
             if back:
@@ -5419,13 +5419,13 @@ def _moved(C, before, after):
 def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
     """Issue 220 (C), [caps] diagonal: the whole path (placing model, count, back-off) first with the straight turns
     only (the candidates [caps] diagonal added left out: C.straight), then again with every candidate, every part free,
-    the straight result's parts the warm start. The second is kept only when after its whole path the real balls out,
-    the required placeholders out (counted on each one's real balls) and the parts are each no fewer. -> as _caps_path,
-    its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"real", "placeholders",
+    the straight result's parts the warm start. The second is kept only when after its whole path the high-priority balls out,
+    the required low-priority balls out (counted on each one's high-priority balls) and the parts are each no fewer. -> as _caps_path,
+    its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"high", "low",
     "parts", "seconds"}, "refs": the diagonal result's parts turned by 45 degrees}."""
     local = P.caps["backoff"] == "local"
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
-    glim = min(limit, GHOST_TIME * data.cap_time(P, limit)) if local else limit
+    glim = min(limit, LOW_TIME * data.cap_time(P, limit)) if local else limit
     runs = []
     for straight in (True, False):
         t_ = time.time()
@@ -5439,16 +5439,16 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
         placed, pinfo, plan, raw_c, counted, rec = res
         B.cap_fix = cap_fix(C, rec["chosen"])
-        g = _ghost_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_ghosts", None) else set()
-        n = {"real": sum(1 for x in want if is_out(raw_c, x)), "placeholders": None if g is None else len(g),
+        g = _low_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_lows", None) else set()
+        n = {"high": sum(1 for x in want if is_out(raw_c, x)), "low": None if g is None else len(g),
              "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
         runs.append((res, n))
     C.straight = False
     if len(runs) == 1:                                       # issue 229: nothing left to turn
         runs.append(runs[0])
     (s_res, s_n), (d_res, d_n) = runs
-    ph = lambda n: -1 if n["placeholders"] is None else n["placeholders"]
-    better = d_n["real"] >= s_n["real"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"] and d_res is not s_res
+    ph = lambda n: -1 if n["low"] is None else n["low"]
+    better = d_n["high"] >= s_n["high"] and ph(d_n) >= ph(s_n) and d_n["parts"] >= s_n["parts"] and d_res is not s_res
     res = d_res if better else s_res
     refs = cap_refs(C, d_res[5]["chosen"])
     res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
@@ -5461,7 +5461,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
 
 def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False, warm=()):
     """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
-    capacitors leaves (then, the real balls all out, the first placeholder the placeholders' level leaves), finds its
+    capacitors leaves (then, the high-priority balls all out, the first low-priority ball the low-priority level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
     placed capacitor held (a part whose candidates are all banned is not placed: "ball", the positions banned listed).
     The balls pinned to the capacitors' layer keep their exit from the start (_pinned_exits). Rounds up to [caps] rounds;
@@ -5469,15 +5469,15 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     t_cap = data.cap_time(P, limit)
     base = {n for n in want if is_out(base_raw, n)}
-    ghosts = list(getattr(B, "_ghosts", []))
+    lows = list(getattr(B, "_lows", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
-    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
+    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
     gsite, graw = {}, {}
-    B._ghost_stats = []                                      # issue 232 round 3: the count before the parts gets the full
-    gbase = _ghost_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if ghosts else set()
-    gstat0 = (getattr(B, "_ghost_stats", None) or [None])[0]  # [solve] time (glim, 90 s, cut it short in r1 / r2)
-    if gbase is None:                                        # no count of them in time: the placeholders are not watched
-        ghosts, gbase = [], set()
+    B._low_stats = []                                      # issue 232 round 3: the count before the parts gets the full
+    gbase = _low_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw) if lows else set()
+    gstat0 = (getattr(B, "_low_stats", None) or [None])[0]  # [solve] time (glim, 90 s, cut it short in r1 / r2)
+    if gbase is None:                                        # no count of them in time: the low-priority balls are not watched
+        lows, gbase = [], set()
     # issue 228: a required ball whose pad-layer way out would cross a pair's unit leaves by a via and an inner layer;
     # its via site is held in the placing model before the parts (pairs > balls > parts): the pad layer is closed to it
     # from here on (assign) and both counts are made again, so that its via site is one B._wayout keeps
@@ -5485,11 +5485,11 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     via_need = None
     if need:
         B._via_need = set(need)
-        if any(B.balls[n].kind == "signal" for n in need):  # a real one: the real count again
-            base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the real count again")
+        if any(B.balls[n].kind == "signal" for n in need):  # a high-priority one: its count again
+            base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the high-priority count again")
             base = {n for n in want if is_out(base_raw, n)}
         got_ = _need_sites(P, B, share, glim, placed0, plan0, graw.get("raw") or base_raw, base_info.get("ties", []),
-                           [n for n in need if n in set(ghosts)])
+                           [n for n in need if n in set(lows)])
         for n in need:                                       # out by a via now, or not at all
             gsite.pop(n, None)
             if n in got_:
@@ -5500,13 +5500,13 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                                                     key=lambda n: (B.balls[n].r, B.balls[n].c))}
         _say("via need: %s" % via_need)
     B._wayout = wayout(B, base, base_raw, gsite)             # issue 220: the balls whose via site the placing model keeps
-    B._pre_parts = {"real": set(base), "ghosts": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
+    B._pre_parts = {"high": set(base), "low": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
     keep_exit = _pinned_exits(B, C, base_raw)
     banned = set(keep_exit)
     first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
     C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
-          want=list(want), base_info=base_info, limit=limit, local=local, ghosts=ghosts, gbase=gbase, gstat0=gstat0,
+          want=list(want), base_info=base_info, limit=limit, local=local, lows=lows, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit, first=first)
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
@@ -5521,7 +5521,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
 
     placed, pinfo, plan, chosen, held = _take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
-    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, ghosts=ghosts,
+    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
     _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
@@ -5539,19 +5539,19 @@ def _take(placed_, pinfo_, fallback):
     return placed_, pinfo_, pl, ch, hd
 
 
-def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, ghosts, gbase, gstat0,
+def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, lows, gbase, gstat0,
                via_need, keep_exit, placed, pinfo, plan, chosen, held, first, pre, pre_steps, widened):
     """_caps_path's back-off rounds, the parts that give way and the record, from the first placing model's result on
     (split off where the dump "rounds" stands, issue 232 neighbours: a replay starts here with C built again and the
     widened types widened again). -> as _caps_path."""
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     t_cap = data.cap_time(P, limit)
-    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
+    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
     take = _take
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
-    unresolved = set()                                       # placeholders whose culprit search found none
+    unresolved = set()                                       # low-priority balls whose culprit search found none
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
@@ -5562,7 +5562,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         got = {n for n in want if is_out(raw_c, n)}
         lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
         gave_l = _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
-                             "a real ball lost with the parts placed") if lost else []
+                             "a high-priority ball lost with the parts placed") if lost else []
         if gave_l:                                           # issue 211: a best-effort lane gave way, not a part
             raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
             got = {n for n in want if is_out(raw_c, n)}
@@ -5570,19 +5570,19 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         row = {"round": rnd, "placed": len(chosen), "out": len(got), "of": len(base), "lost": lost,
                "place": first if rnd == 0 else {}, "count": {k: counted[k] for k in ("status", "seconds")}}
         glost = []
-        if not lost and ghosts:
-            gout = _ghost_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+        if not lost and lows:
+            gout = _low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
             if gout is None:
-                row["placeholders"] = {"unknown": True}
+                row["low"] = {"unknown": True}
             else:
                 glost = sorted(gbase - gout, key=lambda n: (B.balls[n].r, B.balls[n].c))
-                row["placeholders"] = {"out": len(gout), "of": len(gbase), "lost": glost}
+                row["low"] = {"out": len(gout), "of": len(gbase), "lost": glost}
         if gave_l:
             row["lanes_gave"] = gave_l
         rounds.append(row)
         if getattr(B, "_lane_record", None) is not None:
-            _say("parts round %s: %s" % (rnd, {k: row[k] for k in ("placed", "out", "of", "lost", "placeholders") if k in row}))
-        glost = [n for n in glost if n not in unresolved]    # a placeholder no part keeps out: left to its level
+            _say("parts round %s: %s" % (rnd, {k: row[k] for k in ("placed", "out", "of", "lost", "low") if k in row}))
+        glost = [n for n in glost if n not in unresolved]    # a low-priority ball no part keeps out: left to its level
         X = lost[0] if lost else (glost[0] if glost else None)
         if X is None or rnd == P.caps["rounds"] or time.time() - t_b >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
@@ -5592,7 +5592,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         refs = cap_refs(C, chosen)
         culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
         row.update(ball=X, tests=tests, listed=[refs.get(k) for k in listed])
-        if not culprit and not lost:                         # a placeholder no part brings back (K179): noted only
+        if not culprit and not lost:                         # a low-priority ball no part brings back (K179): noted only
             unresolved.add(X)
             row["unresolved"] = True
             continue
@@ -5606,7 +5606,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         bx_ = B.balls[X]
         if backoff_action(P, bx_, bool(lost), [(X, C.cands[k]["type"]) for k in culprit], seen) == "penalty":
             # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
-            # count the first time (a required ball, a placeholder or a pair still bans); the same culprit type for the
+            # count the first time (a required ball, a low-priority ball or a pair still bans); the same culprit type for the
             # same ball again: the ban below (r4: eight rounds of penalties on the same three candidates, K321)
             for k in culprit:
                 seen[X, C.cands[k]["type"]] += 1
@@ -5656,22 +5656,22 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             dropped.setdefault(t_, []).extend([X] * max(0, n_ - n_now[t_]))
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
-    for which in ("real", "placeholder"):                    # still short after the rounds: give way, nearest first
+    for which in ("high", "low"):                    # still short after the rounds: give way, nearest first
         while chosen:
             B.cap_fix = cap_fix(C, chosen)
             raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
             lost = sorted(base - {n for n in want if is_out(raw_c, n)})
-            if which == "placeholder" and not lost and ghosts:   # only a placeholder a culprit was found for
-                gout = _ghost_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+            if which == "low" and not lost and lows:   # only a low-priority ball a culprit was found for
+                gout = _low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
                 # (issue 232, K323: a pair's ball too, culprit found or not: a pair as a unit ranks above every part)
                 in_pair = {n for pq in B.pairs if pair_strict(B, *pq) for n in pq}
                 lost = [] if gout is None else sorted(n for n in gbase - gout if n in blame or n in in_pair)
-            elif which == "placeholder":
+            elif which == "low":
                 lost = []
             if not lost:
                 break
-            if which == "real" and _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
-                                               "a real ball lost with the parts placed"):
+            if which == "high" and _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
+                                               "a high-priority ball lost with the parts placed"):
                 continue
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
             pool = [j for j in chosen if C.cands[j]["type"] == blame.get(lost[0])] or chosen     # its culprit's type first
@@ -5692,12 +5692,12 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
            "backoff": P.caps["backoff"], "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
            "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
-    if ghosts:
-        rec["placeholders"] = {"baseline": len(gbase)}
+    if lows:
+        rec["low"] = {"baseline": len(gbase)}
         if gstat0 is not None:                               # issue 232 round 3: that count's status, seconds, retry
-            rec["placeholders"]["count"] = gstat0
-    if getattr(B, "_ghost_unknown", False):                  # issue 228 (round 4 follow-up): [solve] unknown = "go"
-        rec["placeholders"] = {"unknown": True}
+            rec["low"]["count"] = gstat0
+    if getattr(B, "_low_unknown", False):                  # issue 228 (round 4 follow-up): [solve] unknown = "go"
+        rec["low"] = {"unknown": True}
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
     rec["first_steps"] = pre_steps                           # issue 228 (the log only)

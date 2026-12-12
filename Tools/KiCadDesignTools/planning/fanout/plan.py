@@ -104,8 +104,8 @@ class Planner:
         self.nets = sorted(self.sup)
         self.own = {net: {s for n, b in B.balls.items() if b.net == net and b.kind == "plane" for s in b.corners()} for net in self.nets}
         self.ball_at = {(b.c, b.r): b for b in B.balls.values()}
-        self.ghosts = sorted(n for n, b in B.balls.items() if b.kind == "placeholder")
-        self.G = lanes.Guard(B, set(), ghosts=self.ghosts)
+        self.lows = sorted(n for n, b in B.balls.items() if b.kind == "low")
+        self.G = lanes.Guard(B, set(), lows=self.lows)
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
         self.nodes = set(B.nodes(self.L))
         self.freed = {}                                      # site -> net that keeps it free

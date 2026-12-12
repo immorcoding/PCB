@@ -43,34 +43,34 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # required ones only (the others are tracks like any other, widened at the end as
                                      # without lanes), "all" every small supply (trial only: K244-K248)
     neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
-    unknown = "stop"                 # (issue 228) a solve the later steps hang on (the placeholders' count before the
+    unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
-                                     # capacitors.placeholders {"unknown": true}, a failure of its check)
+                                     # capacitors.low {"unknown": true}, a failure of its check)
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
                                      # after the counting solve (and the capacitors) the small supplies alone are decided
-                                     # (model.py: at least the count's real balls out; most tracks at their class width,
+                                     # (model.py: at least the count's high-priority balls out; most tracks at their class width,
                                      # then the shortest thin starts, then the shortest tracks; each lattice point theirs or
                                      # the others'), and their vias, layers, paths and widths stay through the solve with
-                                     # the costs, the placeholders' levels and the paths. Absent / false: as before.
-                                     # "after_count" (issue 188, second round): the placeholders (and spare balls) count
-                                     # as much as the real balls: first the count of the real balls and the placeholders
-                                     # together (nothing fixed, the real balls' own count held) gives N; the small level
-                                     # keeps both counts (the placeholders free to move, counted only) and takes what
-                                     # width is left; the solve with the costs holds the placeholders where the small
-                                     # level put them; the placeholders' own level decides them again, and its layer
+                                     # the costs, the low-priority levels and the paths. Absent / false: as before.
+                                     # "after_count" (issue 188, second round): the low-priority balls count
+                                     # as much as the high-priority balls: first the count of the high-priority balls and the low-priority balls
+                                     # together (nothing fixed, the high-priority balls' own count held) gives N; the small level
+                                     # keeps both counts (the low-priority balls free to move, counted only) and takes what
+                                     # width is left; the solve with the costs holds the low-priority balls where the small
+                                     # level put them; the low-priority balls' own level decides them again, and its layer
                                      # solve ([cost] layer) runs at its time limit too.
-                                     # "guided" (third round): the placeholders never enter the small level: the small
+                                     # "guided" (third round): the low-priority balls never enter the small level: the small
                                      # level alone first (only to learn the via sites its class width wants free, a must
-                                     # track's weighing more), then the count of real balls and placeholders (N) and, N
+                                     # track's weighing more), then the count of high-priority balls and low-priority balls (N) and, N
                                      # held, the fewest vias at those sites; then the small level again with the
-                                     # placeholders and the signal balls held where that left them (model.py _guided)
-                                     # "must" (fourth round): the count of the real balls and placeholders together
+                                     # low-priority balls and the signal balls held where that left them (model.py _guided)
+                                     # "must" (fourth round): the count of the high-priority balls and low-priority balls together
                                      # (N), then a level of the must = true supplies alone (the other balls that need a
-                                     # via keep a corner site in it), fixed; the real balls counted again with that fix;
+                                     # via keep a corner site in it), fixed; the high-priority balls counted again with that fix;
                                      # the other small supplies are best effort, routed as tracks. Fifth round: the
                                      # geometry step widens every small supply's pieces below its class width after
                                      # everything is drawn, as far as the copper beside them allows (geometry.widen_small)
@@ -78,7 +78,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # via site, layer and way out group by group (must first, the wider class first)
                                      # before the solves, keeps the via sites its class width needs free and checks by a
                                      # matching that every other ball keeps a site; the solves take that as fixed (a
-                                     # group whose lane costs a real ball its way out is released: a track like others);
+                                     # group whose lane costs a high-priority ball its way out is released: a track like others);
                                      # the geometry step widens as with "must"
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
@@ -104,9 +104,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # a net with reach may also be diagonal, through the empty via site between the two
                                      # balls (one diagonal per site; it closes the site's pad-layer node). Above `tied`
                                      # the vias go down to the entry's ratio and the rest hang on ties. Absent: neither
-    layer = { L4 = 1 }               # (issue 167) the placeholders' second solve: with their count proven, the same
-                                     # count with the fewest placeholder vias, then the fewest placeholders on the layers
-                                     # named (cost each); {} = the vias alone. Absent: no second solve. The real balls
+    layer = { L4 = 1 }               # (issue 167) the low-priority second solve: with their count proven, the same
+                                     # count with the fewest low-priority vias, then the fewest low-priority balls on the layers
+                                     # named (cost each); {} = the vias alone. Absent: no second solve. The high-priority balls
                                      # never change; at the time limit the counted assignment stays (the product says so)
     tie_gain = 0.05                  # (issue 169) every tie of a [[plane]] net with reach earns this (0: as before): a tie
                                      # no longer has to feed a ball, so the solver keeps the strips and the diagonal
@@ -114,7 +114,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # what a signal pays to give way: [cost] via (5) over the ties one track can take
                                      # (about two per step it runs on the pad layer), and near [cost] length x pitch
                                      # (0.065 at 0.65 mm) if no track may take a longer way for it
-    ring = [10, 10]                  # (issue 169) the placeholders' second solve: a placeholder via of ring k weighs
+    ring = [10, 10]                  # (issue 169) the low-priority second solve: a low-priority via of ring k weighs
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     thin = 150.0                     # (issue 178) per ball of a [[track]] wide = "unit" entry that leaves as a narrow
                                      # track: below split and a capacitor, above every other cost
@@ -127,8 +127,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     corridor = 1.0                   # (issue 226, with corridor_sites) per track of room a corridor position loses
                                      # (corridor_room: 3 for a via in one row of sites beside it or on its line, 6 for both
                                      # flank rows at 0.65 mm) per layer other than the pad layer: in the main model, the
-                                     # placing model's cost with the capacitors and the placeholders' count (far below
-                                     # one placeholder there); below a ball, a part and a placeholder out, above the
+                                     # placing model's cost with the capacitors and the low-priority count (far below
+                                     # one low-priority ball there); below a ball, a part and a low-priority ball out, above the
                                      # tie-breakers. 0: the vias as before, the corridors reported
     ring_out = 0.0                   # (issue 211 round 4) a ground or supply ball of ring 1 with an outward via site:
                                      # each via of it at an inner corner of the field (not on the outermost row) costs
@@ -210,14 +210,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # is judged alone (how many of its type fit with no other capacitor) and its
                                      # blockers listed (the placed parts, the other nets' vias)
     backoff = "local"                # (issue 186) the default: "local" with solve = "count", else "overlap". "local": as
-                                     # "path" below (one lost ball a round, real balls first, then the required
-                                     # placeholders counted on the real count; its culprit banned), but the parts are
+                                     # "path" below (one lost ball a round, high-priority balls first, then the required
+                                     # low-priority balls counted on the high-priority count; its culprit banned), but the parts are
                                      # placed again with one count (the others held), not the whole placing model;
-                                     # all of it within 8 x [solve] cap_time, a placeholders' count 2 x cap_time.
+                                     # all of it within 8 x [solve] cap_time, a low-priority count 2 x cap_time.
                                      # "overlap": a ball the capacitors keep out bans every candidate within
                                      # two pitches of it and every one whose courtyard meets those (issue 76); "path"
-                                     # (needs solve = "count"): each round takes one lost ball (real balls first, then
-                                     # the placeholders' level counted on the real count), finds its culprit (the
+                                     # (needs solve = "count"): each round takes one lost ball (high-priority balls first, then
+                                     # the low-priority level counted on the high-priority count), finds its culprit (the
                                      # placed parts that close its via site, then its layer's edges near it, then the
                                      # others within two pitches; each taken away alone and the count solved again,
                                      # then pairs, up to `culprits` together), bans only that candidate and places
@@ -253,12 +253,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # turns added for these packages (keys as in angles; an 0603 is never diagonal):
                                      # the parts solved first with the straight turns only (as without it), then again
                                      # with every candidate, all parts free, the straight result the warm start; the
-                                     # second is kept only when after the whole path (back-off included) the real
-                                     # balls out, the required placeholders out and the parts are each no fewer (the
+                                     # second is kept only when after the whole path (back-off included) the high-priority
+                                     # balls out, the required low-priority balls out and the parts are each no fewer (the
                                      # product's capacitors.diagonal: which was kept, both counts, the parts at 45
                                      # degrees). Absent: as before
     clear = 5.2                    # (issue 186, third round) mm, Chebyshev from the BGA centre: no signal or
-                                     # placeholder ball inside leaves on the capacitors' layer (a via through it as
+                                     # low-priority ball inside leaves on the capacitors' layer (a via through it as
                                      # before); a [[pin]] to that layer wins and is listed. Absent: as before
     rings = "cost"                   # (issue 186) "cost": a candidate in the outer signal_rings rings pays [cost]
                                      # cap_ring (as issue 76); "ban": no such candidate
@@ -366,7 +366,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # empty_sites, for the balls straight beside it, and the midpoint between two of them
                                      # ((c, r, 1) along a row, (c, r, 2) along a column), fed by a diagonal dog-bone
                                      # (0.727 mm at 0.65 mm) from its four diagonal neighbours: plane, via-only, signal,
-                                     # placeholder and track balls (not a wide = "unit" one), a pair's balls too (its two
+                                     # low-priority ball and track balls (not a wide = "unit" one), a pair's balls too (its two
                                      # vias on two line sites of one kind one pitch apart: pair_adjacent). Not on a power
                                      # channel, nor nearer than a pitch to a site reserved for another net (a supply's way
                                      # out, planning.fanout.plan) nor its via in another net's reserved rectangle. A
@@ -391,15 +391,23 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # pair_width + pair_gap (else + the clearance). Not held to the rule area's
                                      # width range: below its narrowest the rule file must allow it (the report says so)
     unused = ["M4", "P1"]            # balls without a net that are left out altogether: no via, no path, no track end,
-                                     # not a placeholder (with unconnected = "plan" too), not counted as out or left;
+                                     # not a low-priority ball (with unconnected = "low" too), not counted as out or left;
                                      # no check asks anything of them (kind "nc"). A listed ball with a net is refused
-    unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "plan"
-                                     # (issue 153): each takes part like a signal ball of a net of its own (named by
-                                     # the ball), counted among the balls out and in the strips' capacity; the product
-                                     # records its layer, via site and path; nothing of it is drawn, and the fan-out
-                                     # check only holds the board's copper against those placeholders. Solved after
-                                     # the real balls (issue 156): those first as with "skip", then the placeholders
-                                     # alone, counted, with every real ball's via site and layer fixed
+    unconnected = "skip"             # the balls without a net: "skip" (none of the model's business) or "low" (issue
+                                     # 153; issue 234 renamed "plan" to "low"): each is a low-priority ball (below) of a
+                                     # net of its own (named by the ball), counted among the balls out and in the
+                                     # strips' capacity; the product records its layer, via site and path; nothing of it
+                                     # is drawn (Ball.plan_only), and the fan-out check only holds the board's copper
+                                     # against its plan
+    [bga.U1.low]                     # (issue 234) the low-priority balls: solved after the others (issue 156: the
+    nets = ["CIF_*", "XIN24M"]       # high-priority balls first, exactly as if these were not there, then these alone,
+    netclasses = ["SPARE"]           # counted, with every high-priority ball's via site and layer fixed), drawn and
+    balls = ["A3"]                   # checked as signals. Every ball not named here is high priority (the default).
+                                     # nets: net names or fnmatch patterns; netclasses: the board's net classes (the
+                                     # KiCad project's netclass_patterns); balls: ball names. Only signal balls are
+                                     # taken (not plane, track or via-only ones); an entry that finds no signal ball,
+                                     # a name of no ball or of a ball of another kind and a class the project lacks are
+                                     # refused (exit 2). The balls without a net are low priority by unconnected = "low"
     [[bga.U1.channel]]              # a power channel: an empty row or column; no via on either side of it (hard):
     from = "K3"                      # the via sites at the four corners of every position from .. to are closed, so
     to = "K7"                        # the balls beside it put their vias on the far side (positions by name, empty
@@ -407,7 +415,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     mode = "closed"                  # (issue 153) "closed" as above, or "avoid": the sites stay open, each one that
                                      # holds a via costs [cost] channel, and the report lists them; or (issue 196)
                                      # "one_side" with net: of the two rows of via sites beside it (N / S of a row,
-                                     # W / E of a column) one holds no via of another net (real balls, placeholders,
+                                     # W / E of a column) one holds no via of another net (high-priority balls, low-priority balls,
                                      # plane balls, [[track]] supplies, the fill; the net's own do not count), the
                                      # other may; the solver picks which (hard). Refused when both sides hold a ball
                                      # of another net that needs a via and has no site but there (planning.fanout.neck).
@@ -444,18 +452,18 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     link = true                      # (issue 169, needs mesh) then links join the net's pieces through the positions
                                      # without a ball and the empty via sites (the official boards' way, K129): 45
                                      # degree and straight pieces, turns of 45 at most, no branch, clear of all other
-                                     # copper and of the placeholders' planned paths; `tie` wide, else the track.
+                                     # copper and of the low-priority balls' planned paths; `tie` wide, else the track.
                                      # With mesh = "lattice" (issue 179): straight 0 / 90 degree thin lines along a row
                                      # of via sites or a column of empty positions (one 45 degree bend at most) join
                                      # what the lattice left apart from the net's largest piece
-    fill = true                      # (issue 187) after everything else is decided (the real balls, both placeholder
+    fill = true                      # (issue 187) after everything else is decided (the high-priority balls, both low-priority ball
                                      # levels, the capacitors, the small supplies, the paths), the empty via sites of
                                      # these nets take a via wherever it fits (planning.fanout.fill: geometric, no
                                      # solve): true = every one that can, N = up to N vias of each such net on this
                                      # BGA, false (default) = none (the products as before). A site qualifies when on
                                      # no layer another net's copper (tracks, track ends, joins, pads, vias) comes
                                      # nearer than the clearance and the hole to copper, no strip beside it on another
-                                     # layer is left with less room than its tracks, it is no placeholder's planned
+                                     # layer is left with less room than its tracks, it is no low-priority ball's planned
                                      # site, path node or strip room, no back-side part's courtyard holds it (except on
                                      # a pad of its own net), it is not on the outermost row of via sites and not
                                      # beside a power channel (issue 196: on the free side of a one_side channel), it
@@ -602,9 +610,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     order = ["DDR_DQ0", ...]         # the far end's order, clockwise round this BGA (or peer = "U2": that BGA's stubs
                                      # of the same nets, read counter-clockwise): the report counts the inversions
     swap = ["DDR_DQ[0-7]"]           # nets that may swap among themselves (the report's swap table)
-    spare = true                     # (issue 188) its signal balls are spare nets (named only to be brought out): the
-                                     # solver plans them as placeholders (their own levels, never in the solve with the
-                                     # costs); the geometry step, the board and the fan-out check take them as signals
     [[pin]]                          # a pinned item: the only human intervention
     bga = "U1"
     balls = ["C3"]                   # or nets = [patterns], with rings = [1, 2] as a filter (1 = outermost)
@@ -625,11 +630,11 @@ are refused with a pointer to board.toml).
 Issue 222, every differential pair (board.toml; without these keys everything is as before, byte for byte):
 
     [pairs]
-    detect = true                    # every two nets on one BGA (signal or spare / placeholder balls, one ball each)
+    detect = true                    # every two nets on one BGA (high- or low-priority signal balls, one ball each)
                                      # that are complements by name form a pair: <x>_P / <x>_N, last letter P / N
                                      # (KiCad's rule), <x>DP / <x>DM, <x>P_IN / <x>N_IN; the pair's name is the P net
                                      # less its marker (DDR_CK, HDMI_TX_CLK, USB2_HOST2_D, PCIE30_REFCLK_IN). A net with
-                                     # two complements, a pair of a signal and a spare ball: refused
+                                     # two complements, a pair of a high- and a low-priority ball: refused
     [[pairs.pair]]                   # a pair the names do not tell (also without detect)
     p = "LVDS_A+"
     n = "LVDS_A-"
@@ -656,8 +661,8 @@ tracks: 2 where the pair fits beside one via, else rounded up (pair_k; 2 for a c
 a unit never passes between two vias on adjacent sites; a single track of the pair that must is drawn there at the
 narrowest width, that stretch alone, its length reported (geometry). A `late` pair's vias are adjacent like any
 other pair's (late frees only the coupling distance; round 3 freed them too: K279).
-Spare / placeholder pairs (issue 188 D)
-leave as units or not at all in the placeholders' level (a strict unit); issue 228: `late` ones too, and they are
+Low-priority pairs (issue 188 D)
+leave as units or not at all in the low-priority level (a strict unit); issue 228: `late` ones too, and they are
 judged as units like any other (one unit, the ends a pitch apart, nothing between); only their alone length is free.
 A track from a via on an empty position's centre may run one step more alone (pair_steps).
 """
@@ -705,7 +710,7 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # capacitors first, then their cost); the product's [caps] values carry these two only when written
         "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
         # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
-        # ball's way, found by banning one at a time, placeholders counted) and the most candidates banned together
+        # ball's way, found by banning one at a time, low-priority balls counted) and the most candidates banned together
         "backoff": None, "culprits": 3,             # backoff None: "local" with solve = "count", else "overlap"
         # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
         "per_via_free": None,
@@ -770,7 +775,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
-MOVERS = ("signal", "track", "via", "placeholder")   # the kinds of ball that count as out or left
+MOVERS = ("signal", "track", "via", "low")   # the kinds of ball that count as out or left
 OLD_KEYS = ("width", "clearance", "via_size")      # [bga.<ref>] keys of the in-area values before issue 130: refused
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
 
@@ -805,7 +810,8 @@ class Ball:
     def __init__(self, name, c, r, net):
         self.name, self.c, self.r, self.net = name, c, r, net
         self.kind = "nc"            # plane | signal | track | nc; since issue 153 also via (a signal ball of
-                                    # [[bga.<ref>.via_only]]) and placeholder (no net, unconnected = "plan")
+                                    # [[bga.<ref>.via_only]]) and (issue 234) low: a low-priority signal
+                                    # ball ([bga.<ref>.low], or no net under unconnected = "low": then plan_only)
         self.policy = None          # a plane ball: the index of its [[bga.<ref>.plane]] entry, or None
         self.group = None           # line group name
         self.cls = 0                # flow class index
@@ -1060,17 +1066,17 @@ def _low(P, B, spec, where):
 
 
 def pair_ready(B, p, q):
-    """Can the pair (p, q) leave as one unit at all: two signal balls of one flow class (issue 222: or two placeholders,
-    a pair of spare balls)."""
+    """Can the pair (p, q) leave as one unit at all: two signal balls of one flow class (issue 222: or two low-priority balls,
+    a low-priority pair)."""
     bp, bq = B.balls[p], B.balls[q]
-    return bp.kind == bq.kind and bp.kind in ("signal", "placeholder") and bp.cls == bq.cls
+    return bp.kind == bq.kind and bp.kind in ("signal", "low") and bp.cls == bq.cls
 
 
 def pair_strict(B, p, q):
-    """Issue 222: a pair of spare balls of a class: in the placeholders' level and the paths it leaves as one unit or
+    """Issue 222: a low-priority pair of a class: in the low-priority level and the paths it leaves as one unit or
     not at all (issue 228: `late` ones too; late frees only the coupling distance)."""
     c = B.pair_cls.get(p) if hasattr(B, "pair_cls") else None
-    return c is not None and B.balls[p].kind == "placeholder" and B.balls[q].kind == "placeholder"
+    return c is not None and B.balls[p].kind == "low" and B.balls[q].kind == "low"
 
 
 def pair_limit(B, p, L):
@@ -1335,13 +1341,13 @@ def _pair_cfg(cfg, P):
 
 def _bga_pairs(P, B):
     """Issue 222: the pairs of one BGA with board.toml's [pairs] keys: [(P ball, N ball, name)] of the [[pairs.group]]
-    bases, the detected ones and the [[pairs.pair]] ones whose two nets each lie on one signal or spare ball of it, less
-    [[pairs.not]]; each with its class (B.pair_cls). Refused: a pair of a signal and a spare ball, a ball in two pairs,
+    bases, the detected ones and the [[pairs.pair]] ones whose two nets each lie on one high- or low-priority signal ball of it,
+    less [[pairs.not]]; each with its class (B.pair_cls). Refused: a pair of a high- and a low-priority ball, a ball in two pairs,
     a pair of no class, a class whose layers the pair's balls do not have."""
     C = P.pair_cfg
     by_net = {}
     for b in B.balls.values():
-        if b.kind in ("signal", "placeholder") and b.net:
+        if b.kind in ("signal", "low") and b.net:
             by_net.setdefault(b.net, []).append(b.name)
     nets = {n for n, bs in by_net.items() if len(bs) == 1}
     cands = [(base + "_P", base + "_N", base) for base in P.pair_bases]
@@ -1361,7 +1367,7 @@ def _bga_pairs(P, B):
                 raise FanError("%s %s: ball %s (%s) is in two pairs, %s and %s" % (P.cfg_toml, B.ref, x, B.balls[x].net, at[x], name))
             at[x] = name
         if B.balls[bp].kind != B.balls[bn].kind:
-            raise FanError("%s %s: pair %s: %s is a %s ball, %s a %s one (fan.toml [[group]] spare): a pair is both or neither"
+            raise FanError("%s %s: pair %s: %s is a %s ball, %s a %s one (fan.toml [bga.<ref>.low]): a pair is both or neither"
                            % (P.cfg_toml, B.ref, name, p, B.balls[bp].kind, n, B.balls[bn].kind))
         cls = next((c for c in C["classes"] if any(_match(c["match"], x) for x in (name, p, n))), None)
         if cls is None:
@@ -1468,7 +1474,7 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         if bad:
             raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
     # issue 167: [cost] plane_via (a number >= 0: the plane nets' ties may also run diagonally, each via of a
-    # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the placeholders' second solve)
+    # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the low-priority second solve)
     if P.cost["plane_via"] is not None:
         if isinstance(P.cost["plane_via"], bool) or not isinstance(P.cost["plane_via"], (int, float)) or P.cost["plane_via"] < 0:
             raise FanError("%s: [cost] plane_via = %r (a number >= 0)" % (fan_path, P.cost["plane_via"]))
@@ -1801,7 +1807,7 @@ def _bga(P, ref, spec, geo, fan):
     if miss or len(named) != len(set(named)):                # issue 188: [[track]] balls
         raise FanError("%s: a [[bga.%s.track]] names %s" % (where, ref, "balls with no net or no ball: %s" % ", ".join(miss) if miss else
                                                              "a ball twice: %s" % ", ".join(sorted({n for n in named if named.count(n) > 1}))))
-    # balls left out altogether (user 2026-12-08): no net, no via, no path; never a placeholder
+    # balls left out altogether (user 2026-12-08): no net, no via, no path; never a low-priority ball
     unused = spec.get("unused", [])
     if not isinstance(unused, list) or not all(isinstance(n, str) for n in unused):
         raise FanError("%s: unused = %r (a list of ball names)" % (where, unused))
@@ -1986,7 +1992,7 @@ def _bga(P, ref, spec, geo, fan):
     B.out_sites = {}                                         # issue 161: outward site -> its ball
     # issue 206: an empty ball position of the field (no ball of any kind there) as a via site (c, r, 0) for the balls
     # straight beside it that need a via (one pitch, a straight dog-bone; one via at most): plane and via-only balls,
-    # and (second round) signals, placeholders and track balls, whose track then starts at that point (not a pair's
+    # and (second round) signals, low-priority balls and track balls, whose track then starts at that point (not a pair's
     # ball, not a wide = "unit" one: taken off below)
     es_ = spec.get("empty_sites", False)
     if not isinstance(es_, bool):
@@ -1998,7 +2004,7 @@ def _bga(P, ref, spec, geo, fan):
                 if (c_, r_) in B.at:
                     continue
                 who = sorted(B.at[(c_ + dx, r_ + dy)] for dx, dy in OUT.values() if (c_ + dx, r_ + dy) in B.at and
-                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via", "signal", "placeholder", "track"))
+                             B.balls[B.at[(c_ + dx, r_ + dy)]].kind in ("plane", "via", "signal", "low", "track"))
                 if who:
                     B.empty_sites[(c_, r_, 0)] = who
     # issue 226: the corridors (straight runs of at least corridor_len empty positions with balls on both sides, from the
@@ -2140,7 +2146,7 @@ def _bga(P, ref, spec, geo, fan):
                 if B.reserved.get(s, {b.net}) != {b.net}:
                     raise FanError("%s: ball %s: site %s is reserved for %s" % (pw, b.name, pin["site"], " ".join(sorted(B.reserved[s]))))
                 b.sites = [s]
-                if b.kind in ("signal", "placeholder"):
+                if b.kind in ("signal", "low"):
                     b.layers = [L for L in b.layers if L != B.pad_layer]       # a pinned via: it does not leave from the pad
                     if not b.layers:
                         raise FanError("%s: ball %s: a via site but only the pad layer to leave on" % (pw, b.name))
@@ -2154,7 +2160,7 @@ def _bga(P, ref, spec, geo, fan):
         if b.kind in ("plane", "track") and (not b.sites or on_ch) and not (b.kind == "plane" and b.policy is not None):
             raise FanError("%s: ball %s (%s) has no via site left (it lies on a power channel%s)" % (
                 where, b.name, b.net, " or in a reserved rectangle" if B.reserves else ""))
-        if b.kind in ("signal", "placeholder") and not b.sites:
+        if b.kind in ("signal", "low") and not b.sites:
             b.layers = [L for L in b.layers if L == B.pad_layer]
     # the ties the assignment may choose (issue 153): orthogonal neighbours of one plane net under an entry with reach
     tw = B.draw["tie"] or 0.0
@@ -2189,7 +2195,7 @@ def _bga(P, ref, spec, geo, fan):
                 o = B.balls.get(B.at.get((c + dc, r + 1)))
                 if o is not None and o.kind == "plane" and o.net == b.net:
                     B.diag_cands.append((name, o.name, site))
-    # issue 186, third round, [caps] clear: inside that Chebyshev distance of the centre no signal or placeholder ball
+    # issue 186, third round, [caps] clear: inside that Chebyshev distance of the centre no signal or low-priority ball
     # leaves on the capacitors' layer (a [[pin]] to that layer wins and is listed)
     B.clear_off, B.clear_pinned = [], []
     if P.caps["clear"] is not None and spec.get("cap"):
@@ -2197,7 +2203,7 @@ def _bga(P, ref, spec, geo, fan):
         for name in sorted(B.balls, key=_ref_key):
             b = B.balls[name]
             x, y = B.xy(b.c, b.r)
-            if b.kind not in ("signal", "placeholder") or cl not in b.layers or max(abs(x), abs(y)) > P.caps["clear"] + 1e-9:
+            if b.kind not in ("signal", "low") or cl not in b.layers or max(abs(x), abs(y)) > P.caps["clear"] + 1e-9:
                 continue
             if b.pin and b.pin.get("layer") == cl:
                 B.clear_pinned.append(name)
@@ -2352,7 +2358,7 @@ def _track_entries(P, B, tracks, where):
     """Issue 178: the [[bga.<ref>.track]] entries checked. B.track_entries: per entry {"unit": wide = "unit", "k" (the
     narrow tracks' room its track takes in a strip: ceil((width + space) / (track + clearance)); space: [geometry] space,
     else the clearance), "width", "exit_width", "join", "layers"}; B.sig_layers: the BGA's signal layers (signal and
-    placeholder balls take these); B.layers: those and the power layers a wide = "unit" entry names, in the stack's
+    low-priority balls take these); B.layers: those and the power layers a wide = "unit" entry names, in the stack's
     order (without such an entry B.layers is B.sig_layers, as before)."""
     B.sig_layers = list(B.layers)
     B.track_entries, power = [], []
@@ -2499,7 +2505,7 @@ def empty_cross(B, name, s):
 # ---------------------------------------------------------------------------------------------------- corridors (issue 226)
 CORRIDOR_LEN = 3          # [bga.<ref>] corridor_len: the fewest empty positions of a corridor
 INNER = "\0inner"         # a layer name that is not the pad layer (the lattice graph of the other layers)
-LINE_KINDS = ("plane", "via", "signal", "placeholder", "track")      # the balls that may take a corridor's line site
+LINE_KINDS = ("plane", "via", "signal", "low", "track")      # the balls that may take a corridor's line site
 
 
 def mid_pos(s):
