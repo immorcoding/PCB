@@ -1802,6 +1802,11 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     for k in keys:
         if k in pen:
             wk[k] *= 1.0 - pen[k]
+    stay = getattr(C, "_stay", None) or {}                   # issue 233: a freed part where it stood (a tie-break)
+    for k in keys:
+        if k in stay:
+            wk[k] += stay[k]
+    cgap = min(0.5, 0.5 * min(stay.values())) if stay else 0.5      # (the count's gap below that tie-break)
     count = [(cv[k], wk[k]) for k in keys]
     M.obj = [0.0] * len(M.obj)
     for k in keys:
@@ -1826,14 +1831,14 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         old = {cv[k]: M.lb[cv[k]] for k in ks}
         for k in ks:
             M.lb[cv[k]] = 1.0
-        x_, i_ = M.solve(secs, seed, threads, 0.5, hard=True)
+        x_, i_ = M.solve(secs, seed, threads, cgap, hard=True)
         for v, lb in old.items():
             M.lb[v] = lb
         steps.append(dict(i_, step=step, fixed=len(ks)))
         return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
     if quick:                                                # issue 186: the count alone (_alone)
-        xq, iq = M.solve(limit, seed, threads, 0.5, hard=True)
+        xq, iq = M.solve(limit, seed, threads, cgap, hard=True)
         M.obj = cost_obj
         for v, lb in saved.items():
             M.lb[v] = lb
@@ -1868,7 +1873,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             steps.append(dict(is_, step="packed on the supply vias"))
             if xs is not None:
                 best = (xs, is_)
-    xa, ia = M.solve(limit, seed, threads, 0.5, hard=True)              # (A)
+    xa, ia = M.solve(limit, seed, threads, cgap, hard=True)            # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
@@ -3616,8 +3621,15 @@ def _dump(B, what, **kw):
             except Exception:
                 delattr(Bc, k)
                 left.append(k)
+        kw2 = {}
+        for k, v in kw.items():                              # (issue 233: so is what the step is given, item by item)
+            try:
+                pickle.dumps(v)
+                kw2[k] = v
+            except Exception:
+                left.append("kw:" + k)
         with open(os.path.join(d, "%s_%s.pkl" % (B.ref, what)), "wb") as f:
-            pickle.dump(dict(kw, B=Bc, left=left), f)
+            pickle.dump(dict(kw2, B=Bc, left=left), f)
     except Exception as e:                                   # a debugging aid never stops the solve
         _say("dump %s: %s" % (what, e))
     if os.environ.get("PCB_FANOUT_DUMP_STOP") == what:       # ... unless asked to stop there
@@ -5328,6 +5340,82 @@ def _first_fix(B, C, ks):
     return keep
 
 
+BACKOFF_RADIUS = 2.5    # issue 233: [caps] backoff_radius when not written, in ball pitches
+STAY_GAIN = 0.02        # issue 233: what a freed part earns in the count for staying where it stood (a tie-break) ...
+STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a penalised part's 0.25: never a part)
+
+
+def backoff_hold(P, B, C, others, X, culprit):
+    """Issue 233, [caps] backoff_free: which of the placed parts `others` a back-off round's placing model holds. "none":
+    all of them (as before: the banned part only gets a position its held neighbours leave); "near": those farther than
+    backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move. ->
+    (held, free), both candidate lists in the order of `others`."""
+    if P.caps.get("backoff_free", "none") != "near":
+        return list(others), []
+    reach = P.caps.get("backoff_radius", BACKOFF_RADIUS) * min(B.px, B.py) + 1e-9
+    b = B.balls[X]
+    at = [B.xy(b.c, b.r)] + [tuple(C.cands[k]["centre"]) for k in culprit]
+    near = lambda k: any(math.hypot(C.cands[k]["centre"][0] - x, C.cands[k]["centre"][1] - y) <= reach for x, y in at)
+    return [k for k in others if not near(k)], [k for k in others if near(k)]
+
+
+def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local):
+    """Issue 233: a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban or the penalty. With
+    [caps] backoff_free = "near" the parts backoff_hold frees may move (each earns STAY_GAIN for staying, all together
+    at most STAY_TOTAL: the count decides, the tie keeps them); a solve that is not proven or places fewer than the parts
+    held is followed by the one with every other part held (as before), the better kept (parts first, then the
+    candidates' cost). -> placed, pinfo, None (nothing freed: the solve as before) or {"free", "held", "placed",
+    "status", "all_held" (when solved), "kept": "near" | "held" | None, "seconds"}."""
+    lim = min(t_cap, ROUND_TIME)
+    hold, free = backoff_hold(P, B, C, others, X, culprit)
+    if not free:
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        return placed2, pinfo2, None
+    t_ = time.time()
+    C._stay = {k: min(STAY_GAIN, STAY_TOTAL / len(free)) for k in free}
+    try:
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=hold, quick=local)
+    finally:
+        C._stay = None
+    got = lambda pi: list(pi.get("caps", [])) if "objective" in pi else None
+    key = lambda ch: (-1, 0.0) if ch is None else (len(ch), -sum(C.cands[k]["cost"] for k in ch))
+    n2 = got(pinfo2)
+    rec = {"free": len(free), "held": len(hold), "placed": key(n2)[0], "status": pinfo2.get("status")}
+    kept = "near" if n2 is not None else None
+    if n2 is None or pinfo2.get("status") != 0 or len(n2) < len(others):
+        placed1, pinfo1 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        n1 = got(pinfo1)
+        rec["all_held"] = key(n1)[0]
+        if n1 is not None and key(n1) > key(n2):
+            placed2, pinfo2, kept = placed1, pinfo1, "held"
+    rec.update(kept=kept, seconds=round(time.time() - t_, 1))
+    return placed2, pinfo2, rec
+
+
+def _moved(C, before, after):
+    """Issue 233: the parts a back-off round's placing model moved: per type the candidates of `before` it no longer
+    has paired with the new ones nearest first. -> [[ref (after), from (x, y) or None, to (x, y) or None]]: from None a
+    part placed anew (the banned one back), to None one no longer placed."""
+    a_set, b_set = set(after), set(before)
+    refs, refs_b = cap_refs(C, after), cap_refs(C, before)
+    xy = lambda k: [round(C.cands[k]["centre"][0], 2), round(C.cands[k]["centre"][1], 2)]
+    out = []
+    for t_i in sorted({C.cands[k]["type"] for k in a_set ^ b_set}):
+        gone = sorted(k for k in before if k not in a_set and C.cands[k]["type"] == t_i)
+        new = sorted(k for k in after if k not in b_set and C.cands[k]["type"] == t_i)
+        pairs = sorted((math.hypot(C.cands[g]["centre"][0] - C.cands[n]["centre"][0], C.cands[g]["centre"][1] - C.cands[n]["centre"][1]), g, n)
+                       for g in gone for n in new)
+        used_g, used_n = set(), set()
+        for _, g, n in pairs:
+            if g not in used_g and n not in used_n:
+                used_g.add(g)
+                used_n.add(n)
+                out.append([refs.get(n), xy(g), xy(n)])
+        out += [[refs.get(n), None, xy(n)] for n in new if n not in used_n]
+        out += [[refs_b.get(g), xy(g), None] for g in gone if g not in used_g]
+    return out
+
+
 def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0):
     """Issue 220 (C), [caps] diagonal: the whole path (placing model, count, back-off) first with the straight turns
     only (the candidates [caps] diagonal added left out: C.straight), then again with every candidate, every part free,
@@ -5414,14 +5502,30 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     B._wayout = wayout(B, base, base_raw, gsite)             # issue 220: the balls whose via site the placing model keeps
     B._pre_parts = {"real": set(base), "ghosts": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
     keep_exit = _pinned_exits(B, C, base_raw)
+    banned = set(keep_exit)
+    first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
+    C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
+    _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
+          want=list(want), base_info=base_info, limit=limit, local=local, ghosts=ghosts, gbase=gbase, gstat0=gstat0,
+          via_need=via_need, keep_exit=keep_exit, first=first)
+    return _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, warm, base, ghosts,
+                        gbase, gstat0, via_need, keep_exit, first)
+
+
+def _caps_rounds(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, warm, base, ghosts, gbase,
+                 gstat0, via_need, keep_exit, first):
+    """Issue 186, [caps] backoff = "path" / "local" from the first placing model on (_caps_path's second half, where its
+    dump "place" stands: issue 233 replays it from there): the placing model with the parts, the back-off rounds, the
+    parts that give way, the record. -> as _caps_path."""
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    t_cap = data.cap_time(P, limit)
+    plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
+    glim = min(limit, GHOST_TIME * t_cap) if local else limit      # issue 186: the placeholders' counts
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # placeholders whose culprit search found none
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
-    first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
-    C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
-    _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw)
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     if first is not None:
@@ -5510,8 +5614,10 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 pen[k] = BEST_EFFORT_PEN
             row.update(banned=[], penalised=sorted(ban))
             others = [k for k in chosen if k not in ban]
-            placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+            placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local)
             placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
+            if near is not None:                             # issue 233: the parts near the ball were free to move
+                row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
             row["after"] = len(chosen)
             row["seconds"] = round(time.time() - t_r, 1)
             continue
@@ -5533,9 +5639,11 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
         n_was = collections.Counter(C.cands[k]["type"] for k in chosen)
-        placed2, pinfo2 = place(P, B, share, min(t_cap, ROUND_TIME), C, banned, keep=(placed0, pinfo0), fix=others,
-                                quick=local)                 # "local": one count with the others held, nothing more
+        placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit,
+                                             local)          # "local": one count with the others held, nothing more
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
+        if near is not None:                                 # issue 233: the parts near the ball were free to move
+            row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
         n_now = collections.Counter(C.cands[k]["type"] for k in chosen)
         for t_, n_ in sorted(n_was.items()):                 # issue 220: a part no longer placed because of the ban
             dropped.setdefault(t_, []).extend([X] * max(0, n_ - n_now[t_]))
