@@ -211,6 +211,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             for s in k:
                 tie_off[tuple(s)].add(B.balls[p].net)
     banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
+    pblocks = sorted((getattr(B, "pad_blocks", None) or {}).items())
 
     def allowed(n, s, cur):
         b = B.balls[n]
@@ -224,6 +225,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             return False
         if s in tie_off and b.net not in tie_off[s]:
             return False
+        for net_, pb in pblocks:                             # another net's pad block (issue 196 part 2): a via there
+            if net_ != b.net and pb["region"].contains(B.via_xy(s), pb["margin"]):     # cuts it (full run: VDD_LOGIC)
+                return False
         return True
     M = model.Lp()
     tag, tags = ["balls"], []                                # a debugging aid: each row's block (diagnose())
@@ -945,15 +949,18 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         worse = sorted(n for n in m2["at02"] if m2["at02"][n] < m1["at02"].get(n, 0.0) - 0.3)
         why = None
         f1_, f2_ = sum(m1["at02"].values()), sum(m2["at02"].values())
+        old_f = {(k_, t_) for k_, t_, _ in m1["problems"]}
+        new_f = [p_ for p_ in m2["problems"] if (p_[0], p_[1]) not in old_f]
         if after <= before + 1e-9:
             why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
         elif f2_ < f1_ - 1e-9:                               # the paths laid again elsewhere cost more than it gained
             why = "the field's 0.2 length dropped (%.2f -> %.2f mm)" % (f1_, f2_)
         elif len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
             why = "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
-        elif m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:
-            why = "geometry findings grew (%d -> %d, not drawn %d -> %d)" % (m1["findings"], m2["findings"], m1["not_drawn"], m2["not_drawn"])
-            r_["new_findings"] = [p_ for p_ in m2["problems"] if p_ not in m1["problems"]][:10]
+        elif new_f or m2["not_drawn"] > m1["not_drawn"]:    # a finding the state before did not have (kind and text)
+            why = "geometry findings grew (%d -> %d, %d new, not drawn %d -> %d)" % (m1["findings"], m2["findings"], len(new_f),
+                                                                                    m1["not_drawn"], m2["not_drawn"])
+            r_["new_findings"] = new_f[:10]
         r_.update(at02_before=round(before, 3), at02_after=round(after, 3), worse=worse,
                   field_at02=[round(f1_, 3), round(f2_, 3)], worse_mm={n: [m1["at02"].get(n, 0.0), m2["at02"][n]] for n in worse},
                   per_line={n: [m1["at02"].get(n, 0.0), m2["at02"].get(n, 0.0)] for n in w["balls"]},
@@ -970,6 +977,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
             i, w["side"], w["balls"], r_.get("laid"), before, after, r_["kept"], why or "", r_["s"]))
     total = lambda m: sum(m["at02"].values())
     B._small_window = jsonable({"variant": variant, "windows": recs, "seconds": round(time.time() - t_all, 1),
+                                "findings": [first["findings"], cur["m"]["findings"]], "findings_start": first["problems"][:30],
                                 "at02_field": [round(total(first), 3), round(total(cur["m"]), 3)],
                                 "field_mm": [round(sum(first["field"].values()), 3), round(sum(cur["m"]["field"].values()), 3)]})
     if any(r.get("laid") for r in recs):                     # a trial laid paths after the state kept: its paths laid
