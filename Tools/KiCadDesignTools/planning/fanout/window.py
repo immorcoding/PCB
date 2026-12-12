@@ -796,7 +796,8 @@ def run(P, B, raw, ties, coupled, rec, kept, level2, limit):
         pl.update({n: (e["layer"], [tuple(q) for q in e["nodes"]]) for n, e in entries.items()})
         after = model_at02(B, raw2, pl)
         info["at02_model_after"] = after
-        info["kept"] = sum(after.values()) > sum(before.values()) + 1e-9 and all(e["ok"] for e in entries.values())
+        # the model's own measure: at 0.2 only where a line is laid as a lane (no lane in the window before)
+        info["kept"] = sum((info.get("at02_model_mm") or {}).values()) > 1e-9 and all(e["ok"] for e in entries.values())
         if info["kept"]:
             raw = apply(B, raw2, entries)
     B._small_window = jsonable(info)
