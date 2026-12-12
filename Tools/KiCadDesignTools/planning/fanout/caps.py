@@ -1686,14 +1686,18 @@ def pairs(C, P):
     variable of the placing model, and all 37318 of the RK3568 SoC (6092 candidates) kept its count solve from any
     solution in its time (docs/tools.md K260). Computed again when candidates were appended (widen). -> set of (j, k).
     Issue 229: with [caps] per_via rail >= 2 also two parts on one rail via (the same rail site, different ground
-    sites; the roles swapped in the rules above); with part_gap the bodies are the courtyards (CRT_MIN apart). C._pair_role: {(j, k): "gnd" | "rail"}."""
-    if not P.caps.get("pair") or getattr(C, "exact", False):    # (issue 229: sharing by per_via, clashes judged
-        C._pair_role = {}                                     # without the pairs: reindex)
+    sites; the roles swapped in the rules above); with part_gap the bodies are the courtyards (CRT_MIN apart). C._pair_role: {(j, k): "gnd" | "rail"}.
+    Issue 232 (ground share): in the two-step model only with [caps] pair_exact (ground pairs alone): step 1's cells hold
+    each pad grown by part_gap / 2 and the courtyards, so two legal parts on one ground via met in a cell; z frees the
+    cells they share (never a stub direction's virtual cell, model._place_caps); step 2 judges them exactly as before."""
+    two = bool(getattr(C, "two_step", None)) and P.caps.get("pair_exact")   # issue 232 (ground share): [caps] pair_exact
+    if not P.caps.get("pair") or (getattr(C, "exact", False) and not two):     # (issue 229: sharing by per_via, clashes
+        C._pair_role = {}                                     # judged without the pairs: reindex)
         return set()
     st = getattr(C, "_pairs", None)
     if st is not None and st["n"] == len(C.cands):
         return st["set"]
-    roles = ["gnd"] + (["rail"] if P.caps["per_via"]["rail"] >= 2 and getattr(C, "exact", False) else [])
+    roles = ["gnd"] + (["rail"] if P.caps["per_via"]["rail"] >= 2 and getattr(C, "exact", False) and not two else [])
     cl = set()
     by = collections.defaultdict(list)
     for k, r in enumerate(C.cands):

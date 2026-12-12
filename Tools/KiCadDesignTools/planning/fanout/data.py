@@ -249,6 +249,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly
                                      # for each two candidates on one ground site (caps.pairs); the placing model lets
                                      # such two share the squares they both cover. Absent (false): as before
+    pair_exact = false               # (issue 232 ground share; with pair and part_gap, the two-step model) the pairs of
+                                     # pair offered there too (ground pairs only): z frees the step-1 cells two legal
+                                     # parts on one ground via share; false: none there (issue 229: per_via alone)
     diagonal = { angles = [45, 135], packages = ["0201", "0402"] }   # (issue 220, needs backoff "local" or "path") the
                                      # turns added for these packages (keys as in angles; an 0603 is never diagonal):
                                      # the parts solved first with the straight turns only (as without it), then again
@@ -716,6 +719,7 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "gap": None, "clear": None,
         # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
         "pair": False,
+        "pair_exact": False,        # issue 232 ground share: the pairs in the two-step model too
         "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
         "first": False,             # issue 204: the parts placed before the lanes and held
         "diagonal": None,           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
@@ -741,7 +745,7 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
             "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius")     # (and 216's, 204's, 220's, 229's, 232's)
+            "backoff_free", "backoff_radius", "pair_exact")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -2971,6 +2975,8 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
         raise FanError("%s: [caps] pair = %r (true or false)" % (fan_path, d["pair"]))
+    if not isinstance(d["pair_exact"], bool):                # issue 232 ground share
+        raise FanError("%s: [caps] pair_exact = %r (true or false)" % (fan_path, d["pair_exact"]))
     if d["pair"] and (d["gap"] is None or d["per_via"]["ground"] < 2):
         raise FanError("%s: [caps] pair = true needs gap (the pads' copper apart) and per_via ground >= 2 (two pads on one "
                        "ground via)" % fan_path)

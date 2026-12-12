@@ -355,7 +355,8 @@ PH_ROOM_W = 1.0e4       # issue 226: one placeholder out in the placeholders' co
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
 RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
                         # at its limit short of its bound) is tried once more with this many times its limit
-HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
+VCELL0 = 10 ** 9        # issue 232: caps.py's virtual cells (a stub's direction into its via, C._vcell) from here on
+HARD_MIN = 30.0       # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
 
 def _milp_hard(args, limit):
@@ -1814,6 +1815,11 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     hold = getattr(M, "hold", None) or []                   # issue 220: the placeholders' via sites, above every part
     for var, g in hold:
         M.obj[var] = -g
+    sg = float(P.caps.get("_share_gain") or 0.0)            # issue 232 ground share, a trial key: a pair on one ground
+    if sg and getattr(M, "share_z", None):                   # via earns this in the count (far below a part)
+        for z in M.share_z:
+            M.obj[z] = -sg
+        cgap = min(cgap, 0.5 * sg)
     saved = {}
     for k in fix:
         if k in cv:
@@ -2089,6 +2095,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
             of[j, role].append((z, 1.0))
             of[k, role].append((z, 1.0))
             for c in sorted(set(C.cands[j]["cells"]) & set(C.cands[k]["cells"])):
+                if two and c >= VCELL0:                      # (issue 232 ground share: a stub direction's cell stays:
+                    continue                                 # _share_ok judged the angle, the cell keeps a third off)
                 shared[c].append((z, -1.0))
             on_site[role, tuple(C.cands[j][role]["site"])].append((z, 1.0))
     for (j, role), zs in sorted(of.items()):                 # its pairs share its one ground via: at most one, and only
@@ -2096,10 +2104,14 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
         if len(zs) > 1:
             M.con(zs, -INF, 1.0)
-    if getattr(C, "two_step", None) and not shared:          # issue 232: a cell row once per set of candidates, and not
-        sets = {}                                            # when another cell's row holds them all
-        for c, terms in sorted(by_cell.items()):
-            if len(terms) > 1:
+    C._zcount = len(zpair)                                   # issue 232 (ground share): the pairs in this model
+    M.share_z = [zpair[jk] for jk in sorted(zpair)]          # (their z, for the trial key [caps] _share_gain)
+    if getattr(C, "two_step", None):                         # issue 232: a cell row once per set of candidates, and not
+        sets = {}                                            # when another cell's row holds them all (ground share: a
+        for c, terms in sorted(by_cell.items()):             # cell a pair's z frees keeps its own row, with the z)
+            if len(terms) > 1 and c in shared:
+                M.con(terms + shared[c], -INF, 1.0)
+            elif len(terms) > 1:
                 sets.setdefault(frozenset(v for v, _ in terms), c)
         by_el, kept = collections.defaultdict(list), []
         for s in sorted(sets, key=lambda s: (-len(s), sorted(s))):     # the largest first
@@ -2111,7 +2123,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
                 by_el[e].append(len(kept) - 1)
         for s in kept:
             M.con([(v, 1.0) for v in sorted(s)], -INF, 1.0)
-        C.cell_rows = {"cells": sum(1 for t in by_cell.values() if len(t) > 1), "rows": len(kept)}
+        C.cell_rows = {"cells": sum(1 for t in by_cell.values() if len(t) > 1), "rows": len(kept),
+                       **({"z_rows": sum(1 for c, t in by_cell.items() if len(t) > 1 and c in shared)} if shared else {})}
     else:
         for c, terms in sorted(by_cell.items()):
             if len(terms) > 1:
@@ -4006,6 +4019,11 @@ def cap_result(P, B, C, rec, raw):
                            tuple(C.cands[k]["gnd"]["site"])) for k in T["cands"]}) for T in C.types for _ in T["refs"])
         out["cands_per_part"] = {"min": per[0], "median": per[len(per) // 2], "max": per[-1], "total": len(C.cands),
                                  "via_pairs_min": vps[0], "via_pairs_median": vps[len(vps) // 2], "via_pairs_max": vps[-1]} if per else {}
+        if getattr(C, "two_step", None) and P.caps.get("pair") and P.caps.get("pair_exact"):     # issue 232 ground share
+            gs_ = collections.Counter(tuple(C.cands[k]["gnd"]["site"]) for k in chosen)
+            out["ground_share"] = {"offered": len((getattr(C, "_pairs", None) or {}).get("set", ())),
+                                   "in_model": getattr(C, "_zcount", None),
+                                   "vias": {str(n): sum(1 for v in gs_.values() if v == n) for n in sorted(set(gs_.values()))}}
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
