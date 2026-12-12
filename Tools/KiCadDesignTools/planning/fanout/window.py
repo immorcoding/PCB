@@ -111,7 +111,7 @@ def _paths(B, balls):
     return out
 
 
-def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -142,6 +142,12 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
             if s in vsite and len(at[s]) == 1 and (s, b.net) not in must:
                 free_pl.append(n)
     free = set(small_set) | set(free_ph) | set(free_pl)
+    # the other balls whose track starts in the window (via site fixed, not a pair, not a must lane): their paths are
+    # free there (a class flow, as the placeholders'); a fixed path would hold its lattice points against the lanes
+    start_in = lambda n: n in paths and paths[n][0] != pad and inbox(paths[n][1][0])
+    path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and start_in(n)
+                       and (raw.get(n) or {}).get("site") and not (sfix["balls"].get(n) or {}).get("nodes")
+                       and b.kind in ("signal", "placeholder", "track", "via"))
     fixed_via = {s: [n for n in ns if n not in free] for s, ns in at.items()}
     fixed_via = {s: ns for s, ns in fixed_via.items() if ns}
     # the pad-layer sites the fixed pad-layer tracks pass (a via there would close them)
@@ -170,6 +176,13 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
             return False
         return True
     M = model.Lp()
+    tag, tags = ["balls"], []                                # a debugging aid: each row's block (diagnose())
+    _con = M.con
+
+    def con(terms, lo, hi):
+        _con(terms, lo, hi)
+        tags.append(tag[0])
+    M.con = con
     pin = lambda: M.var(lb=1.0, ub=1.0)
     site_terms, u = collections.defaultdict(list), {}
     for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
@@ -214,12 +227,15 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
             M.con([(v[s], 1.0)] + [(x_, -k) for x_, k in terms], 0.0, 0.0)
         elif terms:
             v[s] = terms[0][0] if len(terms) == 1 else pin()
+    tag[0] = 'clash'
     for p_, q_ in B.clash:                                   # an outward via and a via too near it
         if p_ in v and q_ in v and (M.lb[v[p_]] != M.ub[v[p_]] or M.lb[v[q_]] != M.ub[v[q_]]):
             M.con([(v[p_], 1.0), (v[q_], 1.0)], -INF, 1.0)
+    tag[0] = 'neck'
     model._neck_pairs(M, B, site_terms, u, u, z, a)           # issue 213 (the fixed rows that do not hold: dropped below)
     if getattr(B, "one_side", None):
         model._one_side(M, B, site_terms, u, z, a)
+    tag[0] = 'must_steps'
     for n_, r_ in sorted(sfix["balls"].items()):             # the must lanes' class-width strips (as assign keeps them)
         if not r_.get("nodes") or r_.get("thin") is None:
             continue
@@ -239,11 +255,13 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
             elif m_ <= 0:
                 for x_ in vq:
                     M.ub[x_] = 0.0
+    tag[0] = 'flows'
     # ---- the flows of the window's layers
-    lays = sorted({L for n in small_set + free_ph for L in B.balls[n].layers if L != pad})
+    lays = sorted({L for n in small_set + free_ph for L in B.balls[n].layers if L != pad} | {paths[n][0] for n in path_free})
+    pf_set = set(path_free)
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     for n, (L, nd) in paths.items():
-        if n in free or L == pad:
+        if n in free or n in pf_set or L == pad:
             continue
         for q in nd:
             if inbox(q):
@@ -256,6 +274,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
     for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):
         lcl_in |= set(B.line_fx[m_]["in_closed"])
     shut_nodes = {(s[0], s[1]) for s in fixed_via if len(s) == 3 and s in B.empty_sites}     # an empty position's via
+    estart = {(raw[n]["site"][0], raw[n]["site"][1]): n for n in path_free if len(raw[n]["site"]) == 3 and tuple(raw[n]["site"]) in B.empty_sites}
+    shut_nodes -= set(estart)                                # (its own track starts there: one track, its own)
     out_closed = collections.defaultdict(set)
     for k in B.out_sites:
         if k in fixed_via:
@@ -284,7 +304,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                       or p_ in blk or q_ in blk or e in sst or e in lcl_in or e in shut or e in out_closed[L])
             ok[e] = not closed
         smalls = [n for n in small_set if L in B.balls[n].layers]
-        phcls = sorted({B.balls[n].cls for n in free_ph if L in B.balls[n].layers})
+        phcls = sorted({B.balls[n].cls for n in free_ph if L in B.balls[n].layers} | {B.balls[n].cls for n in path_free if paths[n][0] == L})
         ln = lambda e: math.hypot((e[1][0] - e[0][0]) * B.px, (e[1][1] - e[0][1]) * B.py)
         for n in smalls:
             f_s[n, L] = {}
@@ -308,6 +328,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                     bal[("p", k), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
                     bal[("p", k), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
                     arrive_o[L, e[1]].append((f1, 1.0)), arrive_o[L, e[0]].append((f2, 1.0))
+        tag[0] = 'strips'
         # the strips: free tracks + fixed tracks <= the capacity with the vias at their sides
         extra = []
         for e in edges:
@@ -331,6 +352,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
             if len(pieces) > 1:
                 rhs = caps[1] + (caps[1] - caps[2])
                 M.con(terms + [(x_, k_) for x_, k_ in pieces[1] if x_ is not None], -INF, float(rhs) - fx)
+        tag[0] = 'sources'
         # the sources: a free ball's track starts at a feed point of its via on the layer it leaves on
         for n in smalls + [m for m in free_ph if L in B.balls[m].layers]:
             kind = ("s", n) if n in small_set else ("p", B.balls[n].cls)
@@ -348,6 +370,24 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                     bal[kind, L, q].append((x_, 1.0))
                     (arrive_s if n in small_set else arrive_o)[L, q].append((x_, 1.0))
                 M.con(row + [(z[n, s, L], -1.0)], 0.0, 0.0)
+        tag[0] = 'src_pathfree'
+        for n in path_free:
+            if paths[n][0] != L:
+                continue
+            row = []
+            for q in B.feed(L, tuple(raw[n]["site"])):
+                if not inbox(q) or q in blk or q in shut_nodes:
+                    continue
+                x_ = M.var()
+                row.append((x_, 1.0))
+                bal[("p", B.balls[n].cls), L, q].append((x_, 1.0))
+                arrive_o[L, q].append((x_, 1.0))
+            M.con(row, 1.0, 1.0)                             # out, as now (its site and layer as they are)
+        tag[0] = 'estart'
+        for q, n in sorted(estart.items()):
+            if arrive_o.get((L, q)) and paths[n][0] == L:
+                M.con(arrive_o[L, q], -INF, 1.0)             # one track at an empty position's via: its own
+        tag[0] = 'sinks'
         # the sinks: a rim point of a side the class may leave by (in the window: its own side), and for a placeholder
         # whose baseline path left the window elsewhere, the point where it did
         for n in smalls:
@@ -359,7 +399,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                     sinks_s[n, L, q] = sk
                     bal[("s", n), L, q].append((sk, -1.0))
         bnd = collections.Counter()
-        for m in free_ph:
+        for m in free_ph + path_free:
             if m in paths and paths[m][0] == L:
                 nd = paths[m][1]
                 for p_, q_ in zip(nd, nd[1:]):
@@ -374,6 +414,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                 if ub > 0:
                     sk = M.var(ub=ub)
                     bal[("p", k), L, q].append((sk, -1.0))
+        tag[0] = 'excl'
         # a small supply's point is its own: no other track and no fixed track there
         if smalls:
             for q in nodes:
@@ -384,6 +425,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                     M.con(arrive_s[L, q] + [(ws, -1.0)], -INF, 0.0)
                 if arrive_o.get((L, q)):
                     M.con(arrive_o[L, q] + [(ws, BIG)], -INF, BIG)
+        tag[0] = 'turns_g'
         # turns and the steps at 0.2
         for n in smalls:
             fe = f_s[n, L]
@@ -423,6 +465,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
                     else:
                         for side in sides_:
                             M.con([(g, 1.0)] + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
+    tag[0] = 'balance'
     for key, terms in bal.items():
         M.con(terms, 0.0, 0.0)
     # rows whose variables are all fixed and that do not hold (pinches the state had already, say): dropped
@@ -440,13 +483,16 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0):
     for i in np.nonzero(bad)[0]:
         M.lo[i], M.hi[i] = -INF, INF
     info.update(dropped=int(bad.sum()), box=list(win["box"]), side=win["side"], balls=small_set,
-                free={"small": len(small_set), "placeholders": len(free_ph), "plane": len(free_pl)},
-                free_names={"placeholders": free_ph, "plane": free_pl},
+                free={"small": len(small_set), "placeholders": len(free_ph), "plane": len(free_pl), "paths_only": len(path_free)},
+                free_names={"placeholders": free_ph, "plane": free_pl, "paths_only": path_free},
                 vars=len(M.lb), cons=len(M.lo), integers=int(sum(M.integ)), build_s=round(time.time() - t_build, 1),
                 sites=len(vsite))
+    tag[0] = 'solve'
     x, si = M.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
     info.update(status=si["status"], message=si["message"], seconds=si["seconds"], objective=si.get("objective"), bound=si.get("bound"))
     if x is None:
+        if diag:
+            info["diagnose"] = diagnose(M, tags, P)
         return None, {}, info
     raw2 = {n: dict(r) for n, r in raw.items()}
     for (n, s, L), var in z.items():
@@ -595,3 +641,19 @@ def run(P, B, raw, ties, coupled, rec, kept, level2, limit):
             raw = apply(B, raw2, entries)
     B._small_window = jsonable(info)
     return raw
+
+
+def diagnose(M, tags, P, limit=60.0):
+    """A debugging aid for an infeasible window model: solved again without each block of rows in turn ->
+    {block: status}."""
+    import copy as _copy
+    out = {}
+    for t in sorted(set(tags)):
+        M2 = _copy.copy(M)
+        M2.lo, M2.hi = list(M.lo), list(M.hi)
+        for i, tt in enumerate(tags):
+            if tt == t:
+                M2.lo[i], M2.hi[i] = -INF, INF
+        x, si = M2.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
+        out[t] = si["status"]
+    return out
