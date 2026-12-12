@@ -5524,7 +5524,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, ghosts=ghosts,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
-    _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, **st)     # issue 232 neighbours: replays
+    _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
     return _caps_loop(P, B, share, limit, C, placed0, pinfo0, **st)
 
 
