@@ -692,9 +692,18 @@ def parts232(bad):
         bad.append("parts232 backoff: %s (want penalty, ban, ban; required ban; best_effort = ban: ban)" % y.get("backoff"))
     if inf["0.01"]["bad"] != [[1, 2]] or inf["0.05"]["bad"] or inf["0.05"]["moved"] != [0.0, 0.0415, 0.0415]:
         bad.append("parts232 infeas: %s (want [[1, 2]] at 0.01; clean at 0.05, moved 0 / 0.0415 / 0.0415)" % inf)
-    return "case 1 %s / %s, edges to via centres %s, stub %s; feedback %s after %d round; no LP solution: %s" % (
+    nb = y.get("neighbours") or {}                           # back-off neighbours: the banned part back only when B may move
+    want_nb = {"none": {"placed": 2, "near": None, "moved": []},
+               "near": {"placed": 3, "near": {"free": 1, "held": 1, "placed": 3, "kept": "near"},
+                        "moved": [["A", None, [1.0, 0.0]], ["B", [1.3, 0.0], [2.6, 0.0]]]},
+               "near1": {"placed": 2, "near": None, "moved": []},
+               "tie": {"placed": 3, "near": {"free": 1, "held": 1, "placed": 3, "kept": "near"}, "moved": [["A", None, [-1.0, 0.0]]]}}
+    if nb != want_nb:
+        bad.append("parts232 neighbours: %s (want %s)" % (nb, want_nb))
+    return "case 1 %s / %s, edges to via centres %s, stub %s; feedback %s after %d round; no LP solution: %s; back-off neighbours " \
+           "none %s / near %s / near at 1 pitch %s / tie %s parts" % (
         y["diag"]["kinds"][0], y["diag"]["kinds"][1], y["diag"]["edge_to_centre"], y["diag"]["stub"], "+".join(f["chosen"]), f["rounds"],
-        inf["0.01"]["bad"])
+        inf["0.01"]["bad"], *[nb.get(k, {}).get("placed") for k in ("none", "near", "near1", "tie")])
 
 
 def parts229(bad):
