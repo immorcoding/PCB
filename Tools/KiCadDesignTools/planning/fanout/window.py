@@ -46,6 +46,7 @@ THIN_START = False  # a laid line thin from its via, then 0.2: the geometry step
                     # line is at 0.2 from its via to the rim, else it is not laid
 SIDE_RULE = False   # no change of the via's side along a straight run of 0.2 steps: off, the trial window's Y21 changes
                     # side twice and the geometry step draws it clean (on, nothing in that window was laid)
+NEW_FINDING = 1.0   # mm: a finding of the same kind within this of one the state before had is that one, moved
 HOLD_RELEASED = True  # a line not laid keeps its via, path and free flank sites (step 2: none comes out worse)
 WIDTH = 0.2         # the decided width in the field (issue 235: no classes, 0.2 everywhere inside)
 INF = float("inf")
@@ -952,15 +953,17 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         worse = sorted(n for n in m2["at02"] if m2["at02"][n] < m1["at02"].get(n, 0.0) - 0.3)
         why = None
         f1_, f2_ = sum(m1["at02"].values()), sum(m2["at02"].values())
-        old_f = {(k_, t_) for k_, t_, _ in m1["problems"]}
-        new_f = [p_ for p_ in m2["problems"] if (p_[0], p_[1]) not in old_f]
+        near = lambda p_, q_: p_[0] == q_[0] and (p_[2] is None or q_[2] is None or
+                                                  math.hypot(p_[2][0] - q_[2][0], p_[2][1] - q_[2][1]) <= NEW_FINDING)
+        new_f = [p_ for p_ in m2["problems"] if not any(near(p_, q_) for q_ in m1["problems"])]
         if after <= before + 1e-9:
             why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
         elif f2_ < f1_ - 1e-9:                               # the paths laid again elsewhere cost more than it gained
             why = "the field's 0.2 length dropped (%.2f -> %.2f mm)" % (f1_, f2_)
         elif len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
             why = "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
-        elif new_f or m2["not_drawn"] > m1["not_drawn"]:    # a finding the state before did not have (kind and text)
+        elif new_f or m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:   # more, or one of a kind
+            # where the state before had none of it (the paths laid again move the old ones' numbers and track pairs)
             why = "geometry findings grew (%d -> %d, %d new, not drawn %d -> %d)" % (m1["findings"], m2["findings"], len(new_f),
                                                                                     m1["not_drawn"], m2["not_drawn"])
             r_["new_findings"] = new_f[:10]
