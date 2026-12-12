@@ -36,6 +36,7 @@ BEND = 1.0          # per turn of a small supply's path (lanes.BEND)
 PH_LEN = 0.05       # per mm of a placeholder's flow
 MOVE = 0.05         # per via that leaves its site
 BIG = 8.0
+EXCLUSIVE = False   # a small supply's lattice points its own (the lanes' rule): the state as it is breaks it (shared rows)
 WIDTH = 0.2         # the decided width in the field (issue 235: no classes, 0.2 everywhere inside)
 INF = float("inf")
 
@@ -111,7 +112,7 @@ def _paths(B, balls):
     return out
 
 
-def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False):
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -302,7 +303,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     jblock = getattr(B, "_jblock", None) or {}
     f_s = {}                                                 # (ball, layer) -> {edge: (f1, f2)}
     f_p = {}                                                 # (class, layer) -> {edge: (f1, f2)}
-    gvar, bends, sinks_s, src_s = {}, {}, {}, {}
+    gvar, bends, sinks_s, src_s, src_p, sink_p, ws_v = {}, {}, {}, {}, {}, {}, {}
     rows_of = collections.defaultdict(list)                  # (layer, edge) -> free track terms
     arrive_s, arrive_o = collections.defaultdict(list), collections.defaultdict(list)
     bal = collections.defaultdict(list)
@@ -330,6 +331,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     f2 = M.var(integer=True, gain=-LEN * ln(e))
                     f_s[n, L][e] = (f1, f2)
                     rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
+                    if data.max_vias(B, WIDTH, B.flank(L, *e)[1]) >= 0:      # at 0.2 the track takes one track more
+                        gvar[n, L, e] = M.var(gain=G_02 * ln(e))             # of the strip (k = 2, as issue 178's
+                        rows_of[L, e].append((gvar[n, L, e], 1.0))          # wide units at 0.65 mm)
                     bal[("s", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
                     bal[("s", n), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
                     arrive_s[L, e[1]].append((f1, 1.0)), arrive_s[L, e[0]].append((f2, 1.0))
@@ -381,7 +385,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                         continue
                     x_ = M.var(integer=n in small_set)
                     if n in small_set:
-                        src_s[n, L, q] = x_
+                        src_s[n, s, L, q] = x_
+                    else:
+                        src_p[n, s, L, q] = x_
                     row.append((x_, 1.0))
                     bal[kind, L, q].append((x_, 1.0))
                     (arrive_s if n in small_set else arrive_o)[L, q].append((x_, 1.0))
@@ -395,6 +401,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 if not inbox(q) or q in blk or q in shut_nodes:
                     continue
                 x_ = M.var()
+                src_p[n, tuple(raw[n]["site"]), L, q] = x_
                 row.append((x_, 1.0))
                 bal[("p", B.balls[n].cls), L, q].append((x_, 1.0))
                 arrive_o[L, q].append((x_, 1.0))
@@ -436,14 +443,15 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 ub = INF if (rs and any(s_ in sides for s_ in rs)) else float(bnd.get((k, q), 0))
                 if ub > 0:
                     sk = M.var(ub=ub)
+                    sink_p[k, L, q] = sk
                     bal[("p", k), L, q].append((sk, -1.0))
         tag[0] = 'excl'
         # a small supply's point is its own: no other track and no fixed track there
-        if smalls:
+        if smalls and EXCLUSIVE:
             for q in nodes:
                 if B.rim_sides(L, q):
                     continue
-                ws = M.var(integer=True, ub=0.0 if (q in fnodes[L] or q in blk) else 1.0)
+                ws = ws_v[L, q] = M.var(integer=True, ub=0.0 if (q in fnodes[L] or q in blk) else 1.0)
                 if arrive_s.get((L, q)):
                     M.con(arrive_s[L, q] + [(ws, -1.0)], -INF, 0.0)
                 if arrive_o.get((L, q)):
@@ -470,8 +478,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 m_ = data.max_vias(B, WIDTH, width)
                 if m_ < 0:
                     continue
-                g = M.var(gain=G_02 * ln(e))
-                gvar[n, L, e] = g
+                g = gvar[n, L, e]
                 M.con([(g, 1.0)] + [(x_, -1.0) for x_, _ in use(e)], -INF, 0.0)
                 sides_ = model.flank_vias(B, L, e, v)
                 if m_ == 2 or not sides_:
@@ -511,6 +518,10 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 vars=len(M.lb), cons=len(M.lo), integers=int(sum(M.integ)), build_s=round(time.time() - t_build, 1),
                 sites=len(vsite))
     tag[0] = 'solve'
+    if current:                                              # the state as it is, put back: which rows does it break
+        info["current"] = _current(M, tags, B, raw, paths, inbox, small_set, free_ph, path_free, z, a, u, v, f_s, f_p,
+                                   src_s, src_p, sinks_s, sink_p, ws_v, bends, cur)
+        return None, {}, info
     x, si = M.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
     info.update(status=si["status"], message=si["message"], seconds=si["seconds"], objective=si.get("objective"), bound=si.get("bound"))
     if elastic and x is not None:
@@ -538,7 +549,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 step[p_].append(q_)
             if x[f2] > 0.5:
                 step[q_].append(p_)
-        st = next((q for q in B.feed(L, s) if (n, L, q) in src_s and x[src_s[n, L, q]] > 0.5), None)
+        st = next((q for q in B.feed(L, s) if (n, s, L, q) in src_s and x[src_s[n, s, L, q]] > 0.5), None)
         nd, seen = [st], {st}
         while st is not None and not B.rim_sides(L, nd[-1]):
             nxt = next((m for m in step.get(nd[-1], []) if m not in seen), None)
@@ -558,6 +569,89 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 turns={n: sum(1 for (m, L, q), bv in bends.items() if m == n and x[bv] > 0.5) for n in small_set},
                 at02_model_mm={n: round(sum(B.px for (m, L, e), g in gvar.items() if m == n and x[g] > 0.5), 3) for n in small_set})
     return raw2, entries, info
+
+
+def _current(M, tags, B, raw, paths, inbox, small_set, free_ph, path_free, z, a, u, v, f_s, f_p, src_s, src_p,
+             sinks_s, sink_p, ws_v, bends, cur):
+    """A debugging aid (issue 235): every free variable at the value the state has (sites, layers, the baseline paths
+    inside the window), the rows it breaks -> {"broken": [{"tag", "lhs", "lo", "hi", "vars": [names]}], "path":
+    [what of a path the model cannot hold]}."""
+    import numpy as np
+    x = np.array(M.lb, dtype=float)
+    name = {}
+    for k, var in z.items():
+        name[var] = "z%s" % (k,)
+        x[var] = 1.0 if (k[1] == cur[k[0]] and k[2] == raw[k[0]]["layer"]) else 0.0
+    for k, var in a.items():
+        name[var] = "a%s" % (k,)
+        x[var] = 1.0 if k[1] == cur[k[0]] else 0.0
+    for k, var in u.items():
+        name.setdefault(var, "u%s" % (k,))
+    for k, d in list(f_s.items()) + list(f_p.items()):
+        for e, (f1, f2) in d.items():
+            name[f1], name[f2] = "f%s%s>" % (k, e), "f%s%s<" % (k, e)
+    for d, lab in ((src_s, "src"), (src_p, "src"), (sinks_s, "sink"), (sink_p, "sink"), (ws_v, "ws"), (bends, "bend")):
+        for k, var in d.items():
+            name[var] = "%s%s" % (lab, k)
+    notes = []
+    for n in list(small_set) + list(free_ph) + list(path_free):
+        if n not in paths:
+            notes.append("%s: no baseline path" % n)
+            continue
+        L, nd = paths[n]
+        key = (n, L) if n in small_set else (B.balls[n].cls, L)
+        fe = (f_s if n in small_set else f_p).get(key, {})
+        q0 = nd[0]
+        sv = (src_s if n in small_set else src_p).get((n, cur.get(n, tuple(raw[n]["site"])), L, q0))
+        if sv is None:
+            notes.append("%s: no source at %s on %s" % (n, q0, L))
+        else:
+            x[sv] += 1.0
+        last = q0
+        for p_, q_ in zip(nd, nd[1:]):
+            if not inbox(q_):
+                break
+            e = (min(p_, q_), max(p_, q_))
+            if e not in fe:
+                notes.append("%s: step %s-%s on %s is closed to it in the model" % (n, p_, q_, L))
+                break
+            x[fe[e][0] if p_ == e[0] else fe[e][1]] += 1.0
+            last = q_
+        sk = sinks_s.get((n, L, last)) if n in small_set else sink_p.get((B.balls[n].cls, L, last))
+        if sk is None:
+            notes.append("%s: its path leaves the window at %s on %s where it has no end" % (n, last, L))
+        else:
+            x[sk] += 1.0
+        if n in small_set:
+            for q in nd:
+                if (L, q) in ws_v:
+                    x[ws_v[L, q]] = 1.0
+    for var in set(v.values()):                              # v = what puts a via there (its row), u likewise
+        pass
+    rows = collections.defaultdict(list)
+    for r_, c_, k_ in zip(M.rows, M.cols, M.vals):
+        rows[r_].append((c_, k_))
+    # the derived variables (v, u, bends) from their rows: v - sum = const, u - sum a = 0; bends at least each row
+    for _ in range(2):
+        for i, terms in rows.items():
+            if tags[i] in ("balls",) and M.lo[i] == M.hi[i] and len(terms) > 1:
+                head, k0 = terms[0]
+                if M.lb[head] != M.ub[head] and head not in name or (name.get(head, "").startswith("u")):
+                    rest = sum(k * x[c] for c, k in terms[1:])
+                    x[head] = (M.lo[i] - rest) / k0
+    for i, terms in rows.items():
+        if tags[i] == "turns_g":
+            bv = [c for c, k in terms if k == -1.0 and name.get(c, "").startswith("bend")]
+            if bv:
+                lhs = sum(k * x[c] for c, k in terms if c != bv[0])
+                x[bv[0]] = max(x[bv[0]], lhs - M.hi[i])
+    broken = []
+    for i, terms in rows.items():
+        lhs = sum(k * x[c] for c, k in terms)
+        if lhs < M.lo[i] - 1e-6 or lhs > M.hi[i] + 1e-6:
+            broken.append({"tag": tags[i], "lhs": round(lhs, 3), "lo": M.lo[i], "hi": M.hi[i],
+                           "vars": [name.get(c, "#%d=%g" % (c, x[c])) for c, k in terms if x[c] or c in name][:12]})
+    return {"broken": broken[:60], "n_broken": len(broken), "by_tag": dict(collections.Counter(b["tag"] for b in broken)), "path": notes}
 
 
 def _empty_in(B, site, inbox):
@@ -582,7 +676,11 @@ def model_at02(B, raw, entries_or_paths):
 
 
 def apply(B, raw2, entries):
-    """The window's lines into B._small as fixed small supplies (their nodes closed to every other track)."""
+    """The window's new vias and layers. With EXCLUSIVE also its lines into B._small as fixed small supplies (their
+    nodes closed to every other track); without, the paths step lays them like any track and the geometry step widens
+    them where the copper beside them leaves room (small_first "lanes": widen_small)."""
+    if not EXCLUSIVE:
+        return raw2
     sfix = B._small
     for n, r in sorted(entries.items()):
         if not r["ok"]:
