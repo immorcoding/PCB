@@ -395,8 +395,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         sq_ = [tuple(s_) for s_ in B.balls[q_].sites if allowed(q_, tuple(s_), cur[q_]) and len(s_) == 2]
         for L in [L_ for L_ in B.balls[p_].layers if L_ != pad and L_ in B.balls[q_].layers]:
             for a1 in sp_:
-                for a2 in sq_:
-                    if a1 == a2:
+                adj_ = set(data.pair_adjacent(B, a1)) if p_ in getattr(B, "pair_cls", {}) else None   # a class pair's vias on adjacent
+                for a2 in sq_:                                                        # sites (model: issue 226)
+                    if a1 == a2 or (adj_ is not None and a2 not in adj_):
                         continue
                     for f in sorted(set(B.feed(L, a1)) & set(B.feed(L, a2))):
                         if inbox(f):
