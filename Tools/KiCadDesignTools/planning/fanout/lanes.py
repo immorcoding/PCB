@@ -322,6 +322,10 @@ class Planner:
         self.group_of = {n: g for g in self.groups for n in g["balls"]}
         # [solve] lanes: the groups laid ("must": the required ones; the others stay tracks like any other, and keep a way)
         self.todo = [g for g in self.groups if g["must"] or P.solve.get("lanes", "must") in ("all", "sites")]     # 238: "sites"
+        # issue 238: with lanes = "sites" the best-effort groups may be planned on [solve] lane_layers (their lanes are
+        # not fixed, only the sites they keep free: the assignment keeps the entries' own layers)
+        self.lane_layers = [L for L in (P.solve.get("lane_layers") or ()) if L in self.nodes] \
+            if P.solve.get("lanes", "must") == "sites" else []
         from Tools.KiCadDesignTools.planning.fanout import neck
         self.pinch_t = collections.defaultdict(set)          # site -> the nets whose way out a via there pinches
         for (net_, s_), ts in neck.pinches(B).items():
@@ -330,6 +334,11 @@ class Planner:
         lows_ = set(lows)
         self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
+
+    def lay(self, n):
+        """The layers ball n is planned on: its own, or (issue 238, lanes = "sites", a best-effort ball) lane_layers."""
+        b = self.B.balls[n]
+        return list(self.lane_layers) if self.lane_layers and b.small and not b.must else list(b.layers)
 
     # ---- groups
     def _groups(self):
@@ -373,8 +382,8 @@ class Planner:
             for kind, lead, joiner, sl, sj in g["joins"]:
                 if not (site_ok(lead, sl) and site_ok(joiner, sj)):
                     continue
-                for L in B.balls[lead].layers:
-                    if L not in B.balls[joiner].layers or L == B.pad_layer:
+                for L in self.lay(lead):
+                    if L not in self.lay(joiner) or L == B.pad_layer:
                         continue
                     o = {"lead": lead, "joiner": joiner, "kind": kind, "sites": [sl] if kind == "ball" else [sl, sj], "layer": L,
                          "strip": None, "skip": ()}
@@ -394,7 +403,7 @@ class Planner:
         n = part or g["balls"][0]
         b = B.balls[n]
         sites = [s for s in b.sites if site_ok(n, s)]
-        for L in b.layers:
+        for L in self.lay(n):
             if L == B.pad_layer:
                 continue
             for s in sites:
@@ -616,7 +625,8 @@ class Planner:
                 block = set()
                 for n in lost:
                     b_ = B.balls[n]
-                    feeds = {q for L_ in b_.layers if L_ != B.pad_layer for s_ in b_.sites for q in B.feed(L_, s_)}
+                    feeds = {q for L_ in (self.lay(n) if b_.small else b_.layers) if L_ != B.pad_layer for s_ in b_.sites
+                             for q in B.feed(L_, s_)}
                     if not b_.small:                         # (another ball: the lattice points round it too)
                         feeds |= {q for q in r["nodes"] if max(abs(q[0] - b_.c), abs(q[1] - b_.r)) <= 1}
                     block |= {("node", q) for q in r["nodes"] if q in feeds} | {s_ for s_ in sites if s_ in b_.sites}

@@ -49,6 +49,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones at least two planned lanes keep free; a number K: whole corridors (runs
                                      # of adjacent such sites) reaching the field's edge first, then by lanes served
                                      # per site, as long as the total stays within K (lanes.reserve)
+    lane_layers = []                 # (issue 238, with lanes = "sites") the layers the best-effort groups are planned
+                                     # on (their lanes are not fixed: the assignment keeps the [[track]] entries' own
+                                     # layers); absent or empty: the entries' own. A layer the BGA does not route on
+                                     # (a power layer no [[track]] entry names) is left out
     neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -782,7 +786,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "route_time": None,                                                            # issue 196 follow-up
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
-         "lanes": "must", "lane_sites": "all",                                          # issue 211; 238
+         "lanes": "must", "lane_sites": "all", "lane_layers": [],                       # issue 211; 238
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
@@ -1524,6 +1528,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all", "sites"):    # issue 211; issue 238 "sites"
         raise FanError("%s: [solve] lanes = %r (\"must\", \"all\" or \"sites\")" % (fan_path, P.solve["lanes"]))
+    ll_ = P.solve["lane_layers"]                             # issue 238
+    if not isinstance(ll_, list) or not all(isinstance(x, str) for x in ll_):
+        raise FanError("%s: [solve] lane_layers = %r (a list of layer names)" % (fan_path, ll_))
     ls_ = P.solve["lane_sites"]                              # issue 238
     if not (ls_ in ("all", "shared") or (isinstance(ls_, int) and not isinstance(ls_, bool) and ls_ >= 0)):
         raise FanError("%s: [solve] lane_sites = %r (\"all\", \"shared\" or a whole number of sites)" % (fan_path, ls_))
