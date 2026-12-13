@@ -214,6 +214,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     hold_ok = P.solve.get("small_window_hold", True) if full else HOLD_RELEASED
     frozen = full and P.solve.get("small_window_frozen", True)   # step 8: the window's paths used as solved (integral)
     thin_ok = P.solve.get("small_window_thin", False) if full else THIN_START
+    wl_ = P.solve.get("small_window_layers") if full else None   # step 8: the window's own layers for its lines
+    lay_of = lambda n: ([L for L in wl_ if L in B.layers] if wl_ and n in win["balls"] and not B.balls[n].must
+                        else list(B.balls[n].layers))
     pairs_free, via_free, must_free, hi_free, must_lead, cap_alt = [], [], [], [], set(), {}
     C_ = getattr(B, "cap_cands", None)
     must_fix = {(tuple(k[0]), k[1]) for k in cfx["must"]}   # the parts' vias that stay (all, but in "C" those of parts
@@ -338,7 +341,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         ss = [s for s in b.sites if allowed(n, tuple(s), cur[n])]
         if (cur[n], b.net) in must_fix:                      # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
             ss = [cur[n]]
-        lay = [L for L in b.layers if L != pad]
+        lay = [L for L in lay_of(n) if L != pad]
         cands[n] = ss
         row = []
         for s in ss:
@@ -516,7 +519,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     M.ub[x_] = 0.0
     tag[0] = 'flows'
     # ---- the flows of the window's layers
-    lays = sorted({L for n in small_set + free_low for L in B.balls[n].layers if L != pad} | {paths[n][0] for n in path_free}
+    lays = sorted({L for n in small_set + free_low for L in lay_of(n) if L != pad} | {paths[n][0] for n in path_free}
                   | {L for n in pair_of for L in B.balls[n].layers if L != pad} | {sfix["balls"][n]["layer"] for n in must_free}
                   | {L for _, L, _, _ in pass_set})
     freed_nodes = collections.defaultdict(set)
@@ -581,7 +584,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                       or (L == cfx.get("layer") and e in alt_blocked)
                       or p_ in blk or q_ in blk or e in sst or e in lcl_in or e in shut or e in out_closed[L])
             ok[e] = not closed
-        smalls = [n for n in small_set if L in B.balls[n].layers]
+        smalls = [n for n in small_set if L in lay_of(n)]
         phcls = sorted({B.balls[n].cls for n in free_low if L in B.balls[n].layers} | {B.balls[n].cls for n in path_free if paths[n][0] == L}
                        | {B.balls[n].cls for n, LL, _, _ in pass_set if LL == L})
         musts = [n for n in must_free if sfix["balls"][n]["layer"] == L]

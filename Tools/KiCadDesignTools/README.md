@@ -141,7 +141,11 @@ model has the paths step's pair rule (a kept pair's lone stretches and meeting p
 are the pair's) and the order at a lattice point a fixed track passes (a window track keeps to one side of it);
 cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
 (`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
-`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. Benchmark `tests/fanout_window`.
+`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. `[solve] small_window_layers`
+(with `"C"`, e.g. `["L4", "L3", "L6"]`): the layers a window may lay its lines (the non-must small supplies) on; the
+assignment, the planner and the paths keep the `[[track]]` entries' layers (opening them there made the assignment
+itself harder: K331); the product check accepts a fixed small supply on them. A via site in the window model is a
+0 / 1 "via here" (one net, any number of its balls). Benchmark `tests/fanout_window`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
