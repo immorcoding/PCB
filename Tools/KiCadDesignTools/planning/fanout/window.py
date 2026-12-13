@@ -195,6 +195,10 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             if s in vsite and len(at[s]) == 1 and (s, b.net) not in must:
                 free_pl.append(n)
     full = variant == "C"                                    # step 7: nothing fixed inside the window
+    # step 7 follow-up, in "C" only: [solve] small_window_hold (false: a line not laid keeps nothing) and
+    # small_window_thin (true: a laid line may start thin; the keep rule refuses a window that adds a finding)
+    hold_ok = P.solve.get("small_window_hold", True) if full else HOLD_RELEASED
+    thin_ok = P.solve.get("small_window_thin", False) if full else THIN_START
     pairs_free, via_free, must_free, hi_free, must_lead, cap_alt = [], [], [], [], set(), {}
     C_ = getattr(B, "cap_cands", None)
     must_fix = {(tuple(k[0]), k[1]) for k in cfx["must"]}   # the parts' vias that stay (all, but in "C" those of parts
@@ -542,8 +546,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             f_s[n, L], f_w[n, L] = {}, {}                    # the lanes' thin start; a thin step between two wide runs
             for e in edges:                                  # gave the geometry step pieces below its minimum)
                 if ok[e]:
-                    f1 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if THIN_START else 0.0)
-                    f2 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if THIN_START else 0.0)
+                    f1 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if thin_ok else 0.0)
+                    f2 = M.var(integer=True, gain=-LEN * ln(e), ub=1.0 if thin_ok else 0.0)
                     f_s[n, L][e] = (f1, f2)
                     rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
                     bal[("s", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
@@ -669,7 +673,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 for q in B.feed(L, s):
                     if not inbox(q) or q in blk or q in shut_nodes:
                         continue
-                    x_ = M.var(integer=n in small_set, ub=1.0 if (THIN_START or n not in small_set) else 0.0)
+                    x_ = M.var(integer=n in small_set, ub=1.0 if (thin_ok or n not in small_set) else 0.0)
                     if n in small_set:
                         src_s[n, s, L, q] = x_
                         keep_v.setdefault(n, []).append((x_, 1.0))
@@ -867,7 +871,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     # a line not laid keeps what it has (issue 235 step 2): its via site and layer, its path in the window, and no new
     # via beside that path where there is none now (so that the geometry step can widen it as before)
     vias_now = set(at)
-    for n in small_set if HOLD_RELEASED else ():
+    for n in small_set if hold_ok else ():
         if n not in paths:
             continue
         Lb, nd = paths[n]
@@ -1341,7 +1345,9 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         if variant == "C" and not why:                       # step 7: the must lanes' share at class width not lower
             if m2.get("must_share", 1.0) < m1.get("must_share", 1.0) - 1e-6:
                 why = "must lanes' share at class width dropped (%.3f -> %.3f)" % (m1.get("must_share"), m2.get("must_share"))
-        r_.update(hp=[m1.get("hp"), m2.get("hp")], must_share=[m1.get("must_share"), m2.get("must_share")])
+        kinds = lambda m: dict(collections.Counter(p_[0] for p_ in m["problems"]))
+        r_.update(hp=[m1.get("hp"), m2.get("hp")], must_share=[m1.get("must_share"), m2.get("must_share")],
+                  findings_kinds=[kinds(m1), kinds(m2)])
         if why:
             B._small["balls"], B._small["nodes"] = save["balls"], save["nodes"]
             if info.get("caps_changed"):
