@@ -152,6 +152,11 @@ planned lanes per site, while the total stays within K; the must lanes' own free
 product's `small_first.level.lanes.reserved` lists the sites (the planned lanes and layers that wanted each, corridor),
 the corridors and the balls left without a site (`starved`, none by the planner's guard); the geometry product's
 `reserved_use` what is drawn beside each kept site per layer (net, width; via radius + w / 2 + clearance).
+`[solve] lane_layers` (with `"sites"`): the layers the best-effort groups are planned on, while the assignment keeps the
+`[[track]]` entries' own (opening layers to the assignment itself made its low-priority count harder, issue 235 step 8).
+`[solve] lane_sites_window` (default `"open"`): inside a window of the window step the reserved sites are ordinary empty
+sites (the user: nothing inside a window is fixed; outside the windows they stay reserved); `"closed"` keeps them closed
+there too (the first S-all run).
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

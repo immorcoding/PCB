@@ -49,6 +49,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ones at least two planned lanes keep free; a number K: whole corridors (runs
                                      # of adjacent such sites) reaching the field's edge first, then by lanes served
                                      # per site, as long as the total stays within K (lanes.reserve)
+    lane_sites_window = "open"       # (issue 238) in the window step (small_window "C") the reserved sites are ordinary
+                                     # empty sites inside a window ("open": the window's own model decides; outside the
+                                     # windows they stay reserved), or stay closed there too ("closed")
     lane_layers = []                 # (issue 238, with lanes = "sites") the layers the best-effort groups are planned
                                      # on (their lanes are not fixed: the assignment keeps the [[track]] entries' own
                                      # layers); absent or empty: the entries' own. A layer the BGA does not route on
@@ -786,7 +789,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "route_time": None,                                                            # issue 196 follow-up
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
-         "lanes": "must", "lane_sites": "all", "lane_layers": [],                       # issue 211; 238
+         "lanes": "must", "lane_sites": "all", "lane_layers": [], "lane_sites_window": "open",   # issue 211; 238
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
@@ -1531,6 +1534,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     ll_ = P.solve["lane_layers"]                             # issue 238
     if not isinstance(ll_, list) or not all(isinstance(x, str) for x in ll_):
         raise FanError("%s: [solve] lane_layers = %r (a list of layer names)" % (fan_path, ll_))
+    if P.solve["lane_sites_window"] not in ("open", "closed"):      # issue 238
+        raise FanError("%s: [solve] lane_sites_window = %r (\"open\" or \"closed\")" % (fan_path, P.solve["lane_sites_window"]))
     ls_ = P.solve["lane_sites"]                              # issue 238
     if not (ls_ in ("all", "shared") or (isinstance(ls_, int) and not isinstance(ls_, bool) and ls_ >= 0)):
         raise FanError("%s: [solve] lane_sites = %r (\"all\", \"shared\" or a whole number of sites)" % (fan_path, ls_))
