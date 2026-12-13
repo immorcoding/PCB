@@ -1019,6 +1019,33 @@ def cap_fix(C, chosen):
     return fix
 
 
+def close_cut_sites(B, C):
+    """Issue 237: a via site where another net's via alone would cut a yielding pad block (caps.build: C.cut_sites,
+    site -> the nets whose vias may stand there; the block's own via sites no longer one piece at caps.YIELD_WIDTH) is
+    taken out of every other net's ball's sites before any model, so that no model (placing, main, low-priority level,
+    lanes, paths) puts a via there; a part whose own via would stand there has no candidate already (caps._yield_cut).
+    A plane ball may lose its last site (it goes without a via: a supply's via is optional, its count says how many it
+    got); a ball pinned to a site, and a signal, low-priority, track or via-only ball that would lose its last site,
+    keep theirs (pins and balls rank above a pad block's join; the yield report still judges the result).
+    -> {"closed": {ball: [sites]}, "kept": {ball: [sites]}}, also in C.yield_pairs (the product's record)."""
+    cut = getattr(C, "cut_sites", None) or {}
+    rec = B.__dict__.setdefault("_cut_rec", {"closed": {}, "kept": {}})     # (the neck guard builds C again: the
+    if cut:                                                                  # balls closed in its first round stay listed)
+        for n, b in sorted(B.balls.items()):
+            off = [s for s in b.sites if tuple(s) in cut and b.net not in cut[tuple(s)]]
+            if not off:
+                continue
+            pinned = bool(b.pin) and "site" in b.pin
+            if pinned or (len(off) == len(b.sites) and b.kind != "plane"):
+                rec["kept"][n] = [list(s) for s in off]
+                continue
+            b.sites = [s for s in b.sites if s not in off]
+            rec["closed"][n] = [list(s) for s in off]
+    if getattr(C, "yield_pairs", None) is not None and getattr(C, "yields", None):
+        C.yield_pairs.update(rec)
+    return rec
+
+
 def cap_closed(B, L, p, q):
     """Issue 76: the edge p-q of layer L lies under a fixed capacitor (its pads, stubs or body)."""
     fix = getattr(B, "cap_fix", None)
@@ -3687,6 +3714,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
+        close_cut_sites(B, B.cap_cands)                           # issue 237: no via that cuts a yielding pad block
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them

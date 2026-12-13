@@ -809,13 +809,20 @@ def build(P, B):
     C._ygone = {}                                            # together: (j, k); net -> {candidate: (gone, grown)}
     C._ysite = {}                                            # net -> {site: (gone, grown)} of another net's via there
     C.yield_pairs = {"pairs": 0, "sites": 0, "seconds": 0.0}
+    C.cut_sites = {}                                         # issue 237: site -> the nets whose vias may stand there
+    alone = {}
     for net, yb in sorted(C.yields.items()):
         C._ygone[net] = {}
         C._ysite[net] = {}
+        alone[net] = []
         for q in all_sites:
             g = yb.gone([("disc", site_xy[q], keep - clr)])
             if g is not None:
                 C._ysite[net][q] = g
+                if not yb.joined(g[0], [site_xy[q]]):        # issue 237: another net's via there alone cuts the block
+                    C.cut_sites[q] = C.cut_sites.get(q, frozenset({net})) & {net}
+                    alone[net].append(list(q))
+    C.yield_pairs["alone"] = alone                           # (model.close_cut_sites closes them, the record below)
 
     # the types: capacitors of one entry, footprint, nets and pads
     types = collections.OrderedDict()
@@ -1475,11 +1482,13 @@ class YieldBlock:
             return None
         return g, ndimage.binary_dilation(g, structure=np.ones((3, 3), bool), iterations=YIELD_TOUCH)
 
-    def joined(self, gone):
-        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken."""
+    def joined(self, gone, held=()):
+        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken. Issue
+        237: `held` [points] the sites other nets' vias take: the block's own sites there are no longer ones to join."""
         from scipy import ndimage
         lab, _ = ndimage.label(self.core & ~gone)
-        return self._all_joined(lab, self._groups(self.need))     # issue 229: piece by piece
+        need = [p for p in self.need if all(math.hypot(p[0] - h[0], p[1] - h[1]) > 1e-6 for h in held)]
+        return self._all_joined(lab, self._groups(need))     # issue 229: piece by piece
 
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the

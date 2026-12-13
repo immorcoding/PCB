@@ -39,6 +39,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    [caps] diagonal (wayout45) no fewer parts.
    yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
+   Issue 237 (--only237 runs it alone): blockcut (synthetic237's docstring): a GND ball whose one via site lies in a
+   yielding block's narrow middle goes without a via, the block stays joined (it was cut before the fix).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -773,6 +775,48 @@ def synthetic216b(root, bad):
     return got
 
 
+CUT237 = """
+A S1  S2  S3  S4  S5  S6
+B S7  VA  -   GND VA  S8
+C S9  S10 S11 S12 S13 S14
+"""
+
+
+def synthetic237(root, bad):
+    """Issue 237: another net's via alone cuts a yielding pad block. CUT237: a VA block on L4, a strip 3.2 x 0.8 mm
+    along the via sites between rows B and C (y 0.325); the sites between rows A and B and the one east of GND are
+    reserved for VB, so that VA's balls B2 / B5 have their sites in the strip (both ends) and GND's ball B4 only the
+    strip's middle (0, 0.325). A GND via there leaves a core 0.45 high no way through (cut). Before the fix B4 took that
+    site (its one via) and the block was reported cut (the product's yield `joined` false, the geometry step's
+    `pad_block`); now caps.build finds the site (C.cut_sites) and model.close_cut_sites takes it from B4 (a plane ball
+    may go without a via): B4 has no via, the block joins its VA vias, the product records the site and the ball
+    (capacitors.yield_pairs "alone", "closed"). The one 0201 (VA - GND) has no candidate either way (its GND via would
+    stand there: caps._yield_cut)."""
+    got = {}
+    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    res = "".join(reserve("VB", site_xy(i, j, 6, 3)) for i, j in ((1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (4, 2)))
+    blk = ('[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\nrect = [-1.6, -0.075, 1.6, 0.725]\nmargin = 0.05\nvias = 1\n'
+           'yield = true\n')
+    d, code, prod, _ = run(root, "blockcut", CUT237, fan(caps_=cp, bga=res + blk), {"C1": ("0201", "VA", "GND")}, bad, (0, 1))
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    y = next((pb.get("yield") for pb in K.get("pad_blocks", []) if pb["net"] == "VA"), None) or {}
+    yp = K.get("yield_pairs") or {}
+    b4 = (D["balls"]["B4"].get("via") or {}).get("site")
+    va = sorted(v["site"] for v in D["vias"] if v["net"] == "VA")
+    if b4 is not None or not y.get("joined") or [3, 2] not in (yp.get("alone") or {}).get("VA", []) or \
+            (yp.get("closed") or {}).get("B4") != [[3, 2]] or len(va) < 2:
+        bad.append("blockcut: GND B4's via %s, VA vias %s, yield joined %s at %s, alone %s, closed %s (want none, two, "
+                   "joined, [3, 2] alone, B4 closed at [3, 2])" % (b4, va, y.get("joined"), y.get("width"), yp.get("alone"), yp.get("closed")))
+    gc, gp, _ = geometry.run(d, quiet=True)
+    pbk = [p for p in gp["bga"]["U1"]["problems"] if p.get("kind") == "pad_block"]
+    if pbk:
+        bad.append("blockcut: geometry pad_block %s" % pbk[:2])
+    got["blockcut"] = "B4's via %s, VA vias %s, joined %s at %s mm, sites closed %s" % (
+        b4, " ".join(str(s) for s in va), y.get("joined"), y.get("width"), yp.get("closed"))
+    return got
+
+
 def synthetic186b(root, bad):
     """Issue 186, second round: [caps] backoff = "path" on the `ball` arrays (FIVE): SX's one open via site is the one
     the row capacitor needs. Issue 220: the placing model keeps SX's site from the start, so no culprit round: the part
@@ -1022,6 +1066,15 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1 if bad else 0
+    if "--only237" in argv:                                  # issue 237's case alone
+        try:
+            got = synthetic237(root, bad)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        print("%s fanout_caps (issue 237 alone): %s" % ("FAIL" if bad else "OK", "; ".join("%s %s" % kv for kv in sorted(got.items()))))
+        for b in bad:
+            print("  " + b)
+        return 1 if bad else 0
     if "--only229" in argv:                                  # issue 229's cases alone
         try:
             got = synthetic229(root, bad)
@@ -1065,6 +1118,7 @@ def main(argv):
             got.update(synthetic186c(root, bad))
             got.update(synthetic216(root, bad))
             got.update(synthetic216b(root, bad))
+        got.update(synthetic237(root, bad))                  # issue 237
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -1077,7 +1131,8 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; backoff path: one culprit (%s), all banned (%s), pinned (%s), "
           "pinned gone (%s); backoff local (the default): one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; rk3568 %s" % (
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; "
+          "issue 237: %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("path1"), got.get("pathgone"), got.get("pathpin"), got.get("pathpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
@@ -1085,7 +1140,7 @@ def main(argv):
         got.get("weight"), got.get("weight0"), got.get("yield"),
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
-                  for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())),
+                  for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())), got.get("blockcut"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
