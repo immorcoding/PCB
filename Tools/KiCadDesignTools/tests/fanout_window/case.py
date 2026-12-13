@@ -116,9 +116,37 @@ def pairs(P, B):
             "other_tracks_at_pair_points": at}
 
 
+def shared(P, B):
+    """Issue 235 step 8: two balls on one via beside a 0.2 step (check.py's doc): VM's must lane (C1, its lead, and C2
+    joined to it) on site (1, 2), the south flank of VA's first step; the lead free in the window (variant "C"), its
+    partner's via fixed. -> the model's status (before: no solution, the site counted two vias) and what was laid."""
+    E = B.ncol
+    lane = [[1, 2], [1, 3]] + [[c, 3] for c in range(2, E + 1)]
+    B._small = {"balls": {"C1": {"site": [1, 2], "layer": "L4", "nodes": lane, "thin": 0, "wide": [True] * (len(lane) - 1),
+                                 "ok": True, "must": True},
+                          "C2": {"site": [1, 2], "layer": "L4", "join": "C1", "nodes": None}},
+                "nodes": collections.defaultdict(set, {"L4": {tuple(q) for q in lane}}), "strips": collections.defaultdict(set),
+                "free": set()}
+    B.cap_fix = None
+    raw = {"B1": {"site": [0, 2], "layer": "L4"}, "C1": {"site": [1, 2], "layer": "L4"},
+           "C2": {"site": [1, 2], "layer": "L4", "join": "C1"}}
+    balls = {"B1": {"kind": "track", "layer": "L4", "nodes": [[c, 1] for c in range(0, E + 1)], "small": {"fixed": False},
+                    "exit": {"side": "E"}},
+             "C1": {"kind": "track", "layer": "L4", "nodes": lane, "exit": {"side": "E"}}}
+    win = {"side": "E", "balls": ["B1"], "box": [-1, E, 1, 3]}
+    _, _, cur = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False, current=True)
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+    return {"status": info.get("status"), "solved": raw2 is not None, "laid": sorted(entries),
+            "current_by_tag": cur["current"]["by_tag"], "must": (info.get("step7") or {}).get("must"),
+            "at02": (info.get("at02_model_mm") or {}).get("B1")}
+
+
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
+    if len(sys.argv) > 2 and sys.argv[2] == "shared":
+        print(json.dumps(window.jsonable(shared(P, B))))
+        return
     if len(sys.argv) > 2 and sys.argv[2] == "pairs":
         print(json.dumps(window.jsonable(pairs(P, B))))
         return

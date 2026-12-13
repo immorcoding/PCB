@@ -141,10 +141,14 @@ model has the paths step's pair rule (a kept pair's lone stretches and meeting p
 are the pair's) and the order at a lattice point a fixed track passes (a window track keeps to one side of it);
 cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
 (`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
-`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. Benchmark `tests/fanout_window`.
+`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. `[solve] small_window_layers`
+(with `"C"`, e.g. `["L4", "L3", "L6"]`): the layers a window may lay its lines (the non-must small supplies) on; the
+assignment, the planner and the paths keep the `[[track]]` entries' layers (opening them there made the assignment
+itself harder: K331); the product check accepts a fixed small supply on them. A via site in the window model is a
+0 / 1 "via here" (one net, any number of its balls). Benchmark `tests/fanout_window`.
 Issue 238 (trial, `[solve] lanes = "sites"`, off by default): the lane planner lays every small supply as for `"all"`,
 but only the must groups' lanes are fixed; the other groups are released at once (their balls best-effort tracks, no
-start of theirs fixed anywhere: K331) and only the via sites their planned lanes kept free stay closed to every via
+start of theirs fixed anywhere: K332) and only the via sites their planned lanes kept free stay closed to every via
 (`lanes.reserve`, `fix["reserved"]` joined into the lanes' `free`, so the placing model, the counts, the paths and the
 window step keep them empty). `[solve] lane_sites` budgets them: `"all"`; `"shared"` (kept free by two planned lanes or
 more); a number K (whole corridors, runs of adjacent reserved sites, those reaching the field's edge first, then by

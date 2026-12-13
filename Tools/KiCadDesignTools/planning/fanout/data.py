@@ -44,7 +44,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # without lanes), "all" every small supply (trial only: K244-K248); "sites"
                                      # (issue 238, trial) planned as "all", but only the must groups' lanes are fixed:
                                      # the other balls stay best-effort tracks and only the via sites their planned
-                                     # lanes keep free (within lane_sites) are closed to every via afterwards (K331)
+                                     # lanes keep free (within lane_sites) are closed to every via afterwards (K332)
     lane_sites = "all"               # (issue 238, with lanes = "sites") which of those sites: "all"; "shared" the
                                      # ones at least two planned lanes keep free; a number K: whole corridors (runs
                                      # of adjacent such sites) reaching the field's edge first, then by lanes served
@@ -64,7 +64,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # tracks passing through, parts' vias at their pose); with it small_window_hold =
                                      # false (a line not laid keeps nothing) and small_window_thin = true (a laid line
                                      # may start thin); small_window_frozen = true (step 8: the window's paths as
-                                     # solved, outside frozen; false: the whole field laid again). Absent / false: as before
+                                     # solved, outside frozen; false: the whole field laid again);
+                                     # small_window_layers = ["L4", "L3", "L6"] (step 8: the layers a window may lay
+                                     # a non-must small supply's line on, the window step only: the assignment, the
+                                     # planner and the paths keep the [[track]] entries' layers; absent: those).
+                                     # Absent / false: as before
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
@@ -795,7 +799,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
-         "small_window_frozen": True}  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
+         "small_window_frozen": True, "small_window_layers": None}  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1556,6 +1560,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen"):    # issue 235 steps 7-8 (with "C" only)
         if not isinstance(P.solve[k_], bool):
             raise FanError("%s: [solve] %s = %r (true or false)" % (fan_path, k_, P.solve[k_]))
+    wl_ = P.solve["small_window_layers"]                     # issue 235 step 8: the window step's layers (with "C" only)
+    if wl_ is not None and (not isinstance(wl_, list) or not wl_ or not all(isinstance(L, str) for L in wl_)):
+        raise FanError("%s: [solve] small_window_layers = %r (a list of layer names)" % (fan_path, wl_))
     if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
         raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213

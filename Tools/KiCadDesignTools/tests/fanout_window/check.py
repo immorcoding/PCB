@@ -29,6 +29,12 @@ net), B (X_P at B1, X_N at B3: a [[pairs.group]] pair), C (S1 at C1), D and E (n
             window 1; a point another track passes already stays shared)
    solve    no other track of the window at the kept pair's lone stretches and meeting point (or at the start point
             of the pair laid again)
+Shared via case (issue 235 step 8): rows A, D, E no net, B (VA at B1 as above), C (VM at C1 and C2, a must [[track]]
+0.2 on L4 with join = "ball"); the hand-made state: VA on site (0, 2) along row B, VM's lane from site (1, 2) (both
+balls on that one via, the south flank of VA's first step) down to row D and east. Variant "C":
+   shared   the window (rows B to D) solves: the site holds one via of VM, not two (before step 8 the site variable
+            summed the balls on it, VM's free lead and its partner's fixed via made 2 against a 0 / 1 variable, and the
+            window had no solution: RK3568 full run, V17 / V18, window 4)
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -42,6 +48,12 @@ PAIR_ROWS = "\nA - - - - - - -\nB X_P - X_N - - - -\nC S1 - - - - - -\nD - - - -
 PAIR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["X_P", "X_N", "S1"]\nsides = ["E"]\n')
 PAIR_BOARD = syn.BOARD + '[[pairs.group]]\nname = "x"\nbases = ["X"]\n'
+SHARED_ROWS = "\nA - - - - - - -\nB VA . . . . . .\nC VM VM - - - - -\nD - - - - - - -\nE - - - - - - -\n"
+SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+              '[[bga.U1.track]]\nnets = ["VM"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\njoin = "ball"\n'
+              '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
+              '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
+SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')
 
 
 def solve_case(d, *args):
@@ -74,6 +86,11 @@ def main():
         if code != 0 or pc is None:
             print("FAIL fanout_window: the pair case exited %s\n%s" % (code, said))
             return 1
+        d3 = syn.folder(root, "s", SHARED_ROWS, SHARED_FAN, {}, board=SHARED_BOARD)
+        code, sc, said = solve_case(d3, "shared")
+        if code != 0 or sc is None:
+            print("FAIL fanout_window: the shared via case exited %s\n%s" % (code, said))
+            return 1
         B, A = out["B"], out["A"]
         for v in ("B", "A"):
             if out[v]["current_broken"]:
@@ -100,10 +117,14 @@ def main():
             bad.append("pairs: pairs %s, the bad state breaks %s (no pairblock row)" % (pc["pairs_free"], pc["current_by_tag"]))
         if pc["status"] is None or pc["other_tracks_at_pair_points"]:
             bad.append("pairs: status %s, other tracks at the pair's points %s" % (pc["status"], pc["other_tracks_at_pair_points"]))
+        if not sc["solved"] or sc["must"] != 1 or sc["current_by_tag"]:
+            bad.append("shared: solved %s (status %s), must lanes free %s, the state breaks %s" % (
+                sc["solved"], sc["status"], sc["must"], sc["current_by_tag"]))
         if bad:
             print("FAIL fanout_window: " + "; ".join(bad))
             print(json.dumps(out, indent=1))
             print(json.dumps(pc, indent=1))
+            print(json.dumps(sc, indent=1))
             return 1
         print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
               "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
@@ -111,7 +132,9 @@ def main():
               "rows, the solution keeps the pair's points (%s)" % (
                   len(B["wide"]), B["at02"], len(B["moved"]["plane"]), ", ".join(B["moved"]["plane"]), B["vars"],
                   F.get("order_rows") or 0, pc["current_by_tag"]["pairblock"],
-                  "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())))
+                  "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())) +
+              "; shared: two balls on one via beside VA's 0.2 step, the window solves (laid %s, VA %.2f mm at 0.2)" % (
+                  ", ".join(sc["laid"]) or "-", sc["at02"] or 0.0))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
