@@ -2229,6 +2229,10 @@ def _draw_bga(P, B, D, pick=False):
                                                                       dict(s=s, rvia=rvia))}
         if widened is not None:                              # issue 188, fifth round: what widen_small changed
             extra_keys["practice"]["small_first"]["widened"] = {n: widened[n] for n in sorted(widened, key=lambda n: _ball_key(B, n))}
+    rsv = (((D.get("small_first") or {}).get("level") or {}).get("lanes") or {}).get("reserved")
+    if rsv:                                                  # issue 238: what runs beside the reserved sites
+        extra_keys["reserved_use"] = reserved_use(rsv, tracks, [((mm(v["pos"][0]), mm(v["pos"][1])), v["net"]) for v in via_at.values()],
+                                                  mm(s), mm(rvia))
     by_layer = collections.Counter(v["layer"] for v in stubs.values())
     by_side_n = collections.Counter(v["side"] for v in stubs.values())
     kinds = collections.Counter(p["kind"] for p in problems)
@@ -2260,6 +2264,42 @@ def _draw_bga(P, B, D, pick=False):
                    **({"pairs_stepped": sum(1 for p in pairs if any(len(ws_) > 1 for ws_ in p["widths"]))} if pairs else {}),    # issue 181
                    **({"pairs_unit": sum(1 for p in pairs if p.get("unit")),
                        "pairs_together": sum(1 for p in pairs if p.get("uncoupled"))} if D.get("pairs") else {})}})
+
+
+def _seg_dist(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    u = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy)
+
+
+def reserved_use(rsv, tracks, vias, clearance, rvia):
+    """Issue 238 ([solve] lanes = "sites"): per reserved via site, the tracks drawn beside it per layer: those whose centre
+    line passes nearer than the via's radius + half the track's width + the clearance (a via there would not fit), as
+    [net, the widest width there]; a via standing on it (none should). -> {"sites": [...], "by_layer": {layer: tracks},
+    "unused": sites with no track on any layer, "unused_by_layer": {layer: sites with none on it}, "vias": sites with a
+    via}."""
+    kept = [r for r in rsv.get("sites", []) if r.get("kept")]
+    out, by_layer, unused_l, layers = [], collections.Counter(), collections.Counter(), sorted({t["layer"] for t in tracks})
+    with_via = 0
+    for r in kept:
+        p = tuple(r["pos"])
+        use = collections.defaultdict(dict)
+        for t in tracks:
+            for i in range(len(t["pts"]) - 1):
+                w = t["w"][i]
+                if _seg_dist(p, t["pts"][i], t["pts"][i + 1]) < rvia + w / 2 + clearance - 1e-9:
+                    use[t["layer"]][t["net"]] = max(w, use[t["layer"]].get(t["net"], 0.0))
+        via = next((net for q, net in vias if math.dist(q, p) < 1e-3), None)
+        with_via += via is not None
+        for L in layers:
+            by_layer[L] += len(use.get(L, {}))
+            unused_l[L] += not use.get(L)
+        out.append({"site": r["site"], "pos": r["pos"], "corridor": r.get("corridor"), "lanes": r.get("lanes"),
+                    "use": {L: sorted([net, round(w, 4)] for net, w in v.items()) for L, v in sorted(use.items())},
+                    **({"via": via} if via else {})})
+    return {"sites": out, "by_layer": dict(sorted(by_layer.items())), "unused": sum(1 for x in out if not x["use"]),
+            "unused_by_layer": dict(sorted(unused_l.items())), "vias": with_via, "rule": "via radius + w / 2 + clearance"}
 
 
 def small_practice(B, segs, stubs, small_exit, joined, h, D):
