@@ -323,10 +323,13 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         return [(slack[n], 1.0)]
     pin = lambda: M.var(lb=1.0, ub=1.0)
     site_terms, u = collections.defaultdict(list), {}
+    term_net = {}                                            # (site, var) -> the net of that via (one via per site,
+                                                             # any number of balls of its net on it: a join, a share)
     for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
         for net in sorted({B.balls[n].net for n in ns}, key=str):
             u[s, net] = pin()
             site_terms[s].append((u[s, net], 1.0))
+            term_net[s, u[s, net]] = net
     z, a = {}, {}                                            # (ball, site, layer) / (ball, site) -> var
     cur = {n: tuple(raw[n]["site"]) for n in free}
     cands = {}
@@ -343,6 +346,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
                 row.append((z[n, s, L], 1.0))
                 site_terms[s].append((z[n, s, L], 1.0))
+                term_net[s, z[n, s, L]] = b.net
         M.con(row + lose(n), 1.0, 1.0)                       # out, as now (hard)
     netterms = collections.defaultdict(list)                # (site, net) -> the free variables of a via of net there
     for (n, s, L), var in z.items():
@@ -358,6 +362,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
             row.append((z[n, s, L], 1.0))
             site_terms[s].append((z[n, s, L], 1.0))
+            term_net[s, z[n, s, L]] = b.net
             netterms[s, b.net].append(z[n, s, L])
         M.con(row, 1.0, 1.0)
         nd_ = [tuple(q) for q in r_["nodes"]]                # kept, it costs its own length (as laid again would)
@@ -372,6 +377,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             o_[n, s] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
             row.append((o_[n, s], 1.0))
             site_terms[s].append((o_[n, s], 1.0))
+            term_net[s, o_[n, s]] = b.net
             netterms[s, b.net].append(o_[n, s])
         M.con(row + lose(n), 1.0, 1.0)
     for pq in pairs_free:                                    # step 7: a pair kept (kp) or laid again as one unit from a
@@ -380,6 +386,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         ln_in = sum(1 for n in pq for a_, b_ in zip(paths[n][1], paths[n][1][1:]) if inbox(a_) and inbox(b_))
         kpair[pq] = M.var(integer=True, gain=-LOW_LEN * B.px * ln_in)       # kept, its own length in the window
         site_terms[cur[p_]].append((kpair[pq], 1.0)), site_terms[cur[q_]].append((kpair[pq], 1.0))
+        term_net[cur[p_], kpair[pq]], term_net[cur[q_], kpair[pq]] = B.balls[p_].net, B.balls[q_].net
         row = [(kpair[pq], 1.0)]
         sp_ = [tuple(s_) for s_ in B.balls[p_].sites if allowed(p_, tuple(s_), cur[p_]) and len(s_) == 2]
         sq_ = [tuple(s_) for s_ in B.balls[q_].sites if allowed(q_, tuple(s_), cur[q_]) and len(s_) == 2]
@@ -393,6 +400,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                             var = uv[pq, a1, a2, f, L] = M.var(integer=True, gain=-MOVE * ((a1 != cur[p_]) + (a2 != cur[q_])))
                             row.append((var, 1.0))
                             site_terms[a1].append((var, 1.0)), site_terms[a2].append((var, 1.0))
+                            term_net[a1, var], term_net[a2, var] = B.balls[p_].net, B.balls[q_].net
         M.con(row + lose(p_), 1.0, 1.0)
     by_net = collections.defaultdict(list)
     for n in free_pl:
@@ -411,6 +419,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         u[s, net] = M.var(integer=True)
         M.con([(u[s, net], 1.0)] + [(v_, -1.0) for v_, _ in terms], 0.0, 0.0)
         site_terms[s].append((u[s, net], 1.0))
+        term_net[s, u[s, net]] = net
         netterms[s, net].append(u[s, net])
     cvar, alt_blocked = {}, set()                            # step 7: a part at its pose, its pads on another candidate's
     fixed_net = {(s, B.balls[n].net) for s, ns in fixed_via.items() for n in ns}      # vias
@@ -455,8 +464,26 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     for s in sorted(vsite | set(site_terms), key=lambda s: (len(s), s)):
         terms = site_terms.get(s, [])
         if any(M.lb[x_] != M.ub[x_] for x_, _ in terms):
+            # v[s]: a via here, 0 / 1 (issue 235 step 8: the flank rows and the strips count vias, not balls). A net
+            # with two terms here (a joined ball's lead free beside its fixed partner, V17 / V18) has one indicator
+            # (y >= each term, y <= their sum); one net per site (v <= 1)
+            per = collections.defaultdict(list)
+            for x_, k in terms:
+                per[term_net.get((s, x_))].append((x_, k))
+            row = []
+            for net_, tt in per.items():
+                if len(tt) == 1:
+                    row.append(tt[0])
+                    continue
+                y_ = M.var(integer=True)
+                tag[0] = 'site_net'
+                for x_, k in tt:
+                    M.con([(x_, k), (y_, -1.0)], -INF, 0.0)
+                M.con([(y_, 1.0)] + [(x_, -k) for x_, k in tt], -INF, 0.0)
+                tag[0] = 'balls'
+                row.append((y_, 1.0))
             v[s] = M.var()
-            M.con([(v[s], 1.0)] + [(x_, -k) for x_, k in terms], 0.0, 0.0)
+            M.con([(v[s], 1.0)] + [(x_, -k) for x_, k in row], 0.0, 0.0)
         elif terms:
             v[s] = terms[0][0] if len(terms) == 1 else pin()
     tag[0] = 'clash'
@@ -1446,8 +1473,12 @@ def _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a
     rows = collections.defaultdict(list)
     for r_, c_, k_ in zip(M.rows, M.cols, M.vals):
         rows[r_].append((c_, k_))
-    # the derived variables (v, u, bends) from their rows: v - sum = const, u - sum a = 0; bends at least each row
+    # the derived variables (v, u, bends) from their rows: v - sum = const, u - sum a = 0; bends at least each row;
+    # a net's via indicator at a site at least each of its terms (step 8)
     for _ in range(2):
+        for i, terms in rows.items():
+            if tags[i] == "site_net" and M.hi[i] == 0.0 and len(terms) == 2 and terms[1][1] == -1.0:
+                x[terms[1][0]] = max(x[terms[1][0]], terms[0][1] * x[terms[0][0]])
         for i, terms in rows.items():
             if tags[i] in ("balls",) and M.lo[i] == M.hi[i] and len(terms) > 1:
                 head, k0 = terms[0]
