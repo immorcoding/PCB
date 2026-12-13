@@ -18,14 +18,16 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           like any other that keeps its via, path and free flank sites (HOLD_RELEASED). The state as it is (every line
           released) is always a solution (the current-state check, `current=True`, names a row it would break).
   rows    a via site holds one via; the sites the must lanes keep free and their class-width strips, the parts'
-          closed sites, B.clash, the neck pinches (model._neck_pairs), a fixed tie's sites off other nets, a pad-layer
-          site a fixed pad-layer track passes; strips: the tracks of the via count (model._in_cap, corridor stand-ins)
+          closed sites, a placed part's via stays (its ball keeps it), no new via in another net's pad block, B.clash,
+          the neck pinches (model._neck_pairs), a fixed tie's sites off other nets, a pad-layer site a fixed pad-layer
+          track passes; strips: the tracks of the via count (model._in_cap, corridor stand-ins)
           less the fixed ones; every free ball out (hard).
   gain    G_02 per mm at 0.2 less LEN per mm of a line (G_02 < LEN: no detour or cycle pays by the gain alone), BEND
           per turn, LOW_LEN per mm of a low-priority flow, MOVE per via moved.
   kept    run_all lays the paths again with the window's result and measures both states with the geometry step on
           that BGA (measure()): kept only when the window's lines and the field have more 0.2, no ball, pair or
-          low-priority ball is lost and no finding or undrawn track is added; else B._small and the state are as
+          low-priority ball is lost, the findings do not grow and none stands where none of its kind stood before
+          (NEW_FINDING), no undrawn track is added; else B._small and the state are as
           before. B._small_window: the record (the product's `small_window`).
 """
 import collections, copy, json, math, sys, time
