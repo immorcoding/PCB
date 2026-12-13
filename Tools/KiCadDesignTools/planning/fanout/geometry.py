@@ -221,6 +221,8 @@ SPACE_FIRST = True            # issue 175: [geometry] space before `wide` (lanes
 NECK = True                   # issue 177: a track changes its width once at most (narrow inside, wide outside; a test
                               # switches it off: every piece wide where clear, as before)
 LANES = True                  # issue 177: a strip whose track just misses the wide width moves (a test switches it off)
+LANES_TIGHT = True            # issue 236: no lane moves at the sides of a cell whose bends do not fit before any move (a
+                              # test switches it off: such a cell, not fitting either way, did not count as made worse)
 BESIDE = True                 # issue 188: two small supplies across one empty via site `beside` apart (a test switches it off)
 WIDEN = True                  # issue 188 (fifth round): with small_first = "must", the small supplies' pieces below their
                               # class width widened after everything is drawn (widen_small; a test switches it off)
@@ -1211,14 +1213,25 @@ def _draw_bga(P, B, D, pick=False):
                 flagged = lay({})
             else:
                 before = lay({})
-                while True:
+                if before and LANES_TIGHT:
+                    # issue 236 (K328): a cell flagged before any move has no room to spare, and "worse" (flagged now,
+                    # not before) cannot see it: the moves at its sides are not taken. The move itself is a few 0.1 um;
+                    # what it buys is a track widened by the width step inside that cell, and the local repair, which
+                    # makes such a cell clean afterwards, then has no room (the RK3568 core board's L6 cell [16, 2]: D17
+                    # 0.1016 from 0.09 mm after its bend, its bend no longer able to move: 15 findings, none unmoved)
+                    tight_ = {member[c[0], j][0] for n in before for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
+                    moves = [m for m in moves if not m[0] & tight_]
+                flagged = before                             # (the strips as lay({}) left them)
+                while moves:
                     flagged = lay({k: d for keys, d in moves for k in keys})
                     worse = flagged - before
-                    if not worse or not moves:
+                    if not worse:
                         break
                     near_ = {member[c[0], j][0] for n in worse for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
                     keep_ = [m for m in moves if not m[0] & near_]
                     moves = keep_ if len(keep_) < len(moves) else []
+                    if not moves:
+                        flagged = lay({})
             lane_moved[L] = [(len(keys), sum(strips[k]["n"] for k in keys), d) for keys, d in moves]
             return flagged, full
 

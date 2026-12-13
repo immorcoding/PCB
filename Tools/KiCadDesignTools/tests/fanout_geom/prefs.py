@@ -50,8 +50,8 @@ def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), 
     cells = [r.split() for r in rows]
     ncol, nrow = len(cells[0]), len(cells)
     # "~": a ball without a net (KiCad's name for an unconnected pin; a plan-only ball under unconnected = "low", issue 173)
-    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "layers": ["L1"], "r": round(pad / 2, 4),
-             "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCD"[r], c + 1) if net == "~" else net,
+    pads = [{"ref": "U1", "num": "%s%d" % ("ABCDEFGHJK"[r], c + 1), "layers": ["L1"], "r": round(pad / 2, 4),
+             "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCDEFGHJK"[r], c + 1) if net == "~" else net,
              "pos": [round(20 + (c - (ncol - 1) / 2) * P, 4), round(20 + (r - (nrow - 1) / 2) * P, 4)]}
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
     hx, hy = ((ncol - 1) / 2 + 2) * P, ((nrow - 1) / 2 + 2) * P
