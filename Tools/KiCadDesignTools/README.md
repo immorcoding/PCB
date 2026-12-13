@@ -160,7 +160,9 @@ the corridors and the balls left without a site (`starved`, none by the planner'
 `[[track]]` entries' own (opening layers to the assignment itself made its low-priority count harder, issue 235 step 8).
 `[solve] lane_sites_window` (default `"open"`): inside a window of the window step the reserved sites are ordinary empty
 sites (the user: nothing inside a window is fixed; outside the windows they stay reserved); `"closed"` keeps them closed
-there too (the first S-all run).
+there too (the first S-all run). Trial result (K333): every budget lost low-priority balls and pairs beside the reserved
+corridors against the same run without them, the 0.2 share before the window did not change, after it it varied with the
+window step's keep rule more than with the budget; the mode stays off by default.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
