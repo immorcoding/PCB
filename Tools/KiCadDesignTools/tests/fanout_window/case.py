@@ -75,8 +75,8 @@ def frozen(P, B):
 
 
 def pair_state(B):
-    """The pair case (check.py's doc): X_P (B1) on site (1, 2), X_N (B3) on site (3, 2), their tracks meeting at (3, 1)
-    and east along row B; S1 (C1) on site (1, 3), its track along `row` (bad: through X_N's lone stretch)."""
+    """The pair case (check.py's doc): X_P (B1) on site (1, 2), X_N (B3) on site (3, 2), a unit whose tracks meet at
+    (3, 1) and go east along row B; S1 (C1) on site (1, 3), its track along `row` (bad: through X_N's lone stretch)."""
     raw = {"B1": {"site": [1, 2], "layer": "L4"}, "B3": {"site": [3, 2], "layer": "L4"}, "C1": {"site": [1, 3], "layer": "L4"}}
     E = B.ncol
     balls = {"B1": {"kind": "signal", "layer": "L4", "nodes": [[c, 1] for c in range(1, E + 1)], "exit": {"side": "E"}},
@@ -88,14 +88,18 @@ def pair_state(B):
 
 def pairs(P, B):
     """Issue 235 step 8: the paths step's pair rule in the window model (variant "C"): a kept pair's lone stretches and
-    meeting point, a pair laid again its start point, are the pair's. -> the current check of the bad state (which
-    rows it breaks) and the solution from the good one (the window tracks at the pair's points)."""
+    meeting point, a pair laid again its start point, are the pair's (no new track there). -> the model built on the
+    good state, S1's bad path evaluated in it (which rows it breaks), and the solution (the window tracks at the
+    pair's points)."""
     B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
     B.cap_fix = None
     raw, balls, good, bad = pair_state(B)
     win = {"side": "E", "balls": [], "box": [-1, B.ncol, 1, 3]}
-    _, _, cur = window.solve(P, B, raw, [], dict(balls, C1=bad), win, variant="C", limit=60.0, diag=False, current=True)
-    raw2, entries, info = window.solve(P, B, raw, [], dict(balls, C1=good), win, variant="C", limit=60.0, diag=False)
+    units0 = {"L4": {"B1": {"pair": ["B1", "B3"], "meet": [3, 1], "flow": "unit:0:B1", "ways": {"B1": [[1, 1], [2, 1], [3, 1]],
+                                                                                            "B3": [[2, 2], [3, 2], [3, 1]]}}}}
+    _, _, cur = window.solve(P, B, raw, [], dict(balls, C1=good), win, variant="C", limit=60.0, diag=False,
+                             current={"C1": ("L4", bad["nodes"])}, units0=units0)
+    raw2, entries, info = window.solve(P, B, raw, [], dict(balls, C1=good), win, variant="C", limit=60.0, diag=False, units0=units0)
     st = info.get("step7") or {}
     fo = info.get("frozen_out") or {}
     own = {(1, 1), (2, 1), (3, 1), (2, 2), (3, 2)}

@@ -611,14 +611,22 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 if not B.rim_sides(L, q):
                     arrive_s[L, q].append((km[n], 1.0))
             for p_, q_ in model._wide_steps(r_) if r_.get("thin") is not None else ():
-                e_ = _edge(p_, q_)
-                m_ = data.max_vias(B, wd, B.flank(L, *e_)[1])
-                sd_ = model.flank_vias(B, L, e_, v)
-                if m_ == 1 and len(sd_) == 2:
-                    M.con([(km[n], 1.0)] + [(x_, 1.0) for side in sd_ for x_, _ in side], -INF, 2.0)
-                elif m_ == 0:
-                    for side in sd_:
-                        M.con([(km[n], 1.0)] + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
+                # kept, the rows its fixed lane has (must_steps above: an extension side, one flank of two, none)
+                fl_, width_ = B.flank(L, min(p_, q_), max(p_, q_))
+                m_ = data.max_vias(B, wd, width_)
+                vq = [v[k] for k in fl_ if k in v]
+                ext = data.ext_side(B, L, min(p_, q_), max(p_, q_), wd) if m_ == 0 else []
+                if not any(M.lb[x_] != M.ub[x_] for x_ in vq + [v[s_] for s_, _ in ext if s_ in v]):
+                    continue                                 # (vias that cannot move: the state as it is)
+                if ext:
+                    ev = [v[s_] for s_, _ in ext if s_ in v]
+                    if len(ev) == len(ext):
+                        M.con([(x_, 1.0) for x_ in ev] + [(km[n], 1.0)], -INF, float(len(ev)))
+                elif m_ == 1 and len(vq) == 2:
+                    M.con([(x_, 1.0) for x_ in vq] + [(km[n], 1.0)], -INF, 2.0)
+                elif m_ <= 0:
+                    for x_ in vq:
+                        M.con([(x_, 1.0), (km[n], 1.0)], -INF, 1.0)
         for pq in upairs:                                    # step 7: a pair's unit (two tracks of every strip)
             f_u[pq, L] = {}
             for e in edges:
@@ -646,10 +654,13 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             for q, c_ in cnt_n.items():
                 arrive_o[L, q].append((kpair[pq], float(c_)))
             na, nb = paths[pq[0]][1], paths[pq[1]][1]        # the paths step's pair rule: a unit's lone stretches and
-            meet = next((q for q in na if q in nb), None)    # meeting point are the pair's (issue 164 `block`)
-            if meet is not None:
+            ou_ = (units0 or {}).get(L, {}).get(pq[0])       # meeting point are the pair's (issue 164 `block`; a pair
+            meet = tuple(ou_["meet"]) if ou_ else None        # that is not a unit has neither)
+            if meet is not None and meet in na and meet in nb:
                 own_ = set(na[:na.index(meet) + 1]) | set(nb[:nb.index(meet) + 1])
-                blocked_pair.append((pq, L, sorted(q for q in own_ if inbox(q))))
+                # a point another track passes now stays shared (the paths step drew it so); no new track there
+                busy = {q for m_, (L2, nd2) in paths.items() if L2 == L and m_ not in pq for q in nd2}
+                blocked_pair.append((pq, L, sorted(q for q in own_ if inbox(q) and q not in busy)))
         for k in phcls:
             f_p[k, L] = {}
             for e in edges:
@@ -977,7 +988,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 sites=len(vsite))
     tag[0] = 'solve'
     if current:                                              # the state as it is, put back: which rows does it break
-        info["current"] = _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a, u, v, f_o, f_p,
+        # (current: True, or {ball: (layer, nodes)} paths evaluated instead of the state's: the benchmark's pair case)
+        pcur = paths if current is True else dict(paths, **{n: (L_, [tuple(q) for q in nd_]) for n, (L_, nd_) in current.items()})
+        info["current"] = _current(M, tags, B, raw, pcur, inbox, small_set, free_low, path_free, z, a, u, v, f_o, f_p,
                                    src_o, src_p, sink_o, sink_p, ws_v, bends, cur,
                                    extra={"km": km, "kp": kpair, "o": o_, "cvar": cvar, "pass": pass_set, "pin": pin_src})
         return None, {}, info
@@ -1630,6 +1643,10 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                                             "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed",
                                             "order_rows")})
         changed = raw2 is not None and (entries or info.get("caps_changed") or any(info.get("moved", {}).get(k) for k in ("pair", "must", "high")))
+        if raw2 is None and variant == "C":                  # which rows the state as it is breaks (a debugging aid)
+            _, _, ci = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=60.0, diag=False, chosen=ch_,
+                             units0=cur["got"][6], current=True)
+            r_["current_broken"] = (ci.get("current") or {}).get("by_tag")
         if raw2 is None or not changed:
             recs.append(dict(r_, kept=False, why="no solution" if raw2 is None else "no line laid", s=round(time.time() - t0, 1)))
             say("window %d %s %s: %s" % (i, w["side"], w["balls"], recs[-1]["why"]))

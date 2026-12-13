@@ -22,10 +22,11 @@ solver Python (case.py, through core.heavy):
             where they did (their part inside laid again, a flow of their class), each ball still has a path
 Pair case (issue 235 step 8, the paths step's pair rule in the window model): the same array's columns, rows A (no
 net), B (X_P at B1, X_N at B3: a [[pairs.group]] pair), C (S1 at C1), D and E (no net); X_P's track from its via
-(1, 2) east along row B, X_N's from (3, 2) up to row B at (3, 1), where the two meet; S1's along row D. Variant "C":
-   current  a state where S1 runs through X_N's lone stretch breaks the window model's `pairblock` rows (before step
-            8 it broke none: the model let a track through a kept pair's lone stretch or meeting point, which the
-            paths step then could not lay; the RK3568 layer trial's window 1)
+(1, 2) east along row B, X_N's from (3, 2) up to row B at (3, 1), where the two meet (a unit); S1's along row D. Variant "C":
+   current  the model built on the state, S1's track through X_N's lone stretch evaluated in it breaks the window
+            model's `pairblock` rows (before step 8 it broke none: the model let a new track through a kept unit's
+            lone stretch or meeting point, which the paths step then could not lay; the RK3568 layer trial's
+            window 1; a point another track passes already stays shared)
    solve    no other track of the window at the kept pair's lone stretches and meeting point (or at the start point
             of the pair laid again)
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
