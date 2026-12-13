@@ -1983,15 +1983,17 @@ def report(P, prod, problems=()):
                 w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
         if D.get("small_window"):                            # issue 235: the small supplies' windows
             Q = D["small_window"]
-            w("小电源窗口（[solve] small_window = %s）：%d 个窗口，保留 %d 个；球区内 0.2 及以上 %.2f -> %.2f mm（几何一步量的）；%.1f s" % (
-                Q["variant"], len(Q["windows"]), sum(1 for r in Q["windows"] if r.get("kept")), Q["at02_field"][0], Q["at02_field"][1],
+            w("小电源窗口（[solve] small_window = %s，路径%s）：%d 个窗口，保留 %d 个；球区内 0.2 及以上 %.2f -> %.2f mm（几何一步量的）；%.1f s" % (
+                Q["variant"], {"frozen": "用窗口的解、窗口外冻结", "relay": "全片重铺"}.get(Q.get("paths"), "全片重铺"),
+                len(Q["windows"]), sum(1 for r in Q["windows"] if r.get("kept")), Q["at02_field"][0], Q["at02_field"][1],
                 Q["seconds"]))
             for r in Q["windows"]:
                 w("  窗口 %d（%s 边，格 %s）：%s；按走廊铺 %s，放回 %s；0.2 %s -> %s mm；挪动过孔 %s；%s变量 %s，%s s；%s" % (
                     r["window"], r["side"], r["box"], "、".join(r["lines"]) or "-", "、".join(r.get("laid") or []) or "-",
                     "、".join(r.get("released") or []) or "-", r.get("at02_before", "-"), r.get("at02_after", "-"),
                     "，".join("%s %s" % (k, "、".join(v)) for k, v in (r.get("moved") or {}).items() if v) or "无",
-                    "", r.get("vars", "-"), r.get("seconds", "-"), "保留" if r.get("kept") else "不保留：%s" % r.get("why")))
+                    "格子轮次 %d，" % len(r["cell_rounds"]) if r.get("cell_rounds") else "", r.get("vars", "-"), r.get("seconds", "-"),
+                    "保留" if r.get("kept") else "不保留：%s" % r.get("why")))
         if D.get("small_first"):                             # issue 188
             Q = D["small_first"]
             lv = Q.get("level") or {}

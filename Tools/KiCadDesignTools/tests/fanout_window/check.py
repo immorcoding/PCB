@@ -17,6 +17,17 @@ solver Python (case.py, through core.heavy):
             A's stay (their other corners are edge sites), VA is laid at 0.2 from its via to the rim (every step)
    A        the plane vias fixed: no step of VA can be at 0.2, nothing is laid, the state stays as it is (the case
             where the window's result is not kept)
+   frozen   (step 8) variant "C", the window's paths as solved and everything outside as it was (frozen_got): VA laid
+            and its path after the hand-over the window's own; S1 / S2 keep their way up to the window and enter
+            where they did (their part inside laid again, a flow of their class), each ball still has a path
+Pair case (issue 235 step 8, the paths step's pair rule in the window model): the same array's columns, rows A (no
+net), B (X_P at B1, X_N at B3: a [[pairs.group]] pair), C (S1 at C1), D and E (no net); X_P's track from its via
+(1, 2) east along row B, X_N's from (3, 2) up to row B at (3, 1), where the two meet; S1's along row D. Variant "C":
+   current  a state where S1 runs through X_N's lone stretch breaks the window model's `pairblock` rows (before step
+            8 it broke none: the model let a track through a kept pair's lone stretch or meeting point, which the
+            paths step then could not lay; the RK3568 layer trial's window 1)
+   solve    no other track of the window at the kept pair's lone stretches and meeting point (or at the start point
+            of the pair laid again)
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -26,6 +37,23 @@ from Tools.KiCadDesignTools.tests.fanout_caps import syn
 
 ROWS = ("\nA GND GND GND GND GND GND .\nB VA . . . . . .\nC GND GND GND GND GND GND .\nD - - - - - - -\nE - - - - - - -\n"
         "F S1 S2 - - - - -\n")
+PAIR_ROWS = "\nA - - - - - - -\nB X_P - X_N - - - -\nC S1 - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
+PAIR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["X_P", "X_N", "S1"]\nsides = ["E"]\n')
+PAIR_BOARD = syn.BOARD + '[[pairs.group]]\nname = "x"\nbases = ["X"]\n'
+
+
+def solve_case(d, *args):
+    """case.py in the solver Python through core.heavy -> (exit code, its JSON line or None, what it said)."""
+    for _ in range(60):
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_window.case", d] + list(args), cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(10)
+    said = heavy.decode(r.stdout or b"")
+    js = [l for l in said.splitlines() if l.startswith("{")]
+    return r.returncode, (json.loads(js[-1]) if js else None), said
 FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "B"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
        '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
        '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "S1", "S2"]\nsides = ["E"]\n')
@@ -36,17 +64,15 @@ def main():
     bad = []
     try:
         d = syn.folder(root, "w", ROWS, FAN, {})
-        for _ in range(60):
-            r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_window.case", d], cwd=paths.REPO,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
-            if r.returncode != heavy.BUSY:
-                break
-            heavy.rest(10)
-        said = heavy.decode(r.stdout or b"")
-        if r.returncode != 0:
-            print("FAIL fanout_window: the case exited %s\n%s" % (r.returncode, said))
+        code, out, said = solve_case(d)
+        if code != 0 or out is None:
+            print("FAIL fanout_window: the case exited %s\n%s" % (code, said))
             return 1
-        out = json.loads([l for l in said.splitlines() if l.startswith("{")][-1])
+        d2 = syn.folder(root, "p", PAIR_ROWS, PAIR_FAN, {}, board=PAIR_BOARD)
+        code, pc, said = solve_case(d2, "pairs")
+        if code != 0 or pc is None:
+            print("FAIL fanout_window: the pair case exited %s\n%s" % (code, said))
+            return 1
         B, A = out["B"], out["A"]
         for v in ("B", "A"):
             if out[v]["current_broken"]:
@@ -58,13 +84,33 @@ def main():
             bad.append("B: a new via on the field's edge %s" % B["new_sites"])
         if A["laid"] or (A["moved"] or {}).get("plane") or A["same"] is not True:
             bad.append("A: laid %s, moved %s, state the same %s" % (A["laid"], A["moved"], A["same"]))
+        F = out["frozen"]
+        if F.get("error") or F.get("laid") != ["B1"]:
+            bad.append("frozen: laid %s, %s" % (F.get("laid"), F.get("error") or F.get("status")))
+        else:
+            if F["after"].get("B1") != F["entry"]["B1"]:
+                bad.append("frozen: VA after the hand-over %s, the window's %s" % (F["after"].get("B1"), F["entry"]["B1"]))
+            for n in ("F1", "F2"):
+                a_, b_ = F["after"].get(n) or [], F["before"][n]
+                k = next(i for i, q in enumerate(b_) if 1 <= q[1] <= 3)      # where it enters the window
+                if a_[:k + 1] != b_[:k + 1]:
+                    bad.append("frozen: %s outside the window %s, before %s" % (n, a_[:k + 1], b_[:k + 1]))
+        if pc["pairs_free"] != [["B1", "B3"]] or not (pc["current_by_tag"] or {}).get("pairblock"):
+            bad.append("pairs: pairs %s, the bad state breaks %s (no pairblock row)" % (pc["pairs_free"], pc["current_by_tag"]))
+        if pc["status"] is None or pc["other_tracks_at_pair_points"]:
+            bad.append("pairs: status %s, other tracks at the pair's points %s" % (pc["status"], pc["other_tracks_at_pair_points"]))
         if bad:
             print("FAIL fanout_window: " + "; ".join(bad))
             print(json.dumps(out, indent=1))
+            print(json.dumps(pc, indent=1))
             return 1
         print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
-              "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables" % (
-                  len(B["wide"]), B["at02"], len(B["moved"]["plane"]), ", ".join(B["moved"]["plane"]), B["vars"]))
+              "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
+              "window laid it, S1 / S2 unchanged up to the window (%d order rows); pairs: the bad state breaks %d pairblock "
+              "rows, the solution keeps the pair's points (%s)" % (
+                  len(B["wide"]), B["at02"], len(B["moved"]["plane"]), ", ".join(B["moved"]["plane"]), B["vars"],
+                  F.get("order_rows") or 0, pc["current_by_tag"]["pairblock"],
+                  "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

@@ -779,7 +779,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
-         "small_window": False, "small_window_hold": True, "small_window_thin": False}  # issue 235 (trial; step 7)
+         "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
+         "small_window_frozen": True}  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1529,7 +1530,7 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
-    for k_ in ("small_window_hold", "small_window_thin"):    # issue 235 step 7 (with "C" only)
+    for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen"):    # issue 235 steps 7-8 (with "C" only)
         if not isinstance(P.solve[k_], bool):
             raise FanError("%s: [solve] %s = %r (true or false)" % (fan_path, k_, P.solve[k_]))
     if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
