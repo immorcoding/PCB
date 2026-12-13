@@ -472,21 +472,14 @@ def _corridor_cost(M, B, at, weight):
 
 
 def weights(P, B, capacity):
-    # issue 235 step 8: a best-effort small supply off its entry's preferred layer (prefer) costs `prefer`: in the counts
-    # (W = 1) half a ball over them all, so that the count comes first and the layer breaks its ties; in the solve with
-    # the costs one more than every other cost together (cost_bound: no other saving pays for a layer change) and one
-    # ball out more than all of them (W raised to it): the track leaves its layer only where that does not work
-    n_pref = sum(1 for b in B.balls.values() if b.kind == "track" and getattr(b, "prefer", None))
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
                      "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None, "thin": 0.0,
-                     "small_tight": 0.0, "lane_site": 0.0, "corridor": 0.0, "prefer": 0.5 / (n_pref + 1) if n_pref else 0.0}
-    cb = cost_bound(P, B)
-    pref = cb + 1.0 if n_pref else 0.0
+                     "small_tight": 0.0, "lane_site": 0.0, "corridor": 0.0}
     out = 1e4
-    while out < 4 * cb + 2 * n_pref * pref:
+    while out < 4 * cost_bound(P, B):
         out *= 10
-    return out, dict(P.cost, prefer=pref)
+    return out, dict(P.cost)
 
 
 # ---------------------------------------------------------------------------------------------------- flows
@@ -2192,9 +2185,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 row.append((y[b.name, s], 1.0))
                 site_terms[s].append((y[b.name, s], 1.0))
                 zs = []
-                pf_ = getattr(b, "prefer", None)                # issue 235 step 8: off its preferred layer, w["prefer"]
                 for L in b.layers:
-                    z[b.name, s, L] = M.var(integer=True, gain=W - (w.get("prefer", 0.0) if pf_ and L != pf_ else 0.0))
+                    z[b.name, s, L] = M.var(integer=True, gain=W)
                     zs.append((z[b.name, s, L], 1.0))
                 M.con(zs + [(y[b.name, s], -1.0)], -INF, 0.0)
             if b.name not in defer:                          # issue 188: a join on one via: _small_rows' row

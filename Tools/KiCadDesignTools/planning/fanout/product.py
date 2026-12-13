@@ -1429,10 +1429,9 @@ def verify(P, prod):
             if b.kind in ("plane", "via") and d["layer"]:
                 say("%s ball %s leaves on a layer" % (b.kind, n))
             if d["layer"]:
-                allowed = list(b.layers)                     # issue 235 step 8: a window may lay a non-must small
-                if (P.solve.get("small_window") == "C" and P.solve.get("small_window_layers") and b.kind == "track"
-                        and not b.must and (d.get("small") or {}).get("fixed")):      # supply on its own layers
-                    allowed += [L for L in P.solve["small_window_layers"] if L not in allowed]
+                allowed = list(b.layers)                     # issue 235 step 8: a window may lay a small supply with
+                if b.win_layers and P.solve.get("small_window") == "C" and (d.get("small") or {}).get("fixed"):   # prefer
+                    allowed += [L for L in b.win_layers if L not in allowed]                                       # on all its layers
                 if d["layer"] not in allowed:
                     say("ball %s leaves on %s, allowed %s" % (n, d["layer"], allowed))
                 if (d["layer"] == B.pad_layer) != (d["via"] is None):

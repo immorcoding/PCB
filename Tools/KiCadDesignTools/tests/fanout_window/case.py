@@ -141,9 +141,25 @@ def shared(P, B):
             "at02": (info.get("at02_model_mm") or {}).get("B1")}
 
 
+def layers(P, B):
+    """Issue 235 step 8: VA's entry lists L4 and L3, prefer L4 (the assignment's layer); variant "A" on the hand-made
+    state: row B has vias on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3."""
+    B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+    B.cap_fix = None
+    raw, balls = state(B)
+    win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="A", limit=60.0, diag=False)
+    e = entries.get("B1") or {}
+    return {"assignment": B.balls["B1"].layers, "window": B.balls["B1"].win_layers, "status": info.get("status"),
+            "laid": sorted(entries), "layer": e.get("layer"), "wide": e.get("wide"), "nodes": e.get("nodes")}
+
+
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
+    if len(sys.argv) > 2 and sys.argv[2] == "layers":
+        print(json.dumps(window.jsonable(layers(P, B))))
+        return
     if len(sys.argv) > 2 and sys.argv[2] == "shared":
         print(json.dumps(window.jsonable(shared(P, B))))
         return

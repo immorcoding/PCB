@@ -35,6 +35,9 @@ balls on that one via, the south flank of VA's first step) down to row D and eas
    shared   the window (rows B to D) solves: the site holds one via of VM, not two (before step 8 the site variable
             summed the balls on it, VM's free lead and its partner's fixed via made 2 against a 0 / 1 variable, and the
             window had no solution: RK3568 full run, V17 / V18, window 4)
+Layers case (issue 235 step 8, [[track]] prefer): the main array, VA's entry layers = ["L4", "L3"], prefer = "L4":
+   layers   the assignment has VA on L4 only, the window all its layers; variant "A" (plane vias fixed): row B has vias
+            on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -44,6 +47,11 @@ from Tools.KiCadDesignTools.tests.fanout_caps import syn
 
 ROWS = ("\nA GND GND GND GND GND GND .\nB VA . . . . . .\nC GND GND GND GND GND GND .\nD - - - - - - -\nE - - - - - - -\n"
         "F S1 S2 - - - - -\n")
+FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "B"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+       '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
+       '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "S1", "S2"]\nsides = ["E"]\n')
+LAYERS_FAN = FAN.replace('small_window = "B"', 'small_window = "C"').replace(
+    '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\n', '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4", "L3"]\nprefer = "L4"\n')
 PAIR_ROWS = "\nA - - - - - - -\nB X_P - X_N - - - -\nC S1 - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
 PAIR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["X_P", "X_N", "S1"]\nsides = ["E"]\n')
@@ -67,9 +75,6 @@ def solve_case(d, *args):
     said = heavy.decode(r.stdout or b"")
     js = [l for l in said.splitlines() if l.startswith("{")]
     return r.returncode, (json.loads(js[-1]) if js else None), said
-FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "B"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
-       '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
-       '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "S1", "S2"]\nsides = ["E"]\n')
 
 
 def main():
@@ -85,6 +90,11 @@ def main():
         code, pc, said = solve_case(d2, "pairs")
         if code != 0 or pc is None:
             print("FAIL fanout_window: the pair case exited %s\n%s" % (code, said))
+            return 1
+        d4 = syn.folder(root, "l", ROWS, LAYERS_FAN, {})
+        code, lc, said = solve_case(d4, "layers")
+        if code != 0 or lc is None:
+            print("FAIL fanout_window: the layers case exited %s\n%s" % (code, said))
             return 1
         d3 = syn.folder(root, "s", SHARED_ROWS, SHARED_FAN, {}, board=SHARED_BOARD)
         code, sc, said = solve_case(d3, "shared")
@@ -117,6 +127,8 @@ def main():
             bad.append("pairs: pairs %s, the bad state breaks %s (no pairblock row)" % (pc["pairs_free"], pc["current_by_tag"]))
         if pc["status"] is None or pc["other_tracks_at_pair_points"]:
             bad.append("pairs: status %s, other tracks at the pair's points %s" % (pc["status"], pc["other_tracks_at_pair_points"]))
+        if lc["assignment"] != ["L4"] or lc["window"] != ["L3", "L4"] or lc["laid"] != ["B1"] or lc["layer"] != "L3" or not all(lc["wide"] or [False]):
+            bad.append("layers: assignment %s, window %s, laid %s on %s, wide %s" % (lc["assignment"], lc["window"], lc["laid"], lc["layer"], lc["wide"]))
         if not sc["solved"] or sc["must"] != 1 or sc["current_by_tag"]:
             bad.append("shared: solved %s (status %s), must lanes free %s, the state breaks %s" % (
                 sc["solved"], sc["status"], sc["must"], sc["current_by_tag"]))
@@ -125,6 +137,7 @@ def main():
             print(json.dumps(out, indent=1))
             print(json.dumps(pc, indent=1))
             print(json.dumps(sc, indent=1))
+            print(json.dumps(lc, indent=1))
             return 1
         print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
               "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
@@ -134,7 +147,8 @@ def main():
                   F.get("order_rows") or 0, pc["current_by_tag"]["pairblock"],
                   "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())) +
               "; shared: two balls on one via beside VA's 0.2 step, the window solves (laid %s, VA %.2f mm at 0.2)" % (
-                  ", ".join(sc["laid"]) or "-", sc["at02"] or 0.0))
+                  ", ".join(sc["laid"]) or "-", sc["at02"] or 0.0) +
+              "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on L3 (%d steps)" % len(lc["wide"]))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

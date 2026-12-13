@@ -214,9 +214,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     hold_ok = P.solve.get("small_window_hold", True) if full else HOLD_RELEASED
     frozen = full and P.solve.get("small_window_frozen", True)   # step 8: the window's paths used as solved (integral)
     thin_ok = P.solve.get("small_window_thin", False) if full else THIN_START
-    wl_ = P.solve.get("small_window_layers") if full else None   # step 8: the window's own layers for its lines
-    lay_of = lambda n: ([L for L in wl_ if L in B.layers] if wl_ and n in win["balls"] and not B.balls[n].must
-                        else list(B.balls[n].layers))
+    # step 8: a window's line on every layer of its [[track]] entry (with prefer the assignment had only those)
+    lay_of = lambda n: ([L for L in B.balls[n].win_layers if L in B.layers]
+                        if n in win["balls"] and getattr(B.balls[n], "win_layers", None) else list(B.balls[n].layers))
     pairs_free, via_free, must_free, hi_free, must_lead, cap_alt = [], [], [], [], set(), {}
     C_ = getattr(B, "cap_cands", None)
     must_fix = {(tuple(k[0]), k[1]) for k in cfx["must"]}   # the parts' vias that stay (all, but in "C" those of parts
@@ -342,12 +342,12 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         if (cur[n], b.net) in must_fix:                      # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
             ss = [cur[n]]
         lay = [L for L in lay_of(n) if L != pad]
-        pf_ = getattr(b, "prefer", None) if n in small_set else None   # step 8: off its preferred layer, MOVE (a tie-break,
-        cands[n] = ss                                                  # far below the 0.2 a layer change can give)
+        pf_ = getattr(b, "prefer", None) if n in small_set else None   # step 8: off its prefer, MOVE (a tie-break, far
+        cands[n] = ss                                                  # below the 0.2 a layer change can give)
         row = []
         for s in ss:
             for L in lay:
-                z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0) - (MOVE if pf_ and L != pf_ else 0.0))
+                z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0) - (MOVE if pf_ and L not in pf_ else 0.0))
                 row.append((z[n, s, L], 1.0))
                 site_terms[s].append((z[n, s, L], 1.0))
                 term_net[s, z[n, s, L]] = b.net
