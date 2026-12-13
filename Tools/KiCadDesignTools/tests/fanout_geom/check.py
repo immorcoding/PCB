@@ -156,6 +156,11 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    The RK3568 case 4: its 49 pairs each at one width, on the board too. On the board (pairs181): the check passes and
    lists the pair's widths; with the last piece of one track set to 0.1016 by hand it fails `steps` (one change, one
    pair with a width change); DRC without clearance, hole, short, crossing, short-segment or angle findings.
+16. Issue 236 (prefs.py has the array and the numbers): the RK3568 core board's L6 round D17-F18 cut down to 3 x 6 (five
+   leads north from their vias, two cells whose bends do not fit with or without the lane shift, the local repair
+   making them clean): with the shift as issue 177 had it (geometry.LANES_TIGHT off) 12 strips move 0.1 um, the width
+   step widens DQ30 inside cell [1, 2] and the repair can no longer move its bend: 2 cell and 13 clearance findings;
+   without the shift none; now the strips at the sides of the two cells stay (7 move), no finding.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
