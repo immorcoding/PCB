@@ -63,6 +63,9 @@ def frozen(P, B):
     flows, sinks, start, lost, own, side, units, crossed = got
     for n, e in entries.items():
         raw2[n]["layer"] = e["layer"]
+    for n, r in raw2.items():
+        if r.get("site"):
+            B.balls[n]._site = tuple(r["site"])
     L = "L4"
     paths, _, _ = product.layer_paths(B, L, flows.get(L, {}), sinks.get(L, {}), start, own, side, units.get(L, {}),
                                       lambda n: raw2.get(n, {}).get("layer") == L)
