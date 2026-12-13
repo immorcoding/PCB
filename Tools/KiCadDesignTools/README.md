@@ -142,6 +142,16 @@ are the pair's) and the order at a lattice point a fixed track passes (a window 
 cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
 (`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
 `small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. Benchmark `tests/fanout_window`.
+Issue 238 (trial, `[solve] lanes = "sites"`, off by default): the lane planner lays every small supply as for `"all"`,
+but only the must groups' lanes are fixed; the other groups are released at once (their balls best-effort tracks, no
+start of theirs fixed anywhere: K331) and only the via sites their planned lanes kept free stay closed to every via
+(`lanes.reserve`, `fix["reserved"]` joined into the lanes' `free`, so the placing model, the counts, the paths and the
+window step keep them empty). `[solve] lane_sites` budgets them: `"all"`; `"shared"` (kept free by two planned lanes or
+more); a number K (whole corridors, runs of adjacent reserved sites, those reaching the field's edge first, then by
+planned lanes per site, while the total stays within K; the must lanes' own free sites are kept and not counted). The
+product's `small_first.level.lanes.reserved` lists the sites (the planned lanes and layers that wanted each, corridor),
+the corridors and the balls left without a site (`starved`, none by the planner's guard); the geometry product's
+`reserved_use` what is drawn beside each kept site per layer (net, width; via radius + w / 2 + clearance).
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

@@ -37,7 +37,8 @@ via, "via" the joiner's track to the lead's via), in the order must first, the w
 
 -> plan(): {"fix": what the later solves keep (model.py B._small: per ball site, layer, nodes, thin, join; the
 lattice points and join strips closed to other tracks; "free": the via sites no via may take), "record": the product's
-`small_first.lanes` (JSON)}. The assignment's count with the plan fixed is model.py's (`_lanes_level`): a group whose
+`small_first.lanes` (JSON)}. Issue 238, [solve] lanes = "sites" (trial): planned as "all", then `reserve` releases the
+best-effort groups and keeps only the sites their lanes kept free (budget [solve] lane_sites) in "free" (K331). The assignment's count with the plan fixed is model.py's (`_lanes_level`): a group whose
 lane costs a ball its way out is released there (`release`).
 """
 import collections, heapq, math, time
