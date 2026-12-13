@@ -163,7 +163,7 @@ def _paths(B, balls):
     return out
 
 
-def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False, chosen=None):
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False, chosen=None, force=()):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -341,7 +341,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             site_terms[s].append((z[n, s, L], 1.0))
             netterms[s, b.net].append(z[n, s, L])
         M.con(row, 1.0, 1.0)
-        km[n] = M.var(integer=True)
+        nd_ = [tuple(q) for q in r_["nodes"]]                # kept, it costs its own length (as laid again would)
+        km[n] = M.var(integer=True, gain=-LEN * B.px * (len(nd_) - 1))
         M.con([(km[n], 1.0), (z[n, cur[n], L], -1.0)], -INF, 0.0)
     for n in via_free:                                       # step 7: a via-only ball's via
         b = B.balls[n]
@@ -357,7 +358,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     for pq in pairs_free:                                    # step 7: a pair kept (kp) or laid again as one unit from a
         p_, q_ = pq                                          # lattice point both its vias feed
         L0 = raw[p_]["layer"]
-        kpair[pq] = M.var(integer=True)
+        ln_in = sum(1 for n in pq for a_, b_ in zip(paths[n][1], paths[n][1][1:]) if inbox(a_) and inbox(b_))
+        kpair[pq] = M.var(integer=True, gain=-LOW_LEN * B.px * ln_in)       # kept, its own length in the window
         site_terms[cur[p_]].append((kpair[pq], 1.0)), site_terms[cur[q_]].append((kpair[pq], 1.0))
         row = [(kpair[pq], 1.0)]
         sp_ = [tuple(s_) for s_ in B.balls[p_].sites if allowed(p_, tuple(s_), cur[p_]) and len(s_) == 2]
@@ -898,6 +900,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     d = s1[k] + s2[1 - k]
                     if s1[k] and s2[1 - k] and (any(M.lb[x_] != M.ub[x_] for x_, _ in d) or sum(c * M.lb[x_] for x_, c in d) >= 2):
                         M.con(d + both, -INF, 3.0)
+    tag[0] = 'force'
+    for n in force:                                          # a debugging aid: these lines laid
+        M.con(keep_v.get(n, []), 1.0, INF)
     tag[0] = 'balance'
     for key, terms in bal.items():
         M.con(terms, 0.0, 0.0)
