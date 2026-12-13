@@ -45,8 +45,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
-                                     # longest 0.2 corridors (planning.fanout.window); "A": plane vias fixed. Absent /
-                                     # false: as before
+                                     # longest 0.2 corridors (planning.fanout.window); "A": plane vias fixed; "C" (step
+                                     # 7, trial): nothing fixed inside a window (pairs, must lanes, via-only balls,
+                                     # tracks passing through, parts' vias at their pose). Absent / false: as before
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
@@ -1526,8 +1527,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
-    if P.solve["small_window"] not in (False, "A", "B"):     # issue 235 (trial)
-        raise FanError("%s: [solve] small_window = %r (false, \"A\" or \"B\")" % (fan_path, P.solve["small_window"]))
+    if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
+        raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     rt = P.solve["route_time"]                               # issue 196 follow-up

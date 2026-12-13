@@ -163,7 +163,7 @@ def _paths(B, balls):
     return out
 
 
-def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False):
+def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False, chosen=None):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -194,13 +194,66 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             s = tuple(r["site"])
             if s in vsite and len(at[s]) == 1 and (s, b.net) not in must:
                 free_pl.append(n)
-    free = set(small_set) | set(free_low) | set(free_pl)
+    full = variant == "C"                                    # step 7: nothing fixed inside the window
+    pairs_free, via_free, must_free, hi_free, must_lead, cap_alt = [], [], [], [], set(), {}
+    C_ = getattr(B, "cap_cands", None)
+    must_fix = {(tuple(k[0]), k[1]) for k in cfx["must"]}   # the parts' vias that stay (all, but in "C" those of parts
+    if full:                                                 # with another candidate at their pose)
+        if C_ is not None and chosen:
+            same = lambda c, r: (c["type"] == r["type"] and c["theta"] == r["theta"] and abs(c["centre"][0] - r["centre"][0]) < 1e-6
+                                 and abs(c["centre"][1] - r["centre"][1]) < 1e-6)
+            for k in chosen:
+                r = C_.cands[k]
+                ss_ = [tuple(r["gnd"]["site"])] + ([tuple(r["rail"]["site"])] if r["rail"]["site"] is not None else [])
+                if any(s_ in vsite for s_ in ss_):
+                    alts = [j for j, c in enumerate(C_.cands) if same(c, r)]
+                    if len(alts) > 1:
+                        cap_alt[k] = alts
+            must_fix = set()
+            for k in chosen:
+                if k in cap_alt:
+                    continue
+                r, T_ = C_.cands[k], C_.types[C_.cands[k]["type"]]
+                must_fix.add((tuple(r["gnd"]["site"]), T_["gnd"]))
+                if r["rail"]["site"] is not None:
+                    must_fix.add((tuple(r["rail"]["site"]), T_["rail"]))
+        free_pl = sorted(n for n, b in B.balls.items() if b.kind == "plane" and (raw.get(n) or {}).get("site")
+                         and tuple(raw[n]["site"]) in vsite and len(at[tuple(raw[n]["site"])]) == 1)
+        hi_free = sorted(n for n, b in B.balls.items() if b.kind == "signal" and (raw.get(n) or {}).get("site")
+                         and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+        free_low = sorted(set(free_low) | set(hi_free))
+        for p_, q_ in B.pairs:
+            rp, rq = raw.get(p_) or {}, raw.get(q_) or {}
+            if not (rp.get("site") and rq.get("site")) or rp.get("layer") in (None, pad) or rp.get("layer") != rq.get("layer"):
+                continue
+            if tuple(rp["site"]) in vsite and tuple(rq["site"]) in vsite and p_ in paths and q_ in paths:
+                pairs_free.append((p_, q_))
+        via_free = sorted(n for n, b in B.balls.items() if b.kind == "via" and (raw.get(n) or {}).get("site")
+                          and tuple(raw[n]["site"]) in vsite)
+        joined_to = {r_.get("join") for r_ in sfix["balls"].values() if r_.get("join")}
+        for n, r_ in sorted(sfix["balls"].items()):
+            if not r_.get("nodes") or r_.get("join") or r_.get("layer") in (None, pad) or not r_.get("site"):
+                continue
+            if tuple(r_["site"]) in vsite and all(inbox(tuple(q)) for q in r_["nodes"]):
+                must_free.append(n)
+                if n in joined_to:
+                    must_lead.add(n)
+    pair_of = {n: pq for pq in pairs_free for n in pq}
+    free = set(small_set) | set(free_low) | set(free_pl) | set(pair_of) | set(via_free) | set(must_free)
     # the other balls whose track starts in the window (via site fixed, not a pair, not a must lane): their paths are
     # free there (a class flow, as the low-priority balls'); a fixed path would hold its lattice points against the lanes
     start_in = lambda n: n in paths and paths[n][0] != pad and inbox(paths[n][1][0])
     path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and start_in(n)
                        and (raw.get(n) or {}).get("site") and not (sfix["balls"].get(n) or {}).get("nodes")
                        and b.kind in ("signal", "low", "track", "via"))
+    pass_set = []                                            # step 7: tracks from outside: their part inside laid again,
+    for n, (L, nd) in sorted(paths.items()) if full else ():  # their entry kept
+        if L == pad or n in free or n in path_free or n in in_pair or (sfix["balls"].get(n) or {}).get("nodes"):
+            continue
+        idx = [i for i, q in enumerate(nd) if inbox(q)]
+        if idx and idx[0] > 0 and idx == list(range(idx[0], idx[-1] + 1)):
+            pass_set.append((n, L, idx[0], idx[-1]))
+    pass_names = {n for n, _, _, _ in pass_set}
     fixed_via = {s: [n for n in ns if n not in free] for s, ns in at.items()}
     fixed_via = {s: ns for s, ns in fixed_via.items() if ns}
     # the pad-layer sites the fixed pad-layer tracks pass (a via there would close them)
@@ -261,7 +314,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     for n in small_set + free_low:
         b = B.balls[n]
         ss = [s for s in b.sites if allowed(n, tuple(s), cur[n])]
-        if (cur[n], b.net) in must_v:                        # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
+        if (cur[n], b.net) in must_fix:                      # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
             ss = [cur[n]]
         lay = [L for L in b.layers if L != pad]
         cands[n] = ss
@@ -272,10 +325,60 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                 row.append((z[n, s, L], 1.0))
                 site_terms[s].append((z[n, s, L], 1.0))
         M.con(row + lose(n), 1.0, 1.0)                       # out, as now (hard)
+    netterms = collections.defaultdict(list)                # (site, net) -> the free variables of a via of net there
+    for (n, s, L), var in z.items():
+        netterms[s, B.balls[n].net].append(var)
+    km, o_, kpair, uv = {}, {}, {}, {}
+    for n in must_free:                                      # step 7: a must lane kept (km) or laid again at its width
+        b, r_ = B.balls[n], sfix["balls"][n]
+        L = r_["layer"]
+        ss = [cur[n]] if (n in must_lead or (cur[n], b.net) in must_fix) else [tuple(s) for s in b.sites if allowed(n, tuple(s), cur[n])]
+        cands[n] = ss
+        row = []
+        for s in ss:
+            z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
+            row.append((z[n, s, L], 1.0))
+            site_terms[s].append((z[n, s, L], 1.0))
+            netterms[s, b.net].append(z[n, s, L])
+        M.con(row, 1.0, 1.0)
+        km[n] = M.var(integer=True)
+        M.con([(km[n], 1.0), (z[n, cur[n], L], -1.0)], -INF, 0.0)
+    for n in via_free:                                       # step 7: a via-only ball's via
+        b = B.balls[n]
+        ss = [tuple(s) for s in b.sites if allowed(n, tuple(s), cur[n])]
+        cands[n] = ss
+        row = []
+        for s in ss:
+            o_[n, s] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
+            row.append((o_[n, s], 1.0))
+            site_terms[s].append((o_[n, s], 1.0))
+            netterms[s, b.net].append(o_[n, s])
+        M.con(row + lose(n), 1.0, 1.0)
+    for pq in pairs_free:                                    # step 7: a pair kept (kp) or laid again as one unit from a
+        p_, q_ = pq                                          # lattice point both its vias feed
+        L0 = raw[p_]["layer"]
+        kpair[pq] = M.var(integer=True)
+        site_terms[cur[p_]].append((kpair[pq], 1.0)), site_terms[cur[q_]].append((kpair[pq], 1.0))
+        row = [(kpair[pq], 1.0)]
+        sp_ = [tuple(s_) for s_ in B.balls[p_].sites if allowed(p_, tuple(s_), cur[p_]) and len(s_) == 2]
+        sq_ = [tuple(s_) for s_ in B.balls[q_].sites if allowed(q_, tuple(s_), cur[q_]) and len(s_) == 2]
+        for L in [L_ for L_ in B.balls[p_].layers if L_ != pad and L_ in B.balls[q_].layers]:
+            for a1 in sp_:
+                for a2 in sq_:
+                    if a1 == a2:
+                        continue
+                    for f in sorted(set(B.feed(L, a1)) & set(B.feed(L, a2))):
+                        if inbox(f):
+                            var = uv[pq, a1, a2, f, L] = M.var(integer=True, gain=-MOVE * ((a1 != cur[p_]) + (a2 != cur[q_])))
+                            row.append((var, 1.0))
+                            site_terms[a1].append((var, 1.0)), site_terms[a2].append((var, 1.0))
+        M.con(row + lose(p_), 1.0, 1.0)
     by_net = collections.defaultdict(list)
     for n in free_pl:
         b = B.balls[n]
         ss = [tuple(s) for s in b.sites if allowed(n, tuple(s), cur[n])]
+        if (cur[n], b.net) in must_fix:
+            ss = [cur[n]]
         cands[n] = ss
         row = []
         for s in ss:
@@ -287,6 +390,46 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         u[s, net] = M.var(integer=True)
         M.con([(u[s, net], 1.0)] + [(v_, -1.0) for v_, _ in terms], 0.0, 0.0)
         site_terms[s].append((u[s, net], 1.0))
+        netterms[s, net].append(u[s, net])
+    cvar, alt_blocked = {}, set()                            # step 7: a part at its pose, its pads on another candidate's
+    fixed_net = {(s, B.balls[n].net) for s, ns in fixed_via.items() for n in ns}      # vias
+    users = collections.Counter()
+    for k in (chosen or ()) if cap_alt else ():
+        if k not in cap_alt:
+            r, T_ = C_.cands[k], C_.types[C_.cands[k]["type"]]
+            users[tuple(r["gnd"]["site"]), T_["gnd"], "ground"] += 1
+            if r["rail"]["site"] is not None:
+                users[tuple(r["rail"]["site"]), T_["rail"], "rail"] += 1
+    per_use = collections.defaultdict(list)
+    for k, alts in sorted(cap_alt.items()):
+        row = []
+        for j in alts:
+            cj = cvar[k, j] = M.var(integer=True, gain=-(MOVE if j != k else 0.0))
+            row.append((cj, 1.0))
+            c, T_ = C_.cands[j], C_.types[C_.cands[j]["type"]]
+            alt_blocked |= set(c.get("edges") or ())
+            for role, key, net in (("rail", "rail", T_["rail"]), ("gnd", "ground", T_["gnd"])):
+                if c[role]["site"] is None:
+                    continue
+                s_ = tuple(c[role]["site"])
+                per_use[s_, net, key].append((cj, 1.0))
+                if (s_, net) in fixed_net:
+                    continue
+                tt = netterms.get((s_, net), [])
+                if not tt:
+                    M.ub[cj] = 0.0
+                else:
+                    M.con([(cj, 1.0)] + [(t_, -1.0) for t_ in tt], -INF, 0.0)
+            for q, nets in (c.get("forbid") or {}).items():
+                q = tuple(q)
+                other = [(t_, 1.0) for (s2, net2), ts in netterms.items() if s2 == q and net2 not in nets for t_ in ts]
+                if any(s2 == q and net2 not in nets for s2, net2 in fixed_net):
+                    M.ub[cj] = 0.0
+                elif other:
+                    M.con([(cj, 1.0)] + other, -INF, 1.0)
+        M.con(row, 1.0, 1.0)
+    for (s_, net, key), terms in per_use.items():
+        M.con(terms, -INF, float(P.caps["per_via"][key]) - users[s_, net, key])
     v = {}
     for s in sorted(vsite | set(site_terms), key=lambda s: (len(s), s)):
         terms = site_terms.get(s, [])
@@ -305,7 +448,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         model._one_side(M, B, site_terms, u, z, a)
     tag[0] = 'must_steps'
     for n_, r_ in sorted(sfix["balls"].items()):             # the must lanes' class-width strips (as assign keeps them)
-        if not r_.get("nodes") or r_.get("thin") is None:
+        if not r_.get("nodes") or r_.get("thin") is None or n_ in must_free:
             continue
         for p_, q_ in model._wide_steps(r_):
             fl, width = B.flank(r_["layer"], min(p_, q_), max(p_, q_))
@@ -325,11 +468,16 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     M.ub[x_] = 0.0
     tag[0] = 'flows'
     # ---- the flows of the window's layers
-    lays = sorted({L for n in small_set + free_low for L in B.balls[n].layers if L != pad} | {paths[n][0] for n in path_free})
+    lays = sorted({L for n in small_set + free_low for L in B.balls[n].layers if L != pad} | {paths[n][0] for n in path_free}
+                  | {L for n in pair_of for L in B.balls[n].layers if L != pad} | {sfix["balls"][n]["layer"] for n in must_free}
+                  | {L for _, L, _, _ in pass_set})
+    freed_nodes = collections.defaultdict(set)
+    for n in must_free:
+        freed_nodes[sfix["balls"][n]["layer"]] |= {tuple(q) for q in sfix["balls"][n]["nodes"]}
     pf_set = set(path_free)
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     for n, (L, nd) in paths.items():
-        if n in free or n in pf_set or L == pad:
+        if n in free or n in pf_set or n in pass_names or L == pad:
             continue
         for q in nd:
             if inbox(q):
@@ -363,13 +511,14 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     f_o = {}                                                 # (ball, layer) -> {edge: (f1, f2)}: released (any track)
     src_o, sink_o, keep_v, src_w = {}, {}, {}, {}
     f_p = {}                                                 # (class, layer) -> {edge: (f1, f2)}
+    f_m, f_u, src_m, pin_src = {}, {}, {}, {}                # step 7: must lanes, pair units, their starts
     gvar, bends, sinks_s, src_s, src_p, sink_p, ws_v = {}, {}, {}, {}, {}, {}, {}
     rows_of = collections.defaultdict(list)                  # (layer, edge) -> free track terms
     arrive_s, arrive_o = collections.defaultdict(list), collections.defaultdict(list)
     bal = collections.defaultdict(list)
     info = {"lays": lays}
     for L in lays:
-        blk = set(map(tuple, sfix["nodes"].get(L, ()))) if sfix.get("nodes") else set()
+        blk = (set(map(tuple, sfix["nodes"].get(L, ()))) if sfix.get("nodes") else set()) - freed_nodes[L]
         sst = set(sfix["strips"].get(L, ())) if sfix.get("strips") else set()
         shut = set((getattr(B, "block_edges", None) or {}).get(L, ()))
         edges = [e for e in B.edges(L) if inbox(e[0]) and inbox(e[1])]
@@ -378,10 +527,14 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         for e in edges:
             p_, q_ = e
             closed = (p_ in shut_nodes or q_ in shut_nodes or model.cap_closed(B, L, p_, q_) or e in jblock.get(L, ())
+                      or (L == cfx.get("layer") and e in alt_blocked)
                       or p_ in blk or q_ in blk or e in sst or e in lcl_in or e in shut or e in out_closed[L])
             ok[e] = not closed
         smalls = [n for n in small_set if L in B.balls[n].layers]
-        phcls = sorted({B.balls[n].cls for n in free_low if L in B.balls[n].layers} | {B.balls[n].cls for n in path_free if paths[n][0] == L})
+        phcls = sorted({B.balls[n].cls for n in free_low if L in B.balls[n].layers} | {B.balls[n].cls for n in path_free if paths[n][0] == L}
+                       | {B.balls[n].cls for n, LL, _, _ in pass_set if LL == L})
+        musts = [n for n in must_free if sfix["balls"][n]["layer"] == L]
+        upairs = [pq for pq in pairs_free if L in B.balls[pq[0]].layers and L in B.balls[pq[1]].layers]
         ln = lambda e: math.hypot((e[1][0] - e[0][0]) * B.px, (e[1][1] - e[0][1]) * B.py)
         for n in smalls:                                     # laid: thin from its via, then 0.2 to the rim (once, as
             f_s[n, L], f_w[n, L] = {}, {}                    # the lanes' thin start; a thin step between two wide runs
@@ -416,6 +569,58 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     bal[("o", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
                     bal[("o", n), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
                     arrive_o[L, e[1]].append((f1, 1.0)), arrive_o[L, e[0]].append((f2, 1.0))
+        for n in musts:                                      # step 7: a must lane laid again at its own width all the way
+            wd = B.balls[n].width
+            ku = float(math.ceil((wd + B.rules["clearance"]) / (B.track + B.rules["clearance"]) - 1e-9))
+            f_m[n] = {}
+            for e in edges:
+                if ok[e] and data.max_vias(B, wd, B.flank(L, *e)[1]) >= 0:
+                    w1, w2 = M.var(integer=True, gain=-LEN * ln(e)), M.var(integer=True, gain=-LEN * ln(e))
+                    f_m[n][e] = (w1, w2)
+                    rows_of[L, e] += [(w1, ku), (w2, ku)]
+                    bal[("m", n), L, e[0]] += [(w1, -1.0), (w2, 1.0)]
+                    bal[("m", n), L, e[1]] += [(w1, 1.0), (w2, -1.0)]
+                    arrive_s[L, e[1]].append((w1, 1.0)), arrive_s[L, e[0]].append((w2, 1.0))
+            r_ = sfix["balls"][n]                            # kept: its points its own, its steps' free sides kept
+            nd_ = [tuple(q) for q in r_["nodes"]]
+            for q in nd_:
+                if not B.rim_sides(L, q):
+                    arrive_s[L, q].append((km[n], 1.0))
+            for p_, q_ in model._wide_steps(r_) if r_.get("thin") is not None else ():
+                e_ = _edge(p_, q_)
+                m_ = data.max_vias(B, wd, B.flank(L, *e_)[1])
+                sd_ = model.flank_vias(B, L, e_, v)
+                if m_ == 1 and len(sd_) == 2:
+                    M.con([(km[n], 1.0)] + [(x_, 1.0) for side in sd_ for x_, _ in side], -INF, 2.0)
+                elif m_ == 0:
+                    for side in sd_:
+                        M.con([(km[n], 1.0)] + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
+        for pq in upairs:                                    # step 7: a pair's unit (two tracks of every strip)
+            f_u[pq, L] = {}
+            for e in edges:
+                if ok[e]:
+                    u1, u2 = M.var(integer=True, gain=-2 * LOW_LEN * ln(e)), M.var(integer=True, gain=-2 * LOW_LEN * ln(e))
+                    f_u[pq, L][e] = (u1, u2)
+                    rows_of[L, e] += [(u1, 2.0), (u2, 2.0)]
+                    bal[("u", pq), L, e[0]] += [(u1, -1.0), (u2, 1.0)]
+                    bal[("u", pq), L, e[1]] += [(u1, 1.0), (u2, -1.0)]
+                    arrive_o[L, e[1]].append((u1, 2.0)), arrive_o[L, e[0]].append((u2, 2.0))
+        for pq in pairs_free:                                # a kept pair: its two paths as they are, in its strips
+            if raw[pq[0]]["layer"] != L:
+                continue
+            cnt_e, cnt_n = collections.Counter(), collections.Counter()
+            for n in pq:
+                nd_ = paths[n][1]
+                for q in nd_:
+                    if inbox(q):
+                        cnt_n[q] += 1
+                for p_, q_ in zip(nd_, nd_[1:]):
+                    if inbox(p_) and inbox(q_):
+                        cnt_e[_edge(p_, q_)] += 1
+            for e, c_ in cnt_e.items():
+                rows_of[L, e].append((kpair[pq], float(c_)))
+            for q, c_ in cnt_n.items():
+                arrive_o[L, q].append((kpair[pq], float(c_)))
         for k in phcls:
             f_p[k, L] = {}
             for e in edges:
@@ -482,6 +687,28 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     bal[kind, L, q].append((x_, 1.0))
                     (arrive_s if n in small_set else arrive_o)[L, q].append((x_, 1.0))
                 M.con(row + [(z[n, s, L], -1.0)], 0.0, 0.0)
+        for n in musts:
+            r_ = sfix["balls"][n]
+            for s in cands[n]:
+                row = []
+                for q in B.feed(L, s):
+                    if not inbox(q) or q in blk or q in shut_nodes:
+                        continue
+                    x_ = src_m[n, s, q] = M.var(integer=True)
+                    row.append((x_, 1.0))
+                    bal[("m", n), L, q].append((x_, 1.0))
+                    arrive_s[L, q].append((x_, 1.0))
+                M.con(row + [(z[n, s, L], -1.0)] + ([(km[n], 1.0)] if s == cur[n] else []), 0.0, 0.0)
+        for (pq, a1, a2, f, LL), var in uv.items():
+            if LL == L:
+                bal[("u", pq), L, f].append((var, 1.0))
+                arrive_o[L, f].append((var, 2.0))
+        for n, LL, i0, i1 in pass_set:                       # step 7: a track from outside enters where it does
+            if LL == L:
+                x_ = pin_src[n] = M.var(lb=1.0, ub=1.0)
+                q = paths[n][1][i0]
+                bal[("p", B.balls[n].cls), L, q].append((x_, 1.0))
+                arrive_o[L, q].append((x_, 1.0))
         tag[0] = 'src_pathfree'
         for n in path_free:
             if paths[n][0] != L:
@@ -529,7 +756,28 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                         so = sink_o[n, L, p_] = M.var()
                         bal[("o", n), L, p_].append((so, -1.0))
                         break
+        for n in musts:
+            sides = B.classes[B.balls[n].cls]["sides"]
+            for q in nodes:
+                rs = B.rim_sides(L, q)
+                if rs and any(s_ in sides for s_ in rs):
+                    bal[("m", n), L, q].append((M.var(integer=True), -1.0))
+        for pq in upairs:
+            sides = B.classes[B.balls[pq[0]].cls]["sides"]
+            for q in nodes:
+                rs = B.rim_sides(L, q)
+                if rs and any(s_ in sides for s_ in rs):
+                    bal[("u", pq), L, q].append((M.var(integer=True), -1.0))
+            nd_ = paths[pq[0]][1]
+            for p_, q_ in zip(nd_, nd_[1:]):
+                if inbox(p_) and not inbox(q_) and raw[pq[0]]["layer"] == L:
+                    bal[("u", pq), L, p_].append((M.var(integer=True), -1.0))
+                    break
         bnd = collections.Counter()
+        for n, LL, i0, i1 in pass_set:
+            q = paths[n][1][i1]
+            if LL == L and not B.rim_sides(L, q):
+                bnd[B.balls[n].cls, q] += 1
         for m in free_low + path_free:
             if m in paths and paths[m][0] == L:
                 nd = paths[m][1]
@@ -548,7 +796,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     bal[("p", k), L, q].append((sk, -1.0))
         tag[0] = 'excl'
         # a small supply's point is its own: no other track and no fixed track there
-        if smalls and EXCLUSIVE:
+        if (smalls or musts) and EXCLUSIVE:
             for q in nodes:
                 if B.rim_sides(L, q):
                     continue
@@ -593,6 +841,25 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                             M.con(g + [(x_, 1.0) for x_ in ev], -INF, float(len(ev)))
                     else:
                         for side in sides_:
+                            M.con(g + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
+        for n in musts:                                      # a must lane's steps at its width: the vias beside them
+            wd = B.balls[n].width
+            for e, (w1, w2) in f_m.get(n, {}).items():
+                m_ = data.max_vias(B, wd, B.flank(L, *e)[1])
+                sd_ = model.flank_vias(B, L, e, v)
+                g = [(w1, 1.0), (w2, 1.0)]
+                if m_ == 2 or not sd_:
+                    continue
+                if m_ == 1:
+                    if len(sd_) == 2:
+                        M.con(g + [(x_, 1.0) for side in sd_ for x_, _ in side], -INF, 2.0)
+                else:
+                    ext = data.ext_side(B, L, e[0], e[1], wd)
+                    ev = [v[s_] for s_, _ in ext if s_ in v]
+                    if ext and len(ev) == len(ext):
+                        M.con(g + [(x_, 1.0) for x_ in ev], -INF, float(len(ev)))
+                    elif not ext:
+                        for side in sd_:
                             M.con(g + [(x_, 1.0) for x_, _ in side], -INF, 1.0)
     tag[0] = 'hold'
     # a line not laid keeps what it has (issue 235 step 2): its via site and layer, its path in the window, and no new
@@ -656,7 +923,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     tag[0] = 'solve'
     if current:                                              # the state as it is, put back: which rows does it break
         info["current"] = _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a, u, v, f_o, f_p,
-                                   src_o, src_p, sink_o, sink_p, ws_v, bends, cur)
+                                   src_o, src_p, sink_o, sink_p, ws_v, bends, cur,
+                                   extra={"km": km, "kp": kpair, "o": o_, "cvar": cvar, "pass": pass_set, "pin": pin_src})
         return None, {}, info
     x, si = M.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
     info.update(status=si["status"], message=si["message"], seconds=si["seconds"], objective=si.get("objective"), bound=si.get("bound"))
@@ -671,12 +939,45 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     for (n, s, L), var in z.items():
         if x[var] > 0.5:
             raw2[n] = dict(raw2[n], site=list(s), layer=L)
-    for (n, s), var in a.items():
+    for (n, s), var in list(a.items()) + list(o_.items()):
         if x[var] > 0.5:
             raw2[n] = dict(raw2[n], site=list(s))
+    kept_pairs = []
+    for pq in pairs_free:
+        if x[kpair[pq]] > 0.5:
+            kept_pairs.append(pq)
+            continue
+        for (pq2, a1, a2, f, L), var in uv.items():
+            if pq2 == pq and x[var] > 0.5:
+                raw2[pq[0]] = dict(raw2[pq[0]], site=list(a1), layer=L)
+                raw2[pq[1]] = dict(raw2[pq[1]], site=list(a2), layer=L)
     entries = {}
+    for n in must_free:                                      # a must lane laid again
+        if x[km[n]] > 0.5:
+            continue
+        L, s = raw2[n]["layer"], tuple(raw2[n]["site"])
+        step = collections.defaultdict(list)
+        for (p_, q_), (w1, w2) in f_m.get(n, {}).items():
+            if x[w1] > 0.5:
+                step[p_].append(q_)
+            if x[w2] > 0.5:
+                step[q_].append(p_)
+        st = next((q for q in B.feed(L, s) if (n, s, q) in src_m and x[src_m[n, s, q]] > 0.5), None)
+        nd, seen = [st], {st}
+        while st is not None and not B.rim_sides(L, nd[-1]):
+            nxt = next((m for m in step.get(nd[-1], []) if m not in seen), None)
+            if nxt is None:
+                break
+            nd.append(nxt)
+            seen.add(nxt)
+        entries[n] = {"site": list(s), "layer": L, "nodes": [list(q) for q in nd], "thin": 0, "wide": [True] * (len(nd) - 1),
+                      "ok": bool(nd and nd[0] is not None and B.rim_sides(L, nd[-1])), "must": True}
+    info["caps_changed"] = {k: j for (k, j), var in cvar.items() if x[var] > 0.5 and j != k}
+    info["step7"] = {"pairs": len(pairs_free), "pairs_kept": len(kept_pairs), "must": len(must_free),
+                     "must_kept": sum(1 for n in must_free if x[km[n]] > 0.5), "via_only": len(via_free), "high": len(hi_free),
+                     "pass_through": len(pass_set), "parts_free": len(cap_alt), "parts_changed": len(info["caps_changed"])}
     info["released"] = sorted(n for n in small_set if sum(x[v_] for v_, _ in keep_v.get(n, [])) < 0.5)
-    for n in small_set:
+    for n in small_set if True else ():
         if n in info["released"]:
             continue
         L = raw2[n]["layer"]
@@ -704,8 +1005,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         thin = next((i for i, w_ in enumerate(wide) if w_), len(wide))
         entries[n] = {"site": list(s), "layer": L, "nodes": [list(q) for q in nd], "thin": thin, "wide": wide,
                       "ok": bool(nd and B.rim_sides(L, nd[-1]))}
-    moved = {k: sorted(n for n in names if tuple(raw2[n]["site"]) != cur[n]) for k, names in
-             (("small", small_set), ("low", free_low), ("plane", free_pl))}
+    moved = {k: sorted(n for n in names if tuple(raw2[n]["site"]) != cur[n] or raw2[n].get("layer") != raw[n].get("layer"))
+             for k, names in (("small", small_set), ("low", [n for n in free_low if n not in hi_free]), ("high", hi_free),
+                              ("plane", free_pl), ("pair", sorted(pair_of)), ("via", via_free), ("must", must_free))}
     vias_before = {tuple(raw[n]["site"]) for n in raw if raw[n].get("site")}
     vias_after = {tuple(raw2[n]["site"]) for n in raw2 if raw2[n].get("site")}
     info.update(moved=moved, freed_sites=sorted(vias_before - vias_after), new_sites=sorted(vias_after - vias_before),
@@ -715,7 +1017,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
 
 
 def _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a, u, v, f_s, f_p, src_s, src_p,
-             sinks_s, sink_p, ws_v, bends, cur):
+             sinks_s, sink_p, ws_v, bends, cur, extra=None):
     """A debugging aid (issue 235): every free variable at the value the state has (sites, layers, the baseline paths
     inside the window), the rows it breaks -> {"broken": [{"tag", "lhs", "lo", "hi", "vars": [names]}], "path":
     [what of a path the model cannot hold]}."""
@@ -730,6 +1032,17 @@ def _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a
         x[var] = 1.0 if k[1] == cur[k[0]] else 0.0
     for k, var in u.items():
         name.setdefault(var, "u%s" % (k,))
+    ex = extra or {}
+    for d_, lab in (("km", "keep_lane"), ("kp", "keep_pair")):
+        for k, var in (ex.get(d_) or {}).items():
+            name[var] = "%s%s" % (lab, k)
+            x[var] = 1.0
+    for (n, s), var in (ex.get("o") or {}).items():
+        name[var] = "o%s" % ((n, s),)
+        x[var] = 1.0 if s == cur[n] else 0.0
+    for (k, j), var in (ex.get("cvar") or {}).items():
+        name[var] = "part%s" % ((k, j),)
+        x[var] = 1.0 if j == k else 0.0
     for k, d in list(f_s.items()) + list(f_p.items()):
         for e, (f1, f2) in d.items():
             name[f1], name[f2] = "f%s%s>" % (k, e), "f%s%s<" % (k, e)
@@ -737,6 +1050,23 @@ def _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a
         for k, var in d.items():
             name[var] = "%s%s" % (lab, k)
     notes = []
+    for n, L, i0, i1 in ex.get("pass") or ():              # step 7: a track from outside, from its entry
+        nd = paths[n][1]
+        key = (B.balls[n].cls, L)
+        fe = f_p.get(key, {})
+        last = nd[i0]
+        for p_, q_ in zip(nd[i0:i1 + 1], nd[i0 + 1:i1 + 1]):
+            e = (min(p_, q_), max(p_, q_))
+            if e not in fe:
+                notes.append("%s: step %s-%s on %s is closed to it in the model" % (n, p_, q_, L))
+                break
+            x[fe[e][0] if p_ == e[0] else fe[e][1]] += 1.0
+            last = q_
+        sk = sink_p.get((B.balls[n].cls, L, last))
+        if sk is None:
+            notes.append("%s: its path leaves the window at %s on %s where it has no end" % (n, last, L))
+        else:
+            x[sk] += 1.0
     for n in list(small_set) + list(free_low) + list(path_free):
         if n not in paths:
             notes.append("%s: no baseline path" % n)
@@ -778,6 +1108,11 @@ def _current(M, tags, B, raw, paths, inbox, small_set, free_low, path_free, z, a
                 if M.lb[head] != M.ub[head] and head not in name or (name.get(head, "").startswith("u")):
                     rest = sum(k * x[c] for c, k in terms[1:])
                     x[head] = (M.lo[i] - rest) / k0
+    for i, terms in rows.items():                            # a small supply's point: ws at least what arrives there
+        if tags[i] == "excl" and M.hi[i] == 0.0:
+            wv = [c for c, k in terms if k == -1.0 and name.get(c, "").startswith("ws")]
+            if wv:
+                x[wv[0]] = max(x[wv[0]], min(1.0, sum(k * x[c] for c, k in terms if c != wv[0])))
     for i, terms in rows.items():
         if tags[i] == "turns_g":
             bv = [c for c, k in terms if k == -1.0 and name.get(c, "").startswith("bend")]
@@ -824,7 +1159,10 @@ def apply(B, raw2, entries):
     for n, r in sorted(entries.items()):
         if not r["ok"]:
             continue
-        sfix["balls"][n] = {"site": r["site"], "layer": r["layer"], "nodes": r["nodes"], "thin": r["thin"], "wide": r["wide"]}
+        old = sfix["balls"].get(n)
+        if r.get("must") and old and old.get("nodes"):       # step 7: a must lane moved: its old points free again
+            sfix["nodes"][old["layer"]] -= {tuple(q) for q in old["nodes"]}
+        sfix["balls"][n] = dict(old or {}, site=r["site"], layer=r["layer"], nodes=r["nodes"], thin=r["thin"], wide=r["wide"])
         sfix["nodes"][r["layer"]] |= {tuple(q) for q in r["nodes"]}
     return raw2
 
@@ -902,7 +1240,20 @@ def measure(P2, ref, R, caps=None):
     S = ((G.get("practice") or {}).get("small_first") or {}).get("balls", {})
     at02 = {n: round(sum(v for w_, v in (r.get("widths") or {}).items() if float(w_) >= 0.199), 3) for n, r in S.items()}
     T = D["totals"]
-    return {"at02": at02, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
+    must = [n for n, b in B2.balls.items() if b.kind == "track" and b.must]
+    tot_m = sum(sum((S.get(n) or {}).get("widths", {}).values()) for n in must)
+    ok_m = sum(v for n in must for w_, v in ((S.get(n) or {}).get("widths") or {}).items() if float(w_) >= B2.balls[n].width - 1e-6)
+    hp = {"mm": 0.0, "turns": 0, "layers": collections.Counter()}
+    for n, d in D["balls"].items():
+        if B2.balls[n].kind == "signal" and d.get("path"):
+            pts = d["path"]
+            hp["mm"] += sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+            nd = d.get("nodes") or []
+            dd = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(nd, nd[1:])]
+            hp["turns"] += sum(1 for i in range(1, len(dd)) if dd[i] != dd[i - 1])
+            hp["layers"][d["layer"]] += 1
+    hp = {"mm": round(hp["mm"], 2), "turns": hp["turns"], "layers": dict(hp["layers"])}
+    return {"at02": at02, "must_share": round(ok_m / tot_m, 4) if tot_m else 1.0, "hp": hp, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
             "not_drawn": len(G.get("not_drawn", [])), "problems": [(p["kind"], p["text"], p.get("pos")) for p in G.get("problems", [])],
             "out": T["out"], "pairs": T.get("pairs"), "low_out": T.get("low_out"),
             "lost": sorted(R.get("lost", []))}
@@ -935,16 +1286,24 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         if not w["balls"]:
             recs.append(dict(r_, kept=False, why="no line left"))
             continue
-        raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False)
+        ch_ = list((rec.get("caps") or {}).get("chosen") or [])
+        raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False,
+                                    chosen=ch_ if variant == "C" else None)
         r_.update({k: info.get(k) for k in ("free", "vars", "cons", "integers", "status", "seconds", "released", "moved",
-                                            "freed_sites", "new_sites", "turns", "at02_model_mm")})
-        if raw2 is None or not entries:
+                                            "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed")})
+        changed = raw2 is not None and (entries or info.get("caps_changed") or any(info.get("moved", {}).get(k) for k in ("pair", "must", "high")))
+        if raw2 is None or not changed:
             recs.append(dict(r_, kept=False, why="no solution" if raw2 is None else "no line laid", s=round(time.time() - t0, 1)))
             say("window %d %s %s: %s" % (i, w["side"], w["balls"], recs[-1]["why"]))
             continue
         r_["laid"] = sorted(entries)
         r_["kept_free"] = sorted({tuple(q) for e in entries.values() for q in _free_flanks(B, e, raw2)})
         save = copy.deepcopy({k: B._small[k] for k in ("balls", "nodes")})
+        save_caps = (list(ch_), getattr(B, "cap_fix", None))
+        if info.get("caps_changed"):                         # step 7: the parts on their new candidates
+            new_ch = [info["caps_changed"].get(k, k) for k in ch_]
+            rec["caps"]["chosen"] = new_ch
+            B.cap_fix = model.cap_fix(B.cap_cands, new_ch)
         apply(B, raw2, entries)
         n0, nf = len(model.ROUTE_INFO), len(model.FAULTS)
         got2 = model.route(P, B, copy.deepcopy(raw2), ties, coupled)
@@ -974,8 +1333,14 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                   per_line={n: [m1["at02"].get(n, 0.0), m2["at02"].get(n, 0.0)] for n in w["balls"]},
                   findings=[m1["findings"], m2["findings"]], s=round(time.time() - t0, 1))
         del model.ROUTE_INFO[n0:], model.FAULTS[nf:]
+        if variant == "C" and not why:                       # step 7: the must lanes' share at class width not lower
+            if m2.get("must_share", 1.0) < m1.get("must_share", 1.0) - 1e-6:
+                why = "must lanes' share at class width dropped (%.3f -> %.3f)" % (m1.get("must_share"), m2.get("must_share"))
+        r_.update(hp=[m1.get("hp"), m2.get("hp")], must_share=[m1.get("must_share"), m2.get("must_share")])
         if why:
             B._small["balls"], B._small["nodes"] = save["balls"], save["nodes"]
+            if info.get("caps_changed"):
+                rec["caps"]["chosen"], B.cap_fix = save_caps[0], save_caps[1]
             r_.update(kept=False, why=why)
         else:
             cur = {"raw": raw2, "got": got2, "R": R2, "m": m2}
