@@ -49,7 +49,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # 7, trial): nothing fixed inside a window (pairs, must lanes, via-only balls,
                                      # tracks passing through, parts' vias at their pose); with it small_window_hold =
                                      # false (a line not laid keeps nothing) and small_window_thin = true (a laid line
-                                     # may start thin). Absent / false: as before
+                                     # may start thin); small_window_frozen = true (step 8: the window's paths as
+                                     # solved, outside frozen; false: the whole field laid again). Absent / false: as before
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's

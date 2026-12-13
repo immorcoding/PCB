@@ -29,6 +29,17 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           low-priority ball is lost, the findings do not grow and none stands where none of its kind stood before
           (NEW_FINDING), no undrawn track is added; else B._small and the state are as
           before. B._small_window: the record (the product's `small_window`).
+  frozen  step 8 (variant "C", [solve] small_window_frozen, default true): no whole-field re-lay. The window's flows
+          are integral and used as solved inside its box (frozen_got); outside it every path stays as it was: a ball
+          the window laid again loses its old path (as the flows' own decomposition gives it, _dec_balls: K330), its
+          way up to the box comes back (its entry kept) and an old way out of the box comes back where the window's
+          solution leaves by that point. Rows of this mode: the pair rule (also in "relay": a kept pair's lone
+          stretches and meeting point, a re-laid pair's start point are the pair's, issue 164 `block`), the order at a
+          point a fixed track passes (_order_rows; two window tracks of different flows crossing at one point, and one
+          that changes sides along a fixed track between two points, are left to the keep rule), and the cells inside
+          the box whose bends do not fit (model.cell_jams, new against the state before) tightened and the window
+          solved again, CELL_ROUNDS at most. small_window_frozen = false ("relay"): the whole field laid again
+          after each window (model.route), for comparison.
 """
 import collections, copy, json, math, sys, time
 

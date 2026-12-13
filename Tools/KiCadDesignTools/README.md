@@ -132,7 +132,16 @@ must lanes) or released (it keeps its via, path and free flank sites); a window'
 geometry step, run on that BGA, measures more 0.2 on its lines and on the field, nothing is lost and no finding is
 added. Its values (`G_02`, `LEN`, `BEND`, `THIN_START`, `SIDE_RULE`, `HOLD_RELEASED`) live in `window.py`; the product's
 `small_window` and the report's lines give each window (lines laid / released, vias moved, model size, seconds, kept or
-why not). Benchmark `tests/fanout_window`.
+why not). `"C"` (step 7, trial): nothing fixed inside a window (pairs kept or laid again as a unit, must lanes, via-only
+balls, tracks passing through laid again from their entry, parts on another candidate at their pose). Step 8 (with `"C"`,
+`[solve] small_window_frozen`, default true): the window's own solution is used inside its box (vias, layers, paths as
+solved, integral flows) and everything outside stays as it was (`window.frozen_got`: no whole-field re-lay; a track
+crossing the box keeps its entry, an old way out of the box is kept where the window leaves by it); the window
+model has the paths step's pair rule (a kept pair's lone stretches and meeting point, a re-laid pair's start point
+are the pair's) and the order at a lattice point a fixed track passes (a window track keeps to one side of it);
+cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
+(`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
+`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. Benchmark `tests/fanout_window`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
