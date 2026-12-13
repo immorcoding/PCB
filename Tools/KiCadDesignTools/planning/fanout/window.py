@@ -1227,6 +1227,7 @@ def frozen_got(B, prev_got, prev_balls, out, entries):
     node = lambda n: [tuple(q) for q in ((prev_balls.get(n) or {}).get("nodes") or ())]
     tails = collections.defaultdict(list)                    # (layer, key, point) -> [nodes of an old way out from there]
     who = collections.defaultdict(list)                      # (layer, key, edge) -> the balls taken out over it (errors)
+    unit_done = set()
 
     def add(L, k, nd, sign, n=None):
         for p_, q_ in zip(nd, nd[1:]):
@@ -1240,7 +1241,7 @@ def frozen_got(B, prev_got, prev_balls, out, entries):
         """n's old path out of its flow; its old way out of the box kept aside (a unit's: the unit's)."""
         d = prev_balls.get(n) or {}
         L, nd = d.get("layer"), node(n)
-        if not L or not nd:
+        if not L or not nd or n in unit_done:                # (its partner took their unit out already)
             return None
         if n in unit_of:
             L_, p = unit_of.pop(n)
@@ -1249,6 +1250,7 @@ def frozen_got(B, prev_got, prev_balls, out, entries):
                 return None
             for m in u["pair"]:
                 unit_of.pop(m, None), start.pop(m, None), own.pop(m, None)
+                unit_done.add(m)
             i0 = nd.index(tuple(u["meet"]))
             add(L_, u["flow"], nd[i0:], -1, n)
             for i in range(i0, len(nd) - 1):
@@ -1609,10 +1611,13 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
             continue
         ch_ = list((rec.get("caps") or {}).get("chosen") or [])
         cell_lim, rounds_ = {}, []
+        if frozen:                                           # step 8: the paths as the flows give them (the product's
+            balls = _dec_balls(B, cur["raw"], cur["got"])    # embed swaps tails of crossing tracks between flows)
         raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False,
                                     chosen=ch_ if variant == "C" else None, units0=cur["got"][6])
         r_.update({k: info.get(k) for k in ("free", "vars", "cons", "integers", "status", "seconds", "released", "moved",
-                                            "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed")})
+                                            "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed",
+                                            "order_rows")})
         changed = raw2 is not None and (entries or info.get("caps_changed") or any(info.get("moved", {}).get(k) for k in ("pair", "must", "high")))
         if raw2 is None or not changed:
             recs.append(dict(r_, kept=False, why="no solution" if raw2 is None else "no line laid", s=round(time.time() - t0, 1)))
@@ -1726,6 +1731,24 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     if any(r.get("laid") for r in recs):                     # a trial laid paths after the state kept: its paths laid
         got = model.route(P, B, cur["raw"], ties, coupled)   # once more (route's attributes as they stand for it)
     return cur["raw"], got
+
+
+def _dec_balls(B, raw, got):
+    """Step 8: {ball: {"layer", "nodes"}} of a paths result as its flows give them (product.layer_paths, before the
+    product's embed, which swaps the tails of two crossing tracks of different flows): the paths the frozen hand-over
+    takes out and puts back."""
+    from Tools.KiCadDesignTools.planning.fanout import product
+    flows, sinks, start, lost, own, side, units, crossed = got
+    for n, r in raw.items():
+        if r.get("site"):
+            B.balls[n]._site = tuple(r["site"])
+    out = {}
+    for L in flows:
+        here = lambda n, L=L: (raw.get(n) or {}).get("layer") == L
+        paths, _, _ = product.layer_paths(B, L, flows[L], sinks.get(L, {}), start, own, side, (units or {}).get(L, {}), here)
+        for n, nd in paths.items():
+            out[n] = {"layer": L, "nodes": [list(q) for q in nd]}
+    return out
 
 
 def _jams(P, B, raw, got, lays, box):
