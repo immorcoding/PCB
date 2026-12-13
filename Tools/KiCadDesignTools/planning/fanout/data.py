@@ -612,6 +612,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track to the lead's via one pitch away (neighbours, or across one empty position:
                                      # R9 / U9), one track from there; false: none
                                      # exit_width as issue 178's, without wide = "unit"
+    prefer = "L4"                    # (issue 235 step 8, a best-effort entry: not must) the layer it is meant for, one of
+                                     # its layers: the assignment prices another (model.weights: in the counts half a
+                                     # ball over all such tracks, in the solve with the costs above every other cost
+                                     # together, below one ball out), so it leaves that layer only where the layer does
+                                     # not work; the small supplies' windows (small_window = "C") may lay it on any of
+                                     # its layers, off the preferred one at window.MOVE. Absent: no preference
     [[group]]                        # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"
@@ -703,7 +709,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
-              "balls", "thin", "settle", "exit_from", "beside", "must")        # issue 188
+              "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
+              "prefer")                                                          # issue 235 step 8
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
 # issue 228 round 4 (user, 2026-12-11): a track's shortest segment is MIN_SEG_K x its width (the rule values'
@@ -844,6 +851,7 @@ class Ball:
         self.exit_from = None
         self.beside = None
         self.must = False           # issue 188, third round: a small supply whose class width is required
+        self.prefer = None          # issue 235 step 8: its entry's preferred layer (others cost [model.PREFER])
         self.plan_only = False      # issue 234: a ball without a net under unconnected = "low": planned (layer, via site,
                                     # path), never drawn; the geometry step and the check hold the copper against its
                                     # plan. A low-priority ball with a net (kind "low", not plan_only) is drawn and
@@ -1868,6 +1876,7 @@ def _bga(P, ref, spec, geo, fan):
                 b.small, b.exit_w, b.join, b.entry = True, e["exit_width"], e["join"], k_tr
                 b.thin, b.settle, b.exit_from, b.beside = list(e["thin"]), e["settle"], e["exit_from"], e["beside"]
                 b.must = e["must"]
+                b.prefer = e.get("prefer")                   # issue 235 step 8
         elif b.net == P.ground or _match(P.power, b.net):
             b.kind = "plane"
         elif any(_match(v["nets"], b.net) for v in via_only):
@@ -2391,7 +2400,14 @@ def _track_entries(P, B, tracks, where):
         if not isinstance(t, dict) or set(t) - set(TRACK_KEYS):
             raise FanError("%s: a [[bga.%s.track]] takes %s (%s)" % (where, B.ref, ", ".join(TRACK_KEYS), sorted(t) if isinstance(t, dict) else t))
         e = {"unit": False, "k": None, "width": None, "exit_width": None, "join": False, "layers": list(t.get("layers", [])),
-             "small": False}
+             "small": False, "prefer": None}
+        if "prefer" in t:                                     # issue 235 step 8: a best-effort small supply's own layer
+            if not isinstance(t["prefer"], str) or t["prefer"] not in e["layers"]:
+                raise FanError("%s: prefer = %r (one of its layers %s)" % (tw, t["prefer"], e["layers"]))
+            if not (first and "width" in t) or t.get("must"):
+                raise FanError("%s: prefer belongs to a best-effort small supply's entry (width under [solve] small_first, "
+                               "not must)" % tw)
+            e["prefer"] = t["prefer"]
         for key in ("nets", "balls"):                         # issue 188: balls = [names] beside or instead of nets
             if key in t and (not isinstance(t[key], list) or not all(isinstance(x, str) for x in t[key])):
                 raise FanError("%s: %s = %r (a list of %s)" % (tw, key, t[key], "patterns" if key == "nets" else "ball names"))

@@ -146,6 +146,13 @@ cells inside the box whose bends do not fit (`model.cell_jams`) are tightened an
 assignment, the planner and the paths keep the `[[track]]` entries' layers (opening them there made the assignment
 itself harder: K331); the product check accepts a fixed small supply on them. A via site in the window model is a
 0 / 1 "via here" (one net, any number of its balls). Benchmark `tests/fanout_window`.
+Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): the entry lists every layer the
+track may use and the one it is meant for; the assignment prices a track off that layer (`model.weights`: in the
+counts half a ball over all of them, in the solve with the costs one more than every other cost together, W raised so
+that one ball out still weighs more than all of them), so it leaves the layer only where the layer does not work; the
+windows lay it on any of its layers (off the preferred one at `window.MOVE`, a tie-break). With prefer the board data
+needs no window key; `small_window_layers`, where written, replaces the entries' layers in the windows. Benchmark
+`tests/fanout_prefer`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

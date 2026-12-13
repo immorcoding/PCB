@@ -342,11 +342,12 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         if (cur[n], b.net) in must_fix:                      # a placed part's via (full run: H22, C72 / C74's VCCA_1V8)
             ss = [cur[n]]
         lay = [L for L in lay_of(n) if L != pad]
-        cands[n] = ss
+        pf_ = getattr(b, "prefer", None) if n in small_set else None   # step 8: off its preferred layer, MOVE (a tie-break,
+        cands[n] = ss                                                  # far below the 0.2 a layer change can give)
         row = []
         for s in ss:
             for L in lay:
-                z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0))
+                z[n, s, L] = M.var(integer=True, gain=-(MOVE if s != cur[n] else 0.0) - (MOVE if pf_ and L != pf_ else 0.0))
                 row.append((z[n, s, L], 1.0))
                 site_terms[s].append((z[n, s, L], 1.0))
                 term_net[s, z[n, s, L]] = b.net
