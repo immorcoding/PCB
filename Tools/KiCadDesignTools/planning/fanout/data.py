@@ -73,6 +73,22 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # "within gap, used" after the same check as one at the time limit
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
+    least_dominated = true           # (issue 244) the low-priority level's models (its count, its cost solve and what solves
+                                     # them again) without the dominated options: of two 0/1 options of one row of choices
+                                     # the one that costs no less and on no other row of the model leaves more room
+                                     # (model.dominated; exact, the optimum unchanged; judged on the rows, so a resource a
+                                     # later model adds as rows takes part by itself). Absent / false: as before
+    least_free = "cost"              # (issue 244, with least_at_limit = "use") a cost solve with no solution in its time is
+                                     # solved again from the count solution in rounds on the same model: each round frees
+                                     # the balls furthest above their cheapest option and the balls holding what those
+                                     # cheaper options need (taken from the model's rows), the rest pinned, kept when the
+                                     # objective drops, within the solve's limit (model._least_free). "squares" (absent:
+                                     # as before) the 2 x 2 squares of issue 241
+    least_free_balls = 24            # (issue 244, with least_free = "cost") balls freed a round by their cost (default
+                                     # model.LEAST_FREE); up to twice as many holders come with them
+    least_full = "once"              # (issue 244, with least_at_limit = "use") after a whole cost solve of a BGA found no
+                                     # solution in its time, the later calls go straight to the rounds (least_free).
+                                     # "always" (absent: as before) every call tries the whole solve first
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -805,6 +821,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
+         "least_dominated": False, "least_free": "squares", "least_free_balls": None,  # issue 244
+         "least_full": "always",                                                        # issue 244
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
@@ -1555,6 +1573,16 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if lg_ is not None and (isinstance(lg_, bool) or not isinstance(lg_, (int, float)) or not 0 < lg_ < 1
                             or P.solve["least_at_limit"] != "use"):
         raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1, with least_at_limit = \"use\")" % (fan_path, lg_))
+    if not isinstance(P.solve["least_dominated"], bool):     # issue 244
+        raise FanError("%s: [solve] least_dominated = %r (true or false)" % (fan_path, P.solve["least_dominated"]))
+    for k_, ok_ in (("least_free", ("squares", "cost")), ("least_full", ("always", "once"))):
+        if P.solve[k_] not in ok_:
+            raise FanError("%s: [solve] %s = %r (%s)" % (fan_path, k_, P.solve[k_], " or ".join('"%s"' % o for o in ok_)))
+    fb_ = P.solve["least_free_balls"]
+    if fb_ is not None and (isinstance(fb_, bool) or not isinstance(fb_, int) or fb_ < 1 or P.solve["least_free"] != "cost"):
+        raise FanError("%s: [solve] least_free_balls = %r (a whole number >= 1, with least_free = \"cost\")" % (fan_path, fb_))
+    if (P.solve["least_free"] != "squares" or P.solve["least_full"] != "always") and P.solve["least_at_limit"] != "use":
+        raise FanError("%s: [solve] least_free / least_full need least_at_limit = \"use\"" % fan_path)
     ln_ = P.solve["least_nodes"]                             # issue 241
     if ln_ is not None and (isinstance(ln_, bool) or not isinstance(ln_, int) or ln_ < 1):
         raise FanError("%s: [solve] least_nodes = %r (a whole number >= 1)" % (fan_path, ln_))

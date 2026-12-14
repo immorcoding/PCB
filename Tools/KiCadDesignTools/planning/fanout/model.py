@@ -305,14 +305,37 @@ class Lp:
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
-        args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
+        obj, lo, hi, integ, lb, ub = (np.array(self.obj), np.array(self.lo), np.array(self.hi), np.array(self.integ),
+                                      np.array(self.lb), np.array(self.ub))
+        keep = None
+        if getattr(self, "dominated", False):                # issue 244, item 1: the dominated options not in the model
+            drop, st = dominated(a, obj, lo, hi, integ, lb, ub)
+            if drop.size:
+                keep = np.ones(n, dtype=bool)
+                keep[drop] = False
+                a = a[:, keep].tocsr()
+                used = np.diff(a.indptr) > 0                 # a row left empty holds (its range takes 0), so it goes
+                rk = used | ~((lo <= 0.0) & (hi >= 0.0))
+                a, lo, hi = a[rk], lo[rk], hi[rk]
+                obj, integ, lb, ub = obj[keep], integ[keep], lb[keep], ub[keep]
+                st["rows_dropped"] = int((~rk).sum())
+            st.update(vars=int(obj.size), cons=int(lo.size), seconds=round(time.time() - t, 1))
+            self.dom_stats = getattr(self, "dom_stats", []) + [st]
+            t = time.time()
+        args = (obj, a, lo, hi, integ, lb, ub,
                 {"time_limit": float(limit), "disp": False, "mip_rel_gap": float(getattr(self, "rel_gap", None) or 0.0),   # 241
                  "mip_abs_gap": float(abs_gap),
                  "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
                  **({"node_limit": int(self.node_limit)} if getattr(self, "node_limit", None) else {})})     # issue 241
         res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
+        if keep is not None and res.x is not None:           # the dropped options at 0
+            x_ = np.zeros(n)
+            x_[keep] = res.x
+            res.x = x_
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
+        if keep is not None:
+            info.update(vars_solved=int(obj.size), cons_solved=int(lo.size))
         if res.x is not None:
             info["objective"] = float(-res.fun)
             if getattr(res, "mip_dual_bound", None) is not None:
@@ -320,9 +343,82 @@ class Lp:
         db = getattr(res, "mip_dual_bound", None)            # issue 186: the bound also when nothing was found
         self.last_bound = float(-db) if db is not None and np.isfinite(db) else None
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
-            print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
+            print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "vars_solved", "cons_solved", "seconds", "status")
+                                                if k in info}, limit,
                                                 {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
         return res.x, info
+
+
+CHOICE_MAX = 64         # issue 244: a row of choices with more free 0/1 variables than this is not searched for dominated pairs
+
+
+def dominated(a, obj, lo, hi, integ, lb, ub):
+    """Issue 244, item 1: the options no optimum needs, judged on the model's own rows (no list of sites or layers: a
+    resource a later model adds as rows or variables takes part by itself). Two free 0/1 variables j, k of one row of
+    choices (non-negative coefficients over non-negative variables, a_j + a_k above its upper bound: never both 1)
+    where k costs no less than j and on every other row taking j instead of k keeps the row (a <= row: a_j <= a_k; a >=
+    row: a_j >= a_k; an equality or a range: a_j = a_k): in any solution with k = 1, j is 0, and k -> 0, j -> 1 is a
+    solution no worse. So k is dropped (of two equal ones, the later). Exact: the optimum is unchanged. -> (columns
+    dropped as an array, {"dropped", "pairs", "rows"})."""
+    n = obj.size
+    free = (integ == 1) & (lb == 0.0) & (ub == 1.0)
+    c = a.tocsc()
+    nonneg_var = lb >= 0.0
+    cand = []
+    for r in range(a.shape[0]):
+        if not np.isfinite(hi[r]):
+            continue
+        s, e = a.indptr[r], a.indptr[r + 1]
+        cols, vals = a.indices[s:e], a.data[s:e]
+        if cols.size < 2 or (vals < 0).any() or not nonneg_var[cols].all():
+            continue
+        fc = [(int(j), float(v)) for j, v in zip(cols, vals) if free[j]]
+        if 2 <= len(fc) <= CHOICE_MAX:
+            cand.append((r, fc))
+    eq = np.isfinite(lo) & np.isfinite(hi)                   # an equality or a range: the same coefficient
+    le = ~np.isfinite(lo) & np.isfinite(hi)
+    ge = np.isfinite(lo) & ~np.isfinite(hi)
+    colrows = {}
+
+    def rows_of(j):
+        if j not in colrows:
+            s, e = c.indptr[j], c.indptr[j + 1]
+            colrows[j] = dict(zip(c.indices[s:e].tolist(), c.data[s:e].tolist()))
+        return colrows[j]
+
+    def better(j, k):                                        # j may stand for k
+        if obj[j] > obj[k] + 1e-12:
+            return False
+        rj, rk = rows_of(j), rows_of(k)
+        for r in set(rj) | set(rk):
+            dj, dk = rj.get(r, 0.0), rk.get(r, 0.0)
+            if eq[r]:
+                if abs(dj - dk) > 1e-9:
+                    return False
+            elif le[r]:
+                if dj > dk + 1e-9:
+                    return False
+            elif ge[r]:
+                if dj < dk - 1e-9:
+                    return False
+        return True
+    drop, pairs, seen = set(), 0, set()
+    for r, fc in cand:
+        for i1 in range(len(fc)):
+            for i2 in range(i1 + 1, len(fc)):
+                (j, aj), (k, ak) = fc[i1], fc[i2]
+                if aj + ak <= hi[r] + 1e-9 or (j, k) in seen:
+                    continue
+                seen.add((j, k))
+                pairs += 1
+                jk, kj = better(j, k), better(k, j)
+                if jk and kj:
+                    drop.add(max(j, k))
+                elif jk:
+                    drop.add(k)
+                elif kj:
+                    drop.add(j)
+    return np.array(sorted(drop), dtype=int), {"dropped": len(drop), "pairs": pairs, "rows": len(cand), "of": int(n)}
 
 
 class _Res:
@@ -2158,6 +2254,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         while W < 4 * corridor_bound(P, B, P.cost["corridor"]):
             W *= 10
     M = Lp()
+    if fixed is not None and P.solve.get("least_dominated"):     # issue 244, item 1: the low-priority level's models
+        M.dominated = True
     smode = "solve" if small is not None else None           # issue 188
     tight_on = P.solve["small_first"] == "must" and P.cost["small_tight"] > 0 and smode is None
     sfix = getattr(B, "_small", None) if smode is None else None
@@ -2675,7 +2773,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for var in getattr(M, "pair_line", ()):              # issue 222: a pair's vias not in line, below a via
             M.obj[var] = 1.0
         M.con([(var, 1.0) for var, _ in low_t + low_z], float(least["count"]), INF)
-        if least.get("fix") is not None:                     # issue 169: the low-priority balls as the second solve left them,
+        count_row = len(M.lo) - 1
+        if least.get("fix") is not None:                    # issue 169: the low-priority balls as the second solve left them,
             F2 = least["fix"]                                # then as many ties as they leave (one each)
             for n, var in t.items():
                 if B.balls[n].kind == "low":
@@ -2692,24 +2791,43 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
         if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
             M.rel_gap = P.solve["least_gap"]
+        moved_ = (fixed or {}).get("move") or set()          # issue 211 round 4: the plane balls it may move
+
+        def decode(x, info):
+            if B.tie_cands or B.diag_cands:
+                strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
+                info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
+            raw = {}
+            for n, var in t.items():
+                if x[var] > 0.5 and B.balls[n].kind == "low":
+                    raw[n] = {"site": None, "layer": pad}
+            for (n, s, L), var in z.items():
+                if x[var] > 0.5 and B.balls[n].kind == "low":
+                    raw[n] = {"site": list(s), "layer": L}
+            for (n, s), var in list(a.items()) + list(ap.items()):
+                if n in moved_ and x[var] > 0.5:
+                    raw[n] = {"site": list(s), "layer": None}
+            return raw
+        if least.get("build") or least.get("keep"):          # issue 244: the model for the free-set rounds
+            opts = collections.defaultdict(list)             # (_least_free): each ball's options, from the model's
+            for n, var in t.items():                         # own variables
+                if B.balls[n].kind == "low":
+                    opts[n].append((var, {"site": None, "layer": pad}))
+            for (n, s, L), var in z.items():
+                if B.balls[n].kind == "low":
+                    opts[n].append((var, {"site": list(s), "layer": L}))
+            for (n, s), var in list(a.items()) + list(ap.items()):
+                if n in moved_:
+                    opts[n].append((var, {"site": list(s), "layer": None}))
+            meta = {"M": M, "gap": gap, "opts": dict(opts), "count_row": count_row, "decode": decode}
+            if least.get("build"):
+                return None, meta
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
+        if least.get("keep"):
+            info["model"] = meta
         if x is None:
             return None, info
-        if B.tie_cands or B.diag_cands:
-            strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
-            info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
-        raw = {}
-        for n, var in t.items():
-            if x[var] > 0.5 and B.balls[n].kind == "low":
-                raw[n] = {"site": None, "layer": pad}
-        for (n, s, L), var in z.items():
-            if x[var] > 0.5 and B.balls[n].kind == "low":
-                raw[n] = {"site": list(s), "layer": L}
-        moved_ = (fixed or {}).get("move") or set()          # issue 211 round 4: the plane balls it may move
-        for (n, s), var in list(a.items()) + list(ap.items()):
-            if n in moved_ and x[var] > 0.5:
-                raw[n] = {"site": list(s), "layer": None}
-        return raw, info
+        return decode(x, info), info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
     if x is None:
@@ -3692,6 +3810,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see low_batch()
     B._least_log = []                                             # issue 241: every cost solve of low_batch (least_at_limit = "use")
+    B._least_empty = False                                        # issue 244: a full cost solve found nothing ([solve] least_full)
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
     B._small_window = None                                        # issue 235: set by window.run_all
@@ -4280,9 +4399,19 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         elif raw2 is not None and (info["status"] == 0 or after):
             _dump(B, "least", raw=raw, rec=rec, kept=kept, limit=limit, fixed=fixed, raw2=raw2, info=info, move=move,
                   starved=starved, got=got, lows=lows, largs=largs, out0=out0)   # issue 244: offline replays of this solve
-            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, least=largs)
+            by_cost = use and P.solve.get("least_free") == "cost"                 # issue 244, item 2
+            skip = use and P.solve.get("least_full") == "once" and getattr(B, "_least_empty", False)    # ... item 4
+            if skip:
+                raw3, info3 = None, {"status": 1, "seconds": 0.0, "message": "skipped"}
+            else:
+                raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
+                                     least=dict(largs, keep=True) if by_cost else largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
+            if skip:
+                least["status"] = "full solve skipped"
+            elif use and raw3 is None and info3["status"] == 1 and P.solve.get("least_full") == "once":
+                B._least_empty = True                        # issue 244, item 4: the later calls go to the rounds
             n3 = sum(1 for n in lows if n in (raw3 or {}))
             gapped = (use and info3["status"] == 0 and P.solve.get("least_gap") and "bound" in info3 and "objective" in info3
                       and (-info3["objective"]) - (-info3["bound"]) > 0.5)     # issue 241: stopped within least_gap, not proven
@@ -4299,14 +4428,25 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                     least["status"] += ", used"
                 else:
                     least["discarded"] = why_
-            if use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
+            if use and raw3 is None and info3["status"] == 1 and by_cost:     # issue 244, item 2: free sets by cost
+                meta = info3.pop("model", None) or assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"],
+                                                          fixed, least=dict(largs, build=True))[1]
+                raw3, nb = _least_free(P, B, meta, out0, raw2, move, lows, largs, limit)
+                least["free"] = nb
+                if raw3 is not None:
+                    take, n3 = True, sum(1 for n in lows if n in raw3)
+                    least["status"] = "%s, free sets from the count solution used" % ("full solve skipped" if skip else "time limit")
+                else:
+                    least["discarded"] = "no solution in its time; no free set improved on the count solution"
+            elif use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
                 raw3, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)    # count solution
                 least["windows"] = nb
                 if raw3 is not None:
                     take, n3 = True, sum(1 for n in lows if n in raw3)
-                    least["status"] = "time limit, windows from the count solution used"
+                    least["status"] = "%s, windows from the count solution used" % ("full solve skipped" if skip else "time limit")
                 else:
                     least["discarded"] = "no solution in its time; no window improved on the count solution"
+            info3.pop("model", None)
             if take:
                 for n in lows:
                     if n in raw3:
@@ -4341,7 +4481,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         res["least"] = least
         if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
             B.__dict__.setdefault("_least_log", []).append(
-                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows") if k in least})
+                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows", "free") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -4408,6 +4548,119 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
     raw3 = {n: x for n, x in cur.items() if x}
     for n, s in msite.items():
         raw3[n] = {"site": list(s), "layer": None}
+    return raw3, recs
+
+
+LEAST_FREE = 24         # issue 244: balls freed a round by their cost ([solve] least_free_balls), ...
+LEAST_FREE_HOLD = 2     # ... and at most this many times as many holding what their cheaper options need
+GLOBAL_ROW = 256        # issue 244: a row with more entries than this (the count, a net's vias) is no resource of an option
+
+
+def _least_free(P, B, meta, out0, raw2, move, lows, largs, limit):
+    """Issue 244, item 2 ([solve] least_free = "cost"): the cost solve found nothing in its time (or was skipped, item 4);
+    from the count solution of the same call (a point of the same model), rounds on that one model (meta: assign's
+    least "keep" / "build"), each with the same rows and the same objective and every ball's option pinned where the
+    current solution has it (left where it is left) but for the free set: the balls furthest above their own lower bound
+    (their cheapest option: the excess), least_free_balls of them not tried since the last improvement, and the balls
+    that hold what their cheaper options need. What an option holds is taken from the model's rows (no list of
+    resource kinds): the rows it is in and the rows of the variables those rows tie to it (a site's via, a track's
+    first steps), rows with more than GLOBAL_ROW entries (the count, a net's vias) left out; a ball holds what one of
+    its cheaper options needs when the two share a variable of those rows. Which balls may move (low-priority balls, the
+    plane vias the level may move) is read from the bounds. A round is kept when its objective (_least_value) is lower;
+    a pass over every ball with an excess that kept nothing ends it; all within `limit` seconds. -> (raw in the cost
+    solve's form or None when nothing improved, record: per round the balls, status, seconds, value before / after)."""
+    M, opts, decode = meta["M"], meta["opts"], meta["decode"]
+    t_end = time.time() + float(limit)
+    lb0, ub0, obj = list(M.lb), list(M.ub), M.obj
+    balls = sorted((n for n, op in opts.items() if any(lb0[v] < ub0[v] for v, _ in op)), key=lanes._key)
+    key = lambda e: (tuple(e["site"]) if e.get("site") is not None else None, e.get("layer"))
+    start = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
+    for n in move:
+        start[n] = {"site": (raw2 or {}).get(n, {}).get("site") or out0[n]["site"], "layer": None}
+    cur = {}
+    for n in balls:
+        col = {key(e): v for v, e in opts[n]}
+        if start.get(n) is not None and key(start[n]) not in col:
+            return None, [{"stopped": "%s: its place in the count solution is no option of the model" % n}]
+        cur[n] = col.get(key(start[n])) if start.get(n) is not None else None
+    low_raw = lambda c: {n: e for n in lows if c.get(n) is not None for v, e in opts[n] if v == c[n]}
+    val = _least_value(B, low_raw(cur), largs, lows)
+    bound = {n: min([obj[v] for v, _ in opts[n] if ub0[v] > 0] or [0.0]) for n in balls}
+    A = coo_matrix((M.vals, (M.rows, M.cols)), shape=(len(M.lo), len(M.lb))).tocsr()
+    C = A.tocsc()
+    glob = np.diff(A.indptr) > GLOBAL_ROW
+    glob[meta["count_row"]] = True
+    is_opt = np.zeros(len(M.lb), dtype=bool)
+    for op in opts.values():
+        for v, _ in op:
+            is_opt[v] = True
+    held = {}
+
+    def holds(j):                                            # the variables of the rows option j stands on
+        if j not in held:
+            r1 = [r for r in C.indices[C.indptr[j]:C.indptr[j + 1]] if not glob[r]]
+            rows_ = set(r1)
+            for r in r1:
+                for v in A.indices[A.indptr[r]:A.indptr[r + 1]]:
+                    if not is_opt[v]:
+                        rows_.update(r_ for r_ in C.indices[C.indptr[v]:C.indptr[v + 1]] if not glob[r_])
+            held[j] = set(np.concatenate([A.indices[A.indptr[r]:A.indptr[r + 1]] for r in rows_]).tolist()) if rows_ else set()
+        return held[j]
+    K = int(P.solve.get("least_free_balls") or LEAST_FREE)
+    recs, improved, tried, kept_pass = [], False, set(), False
+    try:
+        while True:
+            left = t_end - time.time()
+            if left < 5.0:
+                break
+            exc = {n: (obj[cur[n]] if cur[n] is not None else 0.0) - bound[n] for n in balls}
+            top = [n for n in sorted(balls, key=lambda n: (-exc[n], lanes._key(n))) if exc[n] > 1e-9 and n not in tried][:K]
+            if not top:
+                if not kept_pass:                            # a pass that kept nothing: done
+                    break
+                tried, kept_pass = set(), False
+                continue
+            by_var = collections.defaultdict(set)            # who holds what now
+            for n in balls:
+                if cur[n] is not None:
+                    for v in holds(cur[n]):
+                        by_var[v].add(n)
+            need = collections.Counter()
+            for n in top:
+                for v, _ in opts[n]:
+                    if v != cur[n] and ub0[v] > 0 and obj[v] < obj[cur[n]] - 1e-9:
+                        for q in holds(v):
+                            for h in by_var.get(q, ()):
+                                if h not in top:
+                                    need[h] += 1
+            more = sorted(need, key=lambda h: (-need[h], lanes._key(h)))[:LEAST_FREE_HOLD * len(top)]
+            free = set(top) | set(more)
+            tried |= set(top)
+            for n in balls:
+                for v, _ in opts[n]:
+                    if n in free:
+                        M.lb[v], M.ub[v] = lb0[v], ub0[v]
+                    else:
+                        M.lb[v] = M.ub[v] = 1.0 if v == cur[n] else 0.0
+            x, inf_ = M.solve(min(left, max(LEAST_WIN_MIN, float(limit) / 4)), P.solve["seed"], P.solve["threads"], meta["gap"])
+            rec_ = {"balls": len(free), "by_cost": len(top), "status": inf_["status"], "seconds": inf_["seconds"], "before": round(val, 3)}
+            if x is not None:
+                decode(x, inf_)
+                new = {n: next((v for v, _ in opts[n] if x[v] > 0.5), None) for n in balls}
+                v2 = _least_value(B, low_raw(new), largs, lows)
+                rec_["after"] = round(v2, 3)
+                if v2 < val - 1e-9:
+                    cur, val, improved, kept_pass = new, v2, True, True
+                    rec_["kept"] = True
+            recs.append(rec_)
+    finally:
+        M.lb[:], M.ub[:] = lb0, ub0
+    if not improved:
+        return None, recs
+    raw3 = {}
+    for n in balls:
+        if cur[n] is not None:
+            raw3[n] = next(dict(e) for v, e in opts[n] if v == cur[n])
     return raw3, recs
 
 
