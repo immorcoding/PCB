@@ -18,7 +18,7 @@ every other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 1
              sets end no worse than the squares, the counts as without
    both      least_free = "both": the squares, then free sets on what they left: no worse than the squares alone
    squares3  least_squares = 3: nine squares, the counts as without
-   once      cost with least_full = "once": the first call's whole solve runs (none found), every later call skips it
+   once      cost with least_full = "once", the low-priority level run twice (tests/fanout_prune/case.py): the first call's whole solve runs (none found), every later call skips it
              ("full solve skipped, free sets from the count solution used")
    data      least_free = "rings", least_full = "never", least_free_balls = 0, least_free_balls with "squares",
              least_free = "cost" without least_at_limit = "use", least_dominated = 1, least_squares = 1, least_squares with "cost",
@@ -32,6 +32,7 @@ from Tools.KiCadDesignTools.tests.fanout_caps import syn
 from Tools.KiCadDesignTools.tests.fanout_least.check import ROWS, fan
 
 CASE = "Tools.KiCadDesignTools.tests.fanout_least.case"
+TWICE = "Tools.KiCadDesignTools.tests.fanout_prune.case"     # the same, the low-priority level run twice
 USE = 'least_at_limit = "use"\n'
 
 
@@ -60,7 +61,7 @@ def main():
                 ("cost", USE + 'least_free = "cost"\n', CASE, "none"),
                 ("both", USE + 'least_free = "both"\n', CASE, "none"),
                 ("squares3", USE + "least_squares = 3\n", CASE, "none"),
-                ("once", USE + 'least_free = "cost"\nleast_full = "once"\n', CASE, "none")):
+                ("once", USE + 'least_free = "cost"\nleast_full = "once"\n', TWICE, "none")):
             assign.WORKER = w
             if mode:
                 os.environ["FANOUT_LEAST_CASE"] = mode
