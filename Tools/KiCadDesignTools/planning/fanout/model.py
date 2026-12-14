@@ -105,7 +105,12 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               and an objective of its own, each low-priority via 1 + (the largest layer cost x low-priority balls), each
               low-priority ball on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
               At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
-              which and the before / after numbers.
+              which and the before / after numbers. Issue 241, [solve] least_at_limit = "use": a solution found by the
+              time limit is used once _least_check (the low-priority count with every low-priority ball and moved
+              plane via pinned there) has the same number out, and no later call is skipped after a time limit
+              (B._least_dead is not set); every call's record (status, the objective of the count solution and of
+              the one kept, _least_value) goes to the result's low "least_log". [solve] least_nodes: HiGHS's node
+              limit for this solve (benchmarks).
 
 Issue 169, only with the new keys:
   [cost] tie_gain  a tie (orthogonal, and diagonal with plane_via) need not feed a ball (`_policy(free=True)`, in the
@@ -309,8 +314,10 @@ class Lp:
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
         args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
-                {"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
-                 "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False})})
+                {"time_limit": float(limit), "disp": False, "mip_rel_gap": float(getattr(self, "rel_gap", None) or 0.0),   # 241
+                 "mip_abs_gap": float(abs_gap),
+                 "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
+                 **({"node_limit": int(self.node_limit)} if getattr(self, "node_limit", None) else {})})     # issue 241
         res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
@@ -2718,6 +2725,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for var in tx.values():
                 M.obj[var] = -1.0
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
+        if P.solve.get("least_nodes") and least.get("fix") is None:     # issue 241: a node limit (benchmarks: a limit
+            M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
+        if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
+            M.rel_gap = P.solve["least_gap"]
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
         if x is None:
             return None, info
@@ -3745,6 +3756,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see low_batch()
+    B._least_log = []                                             # issue 241: every cost solve of low_batch (least_at_limit = "use")
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
     B._small_window = None                                        # issue 235: set by window.run_all
@@ -3920,6 +3932,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["low"] = level2
+        if getattr(B, "_least_log", None):                   # issue 241
+            out["low"] = dict(level2, least_log=list(B._least_log))
     if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
         out["cells"] = cells
     if path_rounds:                                          # issue 232 (K323)
@@ -4355,15 +4369,41 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
-        if getattr(B, "_least_dead", False):              # issue 228: an earlier one of this BGA ran out of time unkept
+        use = P.solve.get("least_at_limit", "discard") == "use"         # issue 241
+        out0 = dict(out)                                     # (the count solution, for the objective's gain)
+        largs = dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
+                     **({"dear_pad": sorted(starved)} if starved else {}))
+        if getattr(B, "_least_dead", False) and not use:  # issue 228: an earlier one of this BGA ran out of time unkept
             least["status"] = "skipped: the first one ended at its time limit and was not kept"
         elif raw2 is not None and (info["status"] == 0 or after):
-            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
-                                 least=dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
-                                            **({"dear_pad": sorted(starved)} if starved else {})))
+            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, least=largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
-            if raw3 is not None and (info3["status"] == 0 or after) and sum(1 for n in lows if n in raw3) >= got:
+            n3 = sum(1 for n in lows if n in (raw3 or {}))
+            gapped = (use and info3["status"] == 0 and P.solve.get("least_gap") and "bound" in info3 and "objective" in info3
+                      and (-info3["objective"]) - (-info3["bound"]) > 0.5)     # issue 241: stopped within least_gap, not proven
+            take = raw3 is not None and (info3["status"] == 0 or after) and n3 >= got and not gapped
+            if use and not take and raw3 is not None and info3["status"] in (0, 1):    # issue 241: the solution at the limit
+                ok_, why_, chk = _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit)    # (or within the gap), once
+                least["check"] = chk                                                         # the count's rules hold
+                if gapped:
+                    least["status"] = "within gap"
+                if n3 < got:
+                    least["discarded"] = "fewer low-priority balls out (%d < %d)" % (n3, got)
+                elif ok_:
+                    take = True
+                    least["status"] += ", used"
+                else:
+                    least["discarded"] = why_
+            if use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
+                raw3, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)    # count solution
+                least["windows"] = nb
+                if raw3 is not None:
+                    take, n3 = True, sum(1 for n in lows if n in raw3)
+                    least["status"] = "time limit, windows from the count solution used"
+                else:
+                    least["discarded"] = "no solution in its time; no window improved on the count solution"
+            if take:
                 for n in lows:
                     if n in raw3:
                         out[n] = raw3[n]
@@ -4383,12 +4423,21 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                     least["ties_seconds"] = info4["seconds"]
                     if raw4 is not None:
                         res["ties"] = info4.get("ties", res["ties"])
-            if least["kept"] == "count" and info3["status"] == 1 and not after:
+            if least["kept"] == "count" and info3["status"] == 1 and not after and not use:
                 B._least_dead = True                         # (the cells rounds' low-priority levels skip it)
+            if use:                                          # issue 241: the objective, the count solution's and this one's
+                least["objective"] = {"count": round(_least_value(B, out0, largs, lows), 3),
+                                      "kept": round(_least_value(B, out, largs, lows), 3),
+                                      "solver": None if "objective" not in info3 else round(-info3["objective"], 3),
+                                      "bound": None if "bound" not in info3 else round(-info3["bound"], 3)}
+                least["objective"]["gain"] = round(least["objective"]["count"] - least["objective"]["kept"], 3)
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
         res["least"] = least
+        if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
+            B.__dict__.setdefault("_least_log", []).append(
+                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -4397,6 +4446,118 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
 
 
 ROOM_TIME = 120.0       # issue 226: seconds of the low-priority room solve at most
+LEAST_CHECK = 120.0     # issue 241: seconds of the check of a cost solution taken at its time limit at most
+LEAST_WINDOWS = 2       # issue 241: the field cut into LEAST_WINDOWS x LEAST_WINDOWS squares for the neighbourhood solves
+LEAST_WIN_MIN = 60.0    # ... each one at least this many seconds of what is left of the budget (the budget: the solve's limit)
+
+
+def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit):
+    """Issue 241: the cost solve found nothing in its time although the count solution of the same call is a point of its
+    model (HiGHS through scipy takes no starting point). From that solution, square by square of the field: the cost
+    solve again (the same rows, the same objective) with every low-priority ball outside the square pinned where the
+    current solution has it (left where it is left) and each moved plane via outside it at its current site; kept when its
+    objective (_least_value) is lower. Each solution is a solution of the whole model (only pins added), so the last one
+    kept needs no check. Within `limit` seconds in all. -> (raw in the cost solve's form or None when nothing improved,
+    record: per square its balls, status, seconds, value before / after, kept)."""
+    cur = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
+    msite = {n: (raw2 or {}).get(n, {}).get("site") or out0[n]["site"] for n in sorted(move)}
+    val = _least_value(B, {n: r for n, r in cur.items() if r}, largs, lows)
+    t_end = time.time() + float(limit)
+    cs = sorted({b.c for b in B.balls.values()})
+    rs = sorted({b.r for b in B.balls.values()})
+    cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // LEAST_WINDOWS)]
+    wins = [(i, j) for j in range(LEAST_WINDOWS) for i in range(LEAST_WINDOWS)]
+    inside = lambda n, i, j: (cut(cs, i) <= B.balls[n].c < (cut(cs, i + 1) if i + 1 < LEAST_WINDOWS else INF)
+                              and cut(rs, j) <= B.balls[n].r < (cut(rs, j + 1) if j + 1 < LEAST_WINDOWS else INF))
+    recs, improved = [], False
+    for k, (i, j) in enumerate(wins):
+        left = t_end - time.time()
+        if left < 5.0:
+            break
+        free = {n for n in lows if inside(n, i, j)}
+        if not free:
+            continue
+        balls = dict(fixed["balls"])
+        for n in lows:
+            if n not in free:
+                balls[n] = cur[n]
+        mv = {n for n in msite if inside(n, i, j)}
+        for n in msite:
+            if n not in mv:
+                balls[n] = dict(balls.get(n) or {}, site=msite[n])
+        r, inf_ = assign(P, B, rec["share"], set(kept["placed"]), max(min(LEAST_WIN_MIN, left), left / (len(wins) - k)), True, kept["plan"],
+                         dict(fixed, balls=balls, move=mv), least=largs)
+        rec_ = {"window": [i, j], "balls": len(free), "status": inf_["status"], "seconds": inf_["seconds"], "before": round(val, 3)}
+        if r is not None and sum(1 for n in lows if (r.get(n) or {}).get("layer")) >= got:
+            new = {n: (r.get(n) if n in free else cur[n]) for n in lows}
+            v2 = _least_value(B, {n: x for n, x in new.items() if x}, largs, lows)
+            rec_["after"] = round(v2, 3)
+            if v2 < val - 1e-9:
+                cur, val, improved = new, v2, True
+                for n in mv:
+                    if n in r:
+                        msite[n] = r[n]["site"]
+                rec_["kept"] = True
+        recs.append(rec_)
+    if not improved:
+        return None, recs
+    raw3 = {n: x for n, x in cur.items() if x}
+    for n, s in msite.items():
+        raw3[n] = {"site": list(s), "layer": None}
+    return raw3, recs
+
+
+def _least_value(B, r, least, lows):
+    """Issue 241: the low-priority cost solve's objective (assign's `least` branch) of an assignment r: per low-priority ball
+    out by a via VW x its ring's weight + its layer's [cost] layer, on the pad layer that layer's cost (a `dear_pad`
+    ball: dearer than any via), plus one per class pair whose vias are not in line (pair_line; the high-priority pairs
+    too, as the model has them: the same in both solutions)."""
+    lay, rings = least["layer"], [float(x) for x in (least.get("ring") or [])]
+    per = max(list(lay.values()) + [0.0])
+    VW = 1.0 + per * sum(1 for b in B.balls.values() if b.kind == "low")
+    dear = set(least.get("dear_pad") or ())
+    v = 0.0
+    for n in lows:
+        x = (r or {}).get(n) or {}
+        if not x.get("layer"):
+            continue
+        if x.get("site") is None:
+            v += VW * max([1.0] + rings) + per + 1.0 if n in dear else lay.get(x["layer"], 0.0)
+        else:
+            k = B.ring(B.balls[n].c, B.balls[n].r)
+            v += VW * (rings[k - 1] if k <= len(rings) else 1.0) + lay.get(x["layer"], 0.0)
+    for p, q in B.pairs if getattr(B, "pair_cls", None) else ():
+        if p not in B.pair_cls:
+            continue
+        xp, xq = (r or {}).get(p) or {}, (r or {}).get(q) or {}
+        if xp.get("site") is None or not xp.get("layer"):
+            continue
+        sp = tuple(xp["site"])
+        good = [s_ for s_ in data.pair_adjacent(B, sp) if data.pair_line_ok(B, p, q, sp, s_)]
+        if not (xq.get("site") is not None and xq.get("layer") == xp["layer"] and tuple(xq["site"]) in good):
+            v += 1.0
+    return v
+
+
+def _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit):
+    """Issue 241: a cost solution found at the time limit holds the count solution's rules: the low-priority count solved
+    again with every low-priority ball pinned where raw3 has it (left where raw3 leaves it) and every moved plane via at
+    raw3's site has a solution with the same number out. -> (ok, why not, record)."""
+    balls = dict(fixed["balls"])
+    for n in lows:
+        balls[n] = raw3.get(n)
+    for n in sorted(fixed.get("move") or ()):
+        if n in raw3:
+            balls[n] = dict(balls.get(n) or {}, site=raw3[n]["site"])
+    r, i = assign(P, B, rec["share"], set(kept["placed"]), min(limit, LEAST_CHECK), True, kept["plan"],
+                  dict(fixed, balls=balls, move=set()))
+    n_ = sum(1 for n in lows if (r or {}).get(n, {}).get("layer"))
+    chk = {"status": i["status"], "seconds": i["seconds"], "out": n_ if r is not None else None}
+    if r is None:
+        return False, "the check found no solution with it pinned (%s, %s s)" % (i["message"], i["seconds"]), chk
+    if n_ != n3:
+        return False, "the check with it pinned has %d out, not %d" % (n_, n3), chk
+    return True, None, chk
 
 
 def _low_corridor(P, B, out, fixed, rec, kept, limit, lows):

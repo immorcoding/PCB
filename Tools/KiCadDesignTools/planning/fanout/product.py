@@ -918,6 +918,8 @@ def _build_bga(P, B, R):
             S["low"]["retry"] = L2["retry"]
         if "least" in L2:                                    # issue 167: the second solve with the count fixed
             S["low"]["least"] = L2["least"]
+        if L2.get("least_log"):                              # issue 241: every cost solve of the BGA
+            S["low"]["least_log"] = L2["least_log"]
         if "room" in L2:                                     # issue 211 round 4: vias the low-priority level may move
             S["low"]["room"] = L2["room"]
         if L2.get("corridor"):                               # issue 226: the corridors' room among the low-priority balls
@@ -1917,6 +1919,14 @@ def report(P, prod, problems=()):
                     " ".join("%s=%g" % kv for kv in sorted((P.cost["layer"] or {}).items())) or "（空）", Lq.get("status", "-"),
                     "，%.1f s" % Lq["seconds"] if "seconds" in Lq else "", fmt(Lq["before"]), fmt(Lq["after"]),
                     "" if Lq["kept"] == "least" else "（保留只数个数的解）"))
+            for k_, Lg in enumerate(Ph.get("least_log") or []):   # issue 241: every cost solve, in order
+                ob = Lg.get("objective") or {}
+                w("    代价求解 %d：%s%s；用的是%s；目标值 数量解 %s → 采用的 %s（改善 %s，求解器 %s，下界 %s）%s" % (
+                    k_ + 1, {"optimal": "证明最优", "time limit, used": "撞时限、采用", "within gap, used": "进到间隙内、采用",
+                              "time limit, windows from the count solution used": "撞时限没解，从数量解分块再解、采用"}.get(Lg.get("status"), Lg.get("status")),
+                    "，%.1f s" % Lg["seconds"] if "seconds" in Lg else "",
+                    "代价解" if Lg.get("kept") == "least" else "数量解", ob.get("count", "-"), ob.get("kept", "-"), ob.get("gain", "-"),
+                    ob.get("solver", "-"), ob.get("bound", "-"), "；丢弃：" + Lg["discarded"] if Lg.get("discarded") else ""))
             Rm = Ph.get("room")
             if Rm:                                           # issue 211 round 4
                 w("  第二级可挪的地 / 电源过孔（挡着低优先级球的出路或最后的孔位）%d 个，挪了的：%s；贴着通道、只按打孔出的低优先级球：%s" % (
