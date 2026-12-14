@@ -3700,24 +3700,6 @@ def _neck_low(B, raw):
     return out
 
 
-def power_level(B):
-    """Issue 243, [solve] levels = "three": the high-priority balls of level 2 (the power level), from the data: the
-    balls of the [[plane]] nets and the ground (kind "plane"), the balls of a [[track]] entry with width, and the balls an
-    in-field part's rail pad connects to (its entry's `balls`, else every ball of its rail net; a part that returns on a
-    plane net (ret) its return net's balls too), a signal or via-only ball among them as well (DDR_VREFOUT, DDR_RZQ,
-    HDMI_TX_REXT ...). A low-priority ball stays in level 3. -> {ball}."""
-    nets, named = set(), set()
-    for p in getattr(B, "cap_parts", None) or ():
-        if p.get("balls"):
-            named |= set(p["balls"])
-        else:
-            nets.add(p["rail"])
-        if p.get("ret"):
-            nets.add(p["gnd"])
-    return {n for n, b in B.balls.items() if b.kind in data.MOVERS + ("plane",) and b.kind != "low"
-            and (b.kind == "plane" or (b.kind == "track" and b.width is not None) or n in named or (b.net and b.net in nets))}
-
-
 def _tally(i0):
     """Issue 243: the solves since SOLVES[i0]: their number, those at their time limit, seconds, the largest model."""
     S = SOLVES[i0:]
@@ -3727,7 +3709,7 @@ def _tally(i0):
 
 
 def _level_one(P, B, share_mode, limit, capacity, two):
-    """Issue 243, level 1: the high-priority balls not in `two` (power_level) alone, as _high solves them (the count,
+    """Issue 243, level 1: the high-priority balls not in `two` (data.power_level) alone, as _high solves them (the count,
     then the costs), the balls of `two` and the low-priority balls pads and nothing more (kind "nc"), no part, no lane,
     no small level. -> (raw, its record); B as before but for what _high resets."""
     saved = {n: B.balls[n].kind for n in two}
@@ -3771,7 +3753,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     three = P.solve.get("levels", "two") == "three"
     levels = None
     if three:
-        two = power_level(B)
+        two = data.power_level(B)
         one = sorted((n for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low" and n not in two),
                      key=lambda n: (len(n), n))
         is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
