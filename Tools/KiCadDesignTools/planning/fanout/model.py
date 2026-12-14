@@ -4408,6 +4408,8 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                                      least=dict(largs, keep=True) if by_cost else largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
+            if P.solve.get("least_dominated") and "vars" in info3:         # issue 244, item 1: the model's size
+                least["size"] = {k: info3.get(k, info3.get(k.split("_")[0])) for k in ("vars", "cons", "vars_solved", "cons_solved")}
             if skip:
                 least["status"] = "full solve skipped"
             elif use and raw3 is None and info3["status"] == 1 and P.solve.get("least_full") == "once":
@@ -4481,7 +4483,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         res["least"] = least
         if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
             B.__dict__.setdefault("_least_log", []).append(
-                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows", "free") if k in least})
+                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows", "free", "size") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -4569,7 +4571,7 @@ def _least_free(P, B, meta, out0, raw2, move, lows, largs, limit):
     plane vias the level may move) is read from the bounds. A round is kept when its objective (_least_value) is lower;
     a pass over every ball with an excess that kept nothing ends it; all within `limit` seconds. -> (raw in the cost
     solve's form or None when nothing improved, record: per round the balls, status, seconds, value before / after)."""
-    M, opts, decode = meta["M"], meta["opts"], meta["decode"]
+    M, opts = meta["M"], meta["opts"]
     t_end = time.time() + float(limit)
     lb0, ub0, obj = list(M.lb), list(M.ub), M.obj
     balls = sorted((n for n, op in opts.items() if any(lb0[v] < ub0[v] for v, _ in op)), key=lanes._key)
@@ -4645,7 +4647,6 @@ def _least_free(P, B, meta, out0, raw2, move, lows, largs, limit):
             x, inf_ = M.solve(min(left, max(LEAST_WIN_MIN, float(limit) / 4)), P.solve["seed"], P.solve["threads"], meta["gap"])
             rec_ = {"balls": len(free), "by_cost": len(top), "status": inf_["status"], "seconds": inf_["seconds"], "before": round(val, 3)}
             if x is not None:
-                decode(x, inf_)
                 new = {n: next((v for v, _ in opts[n] if x[v] > 0.5), None) for n in balls}
                 v2 = _least_value(B, low_raw(new), largs, lows)
                 rec_["after"] = round(v2, 3)
