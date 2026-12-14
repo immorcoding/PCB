@@ -41,7 +41,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
     lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
                                      # required ones only (the others are tracks like any other, widened at the end as
-                                     # without lanes), "all" every small supply (trial only: K244-K248)
+                                     # without lanes), "all" every small supply (trial only: K244-K248); "sites"
+                                     # (issue 238, trial) planned as "all", but only the must groups' lanes are fixed:
+                                     # the other balls stay best-effort tracks and only the via sites their planned
+                                     # lanes keep free (within lane_sites) are closed to every via afterwards (K333)
+    lane_sites = "all"               # (issue 238, with lanes = "sites") which of those sites: "all"; "shared" the
+                                     # ones at least two planned lanes keep free; a number K: whole corridors (runs
+                                     # of adjacent such sites) reaching the field's edge first, then by lanes served
+                                     # per site, as long as the total stays within K (lanes.reserve)
+    lane_sites_window = "open"       # (issue 238) in the window step (small_window "C") the reserved sites are ordinary
+                                     # empty sites inside a window ("open": the window's own model decides; outside the
+                                     # windows they stay reserved), or stay closed there too ("closed")
+    lane_layers = []                 # (issue 238, with lanes = "sites") the layers the best-effort groups are planned
+                                     # on (their lanes are not fixed: the assignment keeps the [[track]] entries' own
+                                     # layers); absent or empty: the entries' own. A layer the BGA does not route on
+                                     # (a power layer no [[track]] entry names) is left out
     neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -785,7 +799,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "route_time": None,                                                            # issue 196 follow-up
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
-         "lanes": "must",                                                               # issue 211
+         "lanes": "must", "lane_sites": "all", "lane_layers": [], "lane_sites_window": "open",   # issue 211; 238
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
@@ -1530,8 +1544,16 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if P.solve["lanes"] not in ("must", "all"):             # issue 211
-        raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    if P.solve["lanes"] not in ("must", "all", "sites"):    # issue 211; issue 238 "sites"
+        raise FanError("%s: [solve] lanes = %r (\"must\", \"all\" or \"sites\")" % (fan_path, P.solve["lanes"]))
+    ll_ = P.solve["lane_layers"]                             # issue 238
+    if not isinstance(ll_, list) or not all(isinstance(x, str) for x in ll_):
+        raise FanError("%s: [solve] lane_layers = %r (a list of layer names)" % (fan_path, ll_))
+    if P.solve["lane_sites_window"] not in ("open", "closed"):      # issue 238
+        raise FanError("%s: [solve] lane_sites_window = %r (\"open\" or \"closed\")" % (fan_path, P.solve["lane_sites_window"]))
+    ls_ = P.solve["lane_sites"]                              # issue 238
+    if not (ls_ in ("all", "shared") or (isinstance(ls_, int) and not isinstance(ls_, bool) and ls_ >= 0)):
+        raise FanError("%s: [solve] lane_sites = %r (\"all\", \"shared\" or a whole number of sites)" % (fan_path, ls_))
     nr_ = P.solve["neck_rounds"]                             # issue 204 part two
     if isinstance(nr_, bool) or not isinstance(nr_, int) or nr_ < 0:
         raise FanError("%s: [solve] neck_rounds = %r (an integer >= 0: the neck guard's solves after the first)" % (fan_path, nr_))

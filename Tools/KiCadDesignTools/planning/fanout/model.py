@@ -4637,7 +4637,7 @@ def _lanes_first(P, B, share, limit, out):
     # the back-side parts placed once without lanes: the via sites that placement uses are dear to a lane (it goes round
     # them or passes them thin), a small supply's via where its part's stands
     C, demand, parts0 = getattr(B, "cap_cands", None), {}, None
-    if C is not None and (P.solve["lanes"] == "all" or P.caps.get("first")):   # ("must": the few required lanes are laid
+    if C is not None and (P.solve["lanes"] in ("all", "sites") or P.caps.get("first")):   # ("must": the few required lanes are laid
         t_d = time.time()                                    # without it; issue 204, [caps] first: with it, and kept)
         _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))
         chosen_d = pinfo_d.get("caps", [])
@@ -4649,6 +4649,9 @@ def _lanes_first(P, B, share, limit, out):
     res = lanes.plan(P, B, lows=lows_, demand=demand)
     _say("planned: %s" % {k: res["record"][k] for k in ("planned", "tracks", "share")})
     fix, R = res["fix"], res["record"]
+    if P.solve["lanes"] == "sites":                          # issue 238: only the must lanes fixed, the others' free sites
+        lanes.reserve(P, B, fix, R)
+        _say("reserved: %s" % {k: R["reserved"][k] for k in ("budget", "planned", "kept", "shared", "layers2", "starved")})
     B._lane_record = R
     rec = {"status": 0, "message": "lanes", "seconds": R["seconds"], "vars": 0, "cons": 0, "lanes": R,
            "must": sum(1 for b in B.balls.values() if b.small and b.must)}

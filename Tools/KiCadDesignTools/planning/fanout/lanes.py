@@ -37,7 +37,8 @@ via, "via" the joiner's track to the lead's via), in the order must first, the w
 
 -> plan(): {"fix": what the later solves keep (model.py B._small: per ball site, layer, nodes, thin, join; the
 lattice points and join strips closed to other tracks; "free": the via sites no via may take), "record": the product's
-`small_first.lanes` (JSON)}. The assignment's count with the plan fixed is model.py's (`_lanes_level`): a group whose
+`small_first.lanes` (JSON)}. Issue 238, [solve] lanes = "sites" (trial): planned as "all", then `reserve` releases the
+best-effort groups and keeps only the sites their lanes kept free (budget [solve] lane_sites) in "free" (K333). The assignment's count with the plan fixed is model.py's (`_lanes_level`): a group whose
 lane costs a ball its way out is released there (`release`).
 """
 import collections, heapq, math, time
@@ -320,7 +321,11 @@ class Planner:
         self.groups = self._groups()
         self.group_of = {n: g for g in self.groups for n in g["balls"]}
         # [solve] lanes: the groups laid ("must": the required ones; the others stay tracks like any other, and keep a way)
-        self.todo = [g for g in self.groups if g["must"] or P.solve.get("lanes", "must") == "all"]
+        self.todo = [g for g in self.groups if g["must"] or P.solve.get("lanes", "must") in ("all", "sites")]     # 238: "sites"
+        # issue 238: with lanes = "sites" the best-effort groups may be planned on [solve] lane_layers (their lanes are
+        # not fixed, only the sites they keep free: the assignment keeps the entries' own layers)
+        self.lane_layers = [L for L in (P.solve.get("lane_layers") or ()) if L in self.nodes] \
+            if P.solve.get("lanes", "must") == "sites" else []
         from Tools.KiCadDesignTools.planning.fanout import neck
         self.pinch_t = collections.defaultdict(set)          # site -> the nets whose way out a via there pinches
         for (net_, s_), ts in neck.pinches(B).items():
@@ -329,6 +334,11 @@ class Planner:
         lows_ = set(lows)
         self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
+
+    def lay(self, n):
+        """The layers ball n is planned on: its own, or (issue 238, lanes = "sites", a best-effort ball) lane_layers."""
+        b = self.B.balls[n]
+        return list(self.lane_layers) if self.lane_layers and b.small and not b.must else list(b.layers)
 
     # ---- groups
     def _groups(self):
@@ -372,8 +382,8 @@ class Planner:
             for kind, lead, joiner, sl, sj in g["joins"]:
                 if not (site_ok(lead, sl) and site_ok(joiner, sj)):
                     continue
-                for L in B.balls[lead].layers:
-                    if L not in B.balls[joiner].layers or L == B.pad_layer:
+                for L in self.lay(lead):
+                    if L not in self.lay(joiner) or L == B.pad_layer:
                         continue
                     o = {"lead": lead, "joiner": joiner, "kind": kind, "sites": [sl] if kind == "ball" else [sl, sj], "layer": L,
                          "strip": None, "skip": ()}
@@ -393,7 +403,7 @@ class Planner:
         n = part or g["balls"][0]
         b = B.balls[n]
         sites = [s for s in b.sites if site_ok(n, s)]
-        for L in b.layers:
+        for L in self.lay(n):
             if L == B.pad_layer:
                 continue
             for s in sites:
@@ -615,7 +625,8 @@ class Planner:
                 block = set()
                 for n in lost:
                     b_ = B.balls[n]
-                    feeds = {q for L_ in b_.layers if L_ != B.pad_layer for s_ in b_.sites for q in B.feed(L_, s_)}
+                    feeds = {q for L_ in (self.lay(n) if b_.small else b_.layers) if L_ != B.pad_layer for s_ in b_.sites
+                             for q in B.feed(L_, s_)}
                     if not b_.small:                         # (another ball: the lattice points round it too)
                         feeds |= {q for q in r["nodes"] if max(abs(q[0] - b_.c), abs(q[1] - b_.r)) <= 1}
                     block |= {("node", q) for q in r["nodes"] if q in feeds} | {s_ for s_ in sites if s_ in b_.sites}
@@ -1056,6 +1067,7 @@ def _refree(fix, record):
                 for w_, b_ in zip(ln["wide"], ln["beside"]):
                     if w_:
                         keep |= {tuple(s) for s in b_}
+    keep |= {tuple(s) for s in fix.get("reserved", ())}      # issue 238: lanes = "sites", the sites kept for the others
     fix["free"] = keep
     record["free"] = sorted((list(s) for s in keep), key=lambda s: (len(s), s))
 
@@ -1114,6 +1126,92 @@ def release(fix, record, group, by, why):
             g["released"] = True
     record["released"].append({"balls": balls, "by": by, "why": why})
     return balls
+
+
+def _site_pos(B, s):
+    return B.via_xy(tuple(s))
+
+
+def reserve(P, B, fix, record):
+    """Issue 238, [solve] lanes = "sites" (trial): the plan was laid for every group (as "all"); here the best-effort
+    groups are taken out again (`release`: their balls are tracks like any other, their starts fixed nowhere) and only
+    the via sites their lanes kept free stay closed to every via (fix["reserved"], joined into fix["free"] by _refree,
+    so the placing model, the counts, the paths and the window step all keep them empty). Which of them, by [solve]
+    lane_sites: "all"; "shared" (kept free by two planned lanes or more, the must lanes counted); K (a number): the
+    corridors (runs of such sites, neighbours at most one pitch apart) that reach the field's edge (a site in the
+    outermost two rows of sites) first, then by planned lanes per site, then the larger, each whole and only while the
+    total stays within K. The must lanes' own free sites are kept anyway and not counted. record["reserved"]: the
+    budget, the sites (position, the planned lanes that wanted each and their layers, corridor), the corridors (sites,
+    lanes per site, edge, kept), "starved": balls that need a via and have no site left outside fix["free"] (the
+    planner's guard should leave none). -> the reserved sites."""
+    budget = P.solve.get("lane_sites", "all")
+    users = collections.defaultdict(set)                     # site -> {(lead, layer)} of every planned lane
+    must_free = set()
+    for g in record["groups"]:
+        for ln in g["lanes"]:
+            for s in ln["free"]:
+                users[tuple(s)].add((ln["lead"], ln["layer"]))
+                if g["must"]:
+                    must_free.add(tuple(s))
+    cand = sorted((s for s in users if s not in must_free), key=lambda s: (len(s), s))
+    # corridors: runs of the candidate sites, neighbours at most one pitch apart
+    pos = {s: _site_pos(B, s) for s in cand}
+    pitch = max(B.px, B.py)
+    par = {s: s for s in cand}
+
+    def root(s):
+        while par[s] != s:
+            par[s] = par[par[s]]
+            s = par[s]
+        return s
+    for i, a in enumerate(cand):
+        for b in cand[i + 1:]:
+            if math.dist(pos[a], pos[b]) <= pitch * 1.02:
+                par[root(a)] = root(b)
+    comp = collections.defaultdict(list)
+    for s in cand:
+        comp[root(s)].append(s)
+    half = min(B.ncol * B.px, B.nrow * B.py) / 2.0
+    edge = lambda s: max(abs(pos[s][0]), abs(pos[s][1])) >= half - pitch - 1e-6
+    cors = []
+    for ss in comp.values():
+        ss = sorted(ss, key=lambda s: (len(s), s))
+        cors.append({"sites": ss, "size": len(ss), "lanes_per_site": round(sum(len({l for l, _ in users[s]}) for s in ss) / len(ss), 3),
+                     "edge": any(edge(s) for s in ss)})
+    cors.sort(key=lambda c: (not c["edge"], -c["lanes_per_site"], -c["size"], c["sites"][0]))
+    if budget == "all":
+        keep = set(cand)
+    elif budget == "shared":
+        keep = {s for s in cand if len({l for l, _ in users[s]}) >= 2}
+    else:
+        keep, n = set(), 0
+        for c in cors:
+            if n + c["size"] <= budget:
+                keep |= set(c["sites"])
+                n += c["size"]
+    for k, c in enumerate(cors):
+        c["id"] = k
+        c["kept"] = sum(1 for s in c["sites"] if s in keep)
+    cor_of = {s: c["id"] for c in cors for s in c["sites"]}
+    for gid in sorted({fix["groups"][n] for n in fix["groups"] if not B.balls[n].must}):
+        release(fix, record, gid, [], "lanes = \"sites\": its lane not fixed, only the sites it keeps free (issue 238)")
+    fix["reserved"] = set(keep)
+    _refree(fix, record)
+    free = fix["free"]
+    starved = []
+    for n, b in sorted(B.balls.items()):
+        if b.kind in ("plane", "track", "via") or (b.kind in ("signal", "low") and needs_via(B, b)):
+            if b.sites and all(tuple(s) in free for s in b.sites):
+                starved.append(n)
+    record["reserved"] = {
+        "budget": budget, "planned": len(cand), "kept": len(keep), "must_free": len(must_free),
+        "shared": sum(1 for s in keep if len({l for l, _ in users[s]}) >= 2),
+        "layers2": sum(1 for s in keep if len({L for _, L in users[s]}) >= 2),
+        "sites": [{"site": list(s), "pos": [round(pos[s][0], 4), round(pos[s][1], 4)], "kept": s in keep, "corridor": cor_of[s],
+                   "lanes": sorted({l for l, _ in users[s]}, key=_key), "layers": sorted({L for _, L in users[s]})} for s in cand],
+        "corridors": [dict(c, sites=[list(s) for s in c["sites"]]) for c in cors],
+        "starved": starved}
+    return keep
 
 
 ALTS = 3              # issue 229: the layouts per group the placing model may choose among (the plan's first)
@@ -1291,6 +1389,12 @@ def lines(R):
     pct = lambda v: "-" if v is None else "%.1f %%" % (100 * v)
     out.append("通道规划（small_first = \"lanes\"）：%d 球，定下 %d 球、%d 根线；清空的孔位 %d 个；预计 ≥ 档宽的长度 必保 %s / 尽量 %s / 合计 %s；%s s" % (
         R["balls"], R["planned"], R["tracks"], len(R["free"]), pct(sh["must"]), pct(sh["best"]), pct(sh["all"]), R["seconds"]))
+    if R.get("reserved"):                                    # issue 238
+        rv = R["reserved"]
+        out.append("  只留孔位（lanes = \"sites\"，预算 %s）：规划要空的 %d 个里留 %d 个（两条以上共用 %d、两层以上 %d），走廊 %d 条留了 %d 条；"
+                   "必保自己的 %d 个另算；没有孔位可用的球 %s" % (rv["budget"], rv["planned"], rv["kept"], rv["shared"], rv["layers2"],
+                                                    len(rv["corridors"]), sum(1 for c in rv["corridors"] if c["kept"]), rv["must_free"],
+                                                    "、".join(rv["starved"]) or "无"))
     for g in R["groups"]:
         for ln in g["lanes"]:
             out.append("  %s%s %s %g%s：%s 孔位 (%s) 朝 %s，%d 步%s，贴空球位 %d 步，清空 %d 个，代价 %g" % (

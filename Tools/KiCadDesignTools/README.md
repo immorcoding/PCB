@@ -150,6 +150,23 @@ parts' placing, the back-off rounds and the paths see only those (`Ball.layers`;
 check accepts a fixed small supply on them. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
+Issue 238 (trial, `[solve] lanes = "sites"`, off by default): the lane planner lays every small supply as for `"all"`,
+but only the must groups' lanes are fixed; the other groups are released at once (their balls best-effort tracks, no
+start of theirs fixed anywhere: K333) and only the via sites their planned lanes kept free stay closed to every via
+(`lanes.reserve`, `fix["reserved"]` joined into the lanes' `free`, so the placing model, the counts, the paths and the
+window step keep them empty). `[solve] lane_sites` budgets them: `"all"`; `"shared"` (kept free by two planned lanes or
+more); a number K (whole corridors, runs of adjacent reserved sites, those reaching the field's edge first, then by
+planned lanes per site, while the total stays within K; the must lanes' own free sites are kept and not counted). The
+product's `small_first.level.lanes.reserved` lists the sites (the planned lanes and layers that wanted each, corridor),
+the corridors and the balls left without a site (`starved`, none by the planner's guard); the geometry product's
+`reserved_use` what is drawn beside each kept site per layer (net, width; via radius + w / 2 + clearance).
+`[solve] lane_layers` (with `"sites"`): the layers the best-effort groups are planned on, while the assignment keeps the
+`[[track]]` entries' own (opening layers to the assignment itself made its low-priority count harder, issue 235 step 8).
+`[solve] lane_sites_window` (default `"open"`): inside a window of the window step the reserved sites are ordinary empty
+sites (the user: nothing inside a window is fixed; outside the windows they stay reserved); `"closed"` keeps them closed
+there too (the first S-all run). Trial result (K334): every budget lost low-priority balls and pairs beside the reserved
+corridors against the same run without them, the 0.2 share before the window did not change, after it it varied with the
+window step's keep rule more than with the budget; the mode stays off by default.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

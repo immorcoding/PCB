@@ -288,7 +288,12 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         elif B.tie_keep:
             for s in k:
                 tie_off[tuple(s)].add(B.balls[p].net)
-    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
+    sfree = set(tuple(s) for s in (sfix.get("free") or ()))
+    if P.solve.get("lane_sites_window", "open") == "open" and sfix.get("reserved"):
+        # issue 238: the best-effort groups' reserved sites are ordinary empty sites inside a window (the user: nothing
+        # inside a window is fixed); outside the window nothing moves, so they stay reserved there
+        sfree -= set(tuple(s) for s in sfix["reserved"])
+    banned = sfree | set(model.lane_mids(B, dict(sfix, free=sfree)))
     pblocks = sorted((getattr(B, "pad_blocks", None) or {}).items())
     must_v = {(tuple(k[0]), k[1]) for k in cfx["must"]}
 
