@@ -172,7 +172,9 @@ leaves more room (a `<=` row: coefficient no smaller, `>=`: no larger, equality 
 equal ones the later; exact (any solution with the dropped one swaps to the other, no worse). The test reads the
 model's rows and nothing else: a new resource kind (a lane indicator, a room row) enters it by being a row or a
 variable of the model that the options touch; an option that differs from a cheaper one in such a row is kept.
-`[solve] least_free = "cost"` (with `least_at_limit = "use"`; `"squares"`, the default, is issue 241's 2 x 2 squares):
+`[solve] least_free` (with `least_at_limit = "use"`) picks how a cost solve with no solution in its time goes on from
+the count solution: `"squares"` (the default, issue 241's position squares; `least_squares` sets the grid, 2 x 2 when
+absent), `"cost"` (below) or `"both"` (the squares, then the rounds by cost in what is left of the limit). With "cost"
 a cost solve with no solution in its time goes on from the count solution of the same call in rounds on that one model
 (`model._least_free`: only bounds change, rows and objective as built), each freeing `least_free_balls` (default 24)
 balls furthest above their own cheapest option and up to twice as many balls that hold what those cheaper options need,
@@ -183,7 +185,9 @@ is in and the rows of the variables those rows tie to it (its via, its first tra
 variable of those rows. Which balls may move (low-priority balls; plane vias where the level lets them move) comes from
 the bounds, not from a list. `[solve] least_full = "once"`: after one whole cost solve of a BGA found nothing in its
 time, its later calls go straight to the rounds. An objective bound for HiGHS (the count solution's objective as an
-upper bound) is not done: scipy 1.13's HiGHS 1.2 ignores `objective_bound` (K338). Benchmark `tests/fanout_prune`.
+upper bound) is not done: scipy 1.13's HiGHS 1.2 ignores `objective_bound` (and `mip_abs_gap`, K338). RK3568 dump
+(K338): no option dominated; squares 58967 -> 28202 in 192 s, by cost 28456 in 360 s, both 28202: the squares stay the
+default. Benchmark `tests/fanout_prune`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
