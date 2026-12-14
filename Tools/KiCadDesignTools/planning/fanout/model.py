@@ -2828,13 +2828,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if x is None:
             return None, info
         return decode(x, info), info
-    if capacity and not ph_room and P.solve.get("count_gap") == "relative":
-        # issue 244 (K338): scipy's HiGHS 1.2 ignores mip_abs_gap, so "stop within half a ball" (gap above) never acted;
-        # the same stop as a relative gap: HiGHS stops when (bound - incumbent) <= rel * |incumbent|, and |incumbent| is
-        # at most every ball out (W each) plus the via-need gains, so rel = 0.5 W / that never stops with more than
-        # half a ball open (it may stop a little later than the absolute gap would)
-        nb = {n for n in t} | {n for (n, s, L) in z} | {n for (n, s) in o}
-        M.rel_gap = 0.5 * W / (W * len(nb) + VNEED_GAIN * W * len(nb & set(vneed)))
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
     if x is None:
