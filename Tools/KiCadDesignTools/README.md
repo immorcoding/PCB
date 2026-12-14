@@ -153,6 +153,18 @@ check accepts on them the lines of a kept window (laid at 0.2 or released, issue
 only. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
+Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
+(`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
+never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
+low-priority count with every low-priority ball and moved plane via pinned there has a solution with the same number out
+(`model._least_check`); a solve with no solution in its time is solved again square by square (2 x 2) from the count
+solution of the same call, the rest pinned, within the solve's limit, each square kept when the objective drops
+(`model._least_windows`: the same rows and objective; HiGHS 1.2 through scipy takes no starting point, so this is how
+the count solution, a point of the model, reaches it); no later call is skipped after a time limit. The product's
+`solve.low.least_log` lists every cost solve (status, seconds, the objective of the count solution and of the one kept,
+the gain, the check, the squares). RK3568 copy (K336): low-priority vias 125 -> 112, in rings 1-2 20 -> 3, on L4 35 ->
+27, counts, parts and products as without; `[solve] least_nodes` (HiGHS's node limit) is for benchmarks. Benchmark
+`tests/fanout_least` (a worker that reports the cost solves at their time limit, without a solution, or within the gap).
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
