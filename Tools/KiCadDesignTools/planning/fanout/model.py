@@ -217,7 +217,8 @@ empty position's centre may run one step more alone (data.pair_steps) and no tra
 lattice point (_pair_units `centres`). The placing model's supply step is solved again without HiGHS's presolve when
 that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE); the "local" back-off's budget counts
 from the end of the first placing model; a least solve that ended at its time limit unkept is not repeated in the cells
-rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
+rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths
+(issue 244: and before each low-priority cost solve, "least").
 """
 import copy
 import collections, itertools, json, math, os, re, sys, time, warnings
@@ -4277,6 +4278,8 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         if getattr(B, "_least_dead", False) and not use:  # issue 228: an earlier one of this BGA ran out of time unkept
             least["status"] = "skipped: the first one ended at its time limit and was not kept"
         elif raw2 is not None and (info["status"] == 0 or after):
+            _dump(B, "least", raw=raw, rec=rec, kept=kept, limit=limit, fixed=fixed, raw2=raw2, info=info, move=move,
+                  starved=starved, got=got, lows=lows, largs=largs, out0=out0)   # issue 244: offline replays of this solve
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, least=largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
