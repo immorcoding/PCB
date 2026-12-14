@@ -105,7 +105,12 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               and an objective of its own, each low-priority via 1 + (the largest layer cost x low-priority balls), each
               low-priority ball on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
               At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
-              which and the before / after numbers.
+              which and the before / after numbers. Issue 241, [solve] least_at_limit = "use": a solution found by the
+              time limit is used once _least_check (the low-priority count with every low-priority ball and moved
+              plane via pinned there) has the same number out, and no later call is skipped after a time limit
+              (B._least_dead is not set); every call's record (status, the objective of the count solution and of
+              the one kept, _least_value) goes to the result's low "least_log". [solve] least_nodes: HiGHS's node
+              limit for this solve (benchmarks).
 
 Issue 169, only with the new keys:
   [cost] tie_gain  a tie (orthogonal, and diagonal with plane_via) need not feed a ball (`_policy(free=True)`, in the
