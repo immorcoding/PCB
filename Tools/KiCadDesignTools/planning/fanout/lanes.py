@@ -102,9 +102,16 @@ class Guard:
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
         f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls, decided: no demand,
-        for n in sorted(B.balls, key=_key):                              # their vias stand (below)
+        f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # their vias stand (below); round 2 (B,
+        for n in sorted(B.balls, key=_key):                                    # "site"): a via at any of its sites
             b = B.balls[n]
             kind = "low" if n in lows else b.kind
+            if f1_site and n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
+                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s))
+                self.sites_of[n] = (self.cands["b", n], 1.0)
+                for s in self.cands["b", n]:
+                    self.want[s] += 1.0
+                continue
             if kind == "nc" or not b.sites or n in f1:
                 continue
             cs = tuple(s for s in b.sites if ok(b, s))
@@ -138,7 +145,7 @@ class Guard:
             ins = tuple(s for s in cs if len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])) if pb and pb.get("vias") else ()
             for i in range(k):
                 self.cands["n", net, i] = ins if i < (pb["vias"] if ins else 0) else cs
-        v1 = {tuple(r["site"]): n for n, r in sorted(f1.items()) if r and r.get("site") is not None}
+        v1 = {} if f1_site else {tuple(r["site"]): n for n, r in sorted(f1.items()) if r and r.get("site") is not None}
         for s, n in sorted(v1.items(), key=lambda kv: (len(kv[0]), kv[0])):     # issue 243: level 1's vias
             self.taken[s] = "%s (level 1)" % n
             self.gone.add(s)

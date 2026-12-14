@@ -1746,11 +1746,14 @@ def _report_more(w, P, B, D):
             x["solves"], x["at_limit"], x["largest"]["vars"], x["largest"]["cons"])
         w("三级求解（[solve] levels = \"three\"）：")
         if "1" in Lv:
-            w("  第 1 级 高优先级信号：%d 球，引出 %d；%.0f s，%s" % (Lv["1"]["balls"], Lv["1"]["out"], Lv["1"]["seconds"], big(Lv["1"])))
+            w("  第 1 级 高优先级信号（[solve] level1 = %s）：%d 球，引出 %d（同解的电源级球 %d，有过孔或引出 %d，不保留）；%.0f s，%s" % (
+                Lv["1"].get("mode", "pin"), Lv["1"]["balls"], Lv["1"]["out"], Lv["1"].get("power", 0), Lv["1"].get("power_out", 0),
+                Lv["1"]["seconds"], big(Lv["1"])))
         if "2" in Lv:
             w("  第 2 级 电源（含带器件的球）：%d 球，有过孔或引出 %d；第 1 级的球之后仍引出 %d%s；%.0f s，%s" % (
                 Lv["2"]["balls"], Lv["2"]["out"], Lv["2"]["level1_out"],
-                "（少了 %s）" % " ".join(Lv["2"]["level1_lost"]) if Lv["2"]["level1_lost"] else "",
+                ("（少了 %s）" % " ".join(Lv["2"]["level1_lost"]) if Lv["2"]["level1_lost"] else "") +
+                ("（换了孔位 %s）" % " ".join(Lv["2"]["level1_moved"]) if Lv["2"].get("level1_moved") else ""),
                 Lv["2"]["seconds"], big(Lv["2"])))
         if "3" in Lv:
             w("  第 3 级 低优先级：%d 球，引出 %d；%.0f s，%s" % (Lv["3"]["balls"], Lv["3"]["out"], Lv["3"]["seconds"], big(Lv["3"])))

@@ -420,7 +420,14 @@ def cost_bound(P, B):
     if units_:                                               # issue 178: a wide = "unit" ball that leaves narrow, its
         total += sum(P.cost["thin"] + (k - 1) * P.cost["length"] * span for k in units_)    # path's length k times
     total += corridor_bound(P, B, P.cost.get("corridor", 0.0))      # issue 226
+    F1 = getattr(B, "_fix1", None) or {}
+    if F1.get("mode") == "site":                             # issue 243 (round 2, B): a level-1 ball on another site
+        total += LEVEL1_MOVE * len(F1["balls"])
     return total
+
+
+LEVEL1_MOVE = 100.0   # issue 243 ([solve] level1 = "site"): [cost] units per level-1 ball on another via site in level 2
+                      # (above via, tied, plane_via, share; below split, thin, edge_site and a ball out)
 
 
 def lane_mids(B, fix):
@@ -1577,9 +1584,17 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed else -INF, 1.0)
     f1v = set()                                              # issue 243: level 1's vias stand (a variable fixed at 1 in
-    for n in sorted(f1, key=lambda n: (len(n), n)):          # wv: the one-sided channels, the necks and the parts'
-        r = f1[n] or {}                                      # closed sites see their net)
-        if r.get("site") is not None:
+    f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # wv: the one-sided channels, the necks and
+    for n in sorted(f1, key=lambda n: (len(n), n)):                        # the parts' closed sites see their net)
+        r = f1[n] or {}
+        if r.get("site") is not None and f1_site:            # round 2 (B): a via at one of its sites, any
+            row = []
+            for s in B.balls[n].sites:
+                wv[n, s] = M.var(integer=True)
+                row.append((wv[n, s], 1.0))
+                site_terms[s].append((wv[n, s], 1.0))
+            M.con(row, 1.0, 1.0)
+        elif r.get("site") is not None:
             s = tuple(r["site"])
             wv[n, s] = M.var(lb=1.0, ub=1.0, integer=True)
             site_terms[s].append((wv[n, s], 1.0))
@@ -2605,15 +2620,23 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if F1:                                                   # issue 243: a level-1 ball leaves as level 1 left it or not
         site1 = lambda n: tuple(F1[n]["site"]) if F1.get(n) and F1[n].get("site") is not None else None    # at all (a
         layer1 = lambda n: F1[n].get("layer") if F1.get(n) else None        # loss shows in the count; never infeasible)
+        moves = B._fix1.get("mode") == "site"                # round 2 (B): another site of its own, the layer held, at
+        mv = 0.0 if capacity else LEVEL1_MOVE                # LEVEL1_MOVE in the solves with the costs
         for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
             if n in F1 and site1(n) != s:
-                M.ub[var] = 0.0
+                if moves and site1(n) is not None:
+                    M.gain(var, -mv)
+                else:
+                    M.ub[var] = 0.0
         for n, var in t.items():
             if n in F1 and layer1(n) != pad:
                 M.ub[var] = 0.0
         for (n, s, L), var in z.items():
             if n in F1 and not (site1(n) == s and layer1(n) == L):
-                M.ub[var] = 0.0
+                if moves and layer1(n) == L and site1(n) is not None:
+                    M.gain(var, -mv)
+                else:
+                    M.ub[var] = 0.0
 
     if fixed is not None:                                    # issue 156: the high-priority balls as the first level left them
         F = fixed["balls"]
@@ -3727,20 +3750,17 @@ def _tally(i0):
             "solve_seconds": round(sum(s["seconds"] for s in S), 1), "largest": {"vars": big["vars"], "cons": big["cons"]}}
 
 
-def _level_one(P, B, share_mode, limit, capacity, two):
-    """Issue 243, level 1: the high-priority balls not in `two` (data.power_level) alone, as _high solves them (the count,
-    then the costs), the balls of `two` and the low-priority balls pads and nothing more (kind "nc"), no part, no lane,
-    no small level. -> (raw, its record); B as before but for what _high resets."""
-    saved = {n: B.balls[n].kind for n in two}
+def _level_one(P, B, share_mode, limit, capacity):
+    """Issue 243, level 1 (round 2): the high-priority balls as _high solves them (the count, then the costs), the supply,
+    ground and small-supply balls' vias with them as that model has them (mandatory as there), the low-priority balls
+    pads; no part, no lane, no small level. Of its result only the level-1 balls' (the signals') sites and layers are
+    kept by the caller; its power vias are decided again in level 2. -> (raw, its record); B as before but for what
+    _high resets."""
     keep = {k: getattr(B, k, None) for k in ("cap_cands", "small_first", "_low_names")}
-    for n in two:
-        B.balls[n].kind = "nc"
     B.cap_cands, B.small_first, B._low_names = None, False, []
     try:
         raw, rec, _ = _high(P, B, share_mode, limit, capacity)
     finally:
-        for n, k in saved.items():
-            B.balls[n].kind = k
         for k, v in keep.items():
             setattr(B, k, v)
     B.cap_fix, B._small = None, None
@@ -3783,10 +3803,12 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     try:
         if three:                                            # issue 243: level 1, then level 2 with it fixed
             t1, i1 = time.time(), len(SOLVES)
-            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity, two)
-            B._fix1 = {"balls": {n: raw1.get(n) for n in one}}
+            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
+            B._fix1 = {"balls": {n: raw1.get(n) for n in one}, "mode": P.solve.get("level1", "pin")}
             levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
-                                 "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)}, **_tally(i1))}
+                                 "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
+                                 "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
+                                **_tally(i1))}
             _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
             t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
@@ -3794,6 +3816,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
             lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
             levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
                                 "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
+                                "level1_moved": sorted((n for n in one if is_out(raw, n) and (raw1.get(n) or {}).get("site")
+                                                        != (raw.get(n) or {}).get("site")), key=lambda n: (len(n), n)),
                                 "kept": rec.get("kept"), "seconds": round(time.time() - t2, 1)}, **_tally(i2))
             _say("level 2: %d / %d out, level 1 %d out (%d lost), %.0f s" % (
                 levels["2"]["out"], len(two), levels["2"]["level1_out"], len(lost1), levels["2"]["seconds"]))
