@@ -14,10 +14,13 @@ every other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 1
    squares / cost  the worker of tests/fanout_least reporting every whole cost solve without a solution ("none"): the
              count solution improved in squares (issue 241) and in free sets by cost (model._least_free); the free
              sets end no worse than the squares, the counts as without
+   both      least_free = "both": the squares, then free sets on what they left: no worse than the squares alone
+   squares3  least_squares = 3: nine squares, the counts as without
    once      cost with least_full = "once": the first call's whole solve runs (none found), every later call skips it
              ("full solve skipped, free sets from the count solution used")
    data      least_free = "rings", least_full = "never", least_free_balls = 0, least_free_balls with "squares",
-             least_free = "cost" without least_at_limit = "use", least_dominated = 1: refused
+             least_free = "cost" without least_at_limit = "use", least_dominated = 1, least_squares = 1, least_squares with "cost",
+             least_squares without "use": refused
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, re, shutil, subprocess, sys, tempfile
 
@@ -53,6 +56,8 @@ def main():
                 ("dominated", USE + "least_dominated = true\n", worker, None),
                 ("squares", USE, CASE, "none"),
                 ("cost", USE + 'least_free = "cost"\n', CASE, "none"),
+                ("both", USE + 'least_free = "both"\n', CASE, "none"),
+                ("squares3", USE + "least_squares = 3\n", CASE, "none"),
                 ("once", USE + 'least_free = "cost"\nleast_full = "once"\n', CASE, "none")):
             assign.WORKER = w
             if mode:
@@ -90,6 +95,15 @@ def main():
                                                                           counts(U["use"])))
         got["cost"] = "count %s -> squares %s, free sets %s (%d rounds)" % (
             (ls[0].get("objective") or {}).get("count") if ls else None, ks, kc, len(lc[0].get("free") or []) if lc else 0)
+        lb_, l3 = log("both"), log("squares3")
+        kb = (lb_[0].get("objective") or {}).get("kept") if lb_ else None
+        if not lb_ or lb_[0].get("status") != "time limit, squares and free sets from the count solution used" or kb is None \
+                or ks is None or kb > ks + 1e-6 or len(lb_[0].get("windows") or []) != 4 or counts(U["both"]) != counts(U["use"]):
+            bad.append("both: %s (squares %s)" % (lb_[:1], ks))
+        if not l3 or l3[0].get("status") != "time limit, windows from the count solution used" \
+                or len(l3[0].get("windows") or []) != 9 or counts(U["squares3"]) != counts(U["use"]):
+            bad.append("squares3: %s" % l3[:1])
+        got["both"] = "both %s, 3 x 3 squares %s" % (kb, (l3[0].get("objective") or {}).get("kept") if l3 else None)
         lo_ = log("once")
         if len(lo_) < 2 or lo_[0].get("status") != "time limit, free sets from the count solution used" \
                 or any(g.get("status") != "full solve skipped, free sets from the count solution used" for g in lo_[1:]) \
@@ -100,7 +114,9 @@ def main():
         for name, solve in (("rings", USE + 'least_free = "rings"\n'), ("never", USE + 'least_full = "never"\n'),
                             ("balls 0", USE + 'least_free = "cost"\nleast_free_balls = 0\n'),
                             ("balls squares", USE + "least_free_balls = 10\n"), ("cost without use", 'least_free = "cost"\n'),
-                            ("dominated 1", "least_dominated = 1\n")):
+                            ("dominated 1", "least_dominated = 1\n"), ("squares 1", USE + "least_squares = 1\n"),
+                            ("squares with cost", USE + 'least_free = "cost"\nleast_squares = 3\n'),
+                            ("squares without use", "least_squares = 3\n")):
             try:
                 data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, fan(solve), {}))
                 bad.append("data: %s accepted" % name)
@@ -116,8 +132,8 @@ def main():
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_prune: unit: %s; defaults = without the keys; dominated: %s; %s; once: %s; data %s" % (
-        got["unit"], got["dominated"], got["cost"], got["once"], got["data"]))
+    print("OK fanout_prune: unit: %s; defaults = without the keys; dominated: %s; %s; %s; once: %s; data %s" % (
+        got["unit"], got["dominated"], got["cost"], got["both"], got["once"], got["data"]))
     return 0
 
 
