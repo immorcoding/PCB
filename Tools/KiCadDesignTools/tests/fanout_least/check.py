@@ -13,7 +13,12 @@ a low-priority signal (the RK3568 core board's case: no high-priority signal), [
    discard  written: fan_assign.json byte for byte the product of absent (the times aside)
    use      every cost solve run (none skipped), each "time limit, used" with its check's count the same; the counts
             (balls out, low-priority balls out) those of absent; fewer low-priority vias (the objective's gain > 0)
-   data     least_at_limit = "keep", least_nodes = 0: refused
+   none     use, the whole cost solves without a solution at the time limit (case.py "none"): the count solution solved
+            again square by square (model._least_windows), "time limit, windows from the count solution used" with a
+            gain > 0 for the first, the counts those of absent
+   gap      use with least_gap = 0.001, the whole cost solves stopped within the gap (case.py "gap": proven, the bound
+            10 below): "within gap, used" after the check, the counts those of absent
+   data     least_at_limit = "keep", least_nodes = 0, least_gap = 0.001 without "use", least_gap = 2: refused
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import os, re, shutil, sys, tempfile
 
@@ -38,7 +43,10 @@ def main():
     bad, got, U, texts = [], {}, {}, {}
     try:
         assign.WORKER = "Tools.KiCadDesignTools.tests.fanout_least.case"
-        for name, solve in (("absent", ""), ("discard", 'least_at_limit = "discard"\n'), ("use", 'least_at_limit = "use"\n')):
+        for name, solve, mode in (("absent", "", "limit"), ("discard", 'least_at_limit = "discard"\n', "limit"),
+                                  ("use", 'least_at_limit = "use"\n', "limit"), ("none", 'least_at_limit = "use"\n', "none"),
+                                  ("gap", 'least_at_limit = "use"\nleast_gap = 0.001\n', "gap")):
+            os.environ["FANOUT_LEAST_CASE"] = mode
             d = syn.folder(root, name, ROWS, fan(solve), {})
             code, prod, problems = assign.run(d, quiet=True)
             if code != 0 or problems:
@@ -61,10 +69,18 @@ def main():
         vu = sum(1 for b in U["use"]["balls"].values() if b["kind"] == "low" and b.get("via") and b.get("layer"))
         if cu != ca or vu >= va:
             bad.append("use: out / low out %s (absent %s), low-priority vias %d (absent %d)" % (cu, ca, vu, va))
+        for name, want in (("none", "time limit, windows from the count solution used"), ("gap", "within gap, used")):
+            lg = U[name]["solve"]["low"].get("least_log") or []
+            cn = (U[name]["totals"]["out"], U[name]["totals"].get("low_out"))
+            if not lg or lg[0].get("status") != want or (lg[0].get("objective") or {}).get("gain", 0) <= 0 or cn != ca \
+                    or any(str(g.get("status", "")).startswith("skipped") for g in lg):
+                bad.append("%s: least_log %s, counts %s (absent %s)" % (name, lg, cn, ca))
+            got[name] = "%s (gain %s)" % (lg[0].get("status") if lg else None, (lg[0].get("objective") or {}).get("gain") if lg else None)
         got["use"] = "%d cost solves, all used at the limit (gain %s), out %d, low %d, low-priority vias %d -> %d" % (
             len(log), [(g.get("objective") or {}).get("gain") for g in log], cu[0], cu[1], va, vu)
         refused = 0
-        for name, solve in (("keep", 'least_at_limit = "keep"\n'), ("nodes 0", "least_nodes = 0\n")):
+        for name, solve in (("keep", 'least_at_limit = "keep"\n'), ("nodes 0", "least_nodes = 0\n"),
+                            ("gap without use", "least_gap = 0.001\n"), ("gap 2", 'least_at_limit = "use"\nleast_gap = 2\n')):
             try:
                 data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, fan(solve), {}))
                 bad.append("data: %s accepted" % name)
@@ -73,14 +89,15 @@ def main():
         got["data"] = "%d refused" % refused
     finally:
         assign.WORKER = worker
+        os.environ.pop("FANOUT_LEAST_CASE", None)
         shutil.rmtree(root, ignore_errors=True)
     if bad:
         print("FAIL fanout_least: %d problems" % len(bad))
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_least: absent: the counted assignment kept, later calls skipped; discard = absent; use: %s; data %s" % (
-        got["use"], got["data"]))
+    print("OK fanout_least: absent: the counted assignment kept, later calls skipped; discard = absent; use: %s; none: %s; "
+          "gap: %s; data %s" % (got["use"], got["none"], got["gap"], got["data"]))
     return 0
 
 

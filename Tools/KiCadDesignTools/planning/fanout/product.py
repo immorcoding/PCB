@@ -1906,7 +1906,8 @@ def report(P, prod, problems=()):
             for k_, Lg in enumerate(Ph.get("least_log") or []):   # issue 241: every cost solve, in order
                 ob = Lg.get("objective") or {}
                 w("    代价求解 %d：%s%s；用的是%s；目标值 数量解 %s → 采用的 %s（改善 %s，求解器 %s，下界 %s）%s" % (
-                    k_ + 1, {"optimal": "证明最优", "time limit, used": "撞时限、采用"}.get(Lg.get("status"), Lg.get("status")),
+                    k_ + 1, {"optimal": "证明最优", "time limit, used": "撞时限、采用", "within gap, used": "进到间隙内、采用",
+                              "time limit, windows from the count solution used": "撞时限没解，从数量解分块再解、采用"}.get(Lg.get("status"), Lg.get("status")),
                     "，%.1f s" % Lg["seconds"] if "seconds" in Lg else "",
                     "代价解" if Lg.get("kept") == "least" else "数量解", ob.get("count", "-"), ob.get("kept", "-"), ob.get("gain", "-"),
                     ob.get("solver", "-"), ob.get("bound", "-"), "；丢弃：" + Lg["discarded"] if Lg.get("discarded") else ""))

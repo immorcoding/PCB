@@ -305,7 +305,8 @@ class Lp:
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
         args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
-                {"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
+                {"time_limit": float(limit), "disp": False, "mip_rel_gap": float(getattr(self, "rel_gap", None) or 0.0),   # 241
+                 "mip_abs_gap": float(abs_gap),
                  "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
                  **({"node_limit": int(self.node_limit)} if getattr(self, "node_limit", None) else {})})     # issue 241
         res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
@@ -2688,6 +2689,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
         if P.solve.get("least_nodes") and least.get("fix") is None:     # issue 241: a node limit (benchmarks: a limit
             M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
+        if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
+            M.rel_gap = P.solve["least_gap"]
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
         if x is None:
             return None, info
@@ -4278,19 +4281,29 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
             n3 = sum(1 for n in lows if n in (raw3 or {}))
-            take = raw3 is not None and (info3["status"] == 0 or after) and n3 >= got
-            if use and not take and raw3 is not None and info3["status"] == 1:      # issue 241: the solution at the limit,
-                ok_, why_, chk = _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit)    # once the count's rules hold
-                least["check"] = chk
+            gapped = (use and info3["status"] == 0 and P.solve.get("least_gap") and "bound" in info3 and "objective" in info3
+                      and (-info3["objective"]) - (-info3["bound"]) > 0.5)     # issue 241: stopped within least_gap, not proven
+            take = raw3 is not None and (info3["status"] == 0 or after) and n3 >= got and not gapped
+            if use and not take and raw3 is not None and info3["status"] in (0, 1):    # issue 241: the solution at the limit
+                ok_, why_, chk = _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit)    # (or within the gap), once
+                least["check"] = chk                                                         # the count's rules hold
+                if gapped:
+                    least["status"] = "within gap"
                 if n3 < got:
                     least["discarded"] = "fewer low-priority balls out (%d < %d)" % (n3, got)
                 elif ok_:
                     take = True
-                    least["status"] = "time limit, used"
+                    least["status"] += ", used"
                 else:
                     least["discarded"] = why_
-            if use and raw3 is None:
-                least["discarded"] = "no solution in its time (%s)" % least["status"]
+            if use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
+                raw3, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)    # count solution
+                least["windows"] = nb
+                if raw3 is not None:
+                    take, n3 = True, sum(1 for n in lows if n in raw3)
+                    least["status"] = "time limit, windows from the count solution used"
+                else:
+                    least["discarded"] = "no solution in its time; no window improved on the count solution"
             if take:
                 for n in lows:
                     if n in raw3:
@@ -4325,7 +4338,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         res["least"] = least
         if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
             B.__dict__.setdefault("_least_log", []).append(
-                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective") if k in least})
+                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -4335,6 +4348,64 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
 
 ROOM_TIME = 120.0       # issue 226: seconds of the low-priority room solve at most
 LEAST_CHECK = 120.0     # issue 241: seconds of the check of a cost solution taken at its time limit at most
+LEAST_WINDOWS = 2       # issue 241: the field cut into LEAST_WINDOWS x LEAST_WINDOWS squares for the neighbourhood solves
+LEAST_WIN_MIN = 60.0    # ... each one at least this many seconds of what is left of the budget (the budget: the solve's limit)
+
+
+def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit):
+    """Issue 241: the cost solve found nothing in its time although the count solution of the same call is a point of its
+    model (HiGHS through scipy takes no starting point). From that solution, square by square of the field: the cost
+    solve again (the same rows, the same objective) with every low-priority ball outside the square pinned where the
+    current solution has it (left where it is left) and each moved plane via outside it at its current site; kept when its
+    objective (_least_value) is lower. Each solution is a solution of the whole model (only pins added), so the last one
+    kept needs no check. Within `limit` seconds in all. -> (raw in the cost solve's form or None when nothing improved,
+    record: per square its balls, status, seconds, value before / after, kept)."""
+    cur = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
+    msite = {n: (raw2 or {}).get(n, {}).get("site") or out0[n]["site"] for n in sorted(move)}
+    val = _least_value(B, {n: r for n, r in cur.items() if r}, largs, lows)
+    t_end = time.time() + float(limit)
+    cs = sorted({b.c for b in B.balls.values()})
+    rs = sorted({b.r for b in B.balls.values()})
+    cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // LEAST_WINDOWS)]
+    wins = [(i, j) for j in range(LEAST_WINDOWS) for i in range(LEAST_WINDOWS)]
+    inside = lambda n, i, j: (cut(cs, i) <= B.balls[n].c < (cut(cs, i + 1) if i + 1 < LEAST_WINDOWS else INF)
+                              and cut(rs, j) <= B.balls[n].r < (cut(rs, j + 1) if j + 1 < LEAST_WINDOWS else INF))
+    recs, improved = [], False
+    for k, (i, j) in enumerate(wins):
+        left = t_end - time.time()
+        if left < 5.0:
+            break
+        free = {n for n in lows if inside(n, i, j)}
+        if not free:
+            continue
+        balls = dict(fixed["balls"])
+        for n in lows:
+            if n not in free:
+                balls[n] = cur[n]
+        mv = {n for n in msite if inside(n, i, j)}
+        for n in msite:
+            if n not in mv:
+                balls[n] = dict(balls.get(n) or {}, site=msite[n])
+        r, inf_ = assign(P, B, rec["share"], set(kept["placed"]), max(min(LEAST_WIN_MIN, left), left / (len(wins) - k)), True, kept["plan"],
+                         dict(fixed, balls=balls, move=mv), least=largs)
+        rec_ = {"window": [i, j], "balls": len(free), "status": inf_["status"], "seconds": inf_["seconds"], "before": round(val, 3)}
+        if r is not None and sum(1 for n in lows if (r.get(n) or {}).get("layer")) >= got:
+            new = {n: (r.get(n) if n in free else cur[n]) for n in lows}
+            v2 = _least_value(B, {n: x for n, x in new.items() if x}, largs, lows)
+            rec_["after"] = round(v2, 3)
+            if v2 < val - 1e-9:
+                cur, val, improved = new, v2, True
+                for n in mv:
+                    if n in r:
+                        msite[n] = r[n]["site"]
+                rec_["kept"] = True
+        recs.append(rec_)
+    if not improved:
+        return None, recs
+    raw3 = {n: x for n, x in cur.items() if x}
+    for n, s in msite.items():
+        raw3[n] = {"site": list(s), "layer": None}
+    return raw3, recs
 
 
 def _least_value(B, r, least, lows):

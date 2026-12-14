@@ -66,6 +66,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (absent: as before, byte for byte) keeps the counted assignment and skips the later
                                      # calls. The product's solve.low.least_log: every cost solve of the BGA (proven / used
                                      # at the limit / discarded / skipped, its objective and the count solution's)
+    least_gap = 0.001                # (issue 241, with least_at_limit = "use") that cost solve stops once its relative gap
+                                     # is below this (HiGHS mip_rel_gap; absent: 0, as before); a solution so stopped is
+                                     # "within gap, used" after the same check as one at the time limit
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
@@ -799,7 +802,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "lanes": "must",                                                               # issue 211
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
-         "least_at_limit": "discard", "least_nodes": None,                              # issue 241
+         "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
@@ -1546,6 +1549,10 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
     if P.solve["least_at_limit"] not in ("discard", "use"):  # issue 241
         raise FanError("%s: [solve] least_at_limit = %r (\"discard\" or \"use\")" % (fan_path, P.solve["least_at_limit"]))
+    lg_ = P.solve["least_gap"]                               # issue 241
+    if lg_ is not None and (isinstance(lg_, bool) or not isinstance(lg_, (int, float)) or not 0 < lg_ < 1
+                            or P.solve["least_at_limit"] != "use"):
+        raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1, with least_at_limit = \"use\")" % (fan_path, lg_))
     ln_ = P.solve["least_nodes"]                             # issue 241
     if ln_ is not None and (isinstance(ln_, bool) or not isinstance(ln_, int) or ln_ < 1):
         raise FanError("%s: [solve] least_nodes = %r (a whole number >= 1)" % (fan_path, ln_))
