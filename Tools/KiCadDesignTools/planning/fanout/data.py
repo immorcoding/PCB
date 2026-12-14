@@ -157,9 +157,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # plane_via 30, edge_site 300, far below a ball out, W raised over it), the
                                      # low-priority layers' solve (the count and the fewest low-priority vias first, then
                                      # this beside [cost] layer: it starts that solve too), the low-priority room solve
-                                     # (beside corridor; kept only when no worse in this either), the parts' placing
-                                     # model with [caps] solve = "count" (the parts' count held, beside cap_stub etc.;
-                                     # a part is cap = 250). Not the window step (it lays the lines itself). The
+                                     # (beside corridor; kept only when no worse in this either). Not the parts' placing
+                                     # model (it cost parts through the back-off: 61 -> 53 on the RK3568 copy) nor the
+                                     # window step (it lays the lines itself). The
                                      # product's small_first.level.lanes.lane_via lists the sites, small_first.lane_via
                                      # those holding a via. 0 (absent): as before, byte for byte
     lane_via_lanes = 0.0             # (issue 239) the same, times the number of planned lanes that keep the site free

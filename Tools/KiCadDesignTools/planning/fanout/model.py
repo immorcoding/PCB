@@ -220,8 +220,9 @@ closes): B._lane_soft {site: lane_via + lane_via_lanes x the lanes}. Nothing is 
 costs its weight (_lane_soft_cost) in the solve with the costs (on v[s]; cost_bound and so W raised over it), the
 low-priority layers' solve (in its objective beside [cost] layer, below one low-priority via; the soft sites start that
 solve too), the low-priority room solve (beside the corridors' room; its result kept only with no more weight on the
-soft sites) and the parts' placing model with [caps] solve = "count" (beside the parts' cost, the count held first).
-The counts never see it. Not the window step (it lays the lines itself). The record's lane_via "use": the soft sites
+soft sites). The counts never see it. Not the parts' placing model (tried: with the parts' count held it still moved
+them so that the back-off could not bring two balls back, 61 -> 53 parts; the parts rank above a small supply's width)
+nor the window step (it lays the lines itself). The record's lane_via "use": the soft sites
 with a via after the high-priority level and before the window step (the product's small_first.lane_via: at the end).
 """
 import copy
@@ -1684,8 +1685,6 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
             _lazy_hooks(M, caps, cv, set(fix), held)
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
-        if P.caps["solve"] == "count":                       # issue 239: with the parts' cost too (the count held first)
-            _lane_soft_cost(M, B, lambda s_: site_terms.get(s_, []))
         M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(wlow)
         if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)

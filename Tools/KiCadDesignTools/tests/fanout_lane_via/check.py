@@ -1,7 +1,7 @@
 """Regression benchmark for the soft cost of a via on a site a best-effort small supply's planned lane keeps free (issue
 239, [cost] lane_via / lane_via_lanes with [solve] small_first = "lanes"): the sites come from the lane planner laying
 every small supply (lanes.soft_sites), stay open, and a via there costs in the solves after the plan (model.py: the solve
-with the costs, the low-priority layers' solve, the room solve, the parts' placing model), after each solve's count.
+with the costs, the low-priority layers' solve, the room solve; not the parts' placing model), after each solve's count.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_lane_via.check
 
