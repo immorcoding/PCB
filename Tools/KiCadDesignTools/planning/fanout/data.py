@@ -57,6 +57,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
                                      # capacitors.low {"unknown": true}, a failure of its check)
+    least_at_limit = "use"           # (issue 241) the low-priority level's cost solve (`least`: the count fixed, the fewest
+                                     # low-priority vias, then [cost] ring / layer) when it ends at its time limit with a
+                                     # solution: "use" it once the low-priority count solved again with every low-priority
+                                     # ball (and moved plane via) pinned where it put them has a solution with the same
+                                     # number out (the count solution's rules; else discarded as before, the product says
+                                     # why), and no later call of the BGA is skipped after such a time limit; "discard"
+                                     # (absent: as before, byte for byte) keeps the counted assignment and skips the later
+                                     # calls. The product's solve.low.least_log: every cost solve of the BGA (proven / used
+                                     # at the limit / discarded / skipped, its objective and the count solution's)
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -788,6 +797,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "lanes": "must",                                                               # issue 211
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
+         "least_at_limit": "discard",                                                   # issue 241
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
@@ -1532,6 +1542,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all"):             # issue 211
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    if P.solve["least_at_limit"] not in ("discard", "use"):  # issue 241
+        raise FanError("%s: [solve] least_at_limit = %r (\"discard\" or \"use\")" % (fan_path, P.solve["least_at_limit"]))
     nr_ = P.solve["neck_rounds"]                             # issue 204 part two
     if isinstance(nr_, bool) or not isinstance(nr_, int) or nr_ < 0:
         raise FanError("%s: [solve] neck_rounds = %r (an integer >= 0: the neck guard's solves after the first)" % (fan_path, nr_))

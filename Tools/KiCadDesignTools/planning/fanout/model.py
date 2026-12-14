@@ -3679,6 +3679,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_dead = False                                         # issue 228: see low_batch()
+    B._least_log = []                                             # issue 241: every cost solve of low_batch (least_at_limit = "use")
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
     B._small_window = None                                        # issue 235: set by window.run_all
@@ -3824,6 +3825,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["route_cut"] = list(getattr(route, "cut", []))
     if level2 is not None:
         out["low"] = level2
+        if getattr(B, "_least_log", None):                   # issue 241
+            out["low"] = dict(level2, least_log=list(B._least_log))
     if len(cells) > 1 or cells[0]["stuck"] or cells[0]["jams"]:     # issue 220 (round 3)
         out["cells"] = cells
     if path_rounds:                                          # issue 232 (K323)
@@ -4256,15 +4259,31 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
-        if getattr(B, "_least_dead", False):              # issue 228: an earlier one of this BGA ran out of time unkept
+        use = P.solve.get("least_at_limit", "discard") == "use"         # issue 241
+        out0 = dict(out)                                     # (the count solution, for the objective's gain)
+        largs = dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
+                     **({"dear_pad": sorted(starved)} if starved else {}))
+        if getattr(B, "_least_dead", False) and not use:  # issue 228: an earlier one of this BGA ran out of time unkept
             least["status"] = "skipped: the first one ended at its time limit and was not kept"
         elif raw2 is not None and (info["status"] == 0 or after):
-            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed,
-                                 least=dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
-                                            **({"dear_pad": sorted(starved)} if starved else {})))
+            raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, least=largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
-            if raw3 is not None and (info3["status"] == 0 or after) and sum(1 for n in lows if n in raw3) >= got:
+            n3 = sum(1 for n in lows if n in (raw3 or {}))
+            take = raw3 is not None and (info3["status"] == 0 or after) and n3 >= got
+            if use and not take and raw3 is not None and info3["status"] == 1:      # issue 241: the solution at the limit,
+                ok_, why_, chk = _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit)    # once the count's rules hold
+                least["check"] = chk
+                if n3 < got:
+                    least["discarded"] = "fewer low-priority balls out (%d < %d)" % (n3, got)
+                elif ok_:
+                    take = True
+                    least["status"] = "time limit, used"
+                else:
+                    least["discarded"] = why_
+            if use and raw3 is None:
+                least["discarded"] = "no solution in its time (%s)" % least["status"]
+            if take:
                 for n in lows:
                     if n in raw3:
                         out[n] = raw3[n]
@@ -4284,12 +4303,21 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                     least["ties_seconds"] = info4["seconds"]
                     if raw4 is not None:
                         res["ties"] = info4.get("ties", res["ties"])
-            if least["kept"] == "count" and info3["status"] == 1 and not after:
+            if least["kept"] == "count" and info3["status"] == 1 and not after and not use:
                 B._least_dead = True                         # (the cells rounds' low-priority levels skip it)
+            if use:                                          # issue 241: the objective, the count solution's and this one's
+                least["objective"] = {"count": round(_least_value(B, out0, largs, lows), 3),
+                                      "kept": round(_least_value(B, out, largs, lows), 3),
+                                      "solver": None if "objective" not in info3 else round(-info3["objective"], 3),
+                                      "bound": None if "bound" not in info3 else round(-info3["bound"], 3)}
+                least["objective"]["gain"] = round(least["objective"]["count"] - least["objective"]["kept"], 3)
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
         res["least"] = least
+        if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
+            B.__dict__.setdefault("_least_log", []).append(
+                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -4298,6 +4326,60 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
 
 
 ROOM_TIME = 120.0       # issue 226: seconds of the low-priority room solve at most
+LEAST_CHECK = 120.0     # issue 241: seconds of the check of a cost solution taken at its time limit at most
+
+
+def _least_value(B, r, least, lows):
+    """Issue 241: the low-priority cost solve's objective (assign's `least` branch) of an assignment r: per low-priority ball
+    out by a via VW x its ring's weight + its layer's [cost] layer, on the pad layer that layer's cost (a `dear_pad`
+    ball: dearer than any via), plus one per class pair whose vias are not in line (pair_line; the high-priority pairs
+    too, as the model has them: the same in both solutions)."""
+    lay, rings = least["layer"], [float(x) for x in (least.get("ring") or [])]
+    per = max(list(lay.values()) + [0.0])
+    VW = 1.0 + per * sum(1 for b in B.balls.values() if b.kind == "low")
+    dear = set(least.get("dear_pad") or ())
+    v = 0.0
+    for n in lows:
+        x = (r or {}).get(n) or {}
+        if not x.get("layer"):
+            continue
+        if x.get("site") is None:
+            v += VW * max([1.0] + rings) + per + 1.0 if n in dear else lay.get(x["layer"], 0.0)
+        else:
+            k = B.ring(B.balls[n].c, B.balls[n].r)
+            v += VW * (rings[k - 1] if k <= len(rings) else 1.0) + lay.get(x["layer"], 0.0)
+    for p, q in B.pairs if getattr(B, "pair_cls", None) else ():
+        if p not in B.pair_cls:
+            continue
+        xp, xq = (r or {}).get(p) or {}, (r or {}).get(q) or {}
+        if xp.get("site") is None or not xp.get("layer"):
+            continue
+        sp = tuple(xp["site"])
+        good = [s_ for s_ in data.pair_adjacent(B, sp) if data.pair_line_ok(B, p, q, sp, s_)]
+        if not (xq.get("site") is not None and xq.get("layer") == xp["layer"] and tuple(xq["site"]) in good):
+            v += 1.0
+    return v
+
+
+def _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit):
+    """Issue 241: a cost solution found at the time limit holds the count solution's rules: the low-priority count solved
+    again with every low-priority ball pinned where raw3 has it (left where raw3 leaves it) and every moved plane via at
+    raw3's site has a solution with the same number out. -> (ok, why not, record)."""
+    balls = dict(fixed["balls"])
+    for n in lows:
+        balls[n] = raw3.get(n)
+    for n in sorted(fixed.get("move") or ()):
+        if n in raw3:
+            balls[n] = dict(balls.get(n) or {}, site=raw3[n]["site"])
+    r, i = assign(P, B, rec["share"], set(kept["placed"]), min(limit, LEAST_CHECK), True, kept["plan"],
+                  dict(fixed, balls=balls, move=set()))
+    n_ = sum(1 for n in lows if (r or {}).get(n, {}).get("layer"))
+    chk = {"status": i["status"], "seconds": i["seconds"], "out": n_ if r is not None else None}
+    if r is None:
+        return False, "the check found no solution with it pinned (%s, %s s)" % (i["message"], i["seconds"]), chk
+    if n_ != n3:
+        return False, "the check with it pinned has %d out, not %d" % (n_, n3), chk
+    return True, None, chk
 
 
 def _low_corridor(P, B, out, fixed, rec, kept, limit, lows):
