@@ -301,7 +301,8 @@ class Lp:
         t = time.time()
         args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
                 {"time_limit": float(limit), "disp": False, "mip_rel_gap": 0.0, "mip_abs_gap": float(abs_gap),
-                 "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False})})
+                 "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
+                 **({"node_limit": int(self.node_limit)} if getattr(self, "node_limit", None) else {})})     # issue 241
         res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
@@ -2680,6 +2681,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for var in tx.values():
                 M.obj[var] = -1.0
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
+        if P.solve.get("least_nodes") and least.get("fix") is None:     # issue 241: a node limit (benchmarks: a limit
+            M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
         if x is None:
             return None, info

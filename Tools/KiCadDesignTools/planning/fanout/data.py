@@ -66,6 +66,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (absent: as before, byte for byte) keeps the counted assignment and skips the later
                                      # calls. The product's solve.low.least_log: every cost solve of the BGA (proven / used
                                      # at the limit / discarded / skipped, its objective and the count solution's)
+    least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
+                                     # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -797,7 +799,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "lanes": "must",                                                               # issue 211
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
-         "least_at_limit": "discard",                                                   # issue 241
+         "least_at_limit": "discard", "least_nodes": None,                              # issue 241
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
@@ -1544,6 +1546,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
     if P.solve["least_at_limit"] not in ("discard", "use"):  # issue 241
         raise FanError("%s: [solve] least_at_limit = %r (\"discard\" or \"use\")" % (fan_path, P.solve["least_at_limit"]))
+    ln_ = P.solve["least_nodes"]                             # issue 241
+    if ln_ is not None and (isinstance(ln_, bool) or not isinstance(ln_, int) or ln_ < 1):
+        raise FanError("%s: [solve] least_nodes = %r (a whole number >= 1)" % (fan_path, ln_))
     nr_ = P.solve["neck_rounds"]                             # issue 204 part two
     if isinstance(nr_, bool) or not isinstance(nr_, int) or nr_ < 0:
         raise FanError("%s: [solve] neck_rounds = %r (an integer >= 0: the neck guard's solves after the first)" % (fan_path, nr_))
