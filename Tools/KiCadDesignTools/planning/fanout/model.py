@@ -213,6 +213,16 @@ lattice point (_pair_units `centres`). The placing model's supply step is solved
 that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE); the "local" back-off's budget counts
 from the end of the first placing model; a least solve that ended at its time limit unkept is not repeated in the cells
 rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
+Issue 239, [cost] lane_via / lane_via_lanes (small_first = "lanes", lanes "must"; off: the model as before, byte for
+byte): _lanes_first plans every small supply once more (as lanes = "sites", the parts placed once without lanes as its
+demand) only to learn the via sites the best-effort lanes would keep free (lanes.soft_sites, less those the real plan
+closes): B._lane_soft {site: lane_via + lane_via_lanes x the lanes}. Nothing is closed; a via standing on such a site
+costs its weight (_lane_soft_cost) in the solve with the costs (on v[s]; cost_bound and so W raised over it), the
+low-priority layers' solve (in its objective beside [cost] layer, below one low-priority via; the soft sites start that
+solve too), the low-priority room solve (beside the corridors' room; its result kept only with no more weight on the
+soft sites) and the parts' placing model with [caps] solve = "count" (beside the parts' cost, the count held first).
+The counts never see it. Not the window step (it lays the lines itself). The record's lane_via "use": the soft sites
+with a via after the high-priority level and before the window step (the product's small_first.lane_via: at the end).
 """
 import copy
 import collections, itertools, json, math, os, re, sys, time, warnings
@@ -4707,8 +4717,10 @@ def _lanes_first(P, B, share, limit, out):
         t_s = time.time()                                    # free for a best-effort lane: open, a via there costs
         dem = demand
         if C is not None and not (P.solve["lanes"] in ("all", "sites") or P.caps.get("first")):
-            _, pinfo_s = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))     # (as 238's)
-            dem = {tuple(s_): net for s_, net in sorted(cap_fix(C, pinfo_s.get("caps", []))["must"], key=str)}
+            # (as 238's; on a copy of the candidates: placing realises them in place, the later models start clean)
+            C_s = copy.deepcopy(C)
+            _, pinfo_s = place(P, B, share, data.cap_time(P, limit), C_s, set(), keep=(placed0, dict(pinfo0)))
+            dem = {tuple(s_): net for s_, net in sorted(cap_fix(C_s, pinfo_s.get("caps", []))["must"], key=str)}
         P_all = copy.copy(P)
         P_all.solve = dict(P.solve, lanes="sites")           # every group planned, lane_layers as for "sites"
         res_all = lanes.plan(P_all, B, lows=lows_, demand=dem)
