@@ -1042,6 +1042,12 @@ def small_first_record(B, balls, S, lows=None):
             fl, _ = B.flank(d["layer"], min(a, c), max(a, c))
             held |= {m for s in fl for m in at.get(s, []) if B.balls[m].net != B.balls[t["ball"]].net}
         t["held_by"] = sorted(held, key=lambda m: (B.balls[m].r, B.balls[m].c))
+    lvv = (((S.get("level") or {}).get("lanes") or {}).get("lane_via"))
+    if lvv:                                                  # issue 239: the soft sites that hold a via in the product
+        soft = {tuple(x["site"]): x["w"] for x in lvv["sites"]}
+        occ = sorted((s for s in soft if s in at), key=lambda s: (len(s), s))
+        rec["lane_via"] = {"sites": len(soft), "occupied": len(occ), "weight": round(sum(soft[s] for s in occ), 4),
+                           "at": [[list(s), sorted(at[s], key=lambda m: (B.balls[m].r, B.balls[m].c))] for s in occ]}
     must = [n for n in mine if B.balls[n].must]              # third round: the tracks whose class width is required
     if must:
         laid = bool((S.get("level") or {}).get("lanes"))     # issue 211: a planned lane that starts thin is short too
@@ -2026,6 +2032,9 @@ def report(P, prod, problems=()):
                     for t in Q["must"]["short"])))
             for line_ in lanes.lines(lv["lanes"]) if lv.get("lanes") else ():      # issue 211
                 w("  " + line_)
+            if Q.get("lane_via"):                            # issue 239
+                w("    留空孔位上有过孔的（产物）：%d / %d 个，代价 %g%s" % (Q["lane_via"]["occupied"], Q["lane_via"]["sites"], Q["lane_via"]["weight"],
+                  "：" + "，".join("(%s) %s" % (",".join(str(x) for x in s), "、".join(ns)) for s, ns in Q["lane_via"]["at"]) if Q["lane_via"]["at"] else ""))
             if lv.get("check"):                              # issue 211: the lanes against the same without them
                 ck = lv["check"]
                 w("    和不带通道比：出得去的高优先级球 %s → %s；电源球有过孔 / [[plane]] 球够得着 / [[plane]] 过孔数 %s → %s；核对 %d 轮，%s s" % (

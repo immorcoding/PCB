@@ -403,7 +403,37 @@ def cost_bound(P, B):
     if units_:                                               # issue 178: a wide = "unit" ball that leaves narrow, its
         total += sum(P.cost["thin"] + (k - 1) * P.cost["length"] * span for k in units_)    # path's length k times
     total += corridor_bound(P, B, P.cost.get("corridor", 0.0))      # issue 226
+    total += lane_soft_bound(B)                              # issue 239
     return total
+
+
+def lane_soft_bound(B):
+    """Issue 239: the most [cost] lane_via / lane_via_lanes can add up to (every soft site with a via); 0 when off."""
+    soft = getattr(B, "_lane_soft", None)
+    return float(sum(soft.values())) if soft else 0.0
+
+
+def _lane_soft_cost(M, B, at, scale=1.0):
+    """Issue 239: each via site the plan of every small supply keeps free for a best-effort lane (B._lane_soft: site ->
+    weight in [cost] units) costs its weight per via standing there. at(site) -> [(var, k)] the vias there (at most one).
+    Nothing when off (no B._lane_soft): the model as before."""
+    for s, k in sorted((getattr(B, "_lane_soft", None) or {}).items(), key=lambda kv: (len(kv[0]), kv[0])):
+        for var, c in at(s):
+            M.gain(var, -k * c * scale)
+
+
+def lane_soft_use(B, raw):
+    """Issue 239: the soft sites (B._lane_soft) that hold a via in raw. -> {"sites", "occupied", "weight", "at": [[site,
+    [balls]]]} or None when off."""
+    soft = getattr(B, "_lane_soft", None)
+    if not soft:
+        return None
+    at = collections.defaultdict(list)
+    for n, r in (raw or {}).items():
+        if r and r.get("site") is not None and tuple(r["site"]) in soft:
+            at[tuple(r["site"])].append(n)
+    return {"sites": len(soft), "occupied": len(at), "weight": round(sum(soft[s] for s in at), 4),
+            "at": [[list(s), sorted(ns, key=lanes._key)] for s, ns in sorted(at.items(), key=lambda kv: (len(kv[0]), kv[0]))]}
 
 
 def lane_mids(B, fix):
@@ -1644,6 +1674,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         if getattr(caps, "lazy", False):                     # issue 229: the parts' clashes as rows when a solution has them
             _lazy_hooks(M, caps, cv, set(fix), held)
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
+        if P.caps["solve"] == "count":                       # issue 239: with the parts' cost too (the count held first)
+            _lane_soft_cost(M, B, lambda s_: site_terms.get(s_, []))
         M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(wlow)
         if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
@@ -2147,7 +2179,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                    corridor_bound(P, B, P.cost.get("corridor", 0.0)))
     if ph_room:
         W = PH_ROOM_W
-        while W < 4 * corridor_bound(P, B, P.cost["corridor"]):
+        while W < 4 * (corridor_bound(P, B, P.cost["corridor"]) + lane_soft_bound(B)):     # issue 239: with the soft sites
             W *= 10
     M = Lp()
     smode = "solve" if small is not None else None           # issue 188
@@ -2277,6 +2309,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             M.con([(v[p_], 1.0), (v[q_], 1.0)], -INF, 1.0)
     if ph_room or (not capacity and smode is None and least is None and fmin is None):     # issue 226
         _corridor_cost(M, B, lambda s_: [(v[s_], 1.0)] if s_ in v else [], P.cost["corridor"] if ph_room else w.get("corridor", 0.0))
+        # issue 239: a via on a site the plan of every small supply keeps free for a best-effort lane (solve with the
+        # costs, low-priority room solve: after the count, which W keeps above every cost)
+        _lane_soft_cost(M, B, lambda s_: [(v[s_], 1.0)] if s_ in v else [])
 
     # issue 160: a pair as one unit, in the solve with the costs (a pair that does not costs [cost] split); the
     # low-priority level (fixed) keeps the units of the first level, as hard ones
@@ -2666,6 +2701,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             M.obj[var] = VW * rw(var) + c
         for var in getattr(M, "pair_line", ()):              # issue 222: a pair's vias not in line, below a via
             M.obj[var] = 1.0
+        soft_ = getattr(B, "_lane_soft", None) or {}         # issue 239: a via on a soft site (any ball's: the high-priority
+        for s_, k_ in sorted(soft_.items(), key=lambda kv: (len(kv[0]), kv[0])):     # ones are fixed here), [cost] units
+            if s_ in v:                                      # beside [cost] layer, below one low-priority via (VW)
+                M.obj[v[s_]] += k_
         M.con([(var, 1.0) for var, _ in low_t + low_z], float(least["count"]), INF)
         if least.get("fix") is not None:                     # issue 169: the low-priority balls as the second solve left them,
             F2 = least["fix"]                                # then as many ties as they leave (one each)
@@ -2679,7 +2718,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             M.obj = [0.0] * len(M.obj)
             for var in tx.values():
                 M.obj[var] = -1.0
-        gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
+        gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])
+                         + (list(soft_.values()) if least.get("fix") is None else [])) else 1e-6
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
         if x is None:
             return None, info
@@ -2730,7 +2770,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     movers = sum(1 for n, r in raw.items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
     info["out"] = movers
     if "bound" in info:                                      # no solution has more balls out than this
-        slack = (corridor_bound(P, B, P.cost["corridor"]) if ph_room else 0.0) if capacity else cost_bound(P, B)
+        slack = (corridor_bound(P, B, P.cost["corridor"]) + lane_soft_bound(B) if ph_room else 0.0) if capacity else cost_bound(P, B)
         slack -= VNEED_GAIN * W * sum(1 for n in vneed if n in B.balls and B.balls[n].kind in ("signal", "low"))   # issue 228
         info["bound_out"] = movers if info["status"] == 0 else int(math.floor((info["bound"] + slack) / W + 1e-6))
     return raw, info
@@ -3684,6 +3724,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small_window = None                                        # issue 235: set by window.run_all
     B._int_win, B._win_balls = {}, set()                          # ... (K324): their windows of whole tracks
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
+    B._lane_soft = None                                           # issue 239: set by _lanes_first
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
@@ -3701,6 +3742,9 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     passes = kept["passes"]
     level2 = None
     raw_high = raw
+    LV = (getattr(B, "_lane_record", None) or {}).get("lane_via") if getattr(B, "_lane_soft", None) else None
+    if LV is not None:                                       # issue 239: the soft sites with a via, step by step
+        LV["use"] = {"high": lane_soft_use(B, raw_high)}
 
     def low_level():
         """The low-priority level on raw_high (issue 156 and its later rounds). -> raw, level2."""
@@ -3790,6 +3834,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         break
     best, path_rounds = _path_rounds(P, B, best, low_level, rec, coupled, nf, bool(lows), kept)
     raw, level2, ties, got = best[:4]
+    if LV is not None:                                       # issue 239
+        LV["use"]["before_window"] = lane_soft_use(B, raw)
     if P.solve.get("small_window") and getattr(B, "_small", None):      # issue 235: the small supplies' windows, last
         from Tools.KiCadDesignTools.planning.fanout import window      # (nothing after them solves the low-priority
         raw, got = window.run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got)     # level again)
@@ -4246,7 +4292,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
     gain = P.cost["tie_gain"] > 0                            # issue 169: the ties are this level's too
     if gain:
         res["ties"] = info.get("ties", rec.get("ties", []))
-    if P.cost["layer"] is not None or P.cost["ring"] is not None or gain:
+    if P.cost["layer"] is not None or P.cost["ring"] is not None or gain or getattr(B, "_lane_soft", None):     # 239
         # issue 167: the count proven, the same number again with the fewest low-priority vias, then the fewest on the
         # layers [cost] layer weighs; at the time limit the counted assignment stays (and says so)
         tally = lambda r: {"vias": sum(1 for n in lows if r.get(n, {}).get("layer") and r[n].get("site")),
@@ -4335,6 +4381,10 @@ def _low_corridor(P, B, out, fixed, rec, kept, limit, lows):
     keep_ = raw5 is not None and n1 >= n0 and after >= before
     rec_ = {"free": len(free), "status": info5["status"], "seconds": info5["seconds"], "out": [n0, n1],
             "room": [before, after], "kept": keep_}
+    if getattr(B, "_lane_soft", None):                       # issue 239: and no more weight on the soft sites
+        lw = [lane_soft_use(B, out)["weight"], lane_soft_use(B, got)["weight"]]
+        rec_["lane_via"] = lw
+        rec_["kept"] = keep_ = keep_ and lw[1] <= lw[0] + 1e-9
     return (got if keep_ else out), rec_
 
 
@@ -4652,6 +4702,19 @@ def _lanes_first(P, B, share, limit, out):
     if P.solve["lanes"] == "sites":                          # issue 238: only the must lanes fixed, the others' free sites
         lanes.reserve(P, B, fix, R)
         _say("reserved: %s" % {k: R["reserved"][k] for k in ("budget", "planned", "kept", "shared", "layers2", "starved")})
+    B._lane_soft = None
+    if P.cost.get("lane_via") or P.cost.get("lane_via_lanes"):    # issue 239: the sites every small supply's plan keeps
+        t_s = time.time()                                    # free for a best-effort lane: open, a via there costs
+        dem = demand
+        if C is not None and not (P.solve["lanes"] in ("all", "sites") or P.caps.get("first")):
+            _, pinfo_s = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))     # (as 238's)
+            dem = {tuple(s_): net for s_, net in sorted(cap_fix(C, pinfo_s.get("caps", []))["must"], key=str)}
+        P_all = copy.copy(P)
+        P_all.solve = dict(P.solve, lanes="sites")           # every group planned, lane_layers as for "sites"
+        res_all = lanes.plan(P_all, B, lows=lows_, demand=dem)
+        B._lane_soft, R["lane_via"] = lanes.soft_sites(P, B, res_all["record"], closed=fix["free"])
+        R["lane_via"]["plan"]["seconds_all"] = round(time.time() - t_s, 1)
+        _say("lane_via sites: %s" % {k: R["lane_via"][k] for k in ("planned", "kept", "closed", "sites_n", "shared", "weight")})
     B._lane_record = R
     rec = {"status": 0, "message": "lanes", "seconds": R["seconds"], "vars": 0, "cons": 0, "lanes": R,
            "must": sum(1 for b in B.balls.values() if b.small and b.must)}

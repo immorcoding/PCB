@@ -1144,6 +1144,55 @@ def reserve(P, B, fix, record):
     budget, the sites (position, the planned lanes that wanted each and their layers, corridor), the corridors (sites,
     lanes per site, edge, kept), "starved": balls that need a via and have no site left outside fix["free"] (the
     planner's guard should leave none). -> the reserved sites."""
+    budget, users, must_free, cand, pos, cors, cor_of, keep = _planned_free(P, B, record)
+    for gid in sorted({fix["groups"][n] for n in fix["groups"] if not B.balls[n].must}):
+        release(fix, record, gid, [], "lanes = \"sites\": its lane not fixed, only the sites it keeps free (issue 238)")
+    fix["reserved"] = set(keep)
+    _refree(fix, record)
+    free = fix["free"]
+    starved = []
+    for n, b in sorted(B.balls.items()):
+        if b.kind in ("plane", "track", "via") or (b.kind in ("signal", "low") and needs_via(B, b)):
+            if b.sites and all(tuple(s) in free for s in b.sites):
+                starved.append(n)
+    record["reserved"] = {
+        "budget": budget, "planned": len(cand), "kept": len(keep), "must_free": len(must_free),
+        "shared": sum(1 for s in keep if len({l for l, _ in users[s]}) >= 2),
+        "layers2": sum(1 for s in keep if len({L for _, L in users[s]}) >= 2),
+        "sites": [{"site": list(s), "pos": [round(pos[s][0], 4), round(pos[s][1], 4)], "kept": s in keep, "corridor": cor_of[s],
+                   "lanes": sorted({l for l, _ in users[s]}, key=_key), "layers": sorted({L for _, L in users[s]})} for s in cand],
+        "corridors": [dict(c, sites=[list(s) for s in c["sites"]]) for c in cors],
+        "starved": starved}
+    return keep
+
+
+def soft_sites(P, B, record, closed=()):
+    """Issue 239, [cost] lane_via / lane_via_lanes: the via sites the plan of every small supply (`record`, laid as for
+    lanes = "sites") keeps free for the best-effort lanes, within [solve] lane_sites as `reserve` picks them, less the
+    must lanes' own and `closed` (the sites the real plan closes anyway). Nothing is closed or released: each site only
+    weighs [cost] lane_via + lane_via_lanes x the planned lanes that keep it free, per via standing there, in the solves
+    after the plan (model.py). -> ({site: weight}, the product's record: the costs, the sites with their lanes, layers
+    and weight, the plan's own numbers)."""
+    budget, users, must_free, cand, pos, cors, cor_of, keep = _planned_free(P, B, record)
+    closed = {tuple(s) for s in closed}
+    per, per_lane = float(P.cost.get("lane_via") or 0.0), float(P.cost.get("lane_via_lanes") or 0.0)
+    nl = lambda s: len({l for l, _ in users[s]})
+    w = {s: round(per + per_lane * nl(s), 6) for s in sorted(keep, key=lambda s: (len(s), s)) if s not in closed}
+    rec = {"lane_via": per, "lane_via_lanes": per_lane, "budget": budget, "planned": len(cand), "kept": len(keep),
+           "closed": sum(1 for s in keep if s in closed), "sites_n": len(w), "shared": sum(1 for s in w if nl(s) >= 2),
+           "weight": round(sum(w.values()), 6),
+           "sites": [{"site": list(s), "pos": [round(pos[s][0], 4), round(pos[s][1], 4)], "corridor": cor_of[s],
+                      "lanes": sorted({l for l, _ in users[s]}, key=_key), "layers": sorted({L for _, L in users[s]}), "w": w[s]}
+                     for s in w],
+           "plan": {"balls": record.get("balls"), "planned": record.get("planned"), "tracks": record.get("tracks"),
+                    "seconds": record.get("seconds")}}
+    return w, rec
+
+
+def _planned_free(P, B, record):
+    """Issue 238 / 239: the via sites the planned lanes of `record` keep free, outside the must lanes' own, and which of
+    them [solve] lane_sites keeps (`reserve`'s docstring). -> (budget, users {site: {(lead, layer)}}, the must lanes'
+    sites, the candidates, positions, corridors, corridor of each site, the sites kept)."""
     budget = P.solve.get("lane_sites", "all")
     users = collections.defaultdict(set)                     # site -> {(lead, layer)} of every planned lane
     must_free = set()
@@ -1193,25 +1242,7 @@ def reserve(P, B, fix, record):
         c["id"] = k
         c["kept"] = sum(1 for s in c["sites"] if s in keep)
     cor_of = {s: c["id"] for c in cors for s in c["sites"]}
-    for gid in sorted({fix["groups"][n] for n in fix["groups"] if not B.balls[n].must}):
-        release(fix, record, gid, [], "lanes = \"sites\": its lane not fixed, only the sites it keeps free (issue 238)")
-    fix["reserved"] = set(keep)
-    _refree(fix, record)
-    free = fix["free"]
-    starved = []
-    for n, b in sorted(B.balls.items()):
-        if b.kind in ("plane", "track", "via") or (b.kind in ("signal", "low") and needs_via(B, b)):
-            if b.sites and all(tuple(s) in free for s in b.sites):
-                starved.append(n)
-    record["reserved"] = {
-        "budget": budget, "planned": len(cand), "kept": len(keep), "must_free": len(must_free),
-        "shared": sum(1 for s in keep if len({l for l, _ in users[s]}) >= 2),
-        "layers2": sum(1 for s in keep if len({L for _, L in users[s]}) >= 2),
-        "sites": [{"site": list(s), "pos": [round(pos[s][0], 4), round(pos[s][1], 4)], "kept": s in keep, "corridor": cor_of[s],
-                   "lanes": sorted({l for l, _ in users[s]}, key=_key), "layers": sorted({L for _, L in users[s]})} for s in cand],
-        "corridors": [dict(c, sites=[list(s) for s in c["sites"]]) for c in cors],
-        "starved": starved}
-    return keep
+    return budget, users, must_free, cand, pos, cors, cor_of, keep
 
 
 ALTS = 3              # issue 229: the layouts per group the placing model may choose among (the plan's first)
@@ -1395,6 +1426,14 @@ def lines(R):
                    "必保自己的 %d 个另算；没有孔位可用的球 %s" % (rv["budget"], rv["planned"], rv["kept"], rv["shared"], rv["layers2"],
                                                     len(rv["corridors"]), sum(1 for c in rv["corridors"] if c["kept"]), rv["must_free"],
                                                     "、".join(rv["starved"]) or "无"))
+    if R.get("lane_via"):                                    # issue 239
+        lv = R["lane_via"]
+        use = lv.get("use") or {}
+        f_ = lambda u: "-" if not u else "%d（代价 %g）" % (u["occupied"], u["weight"])
+        out.append("  留空孔位的代价（[cost] lane_via = %g，lane_via_lanes = %g）：全部小电源的规划要空的 %d 个里取 %d 个（必保规划已关的 %d 个另算），"
+                   "记代价的 %d 个（两条以上共用 %d），满占代价 %g；上面有过孔的：高优先级一级后 %s，窗口前 %s" % (
+                       lv["lane_via"], lv["lane_via_lanes"], lv["planned"], lv["kept"], lv["closed"], lv["sites_n"], lv["shared"],
+                       lv["weight"], f_(use.get("high")), f_(use.get("before_window"))))
     for g in R["groups"]:
         for ln in g["lanes"]:
             out.append("  %s%s %s %g%s：%s 孔位 (%s) 朝 %s，%d 步%s，贴空球位 %d 步，清空 %d 个，代价 %g" % (

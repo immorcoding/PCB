@@ -148,7 +148,23 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track's class width needs free (on any layer: once) by this times the number of
                                      # other balls with that site among their candidates (at least 1), above the thin
                                      # starts and the length, below the class width; 0: as before
-    corridor = 1.0                   # (issue 226, with corridor_sites) per track of room a corridor position loses
+    lane_via = 0.0                   # (issue 239, small_first = "lanes", lanes "must"; trial) per via standing on a via
+                                     # site that the plan of every small supply (as lanes = "sites" lays it, [solve]
+                                     # lane_sites and lane_layers included) keeps free for a best-effort lane: the site
+                                     # stays open (never closed, no count lowered), the via there only costs this, in
+                                     # each solve after the plan that places vias, after that solve's count: the solve
+                                     # with the costs (high-priority balls, supply and [[plane]] vias; beside via 5,
+                                     # plane_via 30, edge_site 300, far below a ball out, W raised over it), the
+                                     # low-priority layers' solve (the count and the fewest low-priority vias first, then
+                                     # this beside [cost] layer: it starts that solve too), the low-priority room solve
+                                     # (beside corridor; kept only when no worse in this either), the parts' placing
+                                     # model with [caps] solve = "count" (the parts' count held, beside cap_stub etc.;
+                                     # a part is cap = 250). Not the window step (it lays the lines itself). The
+                                     # product's small_first.level.lanes.lane_via lists the sites, small_first.lane_via
+                                     # those holding a via. 0 (absent): as before, byte for byte
+    lane_via_lanes = 0.0             # (issue 239) the same, times the number of planned lanes that keep the site free
+                                     # (added to lane_via)
+    corridor = 1.0                  # (issue 226, with corridor_sites) per track of room a corridor position loses
                                      # (corridor_room: 3 for a via in one row of sites beside it or on its line, 6 for both
                                      # flank rows at 0.65 mm) per layer other than the pad layer: in the main model, the
                                      # placing model's cost with the capacitors and the low-priority count (far below
@@ -718,6 +734,7 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # pad layer (corridor_room; only where the BGA has corridors)
         "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
                                          # than one via each (0: joined first, as before)
+        "lane_via": 0.0, "lane_via_lanes": 0.0,   # issue 239: per via on a site the plan of every small supply keeps free
         "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
                                          # passes (small_first = "must"; 0: none, no flow of their own; on the
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
@@ -1592,6 +1609,14 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if isinstance(ro_, bool) or not isinstance(ro_, (int, float)) or ro_ < 0:
         raise FanError("%s: [cost] ring_out = %r (a number >= 0)" % (fan_path, ro_))
     P.cost["ring_out"] = float(ro_)
+    for k_ in ("lane_via", "lane_via_lanes"):                # issue 239
+        lv_ = P.cost[k_]
+        if isinstance(lv_, bool) or not isinstance(lv_, (int, float)) or lv_ < 0:
+            raise FanError("%s: [cost] %s = %r (a number >= 0)" % (fan_path, k_, lv_))
+        P.cost[k_] = float(lv_)
+    if (P.cost["lane_via"] or P.cost["lane_via_lanes"]) and (P.solve["small_first"] != "lanes" or P.solve["lanes"] == "sites"):
+        raise FanError("%s: [cost] lane_via / lane_via_lanes need [solve] small_first = \"lanes\" with lanes \"must\" or \"all\" "
+                       "(the sites come from the lane planner; with lanes = \"sites\" they are closed already)" % fan_path)
     co_ = P.cost["corridor"]                                 # issue 226
     if isinstance(co_, bool) or not isinstance(co_, (int, float)) or co_ < 0:
         raise FanError("%s: [cost] corridor = %r (a number >= 0)" % (fan_path, co_))
