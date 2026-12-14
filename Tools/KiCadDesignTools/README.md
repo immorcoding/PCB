@@ -153,6 +153,17 @@ check accepts on them the lines of a kept window (laid at 0.2 or released, issue
 only. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
+Issue 243 (stage 1 of issue 242, `[solve] levels = "three"`; absent or `"two"`: as before): each BGA is solved in three
+levels. Level 1, the high-priority signal balls alone (`model._level_one`: `_high` with the power level's balls and the
+low-priority balls as pads, no part, no lane), their via sites and layers then fixed (`B._fix1`). Level 2, the power
+level, the steps as before (the lanes, the supply and ground vias, the back-side parts and their back-off) with level 1
+standing: the placing model holds level 1's vias (a variable fixed at 1 on their sites), the lanes' guard counts them
+as taken, the main model lets a level-1 ball leave only as level 1 left it or not at all (a loss shows in the count and
+is named in the product, never an infeasible model). Level 3, the low-priority balls, as before. Level 2's balls come
+from the data (`data.power_level`): ground and `[[plane]]` balls, the balls of a `[[track]]` entry with width, the balls
+an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT, DDR_RZQ, HDMI_TX_REXT ...); not with `small_first = "must"`
+(it turns the signals into pads). The product's `levels` (and the report's lines): per level the balls, those out, the
+seconds, the solves, those at their time limit, the largest model (`model.SOLVES`). Benchmark `tests/fanout_levels`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
