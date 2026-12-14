@@ -165,6 +165,25 @@ the count solution, a point of the model, reaches it); no later call is skipped 
 the gain, the check, the squares). RK3568 copy (K336): low-priority vias 125 -> 112, in rings 1-2 20 -> 3, on L4 35 ->
 27, counts, parts and products as without; `[solve] least_nodes` (HiGHS's node limit) is for benchmarks. Benchmark
 `tests/fanout_least` (a worker that reports the cost solves at their time limit, without a solution, or within the gap).
+Issue 244 (trial; every key absent: as before, byte for byte) prunes that cost solve. `[solve] least_dominated = true`:
+the low-priority level's models are solved without their dominated options (`model.dominated`, in `Lp._solve1`): of two
+free 0/1 variables of one row of choices (never both 1), the one that costs no less and on no other row of the model
+leaves more room (a `<=` row: coefficient no smaller, `>=`: no larger, equality or range: the same) is dropped, of two
+equal ones the later; exact (any solution with the dropped one swaps to the other, no worse). The test reads the
+model's rows and nothing else: a new resource kind (a lane indicator, a room row) enters it by being a row or a
+variable of the model that the options touch; an option that differs from a cheaper one in such a row is kept.
+`[solve] least_free = "cost"` (with `least_at_limit = "use"`; `"squares"`, the default, is issue 241's 2 x 2 squares):
+a cost solve with no solution in its time goes on from the count solution of the same call in rounds on that one model
+(`model._least_free`: only bounds change, rows and objective as built), each freeing `least_free_balls` (default 24)
+balls furthest above their own cheapest option and up to twice as many balls that hold what those cheaper options need,
+the rest pinned where the current solution has them; kept when the objective drops; a pass over every ball above its
+bound that keeps nothing ends it; all within the solve's limit. What an option holds is read from the model: the rows it
+is in and the rows of the variables those rows tie to it (its via, its first track steps), rows longer than
+`model.GLOBAL_ROW` (the count, a net's vias) left out; a ball holds what a cheaper option needs when they share a
+variable of those rows. Which balls may move (low-priority balls; plane vias where the level lets them move) comes from
+the bounds, not from a list. `[solve] least_full = "once"`: after one whole cost solve of a BGA found nothing in its
+time, its later calls go straight to the rounds. An objective bound for HiGHS (the count solution's objective as an
+upper bound) is not done: scipy 1.13's HiGHS 1.2 ignores `objective_bound` (K338). Benchmark `tests/fanout_prune`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
