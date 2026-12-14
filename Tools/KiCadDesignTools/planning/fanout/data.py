@@ -62,7 +62,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # solution: "use" it once the low-priority count solved again with every low-priority
                                      # ball (and moved plane via) pinned where it put them has a solution with the same
                                      # number out (the count solution's rules; else discarded as before, the product says
-                                     # why), and no later call of the BGA is skipped after such a time limit; "discard"
+                                     # why); with no solution in its time it is solved again square by square (2 x 2) from
+                                     # the count solution, the rest pinned, within its limit (model._least_windows); no
+                                     # later call of the BGA is skipped after such a time limit; "discard"
                                      # (absent: as before, byte for byte) keeps the counted assignment and skips the later
                                      # calls. The product's solve.low.least_log: every cost solve of the BGA (proven / used
                                      # at the limit / discarded / skipped, its objective and the count solution's)
