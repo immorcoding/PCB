@@ -101,6 +101,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # than about 400 (four squares of about 100, the size solved here in under 100 s)
     least_free_balls = 24            # (issue 244, with least_free = "cost" or "both") balls freed a round by their cost
                                      # (default model.LEAST_FREE); up to twice as many holders come with them
+    count_gap = "relative"           # (issue 244, K338) the counting solves (balls out only) stop once the open gap is below
+                                     # half a ball, as a relative gap HiGHS 1.2 honours (0.5 / every ball out; its
+                                     # mip_abs_gap, which the model has always passed, is ignored by scipy's HiGHS). Absent:
+                                     # as before (they run until proven or their time limit)
     least_full = "once"              # (issue 244, with least_at_limit = "use") after a whole cost solve of a BGA found no
                                      # solution in its time, the later calls go straight to the rounds (least_free: the
                                      # squares, the rounds by cost or both).
@@ -839,6 +843,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
          "least_dominated": False, "least_free": "squares", "least_free_balls": None,  # issue 244
          "least_squares": None,                                                         # issue 244
+         "count_gap": None,                                                             # issue 244 (K338)
          "least_full": "always",                                                        # issue 244
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
@@ -1598,6 +1603,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     fb_ = P.solve["least_free_balls"]
     if fb_ is not None and (isinstance(fb_, bool) or not isinstance(fb_, int) or fb_ < 1 or P.solve["least_free"] == "squares"):
         raise FanError("%s: [solve] least_free_balls = %r (a whole number >= 1, with least_free = \"cost\" or \"both\")" % (fan_path, fb_))
+    if P.solve["count_gap"] not in (None, "relative"):       # issue 244 (K338)
+        raise FanError("%s: [solve] count_gap = %r (\"relative\")" % (fan_path, P.solve["count_gap"]))
     sq_ = P.solve["least_squares"]
     if sq_ is not None and (isinstance(sq_, bool) or not isinstance(sq_, int) or not 2 <= sq_ <= 8 or P.solve["least_free"] == "cost"):
         raise FanError("%s: [solve] least_squares = %r (a whole number 2 - 8, with least_free = \"squares\" or \"both\")" % (fan_path, sq_))
