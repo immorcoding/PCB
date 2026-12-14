@@ -7,6 +7,8 @@ The array and the data of tests/fanout_least (13 x 13, pitch 0.65, L1 the pads a
 every other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10]), least_at_limit = "use":
    defaults  least_dominated = false, least_free = "squares", least_full = "always" written: fan_assign.json byte for
              byte the product without them (the times aside)
+   unit      tests/fanout_prune/unit.py (model.dominated on a small program, the solver python): the same optimum with
+             and without, two options dropped, the dearer option without a lane indicator the cheaper one takes kept
    dominated the plain worker with and without least_dominated: every cost solve proven in both, the same objective, the
              same counts; the record's size: the model solved with fewer variables than built (model.dominated)
    squares / cost  the worker of tests/fanout_least reporting every whole cost solve without a solution ("none"): the
@@ -17,8 +19,9 @@ every other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 1
    data      least_free = "rings", least_full = "never", least_free_balls = 0, least_free_balls with "squares",
              least_free = "cost" without least_at_limit = "use", least_dominated = 1: refused
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
-import os, re, shutil, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 
+from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, data
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 from Tools.KiCadDesignTools.tests.fanout_least.check import ROWS, fan
@@ -32,6 +35,18 @@ def main():
     worker = assign.WORKER
     bad, got, U, texts = [], {}, {}, {}
     try:
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_prune.unit"], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+        said = heavy.decode(r.stdout or b"")
+        try:
+            un = json.loads(said.strip().splitlines()[-1])
+        except Exception:
+            un = None
+        if r.returncode != 0 or not un or un["without"]["objective"] != 3.2 or un["with"]["objective"] != 3.2 \
+                or un["dropped"] != ["a2", "b2"] or un["with"]["vars"] >= un["without"]["vars"]:
+            bad.append("unit: exit %s %s" % (r.returncode, said[-600:]))
+        else:
+            got["unit"] = "optimum 3.2 both, %d -> %d variables, dropped %s" % (un["without"]["vars"], un["with"]["vars"], un["dropped"])
         for name, solve, w, mode in (
                 ("use", USE, worker, None),
                 ("defaults", USE + 'least_dominated = false\nleast_free = "squares"\nleast_full = "always"\n', worker, None),
@@ -101,8 +116,8 @@ def main():
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_prune: defaults = without the keys; dominated: %s; %s; once: %s; data %s" % (
-        got["dominated"], got["cost"], got["once"], got["data"]))
+    print("OK fanout_prune: unit: %s; defaults = without the keys; dominated: %s; %s; once: %s; data %s" % (
+        got["unit"], got["dominated"], got["cost"], got["once"], got["data"]))
     return 0
 
 
