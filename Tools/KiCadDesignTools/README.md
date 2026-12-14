@@ -142,12 +142,15 @@ are the pair's) and the order at a lattice point a fixed track passes (a window 
 cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
 (`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
 `small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. A via site in the window model is a
-0 / 1 "via here" (one net, any number of its balls). Benchmark `tests/fanout_window`.
+0 / 1 "via here" of one net, and one ball on it but a join on one via as the assignment made it (`join = "ball"`;
+issue 240: two balls of one net without a join no longer share a site in the window; `[share]` is the plane nets' and
+does not apply there). Benchmark `tests/fanout_window`.
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
 `layers = prefer`), the windows all of them (`Ball.win_layers`; off prefer at `window.MOVE`, a tie-break); the product
-check accepts a fixed small supply on them. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
+check accepts on them the lines of a kept window (laid at 0.2 or released, issue 240), every other line on prefer
+only. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
