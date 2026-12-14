@@ -77,17 +77,33 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # them again) without the dominated options: of two 0/1 options of one row of choices
                                      # the one that costs no less and on no other row of the model leaves more room
                                      # (model.dominated; exact, the optimum unchanged; judged on the rows, so a resource a
-                                     # later model adds as rows takes part by itself). Absent / false: as before
-    least_free = "cost"              # (issue 244, with least_at_limit = "use") a cost solve with no solution in its time is
-                                     # solved again from the count solution in rounds on the same model: each round frees
+                                     # later model adds as rows takes part by itself). Absent / false: as before. On the
+                                     # RK3568 core board it drops nothing (K338: each option is tied by an equality to its
+                                     # own via and its own layer's track sources), so it is off there
+    least_free = "squares"           # (issue 244, with least_at_limit = "use") how a cost solve with no solution in its time
+                                     # goes on from the count solution, rounds on the same rows and objective, the rest
+                                     # pinned, kept when the objective drops, within the solve's limit: "squares" (absent:
+                                     # as issue 241 merged it) the field cut into least_squares x least_squares position
+                                     # squares, one square freed at a time (model._least_windows); "cost" each round frees
                                      # the balls furthest above their cheapest option and the balls holding what those
-                                     # cheaper options need (taken from the model's rows), the rest pinned, kept when the
-                                     # objective drops, within the solve's limit (model._least_free). "squares" (absent:
-                                     # as before) the 2 x 2 squares of issue 241
-    least_free_balls = 24            # (issue 244, with least_free = "cost") balls freed a round by their cost (default
-                                     # model.LEAST_FREE); up to twice as many holders come with them
+                                     # cheaper options need, read from the model's rows (model._least_free); "both" the
+                                     # squares, then rounds by cost on what they left, in what is left of the limit.
+                                     # Which: "squares" while each square solves within its share of the limit (RK3568
+                                     # core board, 253 low-priority balls, 298k variables, the whole solve empty in 360 s:
+                                     # 58967 -> 28202 in 192 s, every square proven, 80 - 91 balls a square in 13 - 98 s);
+                                     # "cost" when the squares cannot finish (a field too large for its squares, or too
+                                     # little time): its first round takes most of the gain (there 58967 -> 30760 in 41 s,
+                                     # 28456 at 360 s, one via more than the squares); "both" when the limit leaves time
+                                     # after the squares, to try moves across the squares' edges (there: nothing more)
+    least_squares = 2                # (issue 244, with least_free = "squares" or "both") the squares' grid (2 - 8; absent: 2,
+                                     # as issue 241). Raise it when a square ends at its time limit without a solution
+                                     # (least_log: a window with status 1 and no "after"), i.e. for more low-priority balls
+                                     # than about 400 (four squares of about 100, the size solved here in under 100 s)
+    least_free_balls = 24            # (issue 244, with least_free = "cost" or "both") balls freed a round by their cost
+                                     # (default model.LEAST_FREE); up to twice as many holders come with them
     least_full = "once"              # (issue 244, with least_at_limit = "use") after a whole cost solve of a BGA found no
-                                     # solution in its time, the later calls go straight to the rounds (least_free).
+                                     # solution in its time, the later calls go straight to the rounds (least_free: the
+                                     # squares, the rounds by cost or both).
                                      # "always" (absent: as before) every call tries the whole solve first
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
