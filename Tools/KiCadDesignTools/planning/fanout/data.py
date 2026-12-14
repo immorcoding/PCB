@@ -822,6 +822,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
          "least_dominated": False, "least_free": "squares", "least_free_balls": None,  # issue 244
+         "least_squares": None,                                                         # issue 244
          "least_full": "always",                                                        # issue 244
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
@@ -1575,14 +1576,17 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1, with least_at_limit = \"use\")" % (fan_path, lg_))
     if not isinstance(P.solve["least_dominated"], bool):     # issue 244
         raise FanError("%s: [solve] least_dominated = %r (true or false)" % (fan_path, P.solve["least_dominated"]))
-    for k_, ok_ in (("least_free", ("squares", "cost")), ("least_full", ("always", "once"))):
+    for k_, ok_ in (("least_free", ("squares", "cost", "both")), ("least_full", ("always", "once"))):
         if P.solve[k_] not in ok_:
             raise FanError("%s: [solve] %s = %r (%s)" % (fan_path, k_, P.solve[k_], " or ".join('"%s"' % o for o in ok_)))
     fb_ = P.solve["least_free_balls"]
-    if fb_ is not None and (isinstance(fb_, bool) or not isinstance(fb_, int) or fb_ < 1 or P.solve["least_free"] != "cost"):
-        raise FanError("%s: [solve] least_free_balls = %r (a whole number >= 1, with least_free = \"cost\")" % (fan_path, fb_))
-    if (P.solve["least_free"] != "squares" or P.solve["least_full"] != "always") and P.solve["least_at_limit"] != "use":
-        raise FanError("%s: [solve] least_free / least_full need least_at_limit = \"use\"" % fan_path)
+    if fb_ is not None and (isinstance(fb_, bool) or not isinstance(fb_, int) or fb_ < 1 or P.solve["least_free"] == "squares"):
+        raise FanError("%s: [solve] least_free_balls = %r (a whole number >= 1, with least_free = \"cost\" or \"both\")" % (fan_path, fb_))
+    sq_ = P.solve["least_squares"]
+    if sq_ is not None and (isinstance(sq_, bool) or not isinstance(sq_, int) or not 2 <= sq_ <= 8 or P.solve["least_free"] == "cost"):
+        raise FanError("%s: [solve] least_squares = %r (a whole number 2 - 8, with least_free = \"squares\" or \"both\")" % (fan_path, sq_))
+    if (P.solve["least_free"] != "squares" or P.solve["least_full"] != "always" or sq_ is not None) and P.solve["least_at_limit"] != "use":
+        raise FanError("%s: [solve] least_free / least_full / least_squares need least_at_limit = \"use\"" % fan_path)
     ln_ = P.solve["least_nodes"]                             # issue 241
     if ln_ is not None and (isinstance(ln_, bool) or not isinstance(ln_, int) or ln_ < 1):
         raise FanError("%s: [solve] least_nodes = %r (a whole number >= 1)" % (fan_path, ln_))

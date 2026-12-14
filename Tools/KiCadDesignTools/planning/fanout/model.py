@@ -4399,7 +4399,8 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         elif raw2 is not None and (info["status"] == 0 or after):
             _dump(B, "least", raw=raw, rec=rec, kept=kept, limit=limit, fixed=fixed, raw2=raw2, info=info, move=move,
                   starved=starved, got=got, lows=lows, largs=largs, out0=out0)   # issue 244: offline replays of this solve
-            by_cost = use and P.solve.get("least_free") == "cost"                 # issue 244, item 2
+            how = P.solve.get("least_free", "squares") if use else "squares"     # issue 244, item 2
+            by_cost = how in ("cost", "both")
             skip = use and P.solve.get("least_full") == "once" and getattr(B, "_least_empty", False)    # ... item 4
             if skip:
                 raw3, info3 = None, {"status": 1, "seconds": 0.0, "message": "skipped"}
@@ -4431,15 +4432,27 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
                 else:
                     least["discarded"] = why_
             if use and raw3 is None and info3["status"] == 1 and by_cost:     # issue 244, item 2: free sets by cost
+                t_free = time.time()
+                start, sq = least_start(out0, raw2, move, lows), None
+                if how == "both":                            # the squares first, the rounds by cost on what they left
+                    sq, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)
+                    least["windows"] = nb
+                    if sq is not None:
+                        start = {n: sq.get(n) for n in lows}
+                        for n in move:
+                            start[n] = {"site": sq[n]["site"], "layer": None}
                 meta = info3.pop("model", None) or assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"],
                                                           fixed, least=dict(largs, build=True))[1]
-                raw3, nb = _least_free(P, B, meta, out0, raw2, move, lows, largs, limit)
+                raw3, nb = _least_free(P, B, meta, start, lows, largs, max(0.0, limit - (time.time() - t_free)))
                 least["free"] = nb
+                raw3 = raw3 if raw3 is not None else sq
                 if raw3 is not None:
                     take, n3 = True, sum(1 for n in lows if n in raw3)
-                    least["status"] = "%s, free sets from the count solution used" % ("full solve skipped" if skip else "time limit")
+                    least["status"] = "%s, %s from the count solution used" % ("full solve skipped" if skip else "time limit",
+                                                                              "free sets" if how == "cost" else "squares and free sets")
                 else:
-                    least["discarded"] = "no solution in its time; no free set improved on the count solution"
+                    least["discarded"] = "no solution in its time; no %s improved on the count solution" % (
+                        "free set" if how == "cost" else "square or free set")
             elif use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
                 raw3, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)    # count solution
                 least["windows"] = nb
@@ -4494,6 +4507,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
 ROOM_TIME = 120.0       # issue 226: seconds of the low-priority room solve at most
 LEAST_CHECK = 120.0     # issue 241: seconds of the check of a cost solution taken at its time limit at most
 LEAST_WINDOWS = 2       # issue 241: the field cut into LEAST_WINDOWS x LEAST_WINDOWS squares for the neighbourhood solves
+                        # (issue 244: [solve] least_squares)
 LEAST_WIN_MIN = 60.0    # ... each one at least this many seconds of what is left of the budget (the budget: the solve's limit)
 
 
@@ -4511,10 +4525,11 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
     t_end = time.time() + float(limit)
     cs = sorted({b.c for b in B.balls.values()})
     rs = sorted({b.r for b in B.balls.values()})
-    cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // LEAST_WINDOWS)]
-    wins = [(i, j) for j in range(LEAST_WINDOWS) for i in range(LEAST_WINDOWS)]
-    inside = lambda n, i, j: (cut(cs, i) <= B.balls[n].c < (cut(cs, i + 1) if i + 1 < LEAST_WINDOWS else INF)
-                              and cut(rs, j) <= B.balls[n].r < (cut(rs, j + 1) if j + 1 < LEAST_WINDOWS else INF))
+    G = int(P.solve.get("least_squares") or LEAST_WINDOWS)  # issue 244: [solve] least_squares (G x G squares)
+    cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // G)]
+    wins = [(i, j) for j in range(G) for i in range(G)]
+    inside = lambda n, i, j: (cut(cs, i) <= B.balls[n].c < (cut(cs, i + 1) if i + 1 < G else INF)
+                              and cut(rs, j) <= B.balls[n].r < (cut(rs, j + 1) if j + 1 < G else INF))
     recs, improved = [], False
     for k, (i, j) in enumerate(wins):
         left = t_end - time.time()
@@ -4558,9 +4573,19 @@ LEAST_FREE_HOLD = 2     # ... and at most this many times as many holding what t
 GLOBAL_ROW = 256        # issue 244: a row with more entries than this (the count, a net's vias) is no resource of an option
 
 
-def _least_free(P, B, meta, out0, raw2, move, lows, largs, limit):
-    """Issue 244, item 2 ([solve] least_free = "cost"): the cost solve found nothing in its time (or was skipped, item 4);
-    from the count solution of the same call (a point of the same model), rounds on that one model (meta: assign's
+def least_start(out0, raw2, move, lows):
+    """Issue 244: the count solution as _least_free starts from it: each low-priority ball's place (None: left) and each
+    moved plane via's site."""
+    start = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
+    for n in move:
+        start[n] = {"site": (raw2 or {}).get(n, {}).get("site") or out0[n]["site"], "layer": None}
+    return start
+
+
+def _least_free(P, B, meta, start, lows, largs, limit):
+    """Issue 244, item 2 ([solve] least_free = "cost", or "both" after the squares): the cost solve found nothing in its
+    time (or was skipped, item 4); from `start` (least_start: the count solution of the same call, a point of the same
+    model; with "both" what the squares left, another point of it), rounds on that one model (meta: assign's
     least "keep" / "build"), each with the same rows and the same objective and every ball's option pinned where the
     current solution has it (left where it is left) but for the free set: the balls furthest above their own lower bound
     (their cheapest option: the excess), least_free_balls of them not tried since the last improvement, and the balls
@@ -4576,9 +4601,6 @@ def _least_free(P, B, meta, out0, raw2, move, lows, largs, limit):
     lb0, ub0, obj = list(M.lb), list(M.ub), M.obj
     balls = sorted((n for n, op in opts.items() if any(lb0[v] < ub0[v] for v, _ in op)), key=lanes._key)
     key = lambda e: (tuple(e["site"]) if e.get("site") is not None else None, e.get("layer"))
-    start = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
-    for n in move:
-        start[n] = {"site": (raw2 or {}).get(n, {}).get("site") or out0[n]["site"], "layer": None}
     cur = {}
     for n in balls:
         col = {key(e): v for v, e in opts[n]}
