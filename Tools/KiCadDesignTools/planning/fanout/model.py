@@ -224,6 +224,7 @@ from scipy.sparse import coo_matrix
 from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes
 
 INF = float("inf")
+SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
 
 
 class Lp:
@@ -311,6 +312,7 @@ class Lp:
                 info["bound"] = float(-res.mip_dual_bound)
         db = getattr(res, "mip_dual_bound", None)            # issue 186: the bound also when nothing was found
         self.last_bound = float(-db) if db is not None and np.isfinite(db) else None
+        SOLVES.append({"vars": n, "cons": m, "seconds": info["seconds"], "status": info["status"]})    # issue 243
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
@@ -1513,6 +1515,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     a, u = {}, {}
     wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
+    f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls (levels = "three")
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
     LA = getattr(B, "_lane_alts", None) if caps is not None and not quick and lfix is not None else None    # issue 229
@@ -1538,6 +1541,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         wneed, wlow = set(wo.get("high", ())), set(wo.get("low", ()))
         vneed = (getattr(B, "_via_need", None) or set()) & (wneed | wlow)     # issue 228: a via site held, hard
         for b in B.balls.values():
+            if b.name in f1:                                 # issue 243: level 1's via, fixed (below)
+                continue
             if b.kind == "via":
                 row = []
                 for s in b.sites:
@@ -1556,6 +1561,14 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed else -INF, 1.0)
+    f1v = set()                                              # issue 243: level 1's vias stand (a variable fixed at 1 in
+    for n in sorted(f1, key=lambda n: (len(n), n)):          # wv: the one-sided channels, the necks and the parts'
+        r = f1[n] or {}                                      # closed sites see their net)
+        if r.get("site") is not None:
+            s = tuple(r["site"])
+            wv[n, s] = M.var(lb=1.0, ub=1.0, integer=True)
+            site_terms[s].append((wv[n, s], 1.0))
+            f1v.add(wv[n, s])
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             continue
@@ -1606,6 +1619,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _diagonals(M, B, tx, site_terms, u)
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
     for s, terms in site_terms.items():
+        if f1v and any(v_ in f1v for v_, _ in terms):       # issue 243: a level-1 via there: nothing else
+            M.con([(v_, k_) for v_, k_ in terms if v_ not in f1v], -INF, 0.0)
+            continue
         M.con(terms, -INF, 0.0 if lfix is not None and (s in lfix["free"] or s in lmid) else 1.0)
     if LA is not None:                                       # issue 229: a layout's free sites only when it is chosen
         for (gid, i), y in sorted(ysel.items()):
@@ -2569,6 +2585,20 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if tp or tq:
                 M.con(tp + tq, 0.0, 0.0)
     _pair_vias(M, B, z, w, least is not None)                # issue 222: a class pair's two vias on adjacent sites
+
+    F1 = (getattr(B, "_fix1", None) or {}).get("balls")
+    if F1:                                                   # issue 243: a level-1 ball leaves as level 1 left it or not
+        site1 = lambda n: tuple(F1[n]["site"]) if F1.get(n) and F1[n].get("site") is not None else None    # at all (a
+        layer1 = lambda n: F1[n].get("layer") if F1.get(n) else None        # loss shows in the count; never infeasible)
+        for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
+            if n in F1 and site1(n) != s:
+                M.ub[var] = 0.0
+        for n, var in t.items():
+            if n in F1 and layer1(n) != pad:
+                M.ub[var] = 0.0
+        for (n, s, L), var in z.items():
+            if n in F1 and not (site1(n) == s and layer1(n) == L):
+                M.ub[var] = 0.0
 
     if fixed is not None:                                    # issue 156: the high-priority balls as the first level left them
         F = fixed["balls"]
@@ -3670,6 +3700,52 @@ def _neck_low(B, raw):
     return out
 
 
+def power_level(B):
+    """Issue 243, [solve] levels = "three": the high-priority balls of level 2 (the power level), from the data: the
+    balls of the [[plane]] nets and the ground (kind "plane"), the balls of a [[track]] entry with width, and the balls an
+    in-field part's rail pad connects to (its entry's `balls`, else every ball of its rail net; a part that returns on a
+    plane net (ret) its return net's balls too), a signal or via-only ball among them as well (DDR_VREFOUT, DDR_RZQ,
+    HDMI_TX_REXT ...). A low-priority ball stays in level 3. -> {ball}."""
+    nets, named = set(), set()
+    for p in getattr(B, "cap_parts", None) or ():
+        if p.get("balls"):
+            named |= set(p["balls"])
+        else:
+            nets.add(p["rail"])
+        if p.get("ret"):
+            nets.add(p["gnd"])
+    return {n for n, b in B.balls.items() if b.kind in data.MOVERS + ("plane",) and b.kind != "low"
+            and (b.kind == "plane" or (b.kind == "track" and b.width is not None) or n in named or (b.net and b.net in nets))}
+
+
+def _tally(i0):
+    """Issue 243: the solves since SOLVES[i0]: their number, those at their time limit, seconds, the largest model."""
+    S = SOLVES[i0:]
+    big = max(S, key=lambda s: (s["vars"], s["cons"])) if S else {"vars": 0, "cons": 0}
+    return {"solves": len(S), "at_limit": sum(1 for s in S if s["status"] == 1),
+            "solve_seconds": round(sum(s["seconds"] for s in S), 1), "largest": {"vars": big["vars"], "cons": big["cons"]}}
+
+
+def _level_one(P, B, share_mode, limit, capacity, two):
+    """Issue 243, level 1: the high-priority balls not in `two` (power_level) alone, as _high solves them (the count,
+    then the costs), the balls of `two` and the low-priority balls pads and nothing more (kind "nc"), no part, no lane,
+    no small level. -> (raw, its record); B as before but for what _high resets."""
+    saved = {n: B.balls[n].kind for n in two}
+    keep = {k: getattr(B, k, None) for k in ("cap_cands", "small_first", "_low_names")}
+    for n in two:
+        B.balls[n].kind = "nc"
+    B.cap_cands, B.small_first, B._low_names = None, False, []
+    try:
+        raw, rec, _ = _high(P, B, share_mode, limit, capacity)
+    finally:
+        for n, k in saved.items():
+            B.balls[n].kind = k
+        for k, v in keep.items():
+            setattr(B, k, v)
+    B.cap_fix, B._small = None, None
+    return raw, rec
+
+
 def _solve_bga(P, B, share_mode, limit, capacity):
     """One BGA. With low-priority balls (issue 156; issue 234: named by the data) in two levels: first the high-priority balls as if there
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
@@ -3688,14 +3764,39 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
+    B._fix1 = None                                                # issue 243: level 1's balls (levels = "three")
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
+    three = P.solve.get("levels", "two") == "three"
+    levels = None
+    if three:
+        two = power_level(B)
+        one = sorted((n for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low" and n not in two),
+                     key=lambda n: (len(n), n))
+        is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
+                                                                     and B.balls[n].kind in ("via", "plane")))
     for b in lows:
         b.kind = "nc"
     try:
+        if three:                                            # issue 243: level 1, then level 2 with it fixed
+            t1, i1 = time.time(), len(SOLVES)
+            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity, two)
+            B._fix1 = {"balls": {n: raw1.get(n) for n in one}}
+            levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
+                                 "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)}, **_tally(i1))}
+            _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
+            t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
+        if three:
+            lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
+            levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
+                                "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
+                                "kept": rec.get("kept"), "seconds": round(time.time() - t2, 1)}, **_tally(i2))
+            _say("level 2: %d / %d out, level 1 %d out (%d lost), %.0f s" % (
+                levels["2"]["out"], len(two), levels["2"]["level1_out"], len(lost1), levels["2"]["seconds"]))
     finally:
+        B._fix1 = None                                       # (level 3 holds every high-priority ball by `fixed`)
         for b in lows:
             b.kind = "low"
     passes = kept["passes"]
@@ -3745,7 +3846,12 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                 level2["lanes_gave"] = gave
         return raw, level2
     if lows:
+        t3, i3 = time.time(), len(SOLVES)
         raw, level2 = low_level()
+        if levels is not None:                               # issue 243: level 3 (its first solve, before the paths)
+            levels["3"] = dict({"balls": level2["of"], "out": level2["out"], "seconds": round(time.time() - t3, 1)}, **_tally(i3))
+    if levels is not None:
+        i4 = len(SOLVES)
     ties = rec.get("ties", [])
     if level2 is not None and "ties" in level2:              # issue 169: the ties as the low-priority level left them
         ties = level2.pop("ties")
@@ -3832,6 +3938,9 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         out["guard"] = guard
     if getattr(B, "_small_window", None):                    # issue 235
         out["small_window"] = B._small_window
+    if levels is not None:                                   # issue 243: the three levels, then what came after them
+        levels["after"] = _tally(i4)
+        out["levels"] = levels
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed

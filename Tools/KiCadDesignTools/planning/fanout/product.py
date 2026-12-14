@@ -944,8 +944,8 @@ def _build_bga(P, B, R):
         D["neck_rounds"] = R["neck_rounds"]
     if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
         D["cells"] = R["cells"]
-    for k in ("path_rounds", "guard", "small_window"):       # issue 232 (K323): the paths' rounds, the guard's list; 235
-        if k in R:
+    for k in ("path_rounds", "guard", "small_window", "levels"):     # issue 232 (K323): the paths' rounds, the guard's
+        if k in R:                                                   # list; 235; 243 ([solve] levels = "three")
             D[k] = R[k]
     if more:
         for kind in ("via", "low"):
@@ -1738,6 +1738,22 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+    if "levels" in D:                                        # issue 243
+        Lv = D["levels"]
+        big = lambda x: "%d 次求解（%d 次撞时限），最大模型 %d 变量 / %d 约束" % (
+            x["solves"], x["at_limit"], x["largest"]["vars"], x["largest"]["cons"])
+        w("三级求解（[solve] levels = \"three\"）：")
+        if "1" in Lv:
+            w("  第 1 级 高优先级信号：%d 球，引出 %d；%.0f s，%s" % (Lv["1"]["balls"], Lv["1"]["out"], Lv["1"]["seconds"], big(Lv["1"])))
+        if "2" in Lv:
+            w("  第 2 级 电源（含带器件的球）：%d 球，有过孔或引出 %d；第 1 级的球之后仍引出 %d%s；%.0f s，%s" % (
+                Lv["2"]["balls"], Lv["2"]["out"], Lv["2"]["level1_out"],
+                "（少了 %s）" % " ".join(Lv["2"]["level1_lost"]) if Lv["2"]["level1_lost"] else "",
+                Lv["2"]["seconds"], big(Lv["2"])))
+        if "3" in Lv:
+            w("  第 3 级 低优先级：%d 球，引出 %d；%.0f s，%s" % (Lv["3"]["balls"], Lv["3"]["out"], Lv["3"]["seconds"], big(Lv["3"])))
+        if "after" in Lv:
+            w("  之后（路径、轮次、窗口）：%s" % big(Lv["after"]))
     if "neck_rounds" in D:                                   # issue 213
         w("电源块最窄通路的守卫（neck）：%s" % "；".join(
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
