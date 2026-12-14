@@ -154,9 +154,32 @@ def layers(P, B):
             "laid": sorted(entries), "layer": e.get("layer"), "wide": e.get("wide"), "nodes": e.get("nodes")}
 
 
+def one_ball(P, B):
+    """Issue 240: two balls of one net, best-effort small supplies without a join (VA at B1 and B2), both on their common
+    corner site (1, 2), B1's track along row C, B2's along row B (check.py's doc). -> which rows that state breaks in the
+    window model and, with B2 held to that site and B1 to it or (1, 1), where the solution puts the two vias."""
+    B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+    B.cap_fix = None
+    E = B.ncol
+    raw = {"B1": {"site": [1, 2], "layer": "L4"}, "B2": {"site": [1, 2], "layer": "L4"}}
+    balls = {"B1": {"kind": "track", "layer": "L4", "nodes": [[c, 2] for c in range(1, E + 1)], "small": {"fixed": False},
+                    "exit": {"side": "E"}},
+             "B2": {"kind": "track", "layer": "L4", "nodes": [[c, 1] for c in range(1, E + 1)], "small": {"fixed": False},
+                    "exit": {"side": "E"}}}
+    win = {"side": "E", "balls": ["B1", "B2"], "box": [-1, E, 0, 3]}
+    _, _, cur = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False, current=True)
+    B.balls["B1"].sites, B.balls["B2"].sites = [(1, 2), (1, 1)], [(1, 2)]     # B2 has that site only, B1 one more
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+    return {"current_by_tag": cur["current"]["by_tag"], "status": info.get("status"), "solved": raw2 is not None,
+            "laid": sorted(entries), "rows": info.get("one_ball"), "sites": {n: (raw2 or {}).get(n, {}).get("site") for n in ("B1", "B2")}}
+
+
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
+    if len(sys.argv) > 2 and sys.argv[2] == "one_ball":
+        print(json.dumps(window.jsonable(one_ball(P, B))))
+        return
     if len(sys.argv) > 2 and sys.argv[2] == "layers":
         print(json.dumps(window.jsonable(layers(P, B))))
         return

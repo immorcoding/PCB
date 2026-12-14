@@ -17,8 +17,8 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           a 0.2 step only with a free flank (data.max_vias) and taking two tracks of its strip; or released: a track
           like any other that keeps its via, path and free flank sites (HOLD_RELEASED). The state as it is (every line
           released) is always a solution (the current-state check, `current=True`, names a row it would break).
-  rows    a via site holds one via; the sites the must lanes keep free and their class-width strips, the parts'
-          closed sites, a placed part's via stays (its ball keeps it), no new via in another net's pad block, B.clash,
+  rows    a via site holds one via, and one ball but a join on one via as raw has it (issue 240, _one_ball_rows);
+          the sites the must lanes keep free and their class-width strips, the parts' closed sites, a placed part's via stays (its ball keeps it), no new via in another net's pad block, B.clash,
           the neck pinches (model._neck_pairs), a fixed tie's sites off other nets, a pad-layer site a fixed pad-layer
           track passes; strips: the tracks of the via count (model._in_cap, corridor stand-ins)
           less the fixed ones; every free ball out (hard).
@@ -326,8 +326,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         return [(slack[n], 1.0)]
     pin = lambda: M.var(lb=1.0, ub=1.0)
     site_terms, u = collections.defaultdict(list), {}
-    term_net = {}                                            # (site, var) -> the net of that via (one via per site,
-                                                             # any number of balls of its net on it: a join, a share)
+    term_net = {}                                            # (site, var) -> the net of that via (one via per site;
+                                                             # the balls on it: _one_ball_rows, issue 240)
     for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
         for net in sorted({B.balls[n].net for n in ns}, key=str):
             u[s, net] = pin()
@@ -426,6 +426,9 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         site_terms[s].append((u[s, net], 1.0))
         term_net[s, u[s, net]] = net
         netterms[s, net].append(u[s, net])
+    tag[0] = 'one_ball'
+    one_rows = _one_ball_rows(M, B, raw, cur, z, o_, uv, kpair)
+    tag[0] = 'balls'
     cvar, alt_blocked = {}, set()                            # step 7: a part at its pose, its pads on another candidate's
     fixed_net = {(s, B.balls[n].net) for s, ns in fixed_via.items() for n in ns}      # vias
     users = collections.Counter()
@@ -572,7 +575,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     rows_of = collections.defaultdict(list)                  # (layer, edge) -> free track terms
     arrive_s, arrive_o = collections.defaultdict(list), collections.defaultdict(list)
     bal = collections.defaultdict(list)
-    info = {"lays": lays}
+    info = {"lays": lays, "one_ball": one_rows}
     for L in lays:
         blk = (set(map(tuple, sfix["nodes"].get(L, ()))) if sfix.get("nodes") else set()) - freed_nodes[L]
         sst = set(sfix["strips"].get(L, ())) if sfix.get("strips") else set()
@@ -1141,6 +1144,44 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                               "relaid": sorted(set(free_low) | released | set(path_free) | pass_names),
                               "pass": {n: (L, i0, i1) for n, L, i0, i1 in pass_set}, "box": list(win["box"])}
     return raw2, entries, info
+
+
+def _one_ball_rows(M, B, raw, cur, z, o_, uv, kpair):
+    """Issue 240: a via holds one ball but on a join to one via (join = "ball": the joiner on its lead's via, as raw has
+    it; the window makes no join). The site rows count a via per net (one indicator per net: a joined ball's lead free
+    beside its fixed partner, V17 / V18), so without these rows two free balls of one net could end on one site (full
+    run, Y14 / Y15 of MIPI_AVDD_1V8 on (14, 20), [share] never). A free ball meets a fixed one only on its own site
+    (allowed() refuses another's), so the rows are per two free balls of one net that may both take a site. The plane
+    balls' dog-bones are not here: one per site and net (u), and [share] (plane nets only) does not apply in the window."""
+    on = collections.defaultdict(lambda: collections.defaultdict(list))     # (site, net) -> ball -> its terms there
+    for (n, s, L), var in z.items():
+        on[s, B.balls[n].net][n].append(var)
+    for (n, s), var in o_.items():
+        on[s, B.balls[n].net][n].append(var)
+    for (pq, a1, a2, f, L), var in uv.items():
+        on[a1, B.balls[pq[0]].net][pq[0]].append(var)
+        on[a2, B.balls[pq[1]].net][pq[1]].append(var)
+    for (p_, q_), var in kpair.items():
+        on[cur[p_], B.balls[p_].net][p_].append(var)
+        on[cur[q_], B.balls[q_].net][q_].append(var)
+
+    def joined(m, n, s):
+        for lead, j in ((m, n), (n, m)):
+            r = raw.get(j) or {}
+            if r.get("join") == lead and r.get("join_kind") == "ball" and r.get("site") and tuple(r["site"]) == s:
+                return True
+        return False
+    rows = 0
+    for (s, net), per in sorted(on.items(), key=lambda kv: (len(kv[0][0]), kv[0][0], str(kv[0][1]))):
+        if net is None or len(per) < 2:
+            continue
+        names = sorted(per)
+        for i, m in enumerate(names):
+            for n in names[i + 1:]:
+                if not joined(m, n, s):
+                    M.con([(x_, 1.0) for x_ in per[m] + per[n]], -INF, 1.0)
+                    rows += 1
+    return rows
 
 
 def _ang(q, r):

@@ -38,6 +38,16 @@ balls on that one via, the south flank of VA's first step) down to row D and eas
 Layers case (issue 235 step 8, [[track]] prefer): the main array, VA's entry layers = ["L4", "L3"], prefer = "L4":
    layers   the assignment has VA on L4 only, the window all its layers; variant "A" (plane vias fixed): row B has vias
             on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3
+One-ball case (issue 240): rows B (VA at B1 and B2, a best-effort [[track]] 0.2 on L4 without a join, [share] never),
+A, C to E no net; the hand-made state: both VA balls on their common corner site (1, 2), B1's track along row C, B2's
+along row B. Variant "C":
+   state    it breaks the window model's `one_ball` rows (before: none; the site rows count one via per net, so two
+            balls of one net on one site passed: RK3568 full run, Y14 / Y15 on (14, 20), the product check failed)
+   solve    B2 held to (1, 2), B1 to (1, 2) or (1, 1): B1 on (1, 1), B2 on (1, 2) (before: both on (1, 2))
+Product-layers case (issue 240, the product check): tests/fanout_prefer's array and entry (VS at C1, layers = ["L4",
+"L3"], prefer = "L4"), the assignment's product with VS moved to L3 and not a fixed small supply (a line a window
+released, not laid): with a kept window that lists it the check accepts L3 (before: "leaves on L3, allowed ['L4']",
+RK3568 full runs, W19, W14, P9); in a window not kept, or with no window, it does not
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -62,6 +72,33 @@ SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[b
               '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
               '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
 SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')
+ONE_ROWS = "\nA - - - - - - -\nB VA VA - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
+ONE_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[share]\nmode = "never"\n'
+           '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+           '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
+           '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n')
+
+
+def product_layers(root):
+    """Issue 240, the product check on a window's line (tests/fanout_prefer's array and entry, layers = ["L4", "L3"],
+    prefer = "L4"): the assignment's product with VS (C1) moved to L3 as a kept window would leave a line it released
+    (not laid, so not a fixed small supply) -> {case: the check's "leaves on" findings}."""
+    import copy
+    from Tools.KiCadDesignTools.planning.fanout import data, product
+    from Tools.KiCadDesignTools.tests.fanout_prefer import check as pref
+    d = syn.folder(root, "c", pref.ROWS, pref.fan('["L4", "L3"]', '"L4"'), {}, board=pref.BOARD)
+    code, prod, problems = assign.run(d, quiet=True)
+    P = data.load(d)
+    out = {"assign": [code, problems]}
+    for name, kept in (("kept window", True), ("window not kept", False), ("no window", None)):
+        pr = copy.deepcopy(prod)
+        U = pr["bga"]["U1"]
+        U["balls"]["C1"]["layer"] = "L3"
+        U["balls"]["C1"]["small"]["fixed"] = False
+        if kept is not None:
+            U["small_window"] = {"variant": "C", "windows": [{"window": 0, "side": "E", "lines": ["C1"], "kept": kept}]}
+        out[name] = [p for p in product.verify(P, pr) if "leaves on" in p]
+    return out
 
 
 def solve_case(d, *args):
@@ -101,6 +138,12 @@ def main():
         if code != 0 or sc is None:
             print("FAIL fanout_window: the shared via case exited %s\n%s" % (code, said))
             return 1
+        d5 = syn.folder(root, "o", ONE_ROWS, ONE_FAN, {})
+        code, oc, said = solve_case(d5, "one_ball")
+        if code != 0 or oc is None:
+            print("FAIL fanout_window: the one-ball case exited %s\n%s" % (code, said))
+            return 1
+        pl = product_layers(root)
         B, A = out["B"], out["A"]
         for v in ("B", "A"):
             if out[v]["current_broken"]:
@@ -132,12 +175,21 @@ def main():
         if not sc["solved"] or sc["must"] != 1 or sc["current_by_tag"]:
             bad.append("shared: solved %s (status %s), must lanes free %s, the state breaks %s" % (
                 sc["solved"], sc["status"], sc["must"], sc["current_by_tag"]))
+        if (not oc["solved"] or not (oc["current_by_tag"] or {}).get("one_ball") or oc["sites"]["B1"] != [1, 1]
+                or oc["sites"]["B2"] != [1, 2]):
+            bad.append("one ball: solved %s (status %s), the shared state breaks %s, sites %s" % (
+                oc["solved"], oc["status"], oc["current_by_tag"], oc["sites"]))
+        if pl["assign"][0] != 0 or pl["kept window"] or not pl["window not kept"] or not pl["no window"]:
+            bad.append("product layers: assign %s, findings kept window %s, window not kept %s, no window %s" % (
+                pl["assign"], pl["kept window"], pl["window not kept"], pl["no window"]))
         if bad:
             print("FAIL fanout_window: " + "; ".join(bad))
             print(json.dumps(out, indent=1))
             print(json.dumps(pc, indent=1))
             print(json.dumps(sc, indent=1))
             print(json.dumps(lc, indent=1))
+            print(json.dumps(oc, indent=1))
+            print(json.dumps(pl, indent=1))
             return 1
         print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
               "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
@@ -148,7 +200,10 @@ def main():
                   "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())) +
               "; shared: two balls on one via beside VA's 0.2 step, the window solves (laid %s, VA %.2f mm at 0.2)" % (
                   ", ".join(sc["laid"]) or "-", sc["at02"] or 0.0) +
-              "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on L3 (%d steps)" % len(lc["wide"]))
+              "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on L3 (%d steps)" % len(lc["wide"]) +
+              "; one ball: two VA balls on one via break %d one_ball rows, the solution puts them on %s / %s" % (
+                  oc["current_by_tag"]["one_ball"], oc["sites"]["B1"], oc["sites"]["B2"]) +
+              "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0])
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

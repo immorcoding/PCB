@@ -1408,6 +1408,9 @@ def verify(P, prod):
         steps = steps_of(B, {n: d["via"] for n, d in D["balls"].items()}, ties) if B.planes else {}
         policy = lambda n: B.planes[B.balls[n].policy] if B.balls[n].kind == "plane" and B.balls[n].policy is not None else None
         at_site = collections.defaultdict(list)
+        # issue 240: the lines of a kept small-supply window (laid at 0.2 or released) were laid again on every layer of
+        # their entry (Ball.win_layers); every other line, the assignment's, on its prefer layers (Ball.layers)
+        relaid = {n for w in (D.get("small_window") or {}).get("windows", []) if w.get("kept") for n in w.get("lines") or []}
         for n, d in D["balls"].items():
             b = B.balls[n]
             if d["via"]:
@@ -1430,8 +1433,8 @@ def verify(P, prod):
                 say("%s ball %s leaves on a layer" % (b.kind, n))
             if d["layer"]:
                 allowed = list(b.layers)                     # issue 235 step 8: a window may lay a small supply with
-                if b.win_layers and P.solve.get("small_window") == "C" and (d.get("small") or {}).get("fixed"):   # prefer
-                    allowed += [L for L in b.win_layers if L not in allowed]                                       # on all its layers
+                if b.win_layers and n in relaid:             # prefer on all its layers (issue 240: laid or released)
+                    allowed += [L for L in b.win_layers if L not in allowed]
                 if d["layer"] not in allowed:
                     say("ball %s leaves on %s, allowed %s" % (n, d["layer"], allowed))
                 if (d["layer"] == B.pad_layer) != (d["via"] is None):

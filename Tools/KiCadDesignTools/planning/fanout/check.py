@@ -1915,7 +1915,8 @@ def small_first_item(B, cu):
     nets = sorted({x.net for x in B.balls.values() if x.kind == "track" and x.small})
     cls, edge, edge04 = collections.Counter(), 0, 0
     for net in nets:
-        own = {L for x in B.balls.values() if x.kind == "track" and x.net == net for L in x.layers}   # not a capacitor's stub
+        own = {L for x in B.balls.values() if x.kind == "track" and x.net == net   # not a capacitor's stub; issue 240:
+               for L in (x.win_layers or x.layers)}                                # with prefer, every layer of its entry
         for k in cu.by_net[net]["s"]:
             _, lay, a, c, tw = cu.segs[k]
             if lay == B.pad_layer or lay not in own:
