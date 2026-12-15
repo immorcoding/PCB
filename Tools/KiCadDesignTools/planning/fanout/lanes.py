@@ -101,10 +101,18 @@ class Guard:
         need = data.need_vias(B)
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
-        for n in sorted(B.balls, key=_key):
+        f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls, decided: no demand,
+        f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # their vias stand (below); round 2 (B,
+        for n in sorted(B.balls, key=_key):                                    # "site"): a via at any of its sites
             b = B.balls[n]
             kind = "low" if n in lows else b.kind
-            if kind == "nc" or not b.sites:
+            if f1_site and n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
+                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s))
+                self.sites_of[n] = (self.cands["b", n], 1.0)
+                for s in self.cands["b", n]:
+                    self.want[s] += 1.0
+                continue
+            if kind == "nc" or not b.sites or n in f1:
                 continue
             cs = tuple(s for s in b.sites if ok(b, s))
             w = 1.0
@@ -137,6 +145,10 @@ class Guard:
             ins = tuple(s for s in cs if len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])) if pb and pb.get("vias") else ()
             for i in range(k):
                 self.cands["n", net, i] = ins if i < (pb["vias"] if ins else 0) else cs
+        v1 = {} if f1_site else {tuple(r["site"]): n for n, r in sorted(f1.items()) if r and r.get("site") is not None}
+        for s, n in sorted(v1.items(), key=lambda kv: (len(kv[0]), kv[0])):     # issue 243: level 1's vias
+            self.taken[s] = "%s (level 1)" % n
+            self.gone.add(s)
         # the vias that are there already (the capacitors'): the site is taken, its net's demand met
         for s, net in sorted(held, key=lambda x: (len(x[0]), x[0], str(x[1]))):
             s = tuple(s)
@@ -156,6 +168,8 @@ class Guard:
                 del self.cands["b", mine[0]]
         # a ball with one candidate surely has its via there
         self.taken_net = {s: net for s, net in held}             # site -> the net of the via surely there
+        for s, n in v1.items():                                  # (issue 243: level 1's too)
+            self.taken_net.setdefault(s, B.balls[n].net)
         for d in sorted(self.cands, key=str):
             cs = [s for s in self.cands[d] if s not in self.gone]
             if d[0] == "b" and len(cs) == 1 and d[1] not in small and cs[0] not in self.taken:
@@ -326,7 +340,7 @@ class Planner:
         for (net_, s_), ts in neck.pinches(B).items():
             for t in ts:
                 self.pinch_t[tuple(t)].add(net_)
-        lows_ = set(lows)
+        lows_ = set(lows) | set((getattr(B, "_fix1", None) or {}).get("balls") or ())     # (issue 243: level 1 decided)
         self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 

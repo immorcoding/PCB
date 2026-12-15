@@ -55,6 +55,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # solved, outside frozen; false: the whole field laid again); the
                                      # windows lay a line on every layer of its [[track]] entry (prefer: the assignment's).
                                      # Absent / false: as before
+    levels = "three"                 # (issue 243, issue 242 stage 1) the order of the solves: 1. the high-priority balls
+                                     # as the high-priority level solves them today, the supply, ground and small-supply
+                                     # vias with them (mandatory as there), but no back-side part and no lane; of it only
+                                     # the signal balls' via sites and layers are kept; 2. the power level with the steps
+                                     # as before (lanes, the supply and ground vias decided again, the back-side parts and
+                                     # their back-off) with those signals held (level1); 3. the low-priority balls as
+                                     # before. Level 2's balls from the data (data.power_level): [[plane]] / ground balls,
+                                     # [[track]] entries with width, the balls a [[cap]] part's rail pad is on
+                                     # (DDR_VREFOUT, DDR_RZQ ...). Not with small_first = "must". The product's `levels`:
+                                     # per level balls, out, seconds, solves, those at their limit, the largest model.
+                                     # Absent / "two": as before
+    level1 = "pin"                   # (issue 243 round 2, with levels = "three") how level 2 holds a level-1 ball: "pin"
+                                     # its via site and layer, or it is left (named in the product); "site" its layer, any
+                                     # of its via sites (model.LEVEL1_MOVE per ball on another site in the solves with
+                                     # the costs; the placing model and the lanes' guard give it a site of its own)
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
@@ -836,6 +851,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "unit_nodes": None,                                                            # issue 246 (K340)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
+         "levels": "two", "level1": "pin",              # issue 243: "three" high-priority signals, power, low-priority (data.power_level)
          "limit": "seconds", "node_rate": None}                                         # issue 245
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
@@ -1039,6 +1055,24 @@ class Bga:
 
 class Problem:
     pass
+
+
+def power_level(B):
+    """Issue 243, [solve] levels = "three": the high-priority balls of level 2 (the power level), from the data: the
+    balls of the [[plane]] nets and the ground (kind "plane"), the balls of a [[track]] entry with width, and the balls an
+    in-field part's rail pad connects to (its entry's `balls`, else every ball of its rail net; a part that returns on a
+    plane net (ret) its return net's balls too), a signal or via-only ball among them as well (DDR_VREFOUT, DDR_RZQ,
+    HDMI_TX_REXT ...). A low-priority ball stays in level 3. -> {ball}."""
+    nets, named = set(), set()
+    for p in getattr(B, "cap_parts", None) or ():
+        if p.get("balls"):
+            named |= set(p["balls"])
+        else:
+            nets.add(p["rail"])
+        if p.get("ret"):
+            nets.add(p["gnd"])
+    return {n for n, b in B.balls.items() if b.kind in MOVERS + ("plane",) and b.kind != "low"
+            and (b.kind == "plane" or (b.kind == "track" and b.width is not None) or n in named or (b.net and b.net in nets))}
 
 
 def need_vias(B):
@@ -1607,6 +1641,13 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
             raise FanError("%s: [solve] %s = %r (true or false)" % (fan_path, k_, P.solve[k_]))
     if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
         raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
+    if P.solve["levels"] not in ("two", "three"):            # issue 243
+        raise FanError("%s: [solve] levels = %r (\"two\" or \"three\")" % (fan_path, P.solve["levels"]))
+    if P.solve["level1"] not in ("pin", "site"):            # issue 243 round 2
+        raise FanError("%s: [solve] level1 = %r (\"pin\" or \"site\")" % (fan_path, P.solve["level1"]))
+    if P.solve["levels"] == "three" and P.solve["small_first"] == "must":
+        raise FanError("%s: [solve] levels = \"three\" with small_first = \"must\": the must level turns the signal balls "
+                       "into pads or via-only balls, so level 1 would not stand (use \"lanes\")" % fan_path)
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
     if P.solve["limit"] not in ("seconds", "nodes"):          # issue 245
