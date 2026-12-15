@@ -808,7 +808,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
-         "small_window_frozen": True}  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
+         "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
+         "limit": "seconds", "node_rate": None}                                         # issue 245
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1579,6 +1580,13 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
+    if P.solve["limit"] not in ("seconds", "nodes"):          # issue 245
+        raise FanError("%s: [solve] limit = %r (\"seconds\" or \"nodes\")" % (fan_path, P.solve["limit"]))
+    nr2 = P.solve["node_rate"]
+    if nr2 is not None and (not isinstance(nr2, dict) or P.solve["limit"] != "nodes" or any(
+            k not in NODE_RATE or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for k, v in nr2.items())):
+        raise FanError("%s: [solve] node_rate = %r ({class = nodes per second of its limit >= 0}, with limit = \"nodes\"; "
+                       "classes %s)" % (fan_path, nr2, " ".join(sorted(NODE_RATE))))
     rt = P.solve["route_time"]                               # issue 196 follow-up
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
         raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
@@ -3124,6 +3132,32 @@ def caps_values(P):
     """Issue 76 / 186: the product's [caps] values: the issue-76 keys always, the issue-186 ones only when written (a
     fan.toml without them gives the same bytes as before)."""
     return {k: v for k, v in P.caps.items() if not k.startswith("_") and (k not in CAPS_186 or k in P.caps["_written"])}
+
+
+# Issue 245, [solve] limit = "nodes": per solve class (model.Lp's cls, ".step" for a step of it) the nodes per second of
+# its time limit: a solve stops after round(rate x limit) branch-and-bound nodes (HiGHS node_limit). Placeholders until
+# calibrated (the calibration run of issue 245 on the RK3568 copy)
+NODE_RATE = {"place": 100.0, "parts": 100.0, "parts.supply": 100.0, "parts.packed": 100.0, "parts.count": 100.0,
+             "parts.warm": 100.0, "parts.lns": 100.0, "parts.cost": 100.0, "parts.window": 100.0, "parts.quick": 100.0,
+             "count": 100.0, "cost": 100.0, "low": 100.0, "low.check": 100.0, "room": 100.0, "least": 100.0,
+             "least.square": 100.0, "least.ties": 100.0, "small": 100.0, "guided": 100.0, "route": 100.0,
+             "route.why": 100.0, "window": 100.0, "window.diagnose": 100.0, "other": 100.0}
+NODE_SAFETY = 4.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety)
+
+
+def node_rate(P, cls):
+    """Issue 245: the nodes per second of a solve class: [solve] node_rate's, else NODE_RATE's; a class not listed takes
+    its parent's (the name before the last dot), else "other"."""
+    over = P.solve.get("node_rate") or {}
+    k = cls
+    while True:
+        if k in over:
+            return float(over[k])
+        if k in NODE_RATE:
+            return float(NODE_RATE[k])
+        if "." not in k:
+            return float(over.get("other", NODE_RATE["other"]))
+        k = k.rsplit(".", 1)[0]
 
 
 def cap_time(P, limit):
