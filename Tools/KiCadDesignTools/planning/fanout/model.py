@@ -371,7 +371,8 @@ class Lp:
                                                      **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}))),
                   file=sys.stderr, flush=True)
         dd = os.environ.get("FANOUT_SOLVE_DUMP")              # issue 245, a debugging aid: the models that stopped at a
-        if dd and info["status"] == 1:                       # limit, pickled for replays (_replay)
+        dc = os.environ.get("FANOUT_SOLVE_DUMP_CLASS")        # limit (and every solve of that class), pickled for replays
+        if dd and (info["status"] == 1 or (dc and cls.startswith(dc))):
             import pickle
             os.makedirs(dd, exist_ok=True)
             SOLVE_DUMPS[0] += 1
