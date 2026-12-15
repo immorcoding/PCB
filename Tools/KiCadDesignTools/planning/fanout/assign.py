@@ -102,16 +102,21 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     argv += ["--time", str(limit)] if time is not None else []
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
+    # issue 245, [solve] limit = "nodes": the same data give the same product: the worker's string hashing fixed too (set
+    # iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
+    nodes = P.solve.get("limit") == "nodes"
+    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED", "0")} if nodes else None
+    stretch = data.NODE_SAFETY if nodes else 1.0
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
-        r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
+        r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                      timeout=stretch * (len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
                       + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
                       + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the low-priority second solve
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))
                       # issue 241: least_at_limit = "use" runs every low-priority level's cost solve (and its check)
                       + (8 * (limit + 60.0 + 120.0) if P.solve["least_at_limit"] == "use" else 0.0)
-                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values())))
+                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:
             if r.returncode == 2:

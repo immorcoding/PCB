@@ -71,6 +71,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     least_gap = 0.001                # (issue 241, with least_at_limit = "use") that cost solve stops once its relative gap
                                      # is below this (HiGHS mip_rel_gap; absent: 0, as before); a solution so stopped is
                                      # "within gap, used" after the same check as one at the time limit
+    limit = "nodes"                  # (issue 245) "nodes": the same data and code give the same product on every run, on
+                                     # a busy machine too: every solve stops on HiGHS's node limit instead of the wall
+                                     # clock: its class's rate (node_rate) times the seconds it had (time, cap_time and
+                                     # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (4)
+                                     # times those seconds, a safety only (a solve it stops is listed in the product's
+                                     # `limit.safety`: that run may not repeat). Every budget that counted the wall clock
+                                     # (the parts' neighbourhoods and back-off, the culprit search, the lanes giving
+                                     # way, the paths' route_time, the low-priority cost squares, the lazy rows' rounds)
+                                     # counts nominal seconds: per solve its seconds at the node limit, else its share
+                                     # by nodes (at least model.NODE_FLOOR of it). The worker runs with PYTHONHASHSEED 0
+                                     # unless set. Absent / "seconds": the wall clock, as before (byte for byte)
+    node_rate = { "parts.lns" = 30 } # (issue 245, with limit = "nodes") nodes per second of a solve class's limit instead of
+                                     # data.NODE_RATE's (measured on the RK3568 copy); a class not listed takes its
+                                     # parent's (the name before the last dot), else "other"; 0: the class is not solved
+                                     # (as if it found nothing). Classes: NODE_RATE's keys
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
     plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside

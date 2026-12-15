@@ -333,7 +333,7 @@ class Lp:
         if nodes:
             rate = data.node_rate(self.P, cls)
             if not nl:                                       # ([solve] least_nodes, benchmarks, stays as it was)
-                nl = int(round(rate * float(limit)))
+                nl = max(1, int(round(rate * float(limit)))) if rate > 0 else 0
             secs = data.NODE_SAFETY * float(limit)
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
@@ -6094,7 +6094,10 @@ def main(argv):
     mode = opt("--share", P.share["mode"])
     out = {}
     for ref, B in P.bgas.items():
+        h0 = len(SAFETY_HITS)
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
+        if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the
+            out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}        # run repeats)
     with open(opt("--raw"), "w", encoding="utf-8") as f:
         json.dump({"capacity": "--capacity" in argv, "share_mode": mode, "time": P.solve["time"], "bga": out}, f)
     return 0
