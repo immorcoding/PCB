@@ -88,7 +88,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # "within gap, used" after the same check as one at the time limit
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
-    plan = "file"                    # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
+    unit_nodes = "hard"              # (issue 246, K340) the levels' models (the low-priority level and its later solves,
+                                     # and the high-priority level's solve with the costs; not the low-priority count
+                                     # before the parts, whose L1 balls _pad_crossers gives a via need) know the paths step's rule for
+                                     # a pair unit: no other track arrives at a lattice point of a pair track's lone way
+                                     # (its start node to the meeting node) when that way is taken (model._unit_nodes:
+                                     # per ball and node one row against the node's arrivals). Absent: as before, byte
+                                     # for byte (the paths find the crossing only when laid out: `block`, K288)
+    plan = "file"                   # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
     small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
@@ -822,6 +829,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
+         "unit_nodes": None,                                                            # issue 246 (K340)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "levels": "two", "level1": "pin"}              # issue 243: "three" high-priority signals, power, low-priority (data.power_level)
@@ -1603,6 +1611,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] unknown = %r (\"stop\" or \"go\")" % (fan_path, P.solve["unknown"]))
     if P.solve["path_fix"] not in ("window", "ban"):        # issue 232 (K323, K324): what the paths' rounds do
         raise FanError("%s: [solve] path_fix = %r (\"window\" or \"ban\")" % (fan_path, P.solve["path_fix"]))
+    if P.solve["unit_nodes"] not in (None, "hard"):         # issue 246 (K340)
+        raise FanError("%s: [solve] unit_nodes = %r (\"hard\"; absent: as before)" % (fan_path, P.solve["unit_nodes"]))
     for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))

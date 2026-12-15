@@ -214,6 +214,51 @@ def guard232(bad, info):
     if "D3" in g_["lost"] or g_["guard"] or not gave or "C1" not in str(gave) or (g_["layers"] or [None])[0] in (None, "L1") \
             or "C1" in g_["parts"]:
         bad.append("guard232 parts: %s (want C1 to give way, SX out by a via, no guard)" % g_)
+    k_ = y["back"]                                           # issue 246: a round not kept gives the part back
+    info.append("guard232: back %s" % k_)
+    gave = [r_ for r_ in k_["rounds"] if "C1" in str(r_.get("parts_gave"))]
+    if "D3" not in k_["lost"] or not gave or any(r_.get("kept") for r_ in gave) or not all(r_.get("parts_back") for r_ in gave) \
+            or "C1" not in k_["parts"]:
+        bad.append("guard232 back: %s (want C1 given in a round that is not kept, and back in the product)" % k_)
+
+
+def _solver_json(mod, bad, name):
+    """Run a fixture module in the solver's Python through core.heavy; its last line as JSON (None: noted in bad)."""
+    import json, subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = None
+    for _ in range(40):
+        r = heavy.run([assign.solver_python(), "-m", mod], cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      timeout=1800)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(30)
+    said = heavy.decode(r.stdout or b"")
+    try:
+        return json.loads(said.strip().splitlines()[-1])
+    except Exception:
+        bad.append("%s: no result (exit %s) %s" % (name, r.returncode, said[-600:]))
+        return None
+
+
+def nodes246(bad, info):
+    """Issue 246 (K340): nodes246.py, [solve] unit_nodes on the array of `behind` without its part. Expected: off (key
+    absent, no path rounds): SX (D6) lost by the paths after a `block` although the level had it out; rounds (key
+    absent): the same loss in the first paths, a path round, SX out; hard: SX out by a via, seven units, the first paths
+    lose nothing, nothing lost after a `block`, no path round."""
+    y = _solver_json("Tools.KiCadDesignTools.tests.fanout_pairs.nodes246", bad, "nodes246")
+    if y is None:
+        return
+    o, r, h = y["off"], y["rounds"], y["hard"]
+    info.append("nodes246: off %s; rounds %s; hard %s" % (o, r, h))
+    after = lambda x: sorted({n for c in x["first"][1:] for n in c["lost"]})
+    if "D6" not in o["lost"] or "D6" not in after(o) or o["rounds"]:
+        bad.append("nodes246 off: %s (want D6 lost by the paths after a block)" % o)
+    if "D6" in r["lost"] or "D6" not in after(r) or not r["rounds"]:
+        bad.append("nodes246 rounds: %s (want D6 lost after a block in the first paths, out after a path round)" % r)
+    if h["lost"] or (h["first"] and h["first"][0]["lost"]) or after(h) or h["rounds"] or h["units"] != 7 \
+            or not h["sx"]["site"] or h["sx"]["layer"] != "L4":
+        bad.append("nodes246 hard: %s (want D6 out by a via at once, 7 units, nothing lost in the paths)" % h)
 
 
 def main():
@@ -271,6 +316,7 @@ def main():
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
         behind(root, bad, info)                              # issue 228
         guard232(bad, info)                                  # issue 232 (K323)
+        nodes246(bad, info)                                  # issue 246 (K340)
         # a pair of no class: refused, named
         d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
         try:
@@ -288,7 +334,8 @@ def main():
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
           "adjacent sites on L6, nothing between; a pair of no class refused; a low-priority ball behind seven pair units "
           "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
-          "guard stops (issue 232, K323)")
+          "guard stops (issue 232, K323), a round not kept gives its part back; unit_nodes: the level knows a lone way's "
+          "nodes, the paths lay its answer at once (issue 246, K340)")
     print("\n".join(info))
     return 0
 
