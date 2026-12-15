@@ -174,8 +174,9 @@ becomes a safety (`NODE_SAFETY` 6 times, at least 300 s; a solve it stops is lis
 Every budget that read the wall clock (the neighbourhoods', cost windows', back-off's, culprits', "alone", lanes giving
 way, route_time, the cost squares, the lazy rows' rounds) reads `model.now(P)`: in nodes mode a virtual clock that each
 solve advances by its nominal seconds (its limit at the node limit, else its class's mean time on the RK3568 copy,
-`data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class that
-never leaves the root in its time there has rate 0 (`parts.count`, `parts.cost`: no solution, as with the seconds), K339.
+`data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class whose
+root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
+mostly ended at their seconds; least then goes square by square), K339.
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays. Benchmark `tests/fanout_nodes`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper

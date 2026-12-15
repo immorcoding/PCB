@@ -231,7 +231,10 @@ from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes
 INF = float("inf")
 
 
-_VT = [0.0]            # issue 245: the virtual clock ([solve] limit = "nodes"): the nominal seconds of every solve so far
+# issue 245: the virtual clock ([solve] limit = "nodes": the nominal seconds of every solve so far), the solves the time
+# safety stopped and FANOUT_SOLVE_DUMP's counter live in data: the worker runs this module as __main__ and window.py
+# imports it again, two module objects that must share them
+_VT, SAFETY_HITS, SOLVE_DUMPS = data.VCLOCK, data.SAFETY_HITS, data.SOLVE_DUMPS
 
 
 def nodes_mode(P):
@@ -405,8 +408,6 @@ def _limit_by(res):
     return "nodes" if ("iteration" in msg or "node" in msg) else "time"
 
 
-SAFETY_HITS = []         # issue 245: the solves the time safety stopped in nodes mode (listed by the worker)
-SOLVE_DUMPS = [0]        # issue 245: FANOUT_SOLVE_DUMP's counter
 
 
 def _milp(obj, a, lo, hi, integ, lb, ub, options):

@@ -3155,25 +3155,29 @@ def caps_values(P):
 
 # Issue 245, [solve] limit = "nodes": per solve class (model.Lp's cls, ".step" for a step of it) the nodes per second of
 # its time limit: a solve stops after round(rate x limit) branch-and-bound nodes (HiGHS node_limit; at least 1, rate 0:
-# not solved). Calibrated once on the RK3568 copy (issue 245's seconds run S0: full_T, least_at_limit = "use"): the
-# nodes a class reached at its time limit over that limit (parts.lns 407 / 1109 / 5726 nodes at 30 s, the median;
-# least 6 / 38 at 360 s; least.square 135 at 142 s, 451 at 114 s); a class whose every solve there ended in HiGHS's
-# root without a solution 0 (parts.count: its root takes 268 s of its 90, parts.cost more than 322 s: both always end
-# without a solution, as with the seconds); a class that ended before its limit (most end in the root at node 1) the
-# rate it branched at where it did (cost 504 nodes in 42 s, window 424 in 156 s, room 13 in 55 s), else that of the
-# like model (the placing model's steps as parts.lns, the counts and the paths as cost, the low-priority models as
-# least.square); low 0.5 (its 60 s solves stopped in the root with a solution, its others end at node 1: the root
-# always ends, about 60 s)
+# not solved). Calibrated on the RK3568 copy (issue 245: the seconds run S0, full_T with least_at_limit = "use", then
+# one correction from the first nodes run N1): the nodes a class reached at its time limit over that limit (parts.lns
+# 407 / 1109 / 5726 nodes at 30 s, the median; least.square 135 at 142 s, 451 at 114 s; window 810 nodes in 185 s);
+# 0 for a class whose root (HiGHS counts no node there and does not stop in it at a node limit) can outlast every
+# safety: parts.count (root 268 s of its 90), parts.cost (more than 322 s) and least (the whole cost solve: root 300 s
+# to more than 2160 s, N1) end without a solution, as they mostly did at their seconds (least: then the squares); a
+# class that ended before its limit (most end in the root at node 1) the rate it branched at (cost 504 nodes in 42 s;
+# room 30 in 53 s, N1), else that of the like model (the placing model's steps as parts.lns, the counts and the paths
+# as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
+# others end at node 1)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
-             "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.25, "least": 0.06,
+             "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.6, "least": 0.0,
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
-             "route.why": 12.0, "window": 2.7, "window.diagnose": 2.7, "other": 12.0}
+             "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0}
+VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
+SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
+SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
 NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety),
 NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root does not stop at a node limit: K339)
 # Issue 245: per solve class the mean seconds of its solves that ended before their limit on the RK3568 copy (the
 # calibration run S0): what such a solve costs on the virtual clock (model.Lp._charge); not data (only the budgets read
-# it). least: none ended early there (its root alone took 300-510 s)
+# it). least: none ended early there
 NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
              "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
