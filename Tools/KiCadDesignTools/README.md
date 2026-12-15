@@ -176,7 +176,10 @@ there). It sits in `assign` wherever units are built: the low-priority level and
 check, squares, corridors) and the high-priority level's solve with the costs (its soft units had the same gap); not in
 the low-priority count before the parts (`_low_count`), whose pad-layer balls `_pad_crossers` turns into via needs
 (counted honestly there, M24 was left instead and the parts' path went another way: 61 -> 55 parts, K340); the paths
-step is unchanged. Also issue 246 (a correction, no key): a path round that is not kept gives back the parts
+step is unchanged. RK3568 copy (K340, one run each): without the key the paths lost AB20 at a pair's lone-way node and
+two path rounds moved the loss on (252 / 253); with it no path round, the four layers laid at the first solve without
+a `block`, 119 / 48 / 253 / 61, exits 0 / 0; the level's model grows by one variable per node and its rows (P6: 306519 /
+95872 -> 306981 / 98385) and can take longer to prove. Also issue 246 (a correction, no key): a path round that is not kept gives back the parts
 `_parts_give` took in it (`rec["caps"]` chosen / given, `B.cap_fix`; the round's record says `parts_back`). Benchmark
 `tests/fanout_pairs` (`nodes246`: a ball behind seven strict units, lost after a `block` without the key, out by a via
 at once with it; `guard232` back: the round not kept gives its part back).
