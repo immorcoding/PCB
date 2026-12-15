@@ -219,13 +219,15 @@ that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE)
 from the end of the first placing model; a least solve that ended at its time limit unkept is not repeated in the cells
 rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
 Issue 243, [solve] levels = "three" (absent: as before, byte for byte): the high-priority balls in two levels before the
-low-priority one. Level 1 (`_level_one`): the high-priority balls not in data.power_level (the signals) as `_high`
-solves them, the power level's balls and the low-priority balls pads; its via sites and layers become B._fix1. Level 2:
-`_high` as before (lanes, placing model, parts and back-off, counts, costs) with B._fix1 standing: `place` puts a fixed
-variable at each level-1 via's site (nothing else there; the one-sided channels, necks and parts' closed sites see it),
-`assign` bounds every other choice of a level-1 ball to 0 (it leaves as in level 1 or is left: never infeasible), the
-lanes' guard takes its sites. B._fix1 is cleared before level 3, which holds every high-priority ball by `fixed` as
-before. The product's `levels` per level: balls, out, seconds, solves (SOLVES), those at their limit, the largest model.
+low-priority one. Level 1 (`_level_one`): `_high` without parts, lanes or small level (the power vias in it, mandatory
+as there); of it only the signal balls' (not data.power_level's) via sites and layers become B._fix1. Level 2: `_high`
+as before (lanes, placing model, parts and back-off, counts, costs) with B._fix1 standing. [solve] level1 = "pin":
+`place` puts a fixed variable at each level-1 via's site (nothing else there; the one-sided channels, necks and parts'
+closed sites see it), `assign` bounds every other choice of a level-1 ball to 0 (it leaves as in level 1 or is left:
+never infeasible), the lanes' guard takes its sites. "site": the layer held, any of its own sites (`place` and the
+guard: one site of its own; `assign`: LEVEL1_MOVE per ball on another site in the solves with the costs, cost_bound
+counts it). B._fix1 is cleared before level 3, which holds every high-priority ball by `fixed` as before. The
+product's `levels` per level: balls, out, seconds, solves (SOLVES), those at their limit, the largest model.
 """
 import copy
 import collections, itertools, json, math, os, re, sys, time, warnings

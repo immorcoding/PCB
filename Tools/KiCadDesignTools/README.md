@@ -154,16 +154,20 @@ only. It replaces `[solve] small_window_layers` (exit 2 names the new form). A c
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
 Issue 243 (stage 1 of issue 242, `[solve] levels = "three"`; absent or `"two"`: as before): each BGA is solved in three
-levels. Level 1, the high-priority signal balls alone (`model._level_one`: `_high` with the power level's balls and the
-low-priority balls as pads, no part, no lane), their via sites and layers then fixed (`B._fix1`). Level 2, the power
-level, the steps as before (the lanes, the supply and ground vias, the back-side parts and their back-off) with level 1
-standing: the placing model holds level 1's vias (a variable fixed at 1 on their sites), the lanes' guard counts them
-as taken, the main model lets a level-1 ball leave only as level 1 left it or not at all (a loss shows in the count and
-is named in the product, never an infeasible model). Level 3, the low-priority balls, as before. Level 2's balls come
-from the data (`data.power_level`): ground and `[[plane]]` balls, the balls of a `[[track]]` entry with width, the balls
-an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT, DDR_RZQ, HDMI_TX_REXT ...); not with `small_first = "must"`
-(it turns the signals into pads). The product's `levels` (and the report's lines): per level the balls, those out, the
-seconds, the solves, those at their time limit, the largest model (`model.SOLVES`). Benchmark `tests/fanout_levels`.
+levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
+small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; only the signal balls'
+via sites and layers are kept (`B._fix1`), the power vias are decided again. Level 2, the power level, the steps as
+before (the lanes, the supply and ground vias, the back-side parts and their back-off) with the signals held:
+`[solve] level1 = "pin"` (default) their site and layer (the placing model holds the via, a variable fixed at 1 on its
+site; the lanes' guard counts the site taken; the main model lets the ball leave there or not at all, a loss named in
+the product, never an infeasible model); `"site"` their layer on any of their own sites (`LEVEL1_MOVE` per moved ball
+in the solves with the costs; the placing model and the lanes' guard give the ball a site of its own). Level 3, the
+low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,
+the balls of a `[[track]]` entry with width, the balls an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT,
+DDR_RZQ, HDMI_TX_REXT ...); not with `small_first = "must"`. The product's `levels` (and the report's lines): per level
+the balls, those out, the seconds, the solves, those at their time limit, the largest model (`model.SOLVES`), level 2's
+lost and moved level-1 balls. On the RK3568 copy neither mode reaches the two levels' result (K337). Benchmark
+`tests/fanout_levels`.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
