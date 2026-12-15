@@ -165,6 +165,18 @@ the count solution, a point of the model, reaches it); no later call is skipped 
 the gain, the check, the squares). RK3568 copy (K336): low-priority vias 125 -> 112, in rings 1-2 20 -> 3, on L4 35 ->
 27, counts, parts and products as without; `[solve] least_nodes` (HiGHS's node limit) is for benchmarks. Benchmark
 `tests/fanout_least` (a worker that reports the cost solves at their time limit, without a solution, or within the gap).
+Issue 245, `[solve] limit = "nodes"` (absent / `"seconds"`: the wall clock, byte for byte as before): the same data and
+code give the same product run after run, on a busy machine too. Every solve stops on HiGHS's node limit: its class
+(`model.Lp`'s `cls`: `parts.lns`, `least`, `route` ...; the trace line names it) has a rate, nodes per second of the
+seconds the code gives it (`data.NODE_RATE`, calibrated on the RK3568 copy; `[solve] node_rate = { class = rate }`
+overrides, 0: not solved), so `RETRY` times, `cap_time`, `min(limit, LNS_TIME)` and the like carry over; the time limit
+becomes a safety (`NODE_SAFETY` 6 times, at least 300 s; a solve it stops is listed in the product's `limit.safety`).
+Every budget that read the wall clock (the neighbourhoods', cost windows', back-off's, culprits', "alone", lanes giving
+way, route_time, the cost squares, the lazy rows' rounds) reads `model.now(P)`: in nodes mode a virtual clock that each
+solve advances by its nominal seconds (its limit at the node limit, else its class's mean time on the RK3568 copy,
+`data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class that
+never leaves the root in its time there has rate 0 (`parts.count`, `parts.cost`: no solution, as with the seconds), K339.
+`FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays. Benchmark `tests/fanout_nodes`.
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role

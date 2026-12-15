@@ -12,8 +12,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # The geometry step also reads `areas` ({name: {"rect": [x0, y0, x1, y1]}}, the
                                      # board's rule areas) and `rules` extend, min_seg
     [solve]
-    seed = 1                         # the solver's random seed
-    threads = 4                      # at most core.heavy's four cores
+    seed = 1                         # the solver's random seed; threads: at most core.heavy's four cores. Both reach
+    threads = 4                      # HiGHS 1.2 through scipy 1.13 but change nothing (issue 245: the same nodes and
+                                     # answer with seed 0 / 1 / 2 / 3 / 99, threads 1 / 4; K338: scipy passes them on,
+                                     # HiGHS 1.2 there honours only time_limit, node_limit, mip_rel_gap, presolve, disp)
     time = 300                       # seconds per solve (one BGA, one pass); at the limit the best found is written
     prove = "count"                  # "count": stop once no more balls can get out (the same data then give the same
                                      # product on any machine); "all": go on until the costs are minimal too
@@ -75,14 +77,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # a busy machine too: every solve stops on HiGHS's node limit instead of the wall
                                      # clock: its class's rate (node_rate) times the seconds it had (time, cap_time and
                                      # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (6)
-                                     # times those seconds (at least NODE_SAFETY_MIN, 300), a safety only (a solve it stops is listed in the product's
-                                     # `limit.safety`: that run may not repeat). Every budget that counted the wall clock
-                                     # (the parts' neighbourhoods and back-off, the culprit search, the lanes giving
-                                     # way, the paths' route_time, the low-priority cost squares, the lazy rows' rounds)
-                                     # counts nominal seconds: per solve its seconds when it stopped at its node limit,
-                                     # else what such a solve of its class took on the RK3568 copy (NODE_SECS) or its
-                                     # share of its seconds by nodes, the more. The worker runs with PYTHONHASHSEED 0
-                                     # unless set. Absent / "seconds": the wall clock, as before (byte for byte)
+                                     # times those seconds, at least NODE_SAFETY_MIN (300), a safety only (a solve it
+                                     # stops is listed in the product's `limit.safety`: that run may not repeat). Every
+                                     # budget that counted the wall clock (the parts' neighbourhoods, cost windows and
+                                     # back-off, the culprit search, the lanes giving way, the "alone" counts, the paths'
+                                     # route_time, the low-priority cost squares, the lazy rows' rounds) counts nominal
+                                     # seconds: per solve its seconds when it stopped at its node limit, else what such
+                                     # a solve of its class took on the RK3568 copy (NODE_SECS) or its share of its
+                                     # seconds by nodes, the more. The worker runs with PYTHONHASHSEED 0 unless set.
+                                     # Absent / "seconds": the wall clock, as before (byte for byte)
     node_rate = { "parts.lns" = 30 } # (issue 245, with limit = "nodes") nodes per second of a solve class's limit instead of
                                      # data.NODE_RATE's (measured on the RK3568 copy); a class not listed takes its
                                      # parent's (the name before the last dot), else "other"; 0: the class is not solved
