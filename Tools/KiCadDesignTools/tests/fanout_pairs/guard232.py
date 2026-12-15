@@ -16,6 +16,8 @@ paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the low-priority level c
    parts    SX lost whenever it leaves on the pad layer (L1) and every via site of SX closed by any placed part (a
             stand-in for a part's pads and via, `closing`): the path round puts SX off L1 (a via need), the level leaves
             it, C1 gives way (K325), SX out by a via; no guard.
+   back     (issue 246) as `parts`, but SX lost on any choice: the round where C1 gives way is not kept (SX lost by
+            its via too), so C1 is given back (placed in the product, rec caps and B.cap_fix as before the round).
 
 Prints one JSON line: {"once": {...}, "always": {...}, "stop": "...", "off": {...}}."""
 import json, shutil, sys, tempfile
@@ -120,7 +122,7 @@ def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None, close=False):
         model.route, model.cap_fix = real, cf0
     return {"lost": sorted(out["lost"]), "sites": [(out["balls"].get(n) or {}).get("site") for n in who],
             "layers": [(out["balls"].get(n) or {}).get("layer") for n in who], "seen": seen,
-            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept", "windows", "banned", "parts_gave")} for r in out.get("path_rounds", [])],
+            "rounds": [{k: r.get(k) for k in ("round", "lost", "kept", "windows", "banned", "parts_gave", "parts_back")} for r in out.get("path_rounds", [])],
             "parts": sorted(x["ref"] for x in (out.get("caps") or {}).get("placed", [])),
             "guard": out.get("guard"), "pre": {k: sorted(v) for k, v in (getattr(B, "_pre_parts", None) or {}).items()}}
 
@@ -141,6 +143,7 @@ def main():
         res["single"] = one(d, "once", who=SX, fix="window")     # K324: a window first, then the ban
         res["ban"] = one(d, "once", fix="ban")               # K323: the ban at once
         res["parts"] = one(d, "pad", who=SX, close=True)     # K325: off the pad layer, the part gives way
+        res["back"] = one(d, "always", who=SX, close=True)   # issue 246: that round not kept: the part back
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(json.dumps(res, sort_keys=True, default=str))

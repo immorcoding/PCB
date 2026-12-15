@@ -178,6 +178,24 @@ solve advances by its nominal seconds (its limit at the node limit, else its cla
 root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
 mostly ended at their seconds; least then goes square by square), K339.
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays. Benchmark `tests/fanout_nodes`.
+Issue 246, `[solve] unit_nodes = "hard"` (absent: as before, byte for byte): the levels' models get the paths step's
+rule for a pair unit. A pair track's lone way (from its start node to the node where the unit forms) is crossed by any
+other track that arrives at one of its lattice points; the paths step finds that only when the units are laid out
+(`product.unit_faults`, then `block` closes the node and the layer is solved again, which can lose a ball: K288). With
+the key, `model._unit_nodes` adds per ball of a unit and node on any of its ways one row: the node's arrivals (every
+flow's tracks into it, what starts there, every other way through it; its own unit's flow and its pair's ways left
+out) are zero when the ball takes a way through it (big-M: the node's strip capacities plus what may start or pass
+there). It sits in `assign` wherever units are built: the low-priority level and all its later solves (count, cost,
+check, squares, corridors) and the high-priority level's solve with the costs (its soft units had the same gap); not in
+the low-priority count before the parts (`_low_count`), whose pad-layer balls `_pad_crossers` turns into via needs
+(counted honestly there, M24 was left instead and the parts' path went another way: 61 -> 55 parts, K340); the paths
+step is unchanged. RK3568 copy (K340, one run each): without the key the paths lost AB20 at a pair's lone-way node and
+two path rounds moved the loss on (252 / 253); with it no path round, the four layers laid at the first solve without
+a `block`, 119 / 48 / 253 / 61, exits 0 / 0; the level's model grows by one variable per node and its rows (P6: 306519 /
+95872 -> 306981 / 98385) and can take longer to prove. Also issue 246 (a correction, no key): a path round that is not kept gives back the parts
+`_parts_give` took in it (`rec["caps"]` chosen / given, `B.cap_fix`; the round's record says `parts_back`). Benchmark
+`tests/fanout_pairs` (`nodes246`: a ball behind seven strict units, lost after a `block` without the key, out by a via
+at once with it; `guard232` back: the round not kept gives its part back).
 Since 2026-12-07 the plane nets' empty via sites can be filled last (issue 187, `[[bga.<ref>.plane]] fill = true | N`,
 `planning.fanout.fill`): after the assignment has decided everything, a via of the net wherever one fits on the copper
 as the geometry step draws it (2 x 2 block centres first), listed apart in `fan_assign.json` "fill", drawn with role
