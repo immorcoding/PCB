@@ -1413,6 +1413,9 @@ def verify(P, prod):
         # issue 240: the lines of a kept small-supply window (laid at 0.2 or released) were laid again on every layer of
         # their entry (Ball.win_layers); every other line, the assignment's, on its prefer layers (Ball.layers)
         relaid = {n for w in (D.get("small_window") or {}).get("windows", []) if w.get("kept") for n in w.get("lines") or []}
+        # issue 247: a best-effort lane the placing model took (lanes = "choose") on any layer of its entry
+        relaid |= {n for g in ((((D.get("small_first") or {}).get("level") or {}).get("lanes") or {}).get("groups") or [])
+                   if g.get("choice") is not None for n in g["balls"]}
         for n, d in D["balls"].items():
             b = B.balls[n]
             if d["via"]:

@@ -256,6 +256,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         for n, r_ in sorted(sfix["balls"].items()):
             if not r_.get("nodes") or r_.get("join") or r_.get("layer") in (None, pad) or not r_.get("site"):
                 continue
+            if P.solve.get("lanes") == "choose" and not B.balls[n].must:
+                continue                                     # issue 247: a best-effort lane level 2 took stays as it is
             if tuple(r_["site"]) in vsite and all(inbox(tuple(q)) for q in r_["nodes"]):
                 must_free.append(n)
                 if n in joined_to:

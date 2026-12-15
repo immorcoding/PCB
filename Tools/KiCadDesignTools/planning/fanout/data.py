@@ -41,8 +41,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
     lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
                                      # required ones only (the others are tracks like any other, widened at the end as
-                                     # without lanes), "all" every small supply (trial only: K244-K248)
-    neck_rounds = 3                  # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
+                                     # without lanes), "all" every small supply (trial only: K244-K248), "choose"
+                                     # (issue 247, with levels = "three" and a [[cap]] part: the required ones laid as
+                                     # with "must"; each best-effort group gets layouts of its own (lanes.choices: on
+                                     # every layer of its entry, each via corner, a way that avoids the parts' sites
+                                     # too) and the placing model with the parts takes one of them or none: the parts'
+                                     # weighted count first, then the class-width length, then the costs; what it
+                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part)
+    lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
+    neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
                                      # longest 0.2 corridors (planning.fanout.window); "A": plane vias fixed; "C" (step
@@ -655,7 +662,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # = "C") lay it on any of its layers, off prefer at window.MOVE. Absent: its layers
                                      # everywhere. (A cost for the other layers instead, tried first, could not reach the
                                      # parts' placing model and lost parts there: K332)
-    [[group]]                        # a line group; a ball belongs to the first group that names its net
+    weight = 1.0                     # (issue 247, a best-effort entry, with [solve] lanes = "choose") what each mm of its
+                                     # lanes at class width weighs in the placing model (absent: 1)
+    [[group]]                       # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"
     nets = ["DDR_DQ[0-7]", "DDR_DM0"]   # fnmatch patterns
@@ -747,7 +756,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
-              "prefer")                                                          # issue 235 step 8
+              "prefer",                                                          # issue 235 step 8
+              "weight")                                                          # issue 247
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
 # issue 228 round 4 (user, 2026-12-11): a track's shortest segment is MIN_SEG_K x its width (the rule values'
@@ -824,6 +834,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "pinch": "hard",                                                               # issue 213
          "neck_by": "via",                                                              # issue 204
          "lanes": "must",                                                               # issue 211
+         "lane_choices": 12,                                                            # issue 247 (lanes = "choose")
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
@@ -893,6 +904,7 @@ class Ball:
         self.must = False           # issue 188, third round: a small supply whose class width is required
         self.prefer = None          # issue 235 step 8: its entry's prefer (the layers the assignment uses: self.layers)
         self.win_layers = None      # ... and every layer of the entry (the small supplies' windows, window.py)
+        self.lane_weight = 1.0      # issue 247: its entry's weight (lanes = "choose")
         self.plan_only = False      # issue 234: a ball without a net under unconnected = "low": planned (layer, via site,
                                     # path), never drawn; the geometry step and the check hold the copper against its
                                     # plan. A low-priority ball with a net (kind "low", not plan_only) is drawn and
@@ -1589,8 +1601,13 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if P.solve["lanes"] not in ("must", "all"):             # issue 211
-        raise FanError("%s: [solve] lanes = %r (\"must\" or \"all\")" % (fan_path, P.solve["lanes"]))
+    if P.solve["lanes"] not in ("must", "all", "choose"):   # issue 211; issue 247: "choose"
+        raise FanError("%s: [solve] lanes = %r (\"must\", \"all\" or \"choose\")" % (fan_path, P.solve["lanes"]))
+    if P.solve["lanes"] == "choose" and (P.solve["levels"] != "three" or P.solve["small_first"] != "lanes"):
+        raise FanError("%s: [solve] lanes = \"choose\" belongs to levels = \"three\" with small_first = \"lanes\"" % fan_path)
+    lc_ = P.solve["lane_choices"]                            # issue 247
+    if isinstance(lc_, bool) or not isinstance(lc_, int) or lc_ < 1:
+        raise FanError("%s: [solve] lane_choices = %r (a whole number >= 1)" % (fan_path, lc_))
     if P.solve["least_at_limit"] not in ("discard", "use"):  # issue 241
         raise FanError("%s: [solve] least_at_limit = %r (\"discard\" or \"use\")" % (fan_path, P.solve["least_at_limit"]))
     lg_ = P.solve["least_gap"]                               # issue 241
@@ -1953,6 +1970,7 @@ def _bga(P, ref, spec, geo, fan):
                 b.small, b.exit_w, b.join, b.entry = True, e["exit_width"], e["join"], k_tr
                 b.thin, b.settle, b.exit_from, b.beside = list(e["thin"]), e["settle"], e["exit_from"], e["beside"]
                 b.must = e["must"]
+                b.lane_weight = e.get("lane_weight", 1.0)    # issue 247
                 if e.get("prefer"):                          # issue 235 step 8: the assignment on the preferred layer(s)
                     b.win_layers = list(b.layers)            # only, the small supplies' windows on all its layers
                     b.layers = [L for L in b.layers if L in e["prefer"]]
@@ -2571,8 +2589,12 @@ def _small_entry(P, B, t, e, tw):
     must = t.get("must", False)
     if not isinstance(must, bool):
         raise FanError("%s: must = %r (true: the class width required; absent / false: as wide as it gets)" % (tw, must))
+    lw = t.get("weight", 1.0)                                # issue 247: [solve] lanes = "choose"
+    if isinstance(lw, bool) or not isinstance(lw, (int, float)) or lw < 0 or ("weight" in t and must):
+        raise FanError("%s: weight = %r (a number >= 0, on a best-effort entry: not must)" % (tw, lw))
     e.update(small=True, width=width, thin=thin, settle=float(settle), exit_from=float(frm),
-             exit_width=float(xw) if xw is not None else None, join=join, beside=float(beside), must=must)
+             exit_width=float(xw) if xw is not None else None, join=join, beside=float(beside), must=must,
+             lane_weight=float(lw))
 
 
 def max_vias(B, width, strip):
