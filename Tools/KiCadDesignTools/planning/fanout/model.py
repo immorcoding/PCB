@@ -358,7 +358,7 @@ class Lp:
         self.last_nodes = res.nodes                          # issue 245 (not in info: the products stay as they were)
         by = _limit_by(res)
         if nodes:
-            _VT[0] += self._charge(float(limit), nl, res.nodes, by)
+            _VT[0] += self._charge(cls, float(limit), nl, res.nodes, by)
             if by == "time":                                 # the safety stopped it: this run may not repeat
                 SAFETY_HITS.append({"class": cls, "limit": round(float(limit), 1), "seconds": info["seconds"], "nodes": res.nodes})
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
@@ -378,12 +378,14 @@ class Lp:
                 _trace("solve dump: %s" % e)
         return res.x, info
 
-    def _charge(self, limit, nl, nodes, by):
-        """Issue 245: a solve's nominal seconds on the virtual clock: its limit when it stopped at a limit, else its
-        nodes at the class's rate (at most its limit; at least NODE_FLOOR of it, the presolve and the root)."""
+    def _charge(self, cls, limit, nl, nodes, by):
+        """Issue 245: a solve's nominal seconds on the virtual clock: its limit when it stopped at a limit (or was not
+        solved: rate 0), else what such a solve of its class took on the RK3568 copy (data.node_secs: HiGHS counts no
+        nodes in the presolve and the root, where most of them end) or its share of the limit by nodes, the more of the
+        two, at most its limit."""
         if by is not None or not nl:
             return limit
-        return min(limit, max(NODE_FLOOR * limit, limit * float(nodes or 0) / float(nl)))
+        return min(limit, max(data.node_secs(cls), limit * float(nodes or 0) / float(nl)))
 
 
 class _Res:
@@ -440,8 +442,6 @@ HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the chi
 RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
                         # at its limit short of its bound) is tried once more with this many times its limit
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
-NODE_FLOOR = 0.1        # issue 245: a solve that ended before its node limit costs at least this part of its limit on the
-                        # virtual clock (its presolve and root, which HiGHS does not count as nodes)
 
 
 def _milp_hard(args, limit):

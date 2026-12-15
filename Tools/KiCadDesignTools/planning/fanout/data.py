@@ -74,13 +74,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     limit = "nodes"                  # (issue 245) "nodes": the same data and code give the same product on every run, on
                                      # a busy machine too: every solve stops on HiGHS's node limit instead of the wall
                                      # clock: its class's rate (node_rate) times the seconds it had (time, cap_time and
-                                     # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (4)
+                                     # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (6)
                                      # times those seconds, a safety only (a solve it stops is listed in the product's
                                      # `limit.safety`: that run may not repeat). Every budget that counted the wall clock
                                      # (the parts' neighbourhoods and back-off, the culprit search, the lanes giving
                                      # way, the paths' route_time, the low-priority cost squares, the lazy rows' rounds)
-                                     # counts nominal seconds: per solve its seconds at the node limit, else its share
-                                     # by nodes (at least model.NODE_FLOOR of it). The worker runs with PYTHONHASHSEED 0
+                                     # counts nominal seconds: per solve its seconds when it stopped at its node limit,
+                                     # else what such a solve of its class took on the RK3568 copy (NODE_SECS) or its
+                                     # share of its seconds by nodes, the more. The worker runs with PYTHONHASHSEED 0
                                      # unless set. Absent / "seconds": the wall clock, as before (byte for byte)
     node_rate = { "parts.lns" = 30 } # (issue 245, with limit = "nodes") nodes per second of a solve class's limit instead of
                                      # data.NODE_RATE's (measured on the RK3568 copy); a class not listed takes its
@@ -3150,14 +3151,37 @@ def caps_values(P):
 
 
 # Issue 245, [solve] limit = "nodes": per solve class (model.Lp's cls, ".step" for a step of it) the nodes per second of
-# its time limit: a solve stops after round(rate x limit) branch-and-bound nodes (HiGHS node_limit). Placeholders until
-# calibrated (the calibration run of issue 245 on the RK3568 copy)
-NODE_RATE = {"place": 100.0, "parts": 100.0, "parts.supply": 100.0, "parts.packed": 100.0, "parts.count": 100.0,
-             "parts.warm": 100.0, "parts.lns": 100.0, "parts.cost": 100.0, "parts.window": 100.0, "parts.quick": 100.0,
-             "count": 100.0, "cost": 100.0, "low": 100.0, "low.check": 100.0, "room": 100.0, "least": 100.0,
-             "least.square": 100.0, "least.ties": 100.0, "small": 100.0, "guided": 100.0, "route": 100.0,
-             "route.why": 100.0, "window": 100.0, "window.diagnose": 100.0, "other": 100.0}
-NODE_SAFETY = 4.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety)
+# its time limit: a solve stops after round(rate x limit) branch-and-bound nodes (HiGHS node_limit; at least 1, rate 0:
+# not solved). Calibrated once on the RK3568 copy (issue 245's seconds run S0: full_T, least_at_limit = "use"): the
+# nodes a class reached at its time limit over that limit (parts.lns 407 / 1109 / 5726 nodes at 30 s, the median;
+# least 6 / 38 at 360 s; least.square 135 at 142 s, 451 at 114 s); a class whose every solve there ended in HiGHS's
+# root without a solution 0 (parts.count: its root takes 268 s of its 90, parts.cost more than 322 s: both always end
+# without a solution, as with the seconds); a class that ended before its limit (most end in the root at node 1) the
+# rate it branched at where it did (cost 504 nodes in 42 s, window 424 in 156 s, room 13 in 55 s), else that of the
+# like model (the placing model's steps as parts.lns, the counts and the paths as cost, the low-priority models as
+# least.square); low 0.5 (its 60 s solves stopped in the root with a solution, its others end at node 1: the root
+# always ends, about 60 s)
+NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
+             "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
+             "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.25, "least": 0.06,
+             "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
+             "route.why": 12.0, "window": 2.7, "window.diagnose": 2.7, "other": 12.0}
+NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety)
+# Issue 245: per solve class the mean seconds of its solves that ended before their limit on the RK3568 copy (the
+# calibration run S0): what such a solve costs on the virtual clock (model.Lp._charge); not data (only the budgets read
+# it). least: none ended early there (its root alone took 300-510 s)
+NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
+             "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
+             "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
+             "window": 19.9, "other": 1.0}
+
+
+def node_secs(cls):
+    """Issue 245: NODE_SECS of a class, else its parent's, else "other"'s."""
+    k = cls
+    while k not in NODE_SECS and "." in k:
+        k = k.rsplit(".", 1)[0]
+    return float(NODE_SECS.get(k, NODE_SECS["other"]))
 
 
 def node_rate(P, cls):
