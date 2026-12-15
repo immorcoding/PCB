@@ -1891,6 +1891,22 @@ def _lane_conf(B, C, cv, LB, bsel, part_pairs):
                     out[bsel[k_]]["parts"].add(k)
     for k, y in part_pairs:
         out[y]["parts"].add(k)
+    cen = {k: tuple((C.cands[k].get("_grid") or C.cands[k])["centre"]) for k in cv}
+    grid = collections.defaultdict(list)                     # the parts' centres in squares of LANE_RADIUS
+    for k, (cx, cy) in cen.items():
+        grid[int(math.floor(cx / LANE_RADIUS)), int(math.floor(cy / LANE_RADIUS))].append(k)
+    for k_, y in bsel.items():
+        al = LB[k_[0]][k_[1]]
+        pts = [B.xy(*q) for ns in al["nodes"].values() for q in ns] + [B.via_xy(tuple(s_)) for s_ in al["sites"].values()]
+        near = set()
+        for px, py in pts:
+            gx, gy = int(math.floor(px / LANE_RADIUS)), int(math.floor(py / LANE_RADIUS))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for k in grid.get((gx + dx, gy + dy), ()):
+                        if math.hypot(cen[k][0] - px, cen[k][1] - py) <= LANE_RADIUS:
+                            near.add(k)
+        out[y]["near"] = near
     for k_, y in bsel.items():
         al = LB[k_[0]][k_[1]]
         near = set()
@@ -2026,6 +2042,38 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     return best
 
 
+def _packed(M, cv, keys, limit, seed, threads, steps):
+    """Issue 186 (S), a function of its own for issue 247: the supply vias of the model without capacitors (every
+    capacitor off), then those held and the capacitors alone packed on them. -> (x, info) or None."""
+    best = None
+    capv = {cv[k] for k in keys}
+    old_ub = {v: M.ub[v] for v in capv}
+    for v in capv:
+        M.ub[v] = 0.0
+    x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True)
+    if i0["status"] == 2:                                    # issue 228 (K285): HiGHS's presolve called it infeasible
+        steps.append(dict(i0, step="supply"))                # with this objective (feasible with none): once more
+        x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, presolve=False)     # without it
+        i0 = dict(i0, presolve=False)
+    for v, ub in old_ub.items():
+        M.ub[v] = ub
+    steps.append(dict(i0, step="supply"))
+    if x0 is not None:
+        old = {}
+        for v in range(len(M.lb)):
+            if v not in capv:
+                old[v] = (M.lb[v], M.ub[v])
+                val = float(round(x0[v])) if M.integ[v] else float(x0[v])
+                M.lb[v] = M.ub[v] = min(max(val, M.lb[v]), M.ub[v])
+        xs, is_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5, hard=True)
+        for v, (lb, ub) in old.items():
+            M.lb[v], M.ub[v] = lb, ub
+        steps.append(dict(is_, step="packed on the supply vias"))
+        if xs is not None:
+            best = (xs, is_)
+    return best
+
+
 def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     """Issue 186, [caps] solve = "count": the placing model with capacitors in two objectives. (W) with `warm` given:
     those candidates fixed, the count of the others: a solution to start from (HiGHS through scipy takes no start
@@ -2082,6 +2130,12 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         steps.append(dict(i_, step=step, fixed=len(ks)))
         return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
+    if quick == "packed":                                    # issue 247: (S) alone, the parts packed on the supply vias
+        best = _packed(M, cv, keys, limit, seed, threads, steps)
+        M.obj = cost_obj
+        for v, lb in saved.items():
+            M.lb[v] = lb
+        return (None, dict(steps[-1] if steps else {}, caps_steps=steps)) if best is None else (best[0], dict(best[1], caps_steps=steps))
     if quick:                                                # issue 186: the count alone (_alone)
         xq, iq = M.solve(limit, seed, threads, cgap, hard=True)
         M.obj = cost_obj
@@ -2093,31 +2147,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         if xw is not None:
             best = (xw, iw)
     elif C is not None and P.caps["gap"] and not fix:       # (S) issue 186, third round: the supply vias of the model
-        capv = {cv[k] for k in keys}                         # without capacitors held, the capacitors alone packed
-        old_ub = {v: M.ub[v] for v in capv}
-        for v in capv:
-            M.ub[v] = 0.0
-        x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True)
-        if i0["status"] == 2:                                # issue 228 (K285): HiGHS's presolve called it infeasible
-            steps.append(dict(i0, step="supply"))           # with this objective (feasible with none): once more
-            x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, presolve=False)     # without it
-            i0 = dict(i0, presolve=False)
-        for v, ub in old_ub.items():
-            M.ub[v] = ub
-        steps.append(dict(i0, step="supply"))
-        if x0 is not None:
-            old = {}
-            for v in range(len(M.lb)):
-                if v not in capv:
-                    old[v] = (M.lb[v], M.ub[v])
-                    val = float(round(x0[v])) if M.integ[v] else float(x0[v])
-                    M.lb[v] = M.ub[v] = min(max(val, M.lb[v]), M.ub[v])
-            xs, is_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5, hard=True)
-            for v, (lb, ub) in old.items():
-                M.lb[v], M.ub[v] = lb, ub
-            steps.append(dict(is_, step="packed on the supply vias"))
-            if xs is not None:
-                best = (xs, is_)
+        best = _packed(M, cv, keys, limit, seed, threads, steps)     # without capacitors held, the capacitors alone packed
     xa, ia = M.solve(limit, seed, threads, cgap, hard=True)            # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
@@ -2142,7 +2172,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
                                                        a_bound is not None and math.floor(a_bound + 1e-6) <= v + 1e-6)
     lane_rec = None
     if getattr(M, "lane_val", None) and C is not None:      # issue 247 (C): the parts' count held, the lanes' length
-        best, lane_rec = _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve)
+        best, lane_rec = _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps)
         n, v, hb = n_of(best[0]), vc_of(best[0]), h_of(best[0])
     M.obj = cost_obj                                         # (B)
     M.con(count, float(v), INF)
@@ -2187,33 +2217,51 @@ LANE_GAP = 0.5          # issue 247: mm of the lanes' weighted class-width lengt
 LANE_FIX_TIME = 60.0    # ... the first lanes solve (the parts as placed held), seconds at most
 LANE_LNS_TIME = 30.0    # ... one neighbourhood (a group without a layout freed with the parts and lanes in its way)
 LANE_LNS_BUDGET = 300.0  # ... all of them
+LANE_RADIUS = 1.5       # ... mm: the placed parts this near a group's layouts are freed with it
+LANE_SLACK = 0.0        # ... the parts' weighted count held less this (replays only: what a part fewer would buy)
 
 
-def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve):
+def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve=None):
     """Issue 247, the placing model's step (C) between the parts' count and their cost: with the parts' weighted count
-    and the low-priority balls' via sites held (rows), the best-effort layouts' value (M.lane_val: per selector the
-    entry's weight times the class-width mm, less the detour) is maximised: (C0) every part as placed held (a lower
-    bound fast), (C1) the whole model, (C2) per group still without a layout (the most it could earn first) a
-    neighbourhood: its layouts, the placed parts in their way (M.lane_conf) and the groups whose taken layout meets one
-    of its layouts free, everything else as it is. -> best, the record {"value", "laid", "start", "steps"}."""
+    (less LANE_SLACK, 0) and the low-priority balls' via sites held (rows), the best-effort layouts' value (M.lane_val:
+    per selector the entry's weight times the class-width mm, less the detour) is maximised: (C0) every part as placed
+    held (a lower bound fast), (C1) the whole model, (C2) neighbourhoods: per group still without a layout (the most it
+    could earn first) its layouts free with the placed parts in their way or within LANE_RADIUS mm of them
+    (M.lane_conf) and the groups whose taken layout meets one of its layouts, everything else as it is; after a better
+    one the groups are gone through again, within LANE_LNS_BUDGET. -> best, the record {"value", "laid", "start",
+    "steps"}."""
     seed, threads = P.solve["seed"], P.solve["threads"]
     lv = M.lane_val
     val = lambda x_: sum(g for var, g in lv if x_[var] > 0.5)
-    v0 = sum(c * 1.0 for var, c in count if best[0][var] > 0.5)
+    v0 = sum(c * 1.0 for var, c in count if best[0][var] > 0.5) - LANE_SLACK
     M.con(count, v0 - 1e-6, INF)
     if hold:
         M.con([(var, 1.0) for var, g in hold], float(sum(1 for var, g in hold if best[0][var] > 0.5)), INF)
     M.obj = [0.0] * len(M.obj)
     for var, g in lv:
         M.obj[var] = -g
+
+    def held(ks, ys, secs, step):
+        """The lanes' value with the parts ks and the selectors ys placed (held), the rest free."""
+        old = {cv[k]: M.lb[cv[k]] for k in ks}
+        old.update({y: M.lb[y] for y in ys})
+        for v_ in old:
+            M.lb[v_] = 1.0
+        try:
+            x_, i_ = M.solve(secs, seed, threads, LANE_GAP, hard=True)
+        finally:
+            for v_, lb in old.items():
+                M.lb[v_] = lb
+        steps.append(dict(i_, step=step, fixed=len(ks)))
+        return x_, i_
     rec = {"start": round(val(best[0]), 3), "steps": []}
     ok = lambda x_: x_ is not None and sum(c for var, c in count if x_[var] > 0.5) >= v0 - 1e-6
     ch = [k for k in keys if best[0][cv[k]] > 0.5]
-    x0, i0 = fixed_solve(ch, min(limit, LANE_FIX_TIME), "lanes, parts held")
+    x0, i0 = held(ch, [], min(limit, LANE_FIX_TIME), "lanes, parts held")
     rec["steps"].append({"step": "parts held", "status": i0["status"], "seconds": i0["seconds"], "value": None if x0 is None else round(val(x0), 3)})
     if ok(x0) and val(x0) > val(best[0]) + 1e-6:
         best = (x0, i0)
-    x1, i1 = M.solve(limit, seed, threads, LANE_GAP, hard=True)
+    x1, i1 = M.solve(min(limit, LANE_FIX_TIME), seed, threads, LANE_GAP, hard=True)
     steps.append(dict(i1, step="lanes"))
     rec["steps"].append({"step": "whole", "status": i1["status"], "seconds": i1["seconds"], "value": None if x1 is None else round(val(x1), 3),
                          "bound": None if M.last_bound is None else round(M.last_bound, 3)})
@@ -2221,42 +2269,33 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
         best = (x1, i1)
     conf = getattr(M, "lane_conf", None) or {}
     groups = getattr(M, "lane_groups", None) or {}            # group -> [(selector, value)]
-    t0, tries = time.time(), 0
-    tried = set()
+    t0, tries, passes = time.time(), 0, 0
     while time.time() - t0 < LANE_LNS_BUDGET:
+        passes += 1
         x_ = best[0]
         empty = [gid for gid, ys in groups.items() if not any(x_[y] > 0.5 for y, _ in ys)]
         empty.sort(key=lambda gid: (-max(g for _, g in groups[gid]), gid))
         better = False
         for gid in empty:
-            if gid in tried:
-                continue
-            tried.add(gid)
             mine = {y for y, _ in groups[gid]}
-            free_k = {k for y in mine for k in conf.get(y, {}).get("parts", ())}
+            free_k = {k for y in mine for key in ("parts", "near") for k in conf.get(y, {}).get(key, ())}
             free_y = {y2 for y in mine for y2 in conf.get(y, {}).get("lanes", ()) if x_[y2] > 0.5}
             ch = [k for k in keys if x_[cv[k]] > 0.5 and k not in free_k]
             held_y = [y2 for ys in groups.values() for y2, _ in ys if x_[y2] > 0.5 and y2 not in free_y]
-            old = {y2: M.lb[y2] for y2 in held_y}
-            for y2 in held_y:
-                M.lb[y2] = 1.0
-            try:
-                xn, in_ = fixed_solve(ch, min(limit, LANE_LNS_TIME), "lanes neighbourhood %s" % gid)
-            finally:
-                for y2, lb in old.items():
-                    M.lb[y2] = lb
+            xn, in_ = held(ch, held_y, min(limit, LANE_LNS_TIME), "lanes neighbourhood %s" % gid)
             tries += 1
-            rec["steps"].append({"step": "group %s" % gid, "freed_parts": len(free_k), "freed_lanes": len(free_y), "status": in_["status"],
-                                 "seconds": in_["seconds"], "value": None if xn is None else round(val(xn), 3)})
+            rec["steps"].append({"step": "group %s" % gid, "pass": passes, "freed_parts": sum(1 for k in keys if x_[cv[k]] > 0.5 and k in free_k),
+                                 "freed_lanes": len(free_y), "status": in_["status"], "seconds": in_["seconds"],
+                                 "value": None if xn is None else round(val(xn), 3)})
             if ok(xn) and val(xn) > val(best[0]) + 1e-6:
                 best, better = (xn, in_), True
-                break
+                x_ = best[0]
             if time.time() - t0 >= LANE_LNS_BUDGET:
                 break
         if not better:
             break
     rec.update(value=round(val(best[0]), 3), laid=sum(1 for ys in groups.values() if any(best[0][y] > 0.5 for y, _ in ys)),
-               groups=len(groups), tries=tries, seconds=round(sum(x.get("seconds", 0) for x in rec["steps"]), 1))
+               groups=len(groups), tries=tries, passes=passes, seconds=round(sum(x.get("seconds", 0) for x in rec["steps"]), 1))
     return best, rec
 
 
@@ -5264,7 +5303,7 @@ def _lanes_first(P, B, share, limit, out):
     demand_c = {}                                            # issue 247, lanes = "choose": the same placement (its count alone)
     if C is not None and P.solve["lanes"] == "choose":       # prices the best-effort layouts' sites in one more search
         t_d = time.time()                                    # (the required lanes are planned as with "must")
-        _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)), quick=True)
+        _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)), quick="packed")
         chosen_d = pinfo_d.get("caps", []) if "objective" in pinfo_d else []
         demand_c = {tuple(s_): net for s_, net in sorted(cap_fix(C, chosen_d)["must"], key=str)}
         parts0 = {"placed": len(chosen_d), "sites": len(demand_c), "seconds": round(time.time() - t_d, 1), "for": "choose"}
