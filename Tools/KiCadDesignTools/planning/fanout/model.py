@@ -2200,7 +2200,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
     lv = M.lane_val
     val = lambda x_: sum(g for var, g in lv if x_[var] > 0.5)
     v0 = sum(c * 1.0 for var, c in count if best[0][var] > 0.5)
-    M.con(count, v0, INF)
+    M.con(count, v0 - 1e-6, INF)
     if hold:
         M.con([(var, 1.0) for var, g in hold], float(sum(1 for var, g in hold if best[0][var] > 0.5)), INF)
     M.obj = [0.0] * len(M.obj)
