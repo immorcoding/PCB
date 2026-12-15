@@ -3806,56 +3806,16 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     level2 = None
     raw_high = raw
 
-    def low_level():
-        """The low-priority level on raw_high (issue 156 and its later rounds). -> raw, level2."""
-        raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
-        more = _low_more(P, B, raw_high, raw, level2)
-        if more:                                             # issue 211 round 4: once more with the plane vias at the
-            raw2_, level2_ = low_batch(P, B, raw_high, rec, kept, limit, more)        # corners of those left free
-            level2_["again"] = {"more": more, "out": [level2["out"], level2_["out"]]}
-            if level2_["out"] > level2["out"]:
-                raw, level2 = raw2_, level2_
-            else:
-                level2["again"] = level2_["again"]
-        if getattr(B, "_small", None) and level2["out"] < level2["of"]:
-            level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)      # issue 188: which small supply holds them
-        R_ = getattr(B, "_lane_record", None)
-        if getattr(B, "_small", None) and R_ is not None and B._small.get("free") is not None:
-            # issue 211 (round 2): a low-priority ball held back by best-effort lanes: those lanes run thin near it, the next
-            # round release them; the high-priority balls stay as they are (a released ball keeps its via and layer)
-            fix_, tried, gave = B._small, set(), []
-            for rnd in range(LANE_LOW_ROUNDS):
-                by = (level2.get("small") or {}).get("by") or {}
-                if level2["out"] == level2["of"] or not by:
-                    break
-                must_g = {g for m, g in fix_["groups"].items() if B.balls[m].must}
-                n_ = 0
-                for gh, holders in sorted(by.items(), key=lambda kv: (len(kv[0]), kv[0])):
-                    at = (B.balls[gh].c, B.balls[gh].r)
-                    for g in sorted({fix_["groups"][m] for m in holders if m in fix_["groups"]} - must_g):
-                        if (gh, g) not in tried and lanes.thin_out(fix_, R_, g, at, LANE_REACH, [gh], "a low-priority ball held back"):
-                            tried.add((gh, g))
-                            n_ += 1
-                        else:
-                            n_ += len(lanes.release(fix_, R_, g, [gh], "a low-priority ball held back"))
-                if not n_:
-                    break
-                raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
-                gave.append({"round": rnd, "out": level2["out"], "changed": n_})
-                _say("low-priority balls round %d: %d / %d out after %d changes" % (rnd, level2["out"], level2["of"], n_))
-                if level2["out"] < level2["of"]:
-                    level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
-            if gave:
-                level2["lanes_gave"] = gave
-        return raw, level2
+    low_level = lambda: _low_level(P, B, raw_high, rec, kept, limit)
     if lows:
+        _dump(B, "low", raw_high=raw_high, rec=rec, kept=kept, limit=limit)   # issue 246: the level's inputs, for replays
         raw, level2 = low_level()
     ties = rec.get("ties", [])
     if level2 is not None and "ties" in level2:              # issue 169: the ties as the low-priority level left them
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
-    _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2)
+    _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2, raw_high=raw_high, limit=limit)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped
     # a low-priority ball or still do not draw it (route.jams): its limit becomes a hard row of the integer model (_cell_rows,
@@ -3947,6 +3907,51 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                                         for n, r in sorted(sfix["balls"].items())
                                         if r.get("nodes") and raw.get(n, {}).get("layer")}}
     return out
+
+
+def _low_level(P, B, raw_high, rec, kept, limit):
+    """The low-priority level on raw_high (issue 156 and its later rounds; _solve_bga's low_level, a function of its own
+    for the replays of issue 246). -> raw, level2."""
+    raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
+    more = _low_more(P, B, raw_high, raw, level2)
+    if more:                                             # issue 211 round 4: once more with the plane vias at the
+        raw2_, level2_ = low_batch(P, B, raw_high, rec, kept, limit, more)        # corners of those left free
+        level2_["again"] = {"more": more, "out": [level2["out"], level2_["out"]]}
+        if level2_["out"] > level2["out"]:
+            raw, level2 = raw2_, level2_
+        else:
+            level2["again"] = level2_["again"]
+    if getattr(B, "_small", None) and level2["out"] < level2["of"]:
+        level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)      # issue 188: which small supply holds them
+    R_ = getattr(B, "_lane_record", None)
+    if getattr(B, "_small", None) and R_ is not None and B._small.get("free") is not None:
+        # issue 211 (round 2): a low-priority ball held back by best-effort lanes: those lanes run thin near it, the next
+        # round release them; the high-priority balls stay as they are (a released ball keeps its via and layer)
+        fix_, tried, gave = B._small, set(), []
+        for rnd in range(LANE_LOW_ROUNDS):
+            by = (level2.get("small") or {}).get("by") or {}
+            if level2["out"] == level2["of"] or not by:
+                break
+            must_g = {g for m, g in fix_["groups"].items() if B.balls[m].must}
+            n_ = 0
+            for gh, holders in sorted(by.items(), key=lambda kv: (len(kv[0]), kv[0])):
+                at = (B.balls[gh].c, B.balls[gh].r)
+                for g in sorted({fix_["groups"][m] for m in holders if m in fix_["groups"]} - must_g):
+                    if (gh, g) not in tried and lanes.thin_out(fix_, R_, g, at, LANE_REACH, [gh], "a low-priority ball held back"):
+                        tried.add((gh, g))
+                        n_ += 1
+                    else:
+                        n_ += len(lanes.release(fix_, R_, g, [gh], "a low-priority ball held back"))
+            if not n_:
+                break
+            raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
+            gave.append({"round": rnd, "out": level2["out"], "changed": n_})
+            _say("low-priority balls round %d: %d / %d out after %d changes" % (rnd, level2["out"], level2["of"], n_))
+            if level2["out"] < level2["of"]:
+                level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)
+        if gave:
+            level2["lanes_gave"] = gave
+    return raw, level2
 
 
 def _small_blockers(P, B, raw, rec, kept, limit):
