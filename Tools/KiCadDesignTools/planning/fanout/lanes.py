@@ -1333,7 +1333,8 @@ def choices(planner, record, k=CHOICES, others=()):
     searched alone on the plan's required lanes (those still planned; no other best-effort group taken as laid), with
     the guard and the reserved sites, blocks and regions as the plan has them: per layer of its entry, per via corner of
     its first ball (the other one's free), the cheapest way (the planner's search: a thin start or thin stretch allowed,
-    THIN_BEST per mm), then once more avoiding that way's lattice points past its first step; `others`: more planners
+    THIN_BEST per mm), then once more avoiding that way's lattice points past its first step (vias at corner sites
+    only: K341); `others`: more planners
     (the one that prices the sites the parts placed without lanes used, PART_SITE) searched the same way. Kept when the
     group is whole; no two with the same sites, layer and points; per layer in turn the cheapest first (the plan's
     price of the layout on the required lanes). -> {group id: [layout]} (lanes._alt with "layer", "price", "how" and
@@ -1359,9 +1360,13 @@ def choices(planner, record, k=CHOICES, others=()):
             for g in best:
                 first = g["balls"][0]
                 Ls = sorted({L for n in g["balls"] for L in _entry_layers(B, n)}, key=lambda L: B.layers.index(L))
+                # a layout's vias at corner sites only (K341: a fixed lane's via on an empty position's site, which
+                # closes its own lattice point, left the count after the placing model without a solution)
+                off = {n: {x for x in B.balls[n].sites if len(x) != 2} for n in g["balls"]}
                 for L in Ls:
-                    for s in sorted(B.balls[first].sites, key=str):
-                        PL.layer_only, PL.ban, PL.avoid = L, {first: set(B.balls[first].sites) - {s}}, None
+                    for s in sorted((x for x in B.balls[first].sites if len(x) == 2), key=str):
+                        PL.layer_only, PL.avoid = L, None
+                        PL.ban = dict(off, **{first: set(B.balls[first].sites) - {s}})
                         for var in ("first", "other"):
                             snap = PL._snapshot(S)
                             new, _h = PL._group(S, g)

@@ -5276,6 +5276,28 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
     return back
 
 
+def _best_without(P, B, count):
+    """Issue 247 (a safety net, K341): the count with the best-effort lanes the placing model took has no solution: they
+    are released one by one, the least worth first, until it has one (each named in the record's `released`). ->
+    the count's raw and info (raw None when none is left to release)."""
+    fix, R = getattr(B, "_small", None), getattr(B, "_lane_record", None)
+    raw, info = None, {"status": 2}
+    if not fix or R is None:
+        return count()
+    groups = sorted((g for g in R["groups"] if g.get("choice") is not None and not g.get("released") and g.get("lanes")),
+                    key=lambda g: (g.get("value", 0.0), g["balls"]))
+    for g in groups:
+        gid = fix["groups"].get(g["balls"][0])
+        if gid is None:
+            continue
+        lanes.release(fix, R, gid, [], "the count with it had no solution")
+        _say("best-effort lane %s released: the count had no solution" % "+".join(g["balls"]))
+        raw, info = count()
+        if raw is not None:
+            return raw, info
+    return raw, info
+
+
 def _lanes_first(P, B, share, limit, out):
     """Issue 211, [solve] small_first = "lanes": the small supplies' lanes laid by lanes.plan (no solve) before
     anything else, fixed like the small level's (B._small, with "free": the sites no via may take): the placing model
@@ -6247,6 +6269,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+        if raw_c is None and P.solve.get("lanes") == "choose":
+            raw_c, counted = _best_without(P, B, lambda: assign(P, B, share, set(placed), limit, True, plan))
         got = {n for n in want if is_out(raw_c, n)}
         lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
         gave_l = _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
