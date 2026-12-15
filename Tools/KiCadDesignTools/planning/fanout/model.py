@@ -755,6 +755,71 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
     return U
 
 
+def _unit_nodes(M, B, L, U, f, src):
+    """Issue 246 (K340, [solve] unit_nodes = "hard"): the paths step's rule for a pair unit in a level's model. A pair
+    track's lone way (its start node to the node where the unit forms: U["ap"]) is crossed by any other track that
+    arrives at one of its lattice points; the paths step learns that only when laid out (route: unit_faults, `block`,
+    K288). Here, per ball b of a unit and node n on any of its ways: the arrivals at n of everything but its own unit's
+    flow and its pair's ways (A_n: every flow's tracks into n, what starts at n, every way through n) <= big_n x (1 -
+    the ways of b through n) (b takes one way at most). f: _flows' {key: {(a, b): (f1, f2)}} of layer L, src: {(key,
+    node): terms} what starts at a node. big_n: the capacities of n's strips plus what may start or pass there.
+    -> the number of rows."""
+    if not U or not U["mm"]:
+        return 0
+    pair_of = {x: pq for pq in U["mm"] for x in pq}
+    through, by_pair = collections.defaultdict(list), collections.defaultdict(list)
+    for (b, _k), ways in sorted(U["ap"].items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
+        if b not in pair_of:
+            continue
+        for v, path in ways:
+            for n in sorted(set(path)):
+                through[b, n].append(v)
+                by_pair[pair_of[b], n].append(v)
+    nodes = {n for _, n in through}
+    if not nodes:
+        return 0
+    mine_k = {unit_key(B.balls[pq[0]].cls, pq[0]) for pq in U["mm"]}
+    arr, own, cap = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(float)
+    k0 = next(iter(f), None)
+    for k, edges in f.items():
+        for (a, b), (f1, f2) in edges.items():
+            for n, fv in ((b, f1), (a, f2)):
+                if n in nodes:
+                    arr[n].append((fv, 1.0))
+                    if k in mine_k:
+                        own[k, n].append((fv, 1.0))
+                    if k == k0:                              # (each strip once: every key's flow there has the
+                        cap[n] += M.ub[fv]                   # strip's capacity as its bound)
+    for (k, n), terms in src.items():
+        if n in nodes and k in f:
+            for v, c in terms:
+                if c > 0:
+                    arr[n].append((v, c))
+                    if k in mine_k:
+                        own[k, n].append((v, c))
+                    cap[n] += M.ub[v] * c
+    for n in nodes:
+        for v, c in U["at"].get(n, []):
+            arr[n].append((v, c))
+            cap[n] += M.ub[v] * c
+    A = {}
+    for n in sorted(nodes):                                   # A_n = everything that arrives at n
+        if math.isfinite(cap[n]):
+            A[n] = M.var(ub=cap[n] + 1.0)
+            M.con(arr[n] + [(A[n], -1.0)], 0.0, 0.0)
+    rows = 0
+    for (b, n), vs in sorted(through.items()):
+        if n not in A:
+            continue
+        pq = pair_of[b]
+        mine = unit_key(B.balls[pq[0]].cls, pq[0])
+        big = cap[n] + 1.0
+        terms = [(A[n], 1.0)] + [(v, -c) for v, c in own.get((mine, n), [])] + [(v, -1.0) for v in by_pair[pq, n]]
+        M.con(terms + [(v, big) for v in vs], -INF, big)
+        rows += 1
+    return rows
+
+
 def _pair_vias(M, B, z, w, least=False):
     """Issue 222: a pair of a class (board.toml [[pairs.class]]) that leaves through vias has them on two orthogonally
     adjacent via sites (each one its own ball's corner: z), hard; not in line at right angles to the side nearest its
@@ -2357,8 +2422,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             keys, specs, wts, integ = unit_keys(U)
             for key, terms in U["src"].items():
                 src[key] += terms
-            _, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"],
-                                  rows=pad_rows)
+            fpad, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"],
+                                     rows=pad_rows)
+            if P.solve.get("unit_nodes") == "hard":           # issue 246 (K340): no track through a lone way's node
+                M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, pad, U, fpad, src)
             for n, terms in U["at"].items():
                 arrive[n] += terms
         else:
@@ -2506,6 +2573,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             f, _, _ = _flows(M, B, L, classes + keys + wkeys + tkeys, src, in_cap, w, specs={**specs, **wspec, **tspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
                              use=U["use"], rows=rows)
+            if P.solve.get("unit_nodes") == "hard":           # issue 246 (K340)
+                M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, L, U, f, src)
         elif wkeys:
             f, _, _ = _flows(M, B, L, classes + wkeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in wkeys},
                              weight={k: k[2] for k in wkeys}, integer=set(wkeys), rows=rows)
@@ -2692,6 +2761,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
             M.rel_gap = P.solve["least_gap"]
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
+        if getattr(M, "unit_rows", None) is not None:        # issue 246
+            info["unit_rows"] = M.unit_rows
         if x is None:
             return None, info
         if B.tie_cands or B.diag_cands:
@@ -2711,6 +2782,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         return raw, info
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     info["out_weight"] = W
+    if getattr(M, "unit_rows", None) is not None:            # issue 246
+        info["unit_rows"] = M.unit_rows
     if x is None:
         return None, info
     raw = {}
@@ -3408,6 +3481,21 @@ def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
                 sum(len(c) for c in route.jams.values()))
     rounds = []
     cur, best_sc = best, score(best[0], best[3][3])
+    # issue 246: the parts as the best round left them (_parts_give changes rec["caps"] and B.cap_fix); a round that is
+    # not kept gives them back (F1 kept the round before and still lost C56 to the round after)
+    crec = rec.get("caps") if isinstance(rec, dict) else None
+    parts_now = lambda: (None if not crec else (list(crec.get("chosen") or []), "given" in crec, copy.deepcopy(crec.get("given"))),
+                         B.cap_fix)
+    best_parts = parts_now()
+
+    def parts_back(st):
+        (c_, B.cap_fix) = st
+        if c_ is not None:
+            crec["chosen"] = list(c_[0])
+            if c_[1]:
+                crec["given"] = copy.deepcopy(c_[2])
+            else:
+                crec.pop("given", None)
     for pr in range(1, n_rounds + 1):
         raw_c, lost_c = cur[0], cur[3][3]
         lostp = [n for n in lost_c if B.balls[n].kind == "low" and (raw_c.get(n) or {}).get("layer")]
@@ -3461,6 +3549,10 @@ def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
         if sc < best_sc:
             best, best_sc = cur, sc
             row["kept"] = True
+            best_parts = parts_now()
+        elif (gave or {}).get("removed"):                    # issue 246: not kept: the parts it took away back
+            parts_back(best_parts)
+            row["parts_back"] = True
     if rounds and best is not cur:                           # the best round stands: its paths laid again
         del FAULTS[nf:]
         best = best[:3] + (route(P, B, best[0], best[2], coupled),) + best[4:]
