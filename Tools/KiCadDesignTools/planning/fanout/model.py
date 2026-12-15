@@ -2387,6 +2387,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if leave or mm_:
                 M.con(mm_ + leave, 0.0, 0.0)
 
+    nodes_on = P.solve.get("unit_nodes") == "hard" and not (fixed or {}).get("pre")      # issue 246 (K340)
+
     def unit_keys(U):
         keys = sorted({k for k, _ in U["src"]}) if U else []
         return keys, {k: B.classes[k[1]] for k in keys}, {k: unit_tracks(B, k) for k in keys}, set(keys)
@@ -2424,7 +2426,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 src[key] += terms
             fpad, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"],
                                      rows=pad_rows)
-            if P.solve.get("unit_nodes") == "hard":           # issue 246 (K340): no track through a lone way's node
+            if nodes_on:                                      # issue 246 (K340): no track through a lone way's node
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, pad, U, fpad, src)
             for n, terms in U["at"].items():
                 arrive[n] += terms
@@ -2573,7 +2575,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             f, _, _ = _flows(M, B, L, classes + keys + wkeys + tkeys, src, in_cap, w, specs={**specs, **wspec, **tspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
                              use=U["use"], rows=rows)
-            if P.solve.get("unit_nodes") == "hard":           # issue 246 (K340)
+            if nodes_on:                                      # issue 246 (K340)
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, L, U, f, src)
         elif wkeys:
             f, _, _ = _flows(M, B, L, classes + wkeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in wkeys},
@@ -5339,7 +5341,11 @@ def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raw
     for n in lows:
         B.balls[n].kind = "low"
     try:
-        fixed = {"balls": {n: raw_high.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": ties or [], "coupled": []}
+        # issue 246 (K340): "pre": no unit_nodes rows here: this count feeds _pad_crossers, which gives a ball the pad
+        # layer's units hold back a via need (and its corners' plane vias room) before the parts; counted honestly it
+        # is left instead (RK3568: M24, 249 -> 248, no via need, the parts' path another one: 61 -> 55 parts)
+        fixed = {"balls": {n: raw_high.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": ties or [], "coupled": [],
+                 "pre": True}
         mv = _need_room(B, raw_high)                         # issue 228
         if mv:
             fixed["move"] = set(mv)

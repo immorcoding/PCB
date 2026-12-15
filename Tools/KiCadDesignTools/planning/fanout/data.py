@@ -74,7 +74,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
     unit_nodes = "hard"              # (issue 246, K340) the levels' models (the low-priority level and its later solves,
-                                     # and the high-priority level's solve with the costs) know the paths step's rule for
+                                     # and the high-priority level's solve with the costs; not the low-priority count
+                                     # before the parts, whose L1 balls _pad_crossers gives a via need) know the paths step's rule for
                                      # a pair unit: no other track arrives at a lattice point of a pair track's lone way
                                      # (its start node to the meeting node) when that way is taken (model._unit_nodes:
                                      # per ball and node one row against the node's arrivals). Absent: as before, byte
