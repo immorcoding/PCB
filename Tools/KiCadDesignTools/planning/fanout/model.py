@@ -322,7 +322,8 @@ class Lp:
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
         off (K285: it called a feasible placing model infeasible).
         Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
-        nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit`, a safety only
+        nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
+        data.NODE_SAFETY_MIN), a safety only
         (a solve stopped by it is listed: then the run may not repeat). Its nominal seconds advance the virtual clock
         (now(), _charge)."""
         if hard is None:
@@ -334,7 +335,7 @@ class Lp:
             rate = data.node_rate(self.P, cls)
             if not nl:                                       # ([solve] least_nodes, benchmarks, stays as it was)
                 nl = max(1, int(round(rate * float(limit)))) if rate > 0 else 0
-            secs = data.NODE_SAFETY * float(limit)
+            secs = max(data.NODE_SAFETY * float(limit), data.NODE_SAFETY_MIN)
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()

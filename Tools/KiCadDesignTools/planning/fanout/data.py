@@ -75,7 +75,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # a busy machine too: every solve stops on HiGHS's node limit instead of the wall
                                      # clock: its class's rate (node_rate) times the seconds it had (time, cap_time and
                                      # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (6)
-                                     # times those seconds, a safety only (a solve it stops is listed in the product's
+                                     # times those seconds (at least NODE_SAFETY_MIN, 300), a safety only (a solve it stops is listed in the product's
                                      # `limit.safety`: that run may not repeat). Every budget that counted the wall clock
                                      # (the parts' neighbourhoods and back-off, the culprit search, the lanes giving
                                      # way, the paths' route_time, the low-priority cost squares, the lazy rows' rounds)
@@ -3166,7 +3166,8 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.25, "least": 0.06,
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 2.7, "window.diagnose": 2.7, "other": 12.0}
-NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety)
+NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety),
+NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root does not stop at a node limit: K339)
 # Issue 245: per solve class the mean seconds of its solves that ended before their limit on the RK3568 copy (the
 # calibration run S0): what such a solve costs on the virtual clock (model.Lp._charge); not data (only the budgets read
 # it). least: none ended early there (its root alone took 300-510 s)
