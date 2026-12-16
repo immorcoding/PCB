@@ -16,6 +16,8 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             P1 not wanted (its weight 0) W1 laid too
    layer    model._lane_parts on a hand-built candidate: a layout on the parts' layer through an edge the part closes
             gets a row with it, one on another layer or through another edge none
+   yield2   issue 249 (lanes = "choose", the layouts kept): two lanes near the lost ball, only the farther one in its way:
+            each tried alone in turn (thin, then released, undone when the ball stays out), only that one given up
    yield    model._lanes_give with a hand-built plan: a best-effort lane near a lost ball, the ball back only with the
             lane gone: thinned first (not enough), then released (`at_once`), the ball named; a required lane never
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
@@ -110,8 +112,9 @@ def main():
         print("OK fanout_choose: data refused (no three, lane_choices 0, weight on must); room: W1, W2 laid at 0.2 all the way "
               "(%s), both parts, every ball out, no choice without the key; compete: parts held, W1 none, W2 laid (%s), P1 not "
               "wanted: both laid; layer: %d row (the part and the layout through its edge); yield: thinned (not back), then "
-              "released, Q1 back, the required lane kept (%d counts)" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
-                                                                         y["compete"]["parts"], y["layer"], len(y["yield"])))
+              "released, Q1 back, the required lane kept (%d counts); yield2 (issue 249, one by one): %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
+                                                                         y["compete"]["parts"], y["layer"], len(y["yield"]),
+                                                                         ", ".join("%s %s %s" % (t[0], "+".join(t[1]), "back" if t[2] else "no") for t in y["yield2"]["trail"])))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

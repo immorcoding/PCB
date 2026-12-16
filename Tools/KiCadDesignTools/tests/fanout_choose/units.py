@@ -6,6 +6,9 @@ compete the placing model's step (C) on a hand-built model (model._place_lanes):
         (its weight 0) W1 and W2 laid
 layer   model._lane_parts on a hand-built candidate: a layout on the parts' layer through an edge the part closes gets a
         row with it; one through another edge, or on another layer, none
+yield2  issue 249, model._lanes_give with lanes = "choose" and the layouts kept (one by one): two best-effort lanes W1
+        (nearer) and W2 near the lost ball Q1, Q1 back only without W2: W1 thinned, then released, each undone; W2
+        thinned, then released: W2 alone given up, W1 kept, the trail in the record's "yield"
 yield   model._lanes_give with a hand-built plan: a best-effort lane near a lost ball, the ball back only with the lane
         gone: thinned first (not enough), then released (at_once), the ball named; the required lane kept
 """
@@ -83,9 +86,36 @@ def yield_(bad):
     return tests
 
 
+def yield2(bad):
+    def ln(lead, nodes, under):
+        return {"lead": lead, "joiner": None, "layer": "L4", "site": [nodes[0][0], nodes[0][1]], "nodes": nodes,
+                "wide": [True] * (len(nodes) - 1), "beside": [[] for _ in nodes[1:]], "under": under,
+                "mm": 0.65 * (len(nodes) - 1), "thin": 0, "thin_mm": 0.0, "free": under, "pars": []}
+    l1, l2 = [[2, 1], [3, 1], [4, 1]], [[2, 3], [3, 3], [4, 3]]
+    fix = {"balls": {"W1": {"site": [2, 1], "layer": "L4", "nodes": l1, "thin": 0, "wide": [True, True]},
+                     "W2": {"site": [2, 3], "layer": "L4", "nodes": l2, "thin": 0, "wide": [True, True]}},
+           "on_lead": set(), "nodes": collections.defaultdict(set, {"L4": {tuple(q) for q in l1 + l2}}),
+           "strips": collections.defaultdict(set), "free": {(3, 1), (3, 3)}, "groups": {"W1": 1, "W2": 2}}
+    R = {"groups": [{"balls": ["W1"], "must": False, "lanes": [ln("W1", l1, [[3, 1]])], "choice": 0},
+                    {"balls": ["W2"], "must": False, "lanes": [ln("W2", l2, [[3, 3]])], "choice": 0}], "released": []}
+    bl = lambda c, r, must=False, small=True: types.SimpleNamespace(must=must, c=c, r=r, small=small, sites=[(c, r)], layers=["L4"])
+    B = types.SimpleNamespace(balls={"W1": bl(2, 1), "W2": bl(2, 3), "Q1": bl(2, 2, small=False)}, _small=fix, _lane_record=R,
+                              layers=["L1", "L4"], pad_layer="L1", feed=lambda L, s_: [(s_[0], s_[1])],
+                              _lane_layouts={"best": {}, "groups": {1: {"balls": ["W1"], "width": 0.2}, 2: {"balls": ["W2"], "width": 0.2}}})
+    P = types.SimpleNamespace(solve={"lanes": "choose"})
+    back = model._lanes_give(P, B, ["Q1"], lambda X: "W2" not in fix["balls"], "a low-priority ball lost",
+                             budget=600.0, key="_t2", at_once=True)
+    y = (R.get("yield") or [{}])[0]
+    if back != ["Q1"] or "W1" not in fix["balls"] or "W2" in fix["balls"] or y.get("how") != "released alone" \
+            or [r["balls"] for r in R["released"]] != [["W2"]]:
+        bad.append("yield2: back %s, W1 kept %s, released %s, yield %s" % (back, "W1" in fix["balls"], R["released"], y))
+    return {"how": y.get("how"), "counts": y.get("counts"), "trail": [(t["try"], t["groups"], t["back"]) for t in y.get("trail", [])]}
+
+
 def main():
     bad = []
-    out = {"compete": compete(bad), "layer": layer(bad), "yield": [list(t) if isinstance(t, tuple) else t for t in yield_(bad)], "bad": bad}
+    out = {"compete": compete(bad), "layer": layer(bad), "yield": [list(t) if isinstance(t, tuple) else t for t in yield_(bad)],
+           "yield2": yield2(bad), "bad": bad}
     print(json.dumps(out, default=str))
 
 

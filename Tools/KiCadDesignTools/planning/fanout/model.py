@@ -5425,8 +5425,9 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
     return back
 
 
-LANE_TESTS = 6          # issue 249: the counts at most one lost ball may cost the lanes' giving way
-LANE_ALTS_TRY = 2       # ... the other layouts of one group tried before it is given up
+LANE_TESTS = 6          # issue 249: the low-priority counts at most one lost ball may cost the lanes' giving way
+LANE_TESTS_HIGH = 13    # ... the high-priority counts (a few seconds each) at most
+LANE_ALTS_TRY = 1       # ... the other layouts of one group tried before it is given up
 LANE_PAIRS = 3          # ... the groups (the first by the cheap order) whose pairs are tried
 
 
@@ -5474,6 +5475,8 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
         t_x, w_x = now(P), time.time()
         order = _lane_order(B, fix, X, near)
         trail, n_ = [], [0]
+        cap = LANE_TESTS_HIGH if key == "_lane_gave" else LANE_TESTS
+        last = 1 if len(order) > 1 else 0                    # (one count kept for every near group at once)
         saved = copy.deepcopy((fix, R))
         lay_saved = {n: list(B.balls[n].layers) for n in B.balls if B.balls[n].small}
 
@@ -5491,7 +5494,7 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
         sites = {tuple(s_) for s_ in b.sites}
         feeds = {q for L in B.layers if L != B.pad_layer for s_ in b.sites for q in B.feed(L, s_)}
         for g in order:
-            if ok or n_[0] >= LANE_TESTS or st["seconds"] + (now(P) - t_x) >= lim:
+            if ok or n_[0] >= cap - last or st["seconds"] + (now(P) - t_x) >= lim:
                 break
             snap = copy.deepcopy((fix, R))
             if lanes.thin_out(fix, R, g, at, LANE_REACH, [X], why) and tried("thin", [g]):
@@ -5517,24 +5520,24 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
                     continue
                 alts_.append(a)
             for a in alts_[:LANE_ALTS_TRY]:
-                if n_[0] >= LANE_TESTS:
+                if n_[0] >= cap - last:
                     break
                 lanes.swap_layout(B, LL["groups"], fix, R, g, a, [X], why)
                 if tried("another layout", [g]):
                     ok, how = True, "another layout"
                     break
                 undo(snap)
-            if ok or n_[0] >= LANE_TESTS:
+            if ok or n_[0] >= cap - last:
                 break
             lanes.release(fix, R, g, [X], why)
             if tried("released", [g]):
                 ok, how = True, "released alone"
                 break
             undo(snap)
-        if not ok and n_[0] < LANE_TESTS:
+        if not ok and n_[0] < cap - last:
             for i, g in enumerate(order[:LANE_PAIRS]):
                 for h in order[i + 1:LANE_PAIRS]:
-                    if ok or n_[0] >= LANE_TESTS:
+                    if ok or n_[0] >= cap - last:
                         break
                     snap = copy.deepcopy((fix, R))
                     lanes.release(fix, R, g, [X], why)
@@ -5543,7 +5546,7 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
                         ok, how = True, "released two"
                     else:
                         undo(snap)
-        if not ok and n_[0] < LANE_TESTS and len(order) > 2:
+        if not ok and n_[0] < cap and len(order) > 1:
             for g in order[:LANE_GIVE]:
                 lanes.release(fix, R, g, [X], why)
             if tried("released all near", order[:LANE_GIVE]):
@@ -5558,6 +5561,18 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
         st["seconds"] += now(P) - t_x
         _say("lanes give way for %s: %s (%s), %d counts, %.0f s" % (X, "back" if ok else "no", how, n_[0], time.time() - w_x))
     return back
+
+
+def _low_soft(P, B, share, limit, placed, plan, raw_high, ties):
+    """Issue 249: _low_count for the lanes' own tests (giving way, the refill): an unproven or empty count is an answer
+    here (what it found), never a stop, and leaves no "unknown" mark on the product."""
+    keep_u, keep_f = P.solve.get("unknown", "stop"), getattr(B, "_low_unknown", False)
+    P.solve["unknown"] = "go"
+    try:
+        return _low_count(P, B, share, limit, placed, plan, raw_high, ties)
+    finally:
+        P.solve["unknown"] = keep_u
+        B._low_unknown = keep_f
 
 
 def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0, banned, want, lows, glim, is_out):
@@ -5589,7 +5604,7 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
     B.cap_fix = cap_fix(C, chosen)
     raw0, c0 = assign(P, B, share, set(placed), limit, True, plan)
     hi0 = {n for n in want if is_out(raw0, n)}
-    lo0 = _low_count(P, B, share, glim, placed, plan, raw0 or {}, (c0 or {}).get("ties", [])) if lows else set()
+    lo0 = _low_soft(P, B, share, glim, placed, plan, raw0 or {}, (c0 or {}).get("ties", [])) if lows else set()
     saved = copy.deepcopy((fix, R))
     lay_saved = {n: list(b.layers) for n, b in B.balls.items() if b.small}
     B._lane_alts = {"alts": {}, "bad": set(), "groups": LL["groups"], "fix": fix, "record": R, "base_fix": copy.deepcopy(fix),
@@ -5604,7 +5619,7 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
         return rec
     raw1, c1 = assign(P, B, share, set(placed), limit, True, plan)
     hi1 = {n for n in want if is_out(raw1, n)}
-    lo1 = _low_count(P, B, share, glim, placed, plan, raw1 or {}, (c1 or {}).get("ties", [])) if lows else set()
+    lo1 = _low_soft(P, B, share, glim, placed, plan, raw1 or {}, (c1 or {}).get("ties", [])) if lows else set()
     lost = sorted((hi0 - hi1) | ((lo0 or set()) - (lo1 or set())))
     rec.update(high=[len(hi0), len(hi1)], low=[None if lo0 is None else len(lo0), None if lo1 is None else len(lo1)], lost=lost)
     if raw1 is None or lost or (lo0 is not None and lo1 is None):
@@ -6643,7 +6658,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             _say("parts round %s: %s" % (rnd, {k: row[k] for k in ("placed", "out", "of", "lost", "low") if k in row}))
         glost = [n for n in glost if n not in unresolved]    # a low-priority ball no part keeps out: left to its level
         if glost and P.solve.get("lanes") == "choose":       # issue 247: a best-effort lane in its way gives way first
-            gl_ = _lanes_give(P, B, glost, lambda X_: X_ in (_low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+            gl_ = _lanes_give(P, B, glost, lambda X_: X_ in (_low_soft(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
                                                              or set()), "a low-priority ball lost with the parts placed",
                               budget=LANE_GIVE_LOW, key="_lane_gave_low", at_once=True)
             if gl_:
@@ -6742,7 +6757,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                                                "a high-priority ball lost with the parts placed"):
                 continue
             if which == "low" and P.solve.get("lanes") == "choose" and _lanes_give(    # issue 247: lanes before parts
-                    P, B, lost, lambda X_: X_ in (_low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", [])) or set()),
+                    P, B, lost, lambda X_: X_ in (_low_soft(P, B, share, glim, placed, plan, raw_c, counted.get("ties", [])) or set()),
                     "a low-priority ball lost with the parts placed", budget=LANE_GIVE_LOW, key="_lane_gave_low", at_once=True):
                 continue
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)

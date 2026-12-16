@@ -190,6 +190,20 @@ then released): the high-priority balls as before, the low-priority balls of the
 all near groups at once), before a part. Product: `small_first.level.lanes.groups` with every best-effort group
 (`choice`, `candidates`), `.choose` (layouts per group, model rows, the steps), `levels.2.lanes`. Benchmark
 `tests/fanout_choose`; K341.
+Issue 249 (with `lanes = "choose"`; the keys as issue 247's): the lanes' solves have solve classes for `[solve] limit =
+"nodes"` (`parts.lanes`: parts held and the neighbourhoods; `parts.lanes.whole`: rate 0, the whole model's root is the
+parts' count's; `parts.lanes.refill`) and their budgets read the virtual clock. The neighbourhoods also free clusters:
+a group without a layout with the groups whose layouts meet it and their neighbours without one (`LANE_CLUSTER` 6),
+the parts between them. A lost ball's lanes give way one at a time (`_lanes_yield`): the near best-effort groups in a
+cheap order (one keeping the ball's site free or holding a via there first, then one through the points its sites
+feed, then the nearest), each thinned near the ball, then another of its layouts clear of the ball
+(`LANE_ALTS_TRY`, `lanes.swap_layout`), then released; none alone: pairs, then all near; `LANE_TESTS` counts per ball;
+the trail in the lanes record's `yield`. After the parts' back-off the groups without a lane are chosen once more
+(`_refill`: the placing model with every part as it stands, no other part, the lanes in place; kept when the high- and
+low-priority counts lose no ball; record `refill`, product `capacitors.refill`). The windows lay level 2's best-effort
+lanes again like a must lane (kept when the window's lines and the field's 0.2 length do not fall, as before); the
+must lanes stay. A dump folder (`PCB_FANOUT_DUMP`) gets `rounds` before the back-off as before; it now holds the
+layouts (`B._lane_layouts`). K342.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
