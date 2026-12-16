@@ -112,10 +112,49 @@ def yield2(bad):
     return {"how": y.get("how"), "counts": y.get("counts"), "trail": [(t["try"], t["groups"], t["back"]) for t in y.get("trail", [])]}
 
 
+def yield3(bad):
+    """Issue 249 fix 1: a lost ball no lane holds (the count never has it out): every near group released at once, then
+    every one within twice the reach, two counts, nothing more tried, nothing released; a third group farther than that
+    never touched."""
+    def ln(lead, nodes):
+        return {"lead": lead, "joiner": None, "layer": "L4", "site": list(nodes[0]), "nodes": nodes,
+                "wide": [True] * (len(nodes) - 1), "beside": [[] for _ in nodes[1:]], "under": [], "mm": 0.65 * (len(nodes) - 1),
+                "thin": 0, "thin_mm": 0.0, "free": [], "pars": []}
+    ls = {"W1": [[2, 1], [3, 1]], "W2": [[2, 6], [3, 6]], "W3": [[2, 9], [3, 9]], "W4": [[2, 30], [3, 30]]}
+    fix = {"balls": {n: {"site": l_[0], "layer": "L4", "nodes": l_, "thin": 0, "wide": [True]} for n, l_ in ls.items()},
+           "on_lead": set(), "nodes": collections.defaultdict(set, {"L4": {tuple(q) for l_ in ls.values() for q in l_}}),
+           "strips": collections.defaultdict(set), "free": set(), "groups": {"W1": 1, "W2": 2, "W3": 3, "W4": 4}}
+    R = {"groups": [{"balls": [n], "must": False, "lanes": [ln(n, l_)], "choice": 0} for n, l_ in ls.items()], "released": []}
+    bl = lambda c, r, small=True: types.SimpleNamespace(must=False, c=c, r=r, small=small, sites=[(c, r)], layers=["L4"])
+    B = types.SimpleNamespace(balls={"W1": bl(2, 1), "W2": bl(2, 6), "W3": bl(2, 9), "W4": bl(2, 30), "Q1": bl(2, 2, small=False)},
+                              _small=fix, _lane_record=R, layers=["L1", "L4"], pad_layer="L1", feed=lambda L, s_: [(s_[0], s_[1])],
+                              _lane_layouts={"best": {}, "groups": {k: {"balls": [n], "width": 0.2} for n, k in fix["groups"].items()}})
+    P = types.SimpleNamespace(solve={"lanes": "choose"})
+    seen = []
+    back = model._lanes_give(P, B, ["Q1"], lambda X: (seen.append(sorted(fix["balls"])), False)[1], "a low-priority ball lost",
+                             budget=600.0, key="_t3", at_once=True)
+    y = (R.get("yield") or [{}])[0]
+    if back or sorted(fix["balls"]) != ["W1", "W2", "W3", "W4"] or R["released"] or y.get("counts") != 2 \
+            or [t["try"] for t in y.get("trail", [])] != ["released all near", "released all within 8"] or seen != [["W3", "W4"], ["W4"]]:
+        bad.append("yield3: back %s, kept %s, released %s, counted with %s, yield %s" % (back, sorted(fix["balls"]), R["released"], seen, y))
+    return {"counts": y.get("counts"), "trail": [(t["try"], t["groups"], t["back"]) for t in y.get("trail", [])]}
+
+
+def budget(bad):
+    """Issue 249 fix 1: the parts' back-off rounds leave the lanes' give-way seconds out of their budget with lanes =
+    "choose" (model._lane_give_seconds), not otherwise."""
+    B = types.SimpleNamespace(_lane_gave={"seconds": 30.0}, _lane_gave_low={"seconds": 450.0})
+    got = {m: model._lane_give_seconds(types.SimpleNamespace(solve={"lanes": m}), B) for m in ("choose", "must")}
+    got["choose, nothing given"] = model._lane_give_seconds(types.SimpleNamespace(solve={"lanes": "choose"}), types.SimpleNamespace())
+    if got != {"choose": 480.0, "must": 0.0, "choose, nothing given": 0.0}:
+        bad.append("budget: %s" % got)
+    return got
+
+
 def main():
     bad = []
     out = {"compete": compete(bad), "layer": layer(bad), "yield": [list(t) if isinstance(t, tuple) else t for t in yield_(bad)],
-           "yield2": yield2(bad), "bad": bad}
+           "yield2": yield2(bad), "yield3": yield3(bad), "budget": budget(bad), "bad": bad}
     print(json.dumps(out, default=str))
 
 

@@ -6683,6 +6683,16 @@ def _take(placed_, pinfo_, fallback):
     return placed_, pinfo_, pl, ch, hd
 
 
+def _lane_give_seconds(P, B):
+    """Issue 249 (fix 1): with lanes = "choose" the seconds (nominal with limit = "nodes") the lanes' give-way counts have
+    spent so far: they have their own budgets (LANE_GIVE_HIGH, LANE_GIVE_LOW) and the parts' back-off rounds leave them
+    out of theirs (LOCAL_BUDGET / BACKOFF_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
+    that up and no parts round ran). Otherwise 0 (as before)."""
+    if P.solve.get("lanes") != "choose":
+        return 0.0
+    return sum(B.__dict__.get(k_, {}).get("seconds", 0.0) for k_ in ("_lane_gave", "_lane_gave_low"))
+
+
 def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, lows, gbase, gstat0,
                via_need, keep_exit, placed, pinfo, plan, chosen, held, first, pre, pre_steps, widened):
     """_caps_path's back-off rounds, the parts that give way and the record, from the first placing model's result on
@@ -6700,12 +6710,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
     t_b = now(P) if local else t0                            # (issue 245: now(), t0 from _caps: nominal with "nodes")
-    # issue 249 (fix 1): with lanes = "choose" the lanes' give-way counts have their own budgets (LANE_GIVE_HIGH /
-    # LANE_GIVE_LOW) and are not charged to the parts' rounds (on the G4 dump four low-priority balls' 225 s each used
-    # up LOCAL_BUDGET and no parts round ran)
-    lane_s = (lambda: sum(B.__dict__.get(k_, {}).get("seconds", 0.0) for k_ in ("_lane_gave", "_lane_gave_low"))) \
-        if P.solve.get("lanes") == "choose" else (lambda: 0.0)
-    l_b = lane_s()
+    l_b = _lane_give_seconds(P, B)                           # issue 249 (fix 1)
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
@@ -6744,7 +6749,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 if rnd < P.caps["rounds"]:
                     continue
         X = lost[0] if lost else (glost[0] if glost else None)
-        spent = now(P) - t_b - (lane_s() - l_b)
+        spent = now(P) - t_b - (_lane_give_seconds(P, B) - l_b)
         if X is None or rnd == P.caps["rounds"] or spent >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
