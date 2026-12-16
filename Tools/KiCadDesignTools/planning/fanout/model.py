@@ -3170,6 +3170,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if n in hold:
                 r_ = hold[n] or {}
                 M.lb[var] = M.ub[var] = 1.0 if r_.get("layer") == L and tuple(r_.get("site") or ()) == s else 0.0
+    if fixed is not None and fixed.get("need"):              # issue 249 (_still_fits): these balls out, each of them
+        ex = collections.defaultdict(list)
+        for n, var in t.items():
+            ex[n].append(var)
+        for (n, s_, L), var in z.items():
+            ex[n].append(var)
+        for (n, s_), var in o.items():
+            ex[n].append(var)
+        for n in sorted(fixed["need"]):
+            M.con([(var, 1.0) for var in ex.get(n, [])], 1.0, INF)
     if floor:                                                # issue 188 "after_count": the high-priority balls' count kept
         gv = _low_vars(B, t, z)
         M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values()) if var not in gv], float(floor["high"]), INF)
@@ -5665,22 +5675,25 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
 
 
 def _still_fits(P, B, share, limit, placed, plan, raw0, low_raw, ties, lane_balls, hi0, is_out, want, lows):
-    """Issue 249: the count with every ball pinned where raw0 (the high-priority balls) and low_raw (the low-priority
-    balls a count found out) have it, but the balls of the lanes in lane_balls (fixed by B._small): every one of them
-    still out. -> True / False."""
+    """Issue 249: with the lanes as they stand now (B._small), is there an assignment that has every ball out that was
+    out before: the signal and via-only balls where raw0 has them (but the lanes' balls in lane_balls), the ground and
+    supply vias free to move, the low-priority balls free, each ball of hi0 and of low_raw out (rows: fixed "need").
+    -> True / False (no solution in the low-priority count's nodes: False)."""
     lows = list(lows or ())
     F = {n: r for n, r in raw0.items() if n not in lane_balls and B.balls[n].kind != "low"}
-    F.update(low_raw)
+    move = {n for n, b in B.balls.items() if b.kind == "plane"}
     for n in lows:
         B.balls[n].kind = "low"
     try:
-        raw, info = assign(P, B, share, set(placed), limit, True, plan, {"balls": F, "ties": ties or [], "coupled": [], "pre": True})
+        raw, info = assign(P, B, share, set(placed), limit, True, plan, {"balls": F, "ties": ties or [], "coupled": [], "pre": True,
+                                                                          "move": move, "need": set(hi0) | set(low_raw)})
     finally:
         for n in lows:
             B.balls[n].kind = "nc"
     if raw is None:
         return False
     return all(is_out(raw, n) for n in hi0) and all((raw.get(n) or {}).get("layer") for n in low_raw)
+
 
 
 def _best_without(P, B, count):
