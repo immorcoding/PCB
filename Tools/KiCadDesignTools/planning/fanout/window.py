@@ -2065,7 +2065,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                 for n in sorted(set(m2["at02"]) - set(laid_)):
                     d1, g1 = tl(m2, n) - tl(m1, n), a2(m2, n) - a2(m1, n)
                     d0, g0 = tl(m2, n) - tl(first, n), a2(m2, n) - a2(first, n)
-                    if (d1 > THIN_GROW + 1e-6 and g1 < d1 - 1e-6) or (d0 > THIN_GROW + 1e-6 and g0 < d0 - 1e-6):
+                    if d1 > 0.05 and ((d1 > THIN_GROW + 1e-6 and g1 < d1 - 1e-6) or (d0 > THIN_GROW + 1e-6 and g0 < d0 - 1e-6)):
                         rel_.append(n)
             thin_up = sum(max(0.0, tl(m2, n) - tl(m1, n)) for n in m2["at02"])
             r_["thin_grew"] = {n: [round(tl(m1, n), 3), round(tl(m2, n), 3)] for n in m2["at02"] if tl(m2, n) > tl(m1, n) + 0.05}
