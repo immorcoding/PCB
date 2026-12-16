@@ -55,7 +55,7 @@ The board's own footprints must be in the folder its fp-lib-table names (K77). R
 
 A stock footprint (and the board's own library) with the same SMD land pattern: count, pad size, pitch, a grid's
 centre span (from a made table), within the tolerance. No match: said, with the nearest three and every difference
-(two pads also gap and outer length). Exit 0 match, 1 none. About 4 s over the 15 000 stock files. Look for a stock
+(two pads also gap and outer length). Exit 0 match, 1 none, 2 bad arguments or data. About 4 s over the 15 000 stock files. Look for a stock
 footprint before making one. Benchmark `tests/footprint`.
 
 ## `fp_view`

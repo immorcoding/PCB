@@ -2,11 +2,11 @@
 
 什么时候读这页：想知道某条规则（RUL-、LAY-、PWR-、RTE-、FIN-、PROC-）有没有工具查、查到什么程度，或改了工具要更新覆盖状态。
 
-`docs/shape/` 的每条规则（2026-11-24 的各区域文件）对哪个工具、覆盖到什么程度。状态：**覆盖**（工具做了规则要的可算部分）、**部分**、**未覆盖**（没有工具；做法类、交流类的规则大多如此，不一定要有工具）、**不一致**（工具做的和规则说的相反）。规则正文点着已经不存在的路径时（RUL-2、PWR-6、RTE-8、PROC-15）在说明里注明，状态按工具算。规则里的数值在 `docs/rule-profiles/C-bga-065.md` 的“布局和走线的取值”和板子的 DESIGN.md，工具从哪里读见 [values.md](values.md)。
+`docs/shape/` 的每条规则（2026-11-24 的各区域文件）对哪个工具、覆盖到什么程度。状态：**覆盖**（工具做了规则要的可算部分）、**部分**、**未覆盖**（没有工具；做法类、交流类的规则大多如此）、**不一致**（工具做的和规则说的相反）。规则正文点着已经不存在的路径时（RUL-2、PWR-6、RTE-8、PROC-15）在说明里注明，状态按工具算。规则里的数值在 `docs/rule-profiles/C-bga-065.md` 的“布局和走线的取值”和板子的 DESIGN.md，工具从哪里读见 [values.md](values.md)。
 
 | 规则 | 工具 | 状态 | 说明 |
 |---|---|---|---|
-| RUL-1 从模板起；规则值只写在规则文档和规则文件 | `project.make_project`、`templates/C-bga-065/`、`project.spec_check` | 不一致 | 从模板起已覆盖；“别处不重复”和 DESIGN.md 的“本板取值”表、走线文件的 `TUNING` / `VIA_LIMIT`、`length_groups.json` 冲突（同一个数几处都有，由 `spec_check` 对着查），收件箱已记。工具代码里没有规则数值的副本：`escape_check`、`bga_power`、`power_ties`、`bga_grid` / `bga_fan`、`tune_sites` 从板子的 `.kicad_pro` / `.kicad_dru` 读（`cfg.rules()`；规则区外取最窄的网络类），平面的铺铜间距和最小宽度从 `copper.sketch` 读；没有另建规格档数据文件（规格档的这些数已经在模板生成的工程文件和规则文件里，再写一份就是副本） |
+| RUL-1 从模板起；规则值只写在规则文档和规则文件 | `project.make_project`、`templates/C-bga-065/`、`project.spec_check` | 不一致 | 从模板起已覆盖；“别处不重复”和 DESIGN.md 的“本板取值”表、走线文件的 `TUNING` / `VIA_LIMIT`、`length_groups.json` 冲突（同一个数几处都有，由 `spec_check` 对着查），收件箱已记。工具代码里没有规则数值的副本（各数从哪里读见 [values.md](values.md)）；没有另建规格档数据文件（这些数已经在模板生成的工程文件和规则文件里，再写一份就是副本） |
 | RUL-11 方案阶段选规格档 | `board.toml [board] profile`、`spec_check` | 部分 | 选档是人定的；`spec_check` 按所选档的表查 DESIGN.md |
 | RUL-12 BGA 按球距列计算表 | — | 未覆盖 | 计算表在规格档里手写；没有按焊盘和规则算余量的工具 |
 | RUL-2 金丝雀、每条规则匹配到对象、基准板、改规则后跑回归 | `rules.dru_canary`、`rules.dru_match`、`rules.fixture`、`regress`；驱动的 `rules`、`checks` | 覆盖 | 正文点的 `scripts/dru_canary.py` 已不存在（收件箱已有改路径的提议） |
@@ -18,12 +18,12 @@
 | RUL-9 kicad-happy 原理图审查 | 驱动的 `sch`（`[schematic] review`） | 部分 | 自动跑分析脚本并计数；甄别是人做 |
 | RUL-10 引脚和参数对规格书 PDF 核对 | — | 未覆盖 | 读规格书是子任务的事（`pdftotext`、`pdftoppm`） |
 | RUL-8 文字不带换行、符号在 1.27 网格 | `schematic.kisch`（`text()` 转义）、`schematic.sheet`（网格单位） | 覆盖 | |
-| LAY-2 去耦距离、出线通道、电源能否连成一块 | `placement.place_check`、`placement.escape_check`、`planning.fanout.check`、`copper.cu_sketch`、`copper.copper_table`、`copper.supply_check` | 覆盖 | 第三项跨层判（#52 的信号）：`copper.supply_check` 读填充后的板子，每个电源球经各层铜和过孔到板边的最窄切口，报几段（独立的路）、多宽（issue 78；失败线未定，只列出）；距离上限从 `board.toml [layout] decap_limit` 读；`escape_check` 的层、地网络、原点和线宽 / 间距 / 过孔 从板目录读（层用途、`[power] ground`、`cfg.rules()`）；`escape_check` 出线只按单个引脚判，没有容量，遇到 BGA 注明“容量不在此判”；BGA 的出线和通道容量由 `planning.fanout.check` 读板子判（issue 73，走线一步） |
+| LAY-2 去耦距离、出线通道、电源能否连成一块 | `placement.place_check`、`placement.escape_check`、`planning.fanout.check`、`copper.cu_sketch`、`copper.copper_table`、`copper.supply_check` | 覆盖 | 第三项跨层判：`copper.supply_check`（issue 78，失败线未定，只列出）；`escape_check` 只按单个引脚判、没有容量；BGA 的出线和通道容量由 `planning.fanout.check` 读板子判（走线一步）；见 [placement.md](placement.md) |
 | LAY-3 交审查前试走四类网络 | `placement.layout_probe`、`probes/routes_probe_*.py`（busroute 试走） | 部分 | `layout_probe` 量距离和直线，真正的试走要另写走线文件；以太网差分对这类没在探针里 |
 | LAY-9 布局验收跑 kicad-happy `emc` | — | 未覆盖 | 驱动不跑 `emc` |
 | LAY-6 封装禁布区和板边开槽 | `placement.place_check`（keepout、edge） | 覆盖 | |
 | LAY-1 先画铜皮草图，器件围着摆 | `copper.cu_sketch check`、`views.sketch_view`、驱动的 `layout`（草图检查） | 部分 | 先后顺序是做法；工具只查草图本身 |
-| LAY-4 阵列间隔够过一根线、大电容间放得下过孔 | `placement.place_check`（spacing，驱动传 `--rules`） | 覆盖 | 同一面相邻器件焊盘间的铜到铜间距小于一根线（线宽 + 2 × 间距，规则区内用区内值，区外用最窄的网络类）或大电容（`[layout] big_cap_min`，演示板 "0805"）旁小于一个过孔（过孔直径 + 2 × 间距）的对数；对着的焊盘同网络的、BGA 背面去耦区里的另列不计；只报数，不拦布局一步。H743 的 `board.toml` 没有 `big_cap_min`（板文件和数据都不动），那里只查线 |
+| LAY-4 阵列间隔够过一根线、大电容间放得下过孔 | `placement.place_check`（spacing，驱动传 `--rules`） | 覆盖 | 相邻焊盘间放不下一根线、大电容旁放不下一个过孔的对数（判法见 [placement.md](placement.md)）；只报数，不拦布局一步。H743 的 `board.toml` 没有 `big_cap_min`，那里只查线 |
 | LAY-5 背面不压顶面焊盘；BGA 背面小封装贴过孔 | `place_check`（under、`--allow-under`）、`copper.bga_power`、`planning.bga_fan`、`copper_table`（短线长度） | 覆盖 | 封装大小（0402）不由工具查；背面短线上限、电容自己的地过孔距离（0.7 / 1.0）在 `board.toml [power.bga]`（`stub_max`、`gnd_via_max`；`copper_table` 也读后者），还没有规则说它们归规格档（收件箱已记） |
 | LAY-7 焊盘坐标从板文件读 | 全部读板的工具（`planning.bga_dump`、`views.place_view dump`）；`gap_from = "balls"` 的球区：`placement.place` 从板上的封装读，`views.sketch_view` 从板文件指名的封装文件读，转向和翻面同一处（`placement.ball_field`，issue 141） | 覆盖 | |
 | LAY-8 排针测试点旁留丝印位置 | `place_check`（silk） | 覆盖 | 只报，不判失败 |
@@ -34,16 +34,16 @@
 | PWR-4 按草图分块，不自动分割 | `copper.cu_sketch apply` | 覆盖 | 没有自动分割的工具 |
 | PWR-7 草图是文本，检查通过才生成，手改后先读回 | `copper.cu_sketch check/apply/read` | 覆盖 | |
 | PWR-8 电源层块间缝是草图参数，数值在规格档 | `copper.cu_sketch`（`gap`）、`spec_check` | 覆盖 | 平面层是板子层用途里的地层和电源层，个数不限；规则区内另有最小铜宽的写成草图的 `area`（区内的窄处按它查、伸进区内的铺铜区按它写；issue 77） |
-| PWR-5 地：整层加外层和内层信号层铺地，禁铺区，清碎铜，每片有地过孔；地不走线 | `finishing.finish`（`pours`、`clean`、`stitch`、`pieces`）、`copper.bga_power` / `power_ties`（焊盘旁打孔）、`planning.fanout.geometry`（球区内每球的过孔和狗骨、同网络相邻球的“井”字连线） | 覆盖 | “井”字连线只画一种宽度（`fan.toml` 的 `tie`），离异网络的铜不到间距的那一条不画并列出；“线宽按两侧过孔的网络取”没有做成两种宽度 |
+| PWR-5 地：整层加外层和内层信号层铺地，禁铺区，清碎铜，每片有地过孔；地不走线 | `finishing.finish`（`pours`、`clean`、`stitch`、`pieces`）、`copper.bga_power` / `power_ties`（焊盘旁打孔）、`planning.fanout.geometry`（球区内每球的过孔和狗骨、同网络相邻球的“井”字连线） | 覆盖 | “井”字连线只画一种宽度（`tie`）；“线宽按两侧过孔的网络取”没有做成两种宽度 |
 | PWR-6 连没连上以 KiCad 填充为准；`pour_islands` 补孔 | 驱动（`kicad-cli ... --refill-zones`）、`copper.pour_islands`、`copper.copper_table`（pcbnew 连通） | 覆盖 | 正文点的 `scripts/pour_islands.py` 已不存在（收件箱已有提议） |
 | PWR-9 铺铜焊盘连接沿用规则文件；插件焊盘整个包住 | `copper.cu_sketch check`（th-pad，`th_margin`） | 覆盖 | `th_margin` 0.3 是工具作者定的草图参数默认值（信号已记） |
-| RTE-5 约定量化进 DESIGN.md；过孔数上限只给有时序要求的线；换参考面配地过孔；平面槽不设上限 | `busroute`（`VIA_LIMIT`、换层地过孔、换层过孔阵的槽）、`analysis.route_table`、`copper.plane_slots`、`planning.bga_fan` | 覆盖 | 过孔上限和地过孔覆盖；槽长各处只报不判（`slot_mark` / `slot_list` / `report`；`busroute` 的 `metrics.json` 里 `slots`）。两处上限可选、缺省不限：`busroute` 换层过孔阵的 `SLOT` 检查（`Profile.slot_max` 缺省 `None`，走线文件 `PROFILE` 设了才查），`planning.bga_fan` 的 `bga_block.toml [block] slot_max`（不写就不加槽的约束）；H743 的 3.0 留着只为复现 2026-11-23 的 `bga_fan.json`（文件里注明），`planning.bga_plan`（try/fanout-first 的模型）仍要一个值 |
+| RTE-5 约定量化进 DESIGN.md；过孔数上限只给有时序要求的线；换参考面配地过孔；平面槽不设上限 | `busroute`（`VIA_LIMIT`、换层地过孔、换层过孔阵的槽）、`analysis.route_table`、`copper.plane_slots`、`planning.bga_fan` | 覆盖 | 过孔上限和地过孔覆盖；槽长各处只报不判（`slot_mark` / `slot_list` / `report`；`busroute` 的 `metrics.json` 里 `slots`）。上限只在板子自己设时才查：走线文件 `PROFILE` 的 `slot_max`、冻结的 `bga_fan` 的 `[block] slot_max`（[frozen-h743.md](frozen-h743.md)） |
 | RTE-6 走完第一个区域就给局部图 | `busroute` 的图、`views.*` | 部分 | 出图有；什么时候给是做法 |
 | RTE-1 线序当迭代问题，位置、转向、出线层、可交换位当变量 | `placement.place --rot`、`busroute --sketch`、`planning.bga_plan` | 部分 | 线序分配脚本 `line_order.py` 已删（T1 搁置），换位要手写进 `swap.csv` 和走线文件 |
 | RTE-2 按量预留补线空间、公式、块两头直线、长度窗口规则、长度表每次构建 | `busroute.tune`（`--tuning-budget`）、`routing.tune_sites`、`planning.*`、`rules.len_rules`、`route_table` | 覆盖 | `tune_sites` 的块两头直线、间距、摆幅、腿距、余量、各字节组的 spread 和地址窗口 读总线走线文件的 `TUNING`（和 busroute 补线的目标一致），最短直线读 `[route.table] straight` |
 | RTE-7 圆弧蛇形、半径为腿距一半、按类别的腿距和摆幅、单侧、块内等高、不留矮尾弯 | `busroute.tune`、`planning.serp`、`spec_check`（`TUNING` 对 DESIGN.md） | 覆盖 | 数值在走线文件 `TUNING`；每一项都必填（`busroute.tune` 缺项报错） |
 | RTE-15 按时序窗口等长，时钟也补，超窗列出 | `busroute.tune`（`ref` 组先补基准）、`busroute.metrics`、`route_table` | 覆盖 | |
-| RTE-13 线序草图一步定四样（BGA 出线、线序、等长区域、其余总线），合格条件算出来 | `busroute --sketch`、`routing.fan_plan`、`planning.bga_fan`、`planning.fanout.assign` / `geometry` / `draw` / `read` / `check`、`copper.bga_power`、`planning.plan` / `check` / `measure`、`placement.escape_check` | 部分 | (1) BGA 出线在板上由 `planning.fanout.check` 判（线头出规则区、电源地球有过孔、差分对同层同出、通道容量、孔到线；只在走线一步跑）；四样各有工具，没有一条命令出“一起合格”的结论；(2) 线序由确定性脚本分配没有通用工具（`line_order.py` 已删） |
+| RTE-13 线序草图一步定四样（BGA 出线、线序、等长区域、其余总线），合格条件算出来 | `busroute --sketch`、`routing.fan_plan`、`planning.bga_fan`、`planning.fanout.assign` / `geometry` / `draw` / `read` / `check`、`copper.bga_power`、`planning.plan` / `check` / `measure`、`placement.escape_check` | 部分 | (1) BGA 出线在板上由 `planning.fanout.check` 判（走线一步，[fanout/check.md](fanout/check.md)）；四样各有工具，没有一条命令出“一起合格”的结论；(2) 线序由确定性脚本分配没有通用工具（`line_order.py` 已删） |
 | RTE-14 先算时序预算；按接口分组；数值写 DESIGN.md | `length_groups.json` + `rules.len_rules`、`spec_check` | 部分 | 时序预算本身没有工具 |
 | RTE-8 DRC 未连接为 0；`track_shape` 达标 | 驱动的 DRC、`analysis.track_shape`、`route_table` | 覆盖 | 正文点的 `scripts/track_shape.py` 已不存在（收件箱已有提议） |
 | RTE-9 线形清单每处看图再下结论 | `analysis.track_shape`（逐处坐标）、`views.layer_view` | 部分 | 看图是人做 |
@@ -68,9 +68,9 @@
 | PROC-12 提交前核对走线数和未连接数 | `route_table`、`finish` 的 DRC 报告 | 部分 | 没有提交前自动核对 |
 | PROC-13 改脚本不改文件；手改后先问 | 板目录只放数据、`core.uuids`、写板前查锁文件 | 部分 | 没有手改检测（backlog T10） |
 | PROC-14 图片只定性；数从文件算 | `views.*` 只出图，数都在表里 | 部分 | 甄别和抽查是人做 |
-| PROC-4 每步一张指标表，两次构建对比，变差的标出来先解释 | `copper_table`、`route_table`、`place_check`、`compare_runs` | 覆盖 | 布局、铜皮、走线各一张表；`compare_runs` 给有方向的项（未连接、DRC 按类、`track_shape`、有上限的组每根的过孔、等长组的 spread、去耦超限、没有过孔的铺铜碎片、没匹配的规则：越少越好；布出的网络、能出线的球：越多越好；长度这类测量值没有方向）标“变差”，列在最前，有就退出 1 |
+| PROC-4 每步一张指标表，两次构建对比，变差的标出来先解释 | `copper_table`、`route_table`、`place_check`、`compare_runs` | 覆盖 | 布局、铜皮、走线各一张表；`compare_runs` 给有方向的项标“变差”，列在最前，有就退出 1（方向见 [metrics.md](metrics.md)） |
 | PROC-5 写新工具前先调研 | — | 未覆盖 | 做法类 |
 | PROC-6 全量 ≤ 10 分钟、快速 ≤ 1 分钟；一次一个重进程 | 驱动（分步、计时、`core.heavy` 的锁和低优先级）、`busroute --fast` | 部分 | 重进程的限数（`core.heavy`，现为全机 3 个）已覆盖；H743 的全量（`all`）超过 10 分钟（2026-11-24 的 `route` 一步 691 s，`finish` 约 500 s），工具只报时间 |
-| PROC-15 原型转正重写、配基准、一条命令回归 | `Tools/KiCadDesignTools/`、`tests/`、`regress` | 覆盖 | 正文还写 `scripts/`（收件箱已有提议）；`plane_slots`、`copper_table`（通用部分）、`finishing.pour` 的回流报告和 `finishing.stitch` 的过孔位由 `tests/copper_planes` 覆盖；`planning.bga_*`、`power_ties`、`layout_probe`、`tune_sites`、`finishing.*` 的其余部分、`views.*` 仍没有自己的基准（清单在 [docs/tools-skills-backlog.md](../../../docs/tools-skills-backlog.md) 的 T12；`finishing.*` 和多数步骤由 `regress --board demo` 整板覆盖） |
+| PROC-15 原型转正重写、配基准、一条命令回归 | `Tools/KiCadDesignTools/`、`tests/`、`regress` | 覆盖 | 正文还写 `scripts/`（收件箱已有提议）；还没有自己基准的工具见 [benchmarks.md](benchmarks.md) |
 
 合计（65 条）：覆盖 26、部分 28、未覆盖 9（RUL-12、RUL-5、RUL-10、LAY-9、LAY-4、PROC-7、PROC-9、PROC-10、PROC-5）、不一致 2（RUL-1、RTE-5）。

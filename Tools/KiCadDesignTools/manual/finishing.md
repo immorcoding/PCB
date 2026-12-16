@@ -13,11 +13,17 @@ The rules: [docs/shape/finishing.md](../../../docs/shape/finishing.md) (FIN-1 ..
 
 ## `finish`
 
-    -m ...finishing.finish <board dir> strip|fiducials|pours|clean|report|stitch|pieces|silk|teardrops <board> [<out> ...]
+    -m ...finishing.finish <board dir> strip|fiducials|teardrops <board>
+    -m ...finishing.finish <board dir> pours|silk <board> <out>
+    -m ...finishing.finish <board dir> clean <refilled board> <out> shape|anchor
+    -m ...finishing.finish <board dir> report|pieces <refilled board> <out> <name>
+    -m ...finishing.finish <board dir> stitch <refilled board> <out> [--pieces]
 
 The finish step's sub-steps: `strip` removes what the last run wrote (`<board>.finish.json`; the fiducials by the
 references of `[finish.fiducials]`); `fiducials` (`[finish.fiducials]`, their Fab reference `ref_text`, `ref_offset`);
-the others dispatch to the modules below. Rules FIN-4, PWR-5. Benchmark `tests/finishing` (fiducials); demo. Pitfalls
+the others dispatch to the modules below. `clean` exits 10 when it added keep-outs: refill and run it again. Copper
+is added by text writes (no pcbnew save, so no stale fill pulls a via's net, K20); what finish wrote is listed in
+`<board>.finish.json`. Rules FIN-4, PWR-5. Benchmark `tests/finishing` (fiducials); demo. Pitfalls
 K22, K28.
 
 ## Libraries and commands

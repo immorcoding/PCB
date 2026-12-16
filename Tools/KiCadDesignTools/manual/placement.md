@@ -62,11 +62,13 @@ include half the line width), K55 (courtyards exactly touching: DRC reports an o
 
 ## `escape_check`
 
-    -m ...placement.escape_check <board dir> <board> --ref U1 [...] [--window x0 y0 x1 y1] [--layers ...] [--debug U1.A1 <png>]
+    -m ...placement.escape_check <board dir> <board> --ref U1 [--ref ...] [--window X0 Y0 X1 Y1] [--margin MM] [--layers L1 ...]
+        [--plane NET ...] [--max-vias N] [--grid MM] [--origin X Y] [--json F] [--debug REF.PAD PNG]
 
 A way out for each pad of fine-pitch parts (up to `[escape_check] max_vias` vias), on the line-order sketch copy
 (`[[layout.escape]]`, `[[route.escape]]`). Layers, ground net, origin, the rule values and `[escape_check]` (margin,
-max_vias, grid, plane_nets) from the board folder. Each pad alone, no capacity: for a ball grid it says "容量不在此判"
+max_vias, grid, plane_nets) from the board folder; options override; no value is built in (exit 2 when `board.toml` lacks
+one). Each pad alone, no capacity: for a ball grid it says "容量不在此判"
 (a BGA's fan-out is judged by `planning.fanout.check`, see [fanout/check.md](fanout/check.md)). Two BGAs with a 40 mm
 window: about 15 s. Rules LAY-2, RTE-13. Benchmark `tests/place_check`. Pitfalls K37 (run it on the sketch copy in the
 layout stage), K43 (it lets a single track pass through a BGA's ball field).
