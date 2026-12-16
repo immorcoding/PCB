@@ -268,7 +268,7 @@ class Lp:
     def __init__(self, P=None, cls="other"):
         self.lb, self.ub, self.integ, self.obj = [], [], [], []
         self.rows, self.cols, self.vals, self.lo, self.hi = [], [], [], [], []
-        self.P, self.cls = P, cls                            # issue 245: the solve class (data.NODE_RATE)
+        self.P, self.cls = P, data.CLS_PREFIX[0] + cls       # issue 245: the solve class (data.NODE_RATE; "l1." in level 1)
 
     def var(self, lb=0.0, ub=1.0, integer=False, gain=0.0):
         self.lb.append(lb), self.ub.append(ub), self.integ.append(1 if integer else 0), self.obj.append(-gain)
@@ -335,8 +335,8 @@ class Lp:
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
         off (K285: it called a feasible placing model infeasible).
-        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate_for:
-        nodes per second of the limit, scaled by the model's size) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
+        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
+        nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
         data.NODE_SAFETY_MIN), a safety only
         (a solve stopped by it is listed: then the run may not repeat). Its nominal seconds advance the virtual clock
         (now(), _charge)."""
@@ -346,7 +346,7 @@ class Lp:
         nodes = nodes_mode(self.P)
         secs, nl = float(limit), getattr(self, "node_limit", None)
         if nodes:
-            rate = data.node_rate_for(self.P, cls, len(self.lb))      # (round 3: scaled by the model's size)
+            rate = data.node_rate(self.P, cls)
             if not nl:                                       # ([solve] least_nodes, benchmarks, stays as it was)
                 nl = max(1, int(round(rate * float(limit)))) if rate > 0 else 0
             secs = max(data.NODE_SAFETY * float(limit), data.NODE_SAFETY_MIN)
@@ -3956,9 +3956,11 @@ def _level_one(P, B, share_mode, limit, capacity):
     _high resets."""
     keep = {k: getattr(B, k, None) for k in ("cap_cands", "small_first", "_low_names")}
     B.cap_cands, B.small_first, B._low_names = None, False, []
+    data.CLS_PREFIX[0] = "l1."                               # issue 245: level 1's solves are classes of their own
     try:
         raw, rec, _ = _high(P, B, share_mode, limit, capacity)
     finally:
+        data.CLS_PREFIX[0] = ""
         for k, v in keep.items():
             setattr(B, k, v)
     B.cap_fix, B._small = None, None
