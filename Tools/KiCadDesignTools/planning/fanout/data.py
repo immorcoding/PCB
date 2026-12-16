@@ -3258,6 +3258,28 @@ def node_rate(P, cls):
         k = k.rsplit(".", 1)[0]
 
 
+# Issue 245 (round 3): the variables of the model each class's rate was measured on (NODE_RATE's comment); a model of
+# another size has rate x (NODE_VARS / its variables) ** NODE_SIZE_EXP (node_rate_for): a branch-and-bound node costs
+# more on a larger model. The exponent from the one class measured at two sizes on the RK3568 copy: cost 504 nodes in
+# 42 s at 5864 variables (12 / s), the three-level run's level-1 cost solve (issue 243) 314 nodes in 1530 s at 56636
+# (0.205 / s): ln(12 / 0.205) / ln(56636 / 5864) = 1.8. A class whose rate is borrowed takes the size it was borrowed from
+NODE_SIZE_EXP = 1.8
+NODE_VARS = {"place": 9431, "parts": 9431, "count": 5864, "cost": 5864, "small": 5864, "guided": 5864, "route": 5864,
+             "low": 283108, "room": 298041, "least": 297644, "window": 31014, "other": 5864}
+
+
+def node_rate_for(P, cls, nvars):
+    """Issue 245: the nodes per second of a solve of class `cls` on a model of `nvars` variables: node_rate (the data's
+    or [solve] node_rate's, at the class's NODE_VARS) scaled by (NODE_VARS / nvars) ** NODE_SIZE_EXP. A pure function
+    of the model: the same model gets the same node limit on every run."""
+    r = node_rate(P, cls)
+    k = cls
+    while k not in NODE_VARS and "." in k:
+        k = k.rsplit(".", 1)[0]
+    ref = NODE_VARS.get(k, NODE_VARS["other"])
+    return r * (float(ref) / max(1.0, float(nvars))) ** NODE_SIZE_EXP
+
+
 def cap_time(P, limit):
     """Issue 186: the seconds of the capacitors' placing model: [solve] cap_time, else CAP_TIME at most `limit`."""
     return float(P.solve["cap_time"]) if P.solve["cap_time"] is not None else min(limit, CAP_TIME)

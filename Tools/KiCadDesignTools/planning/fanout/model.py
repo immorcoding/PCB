@@ -335,8 +335,8 @@ class Lp:
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
         off (K285: it called a feasible placing model infeasible).
-        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
-        nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
+        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate_for:
+        nodes per second of the limit, scaled by the model's size) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
         data.NODE_SAFETY_MIN), a safety only
         (a solve stopped by it is listed: then the run may not repeat). Its nominal seconds advance the virtual clock
         (now(), _charge)."""
@@ -346,7 +346,7 @@ class Lp:
         nodes = nodes_mode(self.P)
         secs, nl = float(limit), getattr(self, "node_limit", None)
         if nodes:
-            rate = data.node_rate(self.P, cls)
+            rate = data.node_rate_for(self.P, cls, len(self.lb))      # (round 3: scaled by the model's size)
             if not nl:                                       # ([solve] least_nodes, benchmarks, stays as it was)
                 nl = max(1, int(round(rate * float(limit)))) if rate > 0 else 0
             secs = max(data.NODE_SAFETY * float(limit), data.NODE_SAFETY_MIN)
@@ -390,7 +390,8 @@ class Lp:
             SOLVE_DUMPS[0] += 1
             try:
                 with open(os.path.join(dd, "solve_%03d.pkl" % SOLVE_DUMPS[0]), "wb") as f:
-                    pickle.dump({"args": args, "limit": float(limit), "cls": cls, "hard": hard, "info": info, "nodes": res.nodes}, f)
+                    pickle.dump({"args": args, "limit": float(limit), "cls": cls, "hard": hard, "info": info, "nodes": res.nodes,
+                                 "x": res.x, "labels": getattr(self, "dump_labels", None)}, f)
             except Exception as e:                           # never stops the solve
                 _trace("solve dump: %s" % e)
         return res.x, info
@@ -2937,6 +2938,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if n in moved_ and x[var] > 0.5:
                 raw[n] = {"site": list(s), "layer": None}
         return raw, info
+    if os.environ.get("FANOUT_SOLVE_DUMP"):                   # issue 245, a debugging aid: which variable is which ball's
+        M.dump_labels = {"site": {var: [n, list(s_)] for (n, s_), var in list(a.items()) + list(y.items()) + list(ap.items()) + list(o.items())},
+                         "pad": {var: n for n, var in t.items()},      # via site and layer, for replays
+                         "via": {var: [n, list(s_), L] for (n, s_, L), var in z.items()}}
     x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap, step=step)
     info["out_weight"] = W
     if getattr(M, "unit_rows", None) is not None:            # issue 246
