@@ -5426,7 +5426,7 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
     return back
 
 
-GIVE_FUTILE = 3         # issue 249 (lanes = "choose"): parts given for one ball in the last give-way before they come back
+GIVE_FUTILE = 6         # issue 249 (lanes = "choose"): parts given for one ball in the last give-way before they come back
 LANE_TESTS = 6          # issue 249: the low-priority counts at most one lost ball may cost the lanes' giving way
 LANE_TESTS_HIGH = 13    # ... the high-priority counts (a few seconds each) at most
 LANE_ALTS_TRY = 1       # ... the other layouts of one group tried before it is given up
@@ -6787,7 +6787,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
     choose_ = P.solve.get("lanes") == "choose"
-    futile, skip = collections.defaultdict(list), set()     # issue 249: parts given for a ball that never came back
+    futile, skip, cleared = collections.defaultdict(list), set(), set()     # issue 249: parts given in vain, lanes cleared
     for which in ("high", "low"):                    # still short after the rounds: give way, nearest first
         while chosen:
             B.cap_fix = cap_fix(C, chosen)
@@ -6819,6 +6819,15 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                     P, B, lost, lambda X_: X_ in (_low_soft(P, B, share, glim, placed, plan, raw_c, counted.get("ties", [])) or set()),
                     "a low-priority ball lost with the parts placed", budget=LANE_GIVE_LOW, key="_lane_gave_low", at_once=True):
                 continue
+            if choose_ and lost[0] not in cleared:           # issue 249: lanes before parts, also together with them:
+                cleared.add(lost[0])                         # the best-effort lanes near the ball go first (the refill
+                fx_ = getattr(B, "_small", None) or {}       # lays again whatever still fits afterwards)
+                near_ = _lane_groups_near(B, fx_, (B.balls[lost[0]].c, B.balls[lost[0]].r), 2 * LANE_NEAR) if fx_.get("free") is not None else []
+                for g in near_:
+                    lanes.release(fx_, B._lane_record, g, [lost[0]], "%s ball lost after the rounds, before a part" % which)
+                if near_:
+                    rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0], "lanes": len(near_)})
+                    continue
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
             pool = [j for j in chosen if C.cands[j]["type"] == blame.get(lost[0])] or chosen     # its culprit's type first
             k = min(pool, key=lambda k: (cap_weight(C, k), math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
