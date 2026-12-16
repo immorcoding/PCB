@@ -5675,18 +5675,18 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
 
 
 def _still_fits(P, B, share, limit, placed, plan, raw0, low_raw, ties, lane_balls, hi0, is_out, want, lows):
-    """Issue 249: with the lanes as they stand now (B._small), is there an assignment that has every ball out that was
-    out before: the signal and via-only balls where raw0 has them (but the lanes' balls in lane_balls), the ground and
-    supply vias free to move, the low-priority balls free, each ball of hi0 and of low_raw out (rows: fixed "need").
-    -> True / False (no solution in the low-priority count's nodes: False)."""
+    """Issue 249: with the lanes as they stand now (B._small), every ball still out where it was: the signal and
+    via-only balls where raw0 has them (but the lanes' balls in lane_balls), the low-priority balls where low_raw (what
+    a count found) has them, pinned (deterministic), the ground and supply vias free to move. -> True / False."""
     lows = list(lows or ())
     F = {n: r for n, r in raw0.items() if n not in lane_balls and B.balls[n].kind != "low"}
-    move = {n for n, b in B.balls.items() if b.kind == "plane"}
+    F.update(low_raw)                                        # (pinned: rows "out" without them found nothing within the
+    move = {n for n, b in B.balls.items() if b.kind == "plane"}     # low-priority count's nodes on the RK3568 copy)
     for n in lows:
         B.balls[n].kind = "low"
     try:
         raw, info = assign(P, B, share, set(placed), limit, True, plan, {"balls": F, "ties": ties or [], "coupled": [], "pre": True,
-                                                                          "move": move, "need": set(hi0) | set(low_raw)})
+                                                                          "move": move})
     finally:
         for n in lows:
             B.balls[n].kind = "nc"
@@ -6682,6 +6682,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     take = _take
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
+    lanes_cleared = set()                                    # issue 249: the balls the lanes near them gave way for
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # low-priority balls whose culprit search found none
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
@@ -6731,6 +6732,22 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 row["budget"] = True                         # out of time: the nearest parts give way below
                 _trace("clock back-off: %.0f s spent at round %d" % (now(P) - t_b, rnd))
             break
+        if P.solve.get("lanes") == "choose" and X not in lanes_cleared and getattr(B, "_lane_layouts", None):
+            # issue 249: lanes before parts: the lanes alone did not bring X back (tried above, undone); they give way
+            # all the same before a part is moved for X (the parts then move with them gone; the refill lays back what
+            # still fits after the back-off)
+            lanes_cleared.add(X)
+            fx_ = B._small
+            near_ = _lane_groups_near(B, fx_, (B.balls[X].c, B.balls[X].r), 2 * LANE_NEAR) if fx_ and fx_.get("free") is not None else []
+            for g in near_:
+                lanes.release(fx_, B._lane_record, g, [X], "before a part is moved for it")
+            if near_:
+                row["lanes_cleared"] = len(near_)
+                raw_t, c_t = assign(P, B, share, set(placed), limit, True, plan)
+                back_ = is_out(raw_t, X) if lost else X in (_low_soft(P, B, share, glim, placed, plan, raw_t or {}, (c_t or {}).get("ties", [])) or set())
+                if back_:                                    # (all of them together brought it back: no part moves)
+                    row["lanes_cleared_back"] = True
+                    continue
         t_r = time.time()
         refs = cap_refs(C, chosen)
         culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
