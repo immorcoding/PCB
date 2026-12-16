@@ -827,11 +827,12 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
                                     # then the ban), "ban" (round 2's)
         "backoff_free": "near",     # issue 232 neighbours: "near" the parts near the lost ball move in a back-off round, "none" held
         "backoff_radius": 2.5,      # issue 232 neighbours: ball pitches (model.BACKOFF_RADIUS)
+        "repair": None,             # issue 250: the types left short after the count: "insert", "swap", "widen" (model._repair)
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
             "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius")     # (and 216's, 204's, 220's, 229's, 232's)
+            "backoff_free", "backoff_radius", "repair")     # (and 216's, 204's, 220's, 229's, 232's, 250's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -3174,6 +3175,12 @@ def _caps_table(fan_path, t):
         raise FanError("%s: [caps] backoff_free = %r (\"near\" or \"none\")" % (fan_path, d["backoff_free"]))
     if not num(d["backoff_radius"]) or d["backoff_radius"] <= 0:
         raise FanError("%s: [caps] backoff_radius = %r (ball pitches > 0)" % (fan_path, d["backoff_radius"]))
+    if d["repair"] is not None and d["repair"] not in ("insert", "swap", "widen"):     # issue 250
+        raise FanError("%s: [caps] repair = %r (\"insert\", \"swap\" or \"widen\")" % (fan_path, d["repair"]))
+    if d["repair"] is not None and d["solve"] != "count":
+        raise FanError("%s: [caps] repair needs solve = \"count\" (it starts from the count)" % fan_path)
+    if d["repair"] == "widen" and d["part_gap"] is None:
+        raise FanError("%s: [caps] repair = \"widen\" needs part_gap (the candidates in two steps: cands_max, grounds_max)" % fan_path)
     if d["spacing"] not in ("body", "courtyard"):             # issue 232 round 3
         raise FanError("%s: [caps] spacing = %r (\"body\" or \"courtyard\")" % (fan_path, d["spacing"]))
     if not num(d["body_gap"]) or d["body_gap"] < 0:
@@ -3249,6 +3256,7 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
              "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
+             "parts.repair": 37.0,     # issue 250 ([caps] repair): the placing model's neighbourhoods, as parts.lns
              "l1.cost": 0.0}
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
@@ -3261,7 +3269,8 @@ NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root doe
 NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
              "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
-             "window": 19.9, "other": 1.0, "parts.lanes": 16.9, "parts.lanes.refill": 1.7}     # parts.lanes: G3, issue 249 (60 solves, 1014 s)
+             "window": 19.9, "other": 1.0, "parts.lanes": 16.9, "parts.lanes.refill": 1.7,     # parts.lanes: G3, issue 249 (60 solves, 1014 s)
+             "parts.repair": 1.7}
 
 
 def node_secs(cls):

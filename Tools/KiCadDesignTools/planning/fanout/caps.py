@@ -827,8 +827,9 @@ def build(P, B):
     C.guard = {}                                             # type index -> the balls its capacitors guard (`balls`)
     C.sigs = collections.defaultdict(set)                    # issue 186: type -> the candidates it has (widen)
 
-    def make(t_i, members, T, prune):
-        """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all."""
+    def make(t_i, members, T, prune, wide=None):
+        """The candidates of one type (appended to C.cands and T["cands"]); prune = (pair, rail, ground), None: all.
+        wide (issue 250, two steps only): step 1's cands_max / grounds_max for this type instead of [caps]'s."""
         KEEP, PER_SITE, GROUND_WAYS = prune
         n_start = len(C.cands)
         c0 = members[0]
@@ -861,7 +862,7 @@ def build(P, B):
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         if C.two_step:                                       # issue 232: step 1 (topology), parts.py
             return _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
-                             sites_near, site_xy, pinned, back)
+                             sites_near, site_xy, pinned, back, wide)
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
         # judgement (forbidden sites, clearances), the squares and the edges of the cheapest ones that pass
         heaps = collections.defaultdict(list)                # key -> max-heap of (-cost, n, entry)
@@ -1159,15 +1160,20 @@ def build(P, B):
 
 
 def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near, site_xy,
-              pinned, back):
+              pinned, back, wide=None):
     """Issue 232, step 1 (parts.py): the candidates of one type as (supply site, ground site, orientation, centre on the
     quarter-pitch grid), pruned (parts.enumerate_type), each made a record as _judge has it at its grid position: its
     stubs drawn there (parts.stub_path) for the forbidden sites (a stub's sites within the keep, its width and the
     nudge's reach), its cells the courtyard shrunk by the nudge and the stubs' corridors. Kept in the round-robin order
-    until [caps] cands_max are made. C.topo[t_i]: raw, pareto, grounds, kept."""
+    until [caps] cands_max are made. C.topo[t_i]: raw, pareto, grounds, kept.
+    Issue 250, wide ({"cands_max", "grounds_max"}): the type's list again with these (widen); a position it has already
+    (supply site, ground site, turn, grid place) counts towards cands_max and is not made twice."""
     import numpy as np
     from Tools.KiCadDesignTools.planning.fanout import parts
     cp, opts = P.caps, C.two_step
+    if wide:
+        opts = dict(opts, **wide)
+    made_keys = C.__dict__.setdefault("_two_made", {}).setdefault(t_i, set())    # issue 250: what the type has
     G = C.grid4
     nudge = C.nudge
     R_s = min(opts["reach_supply"], c0["within"]) if c0.get("within") is not None else opts["reach_supply"]
@@ -1234,6 +1240,10 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
     for cst, theta, org, S, S2, ds, dg in order:
         if made >= n_max:
             break
+        k2 = (S, S2, theta, org)
+        if k2 in made_keys:                                  # issue 250 (widen): made before
+            made += 1
+            continue
         rp0, gp0, court0 = shapes[theta]
         rp, gp = rp0.moved(org), gp0.moved(org)
         court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
@@ -1301,8 +1311,11 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec["id"] = len(C.cands)
         C.cands.append(rec)
         T["cands"].append(rec["id"])
+        made_keys.add(k2)
         made += 1
     C.topo[t_i] = dict(st, kept=made)
+    if wide:
+        C.topo[t_i]["wide"] = dict(wide)
     if not T["cands"]:
         text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or ("no position within reach (%d raw)" % st["raw"])
         for r in T["refs"]:
@@ -1654,13 +1667,19 @@ def _comps(yb, lab, p, r, W):
     return set(np.unique(lab[w][near]).tolist()) - {0}
 
 
-def widen(C, t_i):
+def widen(C, t_i, wide=None):
     """Issue 186: more candidates of type t_i: [caps] prune's pair and ground kept, its rail (the cap per rail via site)
     dropped, so that every ground via within reach is tried (those it had stay; the new ones are appended; dropping
-    the other two as well made the RK3568 SoC's model 10 GB, K173). -> how many new."""
+    the other two as well made the RK3568 SoC's model 10 GB, K173). -> how many new.
+    Issue 250, with part_gap (two steps): wide = {"cands_max", "grounds_max"}, step 1's lists of this type that long
+    (the positions it has are not made again)."""
     T = C.types[t_i]
     n0 = len(C.cands)
-    if T["cands"]:
+    if T["cands"] and getattr(C, "two_step", None) and wide:     # issue 250
+        C.make(t_i, C.members[t_i], T, C.prune, wide=wide)
+        if C.yields and len(C.cands) > n0:
+            _yield_pairs(C, n0, C.keep)
+    elif T["cands"]:
         C.make(t_i, C.members[t_i], T, (C.prune[0], None, C.prune[2]))
         if getattr(C, "exact", False) and len(C.cands) > n0:     # issue 229: the rows again with the new ones
             reindex(C)

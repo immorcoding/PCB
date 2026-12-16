@@ -1663,7 +1663,7 @@ def _small_paths(B, L, x, f, starts, conv, skeys):
 
 
 # ---------------------------------------------------------------------------------------------------- the models
-def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=(), quick=False):
+def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=(), quick=False, stage=None):
     """Supply vias alone: as many plane and track balls as possible with a via. -> {ball: site}, info.
 
     The balls of a [[bga.<ref>.plane]] net (issue 153) count here when they have a dog-bone or a tie within their
@@ -1681,7 +1681,11 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     Issue 186, [caps] solve = "count" (_place_count): the most capacitors first (info "caps_bound": no choice of these
     candidates places more, proven when "caps_proven"), then with that count held their cost; `warm` (candidates known to
     fit together: the last round's less what is banned) is placed first with those fixed, its count then the floor of
-    the full solve and its solution kept when the full solve finds none; `fix` (candidates) must be placed."""
+    the full solve and its solution kept when the full solve finds none; `fix` (candidates) must be placed.
+
+    Issue 250, [caps] repair (_first_place): stage "count" stops after the parts' count and its repair (no lanes, no
+    cost; the lanes' layouts stay undecided for the next call), "settled" takes `warm` as such a count (no neighbourhood
+    search (L) again)."""
     M = Lp(P, "place" if caps is None else "parts")         # issue 245: the solve classes (data.NODE_RATE)
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
@@ -1898,7 +1902,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         else:
             _neck_pairs(M, B, site_terms, u, u, a, wv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
-        x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
+        x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick, **({"stage": stage} if stage else {}))
         if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
             acc = caps.__dict__.setdefault("lazy_total", {"models": 0, "calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0,
                                                           "fixed": 0, "max_rounds": 0, "cons_last": 0})
@@ -1914,7 +1918,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
     pick = {}
-    if LA is not None and x is not None:                     # issue 229: the layouts chosen; the plan follows them
+    if LA is not None and x is not None and stage != "count":     # issue 229: the layouts chosen; the plan follows them
         pick = {gid: next(i for i in range(len(alts)) if x[ysel[gid, i]] > 0.5) for gid, alts in LA["alts"].items()}
         PL_ = types.SimpleNamespace(B=B, groups=LA["groups"])
         B._small, B._lane_record = lanes.apply_alts(PL_, LA["fix"], LA["record"], LA["alts"], pick)
@@ -2168,14 +2172,16 @@ def _packed(M, cv, keys, limit, seed, threads, steps):
     return best
 
 
-def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
+def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False, stage=None):
     """Issue 186, [caps] solve = "count": the placing model with capacitors in two objectives. (W) with `warm` given:
     those candidates fixed, the count of the others: a solution to start from (HiGHS through scipy takes no start
     point, and a floor row "at least W's count" kept the full solve from finding any solution in 120 s on the RK3568
     SoC: docs/tools.md K170). (A) the count of capacitors (gap half a capacitor: proven when it stops before the time
-    limit; its dual bound is the bound). (L) _neighbourhood from the better of W and A. (B) that count held, the
+    limit; its dual bound is the bound). (L) _neighbourhood from the better of W and A. (R) issue 250, [caps] repair
+    with nothing fixed: _repair, the types left short. (B) that count held, the
     objective as issue 76 had it (cap less each one's cost); when B finds nothing in time (P) the same cost is solved
     in squares of POLISH_WINDOW, the capacitors outside fixed, each better one kept.
+    stage (issue 250): "count" returns after (R), "settled" leaves (L) out (place's docstring).
     -> x, info (as Lp.solve: the parts' seconds added up; "caps_count", "caps_bound", "caps_proven", "caps_steps")."""
     seed, threads = P.solve["seed"], P.solve["threads"]
     cost_obj = list(M.obj)
@@ -2261,9 +2267,19 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
         best = (xa, ia)
-    if best is not None and C is not None:                   # (L) the types left short, their neighbourhood freed
+    if best is not None and C is not None and stage != "settled":     # (L) the types left short, their neighbourhood freed
         best = _neighbourhood(M, C, cv, keys, best, v_of, fixed_solve, limit, fix)
+    rrec = None
+    if best is not None and C is not None and P.caps.get("repair") and not fix:     # (R) issue 250
+        best, rrec = _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of)
     top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
+    if stage == "count":                                     # issue 250: the count (and its repair) alone
+        M.obj = cost_obj
+        for v, lb in saved.items():
+            M.lb[v] = lb
+        if best is None:
+            return None, dict(ia, caps_steps=steps, caps_count=0, repair=rrec)
+        return best[0], dict(best[1], caps_steps=steps, caps_count=n_of(best[0]), repair=rrec, vars=ia["vars"], cons=ia["cons"])
     if best is None:                                         # nothing in time: the bound all the same
         M.obj = cost_obj
         for v, lb in saved.items():
@@ -2319,6 +2335,8 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     if lane_rec is not None:                                 # issue 247
         lane_rec["kept"] = round(sum(g for var, g in M.lane_val if x[var] > 0.5), 3)
         info["lanes"] = lane_rec
+    if rrec is not None:                                     # issue 250
+        info["repair"] = rrec
     return x, info
 
 
@@ -2435,6 +2453,192 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
             break
     rec.update(value=round(val(best[0]), 3), laid=sum(1 for ys in groups.values() if any(best[0][y] > 0.5 and v > 0 for y, v in ys)),
                groups=len(groups), tries=tries, passes=passes, seconds=round(sum(x.get("seconds", 0) for x in rec["steps"]), 1))
+    return best, rec
+
+
+REPAIR_RADIUS = 3.5     # issue 250: mm, the placed parts this near a neighbourhood's candidates are freed (parts64: C25 in at 3.5)
+REPAIR_FREE = 24        # ... at most so many of them (the nearest); the whole type's neighbourhood only when it frees no more
+REPAIR_SEEDS = 6        # ... per short type the neighbourhoods round its cheapest candidates at least REPAIR_SEED_GAP apart
+REPAIR_SEED_GAP = 1.3   # ... mm (two pitches at 0.65)
+REPAIR_SPREAD = 0.65    # ... mm: such a neighbourhood's candidates, those this near its seed
+REPAIR_TIME = 20.0      # ... seconds of one solve (below HARD_MIN: in the process)
+REPAIR_BUDGET = 180.0   # ... seconds of all of them in one placing model (nominal with [solve] limit = "nodes")
+REPAIR_DEPTH = 2        # ... equal-count swaps in a row without a part more before the search stops
+REPAIR_WIDEN = 4        # ... "widen": cands_max and grounds_max times this for the short types and their competitors
+REPAIR_WIDEN_MAX = 1.0  # ... the new candidates at most this many times what the build gave
+
+
+def _add_rows(M, rows):
+    """Issue 250: rows [(terms, lo)] (hi INF) appended for one solve. -> the first row's index."""
+    r0 = len(M.lo)
+    for terms, lo in rows:
+        M.con(terms, lo, INF)
+    return r0
+
+
+def _drop_rows(M, r0, n):
+    """Issue 250: rows r0 .. r0 + n - 1 taken out again (the rows added after them, the lazy clash rows of the solve,
+    stay and move up)."""
+    if not n:
+        return
+    keep = [i for i, r in enumerate(M.rows) if not r0 <= r < r0 + n]
+    M.rows = [r if r < r0 else r - n for r in (M.rows[i] for i in keep)]
+    M.cols = [M.cols[i] for i in keep]
+    M.vals = [M.vals[i] for i in keep]
+    del M.lo[r0:r0 + n], M.hi[r0:r0 + n]
+
+
+def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
+    """Issue 250, [caps] repair, the placing model's step (R) after the parts' count (and its neighbourhoods): the types
+    left short, each in neighbourhoods round its own candidates: the whole type's when it frees at most REPAIR_FREE
+    placed parts, then round its cheapest candidates REPAIR_SEED_GAP apart (REPAIR_SEEDS, the candidates within
+    REPAIR_SPREAD of each): the placed parts within REPAIR_RADIUS mm of them free (the nearest REPAIR_FREE), the others
+    held, the supply vias, the low-priority balls' via sites and the lanes' layouts free as in the count.
+      insert   every type at least as many as now, this one one more, the low-priority via sites no fewer
+      swap     ("swap", "widen") when no type goes in: this one one more, the weighted count and the low-priority via sites
+               no lower (another type may give one up); each new state (the set of parts placed) is a start for the
+               inserts again, REPAIR_DEPTH swaps in a row at most
+    A part more is kept at once and the short types gone through again from it, the first in turn (the order changes
+    from pass to pass); no (state, type, neighbourhood, kind) is solved twice; all within REPAIR_BUDGET (now(): nominal
+    seconds with [solve] limit = "nodes"), each solve REPAIR_TIME (class parts.repair). The count's objective decides
+    (the weighted parts and the low-priority via sites); the lanes come after (step C). -> best, the record."""
+    seed, threads = P.solve["seed"], P.solve["threads"]
+    mode = P.caps["repair"]
+    t0 = now(P)
+    hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
+    by_t = {t: [k for k in T["cands"] if k in cv] for t, T in enumerate(C.types)}
+    by_t = {t: ks for t, ks in by_t.items() if ks}
+    need = {t: len(C.types[t]["refs"]) for t in by_t}
+    fixed = {k for k in keys if M.lb[cv[k]] > 0.5}           # (fix: placed by force, never freed)
+    xy = {k: C.cands[k]["centre"] for k in keys}
+    hv = [v for v, g in hold]
+    chosen = lambda x: frozenset(k for k in keys if x[cv[k]] > 0.5)
+    counts = lambda ch: collections.Counter(C.cands[k]["type"] for k in ch)
+    h_n = lambda x: sum(1 for v in hv if x[v] > 0.5)
+    w_of = lambda ch: sum(wk[k] for k in ch)
+    name = lambda t: "+".join(C.types[t]["refs"]) if len(C.types[t]["refs"]) < 4 else "%s..(%d)" % (C.types[t]["refs"][0], len(C.types[t]["refs"]))
+
+    def short(ch):
+        c = counts(ch)
+        return [t for t in sorted(by_t) if c[t] < need[t]]
+    hood_cache = {}
+
+    def hoods(t):
+        """[(tag, centres)]: the whole type, then round its cheapest candidates"""
+        if t not in hood_cache:
+            ks = sorted(by_t[t], key=lambda k: (C.cands[k]["cost"], k))
+            out = [("type", np.array([xy[k] for k in ks]))]
+            seeds = []
+            for k in ks:
+                if len(seeds) >= REPAIR_SEEDS:
+                    break
+                if all(hyp(xy[k], xy[s]) >= REPAIR_SEED_GAP for s in seeds):
+                    seeds.append(k)
+                    out.append(("at %d" % k, np.array([xy[j] for j in ks if hyp(xy[j], xy[k]) <= REPAIR_SPREAD])))
+            hood_cache[t] = out
+        return hood_cache[t]
+
+    def near_of(ch, cen):
+        ks = sorted(k for k in ch if k not in fixed)
+        if not ks:
+            return []
+        pts = np.array([xy[k] for k in ks])
+        d = np.min(np.hypot(pts[:, None, 0] - cen[None, :, 0], pts[:, None, 1] - cen[None, :, 1]), axis=1)
+        return sorted((float(d[i]), k) for i, k in enumerate(ks) if d[i] <= REPAIR_RADIUS)
+    tried = set()
+    rec = {"mode": mode, "solves": 0, "inserted": [], "swaps": [], "skipped": 0}
+
+    def attempt(x, t, tag, cen, kind):
+        ch = chosen(x)
+        key = (ch, t, tag, kind)
+        if key in tried:
+            return None
+        tried.add(key)
+        near = near_of(ch, cen)
+        if tag == "type" and len(near) > REPAIR_FREE:
+            rec["skipped"] += 1
+            return None
+        free = {k for _, k in near[:REPAIR_FREE]}
+        c = counts(ch)
+        rows = []
+        if kind == "insert":
+            for u in sorted(by_t):
+                if c[u] or u == t:
+                    rows.append(([(cv[k], 1.0) for k in by_t[u]], float(c[u] + (1 if u == t else 0))))
+        else:
+            rows.append(([(cv[k], 1.0) for k in by_t[t]], float(c[t] + 1)))
+            rows.append(([(cv[k], wk[k]) for k in keys], w_of(ch) - 1e-6))
+        if hv:
+            rows.append(([(v, 1.0) for v in hv], float(h_n(x))))
+        old = {cv[k]: M.lb[cv[k]] for k in ch if k not in free}
+        for v in old:
+            M.lb[v] = 1.0
+        r0 = _add_rows(M, rows)
+        try:
+            x_, i_ = M.solve(min(limit, REPAIR_TIME), seed, threads, cgap, step="repair")
+        finally:
+            _drop_rows(M, r0, len(rows))
+            for v, lb in old.items():
+                M.lb[v] = lb
+        rec["solves"] += 1
+        steps.append(dict(i_, step="repair %s %s %s" % (kind, name(t), tag), fixed=len(old)))
+        if x_ is None:
+            return None
+        c2 = counts(chosen(x_))
+        ok = c2[t] > c[t] and h_n(x_) >= h_n(x) and (all(c2[u] >= c[u] for u in c) if kind == "insert" else
+                                                        w_of(chosen(x_)) >= w_of(ch) - 1e-6)
+        return x_ if ok else None
+    late = lambda: now(P) - t0 >= REPAIR_BUDGET
+    ch0 = chosen(best[0])
+    rec["start"] = {"parts": len(ch0), "short": [name(t) for t in short(ch0)]}
+    frontier, seen, depth, turn = [best[0]], {ch0}, 0, 0
+    while not late():
+        gain = None
+        for kind in ("insert", "swap"):
+            if kind == "swap" and (mode == "insert" or depth >= REPAIR_DEPTH):
+                break
+            nxt = []
+            for x in frontier:
+                sh = short(chosen(x))
+                sh = sh[turn % len(sh):] + sh[:turn % len(sh)] if sh else []
+                for t in sh:
+                    for tag, cen in hoods(t):
+                        if late() or gain is not None:
+                            break
+                        x2 = attempt(x, t, tag, cen, kind)
+                        if x2 is None:
+                            continue
+                        if v_of(x2) > v_of(best[0]) + 1e-6:
+                            gain = (x2, t, tag, kind)
+                        elif kind == "swap" and chosen(x2) not in seen:
+                            seen.add(chosen(x2))
+                            nxt.append(x2)
+                            rec["swaps"].append({"type": name(t), "at": tag, "out": sorted(name(u) for u in set(short(chosen(x2))) - set(short(chosen(x)))),
+                                                 "parts": len(chosen(x2))})
+                            break                            # one swap per type and state
+                    if late() or gain is not None:
+                        break
+                if late() or gain is not None:
+                    break
+            if gain is not None:
+                break
+            if kind == "swap":
+                if not nxt:
+                    depth = REPAIR_DEPTH
+                else:
+                    frontier, depth = nxt, depth + 1
+        turn += 1
+        if gain is not None:
+            best = (gain[0], best[1])
+            ch = chosen(best[0])
+            seen.add(ch)
+            frontier, depth = [best[0]], 0
+            rec["inserted"].append({"type": name(gain[1]), "at": gain[2], "kind": gain[3], "parts": len(ch)})
+            continue
+        if mode == "insert" or depth >= REPAIR_DEPTH:
+            break
+    ch = chosen(best[0])
+    rec.update(parts=len(ch), short=[name(t) for t in short(ch)], seconds=round(now(P) - t0, 1), late=late())
     return best, rec
 
 
@@ -6659,13 +6863,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
           want=list(want), base_info=base_info, limit=limit, local=local, lows=lows, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit, first=first)
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    placed, pinfo, widened = _first_place(P, B, share, t_cap, C, banned, placed0, pinfo0, [k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     if first is not None:
         ch_ = set(pinfo.get("caps", []))
         B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
         _say("parts first: %s" % B._parts_kept)
-    widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
     if "objective" in pinfo and not P.caps["gap"]:
         placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned)
@@ -6677,6 +6880,50 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
     _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
     return _caps_loop(P, B, share, limit, C, placed0, pinfo0, **st)
+
+
+def _first_place(P, B, share, t_cap, C, banned, placed0, pinfo0, warm):
+    """The back-off's first placing model (_caps_path). Issue 250, [caps] repair = "widen": the count and its repair
+    first (place's stage "count": no lanes, no cost); the types still short then get longer candidate lists
+    (caps.widen: [caps] cands_max and grounds_max times REPAIR_WIDEN), and so do the types of the placed parts whose
+    squares meet one of their candidates (the competitors; the new candidates at most REPAIR_WIDEN_MAX times the
+    build's); then the placing model again from that count (stage "settled": its repair with the new candidates, the
+    lanes, the cost). Other values of repair: place as it is (its repair inside). -> placed, pinfo, the widening record
+    ([{"types", "short", "new", "wide", "seconds"}]: a replay of the "rounds" dump widens these types alike)."""
+    mode = P.caps.get("repair")
+    if mode != "widen":
+        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm)
+        if mode:
+            B._repair_rec = pinfo.get("repair")
+        return placed, pinfo, []
+    _, p1 = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm, stage="count")
+    ch1 = [k for k in p1.get("caps", []) if k not in banned] if "objective" in p1 else None
+    wid = []
+    if ch1:
+        n_t = collections.Counter(C.cands[k]["type"] for k in ch1)
+        short = [t for t, T in enumerate(C.types) if T["cands"] and n_t[t] < len(T["refs"])]
+        if short:
+            t_ = time.time()
+            n0 = len(C.cands)
+            opts = C.two_step or {}
+            wide = {"cands_max": int(opts.get("cands_max", 0)) * REPAIR_WIDEN, "grounds_max": int(opts.get("grounds_max", 0)) * REPAIR_WIDEN}
+            for t in short:
+                caps.widen(C, t, wide)
+            cells = {c for t in short for k in C.types[t]["cands"] for c in C.cands[k]["cells"]}
+            comp = sorted({C.cands[k]["type"] for k in ch1 if cells & set(C.cands[k]["cells"])} - set(short))
+            done = []
+            for t in comp:
+                if len(C.cands) - n0 > REPAIR_WIDEN_MAX * n0:
+                    break
+                caps.widen(C, t, wide)
+                done.append(t)
+            wid.append({"types": short + done, "short": short, "new": len(C.cands) - n0, "wide": wide,
+                        "left_out": len(comp) - len(done), "seconds": round(time.time() - t_, 1)})
+            _say("repair widen: %s" % wid[-1])
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=ch1 if ch1 else warm,
+                          stage="settled" if ch1 else None)
+    B._repair_rec = {"count": p1.get("repair"), "widened": wid, "settled": pinfo.get("repair")}
+    return placed, pinfo, wid
 
 
 def _take(placed_, pinfo_, fallback):
@@ -6885,6 +7132,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         rec["via_need"] = via_need
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
+    if getattr(B, "_repair_rec", None) is not None:          # issue 250: the first placing model's repair
+        rec["repair"] = B._repair_rec
     if getattr(B, "_refill_rec", None) is not None:          # issue 249
         rec["refill"] = B._refill_rec
         B._refill_rec = None
