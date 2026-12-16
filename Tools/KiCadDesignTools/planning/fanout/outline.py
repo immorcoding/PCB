@@ -368,13 +368,19 @@ def pieces(shapes, obstacles=(), min_width=MIN_WIDTH):
                 raise OutlineError("a block shape with 45 degree edges overlaps or touches another of its net on the layer "
                                    "(%s): write their union as one shape" % ([(_mm(x), _mm(y)) for x, y in rs[0][:4]],))
         out.append({"outline": rs[0], "holes": rs[1:]})
+    return _finish(out), notes
+
+
+def _finish(out):
+    """Pieces (grid units) -> pieces in mm, outlines counter-clockwise and holes clockwise, each ring from its least
+    (y, x) vertex, sorted by that vertex."""
     res = []
     for pc in out:
         o = _start(pc["outline"] if area2(pc["outline"]) > 0 else pc["outline"][::-1])
         hs = sorted((_start(h if area2(h) < 0 else h[::-1]) for h in pc["holes"]), key=lambda h: (h[0][1], h[0][0]))
         res.append({"outline": [(_mm(x), _mm(y)) for x, y in o], "holes": [[(_mm(x), _mm(y)) for x, y in h] for h in hs]})
     res.sort(key=lambda pc: (pc["outline"][0][1], pc["outline"][0][0]))
-    return res, notes
+    return res
 
 
 def _touch(ra, rb):
