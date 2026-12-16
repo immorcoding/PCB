@@ -4587,7 +4587,8 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     finish = False), a second batch as _low_more has it, then the restore pass: each lane the counts thinned or released,
     the most mm first, back at its next better state (full, then thin) with every other lane as it is, kept when a count
     with the last batch's freedom (its plane vias that may move), a hard row "at least the level's number out" and no
-    objective (a question of feasibility, class low.restore) has a solution; then, while one is still not full, one pass
+    objective (a question of feasibility, class low.restore; every plane via on a corner of a low-priority ball may move)
+    has a solution; then, while one is still not full, one pass
     of exchanges (that lane full, one other single lane near the same balls released, kept when the mm rise at the same
     count); LANE_RESTORE_COUNTS counts at most. The solve with the costs (_low_tail) runs once, after it."""
     lows = [n for n, b in B.balls.items() if b.kind == "low"]
@@ -4619,7 +4620,15 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     rest = {"target": target, "before": {spec0[g]["ball"]: st for g, st in sorted(states.items()) if st != "full"},
             "tries": []}
     counts = [0]
-    fixed_t = dict(ctx["fixed"], low_floor=target, zero=True)
+    # the freedom of a second try for every low-priority ball (not only those left): each [[plane]] / plane ball whose via
+    # stands on a corner of one may move (as _low_more gives it to the balls a first try left)
+    at_ = {}
+    for n, r in raw_high.items():
+        if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
+            at_.setdefault(tuple(r["site"]), n)
+    corner = {at_[tuple(s_)] for p in lows for s_ in B.balls[p].corners() if tuple(s_) in at_}
+    free_mv = set(ctx["fixed"].get("move") or ()) | corner
+    fixed_t = dict(ctx["fixed"], low_floor=target, zero=True, move=free_mv)
     raw_best = ctx["raw2"]
 
     def fits(st_):
@@ -4674,7 +4683,12 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     B._lane_record.setdefault("low_restore", []).append(rest)
     _say("lanes restored after the low-priority level: %s" % rest)
     if raw_best is not ctx["raw2"]:                      # the last count that fitted: the low-priority balls where it has them
-        ctx["raw2"] = raw_best
+        ctx["raw2"] = raw_best                           # and the plane vias it moved (the solve with the costs may move
+        mv_ = dict(ctx["move"])                          # them too)
+        for n in sorted(free_mv - set(mv_)):
+            mv_[n] = list(raw_high[n]["site"])
+        ctx["move"] = mv_
+        ctx["fixed"] = dict(ctx["fixed"], move=set(mv_))
     raw, level2 = _low_tail(P, B, **ctx)
     if again is not None:
         level2["again"] = again
