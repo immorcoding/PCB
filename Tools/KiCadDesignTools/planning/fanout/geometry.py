@@ -1614,6 +1614,11 @@ def _draw_bga(P, B, D, pick=False):
         first = next((x for x in segs if x.role == "lead" and x.ball == p), None)
         if first is None:
             continue
+        if D["balls"][q].get("join_kind") == "tie":          # issue 252: pad to pad on the pad layer (its own via has
+            bp_, bq_ = B.balls[p], B.balls[q]                # its dog-bone as every ball's)
+            segs.append(Seg(bq_.net, pad_layer, ball_xy(bp_.c, bp_.r), ball_xy(bq_.c, bq_.r), first.w, "tie", p + "-" + q))
+            joins_drawn.append(q)
+            continue
         segs.append(Seg(B.balls[q].net, leads[p][0], vpos(D["balls"][q]["via"]["site"]), vpos(D["balls"][p]["via"]["site"]), first.w, "join", q))
         joins_drawn.append(q)
 

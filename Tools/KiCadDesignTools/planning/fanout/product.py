@@ -833,7 +833,7 @@ def _build_bga(P, B, R):
         # issue 178: a wide track changes tails only where its strips keep their room (as the paths model's own layout)
         wt, room = wide_room(B, L, own, got, {tuple(r["site"]) for r in R["balls"].values() if r.get("site")},
                              {data.join_strip(R["balls"][r["join"]]["site"], r["site"]) for r in R["balls"].values()
-                              if r.get("join") and r.get("layer") == L})
+                              if r.get("join") and r.get("layer") == L and r.get("join_kind") != "tie"})
         paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep,
                                            weight=wt, room=room)
         crossings += cross
@@ -1454,6 +1454,14 @@ def verify(P, prod):
                             and lead.get("nodes") and (d["join"], n, tuple(d["via"]["site"])) in set(B.ball_joins)):
                         say("ball %s: joined to %s on one via, not a join it may take (neighbours of one net, join = \"ball\", "
                             "their common corner, the lead out on the same layer)" % (n, d["join"]))
+                elif d.get("join_kind") == "tie":            # issue 252: a via of its own, tied to its lead on the pad layer
+                    lead = D["balls"].get(d["join"]) or {}
+                    if not (d["via"] and lead.get("via") and lead["via"]["site"] != d["via"]["site"] and lead.get("layer") == d["layer"]
+                            and lead.get("nodes") and frozenset((d["join"], n)) in {frozenset(t[:2]) for t in getattr(B, "tie_joins", ())}):
+                        say("ball %s: tied to %s, not a tie join it may take (orthogonal neighbours of one net joined by "
+                            "their entry, a via each, the lead out on the same layer)" % (n, d["join"]))
+                    elif lead.get("join"):
+                        say("ball %s: tied to %s, which is joined itself" % (n, d["join"]))
                 elif d.get("join"):                          # issue 178: its track is its lead's, from the lead's via
                     lead = D["balls"].get(d["join"]) or {}
                     if not (b.join and d["via"] and lead.get("via") and lead.get("layer") == d["layer"] and lead.get("nodes")
@@ -1515,6 +1523,15 @@ def verify(P, prod):
             for s in e if B.tie_keep else ():
                 if s in at_site and B.balls[at_site[s][0]].net != bp.net:
                     say("tie %s-%s: a via of %s at %s beside it" % (p, q, B.balls[at_site[s][0]].net, list(s)))
+        for n, d in sorted(D["balls"].items()):             # issue 252: a tie join's strip and the sites at its sides
+            if d.get("join_kind") != "tie" or d["join"] not in B.balls:
+                continue
+            bp, bq = B.balls[d["join"]], B.balls[n]
+            e = B.tie_strip((bp.c, bp.r), (bq.c, bq.r))
+            tie_strips.add(e)
+            for s in e:
+                if s in at_site and B.balls[at_site[s][0]].net != bp.net:
+                    say("tie join %s-%s: a via of %s at %s beside it" % (d["join"], n, B.balls[at_site[s][0]].net, list(s)))
         for s, k in sorted(diag_sites.items()):
             if k > 1:
                 say("site %s: %d diagonal ties through it (one at most)" % (list(s), k))
@@ -1553,7 +1570,7 @@ def verify(P, prod):
         use = collections.Counter()
         filled = {(d["layer"],) + data.join_strip(D["balls"][d["join"]]["via"]["site"], d["via"]["site"])
                   for d in D["balls"].values() if d.get("join") and d["via"] and (D["balls"].get(d["join"]) or {}).get("via")
-                  and d.get("join_kind") != "ball"}
+                  and d.get("join_kind") not in ("ball", "tie")}
         for n, d in D["balls"].items():
             if d["layer"] and d["nodes"]:
                 L = d["layer"]

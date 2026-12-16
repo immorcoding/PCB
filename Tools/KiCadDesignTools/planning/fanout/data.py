@@ -51,6 +51,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # weighted count first, then the class-width length, then the costs; what it
                                      # takes is fixed as a required lane is, and gives way to a lost ball before a part)
     lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
+    join_tie = false                 # (issue 252, with small_first = "lanes") two joined balls of a small supply (an
+                                     # entry with join, orthogonal neighbours) may each keep a via of their own, tied on
+                                     # the pad layer by a short track (the official boards' V17 + V18, U20 + U21), the
+                                     # lane leaving from one of them: one more layout of the group beside its joins; the
+                                     # second via is a via like any other (its site's cost), worth it where a back-side
+                                     # part stands on it (or the lane gets longer). Absent / false: as before
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -827,11 +833,13 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
                                     # then the ban), "ban" (round 2's)
         "backoff_free": "near",     # issue 232 neighbours: "near" the parts near the lost ball move in a back-off round, "none" held
         "backoff_radius": 2.5,      # issue 232 neighbours: ball pitches (model.BACKOFF_RADIUS)
+        "prune_by": None,           # issue 252: "combo" every (supply site, ground site, orientation) first, then by cost
+        "per_part": None,           # issue 252: with prune_by = "combo" the candidates kept per part of a type (parts.PER_PART)
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
             "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius")     # (and 216's, 204's, 220's, 229's, 232's)
+            "backoff_free", "backoff_radius", "prune_by", "per_part")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -860,6 +868,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "unit_nodes": None,                                                            # issue 246 (K340)
+         "join_tie": False,                                                             # issue 252
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "levels": "two", "level1": "pin",              # issue 243: "three" high-priority signals, power, low-priority (data.power_level)
@@ -1648,6 +1657,11 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] unknown = %r (\"stop\" or \"go\")" % (fan_path, P.solve["unknown"]))
     if P.solve["path_fix"] not in ("window", "ban"):        # issue 232 (K323, K324): what the paths' rounds do
         raise FanError("%s: [solve] path_fix = %r (\"window\" or \"ban\")" % (fan_path, P.solve["path_fix"]))
+    if not isinstance(P.solve["join_tie"], bool):            # issue 252
+        raise FanError("%s: [solve] join_tie = %r (true: two joined balls may each keep a via, tied on the pad layer; "
+                       "absent / false: as before)" % (fan_path, P.solve["join_tie"]))
+    if P.solve["join_tie"] and P.solve["small_first"] != "lanes":
+        raise FanError("%s: [solve] join_tie belongs to small_first = \"lanes\" (the lanes' joins)" % fan_path)
     if P.solve["unit_nodes"] not in (None, "hard"):         # issue 246 (K340)
         raise FanError("%s: [solve] unit_nodes = %r (\"hard\"; absent: as before)" % (fan_path, P.solve["unit_nodes"]))
     for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
@@ -2440,6 +2454,7 @@ def _bga(P, ref, spec, geo, fan):
     B.small_first = any(b.small for b in B.balls.values())   # issue 188: the small supplies' level
     B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
+    B.tie_joins = tie_joins(B) if P.solve.get("join_tie") else []     # issue 252
     B.supplies = _supplies(B, spec.get("supply", []), where)    # issue 204 part two (planning.fanout.plan)
     line_effects(B)                                          # issue 226: the midpoint sites in the strips
     return B
@@ -2969,6 +2984,28 @@ def ball_joins(B):
     return out
 
 
+def tie_joins(B):
+    """Issue 252, [solve] join_tie: the two balls of one small supply that its entry joins (join = "ball" or "via") and
+    that are orthogonal neighbours may each keep a via of their own, tied on the pad layer by a track from pad to pad
+    (the official boards' V17 + V18, U20 + U21, R20 + R21: two vias, both on the two balls' copper on the top layer, one
+    track out on an inner layer). Diagonal neighbours are left out (their tie would pass the via site they share: a
+    join on one via there is the "ball" join). -> [(ball, ball, strip, sides)]: the first ball the one above or left,
+    the pad-layer strip the tie crosses (B.tie_strip) and its two ends, the via sites at the tie's sides (no via of
+    another net there: their copper comes nearer the tie than the clearance at the official pitches)."""
+    out = []
+    for (c, r), name in sorted(B.at.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        b = B.balls[name]
+        if b.kind != "track" or not b.small or b.join not in ("ball", "via"):
+            continue
+        for q in ((c + 1, r), (c, r + 1)):
+            o = B.balls.get(B.at.get(q))
+            if o is None or o.kind != "track" or not o.small or o.net != b.net or o.join not in ("ball", "via"):
+                continue
+            e = B.tie_strip((c, r), q)
+            out.append((name, o.name, e, tuple(e)))
+    return out
+
+
 def _block_edges(B):
     """Issue 196 follow-up: B.block_edges {layer: {(a, b)}}, the lattice edges of each block's layer that lie in the
     block or nearer to its edge than a track's room (half the track, the clearance and the lane a track may stand off
@@ -3189,6 +3226,12 @@ def _caps_table(fan_path, t):
     wts = d["weights"]
     if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag", "diag_off"} or not all(num(v) and v >= 0 for v in wts.values())):
         raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n, diag_off = n }, n >= 0)" % (fan_path, wts))
+    if d["prune_by"] not in (None, "combo"):                 # issue 252
+        raise FanError("%s: [caps] prune_by = %r (\"combo\": every supply site x ground site x orientation first, or "
+                       "absent)" % (fan_path, d["prune_by"]))
+    if d["per_part"] is not None and (not isinstance(d["per_part"], int) or isinstance(d["per_part"], bool) or d["per_part"] < 1
+                                      or d["prune_by"] != "combo"):
+        raise FanError("%s: [caps] per_part = %r (an integer >= 1, with prune_by = \"combo\")" % (fan_path, d["per_part"]))
     if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
         raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
     if d["far"] is not None:                                 # issue 229

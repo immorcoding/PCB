@@ -1628,8 +1628,8 @@ def _small_joins(raw, sfix):
         if r.get("join_kind") == "ball":
             lead = raw.get(r["join"]) or {}
             raw[n] = {"site": list(r["site"]), "layer": lead.get("layer"), "join": r["join"], "join_kind": "ball"}
-        elif r.get("join_kind") == "via" and n in raw:
-            raw[n]["join"], raw[n]["join_kind"] = r["join"], "via"
+        elif r.get("join_kind") in ("via", "tie") and n in raw:          # (issue 252: "tie")
+            raw[n]["join"], raw[n]["join_kind"] = r["join"], r["join_kind"]
 
 
 def _small_paths(B, L, x, f, starts, conv, skeys):
@@ -1692,8 +1692,12 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
     LA = getattr(B, "_lane_alts", None) if caps is not None and (not quick or quick == "refill") and lfix is not None else None    # issue 229
     alt_of, ysel = {}, {}                                    # ball -> group with layouts; (group, i) -> selector
-    if LA is not None:
+    ball_j = lambda al, n: any(r["opt"]["kind"] == "ball" and r["opt"]["joiner"] == n for r in al["lanes"])
+    own_j = set()                                            # issue 252: a joiner on its lead's via in the plan whose
+    if LA is not None:                                       # group has a tie layout (a via of its own there)
         lfix = LA["base_fix"]
+        own_j = {r["opt"]["joiner"] for alts in LA["alts"].values() for al in alts for r in al["lanes"]
+                 if r["opt"]["kind"] == "tie"} & set(lfix["on_lead"])
         for gid, alts in LA["alts"].items():
             for n in alts[0]["sites"]:
                 alt_of[n] = gid
@@ -1775,7 +1779,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.con([(a[b.name, s], 1.0), (u[s, b.net], -1.0)], -INF, 0.0)
             M.con(row, -INF, 1.0)
         elif b.kind == "track":
-            if lfix is not None and b.name in lfix["on_lead"]:
+            if lfix is not None and b.name in lfix["on_lead"] and b.name not in own_j:
                 continue                                     # issue 211: on its lead's via (the lanes' join)
             row = []
             for s in b.sites:
@@ -1783,13 +1787,16 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
                 if b.name in alt_of:                         # issue 229: its via where the chosen layout has it
-                    alts = LA["alts"][alt_of[b.name]]
+                    alts = LA["alts"][alt_of[b.name]]        # (issue 252: not where a layout joins it on its lead's)
                     M.con([(a[b.name, s], 1.0)] + [(ysel[alt_of[b.name], i], -1.0) for i, al in enumerate(alts)
-                                                   if tuple(al["sites"].get(b.name, ())) == s], 0.0, 0.0)
+                                                   if tuple(al["sites"].get(b.name, ())) == s and not ball_j(al, b.name)], 0.0, 0.0)
                 elif lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
                     M.lb[a[b.name, s]] = M.ub[a[b.name, s]] = 1.0 if tuple(lfix["balls"][b.name]["site"]) == s else 0.0
             M.con(row, -INF, 1.0)
     on_best = collections.defaultdict(list)                  # issue 247: a joiner on its lead's via in a layout
+    for n in sorted(own_j):                                  # (issue 252: a required group's, with a tie layout)
+        gid = alt_of[n]
+        on_best[n] += [ysel[gid, i] for i, al in enumerate(LA["alts"][gid]) if ball_j(al, n)]
     for (gid, i), y_ in sorted(bsel.items()):
         al = LB[gid][i]
         ball_join = {r["opt"]["joiner"] for r in al["lanes"] if r["opt"]["kind"] == "ball"}
@@ -2848,7 +2855,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 src[b.cls, s].append((x, 1.0))
             M.con(row + [(t[n], -1.0)] + ([(var, 1.0) for var, _ in U["ap"].get((n, None), [])] if U else []), 0.0, 0.0)
 
+        tie_s = (sfix["strips"].get(pad) or set()) if sfix else set()     # issue 252: a tie join's strip
+
         def top_cap(p, q):
+            if tie_s and ((p, q) in tie_s or (q, p) in tie_s):
+                return 0, []
             fl, width = B.flank(pad, p, q)
             n_at = sum(1 for k in fl if k in B.at)
             cap = B.caps(pad, width)[n_at]
@@ -3368,7 +3379,10 @@ def route(P, B, raw, ties=(), coupled=()):
     B._wide_hard = set() if lows_ else {n for n, r in raw.items() if r.get("wide")}
     B._jblock, B._jside = collections.defaultdict(set), collections.defaultdict(set)
     for n, r in raw.items():
-        if r.get("join"):
+        if r.get("join_kind") == "tie":                      # issue 252: tied on the pad layer, its strip closed there
+            bl, bj = B.balls[r["join"]], B.balls[n]
+            blocked.add(B.tie_strip((bl.c, bl.r), (bj.c, bj.r)))
+        elif r.get("join"):
             B._jblock[r["layer"]].add(data.join_strip(raw[r["join"]]["site"], r["site"]))
             B._jside[r["join"]] |= set(join_side(B, tuple(raw[r["join"]]["site"]), tuple(r["site"])))
     route.wide = {}
@@ -4708,6 +4722,8 @@ def _two_step_report(P, C, chosen, cand_ref):
         v = sorted(v)
         return {"min": v[0], "median": v[len(v) // 2], "max": v[-1]} if v else {}
     per = {k: [] for k in ("raw", "pareto", "grounds", "kept")}
+    if (C.two_step or {}).get("prune_by") == "combo":       # issue 252: the combinations and their representatives
+        per.update(combos=[], reps=[])
     for t_i, T in enumerate(C.types):
         st = C.topo.get(t_i) or {"raw": 0, "pareto": 0, "grounds": 0, "kept": 0}
         for _ in T["refs"]:

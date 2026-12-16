@@ -1229,11 +1229,17 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
            "cover": cover, "in_margin": IN_MARGIN}
     order, st = parts.enumerate_type(ctx)
     n_max = opts["cands_max"]
-    made = 0
+    combo = opts.get("prune_by") == "combo"                  # issue 252: per_part times the type's parts, the
+    if combo:                                                # combinations' representatives first
+        n_max = opts["per_part"] * len(T["refs"])
+        if opts.get("_reps_all"):                            # (a trial: every representative, beyond the cap)
+            n_max = max(n_max, st["combos"])
+    made = reps = 0
     min_piece = C.min_piece
-    for cst, theta, org, S, S2, ds, dg in order:
-        if made >= n_max:
-            break
+
+    def one(row):
+        """the row judged; its record appended (True) or refused (False)"""
+        cst, theta, org, S, S2, ds, dg = row
         rp0, gp0, court0 = shapes[theta]
         rp, gp = rp0.moved(org), gp0.moved(org)
         court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
@@ -1247,37 +1253,37 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen, wt, keep, clr,
                      sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites, far_k)
         if rec is None:
-            continue
+            return False
         if any(math.hypot(b[0] - a[0], b[1] - a[1]) < min_piece(rec["width"]) - 1e-9 for p_ in (rpath, gpath) if p_
                for a, b in zip(p_, p_[1:])):
             why["a stub piece shorter than the shortest segment (min_seg_k x its width)"] += 1
-            continue
+            return False
         if S == BLK:
             rec["rail"]["site"] = None
             rec["block"] = True
         if near_block(B, rec["boxes"], {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}, clr,
                       [(k, rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]) is not None:
             why[NEAR_BLOCK] += 1
-            continue
+            return False
         if C.yields and _yield_cut(C, rec, keep) is not None:
             why[YIELD_SPLIT] += 1
-            continue
+            return False
         if rec["ring"] and cp["rings"] == "ban":
             why["in the outer signal rings"] += 1
-            continue
+            return False
         rec["court_box"] = rect_of(court) or _envelope(rp, gp)
         rec["crt_box"] = _keep_box(C, P, c0, theta, back, org)     # round 3: body + body_gap / 2, or the courtyard
         rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
         if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
             why["another part's courtyard"] += 1
-            continue
+            return False
         vias = [(rec[k]["path"], site_xy[tuple(rec[k]["site"])]) for k in ("rail", "gnd") if rec[k]["path"] and rec[k]["site"] is not None]
         g2 = C.part_gap / 2.0                                # round 3: the pads part_gap apart in the cells too (with
         pads_ = [Box(rp.c, rp.u, rp.v, rp.hu + g2, rp.hv + g2), Box(gp.c, gp.u, gp.v, gp.hu + g2, gp.hv + g2)]   # spacing =
         cells = parts.cells_of(G, rec["crt_box"], vias, nudge, via_r + clr, rec["width"] / 2, pads_)     # body they stick out)
         if cells is None:
             why["outside the grid"] += 1
-            continue
+            return False
         for k in ("rail", "gnd"):                            # two stubs into one via at least SHARE_ANGLE apart: per via
             d_ = _stub_dir(rec, k)                           # and three neighbouring 45 degree directions a cell of its own
             if d_ is not None:
@@ -1301,8 +1307,28 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec["id"] = len(C.cands)
         C.cands.append(rec)
         T["cands"].append(rec["id"])
-        made += 1
-    C.topo[t_i] = dict(st, kept=made)
+        return True
+
+    tried = set()
+    if combo:                                                # issue 252: each combination its cheapest valid row
+        by_combo = ctx.get("_combo") or {}
+        for row in order[:st["combos"]]:
+            if made >= n_max:
+                break
+            for r2 in by_combo.get((row[3], row[4], row[1]), [row]):
+                tried.add(id(r2))
+                if one(r2):
+                    made += 1
+                    reps += 1
+                    break
+    for row in order:
+        if made >= n_max:
+            break
+        if id(row) in tried:
+            continue
+        if one(row):
+            made += 1
+    C.topo[t_i] = dict(st, kept=made, **({"reps": reps, "cap": n_max} if combo else {}))
     if not T["cands"]:
         text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or ("no position within reach (%d raw)" % st["raw"])
         for r in T["refs"]:
