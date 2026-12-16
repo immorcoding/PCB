@@ -77,6 +77,7 @@ GROW = 3            # lattice points a window's box may grow on each side to hol
 WINDOW_BUDGET = 900.0   # nominal seconds for all the windows (the first pass and the lines tried again): the solves'
                         # nominal seconds (the virtual clock with limit = "nodes", else the wall clock) and MEASURE_S
 MEASURE_S = 25.0    # nominal seconds per trial's geometry measure and cell check (about what one takes on RK3568)
+RETRY_THIN = False  # a line tried again also with a thin start from its via (after the tries at 0.2 all the way)
 OBSTACLE = 100.0    # blockers(): the price of passing one obstacle (above any detour inside a field)
 
 
@@ -235,7 +236,7 @@ def _paths(B, balls):
 
 
 def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False, chosen=None, force=(),
-          cell_lim=None, units0=None, keep_lanes=()):
+          cell_lim=None, units0=None, keep_lanes=(), thin=None):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
     product's balls (their paths); win: pick()'s. -> (raw2 or None, {ball: B._small entry}, info)."""
     from Tools.KiCadDesignTools.planning.fanout import model
@@ -273,6 +274,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     frozen = full and P.solve.get("small_window_frozen", True)   # step 8: the window's paths used as solved (integral)
     lines_on = frozen and P.solve.get("small_window_lines", False)   # issue 258
     thin_ok = P.solve.get("small_window_thin", False) if full else THIN_START
+    if thin is not None:                                     # issue 258: a line tried again with a thin start
+        thin_ok = thin
     # step 8: a window's line on every layer of its [[track]] entry (with prefer the assignment had only those)
     lay_of = lambda n: ([L for L in B.balls[n].win_layers if L in B.layers]
                         if n in win["balls"] and getattr(B.balls[n], "win_layers", None) else list(B.balls[n].layers))
@@ -1890,7 +1893,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     recs = []
     wlaid = set()                                            # issue 258: the lines a kept window laid (not the lanes)
 
-    def attempt(i, w, lines=None, unlay=(), kind=None):
+    def attempt(i, w, lines=None, unlay=(), kind=None, thin=None):
         nonlocal cur
         t0 = time.time()
         balls = product._build_bga(P2, P2.bgas[B.ref], cur["R"])["balls"]
@@ -1929,11 +1932,11 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
             if pre is not None:
                 B._small["balls"], B._small["nodes"] = pre["balls"], pre["nodes"]
         raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False,
-                                    chosen=ch_ if variant == "C" else None, units0=cur["got"][6])
+                                    chosen=ch_ if variant == "C" else None, units0=cur["got"][6], thin=thin)
         if lines_on and raw2 is not None and info.get("short_lanes"):    # issue 258: a lane laid shorter: kept
             r_["lanes_held"] = sorted(info["short_lanes"])
             raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit),
-                                        diag=False, chosen=ch_, units0=cur["got"][6], keep_lanes=r_["lanes_held"])
+                                        diag=False, chosen=ch_, units0=cur["got"][6], keep_lanes=r_["lanes_held"], thin=thin)
         r_.update({k: info.get(k) for k in ("free", "vars", "cons", "integers", "status", "seconds", "released", "moved",
                                             "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed",
                                             "order_rows")})
@@ -1987,7 +1990,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                 if info.get("caps_changed"):
                     rec["caps"]["chosen"], B.cap_fix = list(save_caps[0]), save_caps[1]
                 raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit),
-                                            diag=False, chosen=ch_, units0=cur["got"][6], cell_lim=cell_lim,
+                                            diag=False, chosen=ch_, units0=cur["got"][6], cell_lim=cell_lim, thin=thin,
                                             **({"keep_lanes": r_["lanes_held"]} if r_.get("lanes_held") else {}))
                 if raw2 is None:
                     why0 = "no solution with the cells tightened"
@@ -2099,13 +2102,32 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     return cur["raw"], got
 
 
-def retry_trial(B, n, side, holders, wlaid, sides):
-    """Issue 258: the window that tries line n again: alone (holders empty) its own box (box_of); with holders the
+def widen(B, box, side, g=GROW):
+    """Issue 258: a box g lattice points deeper into the field (away from its rim side) and wider on both flanks."""
+    c0, c1, r0, r1 = box
+    if side == "E":
+        c0 -= g
+    elif side == "W":
+        c1 += g
+    elif side == "N":
+        r1 += g
+    else:
+        r0 -= g
+    if side in ("E", "W"):
+        r0, r1 = r0 - g, r1 + g
+    else:
+        c0, c1 = c0 - g, c1 + g
+    return [max(-1, c0), min(B.ncol, c1), max(-1, r0), min(B.nrow, r1)]
+
+
+def retry_trial(B, n, side, holders, wlaid, sides, g=GROW):
+    """Issue 258: the window that tries line n again: alone (holders empty) its own box (box_of, widened by g: the
+    first pass's box is the narrow one); with holders the
     box holds theirs too: a holder a kept window laid (wlaid) is a line of the window again (to be unlaid first) with
     its lane's points in the box, a lane laid before the windows stays a lane (laid again never shorter) with its
     points in the box, a holder not laid is a line of the window with its own box (sides: {holder: its side}).
     -> (lines, unlay, box)."""
-    lines, unlay, box = [n], [], box_of(B, [n], side)
+    lines, unlay, box = [n], [], widen(B, box_of(B, [n], side), side, g)
 
     def add(c0, c1, r0, r1):
         box[:] = [min(box[0], c0), max(box[1], c1), min(box[2], r0), max(box[3], r1)]
@@ -2137,7 +2159,7 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
         for n in todo:
             if (B._small["balls"].get(n) or {}).get("nodes"):
                 continue                                     # (laid by a retry of another line meanwhile)
-            for kind in ("alone", "holders"):
+            for kind in ("alone", "holders") + (("alone thin", "holders thin") if RETRY_THIN else ()):
                 if spent() > WINDOW_BUDGET:
                     say("windows: budget spent (%.0f of %.0f nominal s)" % (spent(), WINDOW_BUDGET))
                     return
@@ -2147,17 +2169,18 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
                 if not side or n not in best_effort(B, {n: bl_.get(n) or {}}):
                     break
                 hs = []
-                if kind == "holders":
+                if kind.startswith("holders"):
                     bk = blockers(B, cur["raw"], _dec_balls(B, cur["raw"], cur["got"]), n, side)
                     hs = [h for h in bk["holders"] if h != n]
                     if not hs:
                         continue
                 lines, unlay, box = retry_trial(B, n, side, hs, wlaid, {h: _side_of(bl_.get(h)) for h in hs})
-                key = (tuple(lines), tuple(box), len([r for r in recs if r.get("kept")]))
+                key = (tuple(lines), tuple(box), kind.endswith("thin"), len([r for r in recs if r.get("kept")]))
                 if key in tried:
                     continue
                 tried.add(key)
-                r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind)
+                r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind,
+                             thin=True if kind.endswith("thin") else None)
                 if r_.get("kept"):
                     kept_any = True
                     break

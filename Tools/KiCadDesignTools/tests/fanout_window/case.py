@@ -245,10 +245,11 @@ def retry(P, B):
     B._small["balls"]["F2"] = {"layer": "L4", "nodes": [[c, 0] for c in range(0, B.ncol + 1)]}
     lane0 = window.blockers(B, raw, balls, "B1", "E")
     B._small["balls"] = {"F1": {"layer": "L4", "nodes": [[3, 5], [4, 5], [5, 5]]}}
-    lane = window.retry_trial(B, "B1", "E", ["F1"], set(), {})
-    wl = window.retry_trial(B, "B1", "E", ["F1"], {"F1"}, {"F1": "E"})
-    line = window.retry_trial(B, "B1", "E", ["F2"], set(), {"F2": "E"})
-    return {"with": with_, "alone": alone, "lane0": lane0, "lane": lane, "window_laid": wl, "line": line}
+    lane = window.retry_trial(B, "B1", "E", ["F1"], set(), {}, g=0)
+    wl = window.retry_trial(B, "B1", "E", ["F1"], {"F1"}, {"F1": "E"}, g=0)
+    line = window.retry_trial(B, "B1", "E", ["F2"], set(), {"F2": "E"}, g=0)
+    wide = window.retry_trial(B, "B1", "E", [], set(), {})
+    return {"with": with_, "alone": alone, "lane0": lane0, "lane": lane, "window_laid": wl, "line": line, "wide": wide}
 
 
 def main():
