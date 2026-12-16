@@ -200,7 +200,7 @@ feed, then the nearest), each thinned near the ball, then another of its layouts
 (`LANE_ALTS_TRY`, `lanes.swap_layout`), then released; none alone: pairs, then all near; `LANE_TESTS` counts per ball;
 the trail in the lanes record's `yield`. After the parts' back-off the groups without a lane are chosen once more
 (`_refill`: the placing model with every part as it stands, no other part, the lanes in place; kept when the high- and
-low-priority counts lose no ball; record `refill`, product `capacitors.refill`). The windows lay level 2's best-effort
+low-priority counts lose no ball; the lanes record's `refill`, product `small_first.level.lanes.refill`). The windows lay level 2's best-effort
 lanes again like a must lane (kept when the window's lines and the field's 0.2 length do not fall, as before); the
 must lanes stay. A dump folder (`PCB_FANOUT_DUMP`) gets `rounds` before the back-off as before; it now holds the
 layouts (`B._lane_layouts`). Round 2: every best-effort group takes exactly one layout, class width or a thin
@@ -210,7 +210,11 @@ afterwards); the lanes' clearing before parts and the give-way's put-back were t
 follow-up: a lost ball's lanes are first released all at once (the near groups, then those within twice the reach); the
 ball still not out: lanes are not what holds it, nothing more is tried; out: the one-by-one series looks for less, and
 failing that the release counted first stands (not counted again). With `lanes = "choose"` the give-way counts are left
-out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). K343.
+out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). Known limit
+(full run R2, K343): the give-way and the refill judge low-priority balls by the back-off's low-priority count (the
+balls of the parts' area, node-limited, often unproven); it can miss a lane that the low-priority level's own model then
+finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). A trial key
+until the low-priority level can make a best-effort lane give way itself. K343.
 Issue 250, `[caps] repair` (absent: as before; needs `solve = "count"`): the first placing model's back-side part types
 left short after the count and its neighbourhoods get a repair step (R) before the lanes (C) and the cost (B)
 (`model._repair`, skipped when parts are fixed): per short type neighbourhoods round its own candidates (the whole
