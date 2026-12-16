@@ -386,6 +386,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (the others held; the solve with all of them held as well when this one is not
                                      # proven or places fewer, the better kept); "none": every other part held (before)
     backoff_radius = 2.5             # (issue 232 neighbours) ball pitches round the lost ball and each culprit's centre
+    repair = "swap"                  # (issue 250, needs solve = "count") the first placing model's types left short after
+                                     # the count: "insert" each in neighbourhoods round its own candidates (the placed
+                                     # parts near them free, every type no fewer, this one one more); "swap" that, then
+                                     # equal-count swaps (another type gives one up) as starts for the inserts again;
+                                     # "widen" (needs part_gap) that, then the types still short and their competitors
+                                     # with longer candidate lists (cands_max, grounds_max x model.REPAIR_WIDEN) and the
+                                     # repair again. Parts before the lanes; the low-priority via sites never fewer.
+                                     # Absent: as before
     body_gap = 0.30                  # (issue 232 round 3) mm between two bodies (official boards 0.30; JLCPCB's table 0.15 /
                                      # 0.18 for 0201-0402 / 0603 pairs, its guide 0.3); pads still part_gap apart
     body = { "0201" = [0.6, 0.3], "0402" = [1.0, 0.5], "0603" = [1.6, 0.8] }   # (issue 232 round 3) mm, length x width

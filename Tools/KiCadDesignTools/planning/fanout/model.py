@@ -2499,7 +2499,7 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
                no lower (another type may give one up); each new state (the set of parts placed) is a start for the
                inserts again, REPAIR_DEPTH swaps in a row at most
     A part more is kept at once and the short types gone through again from it, the first in turn (the order changes
-    from pass to pass); no (state, type, neighbourhood, kind) is solved twice; all within REPAIR_BUDGET (now(): nominal
+    from pass to pass); no (state, type, parts freed, kind) is solved twice; all within REPAIR_BUDGET (now(): nominal
     seconds with [solve] limit = "nodes"), each solve REPAIR_TIME (class parts.repair). The count's objective decides
     (the weighted parts and the low-priority via sites); the lanes come after (step C). -> best, the record."""
     seed, threads = P.solve["seed"], P.solve["threads"]
@@ -2550,15 +2550,15 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
 
     def attempt(x, t, tag, cen, kind):
         ch = chosen(x)
-        key = (ch, t, tag, kind)
-        if key in tried:
-            return None
-        tried.add(key)
         near = near_of(ch, cen)
         if tag == "type" and len(near) > REPAIR_FREE:
             rec["skipped"] += 1
             return None
-        free = {k for _, k in near[:REPAIR_FREE]}
+        free = frozenset(k for _, k in near[:REPAIR_FREE])
+        key = (ch, t, free, kind)                            # (two neighbourhoods that free the same parts: one)
+        if key in tried:
+            return None
+        tried.add(key)
         c = counts(ch)
         rows = []
         if kind == "insert":
