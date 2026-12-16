@@ -1328,7 +1328,7 @@ def shape(B, g, a):
     return {"edges": dict(edges), "strips": dict(strips), "mm": round(mm, 4), "wide_mm": round(wide, 4)}
 
 
-def choices(planner, record, k=CHOICES, others=()):
+def choices(planner, record, k=CHOICES, others=(), witnesses=False):
     """Issue 247, [solve] lanes = "choose": up to k layouts of each best-effort group for the placing model, each
     searched alone on the plan's required lanes (those still planned; no other best-effort group taken as laid), with
     the guard and the reserved sites, blocks and regions as the plan has them: per layer of its entry, per via corner of
@@ -1351,6 +1351,7 @@ def choices(planner, record, k=CHOICES, others=()):
     laid = {gid: (planner.laid.get(gid, []) if gid in live else []) for gid in planner.laid}
     best = [g for g in planner.groups if not g["must"]]
     cands = {g["id"]: [] for g in best}
+    wit = {g["id"]: [] for g in best}                        # issue 249 round 2: the thin witnesses
     seen = {g["id"]: set() for g in best}
     t0 = time.time()
     for how, PL in [("plan", planner)] + [("parts", x) for x in others]:
@@ -1381,6 +1382,20 @@ def choices(planner, record, k=CHOICES, others=()):
                                          price=round(PL._price(S, g, new), 3))
                                 cands[g["id"]].append(a)
                             PL.avoid = {("node", tuple(q)) for r in new for q in r["nodes"][2:]}
+                        if how == "plan" and witnesses:          # issue 249 round 2: a thin way out from this corner
+                            PL.avoid = None                      # on this layer (the track's own width: no via site
+                            gt = dict(g, width=B.track)          # beside it asked free), a witness only
+                            snap = PL._snapshot(S)
+                            new, _h = PL._group(S, gt)
+                            PL._restore(S, snap)
+                            if new and PL._whole(g, new):
+                                a = _alt(PL, gt, new)
+                                sig = ("w", L, tuple(sorted(a["sites"].items())), tuple(sorted((L_, tuple(sorted(ns))) for L_, ns in a["nodes"].items())))
+                                if sig not in seen[g["id"]]:
+                                    seen[g["id"]].add(sig)
+                                    a.update(shape(B, gt, a), layer=L, how="witness", price=round(PL._price(S, gt, new), 3), witness=True)
+                                    a["wide_mm"] = 0.0
+                                    wit[g["id"]].append(a)
         finally:
             PL.wide_layers, PL.strand_small, PL.layer_only, PL.ban, PL.avoid = False, True, None, {}, None
     out, rec = {}, {}
@@ -1403,9 +1418,20 @@ def choices(planner, record, k=CHOICES, others=()):
             w = max(getattr(B.balls[n], "lane_weight", 1.0) for n in g["balls"])
             for a in pick:
                 a["value"] = round(w * (a["wide_mm"] - DETOUR * (a["mm"] - short)), 4)
-            out[g["id"]] = pick
+        ws = []                                              # issue 249 round 2: the witnesses, per layer in turn
+        by_w = collections.defaultdict(list)
+        for a in sorted(wit[g["id"]], key=lambda a: (a["price"], a["layer"])):
+            by_w[a["layer"]].append(a)
+        while len(ws) < k and any(by_w.values()):
+            for L in sorted(by_w, key=lambda L: B.layers.index(L)):
+                if by_w[L] and len(ws) < k:
+                    ws.append(by_w[L].pop(0))
+        for a in ws:
+            a["value"] = 0.0
+        if pick or ws:
+            out[g["id"]] = pick + ws
         rec[str(g["id"])] = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "width": g["width"], "found": len(cs),
-                             "kept": len(pick), "layers": sorted({a["layer"] for a in pick})}
+                             "kept": len(pick), "layers": sorted({a["layer"] for a in pick}), "witnesses": len(ws)}
     return out, {"groups": rec, "seconds": round(time.time() - t0, 1)}
 
 
@@ -1498,10 +1524,15 @@ def apply_choice(B, groups, fix, record, best, pick, info=None):
     for gid, i in sorted(pick.items()):
         g = groups[gid]
         old = next((x for x in record["groups"] if x["balls"] == g["balls"] and "choice" in x), None)
+        wit_ = best[gid][i] if i is not None and best[gid][i].get("witness") else None
+        if wit_ is not None:                                 # issue 249 round 2: a thin witness only: not pinned, the
+            i = None                                         # ball a track like others (its way exists)
         if old is not None and i is None:                    # issue 249 (refill): a group left as it was
             continue
         gr = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "must": False, "width": g["width"], "lanes": [],
               "choice": i, "candidates": len(best.get(gid) or ())}
+        if wit_ is not None:
+            gr["witness"] = {"layer": wit_["layer"], "sites": sorted(map(list, wit_["sites"].values())), "mm": wit_["mm"]}
         if old is not None:                                  # issue 249 (refill): taken now, the record updated in place
             old.clear()
             old.update(gr, refilled=True)

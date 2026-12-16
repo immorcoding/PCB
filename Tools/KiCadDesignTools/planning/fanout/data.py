@@ -3255,7 +3255,7 @@ NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root doe
 NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
              "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
-             "window": 19.9, "other": 1.0, "parts.lanes": 1.7, "parts.lanes.refill": 1.7}
+             "window": 19.9, "other": 1.0, "parts.lanes": 16.9, "parts.lanes.refill": 1.7}     # parts.lanes: G3, issue 249 (60 solves, 1014 s)
 
 
 def node_secs(cls):

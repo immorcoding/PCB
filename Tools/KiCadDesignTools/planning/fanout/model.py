@@ -1712,7 +1712,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             row.append((ysel[gid, i], 1.0))
             for n in al["sites"]:
                 best_of[n] = gid
-        M.con(row, -INF, 1.0)                                # (none taken: its balls are tracks like others)
+        # (none taken: its balls are tracks like others; issue 249 round 2: with thin witnesses one of them at least, so
+        # that a way out exists beside the lanes, parts and vias)
+        M.con(row, 1.0 if any(al.get("witness") for al in alts) else -INF, 1.0)
     if caps is not None:                                     # issue 76: a capacitor's via-only rail ball takes part;
         # issue 220 (A1): every via-only ball takes part (not only a rail's), with "at least one" when the count without
         # capacitors gave it a via (B._wayout, _caps); (A2) so does each high-priority signal ball that count gave a via site, and
@@ -2017,7 +2019,7 @@ def _lane_parts(M, B, C, cv, items, ysel):
     L = C.layer
     by_w = collections.defaultdict(lambda: collections.defaultdict(list))     # width -> edge -> selectors
     for key, al in sorted(items.items()):
-        w_ = round(max(B.balls[n].width or B.track for n in al["sites"]), 4)
+        w_ = round(B.track if al.get("witness") else max(B.balls[n].width or B.track for n in al["sites"]), 4)
         for e in sorted((al.get("edges") or {}).get(L, ())):
             by_w[w_][e].append(ysel[key])
     if not by_w or getattr(C, "_edge_ctx", None) is None:
@@ -2402,11 +2404,11 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
     while now(P) - t0 < LANE_LNS_BUDGET:
         passes += 1
         x_ = best[0]
-        empty = [gid for gid, ys in groups.items() if not any(x_[y] > 0.5 for y, _ in ys)]
+        empty = [gid for gid, ys in groups.items() if not any(x_[y] > 0.5 and g > 0 for y, g in ys)]     # (a witness: empty)
         empty.sort(key=lambda gid: (-max(g for _, g in groups[gid]), gid))
         better = False
         for gid in empty:
-            if any(best[0][y] > 0.5 for y, _ in groups[gid]):
+            if any(best[0][y] > 0.5 and g > 0 for y, g in groups[gid]):
                 continue
             tries += 1
             better = hood([gid], best[0], gid, "group") or better
@@ -2415,11 +2417,11 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
         # issue 249: clusters: a group still without a layout with every group that meets it and those groups' own
         # neighbours still without one, LANE_CLUSTER groups at most, the parts between them free too
         done = set()
-        for gid in [g for g in empty if not any(best[0][y] > 0.5 for y, _ in groups[g])]:
+        for gid in [g for g in empty if not any(best[0][y] > 0.5 and v > 0 for y, v in groups[g])]:
             if now(P) - t0 >= LANE_LNS_BUDGET:
                 break
             cl = [gid] + sorted(meets[gid], key=lambda h: (-max(g for _, g in groups[h]), h))
-            more = [h2 for h in cl[1:] for h2 in sorted(meets[h]) if h2 not in cl and not any(best[0][y] > 0.5 for y, _ in groups[h2])]
+            more = [h2 for h in cl[1:] for h2 in sorted(meets[h]) if h2 not in cl and not any(best[0][y] > 0.5 and v > 0 for y, v in groups[h2])]
             cl = list(dict.fromkeys(cl + more))[:LANE_CLUSTER]
             key = tuple(sorted(cl))
             if len(cl) < 2 or key in done:
@@ -2429,7 +2431,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
             better = hood(cl, best[0], "+".join(map(str, key)), "cluster") or better
         if not better:
             break
-    rec.update(value=round(val(best[0]), 3), laid=sum(1 for ys in groups.values() if any(best[0][y] > 0.5 for y, _ in ys)),
+    rec.update(value=round(val(best[0]), 3), laid=sum(1 for ys in groups.values() if any(best[0][y] > 0.5 and v > 0 for y, v in ys)),
                groups=len(groups), tries=tries, passes=passes, seconds=round(sum(x.get("seconds", 0) for x in rec["steps"]), 1))
     return best, rec
 
@@ -5436,7 +5438,6 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
     return back
 
 
-GIVE_FUTILE = 6         # issue 249 (lanes = "choose"): parts given for one ball in the last give-way before they come back
 LANE_TESTS = 6          # issue 249: the low-priority counts at most one lost ball may cost the lanes' giving way
 LANE_TESTS_HIGH = 13    # ... the high-priority counts (a few seconds each) at most
 LANE_ALTS_TRY = 1       # ... the other layouts of one group tried before it is given up
@@ -5525,7 +5526,7 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
             busy = {tuple(r_["site"]) for n, r_ in fix["balls"].items() if fix["groups"].get(n) != g and r_.get("site")}
             alts_ = []
             for a in (LL["best"].get(g) or []):
-                if any(tuple(sorted(map(tuple, ns))) in cur for ns in a["nodes"].values()):
+                if a.get("witness") or any(tuple(sorted(map(tuple, ns))) in cur for ns in a["nodes"].values()):
                     continue
                 if set(a["free"]) & sites or {tuple(s_) for s_ in a["sites"].values()} & sites or \
                         any(set(map(tuple, ns)) & feeds for ns in a["nodes"].values()):
@@ -5615,6 +5616,8 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
             continue
         ok = []
         for a in alts:
+            if a.get("witness"):                             # (round 2: a witness is no lane)
+                continue
             vs = {tuple(s_) for s_ in a["sites"].values()}
             if vs & (busy_v | busy_f) or set(a["free"]) & busy_v or any(set(map(tuple, ns)) & nodes.get(L, set()) for L, ns in a["nodes"].items()):
                 continue
@@ -5839,7 +5842,7 @@ def _lanes_first(P, B, share, limit, out):
         if B._small is None:
             B._small = fix
         others = [lanes.Planner(P, B, lows=lows_, demand=demand_c)] if demand_c else []
-        best, crec = lanes.choices(res["planner"], R, P.solve["lane_choices"], others)
+        best, crec = lanes.choices(res["planner"], R, P.solve["lane_choices"], others, witnesses=True)
         crec["parts"] = parts0
         if best:
             if B._lane_alts is None:
@@ -6682,7 +6685,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     take = _take
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
-    lanes_cleared = set()                                    # issue 249: the balls the lanes near them gave way for
     seen_k = {}                                              # (ball, type) -> the last culprit candidate
     unresolved = set()                                       # low-priority balls whose culprit search found none
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
@@ -6732,22 +6734,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 row["budget"] = True                         # out of time: the nearest parts give way below
                 _trace("clock back-off: %.0f s spent at round %d" % (now(P) - t_b, rnd))
             break
-        if P.solve.get("lanes") == "choose" and X not in lanes_cleared and getattr(B, "_lane_layouts", None):
-            # issue 249: lanes before parts: the lanes alone did not bring X back (tried above, undone); they give way
-            # all the same before a part is moved for X (the parts then move with them gone; the refill lays back what
-            # still fits after the back-off)
-            lanes_cleared.add(X)
-            fx_ = B._small
-            near_ = _lane_groups_near(B, fx_, (B.balls[X].c, B.balls[X].r), 2 * LANE_NEAR) if fx_ and fx_.get("free") is not None else []
-            for g in near_:
-                lanes.release(fx_, B._lane_record, g, [X], "before a part is moved for it")
-            if near_:
-                row["lanes_cleared"] = len(near_)
-                raw_t, c_t = assign(P, B, share, set(placed), limit, True, plan)
-                back_ = is_out(raw_t, X) if lost else X in (_low_soft(P, B, share, glim, placed, plan, raw_t or {}, (c_t or {}).get("ties", [])) or set())
-                if back_:                                    # (all of them together brought it back: no part moves)
-                    row["lanes_cleared_back"] = True
-                    continue
         t_r = time.time()
         refs = cap_refs(C, chosen)
         culprit, tests, listed = _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, not lost, counted.get("ties", []), is_out)
@@ -6816,8 +6802,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             dropped.setdefault(t_, []).extend([X] * max(0, n_ - n_now[t_]))
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
-    choose_ = P.solve.get("lanes") == "choose"
-    futile, skip, cleared = collections.defaultdict(list), set(), set()     # issue 249: parts given in vain, lanes cleared
     for which in ("high", "low"):                    # still short after the rounds: give way, nearest first
         while chosen:
             B.cap_fix = cap_fix(C, chosen)
@@ -6830,16 +6814,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 lost = [] if gout is None else sorted(n for n in gbase - gout if n in blame or n in in_pair)
             elif which == "low":
                 lost = []
-            if choose_:                                      # issue 249: GIVE_FUTILE parts for one ball and it is still
-                for X in [n for n in lost if len(futile[n]) >= GIVE_FUTILE]:     # out of reach: they come back, the
-                    chosen = sorted(set(chosen) | set(futile[X]))                # ball is left to the later steps
-                    for k in futile.pop(X):
-                        given.pop(k, None)
-                    skip.add(X)
-                    rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": X, "undone": True})
-                if skip:
-                    B.cap_fix = cap_fix(C, chosen)
-                lost = [n for n in lost if n not in skip]
             if not lost:
                 break
             if which == "high" and _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
@@ -6849,22 +6823,11 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                     P, B, lost, lambda X_: X_ in (_low_soft(P, B, share, glim, placed, plan, raw_c, counted.get("ties", [])) or set()),
                     "a low-priority ball lost with the parts placed", budget=LANE_GIVE_LOW, key="_lane_gave_low", at_once=True):
                 continue
-            if choose_ and lost[0] not in cleared:           # issue 249: lanes before parts, also together with them:
-                cleared.add(lost[0])                         # the best-effort lanes near the ball go first (the refill
-                fx_ = getattr(B, "_small", None) or {}       # lays again whatever still fits afterwards)
-                near_ = _lane_groups_near(B, fx_, (B.balls[lost[0]].c, B.balls[lost[0]].r), 2 * LANE_NEAR) if fx_.get("free") is not None else []
-                for g in near_:
-                    lanes.release(fx_, B._lane_record, g, [lost[0]], "%s ball lost after the rounds, before a part" % which)
-                if near_:
-                    rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0], "lanes": len(near_)})
-                    continue
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
             pool = [j for j in chosen if C.cands[j]["type"] == blame.get(lost[0])] or chosen     # its culprit's type first
             k = min(pool, key=lambda k: (cap_weight(C, k), math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
             chosen = [j for j in chosen if j != k]
             given[k] = lost[0]
-            if choose_:
-                futile[lost[0]].append(k)
             rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0]})
     if P.solve.get("lanes") == "choose" and getattr(B, "_lane_layouts", None):    # issue 249: refill what is left
         B._refill_rec = _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0, banned, want, lows, glim, is_out)
