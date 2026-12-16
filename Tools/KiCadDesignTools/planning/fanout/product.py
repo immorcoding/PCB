@@ -2051,7 +2051,14 @@ def report(P, prod, problems=()):
                     "、".join(r.get("released") or []) or "-", r.get("at02_before", "-"), r.get("at02_after", "-"),
                     "，".join("%s %s" % (k, "、".join(v)) for k, v in (r.get("moved") or {}).items() if v) or "无",
                     "格子轮次 %d，" % len(r["cell_rounds"]) if r.get("cell_rounds") else "", r.get("vars", "-"), r.get("seconds", "-"),
-                    "保留" if r.get("kept") else "不保留：%s" % r.get("why")))
+                    "保留" if r.get("kept") else "不保留：%s" % r.get("why")) +
+                  ("（换框再试：%s）" % r["retry"] if r.get("retry") else ""))
+            if Q.get("thin"):                                # issue 258 (small_window_lines): the thin stretches
+                for n, t in sorted(Q["thin"][1].items()):
+                    w("  %s 细段（窗口后）：%s" % (n, "，".join("%s mm 宽 %s mm" % (v, k) for k, v in sorted(t.items()))))
+            for n, u in sorted((Q.get("unlaid") or {}).items()):     # issue 258: the lines still not laid
+                w("  没铺上的线 %s（%s）：0.2 及以上 %s / %s mm；挡它的：%s" % (
+                    n, u.get("layer") or "无路", u["at02"], u["field"], "，".join(u["blockers"]) or "没找到（另有原因）"))
         if D.get("small_first"):                             # issue 188
             Q = D["small_first"]
             lv = Q.get("level") or {}

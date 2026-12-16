@@ -77,7 +77,8 @@ GROW = 3            # lattice points a window's box may grow on each side to hol
 WINDOW_BUDGET = 900.0   # nominal seconds for all the windows (the first pass and the lines tried again): the solves'
                         # nominal seconds (the virtual clock with limit = "nodes", else the wall clock) and MEASURE_S
 MEASURE_S = 25.0    # nominal seconds per trial's geometry measure and cell check (about what one takes on RK3568)
-RETRY_THIN = False  # a line tried again also with a thin start from its via (after the tries at 0.2 all the way)
+RETRY_THIN = True   # a line tried again also with a thin start from its via (after the tries at 0.2 all the way);
+                    # a line whose thin stretch grows is kept only when its own 0.2 length grows too
 OBSTACLE = 100.0    # blockers(): the price of passing one obstacle (above any detour inside a field)
 
 
@@ -1842,6 +1843,8 @@ def measure(P2, ref, R, caps=None):
     G = geometry.draw_bga(P2, B2, D)
     S = ((G.get("practice") or {}).get("small_first") or {}).get("balls", {})
     at02 = {n: round(sum(v for w_, v in (r.get("widths") or {}).items() if float(w_) >= 0.199), 3) for n, r in S.items()}
+    thin = {n: {w_: round(v, 3) for w_, v in sorted((r.get("widths") or {}).items()) if float(w_) < 0.199 and v > 1e-6}
+            for n, r in S.items()}                           # issue 258: the stretches below 0.2 per line
     T = D["totals"]
     must = [n for n, b in B2.balls.items() if b.kind == "track" and b.must]
     tot_m = sum(sum((S.get(n) or {}).get("widths", {}).values()) for n in must)
@@ -1856,7 +1859,7 @@ def measure(P2, ref, R, caps=None):
             hp["turns"] += sum(1 for i in range(1, len(dd)) if dd[i] != dd[i - 1])
             hp["layers"][d["layer"]] += 1
     hp = {"mm": round(hp["mm"], 2), "turns": hp["turns"], "layers": dict(hp["layers"])}
-    return {"at02": at02, "must_share": round(ok_m / tot_m, 4) if tot_m else 1.0, "hp": hp, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
+    return {"at02": at02, "thin": thin, "must_share": round(ok_m / tot_m, 4) if tot_m else 1.0, "hp": hp, "field": {n: r.get("field_mm", 0.0) for n, r in S.items()}, "findings": len(G.get("problems", [])),
             "not_drawn": len(G.get("not_drawn", [])), "problems": [(p["kind"], p["text"], p.get("pos")) for p in G.get("problems", [])],
             "out": T["out"], "pairs": T.get("pairs"), "low_out": T.get("low_out"),
             "lost": sorted(R.get("lost", []))}
@@ -2023,9 +2026,13 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         near = lambda p_, q_: p_[0] == q_[0] and (p_[2] is None or q_[2] is None or
                                                   math.hypot(p_[2][0] - q_[2][0], p_[2][1] - q_[2][1]) <= NEW_FINDING)
         new_f = [p_ for p_ in m2["problems"] if not any(near(p_, q_) for q_ in m1["problems"])]
-        if lines_on:                                         # issue 258: the field's total decides
+        if lines_on:                                         # issue 258: the field's total decides; no line's thin
+            tl = lambda m, n: sum((m.get("thin") or {}).get(n, {}).values())     # stretch grows without its 0.2
+            grew = sorted(n for n in m2["at02"] if tl(m2, n) > tl(m1, n) + 0.05 and m2["at02"][n] <= m1["at02"].get(n, 0.0) + 1e-6)
             if f2_ <= f1_ + 1e-6:
                 why = "the field's 0.2 length did not rise (%.2f -> %.2f mm)" % (f1_, f2_)
+            elif grew:
+                why = "a thin stretch grew without more 0.2 on its line (%s)" % ", ".join(grew)
         elif after <= before + 1e-9:
             why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
         elif f2_ < f1_ - 1e-9:                               # the paths laid again elsewhere cost more than it gained
@@ -2082,7 +2089,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                 continue
             bk = blockers(B, cur["raw"], dec, n, _side_of(bl_.get(n)), refs)
             unlaid[n] = {"at02": cur["m"]["at02"].get(n, 0.0), "field": cur["m"]["field"].get(n, 0.0), "layer": bk["layer"],
-                         "blockers": bk["obstacles"][:8]}
+                         "blockers": bk["obstacles"][:8], "thin": (cur["m"].get("thin") or {}).get(n) or {}}
             say("line %s not laid (%.2f of %.2f mm at 0.2): %s" % (n, unlaid[n]["at02"], unlaid[n]["field"],
                                                                   ", ".join(unlaid[n]["blockers"]) or "no way to its rim"))
     total = lambda m: sum(m["at02"].values())
@@ -2090,8 +2097,10 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                                 "findings": [first["findings"], cur["m"]["findings"]], "findings_start": first["problems"][:30],
                                 "at02_field": [round(total(first), 3), round(total(cur["m"]), 3)],
                                 "field_mm": [round(sum(first["field"].values()), 3), round(sum(cur["m"]["field"].values()), 3)]})
-    if lines_on:
-        B._small_window.update(jsonable({"unlaid": unlaid, "nominal_s": round(spent(), 1), "budget_s": WINDOW_BUDGET}))
+    if lines_on:                                             # issue 258: per line its stretches below 0.2 (mm per
+        thin_ = lambda m: {n: t for n, t in sorted((m.get("thin") or {}).items()) if t}      # width), before and after
+        B._small_window.update(jsonable({"unlaid": unlaid, "nominal_s": round(spent(), 1), "budget_s": WINDOW_BUDGET,
+                                         "thin": [thin_(first), thin_(cur["m"])]}))
     if frozen:                                               # step 8: the last state kept is the result as it stands
         for n, r in cur["raw"].items():
             if r.get("site"):
