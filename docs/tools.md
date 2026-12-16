@@ -9,10 +9,10 @@
 | 原来的段落 | 现在在 |
 |---|---|
 | 位置、命令（驱动、重活锁、两块旧板） | [manual/build.md](../Tools/KiCadDesignTools/manual/build.md) |
-| 各步和工具的事实 | 各工具的那一页：规则一步 [rules.md](../Tools/KiCadDesignTools/manual/rules.md)，摆位和布局一步 [placement.md](../Tools/KiCadDesignTools/manual/placement.md)，铜皮草图、铜皮一步、核心区供电检查 [copper.md](../Tools/KiCadDesignTools/manual/copper.md)，总线走线、等长预算、补线空间 [routing.md](../Tools/KiCadDesignTools/manual/routing.md)，差分对检查 [pairs.md](../Tools/KiCadDesignTools/manual/pairs.md)，走线一步 [build.md](../Tools/KiCadDesignTools/manual/build.md)，收尾一步 [finishing.md](../Tools/KiCadDesignTools/manual/finishing.md)，发布用图 [views.md](../Tools/KiCadDesignTools/manual/views.md)，原理图 [schematic.md](../Tools/KiCadDesignTools/manual/schematic.md)，线形检查 [analysis.md](../Tools/KiCadDesignTools/manual/analysis.md)，BGA 扇出 [fanout/](../Tools/KiCadDesignTools/manual/fanout/index.md) |
+| 各步和工具的事实 | 各工具的那一页：规则一步 [rules.md](../Tools/KiCadDesignTools/manual/rules.md)，摆位和布局一步 [placement.md](../Tools/KiCadDesignTools/manual/placement.md)，铜皮草图、铜皮一步、核心区供电检查 [copper.md](../Tools/KiCadDesignTools/manual/copper.md)，总线走线、等长预算、补线空间 [routing.md](../Tools/KiCadDesignTools/manual/routing.md)，差分对检查 [pairs.md](../Tools/KiCadDesignTools/manual/pairs.md)，走线一步 [build.md](../Tools/KiCadDesignTools/manual/build.md)，收尾一步 [finishing.md](../Tools/KiCadDesignTools/manual/finishing.md)，发布用图 [views.md](../Tools/KiCadDesignTools/manual/views.md)，原理图 [schematic.md](../Tools/KiCadDesignTools/manual/schematic.md)，线形检查 [analysis.md](../Tools/KiCadDesignTools/manual/metrics.md)，BGA 扇出 [fanout/](../Tools/KiCadDesignTools/manual/fanout/index.md) |
 | 不属于哪个工具的命令（DRC、重新填充、看 HTML、看原理图版面） | [manual/build.md](../Tools/KiCadDesignTools/manual/build.md) |
 | 原理图分页（`schematic/kisch.py`） | [manual/schematic.md](../Tools/KiCadDesignTools/manual/schematic.md) |
-| 指标表的列（PROC-4） | [manual/analysis.md](../Tools/KiCadDesignTools/manual/analysis.md) |
+| 指标表的列（PROC-4） | [manual/metrics.md](../Tools/KiCadDesignTools/manual/metrics.md) |
 | 用 KiCadRoutingTools 时 | [manual/third-party.md](../Tools/KiCadDesignTools/manual/third-party.md) |
 
 ## 主题文件
