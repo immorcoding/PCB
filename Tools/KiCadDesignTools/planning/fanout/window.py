@@ -1374,12 +1374,13 @@ def frozen_got(B, prev_got, prev_balls, out, entries):
             add(L, kc, nd[:i0 + 1], +1)                      # its way up to the box: kept, it enters where it did
             start[n] = list(nd[0])
             entry_in[n] = nd[i0]
-            if i1 + 1 < len(nd):
+            if i1 + 1 < len(nd) and not any(inbox(q) for q in nd[i1 + 1:]):     # (issue 251, as below)
                 tails[L, kc, nd[i1]].append(nd[i1:])
         else:
             for i in range(len(nd) - 1):
                 if inbox(nd[i]) and not inbox(nd[i + 1]):
-                    tails[L, kc, nd[i]].append(nd[i:])
+                    if not any(inbox(q) for q in nd[i + 1:]):    # issue 251: a way out that comes back into the box
+                        tails[L, kc, nd[i]].append(nd[i:])      # is no way out (its inside part is the window's)
                     break
     for n in entries:                                        # the lines laid
         take_out(n)
@@ -1435,6 +1436,12 @@ def frozen_got(B, prev_got, prev_balls, out, entries):
                 flows.setdefault(L, {})[k] = fl
                 sinks.setdefault(L, {})[k] = sl
     units = {L: u for L, u in units.items() if u}
+    for n, e in sorted(entries.items()):                     # issue 251: a laid line's points are its own: no other
+        L, nm = e["layer"], model.small_name(n)              # flow (another line of its net either) passes one
+        mine = {tuple(q) for q in e["nodes"] if not B.rim_sides(L, tuple(q))}
+        for k, fl in (flows.get(L) or {}).items():
+            if k != nm and any(tuple(a) in mine or tuple(b) in mine for a, b, _ in fl):
+                raise ValueError("%s %s: the line of %s shares its lattice points with flow %s" % (L, nm, n, k))
     return flows, sinks, start, list(lost0), own, dict(side0), units, list(crossed0)
 
 
