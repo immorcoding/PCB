@@ -1813,6 +1813,8 @@ CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线", "block"
 
 def _cap_round(r):
     """A round of the capacitors' back-off as the report names it."""
+    if r["round"] == "give" and r.get("undone"):            # issue 249
+        return "为 %s 撤的器件放回（撤了 %d 颗它仍出不去）" % (r["gave"], 3)
     if r["round"] == "give":
         return "撤一颗（让给 %s%s）" % (r["gave"], "，先试过别的位置 %d 个" % r["tried"] if "tried" in r else "")
     if r["round"] == "move":                                 # issue 186

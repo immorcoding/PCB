@@ -5368,6 +5368,7 @@ LANE_REACH = 2           # a lane gives way: its steps within this many lattice 
 LANE_GIVE = 3            # ... the groups tried per ball (thin first, then released, the nearest first)
 LANE_GIVE_TIME = 120.0   # ... seconds of counts in all for the high-priority balls (each ball tried once)
 LANE_LOW_ROUNDS = 3    # ... rounds of the low-priority level with lanes giving way
+LANE_GIVE_HIGH = 600.0  # issue 249 (lanes = "choose"): nominal seconds of high-priority counts for lanes giving way, one by one
 LANE_GIVE_LOW = 900.0  # issue 247 (lanes = "choose"): seconds of low-priority counts in the parts' back-off for lanes giving way
 
 
@@ -5425,6 +5426,8 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
     return back
 
 
+GIVE_FUTILE = 3         # issue 249 (lanes = "choose"): parts given for one ball in the last give-way before they come back
+REFILL_PRUNE = 2        # issue 249: rounds of giving back the refilled groups near a ball the refill cost
 LANE_TESTS = 6          # issue 249: the low-priority counts at most one lost ball may cost the lanes' giving way
 LANE_TESTS_HIGH = 13    # ... the high-priority counts (a few seconds each) at most
 LANE_ALTS_TRY = 1       # ... the other layouts of one group tried before it is given up
@@ -5464,12 +5467,14 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
     LL = B._lane_layouts
     back = []
     st = B.__dict__.setdefault(key, {"tried": set(), "seconds": 0.0})
-    lim = LANE_GIVE_TIME if budget is None else budget
+    lim = LANE_GIVE_HIGH if budget is None else budget
     for X in lost[:LANE_GIVE]:
         b = B.balls[X]
         at = (b.c, b.r)
         near = _lane_groups_near(B, fix, at, LANE_NEAR)
         if not near or X in st["tried"] or st["seconds"] >= lim:
+            if near and X not in st["tried"]:
+                _trace("clock lanes give way: %.0f s spent, %s not tried" % (st["seconds"], X))
             continue
         st["tried"].add(X)
         t_x, w_x = now(P), time.time()
@@ -5617,11 +5622,28 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
     rec.update(laid=names, status=pinfo.get("status"))
     if not pick:
         return rec
-    raw1, c1 = assign(P, B, share, set(placed), limit, True, plan)
-    hi1 = {n for n in want if is_out(raw1, n)}
-    lo1 = _low_soft(P, B, share, glim, placed, plan, raw1 or {}, (c1 or {}).get("ties", [])) if lows else set()
-    lost = sorted((hi0 - hi1) | ((lo0 or set()) - (lo1 or set())))
-    rec.update(high=[len(hi0), len(hi1)], low=[None if lo0 is None else len(lo0), None if lo1 is None else len(lo1)], lost=lost)
+    tries = []
+    for prune in range(REFILL_PRUNE + 1):
+        raw1, c1 = assign(P, B, share, set(placed), limit, True, plan)
+        hi1 = {n for n in want if is_out(raw1, n)}
+        lo1 = _low_soft(P, B, share, glim, placed, plan, raw1 or {}, (c1 or {}).get("ties", [])) if lows else set()
+        lost = sorted((hi0 - hi1) | ((lo0 or set()) - (lo1 or set())))
+        tries.append({"laid": sorted("+".join(LL["groups"][g]["balls"]) for g in pick if g in set(fix["groups"].values())),
+                      "high": [len(hi0), len(hi1)], "low": [None if lo0 is None else len(lo0), None if lo1 is None else len(lo1)], "lost": lost})
+        if raw1 is not None and not lost and not (lo0 is not None and lo1 is None):
+            break
+        if prune == REFILL_PRUNE or raw1 is None:
+            break
+        # the refilled groups near the balls lost given back (the lanes give way first), then counted again
+        drop = set()
+        for X in lost:
+            drop |= {g for g in _lane_groups_near(B, fix, (B.balls[X].c, B.balls[X].r), LANE_NEAR) if g in pick}
+        if not drop:
+            break
+        for g in sorted(drop):
+            lanes.release(fix, R, g, lost[:8], "the refill cost a ball")
+    rec.update(tries=tries, high=tries[-1]["high"], low=tries[-1]["low"], lost=tries[-1]["lost"],
+               laid=tries[-1]["laid"])
     if raw1 is None or lost or (lo0 is not None and lo1 is None):
         for old, new in zip((fix, R), saved):
             old.clear()
@@ -6739,6 +6761,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             dropped.setdefault(t_, []).extend([X] * max(0, n_ - n_now[t_]))
         row["after"] = len(chosen)
         row["seconds"] = round(time.time() - t_r, 1)
+    choose_ = P.solve.get("lanes") == "choose"
+    futile, skip = collections.defaultdict(list), set()     # issue 249: parts given for a ball that never came back
     for which in ("high", "low"):                    # still short after the rounds: give way, nearest first
         while chosen:
             B.cap_fix = cap_fix(C, chosen)
@@ -6751,6 +6775,16 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 lost = [] if gout is None else sorted(n for n in gbase - gout if n in blame or n in in_pair)
             elif which == "low":
                 lost = []
+            if choose_:                                      # issue 249: GIVE_FUTILE parts for one ball and it is still
+                for X in [n for n in lost if len(futile[n]) >= GIVE_FUTILE]:     # out of reach: they come back, the
+                    chosen = sorted(set(chosen) | set(futile[X]))                # ball is left to the later steps
+                    for k in futile.pop(X):
+                        given.pop(k, None)
+                    skip.add(X)
+                    rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": X, "undone": True})
+                if skip:
+                    B.cap_fix = cap_fix(C, chosen)
+                lost = [n for n in lost if n not in skip]
             if not lost:
                 break
             if which == "high" and _lanes_give(P, B, lost, lambda X: is_out(assign(P, B, share, set(placed), limit, True, plan)[0], X),
@@ -6765,6 +6799,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             k = min(pool, key=lambda k: (cap_weight(C, k), math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
             chosen = [j for j in chosen if j != k]
             given[k] = lost[0]
+            if choose_:
+                futile[lost[0]].append(k)
             rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0]})
     if P.solve.get("lanes") == "choose" and getattr(B, "_lane_layouts", None):    # issue 249: refill what is left
         B._refill_rec = _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0, banned, want, lows, glim, is_out)
