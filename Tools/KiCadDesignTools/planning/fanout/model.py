@@ -1709,6 +1709,10 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         for (g1, i1), (g2, i2) in sorted(LA["bad"]):
             M.con([(ysel[g1, i1], 1.0), (ysel[g2, i2], 1.0)], -INF, 1.0)
     LB = (LA or {}).get("best") or {}                        # issue 247: the best-effort groups' layouts, or none
+    M.tie_sites = set()                                      # issue 252: the vias only a group's tie layouts have
+    for alts in list((LA or {}).get("alts", {}).values()) + list(LB.values()):
+        tie_v = {(tuple(s_), B.balls[n_].net) for al in alts if al.get("tie") for n_, s_ in al["sites"].items()}
+        M.tie_sites |= tie_v - {(tuple(s_), B.balls[n_].net) for al in alts if not al.get("tie") for n_, s_ in al["sites"].items()}
     best_of, bsel = {}, {}                                   # ball -> its group; (group, i) -> selector
     for gid, alts in sorted(LB.items()):
         row = []
@@ -2110,7 +2114,10 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
             if len(free) <= nfree:
                 trials.append((t, free, None))
             picked = []
-            for k in sorted(mine, key=lambda k: (C.cands[k]["cost"], k)):
+            ts = getattr(M, "tie_sites", None) or set()     # issue 252: a part on a tie layout's via first (the layout
+            on_tie = lambda k: bool(ts) and C.cands[k]["rail"]["site"] is not None and \
+                (tuple(C.cands[k]["rail"]["site"]), C.types[C.cands[k]["type"]]["rail"]) in ts     # free in the solve)
+            for k in sorted(mine, key=lambda k: (not on_tie(k), C.cands[k]["cost"], k)):
                 if len(picked) >= LNS_PER_TYPE:
                     break
                 if all(hyp(C.cands[k]["centre"], C.cands[j]["centre"]) >= 0.65 for j in picked):
