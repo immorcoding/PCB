@@ -3278,7 +3278,7 @@ NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.
              "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
              "window": 19.9, "other": 1.0, "parts.lanes": 16.9, "parts.lanes.refill": 1.7,     # parts.lanes: G3, issue 249 (60 solves, 1014 s)
-             "parts.repair": 1.7}
+             "parts.repair": 3.6}     # parts.repair: as the parts.lns solves of G4 (92 ended early, 332 s)
 
 
 def node_secs(cls):
