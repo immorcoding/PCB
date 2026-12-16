@@ -2458,7 +2458,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
 
 REPAIR_RADIUS = 3.5     # issue 250: mm, the placed parts this near a neighbourhood's candidates are freed (parts64: C25 in at 3.5)
 REPAIR_FREE = 24        # ... at most so many of them (the nearest); the whole type's neighbourhood only when it frees no more
-REPAIR_WIDER = (5.0, 36)    # ... a neighbourhood the solver proved too tight (no solution at all): once more this wide
+REPAIR_WIDER = (5.0, 36)    # ... an insert the solver proved too tight (no solution at all): once more this wide
 REPAIR_SEEDS = 6        # ... per short type the neighbourhoods round its cheapest candidates at least REPAIR_SEED_GAP apart
 REPAIR_SEED_GAP = 1.3   # ... mm (two pitches at 0.65)
 REPAIR_SPREAD = 0.65    # ... mm: such a neighbourhood's candidates, those this near its seed
@@ -2586,7 +2586,8 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
         rec["solves"] += 1
         steps.append(dict(i_, step="repair %s %s %s%s" % (kind, name(t), tag, " wide" if wide else ""), fixed=len(old)))
         if x_ is None:
-            if i_.get("status") == 2 and not wide:           # proved too tight: once more wider (REPAIR_WIDER)
+            if i_.get("status") == 2 and not wide and kind == "insert":     # proved too tight: once more wider (REPAIR_WIDER;
+                # not a swap: on G4 a wide swap ran into the 300 s safety)
                 rec["wider"] += 1
                 return attempt(x, t, tag, cen, kind, wide=True)
             return None
