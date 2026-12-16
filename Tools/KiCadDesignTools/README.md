@@ -213,8 +213,27 @@ failing that the release counted first stands (not counted again). With `lanes =
 out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). Known limit
 (full run R2, K343): the give-way and the refill judge low-priority balls by the back-off's low-priority count (the
 balls of the parts' area, node-limited, often unproven); it can miss a lane that the low-priority level's own model then
-finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). A trial key
-until the low-priority level can make a best-effort lane give way itself. K343.
+finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). K343.
+Issue 251 (stage 3 of issue 242, the same key): the low-priority level makes a best-effort lane give way itself. In
+its counts (`low_batch`) each kept best-effort lane of one ball is a choice (`lane_ind_spec`, `_lane_ind`): full, thin
+(its lattice points kept, the sites it keeps free not) or released (its ball a track like others that must get out; its
+via site and layer stay as `fixed` holds them, so a part on its via stays as placed); a lane of two balls and the
+required lanes stay as laid. The model is the fixed plan's (checked on R2's dump: the same count in every forced
+state): a kept lane closes its points to other tracks' starts, pair ways and meeting points, its strips by a row of its
+own (the vias beside them as free as with the strip closed), its points' outward vias and the sites under it, at class
+width also the sites beside it and its steps' via limits. The balls first, the lanes' mm a tie-break below one ball
+(`LANE_IND_TOP`, thin `LANE_THIN_PREF`); the choice is applied with `lanes.thin_out` / `release` (record `low_choice`,
+with the balls each change was for). After the level's batches (`_low_level_choose`, the second as `_low_more` gives it)
+a restore pass: each changed lane, the most mm first, back at full (then thin) with the others as they are, kept when a
+count with the level's number held, no objective and every plane via on a low-priority ball's corner free to move has
+a solution (class `low.restore`); then one pass of exchanges (that lane full, a shorter single lane near the same balls
+released); `LANE_RESTORE_COUNTS` (6) counts at most (record `low_restore`). The solve with the costs runs once, after
+it (`_low_tail`). Level 2 no longer makes lanes give way for a low-priority ball: its back-off counts them with the
+best-effort lanes released (`_low_count`), so a part moves only for a ball that stays in without them. The refill runs
+once after level 3 (`_refill3`: every ball pinned where level 3 left it). The windows' hand-over (`window.frozen_got`)
+takes no old way out of the box that comes back into it and refuses a laid line whose points another flow passes (R2:
+R22 through U22's line). With `unknown = "go"` the product names where an unproven low-priority count ran
+(`capacitors.low.at`). Benchmark `tests/fanout_choose` (`choice`, `states`, `handover`); K345.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the

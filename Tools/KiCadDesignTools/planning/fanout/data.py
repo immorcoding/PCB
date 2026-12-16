@@ -49,7 +49,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # every layer of its entry, each via corner, a way that avoids the parts' sites
                                      # too) and the placing model with the parts takes one of them or none: the parts'
                                      # weighted count first, then the class-width length, then the costs; what it
-                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part)
+                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part;
+                                     # issue 251: a low-priority ball only in the low-priority level, whose count
+                                     # keeps each best-effort lane full, thin or released, then gives back what it can)
     lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
