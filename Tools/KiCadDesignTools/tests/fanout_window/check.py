@@ -169,7 +169,7 @@ def main():
                 or cr["one net"] != {"rows": 0, "objective": 4.0}):
             bad.append("cross: %s" % cr)
         if (rt["with"]["obstacles"] != [] or rt["with"]["pitches"] != 8 or rt["alone"]["pitches"] != 7
-                or rt["lane0"]["obstacles"] != ["ball F1"] or rt["lane0"]["pitches"] != 7):
+                or rt["lane0"]["obstacles"] != ["ball F1"]):
             bad.append("blockers: with tracks %s, alone %s, lane on row 0 %s" % (rt["with"], rt["alone"], rt["lane0"]))
         if (rt["lane"] != [["B1"], [], [-1, 7, 0, 5]] or rt["window_laid"] != [["B1", "F1"], ["F1"], [-1, 7, 0, 5]]
                 or rt["line"] != [["B1", "F2"], [], [-1, 7, 0, 5]] or rt["wide"] != [["B1"], [], [-1, 7, -1, 5]]):

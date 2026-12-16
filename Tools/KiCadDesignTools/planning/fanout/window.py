@@ -1896,7 +1896,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     recs = []
     wlaid = set()                                            # issue 258: the lines a kept window laid (not the lanes)
 
-    def attempt(i, w, lines=None, unlay=(), kind=None, thin=None):
+    def attempt(i, w, lines=None, unlay=(), kind=None, thin=None, force=()):
         nonlocal cur
         t0 = time.time()
         balls = product._build_bga(P2, P2.bgas[B.ref], cur["R"])["balls"]
@@ -1935,11 +1935,11 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
             if pre is not None:
                 B._small["balls"], B._small["nodes"] = pre["balls"], pre["nodes"]
         raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit), diag=False,
-                                    chosen=ch_ if variant == "C" else None, units0=cur["got"][6], thin=thin)
+                                    chosen=ch_ if variant == "C" else None, units0=cur["got"][6], thin=thin, force=force)
         if lines_on and raw2 is not None and info.get("short_lanes"):    # issue 258: a lane laid shorter: kept
             r_["lanes_held"] = sorted(info["short_lanes"])
             raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit),
-                                        diag=False, chosen=ch_, units0=cur["got"][6], keep_lanes=r_["lanes_held"], thin=thin)
+                                        diag=False, chosen=ch_, units0=cur["got"][6], keep_lanes=r_["lanes_held"], thin=thin, force=force)
         r_.update({k: info.get(k) for k in ("free", "vars", "cons", "integers", "status", "seconds", "released", "moved",
                                             "freed_sites", "new_sites", "turns", "at02_model_mm", "step7", "caps_changed",
                                             "order_rows")})
@@ -1993,7 +1993,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                 if info.get("caps_changed"):
                     rec["caps"]["chosen"], B.cap_fix = list(save_caps[0]), save_caps[1]
                 raw2, entries, info = solve(P, B, cur["raw"], ties, balls, w, variant=variant, limit=min(300.0, limit),
-                                            diag=False, chosen=ch_, units0=cur["got"][6], cell_lim=cell_lim, thin=thin,
+                                            diag=False, chosen=ch_, units0=cur["got"][6], cell_lim=cell_lim, thin=thin, force=force,
                                             **({"keep_lanes": r_["lanes_held"]} if r_.get("lanes_held") else {}))
                 if raw2 is None:
                     why0 = "no solution with the cells tightened"
@@ -2189,7 +2189,7 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
                     continue
                 tried.add(key)
                 r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind,
-                             thin=True if kind.endswith("thin") else None)
+                             thin=True if kind.endswith("thin") else None, force=(n,))     # (the line tried is laid)
                 if r_.get("kept"):
                     kept_any = True
                     break

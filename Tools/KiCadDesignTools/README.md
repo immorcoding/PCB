@@ -145,6 +145,18 @@ cells inside the box whose bends do not fit (`model.cell_jams`) are tightened an
 0 / 1 "via here" of one net, and one ball on it but a join on one via as the assignment made it (`join = "ball"`;
 issue 240: two balls of one net without a join no longer share a site in the window; `[share]` is the plane nets' and
 does not apply there). Benchmark `tests/fanout_window`.
+Issue 258 (`[solve] small_window_lines = true`, with `"C"` and `small_window_frozen`; absent: as before): no two window
+tracks of different flows cross at one lattice point (rows in the window model, `window._cross_rows`; two released lines
+of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
+stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane
+laid before the windows may be laid again in a window, never shorter; a window is kept only when the 0.2 length of the
+whole field rises (all small supplies, not its lines alone) and no line's thin stretch grows without its own 0.2
+growing. After the first pass every line not laid is tried again, most missing first: alone in a widened box, then with
+the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays a lane),
+then the same two with a thin start from the via (`RETRY_THIN`; the geometry step widens the rest); all windows share
+`WINDOW_BUDGET` nominal seconds (the virtual clock with `limit = "nodes"` plus `MEASURE_S` per measure). The product's
+`small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
+body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
