@@ -4886,6 +4886,8 @@ def cap_result(P, B, C, rec, raw):
     if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
         out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
         out["yield_pairs"] = dict(C.yield_pairs)             # issue 220 (B): the no-good pairs the placing model had
+    if "repair" in rec:                                      # issue 250: the first placing model's repair
+        out["repair"] = rec["repair"]
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))

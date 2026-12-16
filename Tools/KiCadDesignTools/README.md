@@ -211,6 +211,23 @@ follow-up: a lost ball's lanes are first released all at once (the near groups, 
 ball still not out: lanes are not what holds it, nothing more is tried; out: the one-by-one series looks for less, and
 failing that the release counted first stands (not counted again). With `lanes = "choose"` the give-way counts are left
 out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). K343.
+Issue 250, `[caps] repair` (absent: as before; needs `solve = "count"`): the first placing model's back-side part types
+left short after the count and its neighbourhoods get a repair step (R) before the lanes (C) and the cost (B)
+(`model._repair`, skipped when parts are fixed): per short type neighbourhoods round its own candidates (the whole
+type's when it frees at most `REPAIR_FREE` placed parts, then round its cheapest candidates `REPAIR_SEED_GAP` apart),
+the placed parts within `REPAIR_RADIUS` mm free (the nearest `REPAIR_FREE`), the others held, supply vias, low-priority
+via sites and lane layouts free as in the count. `"insert"`: every type at least as many as now, this one one more, the
+low-priority via sites no fewer (temporary rows, `_add_rows` / `_drop_rows`). `"swap"`: when none goes in, the same
+neighbourhoods with the weighted count held instead (another type may give one up); each new set of parts is a start
+for the inserts again (`REPAIR_DEPTH` swaps in a row), the short types' order turns from pass to pass, no (set of parts,
+type, parts freed, kind) solved twice. `"widen"` (needs `part_gap`): `_first_place` solves the count and its repair
+first (`place(stage="count")`: no lanes, no cost, the lanes' layouts left undecided), widens the types still short and
+the types of the placed parts whose squares meet their candidates (`caps.widen(C, t, wide)`: step 1's `cands_max` and
+`grounds_max` times `REPAIR_WIDEN`, positions it has not made twice; new candidates at most `REPAIR_WIDEN_MAX` times the
+build's), then the placing model again from that count (`stage="settled"`: no neighbourhood search (L) again; the repair
+with the new candidates, the lanes, the cost). Solve class `parts.repair` (`REPAIR_TIME` each, `REPAIR_BUDGET` in all,
+nominal with `limit = "nodes"`). Record: `capacitors.repair` (the inserts and swaps; with widen the count's, the
+widening and the settled model's), `capacitors.widened`. Benchmark `tests/fanout_missing`; K344.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the

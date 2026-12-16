@@ -1117,6 +1117,8 @@ def cap_records(P, B, C, balls, by_site):
         out["near_block"] = C["near_block"]
     if "bound" in C:                                         # issue 186: [caps] solve = "count"
         out["bound"] = C["bound"]
+    if "repair" in C:                                        # issue 250: [caps] repair's record
+        out["repair"] = C["repair"]
     if P.caps["gap"]:                                        # issue 186, third round: pad centre to its via centre
         pv = sorted(math.hypot(r[k]["box"]["centre"][0] - r[k]["via"][0], r[k]["box"]["centre"][1] - r[k]["via"][1])
                     for r in placed for k in ("rail_pad", "gnd_pad") if r[k]["via"])
