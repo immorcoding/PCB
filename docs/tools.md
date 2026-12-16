@@ -89,7 +89,7 @@
 - K45 KiCad 10 板文件里的走线圆弧 · [kicad-files](tools/kicad-files.md)
 - K46 RTE-7 的“半径 0.25”和数据线“腿中心距 0.3”不能同时成立 · [routing](tools/routing.md)
 - K47 腿间距 0.5（半径 0.25）时摆幅 0.5–0.605 画不出 · [routing](tools/routing.md)
-- K48 `Bundle.slot(free=…)` 让位的折线要离下一个拐角够远 · [routing](tools/routing.md)
+- K48 `Bundle.slot` 的 `free` 让位：折线要离下一个拐角够远 · [routing](tools/routing.md)
 - K49 蛇形和线束的线距 · [routing](tools/routing.md)
 - K50 挪了器件之后，压在新焊盘上的旧走线会被 pcbnew 改成那个焊盘的网络 · [kicad-files](tools/kicad-files.md)
 - K51 没有组认领的铜不会被重建，也不会被清掉 · [layout-finish](tools/layout-finish.md)
