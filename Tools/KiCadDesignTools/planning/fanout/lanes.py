@@ -1440,6 +1440,55 @@ def choice_rows(items):
     return cliques, sorted(pairs)
 
 
+def _put(B, g, fix, a, gid):
+    """Issue 247 / 249: layout a of group g (id gid) into fix (B._small) as a required lane is; a ball on a layer of its
+    entry beyond prefer gets that layer."""
+    for r in a["lanes"]:
+        o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
+        fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"],
+                                   "wide": list(r["wide"])}
+        fix["nodes"][L] |= {tuple(q) for q in nd}
+        if o["kind"] == "ball":
+            fix["balls"][o["joiner"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": None, "thin": None,
+                                         "join": o["lead"], "join_kind": "ball"}
+            fix["on_lead"].add(o["joiner"])
+        elif o["kind"] == "via":
+            fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
+                                         "join": o["lead"], "join_kind": "via"}
+            fix["strips"][L].add(tuple(o["strip"]))
+        fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
+        for n in (o["lead"], o["joiner"]):
+            if n:
+                fix["groups"][n] = gid
+                if L not in B.balls[n].layers:               # a layer of its entry beyond prefer
+                    B.balls[n].layers = list(B.balls[n].layers) + [L]
+
+
+def swap_layout(B, groups, fix, record, gid, a, by, why):
+    """Issue 249: a best-effort group's lanes in the plan replaced by its layout a (another of its candidates), in place:
+    its lattice points, strips and free sites out as `release` gives them back, a's in; the record's group gets a's
+    lanes and "swapped". -> the group's balls."""
+    g = groups[gid]
+    gr = next(x for x in record["groups"] if x["balls"] == g["balls"] and "choice" in x)
+    balls = sorted(n for n, k in fix["groups"].items() if k == gid)
+    for n in balls:
+        r = fix["balls"].pop(n)
+        fix["on_lead"].discard(n)
+        if r.get("nodes"):
+            fix["nodes"][r["layer"]] -= {tuple(q) for q in r["nodes"]}
+        del fix["groups"][n]
+    for ln in gr["lanes"]:
+        fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
+        if ln.get("joiner_site"):
+            fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+    _put(B, g, fix, a, gid)
+    gr["lanes"] = [dict(x) for x in a["recs"]]
+    gr.update(layer=a["layer"], how=a["how"], value=a.get("value"), wide_mm=a["wide_mm"], mm=a["mm"])
+    gr.setdefault("swapped", []).append({"by": by, "why": why, "layer": a["layer"], "sites": sorted(map(list, a["sites"].values()))})
+    _refree(fix, record)
+    return balls
+
+
 def apply_choice(B, groups, fix, record, best, pick, info=None):
     """Issue 247: the best-effort layouts the placing model took (pick: {group id: index or None}) put into the plan as
     the required lanes are (fix: B._small, record: the product's lanes record), in place; a ball whose lane runs on a
@@ -1448,32 +1497,22 @@ def apply_choice(B, groups, fix, record, best, pick, info=None):
     and its lanes. -> (fix, record)."""
     for gid, i in sorted(pick.items()):
         g = groups[gid]
+        old = next((x for x in record["groups"] if x["balls"] == g["balls"] and "choice" in x), None)
+        if old is not None and i is None:                    # issue 249 (refill): a group left as it was
+            continue
         gr = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "must": False, "width": g["width"], "lanes": [],
               "choice": i, "candidates": len(best.get(gid) or ())}
+        if old is not None:                                  # issue 249 (refill): taken now, the record updated in place
+            old.clear()
+            old.update(gr, refilled=True)
+            gr = old
         if i is not None:
             a = best[gid][i]
-            for r in a["lanes"]:
-                o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
-                fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"],
-                                           "wide": list(r["wide"])}
-                fix["nodes"][L] |= {tuple(q) for q in nd}
-                if o["kind"] == "ball":
-                    fix["balls"][o["joiner"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": None, "thin": None,
-                                                 "join": o["lead"], "join_kind": "ball"}
-                    fix["on_lead"].add(o["joiner"])
-                elif o["kind"] == "via":
-                    fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
-                                                 "join": o["lead"], "join_kind": "via"}
-                    fix["strips"][L].add(tuple(o["strip"]))
-                fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
-                for n in (o["lead"], o["joiner"]):
-                    if n:
-                        fix["groups"][n] = gid
-                        if L not in B.balls[n].layers:       # a layer of its entry beyond prefer
-                            B.balls[n].layers = list(B.balls[n].layers) + [L]
+            _put(B, g, fix, a, gid)
             gr["lanes"] = [dict(x) for x in a["recs"]]
             gr.update(layer=a["layer"], how=a["how"], value=a["value"], wide_mm=a["wide_mm"], mm=a["mm"])
-        record["groups"].append(gr)
+        if old is None:
+            record["groups"].append(gr)
     _refree(fix, record)
     mm = [0.0, 0.0]
     for gr in record["groups"]:

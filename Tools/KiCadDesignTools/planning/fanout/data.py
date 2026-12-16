@@ -3242,7 +3242,8 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
              "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.6, "least": 0.0,
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
-             "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0}
+             "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
+             "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0}     # issue 249 (lanes = "choose")
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
@@ -3254,7 +3255,7 @@ NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root doe
 NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
              "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
-             "window": 19.9, "other": 1.0}
+             "window": 19.9, "other": 1.0, "parts.lanes": 1.7, "parts.lanes.refill": 1.7}
 
 
 def node_secs(cls):
