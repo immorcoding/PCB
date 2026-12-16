@@ -1918,7 +1918,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
     pick = {}
-    if LA is not None and x is not None and stage != "count":     # issue 229: the layouts chosen; the plan follows them
+    if LA is not None and x is not None and "count" not in (stage or "").split():     # issue 229: the layouts chosen; the plan follows them
         pick = {gid: next(i for i in range(len(alts)) if x[ysel[gid, i]] > 0.5) for gid, alts in LA["alts"].items()}
         PL_ = types.SimpleNamespace(B=B, groups=LA["groups"])
         B._small, B._lane_record = lanes.apply_alts(PL_, LA["fix"], LA["record"], LA["alts"], pick)
@@ -2181,7 +2181,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False, stage=No
     with nothing fixed: _repair, the types left short. (B) that count held, the
     objective as issue 76 had it (cap less each one's cost); when B finds nothing in time (P) the same cost is solved
     in squares of POLISH_WINDOW, the capacitors outside fixed, each better one kept.
-    stage (issue 250): "count" returns after (R), "settled" leaves (L) out (place's docstring).
+    stage (issue 250): "count" returns after (R), "settled" leaves (L) out (place's docstring; "settled count" both: replays).
     -> x, info (as Lp.solve: the parts' seconds added up; "caps_count", "caps_bound", "caps_proven", "caps_steps")."""
     seed, threads = P.solve["seed"], P.solve["threads"]
     cost_obj = list(M.obj)
@@ -2267,13 +2267,13 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False, stage=No
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
         best = (xa, ia)
-    if best is not None and C is not None and stage != "settled":     # (L) the types left short, their neighbourhood freed
+    if best is not None and C is not None and "settled" not in (stage or "").split():     # (L) the types left short, their neighbourhood freed
         best = _neighbourhood(M, C, cv, keys, best, v_of, fixed_solve, limit, fix)
     rrec = None
     if best is not None and C is not None and P.caps.get("repair") and not fix:     # (R) issue 250
         best, rrec = _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of)
     top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
-    if stage == "count":                                     # issue 250: the count (and its repair) alone
+    if "count" in (stage or "").split():                                     # issue 250: the count (and its repair) alone
         M.obj = cost_obj
         for v, lb in saved.items():
             M.lb[v] = lb
