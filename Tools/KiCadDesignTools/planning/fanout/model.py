@@ -4639,7 +4639,8 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
             for better in (("full", "thin") if states[gid] == "released" else ("full",)):
                 if counts[0] >= LANE_RESTORE_COUNTS:
                     break
-                st_ = dict(states, **{gid: better})
+                st_ = dict(states)
+                st_[gid] = better
                 (r_, trial), i_ = fits(st_)
                 rest["tries"].append({"ball": spec0[gid]["ball"], "to": better, "fits": r_ is not None,
                                       "status": i_.get("status"), "seconds": i_.get("seconds")})
@@ -4656,7 +4657,8 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
             for o in others:
                 if counts[0] >= LANE_RESTORE_COUNTS:
                     break
-                st_ = dict(states, **{gid: "full", o: "released"})
+                st_ = dict(states)
+                st_[gid], st_[o] = "full", "released"
                 (r_, trial), i_ = fits(st_)
                 rest["tries"].append({"ball": spec0[gid]["ball"], "to": "full", "against": spec0[o]["ball"],
                                       "fits": r_ is not None, "status": i_.get("status"), "seconds": i_.get("seconds")})
