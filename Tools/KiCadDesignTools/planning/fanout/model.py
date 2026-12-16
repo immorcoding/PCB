@@ -5469,11 +5469,14 @@ def _lane_order(B, fix, X, near):
 
 
 def _lanes_yield(P, B, lost, test, why, budget, key):
-    """Issue 249 (lanes = "choose"): a lost ball X with best-effort lanes near it: each group alone in the cheap order
-    (_lane_order): its steps near X thin, then another of its layouts that keeps clear of X's sites and points
-    (LANE_ALTS_TRY), then released; none alone: two at a time (the first LANE_PAIRS), then every near group; at most
-    LANE_TESTS counts per ball, within the budget; kept when `test(X)` has it out, else undone. Each ball's trail in the
-    record's "yield". -> the balls brought back."""
+    """Issue 249 (lanes = "choose"): a lost ball X with best-effort lanes near it. First every near group released at
+    once (and, that not enough, every group within twice the reach): X still not out, lanes are not what holds it and
+    nothing more is tried (full run follow-up: four low-priority balls spent six counts each on that answer). Out: each
+    group alone in the cheap order (_lane_order): its steps near X thin, then another of its layouts that keeps clear of
+    X's sites and points (LANE_ALTS_TRY), then released; none alone: two at a time (the first LANE_PAIRS); none of these:
+    the release that brought it out stands (not counted again: the same state, the same answer). At most LANE_TESTS
+    counts per ball, within the budget; kept when `test(X)` has it out, else undone. Each ball's trail in the record's
+    "yield". -> the balls brought back."""
     fix, R = B._small, B._lane_record
     LL = B._lane_layouts
     back = []
@@ -5493,7 +5496,6 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
         trail, n_ = [], [0]
         cap = LANE_TESTS_HIGH if key == "_lane_gave" else LANE_TESTS
         wide = _lane_groups_near(B, fix, at, 2 * LANE_NEAR)
-        last = (1 if len(order) > 1 else 0) + (1 if len(wide) > len(order) else 0)     # (counts kept for all at once)
         saved = copy.deepcopy((fix, R))
         lay_saved = {n: list(B.balls[n].layers) for n in B.balls if B.balls[n].small}
 
@@ -5508,10 +5510,24 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
             trail.append({"try": what, "groups": ["+".join(sorted(n for n, k in saved[0]["groups"].items() if k == g)) for g in gs], "back": ok_})
             return ok_
         ok, how = False, None
+        # full run follow-up (fix 1): the widest releases first, one count each; X not out with them: lanes do not hold it
+        good = None                                          # (the state a release brought X out with, its name)
+        for gs, what in [(order, "released all near")] + \
+                ([(wide, "released all within %d" % (2 * LANE_NEAR))] if len(wide) > len(order) else []):
+            for g in gs:
+                lanes.release(fix, R, g, [X], why)
+            hit = tried(what, gs)
+            if hit:
+                good = (copy.deepcopy((fix, R)), {n: list(B.balls[n].layers) for n in lay_saved}, what)
+            undo(saved)
+            if hit:
+                break
+        if good is not None and good[2] != "released all near":     # (only the wide one: nothing nearer alone can do)
+            order = []
         sites = {tuple(s_) for s_ in b.sites}
         feeds = {q for L in B.layers if L != B.pad_layer for s_ in b.sites for q in B.feed(L, s_)}
-        for g in order:
-            if ok or n_[0] >= cap - last or st["seconds"] + (now(P) - t_x) >= lim:
+        for g in order if good is not None else ():
+            if ok or n_[0] >= cap or st["seconds"] + (now(P) - t_x) >= lim:
                 break
             snap = copy.deepcopy((fix, R))
             if lanes.thin_out(fix, R, g, at, LANE_REACH, [X], why) and tried("thin", [g]):
@@ -5537,24 +5553,24 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
                     continue
                 alts_.append(a)
             for a in alts_[:LANE_ALTS_TRY]:
-                if n_[0] >= cap - last:
+                if n_[0] >= cap:
                     break
                 lanes.swap_layout(B, LL["groups"], fix, R, g, a, [X], why)
                 if tried("another layout", [g]):
                     ok, how = True, "another layout"
                     break
                 undo(snap)
-            if ok or n_[0] >= cap - last:
+            if ok or n_[0] >= cap or len(order) == 1:       # (one group alone: its release is the one counted first)
                 break
             lanes.release(fix, R, g, [X], why)
             if tried("released", [g]):
                 ok, how = True, "released alone"
                 break
             undo(snap)
-        if not ok and n_[0] < cap - last:
+        if not ok and good is not None and n_[0] < cap:
             for i, g in enumerate(order[:LANE_PAIRS]):
                 for h in order[i + 1:LANE_PAIRS]:
-                    if ok or n_[0] >= cap - last:
+                    if ok or n_[0] >= cap or len(order) == 2:     # (two near: both released is the one counted first)
                         break
                     snap = copy.deepcopy((fix, R))
                     lanes.release(fix, R, g, [X], why)
@@ -5563,19 +5579,11 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
                         ok, how = True, "released two"
                     else:
                         undo(snap)
-        if not ok and n_[0] < cap and len(order) > 1:
-            snap = copy.deepcopy((fix, R))
-            for g in order:
-                lanes.release(fix, R, g, [X], why)
-            if tried("released all near", order):
-                ok, how = True, "released all near"
-            else:
-                undo(snap)
-        if not ok and n_[0] < cap and len(wide) > len(order):  # the last resort: every lane within twice the reach
-            for g in wide:
-                lanes.release(fix, R, g, [X], why)
-            if tried("released all within %d" % (2 * LANE_NEAR), wide):
-                ok, how = True, "released all within %d" % (2 * LANE_NEAR)
+        if not ok and good is not None:                      # nothing smaller did: the release counted first stands
+            undo(good[0])
+            for n, ls in good[1].items():
+                B.balls[n].layers = list(ls)
+            ok, how = True, good[2]
         if ok:
             back.append(X)
         else:
@@ -6692,6 +6700,12 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
     t_b = now(P) if local else t0                            # (issue 245: now(), t0 from _caps: nominal with "nodes")
+    # issue 249 (fix 1): with lanes = "choose" the lanes' give-way counts have their own budgets (LANE_GIVE_HIGH /
+    # LANE_GIVE_LOW) and are not charged to the parts' rounds (on the G4 dump four low-priority balls' 225 s each used
+    # up LOCAL_BUDGET and no parts round ran)
+    lane_s = (lambda: sum(B.__dict__.get(k_, {}).get("seconds", 0.0) for k_ in ("_lane_gave", "_lane_gave_low"))) \
+        if P.solve.get("lanes") == "choose" else (lambda: 0.0)
+    l_b = lane_s()
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
@@ -6730,10 +6744,11 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 if rnd < P.caps["rounds"]:
                     continue
         X = lost[0] if lost else (glost[0] if glost else None)
-        if X is None or rnd == P.caps["rounds"] or now(P) - t_b >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
+        spent = now(P) - t_b - (lane_s() - l_b)
+        if X is None or rnd == P.caps["rounds"] or spent >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
-                _trace("clock back-off: %.0f s spent at round %d" % (now(P) - t_b, rnd))
+                _trace("clock back-off: %.0f s spent at round %d" % (spent, rnd))
             break
         t_r = time.time()
         refs = cap_refs(C, chosen)
