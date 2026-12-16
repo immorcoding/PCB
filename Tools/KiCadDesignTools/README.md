@@ -203,7 +203,10 @@ the trail in the lanes record's `yield`. After the parts' back-off the groups wi
 low-priority counts lose no ball; record `refill`, product `capacitors.refill`). The windows lay level 2's best-effort
 lanes again like a must lane (kept when the window's lines and the field's 0.2 length do not fall, as before); the
 must lanes stay. A dump folder (`PCB_FANOUT_DUMP`) gets `rounds` before the back-off as before; it now holds the
-layouts (`B._lane_layouts`). K342.
+layouts (`B._lane_layouts`). Round 2: every best-effort group takes exactly one layout, class width or a thin
+witness (`lanes.choices(witnesses=True)`: per layer and corner the track's own width, no free site asked; its points
+exclusive, parts closing its edges on the parts' layer and vias on its points kept off; no length earned; not pinned
+afterwards); the lanes' clearing before parts and the give-way's put-back were taken out again. K342.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
