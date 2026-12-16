@@ -2458,6 +2458,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
 
 REPAIR_RADIUS = 3.5     # issue 250: mm, the placed parts this near a neighbourhood's candidates are freed (parts64: C25 in at 3.5)
 REPAIR_FREE = 24        # ... at most so many of them (the nearest); the whole type's neighbourhood only when it frees no more
+REPAIR_WIDER = (5.0, 36)    # ... a neighbourhood the solver proved too tight (no solution at all): once more this wide
 REPAIR_SEEDS = 6        # ... per short type the neighbourhoods round its cheapest candidates at least REPAIR_SEED_GAP apart
 REPAIR_SEED_GAP = 1.3   # ... mm (two pitches at 0.65)
 REPAIR_SPREAD = 0.65    # ... mm: such a neighbourhood's candidates, those this near its seed
@@ -2544,17 +2545,19 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
             return []
         pts = np.array([xy[k] for k in ks])
         d = np.min(np.hypot(pts[:, None, 0] - cen[None, :, 0], pts[:, None, 1] - cen[None, :, 1]), axis=1)
-        return sorted((float(d[i]), k) for i, k in enumerate(ks) if d[i] <= REPAIR_RADIUS)
+        return sorted((float(d[i]), k) for i, k in enumerate(ks) if d[i] <= REPAIR_WIDER[0])
     tried = set()
-    rec = {"mode": mode, "solves": 0, "inserted": [], "swaps": [], "skipped": 0}
+    rec = {"mode": mode, "solves": 0, "inserted": [], "swaps": [], "skipped": 0, "wider": 0}
+    state = lambda ch: frozenset(counts(ch).items())        # a swap's new state: the parts per type (not their places)
 
-    def attempt(x, t, tag, cen, kind):
+    def attempt(x, t, tag, cen, kind, wide=False):
         ch = chosen(x)
-        near = near_of(ch, cen)
-        if tag == "type" and len(near) > REPAIR_FREE:
+        radius, most = REPAIR_WIDER if wide else (REPAIR_RADIUS, REPAIR_FREE)
+        near = [(d, k) for d, k in near_of(ch, cen) if d <= radius]
+        if tag == "type" and len(near) > most:
             rec["skipped"] += 1
             return None
-        free = frozenset(k for _, k in near[:REPAIR_FREE])
+        free = frozenset(k for _, k in near[:most])
         key = (ch, t, free, kind)                            # (two neighbourhoods that free the same parts: one)
         if key in tried:
             return None
@@ -2581,8 +2584,11 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
             for v, lb in old.items():
                 M.lb[v] = lb
         rec["solves"] += 1
-        steps.append(dict(i_, step="repair %s %s %s" % (kind, name(t), tag), fixed=len(old)))
+        steps.append(dict(i_, step="repair %s %s %s%s" % (kind, name(t), tag, " wide" if wide else ""), fixed=len(old)))
         if x_ is None:
+            if i_.get("status") == 2 and not wide:           # proved too tight: once more wider (REPAIR_WIDER)
+                rec["wider"] += 1
+                return attempt(x, t, tag, cen, kind, wide=True)
             return None
         c2 = counts(chosen(x_))
         ok = c2[t] > c[t] and h_n(x_) >= h_n(x) and (all(c2[u] >= c[u] for u in c) if kind == "insert" else
@@ -2591,7 +2597,7 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
     late = lambda: now(P) - t0 >= REPAIR_BUDGET
     ch0 = chosen(best[0])
     rec["start"] = {"parts": len(ch0), "short": [name(t) for t in short(ch0)]}
-    frontier, seen, depth, turn = [best[0]], {ch0}, 0, 0
+    frontier, seen, depth, turn = [best[0]], {state(ch0)}, 0, 0
     while not late():
         gain = None
         for kind in ("insert", "swap"):
@@ -2610,8 +2616,8 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
                             continue
                         if v_of(x2) > v_of(best[0]) + 1e-6:
                             gain = (x2, t, tag, kind)
-                        elif kind == "swap" and chosen(x2) not in seen:
-                            seen.add(chosen(x2))
+                        elif kind == "swap" and state(chosen(x2)) not in seen:
+                            seen.add(state(chosen(x2)))
                             nxt.append(x2)
                             rec["swaps"].append({"type": name(t), "at": tag, "out": sorted(name(u) for u in set(short(chosen(x2))) - set(short(chosen(x)))),
                                                  "parts": len(chosen(x2))})
@@ -2631,7 +2637,7 @@ def _repair(M, P, C, cv, keys, best, wk, hold, limit, steps, cgap, v_of):
         if gain is not None:
             best = (gain[0], best[1])
             ch = chosen(best[0])
-            seen.add(ch)
+            seen.add(state(ch))
             frontier, depth = [best[0]], 0
             rec["inserted"].append({"type": name(gain[1]), "at": gain[2], "kind": gain[3], "parts": len(ch)})
             continue
