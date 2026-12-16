@@ -1281,6 +1281,12 @@ def alternatives(planner, record, k=ALTS):
         if g.get("tie") and len(alts[0]["joiners"]) == 1:   # issue 252, [solve] join_tie: the tie layouts, each ball
             alts += tie_layouts(planner, S, g, seen, thin_max=alts[0]["thin_mm"])     # in turn the joiner on each site
         out[gid] = alts
+    return out, bad_pairs(out)
+
+
+def bad_pairs(out):
+    """Issue 229: {((g, i), (h, j))}: two layouts of two groups that cannot both be taken (a via site in common, one's
+    via on a site the other keeps free, one lattice point of one layer in common); only pairs with a later layout."""
     bad = set()
     keys = [(gid, i) for gid in sorted(out) for i in range(len(out[gid]))]
     for x in range(len(keys)):
@@ -1292,7 +1298,7 @@ def alternatives(planner, record, k=ALTS):
             sa, sb = set(a["sites"].values()), set(b["sites"].values())
             if sa & sb or sa & b["free"] or sb & a["free"] or any(a["nodes"].get(L, set()) & ns for L, ns in b["nodes"].items()):
                 bad.add((keys[x], keys[y]))
-    return out, bad
+    return bad
 
 
 TIE_ALTS = 8          # issue 252: tie layouts per group at most (each ball in turn the joiner, each of its corners)
@@ -1498,10 +1504,7 @@ def choices(planner, record, k=CHOICES, others=(), witnesses=False):
                                     a["wide_mm"] = 0.0
                                     wit[g["id"]].append(a)
                     if g.get("tie"):                         # issue 252, [solve] join_tie: the tie layouts on L
-                        PL.layer_only, PL.avoid, PL.ban = L, None, dict(off)
-                        for a in tie_layouts(PL, S, g, seen[g["id"]], layer=L):
-                            a.update(shape(B, g, a), layer=L, how=how + " (tie)", price=round(PL._price(S, g, a["lanes"]), 3))
-                            cands[g["id"]].append(a)
+                        cands[g["id"]] += tie_choices(PL, S, g, L, seen[g["id"]], how)
         finally:
             PL.wide_layers, PL.strand_small, PL.layer_only, PL.ban, PL.avoid = False, True, None, {}, None
     out, rec = {}, {}
@@ -1520,21 +1523,9 @@ def choices(planner, record, k=CHOICES, others=(), witnesses=False):
             by_l = collections.defaultdict(list, {L_: v for L_, v in by_l.items() if v})
             if not by_l:
                 break
-        if ties:
-            by_t = collections.defaultdict(list)
-            for a in sorted(ties, key=lambda a: (a["price"], a["layer"], a["how"])):
-                by_t[a["layer"]].append(a)
-            n_t = 0
-            while n_t < TIE_ALTS and any(by_t.values()):
-                for L in sorted(by_t, key=lambda L: B.layers.index(L)):
-                    if by_t[L] and n_t < TIE_ALTS:
-                        pick.append(by_t[L].pop(0))
-                        n_t += 1
+        pick += pick_ties(B, ties)
         if pick:
-            short = min(a["mm"] for a in pick)
-            w = max(getattr(B.balls[n], "lane_weight", 1.0) for n in g["balls"])
-            for a in pick:
-                a["value"] = round(w * (a["wide_mm"] - DETOUR * (a["mm"] - short)), 4)
+            revalue(B, g, pick)
         ws = []                                              # issue 249 round 2: the witnesses, per layer in turn
         by_w = collections.defaultdict(list)
         for a in sorted(wit[g["id"]], key=lambda a: (a["price"], a["layer"])):
@@ -1552,6 +1543,40 @@ def choices(planner, record, k=CHOICES, others=(), witnesses=False):
         if ties:                                             # issue 252
             rec[str(g["id"])]["ties"] = {"found": len(ties), "kept": sum(1 for a in pick if a.get("tie"))}
     return out, {"groups": rec, "seconds": round(time.time() - t0, 1)}
+
+
+def tie_choices(PL, S, g, L, seen, how="plan"):
+    """Issue 252: a best-effort group's tie layouts on layer L for the choices (lanes.tie_layouts with the choices'
+    off-corner sites banned), each with shape(), "layer", "how" and "price" as the others. -> [layout]."""
+    B = PL.B
+    PL.layer_only, PL.avoid = L, None
+    PL.ban = {n: {x for x in B.balls[n].sites if len(x) != 2} for n in g["balls"]}
+    out = []
+    for a in tie_layouts(PL, S, g, seen, layer=L):
+        a.update(shape(B, g, a), layer=L, how=how + " (tie)", price=round(PL._price(S, g, a["lanes"]), 3))
+        out.append(a)
+    return out
+
+
+def pick_ties(B, ties):
+    """Issue 252: of a group's tie layouts up to TIE_ALTS, per layer in turn the cheapest first (beside the k others)."""
+    by_t, out = collections.defaultdict(list), []
+    for a in sorted(ties, key=lambda a: (a["price"], a["layer"], a["how"])):
+        by_t[a["layer"]].append(a)
+    while len(out) < TIE_ALTS and any(by_t.values()):
+        for L in sorted(by_t, key=lambda L: B.layers.index(L)):
+            if by_t[L] and len(out) < TIE_ALTS:
+                out.append(by_t[L].pop(0))
+    return out
+
+
+def revalue(B, g, pick):
+    """Issue 247: what the placing model earns for each of a group's layouts: the entry's weight times its class-width
+    mm less DETOUR times its mm beyond the group's shortest."""
+    short = min(a["mm"] for a in pick)
+    w = max(getattr(B.balls[n], "lane_weight", 1.0) for n in g["balls"])
+    for a in pick:
+        a["value"] = round(w * (a["wide_mm"] - DETOUR * (a["mm"] - short)), 4)
 
 
 def choice_rows(items):

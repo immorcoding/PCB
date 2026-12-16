@@ -1201,9 +1201,11 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
     # factor); a core rail's (plane net's) 0603 is drawn to the edge of its rail's ball field, not its centre. "far": as
     # before (issue 229: cap_far by package, the smallest nearest)
     m_s, far_xy = 1.0, rail_xy
-    if cp.get("order", "size") == "size":
-        hit = data.pkg_keys(parts.SIZE_STUB, c0["lib"])
-        m_s = max(parts.SIZE_STUB[k] for k in hit) if hit else 1.0
+    order = cp.get("order", "size")
+    if order == "size" or isinstance(order, dict):          # issue 252: a table, the supply reach's weight per package
+        tbl = order if isinstance(order, dict) else parts.SIZE_STUB      # (the small parts' { "0201" = 4, "0402" = 2,
+        hit = data.pkg_keys(tbl, c0["lib"])                              # "0603" = 1 }: the smallest nearest its via)
+        m_s = max(tbl[k] for k in hit) if hit else float(tbl.get("default", 1.0))
         far_k = 1.0
         core = any(b.net == c0["rail"] and b.kind == "plane" for b in B.balls.values())
         if is0603 and core:

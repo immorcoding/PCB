@@ -3201,8 +3201,13 @@ def _caps_table(fan_path, t):
             raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
     if not isinstance(d["diagonal_sites"], bool) and d["diagonal_sites"] != "diagonal":     # issue 232
         raise FanError("%s: [caps] diagonal_sites = %r (true, false or \"diagonal\")" % (fan_path, d["diagonal_sites"]))
-    if d["order"] not in ("size", "far"):                   # issue 232 round 3
-        raise FanError("%s: [caps] order = %r (\"size\" or \"far\")" % (fan_path, d["order"]))
+    if isinstance(d["order"], dict):                         # issue 252: the supply reach's weight per package
+        if not d["order"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["order"].items()):
+            raise FanError("%s: [caps] order = %r ({ \"<package>\" = weight > 0 }: the supply reach's weight per package, "
+                           "the dearest nearest its via; keys as in angles)" % (fan_path, d["order"]))
+        d["order"] = {k: float(v) for k, v in d["order"].items()}
+    elif d["order"] not in ("size", "far"):                 # issue 232 round 3
+        raise FanError("%s: [caps] order = %r (\"size\", \"far\" or a table per package)" % (fan_path, d["order"]))
     if not num(d["crt_margin"]) or d["crt_margin"] < 0:
         raise FanError("%s: [caps] crt_margin = %r (mm >= 0)" % (fan_path, d["crt_margin"]))
     if d["best_effort"] not in ("cost", "ban"):              # issue 232 round 3
