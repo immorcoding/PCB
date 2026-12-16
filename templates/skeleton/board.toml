@@ -2,9 +2,10 @@
 #   D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build templates/skeleton <step>
 # Made by `build init` (its default template folder): the structure and the keys, no content. Every key a step needs has a
 # commented line below saying what it is; fill it in (remove the "# ") when the stage that decides it is done. A step
-# whose keys are still missing lists them and runs nothing ("step <name>: missing ..."). Every key is described in
-# Tools/KiCadDesignTools/README.md (and the docstring of the tool that reads it); templates/demo_board is a board with
-# every file filled in (a test piece of the tool chain, not a design to copy from).
+# whose keys are still missing lists them and runs nothing ("step <name>: missing ..."). Every key is described on the
+# manual page of the tool that reads it (Tools/KiCadDesignTools/manual/, rule numbers in values.md) and in its
+# docstring; templates/demo_board is a board with every file filled in (a test piece of the tool chain, not a design
+# to copy from).
 # Coordinates are local mm (board-file mm - [board] origin), x right, y down. Paths are relative to this folder. The
 # design file is DESIGN.md (its table 本板取值 is checked against these files by project.spec_check, the layout
 # step's first command).

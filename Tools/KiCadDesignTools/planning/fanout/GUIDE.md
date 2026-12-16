@@ -1,6 +1,6 @@
 # BGA 扇出求解器使用说明（草案）
 
-状态：草案，跟着 [#242](https://github.com/immorcoding/PCB/issues/242) 更新，标了“待定”的等第 3、4 段和器件全上（#251、#252）做完再改。写的是**怎么用、按什么顺序用**；每个键的含义在 `data.py` 开头，逐项历史在工具 README，踩过的坑在 `docs/tools.md`（K 编号）。
+状态：草案，跟着 [#242](https://github.com/immorcoding/PCB/issues/242) 更新，标了“待定”的等第 3、4 段和器件全上（#251、#252）做完再改。写的是**怎么用、按什么顺序用**；每个键的含义在 `data.py` 开头，各步的用法和设置在手册 [manual/fanout/](../../manual/fanout/index.md)，踩过的坑在 [docs/tools.md](../../../../docs/tools.md)（K 编号）；逐项历史在票和 git 里。
 
 ## 1. 它管什么
 

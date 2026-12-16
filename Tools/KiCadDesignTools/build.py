@@ -920,7 +920,7 @@ def preflight(cfg, steps):
         print("step %s: missing %s" % (s, "; ".join(m)))
     if bad:
         print("nothing run: fill these in (the skeleton templates/skeleton has a line on each key; the keys in "
-              "Tools/KiCadDesignTools/README.md), then run the step again")
+              "the manual page of each step's tools, Tools/KiCadDesignTools/manual/), then run the step again")
     return not bad
 
 
