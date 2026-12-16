@@ -191,7 +191,9 @@ way, route_time, the cost squares, the lazy rows' rounds) reads `model.now(P)`: 
 solve advances by its nominal seconds (its limit at the node limit, else its class's mean time on the RK3568 copy,
 `data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class whose
 root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
-mostly ended at their seconds; least then goes square by square), K339.
+mostly ended at their seconds; least then goes square by square), K339. Issue 243's level 1 (`levels = "three"`) solves in
+classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's): `l1.cost` 0
+(its root alone takes about 415 s of its 360; the count stands, as it did with the seconds).
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays (`FANOUT_SOLVE_DUMP_CLASS`: and every solve of a class). Benchmark `tests/fanout_nodes`.
 Issue 246, `[solve] unit_nodes = "hard"` (absent: as before, byte for byte): the levels' models get the paths step's
 rule for a pair unit. A pair track's lone way (from its start node to the node where the unit forms) is crossed by any
