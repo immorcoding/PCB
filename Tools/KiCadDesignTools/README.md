@@ -206,7 +206,11 @@ must lanes stay. A dump folder (`PCB_FANOUT_DUMP`) gets `rounds` before the back
 layouts (`B._lane_layouts`). Round 2: every best-effort group takes exactly one layout, class width or a thin
 witness (`lanes.choices(witnesses=True)`: per layer and corner the track's own width, no free site asked; its points
 exclusive, parts closing its edges on the parts' layer and vias on its points kept off; no length earned; not pinned
-afterwards); the lanes' clearing before parts and the give-way's put-back were taken out again. K342.
+afterwards); the lanes' clearing before parts and the give-way's put-back were taken out again. K342. Full-run
+follow-up: a lost ball's lanes are first released all at once (the near groups, then those within twice the reach); the
+ball still not out: lanes are not what holds it, nothing more is tried; out: the one-by-one series looks for less, and
+failing that the release counted first stands (not counted again). With `lanes = "choose"` the give-way counts are left
+out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). K343.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
