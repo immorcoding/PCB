@@ -3253,6 +3253,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             ex[n].append(var)
         for n in sorted(fixed["need"]):
             M.con([(var, 1.0) for var in ex.get(n, [])], 1.0, INF)
+    if fixed is not None and fixed.get("low_floor") is not None:      # issue 251 (the lanes' restore pass): at least
+        M.con([(var, 1.0) for var in sorted(_low_vars(B, t, z))], float(fixed["low_floor"]), INF)    # this many out
     if floor:                                                # issue 188 "after_count": the high-priority balls' count kept
         gv = _low_vars(B, t, z)
         M.con([(var, 1.0) for var in list(t.values()) + list(z.values()) + list(o.values()) if var not in gv], float(floor["high"]), INF)
@@ -3267,12 +3269,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
     if ph_room:                                              # issue 226: the room itself (whole tracks), the count above it
         gap = 0.5
-    if LI and ind.get("hold") is not None:                   # issue 251: the lanes' solve: the count held, the lanes'
-        M.obj = [0.0] * len(M.obj)                           # class-width mm (thin LANE_THIN_PREF) the objective
-        for gid, (f_, h_, r_) in LI.items():
-            M.obj[f_], M.obj[h_] = -ind["spec"][gid]["value"], -LANE_THIN_PREF
-        M.con([(var, 1.0) for var in sorted(_low_vars(B, t, z))], float(ind["hold"]), INF)
-        gap = LANE_IND_GAP
+    if fixed is not None and fixed.get("zero"):              # issue 251: a question of feasibility (no objective)
+        M.obj = [0.0] * len(M.obj)
     if least is not None:                                    # issue 167: the low-priority second solve
         lay = least["layer"]
         low_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "low"]
@@ -4545,9 +4543,149 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     return out
 
 
+LANE_RESTORE_COUNTS = 6  # issue 251: the counts the lanes' restore pass (and its exchanges) may take at most
+
+
+def _lane_states(B, snap, spec, states, by=None):
+    """Issue 251: the plan (fix, record) of snapshot `snap` (deep copies) with each best-effort group of spec at its state
+    ("full": as in the snapshot, "thin": lanes.thin_out all the way, "released": lanes.release); the plan's free sites
+    only lose those the changed groups alone kept (_free_less). by: {gid: balls} for the record. -> (fix, record)."""
+    fix, R = copy.deepcopy(snap[0]), copy.deepcopy(snap[1])
+    free0 = {tuple(s_) for s_ in fix["free"]}
+    why = "the low-priority level's choice (issue 251)"
+    gone = set()
+    for gid, st in sorted(states.items()):
+        if st == "thin":
+            lanes.thin_out(fix, R, gid, None, LANE_REACH, (by or {}).get(gid, []), why)
+            gone |= spec[gid]["beside"]
+        elif st == "released":
+            lanes.release(fix, R, gid, (by or {}).get(gid, []), why)
+            gone |= spec[gid]["beside"] | spec[gid]["under"]
+    fix["free"] = _free_less(free0, gone, {tuple(s_) for s_ in fix["free"]})
+    R["free"] = sorted((list(s_) for s_ in fix["free"]), key=lambda s_: (len(s_), s_))
+    return fix, R
+
+
+def _states_now(B, spec):
+    """Issue 251: each group of spec as the plan has it now: "released" (not planned), "thin" (no step at class width
+    left), else "full"."""
+    fix = B._small
+    out = {}
+    for gid, g in spec.items():
+        r = fix["balls"].get(g["ball"])
+        if r is None or fix["groups"].get(g["ball"]) != gid:
+            out[gid] = "released"
+        elif any(g["fix"].get("wide") or ()) and not any(r.get("wide") or ()):
+            out[gid] = "thin"
+        else:
+            out[gid] = "full"
+    return out
+
+
+def _low_level_choose(P, B, raw_high, rec, kept, limit):
+    """Issue 251 (lanes = "choose"): the low-priority level with the best-effort lanes as choices of its counts (low_batch,
+    finish = False), a second batch as _low_more has it, then the restore pass: each lane the counts thinned or released,
+    the most mm first, back at its next better state (full, then thin) with every other lane as it is, kept when a count
+    with the last batch's freedom (its plane vias that may move), a hard row "at least the level's number out" and no
+    objective (a question of feasibility, class low.restore) has a solution; then, while one is still not full, one pass
+    of exchanges (that lane full, one other single lane near the same balls released, kept when the mm rise at the same
+    count); LANE_RESTORE_COUNTS counts at most. The solve with the costs (_low_tail) runs once, after it."""
+    lows = [n for n, b in B.balls.items() if b.kind == "low"]
+    n_of = lambda r_: sum(1 for n in lows if ((r_ or {}).get(n) or {}).get("layer"))
+    snap = copy.deepcopy((B._small, B._lane_record))
+    spec0, _ = lane_ind_spec(B, *copy.deepcopy(snap))
+    _, ctx = low_batch(P, B, raw_high, rec, kept, limit, finish=False)
+    view = lambda c: (dict(raw_high, **{n: c["raw2"][n] for n in lows if ((c["raw2"] or {}).get(n) or {}).get("layer")}),
+                      {"out": n_of(c["raw2"]), "of": len(lows), "room": {"move": dict(c["move"])}})
+    more = _low_more(P, B, raw_high, *view(ctx))
+    again = None
+    if more:                                             # (issue 211 round 4: once more with the plane vias at the corners)
+        snap1 = copy.deepcopy((B._small, B._lane_record))
+        _, ctx2 = low_batch(P, B, raw_high, rec, kept, limit, more, finish=False)
+        again = {"more": more, "out": [n_of(ctx["raw2"]), n_of(ctx2["raw2"])]}
+        if n_of(ctx2["raw2"]) > n_of(ctx["raw2"]):
+            ctx = ctx2
+        else:
+            B._small, B._lane_record = snap1
+    target = n_of(ctx["raw2"])
+    R_now = B._lane_record
+    states = _states_now(B, spec0)
+    by = {}
+    for rc in R_now.get("low_choice", []):
+        for c in rc.get("changes", []):
+            gid = next((g for g, x in spec0.items() if x["ball"] == c["ball"]), None)
+            if gid is not None:
+                by[gid] = c["for"]
+    rest = {"target": target, "before": {spec0[g]["ball"]: st for g, st in sorted(states.items()) if st != "full"},
+            "tries": []}
+    counts = [0]
+    fixed_t = dict(ctx["fixed"], low_floor=target, zero=True)
+    raw_best = ctx["raw2"]
+
+    def fits(st_):
+        """One count with the lanes at st_: (raw or None)."""
+        counts[0] += 1
+        keep = B._small, B._lane_record
+        B._small, B._lane_record = _lane_states(B, snap, spec0, st_, by)
+        try:
+            r_, i_ = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed_t, step="restore")
+        finally:
+            trial = B._small, B._lane_record
+            B._small, B._lane_record = keep
+        ok_ = r_ is not None and n_of(r_) >= target
+        return (r_, trial) if ok_ else (None, None), i_
+    if target and ctx["raw2"] is not None:
+        for gid in sorted((g for g, st in states.items() if st != "full"), key=lambda g: (-spec0[g]["value"], g)):
+            for better in (("full", "thin") if states[gid] == "released" else ("full",)):
+                if counts[0] >= LANE_RESTORE_COUNTS:
+                    break
+                st_ = dict(states, **{gid: better})
+                (r_, trial), i_ = fits(st_)
+                rest["tries"].append({"ball": spec0[gid]["ball"], "to": better, "fits": r_ is not None,
+                                      "status": i_.get("status"), "seconds": i_.get("seconds")})
+                if r_ is not None:
+                    states, raw_best = st_, r_
+                    B._small, B._lane_record = trial
+                    break
+        for gid in sorted((g for g, st in states.items() if st != "full"), key=lambda g: (-spec0[g]["value"], g)):
+            near = set().union(*[{(B.balls[n].c, B.balls[n].r)} for n in by.get(gid, [])]) if by.get(gid) else set()
+            pts = lambda g: set().union(*spec0[g]["nodes"].values())
+            others = sorted((o for o, st in states.items() if st == "full" and o != gid and spec0[o]["value"] < spec0[gid]["value"]
+                             and near and min(max(abs(q[0] - p[0]), abs(q[1] - p[1])) for q in pts(o) for p in near) <= LANE_NEAR),
+                            key=lambda o: (spec0[o]["value"], o))
+            for o in others:
+                if counts[0] >= LANE_RESTORE_COUNTS:
+                    break
+                st_ = dict(states, **{gid: "full", o: "released"})
+                (r_, trial), i_ = fits(st_)
+                rest["tries"].append({"ball": spec0[gid]["ball"], "to": "full", "against": spec0[o]["ball"],
+                                      "fits": r_ is not None, "status": i_.get("status"), "seconds": i_.get("seconds")})
+                if r_ is not None:
+                    by.setdefault(o, by.get(gid, []))
+                    states, raw_best = st_, r_
+                    B._small, B._lane_record = trial
+                    break
+    if rest["tries"]:                                    # the record of the choices survives the rebuilt plan
+        B._lane_record["low_choice"] = list(R_now.get("low_choice", []))
+    rest.update(after={spec0[g]["ball"]: st for g, st in sorted(states.items()) if st != "full"}, counts=counts[0],
+                kept_mm=round(sum(spec0[g]["value"] for g, st in states.items() if st == "full"), 3))
+    B._lane_record.setdefault("low_restore", []).append(rest)
+    _say("lanes restored after the low-priority level: %s" % rest)
+    if raw_best is not ctx["raw2"]:                      # the last count that fitted: the low-priority balls where it has them
+        ctx["raw2"] = raw_best
+    raw, level2 = _low_tail(P, B, **ctx)
+    if again is not None:
+        level2["again"] = again
+    level2["restore"] = rest
+    return raw, level2
+
+
 def _low_level(P, B, raw_high, rec, kept, limit):
     """The low-priority level on raw_high (issue 156 and its later rounds; _solve_bga's low_level, a function of its own
     for the replays of issue 246). -> raw, level2."""
+    fx_ = getattr(B, "_small", None)
+    if P.solve.get("lanes") == "choose" and fx_ and fx_.get("free") is not None and getattr(B, "_lane_record", None) is not None:
+        return _low_level_choose(P, B, raw_high, rec, kept, limit)          # issue 251
     raw, level2 = low_batch(P, B, raw_high, rec, kept, limit)
     more = _low_more(P, B, raw_high, raw, level2)
     if more:                                             # issue 211 round 4: once more with the plane vias at the
@@ -4557,8 +4695,6 @@ def _low_level(P, B, raw_high, rec, kept, limit):
             raw, level2 = raw2_, level2_
         else:
             level2["again"] = level2_["again"]
-    if P.solve.get("lanes") == "choose":                 # issue 251: the count chose the best-effort lanes itself
-        return raw, level2
     if getattr(B, "_small", None) and level2["out"] < level2["of"]:
         level2["small"] = _small_blockers(P, B, raw, rec, kept, limit)      # issue 188: which small supply holds them
     R_ = getattr(B, "_lane_record", None)
@@ -4938,9 +5074,8 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
                               for _, e in sorted(vp.items(), key=lambda kv: (-kv[1]["free"], len(kv[1]["parts"]) + len(kv[1]["vias"]), str(kv[0])))]
 
 
-LANE_THIN_PREF = 0.3    # issue 251: what a best-effort lane kept thin is worth in the lanes' solve (mm), against released
+LANE_THIN_PREF = 0.3    # issue 251: what a best-effort lane kept thin is worth in the count's tie-break (mm), against released
 LANE_IND_TOP = 0.4      # ... the most all lanes' gains add up to in the low-priority count (one ball is 1: the count first)
-LANE_IND_GAP = 0.25     # ... the lanes' solve's absolute gap (mm): below LANE_THIN_PREF, so thin and released differ
 
 
 def lane_ind_spec(B, fix, record):
@@ -5078,28 +5213,13 @@ def _lanes_for(B, spec, gid, raw):
 
 
 def _lanes_choose_low(P, B, spec, base, rec, kept, limit, fixed, raw2, info):
-    """Issue 251 (lanes = "choose"): after the low-priority count with the lanes' choice (B._lane_ind, its out N), the
-    lanes' solve: the same model with at least N low-priority balls out, the lanes' class-width mm (thin
-    LANE_THIN_PREF) as the objective (class low.lanes); its state (else the count's) applied to the plan with
-    lanes.thin_out / lanes.release, each change recorded with the balls it was for. -> raw2 (the lanes' solve's when
-    taken), the record."""
+    """Issue 251 (lanes = "choose"): the low-priority count's choice of the best-effort lanes (B._lane_ind: who has to give
+    way, the lanes' mm a tie-break below one ball) applied to the plan with lanes.thin_out / lanes.release, each change
+    recorded with the balls it was for (_low_level's restore pass may take changes back). -> raw2, the record."""
     lows = [n for n, b in B.balls.items() if b.kind == "low"]
     n_out = sum(1 for n in lows if (raw2 or {}).get(n, {}).get("layer"))
     state = dict(info.get("lanes_state") or {})
-    recd = {"groups": len(spec), "count": {"out": n_out, "state": dict(state)}}
-    fix0 = B._small
-    B._small, B._lane_ind = base, {"spec": spec, "count": False, "hold": n_out}
-    try:
-        raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, step="lanes")
-    finally:
-        B._small, B._lane_ind = fix0, None
-    recd["solve"] = {"status": info3.get("status"), "seconds": info3.get("seconds"), "objective": info3.get("objective"),
-                     "bound": info3.get("bound")}
-    if raw3 is not None and sum(1 for n in lows if (raw3.get(n) or {}).get("layer")) >= n_out and info3.get("lanes_state"):
-        raw2, state = raw3, dict(info3["lanes_state"])
-        recd["taken"] = "lanes"
-    else:
-        recd["taken"] = "count"
+    recd = {"groups": len(spec), "count": {"out": n_out, "state": dict(state)}, "taken": "count"}
     fix, R = B._small, B._lane_record
     free0 = {tuple(s_) for s_ in fix["free"]}
     changes = []
@@ -5127,7 +5247,7 @@ def _lanes_choose_low(P, B, spec, base, rec, kept, limit, fixed, raw2, info):
     return raw2, recd
 
 
-def low_batch(P, B, raw, rec, kept, limit, more=()):
+def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
     """Issue 156, the second level: every high-priority ball keeps the via site and layer (and every tie) the first level gave
     it, a ball it left stays left; its path may move in the strips. The low-priority balls take what is left, counted only
     (no cost of theirs, none of the high-priority balls' counts again): as many out as can be. -> raw with the low-priority balls
@@ -5175,8 +5295,16 @@ def low_batch(P, B, raw, rec, kept, limit, more=()):
         if ind is not None:
             B._small, B._lane_ind = fix0, None
     lane_rec = None
-    if ind is not None and raw2 is not None:             # issue 251: the lanes' solve, the state applied to B._small
+    if ind is not None and raw2 is not None:             # issue 251: the count's choice applied to B._small
         raw2, lane_rec = _lanes_choose_low(P, B, ind[0], ind[1], rec, kept, limit, fixed, raw2, info)
+    ctx = dict(raw=raw, rec=rec, kept=kept, limit=limit, lows=lows, fixed=fixed, move=move, starved=starved, raw2=raw2,
+               info=info, retry=retry, high=high, lane_rec=lane_rec)
+    return _low_tail(P, B, **ctx) if finish else (None, ctx)     # (issue 251: finish = False: the count only, for _low_level)
+
+
+def _low_tail(P, B, raw, rec, kept, limit, lows, fixed, move, starved, raw2, info, retry, high, lane_rec):
+    """low_batch after its count (raw2, info): the record, then the solve with the costs (least), the ties, the
+    corridors' room (issue 251: split off, so that _low_level runs it once, after the lanes' restore pass)."""
     out = dict(raw)
     got = 0
     if raw2 is not None:
