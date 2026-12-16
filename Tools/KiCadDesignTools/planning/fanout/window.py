@@ -310,7 +310,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             if net_ != b.net and pb["region"].contains(B.via_xy(s), pb["margin"]):     # cuts it (full run: VDD_LOGIC)
                 return False
         return True
-    M = model.Lp()
+    M = model.Lp(P, "window")                                # issue 245: the solve class
     tag, tags = ["balls"], []                                # a debugging aid: each row's block (diagnose())
     _con = M.con
 
@@ -1909,6 +1909,6 @@ def diagnose(M, tags, P, limit=30.0):
         for i, tt in enumerate(tags):
             if tt == t:
                 M2.lo[i], M2.hi[i] = -INF, INF
-        x, si = M2.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6)
+        x, si = M2.solve(limit, P.solve["seed"], P.solve["threads"], 1e-6, step="diagnose")
         out[t] = si["status"]
     return out

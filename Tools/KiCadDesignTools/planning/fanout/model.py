@@ -242,10 +242,33 @@ INF = float("inf")
 SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
 
 
+# issue 245: the virtual clock ([solve] limit = "nodes": the nominal seconds of every solve so far), the solves the time
+# safety stopped and FANOUT_SOLVE_DUMP's counter live in data: the worker runs this module as __main__ and window.py
+# imports it again, two module objects that must share them
+_VT, SAFETY_HITS, SOLVE_DUMPS = data.VCLOCK, data.SAFETY_HITS, data.SOLVE_DUMPS
+
+
+def nodes_mode(P):
+    """Issue 245: [solve] limit = "nodes" (every solve stops on a node limit, every budget counts nominal seconds)."""
+    return P is not None and (getattr(P, "solve", None) or {}).get("limit") == "nodes"
+
+
+def now(P):
+    """Issue 245: what a loop's time budget reads. [solve] limit absent / "seconds": the wall clock (as before);
+    "nodes": the virtual clock, advanced by each solve's nominal seconds (Lp._charge), the same on every run."""
+    return _VT[0] if nodes_mode(P) else time.time()
+
+
+def _trace(text):
+    if os.environ.get("FANOUT_TRACE"):                       # trials only: on stderr
+        print(text, file=sys.stderr, flush=True)
+
+
 class Lp:
-    def __init__(self):
+    def __init__(self, P=None, cls="other"):
         self.lb, self.ub, self.integ, self.obj = [], [], [], []
         self.rows, self.cols, self.vals, self.lo, self.hi = [], [], [], [], []
+        self.P, self.cls = P, cls                            # issue 245: the solve class (data.NODE_RATE)
 
     def var(self, lb=0.0, ub=1.0, integer=False, gain=0.0):
         self.lb.append(lb), self.ub.append(ub), self.integ.append(1 if integer else 0), self.obj.append(-gain)
@@ -264,18 +287,19 @@ class Lp:
                 self.rows.append(m), self.cols.append(v), self.vals.append(k)
         self.lo.append(lo), self.hi.append(hi)
 
-    def solve(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
+    def solve(self, limit, seed, threads, abs_gap, hard=None, presolve=True, step=None):
         """Issue 229: with `lazy` (a callable x -> [rows]: the clashes of the solution as rows "at most one") the rows
         are added and the model solved again until the solution has none, LAZY_ROUNDS times at most; what is left then
-        is taken out by `lazy_fix` (x -> x). The rounds, rows and seconds add up in self.lazy_stats."""
+        is taken out by `lazy_fix` (x -> x). The rounds, rows and seconds add up in self.lazy_stats.
+        step (issue 245): the solve class is self.cls, ".step" added when given."""
         lazy = getattr(self, "lazy", None)
-        x, info = self._solve1(limit, seed, threads, abs_gap, hard, presolve)
+        x, info = self._solve1(limit, seed, threads, abs_gap, hard, presolve, step)
         if lazy is None or x is None:
             return x, info
         st = self.__dict__.setdefault("lazy_stats", {"calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0, "fixed": 0, "max_rounds": 0})
         st["calls"] += 1
         n_ = 0
-        t_end = time.time() + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this
+        t_end = now(self.P) + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this (245: nominal)
         while n_ < getattr(self, "lazy_rounds", LAZY_ROUNDS):    # (issue 232: [caps] rounds_max)
             rows = lazy(x)
             if not rows:
@@ -287,10 +311,11 @@ class Lp:
                     self.con(terms, -INF, 1.0)
             st["rows"] += len(rows)
             n_ += 1
-            left = t_end - time.time()
+            left = t_end - now(self.P)
             if left < 2.0:
+                _trace("clock lazy: %.1f s left of %.0f, round %d" % (left, LAZY_FACTOR * float(limit), n_))
                 break
-            x2, i2 = self._solve1(min(float(limit), left), seed, threads, abs_gap, hard, presolve)
+            x2, i2 = self._solve1(min(float(limit), left), seed, threads, abs_gap, hard, presolve, step)
             st["seconds"] = round(st["seconds"] + i2["seconds"], 1)
             if x2 is None:
                 break
@@ -305,22 +330,38 @@ class Lp:
                 info = dict(info, objective=-float(np.dot(self.obj, x)))
         return x, info
 
-    def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True):
+    def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True, step=None):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
-        off (K285: it called a feasible placing model infeasible)."""
+        off (K285: it called a feasible placing model infeasible).
+        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
+        nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
+        data.NODE_SAFETY_MIN), a safety only
+        (a solve stopped by it is listed: then the run may not repeat). Its nominal seconds advance the virtual clock
+        (now(), _charge)."""
         if hard is None:
             hard = float(limit) >= HARD_MIN
+        cls = self.cls + ("." + step if step else "")
+        nodes = nodes_mode(self.P)
+        secs, nl = float(limit), getattr(self, "node_limit", None)
+        if nodes:
+            rate = data.node_rate(self.P, cls)
+            if not nl:                                       # ([solve] least_nodes, benchmarks, stays as it was)
+                nl = max(1, int(round(rate * float(limit)))) if rate > 0 else 0
+            secs = max(data.NODE_SAFETY * float(limit), data.NODE_SAFETY_MIN)
         n, m = len(self.lb), len(self.lo)
         a = coo_matrix((self.vals, (self.rows, self.cols)), shape=(m, n)).tocsr()
         t = time.time()
         args = (np.array(self.obj), a, np.array(self.lo), np.array(self.hi), np.array(self.integ), np.array(self.lb), np.array(self.ub),
-                {"time_limit": float(limit), "disp": False, "mip_rel_gap": float(getattr(self, "rel_gap", None) or 0.0),   # 241
+                {"time_limit": secs, "disp": False, "mip_rel_gap": float(getattr(self, "rel_gap", None) or 0.0),   # 241
                  "mip_abs_gap": float(abs_gap),
                  "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
-                 **({"node_limit": int(self.node_limit)} if getattr(self, "node_limit", None) else {})})     # issue 241
-        res = _milp_hard(args, limit) if hard else _Res(*_milp(*args))
+                 **({"node_limit": int(nl)} if nl else {})})     # issue 241, 245
+        if nodes and nl == 0:                                # issue 245: a class with rate 0 is not solved (HiGHS's
+            res = _Res(None, None, None, 1, "node limit 0 (not solved)", 0)     # own answer to node_limit 0)
+        else:
+            res = _milp_hard(args, secs) if hard else _Res(*_milp(*args))
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
         if res.x is not None:
@@ -329,24 +370,65 @@ class Lp:
                 info["bound"] = float(-res.mip_dual_bound)
         db = getattr(res, "mip_dual_bound", None)            # issue 186: the bound also when nothing was found
         self.last_bound = float(-db) if db is not None and np.isfinite(db) else None
+        self.last_nodes = res.nodes                          # issue 245 (not in info: the products stay as they were)
+        by = _limit_by(res)
+        if nodes:
+            _VT[0] += self._charge(cls, float(limit), nl, res.nodes, by)
+            if by == "time":                                 # the safety stopped it: this run may not repeat
+                SAFETY_HITS.append({"class": cls, "limit": round(float(limit), 1), "seconds": info["seconds"], "nodes": res.nodes})
         SOLVES.append({"vars": n, "cons": m, "seconds": info["seconds"], "status": info["status"]})    # issue 243
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
-                                                {k: info.get(k) for k in ("objective", "bound")}), file=sys.stderr, flush=True)
+                                                dict({k: info.get(k) for k in ("objective", "bound")}, nodes=res.nodes, cls=cls, by=by,
+                                                     **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}))),
+                  file=sys.stderr, flush=True)
+        dd = os.environ.get("FANOUT_SOLVE_DUMP")              # issue 245, a debugging aid: the models that stopped at a
+        dc = os.environ.get("FANOUT_SOLVE_DUMP_CLASS")        # limit (and every solve of that class), pickled for replays
+        if dd and (info["status"] == 1 or (dc and cls.startswith(dc))):
+            import pickle
+            os.makedirs(dd, exist_ok=True)
+            SOLVE_DUMPS[0] += 1
+            try:
+                with open(os.path.join(dd, "solve_%03d.pkl" % SOLVE_DUMPS[0]), "wb") as f:
+                    pickle.dump({"args": args, "limit": float(limit), "cls": cls, "hard": hard, "info": info, "nodes": res.nodes}, f)
+            except Exception as e:                           # never stops the solve
+                _trace("solve dump: %s" % e)
         return res.x, info
+
+    def _charge(self, cls, limit, nl, nodes, by):
+        """Issue 245: a solve's nominal seconds on the virtual clock: its limit when it stopped at a limit (or was not
+        solved: rate 0), else what such a solve of its class took on the RK3568 copy (data.node_secs: HiGHS counts no
+        nodes in the presolve and the root, where most of them end) or its share of the limit by nodes, the more of the
+        two, at most its limit."""
+        if by is not None or not nl:
+            return limit
+        return min(limit, max(data.node_secs(cls), limit * float(nodes or 0) / float(nl)))
 
 
 class _Res:
-    """milp's result as Lp.solve reads it."""
-    def __init__(self, x, fun, dual, status, message):
+    """milp's result as Lp.solve reads it (issue 245: and its node count)."""
+    def __init__(self, x, fun, dual, status, message, nodes=None):
         self.x, self.fun, self.mip_dual_bound, self.status, self.message = x, fun, dual, status, message
+        self.nodes = nodes
+
+
+def _limit_by(res):
+    """Issue 245: which limit stopped a solve: "nodes" (HiGHS 1.2 calls its node limit an iteration limit), "time"
+    (its time limit, or killed past it), None (it ended before either)."""
+    if int(res.status) != 1:
+        return None
+    msg = str(res.message).lower()
+    return "nodes" if ("iteration" in msg or "node" in msg) else "time"
+
+
 
 
 def _milp(obj, a, lo, hi, integ, lb, ub, options):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)              # "options passed to HiGHS verbatim"
         res = milp(obj, constraints=LinearConstraint(a, lo, hi), integrality=integ, bounds=Bounds(lb, ub), options=options)
-    return res.x, res.fun, getattr(res, "mip_dual_bound", None), res.status, str(res.message)
+    nodes = getattr(res, "mip_node_count", None)
+    return res.x, res.fun, getattr(res, "mip_dual_bound", None), res.status, str(res.message), None if nodes is None else int(nodes)
 
 
 def _milp_child(args, q):
@@ -389,7 +471,7 @@ def _milp_hard(args, limit):
     except queue.Empty:
         p_.terminate()
         p_.join(5)
-        return _Res(None, None, None, 1, "time limit (killed at %.0f s)" % (float(limit) + HARD_GRACE))
+        return _Res(None, None, None, 1, "time limit (killed at %.0f s)" % (float(limit) + HARD_GRACE), None)
     p_.join(5)
     return _Res(*out)
 
@@ -1599,7 +1681,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     candidates places more, proven when "caps_proven"), then with that count held their cost; `warm` (candidates known to
     fit together: the last round's less what is banned) is placed first with those fixed, its count then the floor of
     the full solve and its solution kept when the full solve finds none; `fix` (candidates) must be placed."""
-    M = Lp()
+    M = Lp(P, "place" if caps is None else "parts")         # issue 245: the solve classes (data.NODE_RATE)
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
     wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
@@ -1994,11 +2076,13 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     tries = 0
     tried = set()
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
-    t0 = time.time()
+    t0 = now(M.P)                                            # (issue 245: nominal seconds with [solve] limit = "nodes")
     budget = min(LNS_BUDGET, LNS_FACTOR * limit)            # issue 186: twice the placing model's limit at most
     radius, nfree, wide = LNS_RADIUS, LNS_FREE, False
     while True:
-        if not (tries < LNS_TRIES * (2 if wide else 1) and time.time() - t0 < budget):
+        if not (tries < LNS_TRIES * (2 if wide else 1) and now(M.P) - t0 < budget):
+            if tries < LNS_TRIES * (2 if wide else 1):
+                _trace("clock neighbourhoods: %.0f s of %.0f spent after %d tries" % (now(M.P) - t0, budget, tries))
             break
         ch = [k for k in keys if best[0][cv[k]] > 0.5]
         n_t = collections.Counter(C.cands[k]["type"] for k in ch)
@@ -2030,7 +2114,9 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
             if x_ is not None and n_of(x_) > n_of(best[0]):
                 best, better = (x_, i_), True
                 break
-            if tries >= LNS_TRIES * (2 if wide else 1) or time.time() - t0 >= budget:
+            if tries >= LNS_TRIES * (2 if wide else 1) or now(M.P) - t0 >= budget:
+                if tries < LNS_TRIES * (2 if wide else 1):
+                    _trace("clock neighbourhoods: %.0f s of %.0f spent after %d tries" % (now(M.P) - t0, budget, tries))
                 break
         if not better and not wide and short:
             # issue 228: stuck short with the small neighbourhoods: once more with wider ones (LNS_WIDE times the
@@ -2050,10 +2136,10 @@ def _packed(M, cv, keys, limit, seed, threads, steps):
     old_ub = {v: M.ub[v] for v in capv}
     for v in capv:
         M.ub[v] = 0.0
-    x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True)
+    x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, step="supply")
     if i0["status"] == 2:                                    # issue 228 (K285): HiGHS's presolve called it infeasible
         steps.append(dict(i0, step="supply"))                # with this objective (feasible with none): once more
-        x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, presolve=False)     # without it
+        x0, i0 = M.solve(min(limit, WARM_TIME), seed, threads, 0.5, hard=True, presolve=False, step="supply")     # without it
         i0 = dict(i0, presolve=False)
     for v, ub in old_ub.items():
         M.ub[v] = ub
@@ -2065,7 +2151,7 @@ def _packed(M, cv, keys, limit, seed, threads, steps):
                 old[v] = (M.lb[v], M.ub[v])
                 val = float(round(x0[v])) if M.integ[v] else float(x0[v])
                 M.lb[v] = M.ub[v] = min(max(val, M.lb[v]), M.ub[v])
-        xs, is_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5, hard=True)
+        xs, is_ = M.solve(min(limit, WARM_TIME * 2), seed, threads, 0.5, hard=True, step="packed")
         for v, (lb, ub) in old.items():
             M.lb[v], M.ub[v] = lb, ub
         steps.append(dict(is_, step="packed on the supply vias"))
@@ -2124,7 +2210,8 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         old = {cv[k]: M.lb[cv[k]] for k in ks}
         for k in ks:
             M.lb[cv[k]] = 1.0
-        x_, i_ = M.solve(secs, seed, threads, cgap, hard=True)
+        x_, i_ = M.solve(secs, seed, threads, cgap, hard=True, step="lns" if step.startswith("neighbourhood") else
+                         "window" if step.startswith("cost window") else step)
         for v, lb in old.items():
             M.lb[v] = lb
         steps.append(dict(i_, step=step, fixed=len(ks)))
@@ -2137,7 +2224,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             M.lb[v] = lb
         return (None, dict(steps[-1] if steps else {}, caps_steps=steps)) if best is None else (best[0], dict(best[1], caps_steps=steps))
     if quick:                                                # issue 186: the count alone (_alone)
-        xq, iq = M.solve(limit, seed, threads, cgap, hard=True)
+        xq, iq = M.solve(limit, seed, threads, cgap, hard=True, step="quick")
         M.obj = cost_obj
         for v, lb in saved.items():
             M.lb[v] = lb
@@ -2148,7 +2235,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             best = (xw, iw)
     elif C is not None and P.caps["gap"] and not fix:       # (S) issue 186, third round: the supply vias of the model
         best = _packed(M, cv, keys, limit, seed, threads, steps)     # without capacitors held, the capacitors alone packed
-    xa, ia = M.solve(limit, seed, threads, cgap, hard=True)            # (A)
+    xa, ia = M.solve(limit, seed, threads, cgap, hard=True, step="count")            # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
@@ -2180,7 +2267,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         M.con([(var, 1.0) for var, g in hold], float(sum(1 for var, g in hold if best[0][var] > 0.5)), INF)
     if lane_rec is not None and lane_rec["value"] > 0:       # issue 247: and the lanes' length
         M.con([(var, g) for var, g in M.lane_val], lane_rec["value"] - LANE_GAP, INF)
-    xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True)
+    xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True, step="cost")
     steps.append(dict(ib, step="cost"))
     if xb is not None and vc_of(xb) >= v - 1e-6 and h_of(xb) >= hb - 1e-6:
         best = (xb, ib)
@@ -2191,9 +2278,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         wins = collections.defaultdict(list)
         for k in ch:
             wins[int(math.floor(C.cands[k]["centre"][0] / POLISH_WINDOW)), int(math.floor(C.cands[k]["centre"][1] / POLISH_WINDOW))].append(k)
-        tp = time.time()
+        tp = now(P)                                          # (issue 245: nominal seconds with [solve] limit = "nodes")
         for w_ in sorted(wins):
-            if time.time() - tp >= min(POLISH_BUDGET, limit):
+            if now(P) - tp >= min(POLISH_BUDGET, limit):
+                _trace("clock cost windows: %.0f s of %.0f spent" % (now(P) - tp, min(POLISH_BUDGET, limit)))
                 break
             ch = [k for k in keys if best[0][cv[k]] > 0.5]
             inside = set(wins[w_])
@@ -2495,7 +2583,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     return cv, held
 
 
-def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None, fmin=None):
+def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None, fmin=None,
+           step=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
@@ -2508,6 +2597,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     flows of their own (a thin start, then their class width), each node of a layer theirs alone or the others', the
     objective theirs alone (SMALL_W); info["small"] has their paths. With B._small (that level's result) every small
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
+    step (issue 245): added to the solve class ("least.square", "low.check").
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity)
     # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
@@ -2519,7 +2609,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         W = PH_ROOM_W
         while W < 4 * corridor_bound(P, B, P.cost["corridor"]):
             W *= 10
-    M = Lp()
+    M = Lp(P, "small" if small is not None else ("least.ties" if least.get("fix") is not None else "least") if least is not None
+           else "room" if ph_room else "low" if fixed is not None else "guided" if fmin is not None
+           else "count" if capacity else "cost")             # issue 245: the solve classes (data.NODE_RATE)
     smode = "solve" if small is not None else None           # issue 188
     tight_on = P.solve["small_first"] == "must" and P.cost["small_tight"] > 0 and smode is None
     sfix = getattr(B, "_small", None) if smode is None else None
@@ -3082,7 +3174,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
         if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
             M.rel_gap = P.solve["least_gap"]
-        x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
+        x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap, step=step)
         if getattr(M, "unit_rows", None) is not None:        # issue 246
             info["unit_rows"] = M.unit_rows
         if x is None:
@@ -3102,7 +3194,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if n in moved_ and x[var] > 0.5:
                 raw[n] = {"site": list(s), "layer": None}
         return raw, info
-    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
+    x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap, step=step)
     info["out_weight"] = W
     if getattr(M, "unit_rows", None) is not None:            # issue 246
         info["unit_rows"] = M.unit_rows
@@ -3142,17 +3234,21 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     return raw, info
 
 
-ROUTE_END = None      # issue 196 follow-up: time.time() when [solve] route_time runs out (None: no limit)
+ROUTE_END = None      # issue 196 follow-up: now() when [solve] route_time runs out (None: no limit); issue 245: the
+ROUTE_P = [None]      # virtual clock with [solve] limit = "nodes" (ROUTE_P: route()'s P, for now())
 
 
 def _route_limit(P):
     """One path solve's time limit: [solve] time, at most what route_time has left (at least 30 s)."""
     t = max(30.0, P.solve["time"])
-    return t if ROUTE_END is None else min(t, max(30.0, ROUTE_END - time.time()))
+    return t if ROUTE_END is None else min(t, max(30.0, ROUTE_END - now(P)))
 
 
 def _route_spent():
-    return ROUTE_END is not None and time.time() >= ROUTE_END
+    out = ROUTE_END is not None and now(ROUTE_P[0]) >= ROUTE_END
+    if out:
+        _trace("clock route_time: spent")
+    return out
 
 
 def route(P, B, raw, ties=(), coupled=()):
@@ -3213,7 +3309,8 @@ def route(P, B, raw, ties=(), coupled=()):
     route.wide = {}
     global ROUTE_END
     rt = P.solve.get("route_time")
-    ROUTE_END = time.time() + float(rt) if rt else None     # issue 196 follow-up: the path step's budget
+    ROUTE_P[0] = P
+    ROUTE_END = now(P) + float(rt) if rt else None          # issue 196 follow-up: the path step's budget
     route.cut = []                                           # ... and what it cut off
     route.stuck, route.jams = {}, {}                         # issue 220 (round 3): {layer: {node: limit / tracks}}
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
@@ -3508,7 +3605,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     or narrow at [cost] thin; one the assignment left wide (B._wide_hard) narrow only at the price of a kept pair unit
     (above every low-priority ball); the strips the assignment's joins fill (B._jblock) are closed; `force_wide`: a ball
     that must leave wide (why_thin; no solution -> None)."""
-    M = Lp()
+    M = Lp(P, "route" if force is None and force_wide is None else "route.why")       # issue 245
     key_of = {}
     specs = {}
     for p, q in apart:
@@ -4852,7 +4949,7 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
     cur = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
     msite = {n: (raw2 or {}).get(n, {}).get("site") or out0[n]["site"] for n in sorted(move)}
     val = _least_value(B, {n: r for n, r in cur.items() if r}, largs, lows)
-    t_end = time.time() + float(limit)
+    t_end = now(P) + float(limit)                           # (issue 245: nominal seconds with [solve] limit = "nodes")
     cs = sorted({b.c for b in B.balls.values()})
     rs = sorted({b.r for b in B.balls.values()})
     cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // LEAST_WINDOWS)]
@@ -4861,8 +4958,9 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
                               and cut(rs, j) <= B.balls[n].r < (cut(rs, j + 1) if j + 1 < LEAST_WINDOWS else INF))
     recs, improved = [], False
     for k, (i, j) in enumerate(wins):
-        left = t_end - time.time()
+        left = t_end - now(P)
         if left < 5.0:
+            _trace("clock least windows: %.1f s left of %.0f at square %d" % (left, limit, k))
             break
         free = {n for n in lows if inside(n, i, j)}
         if not free:
@@ -4876,7 +4974,7 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
             if n not in mv:
                 balls[n] = dict(balls.get(n) or {}, site=msite[n])
         r, inf_ = assign(P, B, rec["share"], set(kept["placed"]), max(min(LEAST_WIN_MIN, left), left / (len(wins) - k)), True, kept["plan"],
-                         dict(fixed, balls=balls, move=mv), least=largs)
+                         dict(fixed, balls=balls, move=mv), least=largs, step="square")
         rec_ = {"window": [i, j], "balls": len(free), "status": inf_["status"], "seconds": inf_["seconds"], "before": round(val, 3)}
         if r is not None and sum(1 for n in lows if (r.get(n) or {}).get("layer")) >= got:
             new = {n: (r.get(n) if n in free else cur[n]) for n in lows}
@@ -4940,7 +5038,7 @@ def _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit):
         if n in raw3:
             balls[n] = dict(balls.get(n) or {}, site=raw3[n]["site"])
     r, i = assign(P, B, rec["share"], set(kept["placed"]), min(limit, LEAST_CHECK), True, kept["plan"],
-                  dict(fixed, balls=balls, move=set()))
+                  dict(fixed, balls=balls, move=set()), step="check")
     n_ = sum(1 for n in lows if (r or {}).get(n, {}).get("layer"))
     chk = {"status": i["status"], "seconds": i["seconds"], "out": n_ if r is not None else None}
     if r is None:
@@ -5251,9 +5349,11 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
         at = (B.balls[X].c, B.balls[X].r)
         near = _lane_groups_near(B, fix, at, LANE_NEAR)
         if not near or X in st["tried"] or st["seconds"] >= (LANE_GIVE_TIME if budget is None else budget):     # each ball
-            continue                                                                                            # once, in time
+            if near and X not in st["tried"]:                                                                   # once, in time
+                _trace("clock lanes give way: %.0f s spent, %s not tried" % (st["seconds"], X))
+            continue
         st["tried"].add(X)
-        t_x = time.time()
+        t_x, w_x = now(P), time.time()                       # (issue 245: nominal seconds with [solve] limit = "nodes")
         saved = copy.deepcopy((fix, R))
         ok = bool(sum(lanes.thin_out(fix, R, g, at, LANE_REACH, [X], why) for g in near)) and test(X)
         if not ok and at_once:                               # issue 247: the low-priority count is dear: all of them at once
@@ -5271,8 +5371,8 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
             for old, new in zip((fix, R), saved):
                 old.clear()
                 old.update(new)
-        st["seconds"] += time.time() - t_x
-        _say("lanes give way for %s: %s, %.0f s" % (X, "back" if ok else "no", time.time() - t_x))
+        st["seconds"] += now(P) - t_x
+        _say("lanes give way for %s: %s, %.0f s" % (X, "back" if ok else "no", time.time() - w_x))
     return back
 
 
@@ -5627,7 +5727,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     capacitors nearest to such balls are taken away one by one (the count solved again each time) until the count
     is back ("ball": given way to that ball). -> placed, pinfo, plan, the count's raw and info, the record for the
     product (JSON)."""
-    t0 = time.time()
+    t0 = now(P)                                              # issue 245: the back-off's budget ("nodes": nominal seconds)
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
     base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the high-priority count before the parts")
@@ -5727,14 +5827,14 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())},
-           "held": sorted([list(s), net] for s, net in held), "seconds": round(time.time() - t0, 1)}
+           "held": sorted([list(s), net] for s, net in held), "seconds": round(now(P) - t0, 1)}
     if count_mode:                                           # issue 186: the bound, the tries, each short type alone
         last = next((r["place"] for r in reversed(rounds) if isinstance(r["round"], int)), {})
         rec["bound"] = {"count": last.get("caps_bound"), "proven": bool(last.get("caps_proven"))}
         rec["tried"] = {str(k): n for k, n in sorted(tried.items())}
         rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
         rec["widened"] = widened
-        rec["seconds"] = round(time.time() - t0, 1)
+        rec["seconds"] = round(now(P) - t0, 1)
         B.cap_fix = cap_fix(C, chosen)
     return placed, pinfo, plan, raw_c, counted, rec
 
@@ -6009,11 +6109,13 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, low, ties
             near.append((2, d, k))
     cand = [k for _, _, k in sorted(near, key=lambda t: (cap_weight(C, t[2]), t))][:CULPRIT_LIST]   # issue 216: lightest first
     tests = 0
-    t0 = time.time()
+    t0 = now(P)                                              # (issue 245: nominal seconds with [solve] limit = "nodes")
     lim = min(limit, CULPRIT_LIMIT)
     for size in range(1, min(P.caps["culprits"], len(cand)) + 1):
         for combo in itertools.combinations(cand[:CULPRIT_LIST - (size - 1)], size):
-            if tests >= CULPRIT_TESTS or time.time() - t0 >= CULPRIT_BUDGET:
+            if tests >= CULPRIT_TESTS or now(P) - t0 >= CULPRIT_BUDGET:
+                if tests < CULPRIT_TESTS:
+                    _trace("clock culprits: %.0f s spent after %d tests" % (now(P) - t0, tests))
                 B.cap_fix = cap_fix(C, chosen)
                 return [], tests, cand
             tests += 1
@@ -6138,7 +6240,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     glim = min(limit, LOW_TIME * data.cap_time(P, limit)) if local else limit
     runs = []
     for straight in (True, False):
-        t_ = time.time()
+        t_ = now(P)
         C.straight = straight
         warm = runs[0][0][5]["chosen"] if runs else ()
         if runs and getattr(C, "exact", False):              # issue 229: the turns only for the parts left unplaced
@@ -6151,7 +6253,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         B.cap_fix = cap_fix(C, rec["chosen"])
         g = _low_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_lows", None) else set()
         n = {"high": sum(1 for x in want if is_out(raw_c, x)), "low": None if g is None else len(g),
-             "parts": len(rec["chosen"]), "seconds": round(time.time() - t_, 1)}
+             "parts": len(rec["chosen"]), "seconds": round(now(P) - t_, 1)}
         runs.append((res, n))
     C.straight = False
     if len(runs) == 1:                                       # issue 229: nothing left to turn
@@ -6163,7 +6265,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     refs = cap_refs(C, d_res[5]["chosen"])
     res[5]["diagonal"] = {"kept": "diagonal" if better else "straight", "straight": s_n, "diagonal": d_n,
                           "refs": sorted((refs[k] for k in d_res[5]["chosen"] if C.cands[k].get("diag")), key=data._ref_key)}
-    res[5]["seconds"] = round(time.time() - t0, 1)
+    res[5]["seconds"] = round(now(P) - t0, 1)
     B.cap_fix = cap_fix(C, res[5]["chosen"])
     _say("diagonal: kept %s (straight %s, diagonal %s)" % (res[5]["diagonal"]["kept"], s_n, d_n))
     return res
@@ -6265,7 +6367,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
-    t_b = time.time() if local else t0
+    t_b = now(P) if local else t0                            # (issue 245: now(), t0 from _caps: nominal with "nodes")
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
         raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
@@ -6304,9 +6406,10 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 if rnd < P.caps["rounds"]:
                     continue
         X = lost[0] if lost else (glost[0] if glost else None)
-        if X is None or rnd == P.caps["rounds"] or time.time() - t_b >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
+        if X is None or rnd == P.caps["rounds"] or now(P) - t_b >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
+                _trace("clock back-off: %.0f s spent at round %d" % (now(P) - t_b, rnd))
             break
         t_r = time.time()
         refs = cap_refs(C, chosen)
@@ -6429,7 +6532,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         rec["via_need"] = via_need
     rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
     rec["widened"] = widened
-    rec["seconds"] = round(time.time() - t0, 1)
+    rec["seconds"] = round(now(P) - t0, 1)
     B.cap_fix = cap_fix(C, chosen)
     return placed, pinfo, plan, raw_c, counted, rec
 
@@ -6525,13 +6628,14 @@ def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):
     ones left out), the supply vias held as before (the count only, ALONE_BUDGET for all). -> {type index: how many of
     it fit with no other capacitor, None when not judged}."""
     out = {}
-    t0 = time.time()
+    t0 = now(P)                                              # (issue 245: nominal seconds with [solve] limit = "nodes")
     for t_i, T in enumerate(C.types):
         if not T["cands"] or sum(1 for k in chosen if C.cands[k]["type"] == t_i) >= len(T["refs"]):
             continue
         mine = set(T["cands"])
         ban = set(banned) | {k for k in range(len(C.cands)) if k not in mine}
-        if time.time() - t0 > min(ALONE_BUDGET, t_cap):     # issue 186: out of time, not judged
+        if now(P) - t0 > min(ALONE_BUDGET, t_cap):           # issue 186: out of time, not judged
+            _trace("clock alone: %.0f s spent, type %d not judged" % (now(P) - t0, t_i))
             out[str(t_i)] = None
             continue
         _, pinfo = place(P, B, share, min(t_cap, WARM_TIME), C, ban, keep=(placed0, pinfo0), quick=True)
@@ -6550,7 +6654,10 @@ def main(argv):
     mode = opt("--share", P.share["mode"])
     out = {}
     for ref, B in P.bgas.items():
+        h0 = len(SAFETY_HITS)
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
+        if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the
+            out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}        # run repeats)
     with open(opt("--raw"), "w", encoding="utf-8") as f:
         json.dump({"capacity": "--capacity" in argv, "share_mode": mode, "time": P.solve["time"], "bga": out}, f)
     return 0

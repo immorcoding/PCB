@@ -56,7 +56,9 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     and the steps / notches closed), totals "block_pieces" {"<layer> <net>": pieces},
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
-    layer}, "route_cut" (issue 196 follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
+    layer}, "limit" (issue 245, with [solve] limit = "nodes"): {"mode": "nodes", "safety": [{"class", "limit", "seconds",
+    "nodes"}] the solves the time safety stopped (empty: the same data give the same product)}, "route_cut" (issue 196
+    follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
     with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
     [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
@@ -942,6 +944,8 @@ def _build_bga(P, B, R):
                                       "via_pairs": sum(1 for r in pr_ if r.get("vias") and r["vias"][0] and r["vias"][1])}
     if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
         D["route_cut"] = R["route_cut"]
+    if "limit" in R:                                         # issue 245: [solve] limit = "nodes", the time safety's hits
+        D["limit"] = R["limit"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
         D["neck_rounds"] = R["neck_rounds"]
     if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
@@ -1771,6 +1775,10 @@ def _report_more(w, P, B, D):
         w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给低优先级球一级当硬约束重解）：%s" % "；".join(
             "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
                                                      r["stuck"] or "无", r["jams"] or "无", r["score"]) for r in D["cells"]))
+    if "limit" in D:                                         # issue 245
+        w("求解按节点数截止（[solve] limit = \"nodes\"）；被时间保险截止的求解：%s" % ("；".join(
+            "%s（时限 %s s，用了 %s s，%s 个节点）" % (h["class"], h["limit"], h["seconds"], h["nodes"]) for h in D["limit"]["safety"])
+            or "无（同样的数据再跑一次结果相同）"))
     if "route_cut" in D:                                     # issue 196 follow-up
         w("路径一步的时间（[solve] route_time）用完后省掉的：%s" % ("，".join(
             "%s %s%s" % (c["layer"], {"rounds": "重解的轮次（第 %s 轮起）" % c.get("after"), "why_thin": "问为什么没走宽",
