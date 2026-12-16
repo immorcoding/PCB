@@ -2463,10 +2463,10 @@ REPAIR_SEEDS = 6        # ... per short type the neighbourhoods round its cheape
 REPAIR_SEED_GAP = 1.3   # ... mm (two pitches at 0.65)
 REPAIR_SPREAD = 0.65    # ... mm: such a neighbourhood's candidates, those this near its seed
 REPAIR_TIME = 20.0      # ... seconds of one solve (below HARD_MIN: in the process)
-REPAIR_BUDGET = 180.0   # ... seconds of all of them in one placing model (nominal with [solve] limit = "nodes")
+REPAIR_BUDGET = 150.0   # ... seconds of all of them in one placing model (nominal with [solve] limit = "nodes")
 REPAIR_DEPTH = 2        # ... equal-count swaps in a row without a part more before the search stops
 REPAIR_WIDEN = 4        # ... "widen": cands_max and grounds_max times this for the short types and their competitors
-REPAIR_WIDEN_MAX = 1.0  # ... the new candidates at most this many times what the build gave
+REPAIR_WIDEN_MAX = 0.25  # ... the new candidates at most this many times what the build gave (G4: 1.0 ran far over an hour)
 
 
 def _add_rows(M, rows):
