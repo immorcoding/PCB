@@ -2218,6 +2218,7 @@ def blockers(B, raw, balls, n, side, refs=None):
     -> {"layer", "obstacles": [names in the way's order, each once], "holders": [the best-effort small lines among
     them], "pitches"} (layer None: no way at all)."""
     import heapq
+    from Tools.KiCadDesignTools.planning.fanout import model
     refs = refs or {}
     sfix = getattr(B, "_small", None) or {"balls": {}}
     cfx = getattr(B, "cap_fix", None) or {"must": set(), "layer": None, "blocked": set()}
@@ -2256,13 +2257,21 @@ def blockers(B, raw, balls, n, side, refs=None):
                 for q in d.get("nodes") or ():
                     on[tuple(q)].append("ball " + m)
         shut = set((getattr(B, "block_edges", None) or {}).get(L, ())) | set((getattr(B, "_jblock", None) or {}).get(L, ()))
+        shut |= set(map(tuple, (sfix.get("strips") or {}).get(L, ())))      # as the window model closes them
+        for s_ in sorted(s_ for s_ in via_at if s_ in (getattr(B, "line_fx", None) or {})):
+            shut |= set(B.line_fx[s_]["in_closed"])
+        for k_ in getattr(B, "out_sites", ()) or ():
+            e_ = model.rim_edge(B, L, (k_[0], k_[1])) if k_ in via_at else None
+            if e_ is not None:
+                shut.add(e_)
+        shut_n = {(s_[0], s_[1]) for s_ in via_at if len(s_) == 3 and s_ in B.empty_sites and n not in via_at[s_]}
 
         def step(p_, q_):
             e = _edge(p_, q_)
             obs = []
             if cfx.get("layer") == L and e in cfx.get("blocked", ()):
                 obs.append("part " + body.get(e, "body"))
-            elif e in shut:
+            elif e in shut or q_ in shut_n:
                 obs.append("closed")
             if not B.rim_sides(L, q_):
                 obs += [t for t in on.get(q_, ()) if t not in obs]
