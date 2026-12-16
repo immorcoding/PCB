@@ -2401,6 +2401,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
             return True
         return False
     t0, tries, passes = now(P), 0, 0                         # (issue 245: nominal seconds with [solve] limit = "nodes")
+    done = set()
     while now(P) - t0 < LANE_LNS_BUDGET:
         passes += 1
         x_ = best[0]
@@ -2415,8 +2416,8 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
             if now(P) - t0 >= LANE_LNS_BUDGET:
                 break
         # issue 249: clusters: a group still without a layout with every group that meets it and those groups' own
-        # neighbours still without one, LANE_CLUSTER groups at most, the parts between them free too
-        done = set()
+        # neighbours still without one, LANE_CLUSTER groups at most, the parts between them free too (each cluster once:
+        # on the RK3568 copy the same cluster solved again in every pass took 85 s each, G3)
         for gid in [g for g in empty if not any(best[0][y] > 0.5 and v > 0 for y, v in groups[g])]:
             if now(P) - t0 >= LANE_LNS_BUDGET:
                 break
