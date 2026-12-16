@@ -377,7 +377,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # 2), false none
     order = "size"                   # (issue 232 round 3) on a rail with several packages the larger takes the via, the
                                      # 0201s the stubs, a core rail's 0603 the edge of its ball field; "far": issue 229's
-                                     # order (cap_far by package, the smallest nearest its ball)
+                                     # order (cap_far by package, the smallest nearest its ball); issue 252: a table
+                                     # { "0201" = 4, "0402" = 2, "0603" = 1 } gives the supply reach's weight per package
+                                     # ("size" is { "0201" = 1, "0402" = 2, "0603" = 4 }): the dearest stands nearest its
+                                     # via, so where parts compete for one via the small ones take it and the large ones
+                                     # move (the count is the same: none is dropped for it); the rest as "size"
+    prune_by = "combo"               # (issue 252) the same rule for every type: each (supply site, ground site,
+                                     # orientation) first keeps its cheapest position (round-robin over the supply site
+                                     # and orientation pairs; no grounds_max, no sectors), then the rest by cost, up to
+                                     # per_part times the type's parts. Absent: cands_max / grounds_max as before
+    per_part = 60                    # (issue 252, with prune_by) the candidates kept per part of a type
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
     ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
                                      # reach first, then by cost up to grounds_max
