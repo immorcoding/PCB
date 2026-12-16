@@ -3237,13 +3237,19 @@ def caps_values(P):
 # class that ended before its limit (most end in the root at node 1) the rate it branched at (cost 504 nodes in 42 s;
 # room 30 in 53 s, N1), else that of the like model (the placing model's steps as parts.lns, the counts and the paths
 # as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
-# others end at node 1)
+# others end at node 1). Round 3 (issue 243's three levels): level 1's solves are classes of their own ("l1." and the
+# class, data.CLS_PREFIX); l1.cost 0: its model (56636 variables) spends about 415 s in the root on the RK3568 copy
+# (first solution at 348 s, first node at about 415 s; 73 nodes 682 s, proven at node 314 in 1592 s) against its 360 s,
+# so no node limit stops it near its seconds; with the seconds its solution at the limit was not kept (the count
+# stood, TB2), as now. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
+# root either, and no other class showed the problem (each class's models are of one size or branch alike)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
              "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.6, "least": 0.0,
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
-             "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0}     # issue 249 (lanes = "choose")
+             "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
+             "l1.cost": 0.0}
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
@@ -3259,17 +3265,23 @@ NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.
 
 
 def node_secs(cls):
-    """Issue 245: NODE_SECS of a class, else its parent's, else "other"'s."""
-    k = cls
+    """Issue 245: NODE_SECS of a class, else its parent's, else "other"'s (a level-1 class as its class)."""
+    k = cls[3:] if cls.startswith("l1.") else cls
     while k not in NODE_SECS and "." in k:
         k = k.rsplit(".", 1)[0]
     return float(NODE_SECS.get(k, NODE_SECS["other"]))
 
 
+CLS_PREFIX = [""]     # issue 245 round 3: "l1." while issue 243's level 1 solves (model._level_one): its own classes
+
+
 def node_rate(P, cls):
     """Issue 245: the nodes per second of a solve class: [solve] node_rate's, else NODE_RATE's; a class not listed takes
-    its parent's (the name before the last dot), else "other"."""
+    its parent's (the name before the last dot), else "other"; a level-1 class ("l1.") not listed is its class's without
+    the prefix."""
     over = P.solve.get("node_rate") or {}
+    if cls.startswith("l1.") and cls not in over and cls not in NODE_RATE:
+        cls = cls[3:]
     k = cls
     while True:
         if k in over:
