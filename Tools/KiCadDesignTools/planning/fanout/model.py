@@ -6743,6 +6743,10 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
         fixed = {"balls": {n: raw_high.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": ties or [], "coupled": [],
                  "pre": True}
         mv = _need_room(B, raw_high)                         # issue 228
+        if P.solve.get("lanes") == "choose":                 # issue 251: the low-priority level's own freedom (its
+            mv = dict(mv)                                    # plane vias at a low-priority ball's or pair's corners), so
+            for n, s_ in list(_low_room(P, B, raw_high, lows)[0].items()) + list(_pair_room(B, raw_high).items()):
+                mv.setdefault(n, s_)                         # that a part moves only for a ball level 3 cannot get out
         if mv:
             fixed["move"] = set(mv)
         raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
