@@ -3024,11 +3024,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         lane_e = (lambda p, q: sorted(set(ind_node[L].get(p, ())) | set(ind_node[L].get(q, ())) | set(ind_strip[L].get((p, q), ())))) \
             if LI and (ind_node.get(L) or ind_strip.get(L)) else None
 
+        lane_cap = {}
+
         def in_cap(p, q):
             c0, terms = in_cap0(p, q)
             gs = lane_e(p, q) if lane_e is not None and c0 else ()
             if gs:                                                         # issue 251: a lane kept (full or thin)
-                terms = list(terms) + [(LI[g][i], float(c0)) for g in gs for i in (0, 1)]     # closes its strips
+                lane_cap[p, q] = (float(c0), gs)                           # closes its strips to the tracks (a row of
+                big = sum(k_ for v_, k_ in terms if v_ is not None and k_ > 0)     # its own); the vias beside them are
+                if big > 0:                                                # then as free as with the strip closed
+                    terms = list(terms) + [(LI[g][i], -float(big)) for g in gs for i in (0, 1)]
             return c0, terms
 
         def in_cap0(p, q):
@@ -3078,6 +3083,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         else:
             f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
         _cell_rows(M, B, L, f, src, dict(wts) if U else {}, wkeys)    # issue 220 (round 3)
+        for e_, (c0_, gs_) in sorted(lane_cap.items()):     # issue 251: no track through a strip of a lane kept
+            for g in gs_ if rows.get(e_) else ():              # (one row per lane: a strip between two lanes' points)
+                M.con(rows[e_] + [(LI[g][0], c0_), (LI[g][1], c0_)], -INF, c0_)
         if tkeys and w.get("small_tight"):                               # issue 188: a best-effort small supply
             for k in tkeys:                                                # between two vias pays small_tight
                 for (a_, b_), (f1, f2) in f[k].items():
@@ -3088,7 +3096,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for p, q, piece in extra:                                          # the second line of a concave capacity
             caps = B.caps(L, B.flank(L, p, q)[1])
             rhs = caps[1] + (caps[1] - caps[2])
-            M.con(rows.get((p, q), []) + [(var, kk) for var, kk in piece if var is not None], -INF, float(rhs))
+            relax = []                                                     # issue 251: (as in_cap: a lane kept)
+            if (p, q) in lane_cap:
+                big = sum(kk for var, kk in piece if var is not None and kk > 0)
+                relax = [(LI[g][i], -float(big)) for g in lane_cap[p, q][1] for i in (0, 1)] if big > 0 else []
+            M.con(rows.get((p, q), []) + [(var, kk) for var, kk in piece if var is not None] + relax, -INF, float(rhs))
         for e, js in sorted(jstrips.items()):                              # issue 178: a join fills its strip
             if rows.get(e):
                 c0 = float(B.caps(L, B.flank(L, *e)[1])[0])
@@ -4938,6 +4950,7 @@ def lane_ind_spec(B, fix, record):
     {layer: strips}, "under": sites, "beside": sites (beside its steps at class width), "steps": the fix entry (for the
     class-width steps' via rows), "value": its class-width mm times its entry's weight, "mm"}}, base fix)."""
     must_g = {g for m, g in fix["groups"].items() if B.balls[m].must}
+    ffree = {tuple(s_) for s_ in fix["free"]}
     spec = {}
     for gid in sorted(set(fix["groups"].values()) - must_g):
         balls = sorted(n for n, k in fix["groups"].items() if k == gid)
@@ -4956,13 +4969,23 @@ def lane_ind_spec(B, fix, record):
                 beside |= {tuple(s) for s in b_}
         wide_mm = ln["mm"] - ln["thin_mm"]
         spec[gid] = {"ball": n, "site": tuple(r["site"]), "layer": L, "nodes": {L: {tuple(q) for q in r["nodes"]}},
-                     "strips": {L: strips}, "under": {tuple(s) for s in ln["under"]}, "beside": beside, "fix": r,
-                     "value": round(wide_mm * getattr(B.balls[n], "lane_weight", 1.0), 4), "mm": round(ln["mm"], 4)}
+                     "strips": {L: strips}, "under": {tuple(s) for s in ln["under"]} & ffree, "beside": beside & ffree,
+                     "fix": r, "value": round(wide_mm * getattr(B.balls[n], "lane_weight", 1.0), 4), "mm": round(ln["mm"], 4)}
     base = copy.deepcopy(fix)
     rec_c = copy.deepcopy(record)
     for gid in spec:
         lanes.release(base, rec_c, gid, [], "issue 251: the base of the lanes' choice")
+    # the sites the plan keeps free stay as they are (the plan's set, not the record's): only those the released
+    # groups alone kept go (a lane's under / beside sites that are not in the plan's set were never closed)
+    base["free"] = _free_less(ffree, set().union(*[g["under"] | g["beside"] for g in spec.values()]) if spec else set(),
+                              {tuple(s_) for s_ in base["free"]})
     return spec, base
+
+
+def _free_less(old, gone, keep):
+    """Issue 251: the plan's free sites `old` less the sites in `gone` that no lane left keeps (`keep`, as lanes._refree
+    has them)."""
+    return {s_ for s_ in old if s_ not in gone or s_ in keep}
 
 
 def _lane_ind(M, ind):
@@ -5078,6 +5101,7 @@ def _lanes_choose_low(P, B, spec, base, rec, kept, limit, fixed, raw2, info):
     else:
         recd["taken"] = "count"
     fix, R = B._small, B._lane_record
+    free0 = {tuple(s_) for s_ in fix["free"]}
     changes = []
     for gid, st in sorted(state.items()):
         if st == "full":
@@ -5090,6 +5114,11 @@ def _lanes_choose_low(P, B, spec, base, rec, kept, limit, fixed, raw2, info):
         else:
             lanes.release(fix, R, gid, by, why)
         changes.append({"ball": g["ball"], "to": st, "for": by, "mm": g["value"]})
+    if changes:                                          # (the plan's free sites as the model had them: _refree may add)
+        gone = set().union(*[spec[gid]["beside"] | (spec[gid]["under"] if st == "released" else set())
+                             for gid, st in state.items() if st != "full"])
+        fix["free"] = _free_less(free0, gone, {tuple(s_) for s_ in fix["free"]})
+        R["free"] = sorted((list(s_) for s_ in fix["free"]), key=lambda s_: (len(s_), s_))
     recd["changes"] = changes
     recd["kept_mm"] = round(sum(spec[g]["value"] for g, st in state.items() if st == "full"), 3)
     R.setdefault("low_choice", []).append(recd)
