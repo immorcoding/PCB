@@ -33,7 +33,8 @@ tools read the block through these, and a board without core/ reads exactly what
 
 Layer roles: signal, ground, power, mixed (a ground or power layer is a plane layer: busroute refuses tracks on it,
 docs/tools.md). L1 is F.Cu and Ln is B.Cu; the inner layers are In1.Cu .. In(n-2).Cu top to bottom; KiCad's layer
-ids are 0 for F.Cu, 2 for B.Cu and 2 + 2k for Ink.Cu. Every board.toml key is described in Tools/KiCadDesignTools/README.md.
+ids are 0 for F.Cu, 2 for B.Cu and 2 + 2k for Ink.Cu. Every board.toml key is described on the manual page of the tool that reads it (Tools/KiCadDesignTools/manual/;
+where each rule number is read: manual/values.md).
 """
 import json, os, sys, tomllib
 from dataclasses import dataclass

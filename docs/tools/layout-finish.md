@@ -1,0 +1,19 @@
+# 已知的坑：摆位、铜皮和收尾
+
+什么时候读这页：摆位、铜皮草图、铜皮一步、收尾一步、核心块搬板时。
+
+编号总表在 [docs/tools.md](../tools.md)。条目从原来的 `docs/tools.md` 照搬，编号不变；模块名省略前缀 `Tools.KiCadDesignTools.`。
+
+- **K7 `route.py` 会清掉泪滴**（四层板 `steval_fcu001v2/route.py`），所以泪滴放在走线和铺铜定稿之后；H743 板上泪滴是收尾一步（驱动的 `finish`）的最后一项，重新走线后整步重跑。
+- **K8 删掉封装自带的丝印外框、打开"允许阻焊桥"**，每个封装各多一条 `lib_footprint_mismatch`，在审查清单里说明。
+- **K28 驱动的 `route` 一步不剥收尾写的铺铜区和禁止铺铜区**（`FIN_` 开头：L3 / L4 铺地、蛇形和碎铜的禁止区、光学定位点的禁止区；它们记在 `<板>.finish.json`，只有 `finish` 一步的 `finishing.finish strip` 剥）：`route` 的填充和表里会带着上一次收尾的内层铺地和旧位置的禁止区（缝合过孔被当无主铜删了，内层铺地的块会报 `isolated_copper`；`analysis.route_table` 不再把 `FIN_` 区当自己的规则区读，ef5d003）。`route` 之后总要再跑 `finish`，它先全部剥掉再按新走线重做。
+- **K32 `placement.place` 这类脚本里 `board.Remove()` 要放在所有读取之后**：第二次运行时先删旧板框再遍历铺铜区会段错误（K3 的又一例）。
+- **K37 布局阶段的出线检查要在线序草图的副本上跑**：SDRAM 的走线只在副本里（`board.toml` 的 `[layout] sketch`，H743 板是 `out/sketch/rot0/`），真板文件里没有；驱动的 `layout` 一步就是这么跑的。
+- **K43 `placement.escape_check` 允许单根线从 BGA 球阵内部穿过去**：电源球的狗骨线和过孔会把这些路堵上，外圈球的"不打孔出线"可能因此变成"打 1 个孔"；对比前先看路径是不是从球阵内部走的（`--debug`）。
+- **K44 在铺铜板的副本上做实验，先 `python -m Tools.KiCadDesignTools.core.boardtext <板目录> unfill <副本>`**：旧填充会在读板时改过孔的网络（K20），DRC 也会报一堆和旧填充的间距。
+- **K51 没有组认领的铜不会被重建，也不会被清掉**（2026-11-23）：`core.boardtext strip` 只删各组记录（`<板>.busroute.json`）里的铜；停点 5 留下的一个 `+3V3_MCU` 过孔和 0.57 mm 的 L6 短线（一个悬空线头）一直留在板上。驱动的 `route` 一步把所有组都剥掉之后跑 `core.boardtext orphans`（`board.toml` 的 `[route] orphans = true`），剩下的线、圆弧、过孔全删并列出（`out/<route>/orphans.txt`）。
+- **K55 两个封装的 courtyard 正好贴边，DRC 报 `courtyards_overlap`，`placement.place_check` 不报**（它按面积 > 0.001 mm² 算）：摆件留 0.02 mm 以上。
+- **K79 核心块搬板时三处会悄悄带上板子坐标或板名**（2026-12-03，issue 71，#60 决议 5–7）：(1) 扇出的两个产物（`fan_assign.json`、`fan_geom.json`）里每颗 BGA 的 `centre` 原来记的是几何文件（`bga_dump` 的 `geo.json`）的坐标，即本板的局部坐标，块原点一变产物就变字节，`core/` 就不再和验证板的逐字节相同；`read` / `draw` 也是从产物或从板上取中心。现在 `fan.toml` 在 `core/` 时产物写在它旁边、中心记成块坐标（局部坐标减 `[core] origin`），`draw` 和 `read` 按块原点加回去，板上 BGA 不在那里就拒绝（以前照着板上的位置画）。(2) “球区间距”是球心到球心：#34 的 7.5 mm 由 SoC 外圈球心 8.775、颗粒外圈球心 3.2 和颗粒中心 −19.475 算出（19.475 − 3.2 − 8.775 = 7.5），不是 `place_check` 一直列的“ball field”（焊盘铜到焊盘铜，同一摆法少两颗焊盘的半径）。`gap_from = "balls"` 按球心算；`place_check` 两种都列，判声明的那一种。(3) `build init --from` 会把板名换进所有文本数据文件，`core/` 里提到板名的注释也会被改；现在 `core/` 原样拷贝。另：busroute 用块原点读板时焊盘中心是 `ToMM(nm) − 原点` 的浮点数（5.299999999999997），靠 `routes._on_grid` 的 10 nm 吸附对上网格，块坐标里的点要在 0.1 µm 网格上。基准 `tests/core_block`。
+- **K86 `views.sketch_view` 原来非有铜皮草图不可，布局阶段（草图之前）画不出摆位图**（2026-12-04，issue 147）：它一开头 `cfg.need("copper.sketch")`，没有就报 “copper.sketch is missing” 退出；有草图但没有一层有画出的区（只有 `whole`）时按层循环一张图也不出、也不报。现在这两种情况出一张 `place.png`：板框、每个器件（有 `[bodies]` 的画外形，没有的画点，背面橙色）、规则区和安装孔；位置就是 `sketch_plan` 的，和摆位一步相同（`tests/sketch_balls` 的 P1）。画什么由 `pictures(cfg)` 先算好再导入 matplotlib，所以 KiCad 的 python（没有 matplotlib）也能核对；有草图的板图不变（演示板的两张图新旧逐字节相同，用带 matplotlib 的 python 实测）。`[copper] sketch` 指的文件不存在时报 ConfigError。
+- **K88 驱动把子进程的退出码当结论时，子进程崩了也看不出来：铜皮指标表在没有电源组的板子上出不来**（2026-12-04，issue 77，读代码得出）：`copper.copper_table` 原来一开头就要 `[copper.table] part_a`（电源组的走线模块），再读 `power_sites.json` 和 `measure.json`，而 `measure.json` 只在某个电源组带 `after = "refill_board"` 时才写；演示板的 `[copper.table]` 只有 `nets`、没有电源组，表一行都出不来（KeyError）。驱动的 `copper` 一步把表的退出码当结论（`ok=KEEP`），崩溃只记成“table exit 1”，步骤照样退出 0；`regress --board demo` 只比步骤的退出码，所以一直没被发现。现在表分通用部分（每块板都有）和电源组部分（有 `part_a` 才出），没有电源组时驱动自己填充真板并量（`refill_measure`）；基准 `tests/copper_planes` 在没有电源组的板子上跑表、查内容。退出码是结论的子进程，基准要查它写出的东西，不能只查退出码。
+- **K89 缝合地过孔的“电源层”条件只认一个电源层，而且把整层当电源：电源层上铺地的那部分放不了地过孔**（2026-12-04，issue 77，读代码得出、`tests/copper_planes` 核对）：`finishing.stitch` 原来要求新地过孔在那个电源层（层用途 power，只许一个）上落在“非地网络的填充”里并留 `plane_web` 的铜（不在块边上开缺口、不和别的过孔避让连成槽）。H743 板的 L5 整层都是电源块，这样写没问题；演示板的 L5、RK3568 板的 L3 是电源块加铺地，铺地那部分全被判成不合法。现在每个平面层分开看：这层有别的网络的填充时，过孔要落在其中之一里并留 `plane_web`，或落在这层的地填充里并留 `gnd_in`，不能落在空处；只有地填充的层不加条件。夹具上 L3 铺地中间的 (14, 7) 合法（原来的写法下不合法），L3 地和 VB 之间的空处、离 VA 边 0.3 mm 的点不合法，VA 块中间合法。
