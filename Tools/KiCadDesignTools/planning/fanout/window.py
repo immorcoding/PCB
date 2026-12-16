@@ -2026,9 +2026,10 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         near = lambda p_, q_: p_[0] == q_[0] and (p_[2] is None or q_[2] is None or
                                                   math.hypot(p_[2][0] - q_[2][0], p_[2][1] - q_[2][1]) <= NEW_FINDING)
         new_f = [p_ for p_ in m2["problems"] if not any(near(p_, q_) for q_ in m1["problems"])]
-        if lines_on:                                         # issue 258: the field's total decides; no line's thin
-            tl = lambda m, n: sum((m.get("thin") or {}).get(n, {}).values())     # stretch grows without its 0.2
-            grew = sorted(n for n in m2["at02"] if tl(m2, n) > tl(m1, n) + 0.05 and m2["at02"][n] <= m1["at02"].get(n, 0.0) + 1e-6)
+        if lines_on:                                         # issue 258: the field's total decides; no line the window
+            tl = lambda m, n: sum((m.get("thin") or {}).get(n, {}).values())     # laid gets a longer thin stretch
+            grew = sorted(n for n, e_ in entries.items() if not e_.get("must") and n in m2["at02"]   # without its 0.2
+                          and tl(m2, n) > tl(m1, n) + 0.05 and m2["at02"][n] <= m1["at02"].get(n, 0.0) + 1e-6)
             if f2_ <= f1_ + 1e-6:
                 why = "the field's 0.2 length did not rise (%.2f -> %.2f mm)" % (f1_, f2_)
             elif grew:
