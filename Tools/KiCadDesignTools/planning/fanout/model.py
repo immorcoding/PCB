@@ -5427,7 +5427,6 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
 
 
 GIVE_FUTILE = 3         # issue 249 (lanes = "choose"): parts given for one ball in the last give-way before they come back
-REFILL_PRUNE = 2        # issue 249: rounds of giving back the refilled groups near a ball the refill cost
 LANE_TESTS = 6          # issue 249: the low-priority counts at most one lost ball may cost the lanes' giving way
 LANE_TESTS_HIGH = 13    # ... the high-priority counts (a few seconds each) at most
 LANE_ALTS_TRY = 1       # ... the other layouts of one group tried before it is given up
@@ -5481,7 +5480,8 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
         order = _lane_order(B, fix, X, near)
         trail, n_ = [], [0]
         cap = LANE_TESTS_HIGH if key == "_lane_gave" else LANE_TESTS
-        last = 1 if len(order) > 1 else 0                    # (one count kept for every near group at once)
+        wide = _lane_groups_near(B, fix, at, 2 * LANE_NEAR)
+        last = (1 if len(order) > 1 else 0) + (1 if len(wide) > len(order) else 0)     # (counts kept for all at once)
         saved = copy.deepcopy((fix, R))
         lay_saved = {n: list(B.balls[n].layers) for n in B.balls if B.balls[n].small}
 
@@ -5552,10 +5552,18 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
                     else:
                         undo(snap)
         if not ok and n_[0] < cap and len(order) > 1:
-            for g in order[:LANE_GIVE]:
+            snap = copy.deepcopy((fix, R))
+            for g in order:
                 lanes.release(fix, R, g, [X], why)
-            if tried("released all near", order[:LANE_GIVE]):
+            if tried("released all near", order):
                 ok, how = True, "released all near"
+            else:
+                undo(snap)
+        if not ok and n_[0] < cap and len(wide) > len(order):  # the last resort: every lane within twice the reach
+            for g in wide:
+                lanes.release(fix, R, g, [X], why)
+            if tried("released all within %d" % (2 * LANE_NEAR), wide):
+                ok, how = True, "released all within %d" % (2 * LANE_NEAR)
         if ok:
             back.append(X)
         else:
@@ -5568,13 +5576,13 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
     return back
 
 
-def _low_soft(P, B, share, limit, placed, plan, raw_high, ties):
+def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None):
     """Issue 249: _low_count for the lanes' own tests (giving way, the refill): an unproven or empty count is an answer
     here (what it found), never a stop, and leaves no "unknown" mark on the product."""
     keep_u, keep_f = P.solve.get("unknown", "stop"), getattr(B, "_low_unknown", False)
     P.solve["unknown"] = "go"
     try:
-        return _low_count(P, B, share, limit, placed, plan, raw_high, ties)
+        return _low_count(P, B, share, limit, placed, plan, raw_high, ties, raws=raws)
     finally:
         P.solve["unknown"] = keep_u
         B._low_unknown = keep_f
@@ -5608,8 +5616,12 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
         return dict(rec, laid=[])
     B.cap_fix = cap_fix(C, chosen)
     raw0, c0 = assign(P, B, share, set(placed), limit, True, plan)
+    if raw0 is None:
+        return dict(rec, laid=[], why="no count before")
     hi0 = {n for n in want if is_out(raw0, n)}
-    lo0 = _low_soft(P, B, share, glim, placed, plan, raw0 or {}, (c0 or {}).get("ties", [])) if lows else set()
+    raws = {}
+    lo0 = _low_soft(P, B, share, glim, placed, plan, raw0, (c0 or {}).get("ties", []), raws) if lows else set()
+    low_raw = {n: r for n, r in (raws.get("raw") or {}).items() if n in set(lows) and r.get("layer")}
     saved = copy.deepcopy((fix, R))
     lay_saved = {n: list(b.layers) for n, b in B.balls.items() if b.small}
     B._lane_alts = {"alts": {}, "bad": set(), "groups": LL["groups"], "fix": fix, "record": R, "base_fix": copy.deepcopy(fix),
@@ -5618,44 +5630,57 @@ def _refill(P, B, share, limit, t_cap, C, chosen, placed, plan, placed0, pinfo0,
     _, pinfo = place(P, B, share, t_cap, C, ban, keep=(placed0, pinfo0), fix=list(chosen), quick="refill")
     B._lane_alts = None
     pick = pinfo.get("refill_pick") or {}
-    names = ["+".join(LL["groups"][g]["balls"]) for g in sorted(pick)]
-    rec.update(laid=names, status=pinfo.get("status"))
+    rec.update(chosen=["+".join(LL["groups"][g]["balls"]) for g in sorted(pick)], status=pinfo.get("status"))
     if not pick:
-        return rec
-    tries = []
-    for prune in range(REFILL_PRUNE + 1):
-        raw1, c1 = assign(P, B, share, set(placed), limit, True, plan)
-        hi1 = {n for n in want if is_out(raw1, n)}
-        lo1 = _low_soft(P, B, share, glim, placed, plan, raw1 or {}, (c1 or {}).get("ties", [])) if lows else set()
-        lost = sorted((hi0 - hi1) | ((lo0 or set()) - (lo1 or set())))
-        tries.append({"laid": sorted("+".join(LL["groups"][g]["balls"]) for g in pick if g in set(fix["groups"].values())),
-                      "high": [len(hi0), len(hi1)], "low": [None if lo0 is None else len(lo0), None if lo1 is None else len(lo1)], "lost": lost})
-        if raw1 is not None and not lost and not (lo0 is not None and lo1 is None):
-            break
-        if prune == REFILL_PRUNE or raw1 is None:
-            break
-        # the refilled groups near the balls lost given back (the lanes give way first), then counted again
-        drop = set()
-        for X in lost:
-            drop |= {g for g in _lane_groups_near(B, fix, (B.balls[X].c, B.balls[X].r), LANE_NEAR) if g in pick}
-        if not drop:
-            break
-        for g in sorted(drop):
-            lanes.release(fix, R, g, lost[:8], "the refill cost a ball")
-    rec.update(tries=tries, high=tries[-1]["high"], low=tries[-1]["low"], lost=tries[-1]["lost"],
-               laid=tries[-1]["laid"])
-    if raw1 is None or lost or (lo0 is not None and lo1 is None):
-        for old, new in zip((fix, R), saved):
-            old.clear()
-            old.update(new)
+        return dict(rec, laid=[])
+    # each refilled group kept only when everything else still stands as it was: every high-priority ball as raw0 has
+    # it and every low-priority ball the low-priority count found where it found it (a count pinned there, deterministic;
+    # an unproven count's own answer moves with any change), the most worth first
+    for old, new in zip((fix, R), copy.deepcopy(saved)):
+        old.clear()
+        old.update(new)
+    ties0 = (c0 or {}).get("ties", [])
+    kept, tries = [], []
+    for gid in sorted(pick, key=lambda g: (-cand[g][pick[g]]["value"], g)):
+        snap = copy.deepcopy((fix, R))
+        lanes.apply_choice(B, LL["groups"], fix, R, {gid: cand[gid]}, {gid: pick[gid]})
+        lane_balls = {n for n, k in fix["groups"].items() if k in set(kept) | {gid}}
+        fits = _still_fits(P, B, share, limit, placed, plan, raw0, low_raw, ties0, lane_balls, hi0, is_out, want, lows)
+        tries.append({"group": "+".join(LL["groups"][gid]["balls"]), "fits": fits})
+        if fits:
+            kept.append(gid)
+        else:
+            for old, new in zip((fix, R), snap):
+                old.clear()
+                old.update(new)
+    rec.update(laid=["+".join(LL["groups"][g]["balls"]) for g in kept], tries=tries, high=len(hi0),
+               low=None if lo0 is None else len(lo0), kept=bool(kept))
+    if not kept:
         for n, ls in lay_saved.items():
             B.balls[n].layers = ls
-        rec["kept"] = False
     else:
-        rec["kept"] = True
         R.setdefault("refill", []).append(dict(rec))
     _say("refill: %s" % rec)
     return rec
+
+
+def _still_fits(P, B, share, limit, placed, plan, raw0, low_raw, ties, lane_balls, hi0, is_out, want, lows):
+    """Issue 249: the count with every ball pinned where raw0 (the high-priority balls) and low_raw (the low-priority
+    balls a count found out) have it, but the balls of the lanes in lane_balls (fixed by B._small): every one of them
+    still out. -> True / False."""
+    lows = list(lows or ())
+    F = {n: r for n, r in raw0.items() if n not in lane_balls and B.balls[n].kind != "low"}
+    F.update(low_raw)
+    for n in lows:
+        B.balls[n].kind = "low"
+    try:
+        raw, info = assign(P, B, share, set(placed), limit, True, plan, {"balls": F, "ties": ties or [], "coupled": [], "pre": True})
+    finally:
+        for n in lows:
+            B.balls[n].kind = "nc"
+    if raw is None:
+        return False
+    return all(is_out(raw, n) for n in hi0) and all((raw.get(n) or {}).get("layer") for n in low_raw)
 
 
 def _best_without(P, B, count):
