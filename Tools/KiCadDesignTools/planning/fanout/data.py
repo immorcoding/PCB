@@ -64,6 +64,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # solved, outside frozen; false: the whole field laid again); the
                                      # windows lay a line on every layer of its [[track]] entry (prefer: the assignment's).
                                      # Absent / false: as before
+    small_window_lines = false       # (issue 258, with "C" and small_window_frozen only) true: no two window tracks
+                                     # cross at one lattice point (rows in the window model); a box grown round a track
+                                     # that leaves it and comes back (else that stretch kept as it is); a laid lane laid
+                                     # again is never shorter; a window kept only when the field's 0.2 length rises;
+                                     # every line not laid tried again alone, then with the lines holding it, within
+                                     # window.WINDOW_BUDGET; the lines still not laid listed with their blockers
+                                     # (small_window.unlaid). Absent / false: as before
     levels = "three"                 # (issue 243, issue 242 stage 1) the order of the solves: 1. the high-priority balls
                                      # as the high-priority level solves them today, the supply, ground and small-supply
                                      # vias with them (mandatory as there), but no back-side part and no lane; of it only

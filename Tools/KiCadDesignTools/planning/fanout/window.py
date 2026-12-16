@@ -40,6 +40,13 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           the box whose bends do not fit (model.cell_jams, new against the state before) tightened and the window
           solved again, CELL_ROUNDS at most. small_window_frozen = false ("relay"): the whole field laid again
           after each window (model.route), for comparison.
+  lines   issue 258 ([solve] small_window_lines = true, with "C" frozen): no two window tracks of different flows
+          cross at one lattice point (_cross_rows; two released lines of one net may); a window's box grown round
+          every track that leaves it and comes back (grow_box, GROW points a side at most), a stretch still outside kept
+          as it was (its way out and back pinned: solve's gaps, frozen_got); a laid lane laid again never shorter; a
+          window kept only when the field's 0.2 length rises; every line not laid tried again alone, then with the lines
+          that hold it (blockers(), retry_trial()), WINDOW_BUDGET nominal seconds for all windows; the lines still not
+          laid listed with what blocks them (small_window.unlaid).
 """
 import collections, copy, json, math, sys, time
 

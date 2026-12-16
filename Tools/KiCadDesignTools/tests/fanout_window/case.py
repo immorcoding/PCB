@@ -174,9 +174,89 @@ def one_ball(P, B):
             "laid": sorted(entries), "rows": info.get("one_ball"), "sites": {n: (raw2 or {}).get(n, {}).get("site") for n in ("B1", "B2")}}
 
 
+def cross(P, B):
+    """Issue 258: the crossing rows (window._cross_rows) on a model of four flow variables at one lattice point of the
+    main array: two flows each through the point in two directions, all four worth 1. -> per case the rows added and
+    the objective: crossing (W-E against N-S, two classes) one flow only; apart (W-N against E-S) both; one net (two
+    released lines of GND, W-E against N-S) both."""
+    from Tools.KiCadDesignTools.planning.fanout import model
+    out = {}
+    for name, fa, fb, ka, kb in (("cross", (6, 2), (0, 4), ("p", "x"), ("p", "y")),
+                                 ("apart", (6, 0), (2, 4), ("p", "x"), ("p", "y")),
+                                 ("one net", (6, 2), (0, 4), ("o", "A1"), ("o", "A2"))):
+        M = model.Lp(P, "window")
+        a1, a2, b1, b2 = (M.var(integer=True, gain=1.0) for _ in range(4))
+        M.con([(a1, 1.0), (a2, -1.0)], 0.0, 0.0)
+        M.con([(b1, 1.0), (b2, -1.0)], 0.0, 0.0)
+        inc = {("L4", (3, 2)): {ka: [(a1, fa[0], 1), (a2, fa[1], -1)], kb: [(b1, fb[0], 1), (b2, fb[1], -1)]}}
+        rows = window._cross_rows(M, B, inc)
+        x, si = M.solve(30.0, 1, 1, 1e-6)
+        out[name] = {"rows": rows, "objective": round(si.get("objective") or 0.0, 3)}
+    return out
+
+
+LR_PATH = [[1, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2], [6, 2], [7, 2]]
+
+
+def leave_return(P, B):
+    """Issue 258: a track whose path leaves the window and comes back (check.py's doc: S1 at B1 on site (1, 2), its
+    path along lattice row 2, down to row 4 for columns 2 to 4 and back, east to the rim; the box rows 1 to 3).
+    -> grow_box with GROW and with 0; per mode (key off, key on in the box as given, key on in the grown box) the
+    hand-over's error or S1's path after it."""
+    from Tools.KiCadDesignTools.planning.fanout import product
+    box = [-1, B.ncol, 1, 3]
+    raw = {"B1": {"site": [1, 2], "layer": "L4"}}
+    balls = {"B1": {"kind": "signal", "layer": "L4", "nodes": LR_PATH, "exit": {"side": "E"}}}
+    g3, left3 = window.grow_box(B, balls, box)
+    g0, left0 = window.grow_box(B, balls, box, grow=0)
+    out = {"box": g3, "left": left3, "box0": g0, "left0": left0}
+    for name, on, bx in (("off", False, box), ("kept", True, box), ("grown", True, g3)):
+        P.solve["small_window_lines"] = on
+        B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+        B.cap_fix = None
+        win = {"side": "E", "balls": [], "box": bx}
+        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+        res = {"status": info.get("status"), "segs": (info.get("frozen_out") or {}).get("segs")}
+        if raw2 is not None:
+            try:
+                flows, sinks, start, lost, own, side, units, crossed = window.frozen_got(B, got_of(B, balls), balls,
+                                                                                        info["frozen_out"], entries)
+                for n, r in raw2.items():
+                    B.balls[n]._site = tuple(r["site"])
+                paths, _, _ = product.layer_paths(B, "L4", flows.get("L4", {}), sinks.get("L4", {}), start, own, side, {},
+                                                  lambda n: raw2.get(n, {}).get("layer") == "L4")
+                res["path"] = [list(q) for q in paths.get("B1", [])]
+            except ValueError as ex:
+                res["error"] = str(ex)
+        out[name] = res
+    P.solve["small_window_lines"] = False
+    return out
+
+
+def retry(P, B):
+    """Issue 258: blockers() of VA (B1) on the main hand-made state (with S1 / S2's tracks, and without them) and
+    retry_trial()'s windows: S1 as a lane laid before the windows (a lane in the box), as a lane a window laid (a line
+    of the window again, unlaid first), S2 as a line not laid (a line with its own box)."""
+    B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+    B.cap_fix = None
+    raw, balls = state(B)
+    with_ = window.blockers(B, raw, balls, "B1", "E")
+    alone = window.blockers(B, raw, {"B1": balls["B1"]}, "B1", "E")
+    B._small["balls"]["F2"] = {"layer": "L4", "nodes": [[c, 0] for c in range(0, B.ncol + 1)]}
+    lane0 = window.blockers(B, raw, balls, "B1", "E")
+    B._small["balls"] = {"F1": {"layer": "L4", "nodes": [[3, 5], [4, 5], [5, 5]]}}
+    lane = window.retry_trial(B, "B1", "E", ["F1"], set(), {})
+    wl = window.retry_trial(B, "B1", "E", ["F1"], {"F1"}, {"F1": "E"})
+    line = window.retry_trial(B, "B1", "E", ["F2"], set(), {"F2": "E"})
+    return {"with": with_, "alone": alone, "lane0": lane0, "lane": lane, "window_laid": wl, "line": line}
+
+
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
+    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return"):
+        print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return}[sys.argv[2]](P, B))))
+        return
     if len(sys.argv) > 2 and sys.argv[2] == "one_ball":
         print(json.dumps(window.jsonable(one_ball(P, B))))
         return

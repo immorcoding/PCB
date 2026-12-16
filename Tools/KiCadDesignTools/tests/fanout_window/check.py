@@ -48,6 +48,18 @@ Product-layers case (issue 240, the product check): tests/fanout_prefer's array 
 "L3"], prefer = "L4"), the assignment's product with VS moved to L3 and not a fixed small supply (a line a window
 released, not laid): with a kept window that lists it the check accepts L3 (before: "leaves on L3, allowed ['L4']",
 RK3568 full runs, W19, W14, P9); in a window not kept, or with no window, it does not
+Issue 258 ([solve] small_window_lines):
+   cross         window._cross_rows on four flow variables at one point: two classes W-E against N-S keep one flow
+                 (one row), W-N against E-S both (no row), two released lines of one net (GND) both
+   blockers      VA's way to the east rim on the main hand-made state: clear along lattice row 0 (8 pitches; the
+                 window's rows 1 to 3 have no room), with a lane on row 0 the way along row 2 past S1's track ("ball
+                 F1"), without the tracks 7 pitches clear; retry_trial: a lane laid before the windows only widens the
+                 box, a lane a window laid is a line again (unlaid first), a holder not laid a line with its own box
+   leave_return  rows A, C to E no net, B (S1 at B1, a signal leaving east), its path along lattice row 2, down to
+                 row 4 for columns 2 to 4 and back, the box rows 1 to 3: grow_box grows it to row 4 (GROW = 0: the
+                 stretch stays outside); key off the hand-over fails ("1 tracks leave the box at (2, 3), 0 old ways
+                 there", the RK3568 R3 window at (20, 13)); key on in the box as given the stretch is kept as it was
+                 and the hand-over balances, in the grown box S1 is laid again inside it
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -72,7 +84,10 @@ SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[b
               '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
               '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
 SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')
-ONE_ROWS = "\nA - - - - - - -\nB VA VA - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
+LR_ROWS = "\nA - - - - - - -\nB S1 - - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
+LR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\nsmall_window_lines = true\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+          '[[group]]\nname = "s"\nbga = "U1"\nnets = ["S1"]\nsides = ["E"]\n')
+ONE_ROWS ="\nA - - - - - - -\nB VA VA - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
 ONE_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[share]\nmode = "never"\n'
            '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
            '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
@@ -143,6 +158,29 @@ def main():
         if code != 0 or oc is None:
             print("FAIL fanout_window: the one-ball case exited %s\n%s" % (code, said))
             return 1
+        new = {}                                             # issue 258
+        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {}))):
+            code, new[name], said = solve_case(dd, name)
+            if code != 0 or new[name] is None:
+                print("FAIL fanout_window: the %s case exited %s\n%s" % (name, code, said))
+                return 1
+        cr, rt, lr = new["cross"], new["retry"], new["leave_return"]
+        if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
+                or cr["one net"] != {"rows": 0, "objective": 4.0}):
+            bad.append("cross: %s" % cr)
+        if (rt["with"]["obstacles"] != [] or rt["with"]["pitches"] != 8 or rt["alone"]["pitches"] != 7
+                or rt["lane0"]["obstacles"] != ["ball F1"] or rt["lane0"]["pitches"] != 7):
+            bad.append("blockers: with tracks %s, alone %s, lane on row 0 %s" % (rt["with"], rt["alone"], rt["lane0"]))
+        if (rt["lane"] != [["B1"], [], [-1, 7, 0, 5]] or rt["window_laid"] != [["B1", "F1"], ["F1"], [-1, 7, 0, 5]]
+                or rt["line"] != [["B1", "F2"], [], [-1, 7, 0, 5]]):
+            bad.append("retry_trial: lane %s, window-laid %s, line %s" % (rt["lane"], rt["window_laid"], rt["line"]))
+        stretch = [[2, 3], [2, 4], [3, 4], [4, 4], [4, 3]]
+        kp = lr["kept"].get("path") or []
+        if (lr["box"] != [-1, 7, 1, 4] or lr["left"] or lr["box0"] != [-1, 7, 1, 3] or lr["left0"] != {"B1": 1}
+                or "leave the box" not in (lr["off"].get("error") or "") or lr["kept"].get("error")
+                or not any(kp[i:i + 5] == stretch for i in range(len(kp))) or lr["grown"].get("error")
+                or not lr["grown"].get("path")):
+            bad.append("leave and return: %s" % lr)
         pl = product_layers(root)
         B, A = out["B"], out["A"]
         for v in ("B", "A"):
@@ -190,6 +228,7 @@ def main():
             print(json.dumps(lc, indent=1))
             print(json.dumps(oc, indent=1))
             print(json.dumps(pl, indent=1))
+            print(json.dumps(new, indent=1))
             return 1
         print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
               "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
@@ -203,7 +242,10 @@ def main():
               "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on L3 (%d steps)" % len(lc["wide"]) +
               "; one ball: two VA balls on one via break %d one_ball rows, the solution puts them on %s / %s" % (
                   oc["current_by_tag"]["one_ball"], oc["sites"]["B1"], oc["sites"]["B2"]) +
-              "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0])
+              "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0] +
+              "; cross: one of two crossing flows, both apart or of one net; blockers: VA's way %d pitches clear, %s "
+              "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
+                  rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
