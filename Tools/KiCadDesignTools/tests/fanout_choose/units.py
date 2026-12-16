@@ -151,10 +151,86 @@ def budget(bad):
     return got
 
 
+def choice(bad):
+    """Issue 251: the low-priority count's lanes' choice (model._lane_ind) on a hand-built model: lane A (5.2 mm) blocks a
+    low-priority pair unless released, lane B (4.0 mm) blocks ball Q unless thin or released, lane C (3.0 mm) blocks
+    nothing: the count first (3 out), then A released, B only thin, C full."""
+    P = types.SimpleNamespace(solve={"seed": 1, "threads": 1})
+    M = model.Lp(P)
+    spec = {1: {"value": 5.2}, 2: {"value": 4.0}, 3: {"value": 3.0}}
+    LI = model._lane_ind(M, {"spec": spec, "count": True})
+    p = M.var(integer=True, gain=2.0)                        # the pair, one unit of two balls
+    q = M.var(integer=True, gain=1.0)
+    M.con([(p, 1.0), (LI[1][2], -1.0)], -model.INF, 0.0)     # the pair only with A released
+    M.con([(q, 1.0), (LI[2][1], -1.0), (LI[2][2], -1.0)], -model.INF, 0.0)     # Q with B thin or released
+    x, info = M.solve(10.0, 1, 1, 0.01)
+    st = {g: ("full" if x[f] > 0.5 else "thin" if x[h] > 0.5 else "released") for g, (f, h, r) in LI.items()}
+    out = {"out": int(round(2 * x[p] + x[q])), "state": st}
+    if out != {"out": 3, "state": {1: "released", 2: "thin", 3: "full"}}:
+        bad.append("choice: %s" % out)
+    return out
+
+
+def states(bad):
+    """Issue 251: model._lane_states (the plan with each lane at a state, the plan's free sites only less what the changed
+    lanes alone kept) and model._states_now on a hand-built plan of two best-effort lanes."""
+    def ln(lead, nodes, under, beside):
+        return {"lead": lead, "joiner": None, "layer": "L4", "site": list(nodes[0]), "nodes": nodes, "wide": [True] * (len(nodes) - 1),
+                "beside": beside, "under": under, "mm": 0.65 * (len(nodes) - 1), "thin": 0, "thin_mm": 0.0, "free": under, "pars": []}
+    l1, l2 = [[2, 1], [3, 1], [4, 1]], [[2, 3], [3, 3], [4, 3]]
+    fix = {"balls": {"W1": {"site": [2, 1], "layer": "L4", "nodes": l1, "thin": 0, "wide": [True, True]},
+                     "W2": {"site": [2, 3], "layer": "L4", "nodes": l2, "thin": 0, "wide": [True, True]}},
+           "on_lead": set(), "nodes": collections.defaultdict(set, {"L4": {tuple(q) for q in l1 + l2}}),
+           "strips": collections.defaultdict(set), "groups": {"W1": 1, "W2": 2},
+           "free": {(3, 0), (3, 1), (3, 2), (3, 3), (3, 4), (9, 9)}}          # (9, 9): kept by the plan, no lane's
+    R = {"groups": [{"balls": ["W1"], "must": False, "choice": 0, "lanes": [ln("W1", l1, [[3, 1]], [[[3, 0], [3, 2]], []])]},
+                    {"balls": ["W2"], "must": False, "choice": 0, "lanes": [ln("W2", l2, [[3, 3]], [[[3, 2], [3, 4]], []])]}],
+         "released": []}
+    bl = lambda c, r: types.SimpleNamespace(must=False, c=c, r=r, small=True, sites=[(c, r)], layers=["L4"], lane_weight=1.0)
+    B = types.SimpleNamespace(balls={"W1": bl(2, 1), "W2": bl(2, 3)}, _small=fix, _lane_record=R)
+    spec, base = model.lane_ind_spec(B, fix, R)
+    f1, R1 = model._lane_states(B, (fix, R), spec, {1: "released", 2: "thin"})
+    B._small = f1
+    got = {"spec": sorted(g["ball"] for g in spec.values()), "base_free": sorted(base["free"]),
+           "free": sorted(f1["free"]), "now": model._states_now(B, spec)}
+    want = {"spec": ["W1", "W2"], "base_free": [(9, 9)], "free": [(3, 3), (9, 9)],
+            "now": {1: "released", 2: "thin"}}
+    if got != want:
+        bad.append("states: %s (want %s)" % (got, want))
+    return {k: (v if k != "now" else {str(g): s for g, s in v.items()}) for k, v in got.items()}
+
+
+def handover(bad):
+    """Issue 251 (4a): window.frozen_got: a track the window lays again whose old way out of the box comes back into it
+    (and through the window's new line) is no old way out: the hand-over refuses (ValueError); with the same old way
+    staying outside, it is taken."""
+    from Tools.KiCadDesignTools.planning.fanout import window
+    rim = lambda L, q: ["E"] if q[0] == 10 else []
+    B = types.SimpleNamespace(balls={"T": types.SimpleNamespace(cls=0), "W": types.SimpleNamespace(cls=0)}, rim_sides=rim)
+    res = {}
+    for case, old in (("comes back", [(3, 1), (2, 1), (2, 2), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3), (7, 3), (8, 3), (9, 3), (10, 3)]),
+                      ("stays out", [(3, 1), (2, 1), (2, 0), (1, 0)])):
+        fl = [[list(a), list(b), 1] for a, b in zip(old, old[1:])]
+        sk = [[list(old[-1]), 1]] if rim("L4", old[-1]) else []
+        prev = ({"L4": {"0": fl}}, {"L4": {"0": sk}}, {"T": list(old[0])}, [], {}, {}, {}, [])
+        out = {"box": [3, 10, 0, 5], "relaid": ["T"], "pass": {}, "cls": {}, "ends": {("L4", "0"): {(3, 1): 1}}, "starts": {},
+               "units": {}}
+        entries = {"W": {"layer": "L4", "nodes": [[5, 4], [5, 3], [6, 3], [7, 3], [8, 3], [9, 3], [10, 3]]}} if case == "comes back" else {}
+        try:
+            window.frozen_got(B, prev, {"T": {"layer": "L4", "nodes": [list(q) for q in old]}}, out, entries)
+            res[case] = "taken"
+        except ValueError as ex:
+            res[case] = "refused: " + str(ex)[:60]
+    if not res["comes back"].startswith("refused") or res["stays out"] != "taken":
+        bad.append("handover: %s" % res)
+    return res
+
+
 def main():
     bad = []
     out = {"compete": compete(bad), "layer": layer(bad), "yield": [list(t) if isinstance(t, tuple) else t for t in yield_(bad)],
-           "yield2": yield2(bad), "yield3": yield3(bad), "budget": budget(bad), "bad": bad}
+           "yield2": yield2(bad), "yield3": yield3(bad), "budget": budget(bad), "choice": choice(bad), "states": states(bad),
+           "handover": handover(bad), "bad": bad}
     print(json.dumps(out, default=str))
 
 
