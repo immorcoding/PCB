@@ -821,6 +821,8 @@ def build(P, B):
     types = collections.OrderedDict()
     for c in B.cap_parts:
         key = (c["entry"], c["lib"], c["rail"], c["gnd"], repr(c["pads"]["rail"]), repr(c["pads"]["gnd"]), repr(c["court"]))
+        if c.get("large"):                                   # issue 252: a large part ([caps] large) a type of its own
+            key += ("large",)
         types.setdefault(key, []).append(c)
     C.types, C.cands, C.none = [], [], {}
     C.why = {}                                               # type index -> Counter of what took its positions
@@ -860,8 +862,12 @@ def build(P, B):
         gsites = sites_of.get(c0["gnd"], {})
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         if C.two_step:                                       # issue 232: step 1 (topology), parts.py
-            return _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
-                             sites_near, site_xy, pinned, back)
+            _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                      sites_near, site_xy, pinned, back)
+            if c0.get("large") and P.caps.get("more_vias") and any(b.net == c0["rail"] and b.kind == "track" for b in B.balls.values()):
+                _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                            sites_near, site_xy, pinned, back)
+            return
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
         # judgement (forbidden sites, clearances), the squares and the edges of the cheapest ones that pass
         heaps = collections.defaultdict(list)                # key -> max-heap of (-cost, n, entry)
@@ -1158,6 +1164,29 @@ def build(P, B):
     return C
 
 
+def _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near,
+                site_xy, pinned, back):
+    """Issue 252, [caps] large (with more_vias) on a small supply: a large part's supply pad may stand up to large.reach
+    from a via of its net that is a more via (model._more_track): the candidates beyond the normal reach (step 1 again
+    with that reach, only the rows past the normal one), marked "loose" (the placing model puts them on a more via
+    only) and "reach_max" (step 2 and the exact check hold that reach)."""
+    opts = C.two_step
+    R0 = min(opts["reach_supply"], c0["within"]) if c0.get("within") is not None else opts["reach_supply"]
+    old = dict(opts)
+    n0, topo = len(T["cands"]), C.topo.get(t_i)
+    opts.update(reach_supply=P.caps["large"]["reach"], _r_min=R0)
+    try:
+        _make_two(C, P, B, t_i, dict(c0, within=None), T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                  sites_near, site_xy, pinned, back)
+    finally:
+        opts.clear()
+        opts.update(old)
+    for k in T["cands"][n0:]:
+        C.cands[k]["loose"] = True
+        C.cands[k]["reach_max"] = P.caps["large"]["reach"]
+    C.topo[t_i] = dict(topo or {}, large=len(T["cands"]) - n0)
+
+
 def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near, site_xy,
               pinned, back):
     """Issue 232, step 1 (parts.py): the candidates of one type as (supply site, ground site, orientation, centre on the
@@ -1228,7 +1257,7 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rail_sites[BLK] = []
     ctx = {"B": B, "G": G, "via_r": via_r, "keep": keep, "shapes": shapes, "rail_sites": rsites, "blk": blk, "gsites": set(gsites),
            "site_xy": site_xy, "sites_near": sites_near, "R_s": R_s, "R_g": R_g, "in_pad": cp["in_pad"], "opts": opts, "cost": cost,
-           "cover": cover, "in_margin": IN_MARGIN}
+           "cover": cover, "in_margin": IN_MARGIN, **({"R_min": opts["_r_min"]} if opts.get("_r_min") is not None else {})}
     order, st = parts.enumerate_type(ctx)
     n_max = opts["cands_max"]
     combo = opts.get("prune_by") == "combo"                  # issue 252: per_part times the type's parts, the

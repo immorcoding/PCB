@@ -856,11 +856,13 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "backoff_radius": 2.5,      # issue 232 neighbours: ball pitches (model.BACKOFF_RADIUS)
         "prune_by": None,           # issue 252: "combo" every (supply site, ground site, orientation) first, then by cost
         "per_part": None,           # issue 252: with prune_by = "combo" the candidates kept per part of a type (parts.PER_PART)
+        "more_vias": False,         # issue 252 (more vias): a part's via beyond the balls' own (a half-diagonal to a ball)
+        "large": None,              # issue 252 (more vias): { from = "4.7u", reach = 1.5 } the large parts' supply reach
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
             "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius", "prune_by", "per_part")     # (and 216's, 204's, 220's, 229's, 232's)
+            "backoff_free", "backoff_radius", "prune_by", "per_part", "more_vias", "large")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -890,6 +892,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
          "unit_nodes": None,                                                            # issue 246 (K340)
          "join_tie": False,                                                             # issue 252
+         "engine": "scipy", "engine_nodes": None,                                       # issue 252 (more vias)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
@@ -1119,13 +1122,32 @@ def power_level(B):
 
 
 def need_vias(B):
-    """{net: (balls of the net on this BGA, the vias its [[bga.<ref>.plane]] entry asks for: ceil(balls / ratio))}."""
+    """{net: (balls of the net on this BGA, the vias its [[bga.<ref>.plane]] entry asks for: ceil(balls / ratio))}.
+    Issue 252 (more vias): an entry without `ratio` asks for none (B.no_floor: its index)."""
     n, pol = {}, {}
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             n[b.net] = n.get(b.net, 0) + 1
             pol[b.net] = B.planes[b.policy]
-    return {net: (k, int(math.ceil(k / pol[net]["ratio"] - 1e-9))) for net, k in sorted(n.items())}
+    free = getattr(B, "no_floor", ()) or ()
+    return {net: (k, 0 if pol[net]["index"] in free else int(math.ceil(k / pol[net]["ratio"] - 1e-9))) for net, k in sorted(n.items())}
+
+
+def farads(v):
+    """Issue 252: a capacitance as a footprint's value or a data key writes it ("4.7uF", "4u7", "100nF", "10 uF", a
+    number in farads) -> farads, or None when it is no capacitance."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v > 0 else None
+    if not isinstance(v, str):
+        return None
+    k = re.match(r"\s*(\d+(?:\.\d+)?)\s*([pnuµm])(\d*)\s*F?\b", v, re.I)
+    if not k:
+        return None
+    scale = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3}[k.group(2).lower()]
+    x = float(k.group(1) + ("." + k.group(3) if k.group(3) else ""))
+    return x * scale
 
 
 # ---------------------------------------------------------------------------------------------------- pairs (issue 160)
@@ -1707,6 +1729,12 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
                        "into pads or via-only balls, so level 1 would not stand (use \"lanes\")" % fan_path)
     if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
         raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
+    if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
+        raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
+                       "placing model's count)" % (fan_path, P.solve["engine"]))
+    en_ = P.solve["engine_nodes"]
+    if en_ is not None and (isinstance(en_, bool) or not isinstance(en_, int) or en_ < 1 or P.solve["engine"] != "highspy"):
+        raise FanError("%s: [solve] engine_nodes = %r (an integer >= 1, with engine = \"highspy\")" % (fan_path, en_))
     if P.solve["limit"] not in ("seconds", "nodes"):          # issue 245
         raise FanError("%s: [solve] limit = %r (\"seconds\" or \"nodes\")" % (fan_path, P.solve["limit"]))
     nr2 = P.solve["node_rate"]
@@ -2481,6 +2509,8 @@ def _bga(P, ref, spec, geo, fan):
     B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
     B.tie_joins = tie_joins(B) if P.solve.get("join_tie") else []     # issue 252
+    if P.caps.get("more_vias"):                              # issue 252 (more vias): the plane entries without ratio ask
+        B.no_floor = {k for k, pl in enumerate(spec.get("plane", [])) if "ratio" not in pl}     # for no via count
     B.supplies = _supplies(B, spec.get("supply", []), where)    # issue 204 part two (planning.fanout.plan)
     line_effects(B)                                          # issue 226: the midpoint sites in the strips
     return B
@@ -3263,6 +3293,14 @@ def _caps_table(fan_path, t):
     if d["per_part"] is not None and (not isinstance(d["per_part"], int) or isinstance(d["per_part"], bool) or d["per_part"] < 1
                                       or d["prune_by"] != "combo"):
         raise FanError("%s: [caps] per_part = %r (an integer >= 1, with prune_by = \"combo\")" % (fan_path, d["per_part"]))
+    if not isinstance(d["more_vias"], bool):                 # issue 252 (more vias)
+        raise FanError("%s: [caps] more_vias = %r (true or false)" % (fan_path, d["more_vias"]))
+    if d["large"] is not None:
+        lg = d["large"]
+        if not isinstance(lg, dict) or set(lg) != {"from", "reach"} or not num(lg["reach"]) or lg["reach"] <= 0 or \
+                farads(lg["from"]) is None or not d["more_vias"]:
+            raise FanError("%s: [caps] large = %r ({ from = \"4.7u\", reach = mm > 0 }, with more_vias)" % (fan_path, lg))
+        d["large"] = {"from": farads(lg["from"]), "reach": float(lg["reach"])}
     if d["cands_max"] is not None and (not isinstance(d["cands_max"], int) or isinstance(d["cands_max"], bool) or d["cands_max"] < 1):
         raise FanError("%s: [caps] cands_max = %r (an integer >= 1)" % (fan_path, d["cands_max"]))
     if d["far"] is not None:                                 # issue 229
@@ -3514,6 +3552,8 @@ def _cap_parts(P, geo):
                 B.cap_parts[-1]["signal"] = True
             if ret:                                          # issue 229: its return pad on a plane net, not ground
                 B.cap_parts[-1]["ret"] = True
+            if P.caps.get("large"):                          # issue 252 (more vias): its capacitance, when written
+                B.cap_parts[-1]["large"] = (farads(p.get("value")) or 0.0) >= P.caps["large"]["from"] * (1 - 1e-9)
             cap_angles(P, p.get("lib"))                      # issue 186: two [caps] angles keys naming it: refused here
         B.cap_exact = bool(B.cap_parts) and P.caps.get("part_gap") is not None     # issue 229: the check's `courtyard`
         # the other parts on that side whose courtyard comes near the ball field: fixed, no capacitor may meet them

@@ -358,7 +358,15 @@ class Lp:
                  "mip_abs_gap": float(abs_gap),
                  "random_seed": int(seed), "threads": int(threads), **({} if presolve else {"presolve": False}),
                  **({"node_limit": int(nl)} if nl else {})})     # issue 241, 245
-        if nodes and nl == 0:                                # issue 245: a class with rate 0 is not solved (HiGHS's
+        eng = getattr(self, "engine", None)                  # issue 252: [solve] engine = "highspy" (this solve only)
+        if eng is not None:
+            from Tools.KiCadDesignTools.planning.fanout import highs
+            nl = int(self.P.solve.get("engine_nodes") or highs.HIGHSPY_NODES)
+            secs = highs.HIGHSPY_SAFETY
+            args[-1].update(time_limit=secs, node_limit=nl)
+            res = _Res(*highs.run(*args[:-1], args[-1], nl))
+            limit = highs.HIGHSPY_SECONDS                    # (its nominal seconds)
+        elif nodes and nl == 0:                              # issue 245: a class with rate 0 is not solved (HiGHS's
             res = _Res(None, None, None, 1, "node limit 0 (not solved)", 0)     # own answer to node_limit 0)
         else:
             res = _milp_hard(args, secs) if hard else _Res(*_milp(*args))
@@ -954,12 +962,16 @@ def _pair_vias(M, B, z, w, least=False):
 need_vias = data.need_vias
 
 
-def _policy(M, B, balls, site_terms, u, free=False):
+def _policy(M, B, balls, site_terms, u, free=False, more=None):
     """The balls of the [[bga.<ref>.plane]] nets (issue 153) in a model: a[b, s] its dog-bone to site s (at most one,
     h[b] = sum_s a[b, s]); per site and net at most per_via dog-bones on a via that is there only with one; a tie
     x[e] between two neighbours of a net with reach >= 1; feeds f: b reaches a ball with a dog-bone over chosen ties
     within `reach` steps (a ball with its own dog-bone is not fed; a tie is chosen only to feed). -> a, x {strip: var},
-    {ball: the terms of "it has its own dog-bone or is fed" (h + feeds, <= 1 where it counts)}."""
+    {ball: the terms of "it has its own dog-bone or is fed" (h + feeds, <= 1 where it counts)}.
+    Issue 252, [caps] more_vias (`more`: the (site, net) keys a part's pad may use): a ball may carry more dog-bones
+    (the half-diagonal to one of its corner sites, as a dog-bone is), M.more_bones {(ball, site): var}: each a via
+    there like its own (per_via counts it), never at the site of its own, no cover of its own; the caller allows one
+    only where a part's pad uses that via."""
     a = {}
     names = {b.name for b in balls}
     for b in balls:
@@ -975,6 +987,13 @@ def _policy(M, B, balls, site_terms, u, free=False):
     by = collections.defaultdict(list)
     for (name, s), var in a.items():
         by[s, B.balls[name].net].append((var, 1.0))
+    mb = M.__dict__.setdefault("more_bones", {}) if more is not None else {}
+    for b in balls if more is not None else ():
+        for s in b.sites:
+            if (s, b.net) in more:
+                mb[b.name, s] = M.var(integer=True)
+                M.con([(mb[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
+                by[s, b.net].append((mb[b.name, s], 1.0))
     for (s, net), terms in sorted(by.items()):
         per = B.planes[next(B.balls[n].policy for n in names if B.balls[n].net == net)]["per_via"]
         M.con(terms + [(u[s, net], -float(per))], -INF, 0.0)              # at most per_via balls on the via
@@ -1797,6 +1816,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 elif lfix is not None and b.name in lfix["balls"]:     # issue 211: its via where its lane starts
                     M.lb[a[b.name, s]] = M.ub[a[b.name, s]] = 1.0 if tuple(lfix["balls"][b.name]["site"]) == s else 0.0
             M.con(row, -INF, 1.0)
+    more = more_keys(B, caps, banned) if caps is not None and P.caps.get("more_vias") else None
+    tv = _more_track(M, B, more, a, site_terms, f1) if more is not None else {}      # issue 252 (more vias)
     on_best = collections.defaultdict(list)                  # issue 247: a joiner on its lead's via in a layout
     for n in sorted(own_j):                                  # (issue 252: a required group's, with a tie layout)
         gid = alt_of[n]
@@ -1822,7 +1843,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     cov, m, need = {}, {}, need_vias(B)
     ap = {}
     if pol:
-        ap, tx, cover = _policy(M, B, pol, site_terms, u)
+        ap, tx, cover = _policy(M, B, pol, site_terms, u, more=more)
         for b in pol:
             cov[b.name] = M.var(integer=True, gain=1.0)
             M.con([(cov[b.name], 1.0)] + [(var, -k) for var, k in cover[b.name]], -INF, 0.0)
@@ -1856,7 +1877,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         for k1, k2 in pr_:
             M.con([(ysel[k1], 1.0), (ysel[k2], 1.0)], -INF, 1.0)
         M.lane_rows = {"layouts": len(bsel), "cliques": len(cl_), "pairs": len(pr_)}
-    _one_side(M, B, site_terms, u, a, wv)                    # issue 196
+    _one_side(M, B, site_terms, u, a, wv, tv)                # issue 196 (issue 252: tv, the small supplies' more vias)
     B._pinch = P.solve["pinch"]
     if caps is None:
         _neck_pairs(M, B, site_terms, u, u, a, wv)           # issue 213
@@ -1883,7 +1904,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             if net in m:
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
-        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv)
+        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv, tv)
+        if more is not None:                                 # issue 252: a more via only where a part's pad uses it
+            _more_used(M, B, caps, cv, tv)
         if bsel:                                             # issue 247: a lane on the parts' layer and a part that closes
             _lane_parts(M, B, caps, cv, {k_: LB[k_[0]][k_[1]] for k_ in bsel}, bsel)    # one of its edges
             M.lane_val = [(bsel[k_], LB[k_[0]][k_[1]]["value"]) for k_ in sorted(bsel)]
@@ -1905,9 +1928,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
         B._pinch = P.solve["pinch"]
         if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
-            _neck_pairs(M, B, site_terms, u, u, a, wv, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
+            _neck_pairs(M, B, site_terms, u, u, a, wv, tv, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
         else:
-            _neck_pairs(M, B, site_terms, u, u, a, wv)
+            _neck_pairs(M, B, site_terms, u, u, a, wv, tv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
         if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
@@ -1953,7 +1976,60 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     if caps is not None:
         info["caps"] = sorted(k for k, var in cv.items() if x is not None and x[var] > 0.5)
         info["_held"] = {key for key, vs in held.items() if x is not None and any(x[v] > 0.5 for v in vs)}
+    if more is not None and x is not None:                   # issue 252: the more vias taken, [ball, site]
+        info["more_vias"] = sorted([n, list(s)] for (n, s), var in list(tv.items()) + list((getattr(M, "more_bones", None) or {}).items())
+                                   if x[var] > 0.5)
+        info["_bones"] = {n: list(s) for (n, s), var in ap.items() if x[var] > 0.5}
     return got, info
+
+
+def more_keys(B, C, banned=frozenset()):
+    """Issue 252, [caps] more_vias: the (site, net) keys some part's pad may use (its supply and its ground via), of the
+    candidates not banned: where the placing model offers a more via."""
+    out = set()
+    for t_i, T in enumerate(C.types):
+        for k in T["cands"]:
+            if k in banned:
+                continue
+            r = C.cands[k].get("_grid") or C.cands[k]
+            if r["rail"]["site"] is not None:
+                out.add((tuple(r["rail"]["site"]), T["rail"]))
+            out.add((tuple(r["gnd"]["site"]), T["gnd"]))
+    return out
+
+
+def _more_track(M, B, more, a, site_terms, f1=()):
+    """Issue 252, [caps] more_vias: a small supply ([[track]] balls) with a part may have one via more, at a corner site
+    of one of its balls joined to it on the pad layer by the half-diagonal (as a dog-bone), where a part's pad uses it
+    (_more_used). -> {(ball, site): var}; each is a via there (site_terms), never at its ball's own via site."""
+    tv, per_net = {}, collections.defaultdict(list)
+    for b in sorted(B.balls.values(), key=lambda b_: (b_.r, b_.c)):
+        if b.kind != "track" or b.name in f1:
+            continue
+        for s in b.sites:
+            if len(s) == 2 and (s, b.net) in more:
+                tv[b.name, s] = M.var(integer=True)
+                site_terms[s].append((tv[b.name, s], 1.0))
+                if (b.name, s) in a:
+                    M.con([(tv[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
+                per_net[b.net].append((tv[b.name, s], 1.0))
+    for net, terms in sorted(per_net.items()):
+        M.con(terms, -INF, 1.0)                              # one more via per small supply
+    return tv
+
+
+def _more_used(M, B, C, cv, tv):
+    """Issue 252: a more via (a plane ball's more dog-bone, M.more_bones, or a small supply's, tv) only where a placed
+    part's pad uses that via (its supply or its ground site)."""
+    at = collections.defaultdict(list)
+    for k, var in cv.items():
+        r = C.cands[k].get("_grid") or C.cands[k]
+        T = C.types[r["type"]]
+        if r["rail"]["site"] is not None:
+            at[tuple(r["rail"]["site"]), T["rail"]].append((var, -1.0))
+        at[tuple(r["gnd"]["site"]), T["gnd"]].append((var, -1.0))
+    for (n, s), var in sorted(list((getattr(M, "more_bones", None) or {}).items()) + list(tv.items())):
+        M.con([(var, 1.0)] + at.get((s, B.balls[n].net), []), -INF, 0.0)
 
 
 def _lane_conf(B, C, cv, LB, bsel, part_pairs):
@@ -2270,7 +2346,12 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             best = (xw, iw)
     elif C is not None and P.caps["gap"] and not fix:       # (S) issue 186, third round: the supply vias of the model
         best = _packed(M, cv, keys, limit, seed, threads, steps)     # without capacitors held, the capacitors alone packed
-    xa, ia = M.solve(limit, seed, threads, cgap, hard=True, step="count")            # (A)
+    if P.solve.get("engine") == "highspy":                  # issue 252: (A) by the highspy package, node-limited
+        M.engine = "highspy"
+    try:
+        xa, ia = M.solve(limit, seed, threads, cgap, hard=True, step="count")        # (A)
+    finally:
+        M.engine = None
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
     if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
@@ -2506,7 +2587,7 @@ def _lazy_hooks(M, C, cv, forced=(), held=None):
     M.lazy, M.lazy_fix = rows, fix
 
 
-def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
+def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
     net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and low-priority balls' via variables
     (a low-priority ball's net None: every closed site forbids it)."""
@@ -2517,10 +2598,13 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
     for (name, s), var in list(a.items()) + list(ap.items()) + [(k, v) for k, v in wv.items() if B.balls[k[0]].net]:
         byball[name, s] = var
         held[s, B.balls[name].net].append(var)
+    more_ = sorted(list((getattr(M, "more_bones", None) or {}).items()) + list((tv or {}).items()))     # issue 252
+    for (name, s), var in more_:
+        held[s, B.balls[name].net].append(var)
     site_net = collections.defaultdict(list)
     for (s, net), var in u.items():
         site_net[s].append((var, net))
-    for (name, s), var in list(a.items()) + list(wv.items()):
+    for (name, s), var in list(a.items()) + list(wv.items()) + list((tv or {}).items()):
         if B.balls[name].kind in ("track", "via") or (name, s) in wv:
             site_net[s].append((var, B.balls[name].net))
     cv = {}
@@ -2542,6 +2626,10 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None):
                 continue                                     # issue 229: 45 degrees only for the types left short
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
+            if r.get("loose"):                               # issue 252: [caps] large beyond the normal reach: a more via
+                rt = [v for (n_, s_), v in (tv or {}).items() if s_ == rs and B.balls[n_].net == T["rail"]]
+                if not rt:
+                    continue
             gt = held.get((gs, T["gnd"]), [])
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none

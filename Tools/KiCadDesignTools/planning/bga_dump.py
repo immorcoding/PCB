@@ -69,7 +69,7 @@ PART_PADS = 4         # issue 76: the pads of parts with at most this many go in
 
 
 def parts(board_path, origin):
-    """Issue 76: per footprint {"lib", "side" (F / B), "pos" (local mm), "rot", "courtyard": [[x, y]] in the footprint's
+    """Issue 76: per footprint {"lib", "side" (F / B), "pos" (local mm), "rot", "value" (issue 252), "courtyard": [[x, y]] in the footprint's
     own frame (top side, rotation 0; None without one), and for a part of at most PART_PADS pads "pads": [{"num",
     "net", "pos" (own frame), "size", "angle" (the pad's own turn in that frame), "shape", "rr" (corner radius)}]}.
     The board is read again and each footprint turned to the top side at rotation 0 in memory (nothing is saved):
@@ -84,7 +84,8 @@ def parts(board_path, origin):
         back = f.GetLayer() == pcbnew.B_Cu
         c0 = f.GetPosition()
         rec = {"lib": f.GetFPID().GetUniStringLibId(), "side": "B" if back else "F",
-               "pos": [r4(ToMM(c0.x) - origin[0]), r4(ToMM(c0.y) - origin[1])], "rot": r4(f.GetOrientationDegrees())}
+               "pos": [r4(ToMM(c0.x) - origin[0]), r4(ToMM(c0.y) - origin[1])], "rot": r4(f.GetOrientationDegrees()),
+               "value": f.GetValue()}                        # issue 252: [caps] large reads a capacitor's value
         if back:
             f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
         f.SetOrientationDegrees(0)

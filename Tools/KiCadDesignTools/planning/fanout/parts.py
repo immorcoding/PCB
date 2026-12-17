@@ -248,6 +248,8 @@ def enumerate_type(ctx):
             dr, lu, lv = _vreach(ox, oy, rp0, s, via_r)
             ds = np.maximum(dr - via_r, 0.0)
             ok = ds <= R_s + 1e-9
+            if ctx.get("R_min") is not None:                 # issue 252: [caps] large, only beyond the normal reach
+                ok &= ds > ctx["R_min"] + 1e-9
             # the supply via's centre in its pad only with [caps] in_pad and where its copper fits in the pad (as
             # in_pad has it); else the via touches the pad's edge or stands off on a stub
             inside = (np.abs(lu) <= rp0.hu - ctx["in_margin"]) & (np.abs(lv) <= rp0.hv - ctx["in_margin"])
@@ -553,7 +555,7 @@ def _model(C, parts, nudge, opts, vias=None):
     rows = []
     nb = collections.defaultdict(set)
     for i, p in enumerate(parts):                            # one part: reach, the via sites of other nets
-        for role, R in (("rail", R_s), ("gnd", R_g)):
+        for role, R in (("rail", p.rec.get("reach_max", R_s)), ("gnd", R_g)):     # (issue 252: a large part's own)
             v = p.vias[role]
             if v is None:
                 continue
@@ -945,7 +947,7 @@ def exact(C, moves, vias=None):
                     if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + g["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
                         out.append(([k], "%d: its %s stub nearer site %s than a via's keep" % (k, role, list(q))))
                         break
-            R = opts["reach_supply"] if role == "rail" else opts["reach_ground"]
+            R = C.cands[k].get("reach_max", opts["reach_supply"]) if role == "rail" else opts["reach_ground"]
             s = site(k, role)
             if s is not None:
                 v = C.site_xy[s]
