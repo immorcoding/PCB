@@ -68,8 +68,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     plane_move = "all"               # (issue 252) the low-priority counts (the parts' back-off, _low_count) and the
                                      # low-priority level's batches let every plane via move (to another of its sites;
                                      # the parts' vias stay), not only those at a low-priority ball's or pair's corners:
-                                     # a part is taken away only for a ball that stays in with that freedom, and level 3
-                                     # has the same. Absent: as before
+                                     # a part is taken away only for a ball that stays in with that freedom. Level 3
+                                     # starts with the plane vias that count moved (the fewest, a second solve with
+                                     # the count held) and takes every plane via free only when it falls short of the
+                                     # count's number (said in the trace). Absent: as before
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the

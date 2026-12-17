@@ -143,10 +143,15 @@ def main():
             mv = json.loads(txt.strip().splitlines()[-1])
         except Exception:
             mv = None
-        if mv != {"off": [], "all": ["C3"]}:
-            bad.append("plane_move: %s" % (mv if mv is not None else txt[-800:]))
-        say["move"] = "LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"" % (
-            (mv or {}).get("off"), (mv or {}).get("all"))
+        mv = mv or {}
+        if (mv.get("off") != [] or mv.get("all") != ["C3"] or not mv.get("moved") or len(mv["moved"]) > 2
+                or (mv.get("narrow") or {}).get("out") != ["C3"] or (mv.get("narrow") or {}).get("full")
+                or (mv.get("fallback") or {}).get("out") != ["C3"] or not (mv.get("fallback") or {}).get("full")):
+            bad.append("plane_move: %s" % (mv if mv else txt[-800:]))
+        say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
+                       "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
+            mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
+            (mv.get("narrow") or {}).get("full"), (mv.get("fallback") or {}).get("out"), (mv.get("fallback") or {}).get("full"))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:

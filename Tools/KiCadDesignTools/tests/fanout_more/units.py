@@ -26,7 +26,25 @@ def main():
         P.solve["plane_move"] = key
         got = model._low_count(P, B, 1, 60.0, set(SITES), None, raw, [])
         out["all" if key else "off"] = sorted(got or [])
-    print(json.dumps(out))
+    # issue 252, the narrow set: the all-out count's fewest moved plane vias, level 3's batch with them, and its fall-back
+    out["moved"] = sorted(getattr(B, "_plane_moved", None) or [])
+    out["moved_stat"] = (B._low_stats[-1] or {}).get("moved")
+    rec = {"share": 1, "ties": [], "assign": {"coupled": []}}
+    kept = {"placed": set(SITES), "plan": None}
+    for name, narrow in (("narrow", None), ("fallback", set())):
+        if narrow is not None:
+            B._plane_moved = narrow
+        B._plane_full = False
+        for n in lows:
+            B.balls[n].kind = "low"
+        try:
+            _, ctx = model.low_batch(P, B, raw, rec, kept, 60.0, finish=False)
+        finally:
+            for n in lows:
+                B.balls[n].kind = "nc"
+        out[name] = {"out": sorted(n for n in lows if ((ctx["raw2"] or {}).get(n) or {}).get("layer")),
+                     "full": bool(B._plane_full), "move": len(ctx["fixed"].get("move") or ())}
+    print(json.dumps(out, default=str))
 
 
 if __name__ == "__main__":

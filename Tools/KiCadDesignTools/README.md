@@ -313,7 +313,11 @@ straight whose width change still leaves a piece shorter than min_seg is drawn a
 back-off count (`_low_count`) and the low-priority level's batches (`low_batch`) let every plane via move (`_plane_move`),
 not only those at a low-priority ball's or pair's corners, so that a part is taken away only for a ball that stays in
 with level 3's own freedom (R3: the back-off removed 2 parts for R24 / R25 and M24, which come out with plane vias
-moved; with the key 0 removals, level 3 253 / 253 proven). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
+moved; with the key 0 removals, level 3 253 / 253 proven). Level 3 does not take every plane via free (J2: hours
+in level 3): the back-off's count, once proven with every low-priority ball out, is solved once more with the count held
+for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
+(`B._plane_moved`) beside their own room; a batch short of the count's number is solved again with every plane via free
+(said in the trace, `B._plane_full`). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
