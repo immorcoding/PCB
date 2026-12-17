@@ -317,7 +317,18 @@ moved; with the key 0 removals, level 3 253 / 253 proven). Level 3 does not take
 in level 3): the back-off's count, once proven with every low-priority ball out, is solved once more with the count held
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
 (`B._plane_moved`) beside their own room; a batch short of the count's number is solved again with every plane via free
-(said in the trace, `B._plane_full`). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
+(said in the trace, `B._plane_full`). The low-priority counts are strict (the unit rows as level 3 has them) except the one before the parts
+(`_pad_crossers`); level 3's bound comes only from such a count on its own high-priority result (an optimal batch
+otherwise), never from batch 1's mixed dual bound. `[solve] lanes_back = "count"`: level 3 starts from the strict count's
+own assignment (every ball it gets out, every best-effort lane released; counted once more on level 3's own result
+when the back-off's was on another, with level 3's corner freedom; checked once in level 3's model when its coupled
+units differ) and puts the lanes back by yes / no questions with that number held, each local (the low-priority balls
+and movable plane vias within `BACK_R` pitches of the lane free, the rest pinned): every lane once, full at 3 pitches
+(lanes far apart asked together, `BACK_GROUP`), then those still out full at 5 and thin, then a second look where
+something moved; each question at its node cap, all of them within `BACK_PASS`. Without the key batch 1 holds the
+count's number as a row (`low_floor`, the lanes' mm its objective). The lanes' restore pass is capped per try and per
+pass (`RESTORE_TRY`, `RESTORE_PASS`). The placing model keeps every part off a required lane's edges too
+(`_lane_parts`, before only the best-effort layouts had the row). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it

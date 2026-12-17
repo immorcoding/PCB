@@ -479,7 +479,7 @@ LANES_GAP = 0.05        # issue 252: batch 1's absolute gap on the lanes' mm (it
 RESTORE_TRY = 120.0     # issue 252: the lanes' restore pass: one try's limit (nominal s; at it: "does not fit")
 RESTORE_PASS = 600.0    # ... and the whole pass's (nominal s, now(P)); tries after it are not made
 BACK_R = (3.0, 5.0)     # issue 252 (lanes_back): a lane's question frees what lies within this many pitches of it (then the second)
-BACK_PASS = 2400.0      # issue 252 ([solve] lanes_back = "count"): the lanes put back: both passes (nominal s)
+BACK_PASS = 3600.0      # issue 252 ([solve] lanes_back = "count"): the lanes put back: all its rounds (nominal s)
 BACK_GROUP = 5          # ... lanes whose regions are apart asked together, at most this many
 MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
@@ -1945,6 +1945,24 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv, tv)
         if more is not None:                                 # issue 252: a more via only where a part's pad uses it
             _more_used(M, B, caps, cv, tv)
+        req, rsel = {}, {}                                   # issue 252: the required lanes too (a part never closes
+        for k_ in ysel:                                      # one of their edges; only the best-effort ones had the row)
+            if k_ not in bsel and LA is not None and k_[0] in LA["alts"]:
+                al = LA["alts"][k_[0]][k_[1]]
+                if "edges" not in al:
+                    al.update(lanes.shape(B, LA["groups"][k_[0]], al))
+                req[k_], rsel[k_] = al, ysel[k_]
+        for n_, r_ in sorted((lfix or {}).get("balls", {}).items()):     # ... and the fixed ones (no layouts to choose)
+            if (r_.get("nodes") and r_.get("layer") == caps.layer and n_ not in alt_of and n_ not in best_of
+                    and not B.balls[n_].plan_only):
+                nd = [tuple(q) for q in r_["nodes"]]
+                k_ = ("fixed", n_)
+                req[k_] = {"edges": {caps.layer: {(min(p, q), max(p, q)) for p, q in zip(nd, nd[1:])}}, "sites": {n_: r_["site"]}}
+                rsel[k_] = M.var(lb=1.0, ub=1.0)
+        if req:                                              # (its pairs are not the best-effort ones _lane_conf reads)
+            n0_ = len(M.__dict__.setdefault("lane_part_pairs", []))
+            _lane_parts(M, B, caps, cv, req, rsel)
+            del M.lane_part_pairs[n0_:]
         if bsel:                                             # issue 247: a lane on the parts' layer and a part that closes
             _lane_parts(M, B, caps, cv, {k_: LB[k_[0]][k_[1]] for k_ in bsel}, bsel)    # one of its edges
             M.lane_val = [(bsel[k_], LB[k_[0]][k_[1]]["value"]) for k_ in sorted(bsel)]
@@ -4912,42 +4930,55 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
                 B._small, B._lane_record = trial
             return ok_
 
-        def single(g, tag):
-            """one lane: full, then thin (when released); R then the wider R"""
-            for better in (("full", "thin") if state[0][g] == "released" else ("full",)):
+        def single(g, tag, Rs, thin=True):
+            """one lane: full, then thin (when released and thin), at each R of Rs"""
+            for better in (("full", "thin") if thin and state[0][g] == "released" else ("full",)):
                 st_ = dict(state[0])
                 st_[g] = better
                 what = "%s %s (%s)" % (spec0[g]["ball"], better, tag)
-                if ask(st_, what, [g], BACK_R[0]) or ask(st_, what, [g], BACK_R[1]):
+                if any(ask(st_, what, [g], R_) for R_ in Rs):
                     return True
             return False
 
         state = [states, raw_best]
         no_at = {}                                       # lane -> the question number of its last "no"
-        for pass_ in (1, 2):                             # (a second pass: the neighbours have moved)
-            todo = sorted((g for g, st in state[0].items() if st != "full"), key=lambda g: (-spec0[g]["value"], g))
-            if pass_ == 2:                               # only where something moved since its no
-                todo = [g for g in todo if any(changed.get(n, -1) > no_at.get(g, -1)
-                                               for n in set().union(*region(g, BACK_R[1])))]
-            groups = []
-            for g in todo:                               # lanes whose regions are apart (one pitch between) asked together
-                for grp in groups:
-                    if len(grp) < BACK_GROUP and all(min(cheb(a, b) for a in lane_pts[g] for b in lane_pts[h])
-                                                     > (2 * BACK_R[0] + 1) * pitch_ for h in grp):
-                        grp.append(g)
-                        break
-                else:
-                    groups.append([g])
+        out_ = lambda: sorted((g for g, st in state[0].items() if st != "full"), key=lambda g: (-spec0[g]["value"], g))
+        # (1) every lane once, full at R3: lanes whose regions are apart (one pitch between) asked together, a no split
+        groups = []
+        for g in out_():
             for grp in groups:
-                if len(grp) > 1:
-                    st_ = dict(state[0])
-                    for g in grp:
-                        st_[g] = "full"
-                    if ask(st_, "+".join(spec0[g]["ball"] for g in grp) + " full (pass %d)" % pass_, grp, BACK_R[0]):
-                        continue
+                if len(grp) < BACK_GROUP and all(min(cheb(a, b) for a in lane_pts[g] for b in lane_pts[h])
+                                                 > (2 * BACK_R[0] + 1) * pitch_ for h in grp):
+                    grp.append(g)
+                    break
+            else:
+                groups.append([g])
+        for grp in groups:
+            if len(grp) > 1:
+                st_ = dict(state[0])
                 for g in grp:
-                    if not single(g, "pass %d" % pass_):
-                        no_at[g] = counts[0]
+                    st_[g] = "full"
+                if ask(st_, "+".join(spec0[g]["ball"] for g in grp) + " full (R3 round)", grp, BACK_R[0]):
+                    continue
+            for g in grp:
+                if not single(g, "R3 round", [BACK_R[0]], thin=False):
+                    no_at[g] = counts[0]
+        # (2) those still out, longest first: full at the wider R, then thin at both
+        for g in out_():
+            st_ = dict(state[0])
+            st_[g] = "full"
+            if ask(st_, "%s full (wide round)" % spec0[g]["ball"], [g], BACK_R[1]):
+                continue
+            if state[0][g] == "released":
+                st_[g] = "thin"
+                what = "%s thin (wide round)" % spec0[g]["ball"]
+                if ask(st_, what, [g], BACK_R[0]) or ask(st_, what, [g], BACK_R[1]):
+                    continue
+            no_at[g] = counts[0]
+        # (3) a second look where something moved since the lane's no
+        for g in out_():
+            if any(changed.get(n, -1) > no_at.get(g, -1) for n in set().union(*region(g, BACK_R[1]))):
+                single(g, "second look", list(BACK_R))
         states, raw_best = state
         rest["seconds"] = round(now(P) - t_back, 1)
     elif target and ctx["raw2"] is not None:

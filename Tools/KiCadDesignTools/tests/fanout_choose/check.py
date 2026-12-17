@@ -12,7 +12,8 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             out, the product check clean; without the key no group has a choice
    back     issue 252, [solve] lanes_back = "count": a low-priority ball LX beside W1 ([bga.U1.low]): level 3 from
             the count's own assignment, the lanes put back with its number held: the same balls out and lanes laid as
-            batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one)
+            batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one); with
+            plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before)
    units.py (the solver's Python, through core.heavy):
    compete  the placing model's step (C) on a hand-built model (model._place_lanes): two parts, W1's only layout
             meets part P1 (a row "at most one"), W2's meets nothing: the parts' count held, W1 none, W2 laid; with
@@ -105,14 +106,15 @@ def back(root, bad):
     count's own assignment, the lanes put back with its number held; the same balls out as batch 1 (the key absent), the
     lanes laid as there, the record's mode "back" and its first question a lane full."""
     got = {}
-    for mode, solve in (("batch", 'lanes = "choose"\n'), ("back", 'lanes = "choose"\nlanes_back = "count"\n')):
+    for mode, solve in (("batch", 'lanes = "choose"\n'), ("back", 'lanes = "choose"\nlanes_back = "count"\n'),
+                        ("plane", 'lanes = "choose"\nlanes_back = "count"\nplane_move = "all"\n')):
         text = fan(solve) + '[bga.U1.low]\nnets = ["LX"]\n'
         d = syn.folder(root, "back_" + mode, ROWS_BACK, text, PARTS, board=BOARD)
         code, prod, problems = assign.run(d, quiet=True)
         U = prod["bga"]["U1"]
         R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
         rs = (R.get("low_restore") or [{}])[-1]
-        got[mode] = {"code": code, "out": U["totals"]["out"], "left": sorted(U["left"]),
+        got[mode] = {"code": code, "problems": problems[:3], "out": U["totals"]["out"], "left": sorted(U["left"]),
                      "low": (U.get("solve") or {}).get("low", {}).get("out"),
                      "laid": sorted("+".join(g["balls"]) for g in R.get("groups", []) if g.get("choice") is not None
                                     and all(all(ln["wide"]) for ln in g["lanes"])),
@@ -122,6 +124,9 @@ def back(root, bad):
         bad.append("back: %s against batch 1 %s" % (b, a))
     if b["low"] != 1 or b["mode"] != "back" or " full" not in str(b["first"] or ""):
         bad.append("back: low %s, mode %s, first question %s" % (b["low"], b["mode"], b["first"]))
+    c = got["plane"]                                         # (issue 252: with plane_move the parts stood on VS's
+    if c["code"] != 0 or c["problems"] or c["low"] != 1:     # required lane before the row for required lanes)
+        bad.append("back with plane_move: exit %s %s, low %s" % (c["code"], c["problems"], c["low"]))
     return got
 
 

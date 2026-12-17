@@ -74,11 +74,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # count's number (said in the trace). Absent: as before
     lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
                                      # assignment (every ball it gets out, every best-effort lane released; the
-                                     # back-off's strict count when the high-priority result and parts are the same)
-                                     # and puts the lanes back by yes / no questions with that number held: all of them
-                                     # full, else by halves (the more valuable first), single lanes full then thin at
-                                     # the end; each capped, an unknown a no, the pass capped. Absent: batch 1 solves
-                                     # the lanes as choices of its count (the floor row held)
+                                     # back-off's strict count when the high-priority result and parts are the same,
+                                     # else one on level 3's own) and puts the lanes back by yes / no questions with
+                                     # that number held, each local (what lies within 3, then 5 pitches of the lane
+                                     # free, the rest pinned): every lane once full (lanes far apart together), then
+                                     # those still out wider and thin, then a second look where something moved;
+                                     # each at its node cap (an unknown a no), all within a nominal budget. Absent:
+                                     # batch 1 solves the lanes as choices of its count (the floor row held)
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
