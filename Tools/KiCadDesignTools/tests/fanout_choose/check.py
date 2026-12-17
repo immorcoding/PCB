@@ -13,7 +13,8 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
    back     issue 252, [solve] lanes_back = "count": a low-priority ball LX beside W1 ([bga.U1.low]): level 3 from
             the count's own assignment, the lanes put back with its number held: the same balls out and lanes laid as
             batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one); with
-            plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before)
+            plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before); the
+            product's record lists no lane released (every one came back: the rebuilt record, not the old one)
    units.py (the solver's Python, through core.heavy):
    compete  the placing model's step (C) on a hand-built model (model._place_lanes): two parts, W1's only layout
             meets part P1 (a row "at most one"), W2's meets nothing: the parts' count held, W1 none, W2 laid; with
@@ -118,12 +119,15 @@ def back(root, bad):
                      "low": (U.get("solve") or {}).get("low", {}).get("out"),
                      "laid": sorted("+".join(g["balls"]) for g in R.get("groups", []) if g.get("choice") is not None
                                     and all(all(ln["wide"]) for ln in g["lanes"])),
-                     "mode": rs.get("mode"), "first": ((rs.get("tries") or [{}])[0]).get("what")}
+                     "mode": rs.get("mode"), "first": ((rs.get("tries") or [{}])[0]).get("what"),
+                     "released": sorted("+".join(r_["balls"]) for r_ in R.get("released") or [])}
     a, b = got["batch"], got["back"]
     if b["code"] != 0 or (b["out"], b["left"], b["low"], b["laid"]) != (a["out"], a["left"], a["low"], a["laid"]):
         bad.append("back: %s against batch 1 %s" % (b, a))
     if b["low"] != 1 or b["mode"] != "back" or " full" not in str(b["first"] or ""):
         bad.append("back: low %s, mode %s, first question %s" % (b["low"], b["mode"], b["first"]))
+    if b["released"] or got["plane"]["released"]:            # (issue 252: the record the product holds is the plan's
+        bad.append("back: released in the record %s / %s, every lane put back" % (b["released"], got["plane"]["released"]))
     c = got["plane"]                                         # (issue 252: with plane_move the parts stood on VS's
     if c["code"] != 0 or c["problems"] or c["low"] != 1:     # required lane before the row for required lanes)
         bad.append("back with plane_move: exit %s %s, low %s" % (c["code"], c["problems"], c["low"]))

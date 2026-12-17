@@ -4821,7 +4821,7 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
         else:
             B._small, B._lane_record = snap1
     target = n_of(ctx["raw2"])
-    R_now = B._lane_record
+    R_now, F_now = B._lane_record, B._small
     states = _states_now(B, spec0)
     by = {}
     for rc in R_now.get("low_choice", []):
@@ -5018,9 +5018,16 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
         B._lane_record["low_choice"] = list(R_now.get("low_choice", []))
     rest.update(after={spec0[g]["ball"]: st for g, st in sorted(states.items()) if st != "full"}, counts=counts[0],
                 kept_mm=round(sum(spec0[g]["value"] for g, st in states.items() if st == "full"), 3))
+    # issue 252: a kept try rebuilt the plan and its record (_lane_states: new objects); the level's record (rec
+    # "small", the product's small_first level) and the refill after it hold the old ones: the new ones copied in
+    # (J3: the product listed all 21 lanes released and missed the refill's V21, "leaves on L3, allowed L4")
+    for old_, attr_ in ((R_now, "_lane_record"), (F_now, "_small")):
+        new_ = getattr(B, attr_)
+        if new_ is not old_ and old_ is not None:
+            old_.clear()
+            old_.update(new_)
+            setattr(B, attr_, old_)
     B._lane_record.setdefault("low_restore", []).append(rest)
-    if B._lane_record is not R_now:                      # (issue 252: the product's level record holds R_now)
-        R_now.setdefault("low_restore", []).append(rest)
     _say("lanes restored after the low-priority level: %s" % rest)
     if raw_best is not ctx["raw2"]:                      # the last count that fitted: the low-priority balls where it has them
         ctx["raw2"] = raw_best                           # and the plane vias it moved (the solve with the costs may move
