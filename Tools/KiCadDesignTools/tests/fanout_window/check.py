@@ -203,7 +203,7 @@ def main():
                            if sorted([p_, q_]) == [[2, 1], [3, 1]]]
         on_, off_ = mo["on"], mo["off"]                      # with the key the more via at (3, 1) is held, VA laid at
         if (off_["more"] or on_["more"] != [[3, 1]] or on_["status"] != 0 or off_["status"] != 0     # 0.2 past it with
-                or flank(off_) != [True] or flank(on_) != [True] or on_["south"]):    # (3, 2) emptied; without it (3, 1) is
+                or flank(off_) != [True] or flank(on_) != [True] or on_["south"] or not off_["south"]):    # (3, 2) emptied; without it (3, 1) is
             bad.append("more: %s" % mo)                       # empty to the window (VA at 0.2 either way)
         if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
                 or cr["one net"] != {"rows": 0, "objective": 4.0}):
