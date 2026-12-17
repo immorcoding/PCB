@@ -10,9 +10,9 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             required small supply, W1 and W2 best-effort ones (0.2 on L4) inside the field, two 0201 parts on VA:
             with lanes = "choose" both laid (a layout taken, at class width all the way), both parts placed, every ball
             out, the product check clean; without the key no group has a choice
-   back     issue 252, [solve] lanes_back = "count": a ball without a net beside W1 (unconnected = "low"): level 3 from
+   back     issue 252, [solve] lanes_back = "count": a low-priority ball LX beside W1 ([bga.U1.low]): level 3 from
             the count's own assignment, the lanes put back with its number held: the same balls out and lanes laid as
-            batch 1 (the key absent), the record's mode "back", its first question all lanes full
+            batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one)
    units.py (the solver's Python, through core.heavy):
    compete  the placing model's step (C) on a hand-built model (model._place_lanes): two parts, W1's only layout
             meets part P1 (a row "at most one"), W2's meets nothing: the parts' count held, W1 none, W2 laid; with
@@ -50,7 +50,7 @@ E S14 S15 S16 S17 S18 S19 S20
 ROWS_BACK = """
 A S1  S2  S3  S4  S5  S6  S7
 B S8  VA  GND VA  GND VA  S9
-C S10 GND VS  W1  -   VA  S11
+C S10 GND VS  W1  LX  VA  S11
 D S12 VA  GND W2  GND GND S13
 E S14 S15 S16 S17 S18 S19 S20
 """
@@ -101,13 +101,12 @@ def room(root, bad):
 
 
 def back(root, bad):
-    """issue 252, [solve] lanes_back = "count": a ball without a net (C5, unconnected = "low") beside W1: level 3 from the
+    """issue 252, [solve] lanes_back = "count": a low-priority ball LX (C5, [bga.U1.low]) beside W1: level 3 from the
     count's own assignment, the lanes put back with its number held; the same balls out as batch 1 (the key absent), the
-    lanes laid as there, the record's mode "back" and its first question "all full"."""
+    lanes laid as there, the record's mode "back" and its first question a lane full."""
     got = {}
-    for mode, solve in (("batch", 'lanes = "choose"\nplane_move = "all"\n'),
-                        ("back", 'lanes = "choose"\nplane_move = "all"\nlanes_back = "count"\n')):
-        text = fan(solve).replace("outward = false\n", 'outward = false\nunconnected = "low"\n')
+    for mode, solve in (("batch", 'lanes = "choose"\n'), ("back", 'lanes = "choose"\nlanes_back = "count"\n')):
+        text = fan(solve) + '[bga.U1.low]\nnets = ["LX"]\n'
         d = syn.folder(root, "back_" + mode, ROWS_BACK, text, PARTS, board=BOARD)
         code, prod, problems = assign.run(d, quiet=True)
         U = prod["bga"]["U1"]
@@ -121,7 +120,7 @@ def back(root, bad):
     a, b = got["batch"], got["back"]
     if b["code"] != 0 or (b["out"], b["left"], b["low"], b["laid"]) != (a["out"], a["left"], a["low"], a["laid"]):
         bad.append("back: %s against batch 1 %s" % (b, a))
-    if b["low"] != 1 or b["mode"] != "back" or not str(b["first"] or "").endswith("full"):
+    if b["low"] != 1 or b["mode"] != "back" or " full" not in str(b["first"] or ""):
         bad.append("back: low %s, mode %s, first question %s" % (b["low"], b["mode"], b["first"]))
     return got
 

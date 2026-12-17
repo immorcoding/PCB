@@ -4988,6 +4988,8 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     rest.update(after={spec0[g]["ball"]: st for g, st in sorted(states.items()) if st != "full"}, counts=counts[0],
                 kept_mm=round(sum(spec0[g]["value"] for g, st in states.items() if st == "full"), 3))
     B._lane_record.setdefault("low_restore", []).append(rest)
+    if B._lane_record is not R_now:                      # (issue 252: the product's level record holds R_now)
+        R_now.setdefault("low_restore", []).append(rest)
     _say("lanes restored after the low-priority level: %s" % rest)
     if raw_best is not ctx["raw2"]:                      # the last count that fitted: the low-priority balls where it has them
         ctx["raw2"] = raw_best                           # and the plane vias it moved (the solve with the costs may move
@@ -5604,6 +5606,23 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
             B._small, B._lane_ind = base_, {"spec": spec_, "count": True}
     ref = getattr(B, "_count_ref", None)                     # issue 252: the back-off's last proven count on this same
     floor = None                                             # high-priority result and parts: batch 1 holds its number
+    if (P.solve.get("lanes_back") == "count" and not more and ind is not None and getattr(B, "_lows", None)
+            and not (ref is not None and ref.get("strict") and ref["placed"] == set(kept["placed"])
+                     and ref["high"] == _high_key(B, raw))):
+        # (lanes_back: the level's high-priority result is not the one the back-off counted on (the cost solve and
+        # the paths move it): the strict count once more, on this one, its lanes released as there)
+        _say("low-priority batch: the strict count on level 3's high-priority result (the back-off's was on another)")
+        kinds = {n: B.balls[n].kind for n in B._lows}
+        keep_s, keep_i, B._small, B._lane_ind = B._small, getattr(B, "_lane_ind", None), fix0, None
+        t_c = now(P)
+        try:
+            _low_count(P, B, rec["share"], limit, set(kept["placed"]), kept["plan"], raw, rec.get("ties", []), stage="level 3")
+        finally:
+            B._small, B._lane_ind = keep_s, keep_i
+            for n, k_ in kinds.items():
+                B.balls[n].kind = k_
+        ref = getattr(B, "_count_ref", None)
+        _say("low-priority batch: that count: %s out (%.0f s)" % (None if ref is None else ref["out"], now(P) - t_c))
     if not more and ref is not None and ref["placed"] == set(kept["placed"]) and ref["high"] == _high_key(B, raw):
         floor = ref["out"]
         fixed.update(low_floor=floor, **({"lanes_only": True} if ind is not None else {}))
@@ -7195,6 +7214,16 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             for n, s_ in list(_low_room(P, B, raw_high, lows)[0].items()) + list(_pair_room(B, raw_high).items()):
                 mv.setdefault(n, s_)                         # that a part moves only for a ball level 3 cannot get out
         mv = _plane_move(P, B, raw_high, mv)                 # issue 252: [solve] plane_move = "all"
+        if stage == "level 3":                               # issue 252 (lanes_back): level 3's own freedom too, the
+            at_ = {}                                         # plane vias on any low-priority ball's corners (its second
+            for n, r in raw_high.items():                    # batch, _low_more, and the restore pass have them)
+                if r and r.get("site") is not None and n in B.balls and B.balls[n].kind == "plane":
+                    at_.setdefault(tuple(r["site"]), n)
+            mv = dict(mv)
+            for p_ in lows:
+                for s_ in B.balls[p_].corners():
+                    if tuple(s_) in at_:
+                        mv.setdefault(at_[tuple(s_)], list(raw_high[at_[tuple(s_)]]["site"]))
         if mv:
             fixed["move"] = set(mv)
         raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
