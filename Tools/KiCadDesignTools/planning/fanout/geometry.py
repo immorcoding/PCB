@@ -2108,7 +2108,10 @@ def _draw_bga(P, B, D, pick=False):
                 for a_, b_ in zip(pts_, pts_[1:]):
                     pix2.add(("line", a_, b_, g), _box(a_, b_))
         said_ = set()
+        fill_pos = {v["pos"] for v in via_at.values() if v.get("role") == "fill"} if fill_last else set()
         for x in segs:
+            if fill_last and x.role == "fill":                # (issue 252: fill = "last" keeps no plan-only margin)
+                continue
             for o in pix2.near(_box(x.a, x.b, x.w + s + via_keep)):
                 if o[0] == "via":
                     dist = _pt_seg(o[1], x.a, x.b) - x.w / 2.0
@@ -2126,6 +2129,8 @@ def _draw_bga(P, B, D, pick=False):
                             x.layer, x.role, x.net, x.ball, gap / G, o[3], s / G), x.layer, x.a,
                             [q for q in [o[3]] + x.ball.split("#")[0].split("-") if q in B.balls])
         for pos, net in via_list:
+            if pos in fill_pos:
+                continue
             for o in pix2.near(_box(pos, pos, 2 * rvia + s + h2c)):
                 if o[0] == "via":
                     dist = math.hypot(o[1][0] - pos[0], o[1][1] - pos[1]) - rvia

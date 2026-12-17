@@ -151,6 +151,17 @@ def overlay(K):
         if x.layer in other_layers:
             by_layer[x.layer].append(x)
     ix = K.copper()                                          # every seg, pad, via and planned via as drawn so far
+    if drawn:                                                # issue 252: the drawn copper only, no planned via
+        class _Drawn:
+            def __init__(self, ix_):
+                self.ix_ = ix_
+
+            def near(self, bx):
+                return [o for o in self.ix_.near(bx) if o[0] != "plan_only"]
+
+            def add(self, item, bx):
+                self.ix_.add(item, bx)
+        ix = _Drawn(ix)
     # issue 196: the free side of each one-sided channel, and the supplies' widest ways out (neck.Guard)
     from Tools.KiCadDesignTools.planning.fanout import neck as neck_
     shut = neck_.closed_sites(B, D)

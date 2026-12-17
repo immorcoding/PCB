@@ -65,6 +65,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # give the same answer; run in this Python when it has highspy, else in the one
                                      # PCB_HIGHSPY_PY names (the worker keeps its scipy). Absent / "scipy": as before
     engine_nodes = 2000              # (issue 252, with engine = "highspy") that solve's node limit
+    plane_move = "all"               # (issue 252) the low-priority counts (the parts' back-off, _low_count) and the
+                                     # low-priority level's batches let every plane via move (to another of its sites;
+                                     # the parts' vias stay), not only those at a low-priority ball's or pair's corners:
+                                     # a part is taken away only for a ball that stays in with that freedom, and level 3
+                                     # has the same. Absent: as before
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -922,6 +927,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "unit_nodes": None,                                                            # issue 246 (K340)
          "join_tie": False,                                                             # issue 252
          "engine": "scipy", "engine_nodes": None,                                       # issue 252 (more vias)
+         "plane_move": None,                                                            # issue 252 (back-off)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
@@ -1761,6 +1767,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
         raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
                        "placing model's count)" % (fan_path, P.solve["engine"]))
+    if P.solve["plane_move"] not in (None, "all"):            # issue 252 (back-off)
+        raise FanError("%s: [solve] plane_move = %r (\"all\": every plane via may move in the low-priority counts and "
+                       "level; absent: as before)" % (fan_path, P.solve["plane_move"]))
     en_ = P.solve["engine_nodes"]
     if en_ is not None and (isinstance(en_, bool) or not isinstance(en_, int) or en_ < 1 or P.solve["engine"] != "highspy"):
         raise FanError("%s: [solve] engine_nodes = %r (an integer >= 1, with engine = \"highspy\")" % (fan_path, en_))

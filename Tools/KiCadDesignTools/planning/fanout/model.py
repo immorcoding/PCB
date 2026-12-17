@@ -5451,6 +5451,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         move.setdefault(n, s)
     for n in more:                                           # ... and those at a low-priority ball the first try left
         move.setdefault(n, list(raw[n]["site"]))
+    move = _plane_move(P, B, raw, move)                      # issue 252: [solve] plane_move = "all"
     if move:
         fixed["move"] = set(move)
     # issue 251 (lanes = "choose"): the best-effort lanes are choices of this count (full, thin, released)
@@ -5795,6 +5796,21 @@ def _need_room(B, raw):
             if tuple(s_) in held:
                 out.setdefault(held[tuple(s_)], list(s_))
     return out
+
+
+def _plane_move(P, B, raw, move):
+    """Issue 252, [solve] plane_move = "all": in the low-priority counts (the back-off's _low_count and the low-priority
+    level's batches) every plane ball with a via may move it (to another of its sites, the parts' vias held by
+    _fix_caps), not only those at a low-priority ball's or pair's corners: the back-off takes a part away only for a ball
+    that stays in with that freedom, and level 3 has the same. -> move (a dict, extended; unchanged without the key)."""
+    if P.solve.get("plane_move") != "all":
+        return move
+    move = dict(move)
+    for n, b in sorted(B.balls.items()):
+        r = raw.get(n) or {}
+        if b.kind == "plane" and r.get("site") is not None:
+            move.setdefault(n, list(r["site"]) if isinstance(move, dict) else tuple(r["site"]))
+    return move
 
 
 def _low_more(P, B, raw_high, raw, level2):
@@ -6919,6 +6935,7 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             mv = dict(mv)                                    # plane vias at a low-priority ball's or pair's corners), so
             for n, s_ in list(_low_room(P, B, raw_high, lows)[0].items()) + list(_pair_room(B, raw_high).items()):
                 mv.setdefault(n, s_)                         # that a part moves only for a ball level 3 cannot get out
+        mv = _plane_move(P, B, raw_high, mv)                 # issue 252: [solve] plane_move = "all"
         if mv:
             fixed["move"] = set(mv)
         raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)

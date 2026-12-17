@@ -209,10 +209,12 @@ def more(P, B):
         raw[gone] = {"site": None, "layer": None}
         B.cap_fix = {"must": {((3, 2), "GND")}, "closed": {}, "layer": None, "blocked": set()}
         win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
-        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="A", limit=60.0, diag=False)
+        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="B", limit=60.0, diag=False)
         e = entries.get("B1") or {}
         out["on" if key else "off"] = {"status": info.get("status"), "wide": e.get("wide"), "nodes": e.get("nodes"),
-                                        "more": [list(s) for s in sorted(info.get("more_pins") or [])]}
+                                        "more": [list(s) for s in sorted(info.get("more_pins") or [])],
+                                        "north": any(r_.get("site") == [3, 1] for r_ in (raw2 or {}).values()),
+                                        "south": any(r_.get("site") == [3, 2] for r_ in (raw2 or {}).values())}
     P.caps["more_vias"] = False
     B.cap_fix = None
     return out

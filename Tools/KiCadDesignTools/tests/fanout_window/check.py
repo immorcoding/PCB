@@ -201,7 +201,9 @@ def main():
         cr, rt, lr, mo = new["cross"], new["retry"], new["leave_return"], new["more"]
         flank = lambda r: [w_ for (p_, q_), w_ in zip(zip(r.get("nodes") or [], (r.get("nodes") or [])[1:]), r.get("wide") or [])
                            if sorted([p_, q_]) == [[2, 1], [3, 1]]]
-        if mo["off"]["more"] or mo["on"]["more"] != [[3, 2]] or flank(mo["on"]) == [True] or flank(mo["off"]) != [True]:
+        on_ = mo["on"]                                       # with the key: a via stays at (3, 2) (pinned, or a GND
+        if (mo["off"]["more"] or on_["more"] != [[3, 2]] or on_["status"] != 0 or not flank(on_)   # dog-bone joins it),
+                or (flank(on_) == [True] and on_["north"])):  # so VA at 0.2 beside it only with (3, 1) emptied
             bad.append("more: %s" % mo)
         if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
                 or cr["one net"] != {"rows": 0, "objective": 4.0}):
@@ -290,7 +292,8 @@ def main():
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
               "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
-              "; more (issue 252): a part's more via at (3, 2) held, VA beside it %s (key off: %s)" % (flank(mo["on"]), flank(mo["off"])))
+              "; more (issue 252): a part's more via at (3, 2) held, VA beside it at 0.2 %s with (3, 1) %s (key off: %s, not held)" % (
+                  flank(mo["on"]), "holding a via" if mo["on"]["north"] else "empty", flank(mo["off"])))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
