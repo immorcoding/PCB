@@ -247,6 +247,19 @@ def _paths(B, balls):
     return out
 
 
+
+def excl_points(B, L, nodes, lines_on):
+    """The points where a small supply's line is the only one (the window's 'excl' rows): every point inside; issue 252
+    (with small_window_lines) the rim points too, as model.assign keeps a lane's points (B._small "nodes") and the
+    product's check reads them (J1: A21 started at J21's rim point after a window released J21 as it was)."""
+    return [q for q in nodes if lines_on or not B.rim_sides(L, q)]
+
+
+def released_own(lines_on, n, rel_only):
+    """Issue 252: a best-effort lane a window released as it was (rel_only) keeps its points its own (its flow counts
+    among the small supplies' arrivals, not the others'), with small_window_lines."""
+    return bool(lines_on and n in rel_only)
+
 def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elastic=False, current=False, chosen=None, force=(),
           cell_lim=None, units0=None, keep_lanes=(), thin=None, cap_len=None):
     """The window's model (module doc). raw: the state before the paths; ties: the chosen ties; balls: the baseline
@@ -742,7 +755,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
                     bal[("o", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
                     bal[("o", n), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
-                    own_ = arrive_s if (lines_on and n in rel_only) else arrive_o     # (a released lane's points stay its own)
+                    own_ = arrive_s if released_own(lines_on, n, rel_only) else arrive_o     # (a released lane's points its own)
                     own_[L, e[1]].append((f1, 1.0)), own_[L, e[0]].append((f2, 1.0))
         for n in musts:                                      # step 7: a must lane laid again at its own width all the way
             wd = B.balls[n].width
@@ -872,7 +885,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                         xo = src_o[n, s, L, q] = M.var(integer=frozen)
                         row.append((xo, 1.0))
                         bal[("o", n), L, q].append((xo, 1.0))
-                        (arrive_s if (lines_on and n in rel_only) else arrive_o)[L, q].append((xo, 1.0))
+                        (arrive_s if released_own(lines_on, n, rel_only) else arrive_o)[L, q].append((xo, 1.0))
                     else:
                         src_p[n, s, L, q] = x_
                     row.append((x_, 1.0))
@@ -1011,9 +1024,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         tag[0] = 'excl'
         # a small supply's point is its own: no other track and no fixed track there
         if (smalls or musts) and EXCLUSIVE:
-            for q in nodes:
-                if B.rim_sides(L, q) and not lines_on:       # (issue 258 / 252: a lane's rim point is its own too, as
-                    continue                                 # model.assign keeps it: B._small "nodes")
+            for q in excl_points(B, L, nodes, lines_on):
                 ws = ws_v[L, q] = M.var(integer=True, ub=0.0 if (q in fnodes[L] or q in blk) else 1.0)
                 if arrive_s.get((L, q)):
                     M.con(arrive_s[L, q] + [(ws, -1.0)], -INF, 0.0)

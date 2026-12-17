@@ -614,10 +614,49 @@ def draw_bga(P, B, D, pick=False):
     for b in drawn:
         b.kind = "signal"
     try:
-        return _draw_bga(P, B, D, pick)
+        out = _draw_bga(P, B, D, pick)
+        if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+            # issue 252: a width change on a straight that still leaves a piece shorter than min_seg (the jog is set by
+            # the lanes' offset, not by where on the straight it stands): that straight thin from bend to bend, the
+            # line drawn again; every other straight as K348's rule draws it
+            back = _short_straights(B, D, out)
+            if back:
+                B._thin_back = back
+                try:
+                    out = _draw_bga(P, B, D, pick)
+                finally:
+                    B._thin_back = None
+                out["thin_back"] = sorted("%s %s-%s" % (n, list(e[0]), list(e[1])) for n, e in back)
+        return out
     finally:
         for b in drawn:
             b.kind = "low"
+
+
+def _short_straights(B, D, out):
+    """Issue 252: the small supplies' straights (their path's steps in one direction, bend to bend) holding a `short`
+    finding of that ball at a width change -> {(ball, step)} of their steps (thin_run's keys)."""
+    got = set()
+    for p in out.get("problems") or ():
+        if p.get("kind") != "short" or not p.get("pos") or not p.get("layer"):
+            continue
+        for n in p.get("balls") or ():
+            d = (D.get("balls") or {}).get(n) or {}
+            b = B.balls.get(n)
+            if b is None or not b.small or d.get("layer") != p["layer"] or not d.get("nodes"):
+                continue
+            nd = [tuple(q) for q in d["nodes"]]
+            xy = [B.node_xy(p["layer"], q) for q in nd]
+            near = min(range(len(nd) - 1), key=lambda j: _pt_seg(tuple(p["pos"]), xy[j], xy[j + 1]))
+            dir_ = lambda j: (nd[j + 1][0] - nd[j][0], nd[j + 1][1] - nd[j][1])
+            lo = hi = near
+            while lo > 0 and dir_(lo - 1) == dir_(near):
+                lo -= 1
+            while hi < len(nd) - 2 and dir_(hi + 1) == dir_(near):
+                hi += 1
+            for j in range(lo, hi + 1):
+                got.add((n, (min(nd[j], nd[j + 1]), max(nd[j], nd[j + 1]))))
+    return got
 
 
 def _draw_bga(P, B, D, pick=False):
@@ -998,15 +1037,15 @@ def _draw_bga(P, B, D, pick=False):
                 for nm_ in small_lane:
                     nd_ = paths[nm_]
                     dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
-                    run_ = []                                # issue 252: each straight with a thin step thin from
-                    for j in range(len(nd_) - 1):            # corner to corner, both ways (a width change inside a
-                        if j and dir_(j) != dir_(j - 1):     # straight left a jog shorter than min_seg: J1, W19 L3)
-                            run_ = []
-                        run_.append(j)
-                        if any(not small_wide_at(nm_, i_) for i_ in run_) and (j == len(nd_) - 2 or dir_(j + 1) != dir_(j)):
-                            for i_ in run_:
-                                if small_wide_at(nm_, i_):
-                                    thin_run.add((nm_, (min(nd_[i_], nd_[i_ + 1]), max(nd_[i_], nd_[i_ + 1]))))
+                    thin_ = False
+                    for j in range(len(nd_) - 1):
+                        if j and dir_(j) != dir_(j - 1):
+                            thin_ = False
+                        if not small_wide_at(nm_, j):
+                            thin_ = True
+                        elif thin_:
+                            thin_run.add((nm_, (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))))
+                thin_run |= set(getattr(B, "_thin_back", None) or ())     # issue 252: straights a short jog was found on
             for _pass in range(2):                          # issue 164: a pair unit at its pitch in every strip or in none
                 strips.clear(), member.clear()
                 full, narrow = [], set()

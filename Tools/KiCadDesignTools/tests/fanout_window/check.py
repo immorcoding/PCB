@@ -119,7 +119,7 @@ def product_layers(root):
     return out
 
 
-def jog(root):
+def jog(root, back=False):
     """Issue 258 follow-up: tests/fanout_small's array of three rows, VS (a best-effort small supply, 0.2, exit 0.45) at
     B1 on its NE site, every ground via pinned so that VS's straight way east along row B passes first between two vias
     (thin) and then beside one via on the north (0.2 there stands off the via), min_seg_k 1.0 (RK3568's). The geometry
@@ -128,10 +128,13 @@ def jog(root):
     -> {"off" / "on": (exit, problems, the lead's widths)}."""
     from Tools.KiCadDesignTools.planning.fanout import geometry
     from Tools.KiCadDesignTools.tests.fanout_small import check as sc
+    # back (issue 252, J1's W19): the two vias come later on the straight (C5 on its NE site, C2 on its SW one), so that the
+    # way runs beside one via first (0.2) and then between two (thin): the jog is behind the thin step
+    south = {2: "SW", 5: "NE"} if back else {2: "NE"}
     pins = sc.pin("B1", "NE") + "".join(sc.pin("A%d" % k, "NE") for k in range(1, 7)) + \
-        "".join(sc.pin("B%d" % k, "NE") for k in range(2, 7)) + sc.pin("C1", "SW") + sc.pin("C2", "NE") + \
-        "".join(sc.pin("C%d" % k, "SW") for k in range(3, 7))
-    d = syn.folder(root, "jog", sc.THREE % "VS", sc.fan([('nets = ["VS"]', sc.KEYS)], more=pins), {})
+        "".join(sc.pin("B%d" % k, "NE") for k in range(2, 7)) + sc.pin("C1", "SW") + \
+        "".join(sc.pin("C%d" % k, south.get(k, "SW")) for k in range(2, 7))
+    d = syn.folder(root, "jog_back" if back else "jog", sc.THREE % "VS", sc.fan([('nets = ["VS"]', sc.KEYS)], more=pins), {})
     gp_ = os.path.join(d, "geo.json")
     g_ = json.load(open(gp_, encoding="utf-8"))
     g_["rules"]["min_seg_k"] = 1.0
@@ -146,7 +149,7 @@ def jog(root):
         gc, gp, _ = geometry.run(d, quiet=True)
         G = gp["bga"]["U1"]
         tr = [t for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B1"]
-        out[name] = [gc, [p["text"] for p in G["problems"]], tr[0]["w"] if tr else None]
+        out[name] = [gc, [p["text"] for p in G["problems"]], tr[0]["w"] if tr else None, G.get("thin_back")]
     return out
 
 
@@ -193,12 +196,16 @@ def main():
             print("FAIL fanout_window: the one-ball case exited %s\n%s" % (code, said))
             return 1
         new = {}                                             # issue 258
-        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d)):
+        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d), ("rim", d)):
             code, new[name], said = solve_case(dd, name)
             if code != 0 or new[name] is None:
                 print("FAIL fanout_window: the %s case exited %s\n%s" % (name, code, said))
                 return 1
         cr, rt, lr, mo = new["cross"], new["retry"], new["leave_return"], new["more"]
+        rm = new["rim"]
+        if rm != {"off": {"rim_in": False, "inside_in": True, "released_own": False},
+                  "on": {"rim_in": True, "inside_in": True, "released_own": True}}:
+            bad.append("rim: %s" % rm)
         flank = lambda r: [w_ for (p_, q_), w_ in zip(zip(r.get("nodes") or [], (r.get("nodes") or [])[1:]), r.get("wide") or [])
                            if sorted([p_, q_]) == [[2, 1], [3, 1]]]
         on_, off_ = mo["on"], mo["off"]                      # with the key the more via at (3, 1) is held, VA laid at
@@ -223,6 +230,9 @@ def main():
                 or not lr["grown"].get("path")):
             bad.append("leave and return: %s" % lr)
         jg = jog(root)
+        jb = jog(root, back=True)                            # issue 252: the jog behind the thin step (J1, W19)
+        if jb["on"][0] != 0 or jb["on"][1] or not jb["on"][3] or jg["on"][3]:
+            bad.append("jog back: %s; forward on: %s" % (jb, jg["on"]))
         if (jg["assign"][0] != 0 or jg["assign"][2] != 1 or not any("0.0709 mm" in p for p in jg["off"][1])
                 or jg["on"][0] != 0 or jg["on"][1] or 0.2 in (jg["on"][2] or [0.2])):
             bad.append("jog: %s" % jg)
@@ -292,6 +302,9 @@ def main():
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
               "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
+              "; rim (issue 252): a lane's rim point its own and a released lane's points its own with the key, neither without" +
+              "; jog behind the thin step (issue 252): key off %s, on no finding, thin from the bend on %s (%s)" % (
+                  (jb["off"][1] or ["no finding"])[0], jb["on"][3], " -> ".join("%g" % x for x in jb["on"][2])) +
               "; more (issue 252): a part's more via at (3, 1) held, VA at 0.2 past it with (3, 2) %s (key off: (3, 2) %s)" % (
                   "holding a via" if mo["on"]["south"] else "emptied", "holding a via" if mo["off"]["south"] else "empty"))
         return 0

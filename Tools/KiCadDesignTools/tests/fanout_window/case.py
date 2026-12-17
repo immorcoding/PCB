@@ -221,6 +221,20 @@ def more(P, B):
     return out
 
 
+def rim(P, B):
+    """Issue 252 (J1: A21 at J21's rim point): with small_window_lines a lane's rim point is among the points no other
+    ball may use in a window (window.excl_points), and a lane the window released as it was keeps its points
+    (window.released_own); without the key neither (as before). -> both for a row of the field and its rim point."""
+    L = "L4"
+    nodes = [(c, 1) for c in range(B.ncol - 2, B.ncol + 1)]
+    out = {}
+    for key in (False, True):
+        pts = window.excl_points(B, L, nodes, key)
+        out["on" if key else "off"] = {"rim_in": (B.ncol, 1) in pts, "inside_in": (B.ncol - 1, 1) in pts,
+                                       "released_own": window.released_own(key, "B1", {"B1"})}
+    return out
+
+
 LR_PATH = [[1, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2], [6, 2], [7, 2]]
 
 
@@ -281,8 +295,9 @@ def retry(P, B):
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
-    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return", "more"):
-        print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return, "more": more}[sys.argv[2]](P, B))))
+    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return", "more", "rim"):
+        print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return, "more": more,
+                                          "rim": rim}[sys.argv[2]](P, B))))
         return
     if len(sys.argv) > 2 and sys.argv[2] == "one_ball":
         print(json.dumps(window.jsonable(one_ball(P, B))))
