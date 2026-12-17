@@ -1000,7 +1000,7 @@ def _policy(M, B, balls, site_terms, u, free=False, more=None):
     mb = M.__dict__.setdefault("more_bones", {}) if more is not None else {}
     for b in balls if more is not None else ():
         for s in b.sites:
-            if (s, b.net) in more:
+            if (s, b.net) in more and s in b.corners():      # (a corner site: the half-diagonal)
                 mb[b.name, s] = M.var(integer=True)
                 M.con([(mb[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
                 by[s, b.net].append((mb[b.name, s], 1.0))
@@ -2061,7 +2061,7 @@ def _more_track(M, B, more, a, site_terms, f1=()):
         if b.kind in ("nc", "low") or (b.kind == "plane" and b.policy is not None) or b.name in f1 or b.plan_only:
             continue
         for s in b.sites:
-            if len(s) == 2 and (s, b.net) in more:
+            if (s, b.net) in more and s in b.corners():
                 tv[b.name, s] = M.var(integer=True)
                 site_terms[s].append((tv[b.name, s], 1.0))
                 if (b.name, s) in a:

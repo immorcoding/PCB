@@ -15,6 +15,7 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
    large     [caps] large = { from = "4.7u", reach = 1.5 }: a 4.7 uF part is a type of its own with candidates past
              the normal reach (loose, reach_max 1.5) on the small supply; data refused: large without more_vias,
              engine = "x", engine_nodes without highspy
+   group     VA in a [[group]] (a high-speed line group): no more via on it, the parts named (caps.more_nets)
    engine    [solve] engine = "highspy": with PCB_HIGHSPY_PY a Python with highspy, the track case twice, the same
              product (node-limited); a Python without it and no PCB_HIGHSPY_PY: the FanError that says what to do
 
@@ -122,6 +123,16 @@ def main():
                 any(not (C.two_step["reach_supply"] < C.cands[k]["reach"]["rail"] <= 1.5 + 1e-9) for k in loose):
             bad.append("large: types %s, loose %d" % ([t["refs"] for t in C.types], len(loose)))
         say["large"] = "C2 a type of its own, %d of its %d candidates past %.2f mm (to 1.5)" % (len(loose), len(big["cands"]), C.two_step["reach_supply"])
+        # a line-group net gets no more via (named): VA in a [[group]]
+        d = folder(root, "group", "VA", fan("VA", caps_="more_vias = true\n").replace(
+            '[[group]]\nname = "sig"', '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n[[group]]\nname = "sig"'))
+        P = data.load(d)
+        C = caps.build(P, P.bgas["U1"])
+        from Tools.KiCadDesignTools.planning.fanout import model as model_
+        if caps.more_nets(P.bgas["U1"], C) != {"GND"} or C.more_refused != {"VA": ["C1", "C2"]} or \
+                any(net == "VA" for _, net in model_.more_keys(P.bgas["U1"], C)):
+            bad.append("group: more nets %s, refused %s" % (caps.more_nets(P.bgas["U1"], C), getattr(C, "more_refused", None)))
+        say["group"] = "VA in a [[group]]: no more via, named (%s)" % C.more_refused
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:
@@ -158,7 +169,7 @@ def main():
         print("FAIL fanout_more: " + "; ".join(str(b) for b in bad))
         return 1
     print("OK fanout_more: data refused (large without more_vias, engine x, engine_nodes alone, more_vias 1); plane: %s; "
-          "track: %s; large: %s; engine: %s" % (say["plane"], say["track"], say["large"], say["engine"]))
+          "track: %s; large: %s; %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["engine"]))
     return 0
 
 
