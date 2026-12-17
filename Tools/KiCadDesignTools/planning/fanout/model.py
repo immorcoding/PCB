@@ -475,6 +475,7 @@ PH_ROOM_W = 1.0e4       # issue 226: one low-priority ball out in the low-priori
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
 RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
                         # at its limit short of its bound) is tried once more with this many times its limit
+MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
 
@@ -3431,6 +3432,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         gap = 0.5
     if fixed is not None and fixed.get("zero"):              # issue 251: a question of feasibility (no objective)
         M.obj = [0.0] * len(M.obj)
+    if fixed is not None and fixed.get("min_move"):          # issue 252: the count held (low_floor), the fewest plane
+        M.obj = [0.0] * len(M.obj)                           # vias moved off their sites
+        for (n, s_), var in list(a.items()) + list(ap.items()):
+            if n in (fixed.get("move") or ()) and site_of(n) is not None and s_ != site_of(n):
+                M.obj[var] += 1.0
     if least is not None:                                    # issue 167: the low-priority second solve
         lay = least["layer"]
         low_t = [(var, lay.get(pad, 0.0)) for n, var in t.items() if B.balls[n].kind == "low"]
@@ -5451,7 +5457,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         move.setdefault(n, s)
     for n in more:                                           # ... and those at a low-priority ball the first try left
         move.setdefault(n, list(raw[n]["site"]))
-    move = _plane_move(P, B, raw, move)                      # issue 252: [solve] plane_move = "all"
+    move = _plane_move(P, B, raw, move, level3=True)         # issue 252: [solve] plane_move = "all"
     if move:
         fixed["move"] = set(move)
     # issue 251 (lanes = "choose"): the best-effort lanes are choices of this count (full, thin, released)
@@ -5480,6 +5486,17 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
                 "optimal" if info3["status"] == 0 else "gap %s" % retry["gap"]))
             if raw3 is not None and (raw2 is None or n_out(raw3) > n_out(raw2) or (info3["status"] == 0 and n_out(raw3) >= n_out(raw2))):
                 raw2, info = raw3, info3
+        want_ = getattr(B, "_plane_count_out", None)          # issue 252: the narrow set short of the count's number: the
+        if (P.solve.get("plane_move") == "all" and want_ is not None and getattr(B, "_plane_moved", None) is not None
+                and not getattr(B, "_plane_full", False) and (raw2 is None or n_out(raw2) < want_)):    # full set
+            _say("low-priority level: %s out with the back-off count's moved plane vias (%d), the count had %d: every "
+                 "plane via free" % (None if raw2 is None else n_out(raw2), len(B._plane_moved), want_))
+            B._plane_full = True
+            move = _plane_move(P, B, raw, move, level3=True)
+            fixed["move"] = set(move)
+            raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+            if raw4 is not None and (raw2 is None or n_out(raw4) >= n_out(raw2)):
+                raw2, info = raw4, info4
     finally:
         if ind is not None:
             B._small, B._lane_ind = fix0, None
@@ -5798,7 +5815,7 @@ def _need_room(B, raw):
     return out
 
 
-def _plane_move(P, B, raw, move):
+def _plane_move(P, B, raw, move, level3=False):
     """Issue 252, [solve] plane_move = "all": in the low-priority counts (the back-off's _low_count and the low-priority
     level's batches) every plane ball with a via may move it (to another of its sites, the parts' vias held by
     _fix_caps), not only those at a low-priority ball's or pair's corners: the back-off takes a part away only for a ball
@@ -5806,6 +5823,13 @@ def _plane_move(P, B, raw, move):
     if P.solve.get("plane_move") != "all":
         return move
     move = dict(move)
+    narrow = getattr(B, "_plane_moved", None)                # issue 252: level 3 first with the vias the back-off's last
+    if level3 and narrow is not None and not getattr(B, "_plane_full", False):    # count moved (low_batch falls back)
+        for n in sorted(narrow):
+            r = raw.get(n) or {}
+            if r.get("site") is not None:
+                move.setdefault(n, list(r["site"]))
+        return move
     for n, b in sorted(B.balls.items()):
         r = raw.get(n) or {}
         if b.kind == "plane" and r.get("site") is not None:
@@ -6954,6 +6978,18 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             if raw3 is not None and (raw2 is None or (i3 or {}).get("status") == 0 or n_out(raw3) >= n_out(raw2)):
                 raw2, i2 = raw3, i3
         stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
+        if P.solve.get("plane_move") == "all" and stat["proven"] and n_out(raw2) == len(lows):
+            # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
+            # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
+            fixed_m = dict(fixed, low_floor=n_out(raw2), min_move=True)
+            raw_m, i_m = assign(P, B, share, set(placed), min(float(limit), MOVE_TIME), True, plan, fixed_m)
+            use_ = raw_m if raw_m is not None and n_out(raw_m) >= n_out(raw2) else raw2
+            moved_ = lambda r_: {n for n in fixed.get("move", ()) if B.balls[n].kind == "plane" and (r_.get(n) or {}).get("site")
+                                 and tuple(r_[n]["site"]) != tuple((raw_high.get(n) or {}).get("site") or ())}
+            B._plane_moved = moved_(use_)
+            B._plane_count_out = n_out(raw2)
+            stat["moved"] = {"count": len(moved_(raw2)), "fewest": len(B._plane_moved),
+                             "status": (i_m or {}).get("status") if raw_m is not None else None}
         B.__dict__.setdefault("_low_stats", []).append(stat)
     finally:
         for n in lows:
