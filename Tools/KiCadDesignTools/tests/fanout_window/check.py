@@ -119,6 +119,26 @@ def product_layers(root):
     return out
 
 
+def short_straights():
+    """Issue 252: geometry._short_straights on a hand-made path (no array, no solver): VS leaves north then runs east
+    along row 0 (bend at (1, 0), a straight of three steps, bend at (4, 0) going south) with one `short` finding on the
+    straight (a 0.2 piece then a 0.09 piece offset by 0.05 mm: the 45 degree jog of 0.0709 mm); the same path without
+    a finding; a `short` finding on a ball that is no small supply. -> {case: the steps returned, sorted}."""
+    import types
+    from Tools.KiCadDesignTools.planning.fanout import geometry as g_
+    node_xy = lambda L, q: (q[0] * 0.65, q[1] * 0.65)
+    B = types.SimpleNamespace(balls={"VS": types.SimpleNamespace(small=True), "SX": types.SimpleNamespace(small=False)},
+                              node_xy=node_xy)
+    path = [[1, 2], [1, 1], [1, 0], [2, 0], [3, 0], [4, 0], [4, 1]]
+    D = {"balls": {"VS": {"layer": "L4", "nodes": path}, "SX": {"layer": "L4", "nodes": path}}}
+    jog = {"kind": "short", "layer": "L4", "pos": [2.6 * 0.65, 0.05], "balls": ["VS"], "text": "a segment of 0.0709 mm"}
+    out = {}
+    for name, probs in (("jog", [jog]), ("no finding", []), ("not small", [dict(jog, balls=["SX"])])):
+        got = g_._short_straights(B, D, {"problems": probs})
+        out[name] = sorted([list(e[0]), list(e[1])] for n, e in got)
+    return out
+
+
 def jog(root, back=False):
     """Issue 258 follow-up: tests/fanout_small's array of three rows, VS (a best-effort small supply, 0.2, exit 0.45) at
     B1 on its NE site, every ground via pinned so that VS's straight way east along row B passes first between two vias
@@ -230,9 +250,12 @@ def main():
                 or not lr["grown"].get("path")):
             bad.append("leave and return: %s" % lr)
         jg = jog(root)
-        jb = jog(root, back=True)                            # issue 252: the jog behind the thin step (J1, W19)
-        if jb["on"][0] != 0 or jb["on"][1] or not jb["on"][3] or jg["on"][3]:
-            bad.append("jog back: %s; forward on: %s" % (jb, jg["on"]))
+        jb = jog(root, back=True)                            # issue 252: a no-jog control (the thin start covers it):
+        if jb["on"][0] != 0 or jb["on"][1] or jb["on"][3] or jg["on"][3]:     # no finding, nothing drawn again
+            bad.append("jog control: %s; forward on: %s" % (jb, jg["on"]))
+        ss = short_straights()
+        if ss != {"jog": [[[1, 0], [2, 0]], [[2, 0], [3, 0]], [[3, 0], [4, 0]]], "no finding": [], "not small": []}:
+            bad.append("short straights: %s" % ss)
         if (jg["assign"][0] != 0 or jg["assign"][2] != 1 or not any("0.0709 mm" in p for p in jg["off"][1])
                 or jg["on"][0] != 0 or jg["on"][1] or 0.2 in (jg["on"][2] or [0.2])):
             bad.append("jog: %s" % jg)
@@ -303,8 +326,9 @@ def main():
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
               "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
               "; rim (issue 252): a lane's rim point its own and a released lane's points its own with the key, neither without" +
-              "; jog behind the thin step (issue 252): key off %s, on no finding, thin from the bend on %s (%s)" % (
-                  (jb["off"][1] or ["no finding"])[0], jb["on"][3], " -> ".join("%g" % x for x in jb["on"][2])) +
+              "; jog control (issue 252: the thin start covers it): key off %s, on no finding, nothing drawn again" % (
+                  (jb["off"][1] or ["no finding"])[0]) +
+              "; short straights: a short jog on (2.6, 0) gives the straight (1, 0)-(4, 0), none without a finding or off a small supply" +
               "; more (issue 252): a part's more via at (3, 1) held, VA at 0.2 past it with (3, 2) %s (key off: (3, 2) %s)" % (
                   "holding a via" if mo["on"]["south"] else "emptied", "holding a via" if mo["off"]["south"] else "empty"))
         return 0
