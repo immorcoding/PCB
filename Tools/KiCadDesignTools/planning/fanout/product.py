@@ -134,6 +134,9 @@ import collections, functools, math
 
 from Tools.KiCadDesignTools.planning.fanout import data, lanes, outline
 
+HDG_RATIO = 1.5       # issue 252: the hardware design guide's ground and supply vias (one per 1.5 balls at least, HDG p.175),
+                      # shown beside the count in the report (no floor: the count is the solve's result)
+
 VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
 SIDE_ANG = {"N": 0, "E": 2, "S": 4, "W": 6, "NE": 1, "ES": 3, "SW": 5, "NW": 7}
@@ -851,6 +854,8 @@ def _build_bga(P, B, R):
             d["path"] = [list(B.node_xy(L, tuple(n))) for n in path]
             d["lanes"] = lanes[name]
             d["exit"] = {"side": side, "pos": [round(x, 4), round(y, 4)]}
+    for m in R.get("more_vias") or ():                       # issue 252: a part's via joined to a ball by a half-diagonal
+        by_site[tuple(m["site"])].append(m["ball"])
     vias = []
     for s in sorted(by_site):
         names = sorted(by_site[s])
@@ -970,6 +975,8 @@ def _build_bga(P, B, R):
     if getattr(B, "block_edges", None) or getattr(B, "block_open", None):    # issue 196 follow-up
         D["blocks_closed"] = {"edges": {L: len(e) for L, e in sorted(B.block_edges.items())},
                               "open": [{"net": k[0], "layer": k[1], "pinned": v} for k, v in sorted(B.block_open.items())]}
+    if "more_vias" in R:                                          # issue 252: [caps] more_vias
+        D["more_vias"] = [dict(m) for m in R["more_vias"]]
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
@@ -1488,6 +1495,15 @@ def verify(P, prod):
                     bad += ["%s: %s" % (ref, m) for m in _check_path(B, n, b, d)]
             elif b.kind in ("signal", "low") and d["via"]:
                 say("ball %s is left but has a via" % n)
+        for m in D.get("more_vias") or ():                   # issue 252: a more via, joined to its ball by the half-diagonal
+            n, s = m["ball"], tuple(m["site"])
+            b = B.balls.get(n)
+            if b is None or b.net != m["net"] or b.kind not in ("plane", "track") or s not in b.corners() or s not in b.sites:
+                say("more via %s at %s: not a corner site its ball %s may use" % (m["net"], list(s), n))
+                continue
+            if (D["balls"][n].get("via") or {}).get("site") == list(s) or s in B.closed:
+                say("more via %s at %s: the site of its ball's own via or a power channel" % (m["net"], list(s)))
+            at_site[s].append(n)
         for s, names in at_site.items():
             nets = {B.balls[n].net for n in names}
             if len(nets) > 1:
@@ -1776,6 +1792,13 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
+        if "more_vias" in D:                                 # issue 252: the count a result, beside the handbook's and
+            mv = sum(1 for m in D["more_vias"] if m["net"] == net)      # the official boards'
+            fl = ((D.get("fill") or {}).get("nets") or {}).get(net)
+            ref_ = (((P.reference.get(B.ref) or {}).get("planes") or {}).get(net) or {}).get("vias")
+            w("  过孔数（不设下限，[caps] more_vias）：分配 %d（其中器件用的多出孔 %d）%s；手册每 %g 球 1 孔：%d%s" % (
+                s["vias"], mv, "，补孔后 %d" % fl["after"] if fl else "", HDG_RATIO, int(math.ceil(s["balls"] / HDG_RATIO - 1e-9)),
+                "；官方板 %s" % " / ".join(str(v) for v in ref_) if ref_ else ""))
     if "levels" in D:                                        # issue 243
         Lv = D["levels"]
         big = lambda x: "%d 次求解（%d 次撞时限），最大模型 %d 变量 / %d 约束" % (

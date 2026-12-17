@@ -31,7 +31,8 @@ the assignment step with `pick`, so the two never disagree). Candidates: every v
                what it had (planning.fanout.neck: every via so far, the plan-only balls' planned ones, each filled one)
 Order (where `fill = N` stops at N vias of the net on the BGA): the centres of 2 x 2 blocks of the net's balls first,
 then by the number of the net's balls at the four corners (more first), then nearer the field's centre, then by row
-and column. Each via taken is copper for the next ones.
+and column. Each via taken is copper for the next ones. Issue 252 ([caps] more_vias, the product's "more_vias"): the
+sites at the corners of more of the net's balls without a via of their own first, then as above.
 How it is joined (on the pad layer): mesh = "lattice": the four half-diagonals from the site to its corner positions
 that lead to a ball of the net or to a position the net's lattice already reaches, each at the lattice's widths in turn
 (`tie`, `thin`, the narrowest) where clear; one that is already drawn (the lattice through an empty site) is kept and
@@ -400,13 +401,19 @@ def overlay(K):
                     if not mine:
                         continue
                     p = vpos(q)
-                    cands.append(((0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
+                    bare = 0                                 # issue 252 ([caps] more_vias): the balls without a via of
+                    if "more_vias" in D:                     # their own first
+                        bare = -sum(1 for n in corner_balls(B, q) if n is not None and B.balls[n].kind == "plane"
+                                    and B.balls[n].net == net and not (D["balls"][n].get("via")))
+                        cands.append((bare, (0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
+                    else:
+                        cands.append(((0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
             cands.sort()
             target = want[net]
             room = None if target is True else max(0, int(target) - before[net])
             got, why_n, untried = 0, collections.Counter(), 0
             for c in cands:
-                q = (c[4], c[3])
+                q = (c[-1], c[-2])
                 if room is not None and got >= room:
                     untried += 1
                     continue

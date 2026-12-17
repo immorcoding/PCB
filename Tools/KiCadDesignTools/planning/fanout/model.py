@@ -1237,7 +1237,7 @@ def _path_bans(M, B, z, t):
                 M.con([(vp, 1.0), (vq, 1.0)], -INF, 1.0)
 
 
-def _fix_caps(M, B, a, u, y, z, o, ap, t=None):
+def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None):
     """Issue 76: the capacitors fixed in the main model (B.cap_fix): their vias there (u, the track balls' y, the
     via-only balls' o at that site), every via of a net a forbidden site does not allow switched off. Issue 186: a
     capacitor on a signal ball's via (fix "signal": {ball: site}): the ball leaves by a via at that site or is left (its
@@ -1252,14 +1252,15 @@ def _fix_caps(M, B, a, u, y, z, o, ap, t=None):
             if m == n and tuple(s2) != tuple(s):
                 M.ub[var] = 0.0
     on = [(var, s, net) for (s, net), var in u.items()]
-    on += [(var, s, B.balls[n].net) for (n, s), var in list(a.items()) + list(y.items()) + list(o.items()) + list(ap.items())]
+    on += [(var, s, B.balls[n].net) for (n, s), var in list(a.items()) + list(y.items()) + list(o.items()) + list(ap.items()) +
+           sorted((more or {}).items())]
     on += [(var, s, B.balls[n].net) for (n, s, L), var in z.items()]
     for var, s, net in on:
         if s in fix["closed"] and (net is None or net not in fix["closed"][s]):
             M.ub[var] = 0.0
     holds = collections.defaultdict(list)                    # a ball's own via there (u alone could be a via of nobody)
-    for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
-        holds[s, B.balls[n].net].append(var)
+    for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()) + sorted((more or {}).items()):
+        holds[s, B.balls[n].net].append(var)                 # (issue 252: or a ball's more dog-bone or more via)
     for key in sorted(fix["must"]):
         if holds.get(key):
             M.con([(v, 1.0) for v in holds[key]], 1.0, INF)
@@ -1983,6 +1984,25 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     return got, info
 
 
+def more_vias_of(B, raw):
+    """Issue 252, [caps] more_vias: the vias the placed parts need (B.cap_fix "must") that no ball's own via holds, each
+    joined on the pad layer by the half-diagonal to a ball of its net at one of the site's corners (the models kept one
+    such ball's more dog-bone or more via there: _policy, _more_track). The ball: the one of the net with the fewest such
+    joins so far, then by row and column. -> [{"ball", "site", "net"}]."""
+    own = {(tuple(r["site"]), B.balls[n].net) for n, r in raw.items() if r.get("site") and n in B.balls}
+    out, n_of = [], collections.Counter()
+    for s, net in sorted(B.cap_fix["must"]):
+        if (s, net) in own or len(s) != 2:
+            continue
+        cand = [b for b in B.balls.values() if b.net == net and b.kind in ("plane", "track") and s in b.sites]
+        if not cand:
+            continue
+        b = min(cand, key=lambda b_: (n_of[b_.name], b_.r, b_.c))
+        n_of[b.name] += 1
+        out.append({"ball": b.name, "site": list(s), "net": net})
+    return out
+
+
 def more_keys(B, C, banned=frozenset()):
     """Issue 252, [caps] more_vias: the (site, net) keys some part's pad may use (its supply and its ground via), of the
     candidates not banned: where the placing model offers a more via."""
@@ -1998,10 +2018,11 @@ def more_keys(B, C, banned=frozenset()):
     return out
 
 
-def _more_track(M, B, more, a, site_terms, f1=()):
+def _more_track(M, B, more, a, site_terms, f1=(), per_net=True):
     """Issue 252, [caps] more_vias: a small supply ([[track]] balls) with a part may have one via more, at a corner site
     of one of its balls joined to it on the pad layer by the half-diagonal (as a dog-bone), where a part's pad uses it
     (_more_used). -> {(ball, site): var}; each is a via there (site_terms), never at its ball's own via site."""
+    one_more = per_net                                       # (the main model: the parts' vias, fixed, decide)
     tv, per_net = {}, collections.defaultdict(list)
     for b in sorted(B.balls.values(), key=lambda b_: (b_.r, b_.c)):
         if b.kind != "track" or b.name in f1:
@@ -2013,7 +2034,7 @@ def _more_track(M, B, more, a, site_terms, f1=()):
                 if (b.name, s) in a:
                     M.con([(tv[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
                 per_net[b.net].append((tv[b.name, s], 1.0))
-    for net, terms in sorted(per_net.items()):
+    for net, terms in sorted(per_net.items()) if one_more else ():
         M.con(terms, -INF, 1.0)                              # one more via per small supply
     return tv
 
@@ -2864,8 +2885,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     # within reach; each net at least its vias; costs per ball without a dog-bone and per ball more on a via
     pol = [b for b in B.balls.values() if b.kind == "plane" and b.policy is not None and plan and b.name in plan["cover"]]
     ap, tx, xd = {}, {}, {}
+    mfix = getattr(B, "cap_fix", None)                       # issue 252, [caps] more_vias: the parts' vias may be a
+    more = set(mfix["must"]) if mfix and P.caps.get("more_vias") else None      # ball's more dog-bone or more via
+    tv = _more_track(M, B, more, y, site_terms, per_net=False) if more is not None else {}
     if pol:
-        ap, tx, cover = _policy(M, B, pol, site_terms, u, free=P.cost["tie_gain"] > 0)
+        ap, tx, cover = _policy(M, B, pol, site_terms, u, free=P.cost["tie_gain"] > 0, more=more)
         for b in pol:
             M.con(cover[b.name], 1.0, INF)
         nets = {b.net for b in pol}
@@ -2886,12 +2910,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)
         xd = _diagonals(M, B, tx, site_terms, u)
-    _fix_caps(M, B, a, u, y, z, o, ap, t)                      # issue 76: the capacitors the placing model chose
+    _fix_caps(M, B, a, u, y, z, o, ap, t, more=dict(getattr(M, "more_bones", None) or {}, **{k_: v_ for k_, v_ in tv.items()}))
     _path_bans(M, B, z, t)                                   # issue 232 (K323): what the paths could not lay
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
-    _one_side(M, B, site_terms, u, y, z, o)                  # issue 196
-    _neck_pairs(M, B, site_terms, u, u, y, z, o)             # issue 213
+    _one_side(M, B, site_terms, u, y, z, o, tv)              # issue 196 (issue 252: tv)
+    _neck_pairs(M, B, site_terms, u, u, y, z, o, tv)         # issue 213
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -3469,6 +3493,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if B.tie_cands or B.diag_cands:
         strip = {B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r)): [p, q] for p, q in B.tie_cands}
         info["ties"] = sorted(strip[e] if e[0] != "d" else [e[2], e[3]] for e, var in tx.items() if x[var] > 0.5)
+    if more is not None:                                     # issue 252: the more vias, [ball, site], each a via there
+        info["more_vias"] = sorted([n, list(s)] for (n, s), var in list((getattr(M, "more_bones", None) or {}).items()) + list(tv.items())
+                                   if x[var] > 0.5)
     if units:                                                # issue 160: the pairs that leave as one unit
         info["coupled"] = sorted([p, q] for p, q in soft + hard
                                  if sum(x[var] for U in units.values() for var in U["mm"].get((p, q), {}).values()) > 0.5)
@@ -4621,6 +4648,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
            "faults": [f for f in FAULTS if f["bga"] == B.ref]}
     if B.tie_cands or B.diag_cands:
         out["ties"] = ties
+    if P.caps.get("more_vias") and getattr(B, "cap_fix", None):     # issue 252: the parts' vias no ball's own holds
+        out["more_vias"] = more_vias_of(B, raw)
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(route, "why", {})          # issue 164

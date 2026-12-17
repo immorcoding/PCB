@@ -727,6 +727,12 @@ def _draw_bga(P, B, D, pick=False):
             v["balls"].append(name)
             if v["net"] != B.balls[name].net:
                 raise data.FanError("%s: via site %s holds balls of two nets (%s)" % (where, list(site), ", ".join(v["balls"])))
+    for m in D.get("more_vias") or ():                       # issue 252: a part's via joined to a ball by the half-diagonal
+        site = tuple(m["site"])
+        v = via_at.setdefault(site, {"pos": vpos(site), "net": m["net"], "balls": [], "role": B.balls[m["ball"]].kind})
+        v["balls"].append(m["ball"])
+        if v["net"] != m["net"]:
+            raise data.FanError("%s: via site %s holds a more via of %s and a via of %s" % (where, list(site), m["net"], v["net"]))
     # issue 173: the plan-only balls' plan (unconnected = "low"; nothing of them is drawn): a planned via keeps the rule's
     # distance from the real copper as a via of another net does (the lanes beside it, the widths, the dog-bones), and
     # the pad-layer copper drawn after the assignment (ties, mesh, links) keeps off the planned pad-layer paths too
@@ -753,6 +759,9 @@ def _draw_bga(P, B, D, pick=False):
             b = B.balls[name]
             bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(d["via"]["site"]), bone if b.kind in ("plane", "track") else w,
                              "bone", name))
+    for m in D.get("more_vias") or ():                       # issue 252: its half-diagonal, a dog-bone of its ball
+        b = B.balls[m["ball"]]
+        bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(tuple(m["site"])), bone, "bone", m["ball"]))
     # ---- the leads, layer by layer
     not_drawn = {}
     for c in D.get("crossings", []):
