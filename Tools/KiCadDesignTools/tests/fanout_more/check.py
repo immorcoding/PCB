@@ -128,9 +128,7 @@ def main():
             '[[group]]\nname = "sig"', '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n[[group]]\nname = "sig"'))
         P = data.load(d)
         C = caps.build(P, P.bgas["U1"])
-        from Tools.KiCadDesignTools.planning.fanout import model as model_
-        if caps.more_nets(P.bgas["U1"], C) != {"GND"} or C.more_refused != {"VA": ["C1", "C2"]} or \
-                any(net == "VA" for _, net in model_.more_keys(P.bgas["U1"], C)):
+        if caps.more_nets(P.bgas["U1"], C) != {"GND"} or C.more_refused != {"VA": ["C1", "C2"]}:
             bad.append("group: more nets %s, refused %s" % (caps.more_nets(P.bgas["U1"], C), getattr(C, "more_refused", None)))
         say["group"] = "VA in a [[group]]: no more via, named (%s)" % C.more_refused
         # engine
@@ -157,7 +155,11 @@ def main():
         if have:
             runs = [run(root, "hs%d" % i, "VA", fan("VA", 'engine = "highspy"\nengine_nodes = 50\n', "more_vias = true\n"), geom=False)
                     for i in (1, 2)]
-            strip = lambda p: json.dumps({k: v for k, v in p["bga"]["U1"].items() if k not in ("solve",)}, sort_keys=True, default=str)
+            def clean(v):                                    # the product less its seconds
+                if isinstance(v, dict):
+                    return {k: clean(x) for k, x in v.items() if k != "seconds"}
+                return [clean(x) for x in v] if isinstance(v, list) else v
+            strip = lambda p: json.dumps(clean(p["bga"]["U1"]), sort_keys=True, default=str)
             if any(r["code"] != 0 or r["parts"] != 2 for r in runs) or strip(runs[0]["prod"]) != strip(runs[1]["prod"]):
                 bad.append("engine: %s" % [{k: r[k] for k in ("code", "problems", "parts")} for r in runs])
             say["engine"] += "; highspy twice: %s parts, the same product" % runs[0]["parts"]

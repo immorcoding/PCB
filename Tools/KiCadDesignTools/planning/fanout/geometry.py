@@ -2231,9 +2231,9 @@ def _draw_bga(P, B, D, pick=False):
     tracks = []
     order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4, "lattice": 5, "join": 6, "fill": 7}     # issue 187: fill
     chains = collections.OrderedDict()
-    for x in segs:
-        chains.setdefault((x.role, x.ball, x.layer), []).append(x)
-    for (role, ball, L), items in sorted(chains.items(), key=lambda kv: (order[kv[0][0]], _ball_key(B, kv[0][1]), kv[0][2])):
+    for x in segs:                                           # (issue 252: a ball's more dog-bones each a track of its own)
+        chains.setdefault((x.role, x.ball, x.layer) + ((x.b,) if x.role == "bone" and D.get("more_vias") else ()), []).append(x)
+    for (role, ball, L, *_), items in sorted(chains.items(), key=lambda kv: (order[kv[0][0]], _ball_key(B, kv[0][1]), kv[0][2])):
         pts, ws = [items[0].a], []
         for x in items:
             pts.append(x.b)
