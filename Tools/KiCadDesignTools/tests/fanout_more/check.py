@@ -20,8 +20,9 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
              product (node-limited); a Python without it and no PCB_HIGHSPY_PY: the FanError that says what to do
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
-import json, os, shutil, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 
+from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, caps, data, geometry, highs
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 
@@ -131,6 +132,21 @@ def main():
         if caps.more_nets(P.bgas["U1"], C) != {"GND"} or C.more_refused != {"VA": ["C1", "C2"]}:
             bad.append("group: more nets %s, refused %s" % (caps.more_nets(P.bgas["U1"], C), getattr(C, "more_refused", None)))
         say["group"] = "VA in a [[group]]: no more via, named (%s)" % C.more_refused
+        # plane_move: a low-priority ball out only when a plane via off its corners moves (units.py)
+        rows5 = "\nA GND GND GND GND GND\nB GND GND GND GND GND\nC GND GND LX GND GND\nD GND GND GND GND GND\nE GND GND GND GND GND\n"
+        d = syn.folder(root, "move", rows5, '[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1"]\noutward = false\n'
+                       '[bga.U1.low]\nnets = ["LX"]\n[[group]]\nname = "x"\nbga = "U1"\nnets = ["LX"]\nsides = ["N", "E", "S", "W"]\n', {})
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_more.units", d], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        txt = (r.stdout or b"").decode("utf-8", "replace") if isinstance(r.stdout, bytes) else (r.stdout or "")
+        try:
+            mv = json.loads(txt.strip().splitlines()[-1])
+        except Exception:
+            mv = None
+        if mv != {"off": [], "all": ["C3"]}:
+            bad.append("plane_move: %s" % (mv if mv is not None else txt[-800:]))
+        say["move"] = "LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"" % (
+            (mv or {}).get("off"), (mv or {}).get("all"))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:
@@ -171,7 +187,7 @@ def main():
         print("FAIL fanout_more: " + "; ".join(str(b) for b in bad))
         return 1
     print("OK fanout_more: data refused (large without more_vias, engine x, engine_nodes alone, more_vias 1); plane: %s; "
-          "track: %s; large: %s; %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["engine"]))
+          "track: %s; large: %s; %s; %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["move"], say["engine"]))
     return 0
 
 

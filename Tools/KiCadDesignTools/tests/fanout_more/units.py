@@ -1,0 +1,33 @@
+"""The solver half of the fanout_more benchmark (check.py), issue 252 [solve] plane_move: run in the solver Python.
+    python -m Tools.KiCadDesignTools.tests.fanout_more.units <board dir>
+A 5 x 5 array, GND all round a low-priority ball LX (C3) that may leave on L1 only; the high-priority result (by
+hand) puts the GND vias on the eight lattice points round LX's four corners, none of them a corner of LX: no plane via
+is in the count's present move set. Prints one JSON line: LX out of the low-priority count without the key and with
+plane_move = "all"."""
+import json, sys
+
+from Tools.KiCadDesignTools.planning.fanout import data, model
+
+SITES = {"A1": [0, 0], "A2": [1, 0], "A3": [3, 0], "A4": [4, 0], "A5": [5, 0], "B1": [0, 1], "B2": [1, 1], "B3": [2, 1],
+         "B4": [3, 1], "B5": [5, 1], "C1": [0, 2], "C2": [1, 2], "C4": [4, 2], "C5": [5, 2], "D1": [0, 3], "D2": [1, 3],
+         "D3": [2, 4], "D4": [4, 3], "D5": [5, 3], "E1": [0, 5], "E2": [1, 5], "E3": [2, 5], "E4": [3, 4], "E5": [5, 5]}
+
+
+def main():
+    P = data.load(sys.argv[1])
+    B = P.bgas["U1"]
+    raw = {n: {"site": SITES[n], "layer": None} for n in SITES}
+    lows = [n for n, b in B.balls.items() if b.kind == "low"]
+    B._lows = lows
+    for n in lows:
+        B.balls[n].kind = "nc"
+    out = {}
+    for key in (None, "all"):
+        P.solve["plane_move"] = key
+        got = model._low_count(P, B, 1, 60.0, set(SITES), None, raw, [])
+        out["all" if key else "off"] = sorted(got or [])
+    print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    main()
