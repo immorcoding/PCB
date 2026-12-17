@@ -5537,7 +5537,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         floor = ref["out"]
         fixed.update(low_floor=floor, **({"lanes_only": True} if ind is not None else {}))
     back = (floor is not None and ind is not None and P.solve.get("lanes_back") == "count" and ref.get("strict")
-            and sorted(map(sorted, ref.get("coupled") or [])) == sorted(map(sorted, fixed.get("coupled") or [])))
+            and _count_holds(P, B, raw, rec, kept, limit, fixed, ref, ind))
     try:
         if back:                                             # issue 252: the count's own assignment, no solve here
             raw2, info = None, {"status": 1, "message": "count first", "seconds": 0.0, "vars": 0, "cons": 0}
@@ -7037,6 +7037,33 @@ def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
     if info is not None:
         info = dict(info, retry={"first": first, "limit": RETRY * limit})
     return raw, info
+
+
+def _count_holds(P, B, raw, rec, kept, limit, fixed, ref, ind):
+    """Issue 252 ([solve] lanes_back = "count"): does the count's own assignment hold in level 3's model? Its units
+    (coupled) are the first level's, the count's none: with the same units it does; else one question with every
+    low-priority ball and moved plane via where the count put it (the paths free), the lanes released (B._small is
+    lane_ind_spec's base here) and its units: feasible -> True. Said in the trace either way."""
+    same = sorted(map(sorted, ref.get("coupled") or [])) == sorted(map(sorted, fixed.get("coupled") or []))
+    if same:
+        return True
+    F = dict(fixed["balls"])
+    for n, r_ in ref["raw"].items():
+        if r_ is not None:
+            F[n] = r_
+    fx = dict(fixed, balls=F, move=set(), low_floor=ref["out"], zero=True)
+    fx.pop("lanes_only", None)
+    keep_ind, B._lane_ind = B._lane_ind, None
+    t_ = now(P)
+    try:
+        r2, i2 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fx, step="restore")
+    finally:
+        B._lane_ind = keep_ind
+    ok = r2 is not None
+    _say("low-priority level: the count's assignment with level 3's %d coupled units (the count had %d): %s (%s, %.0f s)" % (
+        len(fixed.get("coupled") or []), len(ref.get("coupled") or []), "holds" if ok else "does not hold, batch 1 solves",
+        (i2 or {}).get("status"), now(P) - t_))
+    return ok
 
 
 def _high_key(B, raw):

@@ -10,6 +10,9 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             required small supply, W1 and W2 best-effort ones (0.2 on L4) inside the field, two 0201 parts on VA:
             with lanes = "choose" both laid (a layout taken, at class width all the way), both parts placed, every ball
             out, the product check clean; without the key no group has a choice
+   back     issue 252, [solve] lanes_back = "count": a ball without a net beside W1 (unconnected = "low"): level 3 from
+            the count's own assignment, the lanes put back with its number held: the same balls out and lanes laid as
+            batch 1 (the key absent), the record's mode "back", its first question all lanes full
    units.py (the solver's Python, through core.heavy):
    compete  the placing model's step (C) on a hand-built model (model._place_lanes): two parts, W1's only layout
             meets part P1 (a row "at most one"), W2's meets nothing: the parts' count held, W1 none, W2 laid; with
@@ -41,6 +44,13 @@ ROWS = """
 A S1  S2  S3  S4  S5  S6  S7
 B S8  VA  GND VA  GND VA  S9
 C S10 GND VS  W1  GND VA  S11
+D S12 VA  GND W2  GND GND S13
+E S14 S15 S16 S17 S18 S19 S20
+"""
+ROWS_BACK = """
+A S1  S2  S3  S4  S5  S6  S7
+B S8  VA  GND VA  GND VA  S9
+C S10 GND VS  W1  -   VA  S11
 D S12 VA  GND W2  GND GND S13
 E S14 S15 S16 S17 S18 S19 S20
 """
@@ -90,6 +100,32 @@ def room(root, bad):
     return {g: x["lanes"][0]["layer"] + " " + ",".join(map(str, x["lanes"][0]["site"])) for g, x in laid.items()}
 
 
+def back(root, bad):
+    """issue 252, [solve] lanes_back = "count": a ball without a net (C5, unconnected = "low") beside W1: level 3 from the
+    count's own assignment, the lanes put back with its number held; the same balls out as batch 1 (the key absent), the
+    lanes laid as there, the record's mode "back" and its first question "all full"."""
+    got = {}
+    for mode, solve in (("batch", 'lanes = "choose"\nplane_move = "all"\n'),
+                        ("back", 'lanes = "choose"\nplane_move = "all"\nlanes_back = "count"\n')):
+        text = fan(solve).replace("outward = false\n", 'outward = false\nunconnected = "low"\n')
+        d = syn.folder(root, "back_" + mode, ROWS_BACK, text, PARTS, board=BOARD)
+        code, prod, problems = assign.run(d, quiet=True)
+        U = prod["bga"]["U1"]
+        R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
+        rs = (R.get("low_restore") or [{}])[-1]
+        got[mode] = {"code": code, "out": U["totals"]["out"], "left": sorted(U["left"]),
+                     "low": (U.get("solve") or {}).get("low", {}).get("out"),
+                     "laid": sorted("+".join(g["balls"]) for g in R.get("groups", []) if g.get("choice") is not None
+                                    and all(all(ln["wide"]) for ln in g["lanes"])),
+                     "mode": rs.get("mode"), "first": ((rs.get("tries") or [{}])[0]).get("what")}
+    a, b = got["batch"], got["back"]
+    if b["code"] != 0 or (b["out"], b["left"], b["low"], b["laid"]) != (a["out"], a["left"], a["low"], a["laid"]):
+        bad.append("back: %s against batch 1 %s" % (b, a))
+    if b["low"] != 1 or b["mode"] != "back" or not str(b["first"] or "").endswith("full"):
+        bad.append("back: low %s, mode %s, first question %s" % (b["low"], b["mode"], b["first"]))
+    return got
+
+
 def units(bad):
     """units.py in the solver's Python through core.heavy (compete, layer, yield)."""
     import subprocess
@@ -116,6 +152,7 @@ def main():
     bad = []
     try:
         laid = room(root, bad)
+        bk = back(root, bad)
         y = units(bad)
         if bad:
             print("FAIL fanout_choose: " + "; ".join(bad))
@@ -124,11 +161,12 @@ def main():
               "(%s), both parts, every ball out, no choice without the key; compete: parts held, W1 none, W2 laid (%s), P1 not "
               "wanted: both laid; layer: %d row (the part and the layout through its edge); yield: thinned (not back), then "
               "released, Q1 back, the required lane kept (%d counts); yield2 (issue 249, one by one): %s; yield3 (no lane holds "
-              "it): %d counts; budget: %s; choice (issue 251): %s; states: %s; handover: %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
+              "it): %d counts; budget: %s; choice (issue 251): %s; states: %s; handover: %s; lanes_back (issue 252): %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
                                               y["compete"]["parts"], y["layer"], len(y["yield"]),
                                               ", ".join("%s %s %s" % (t[0], "+".join(t[1]), "back" if t[2] else "no") for t in y["yield2"]["trail"]),
                                               y["yield3"]["counts"], y["budget"], y["choice"]["state"], y["states"]["now"],
-                                              {k: v[:7] for k, v in y["handover"].items()}))
+                                              {k: v[:7] for k, v in y["handover"].items()},
+                                              {m: (x["low"], x["laid"], x["mode"], x["first"]) for m, x in bk.items()}))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
