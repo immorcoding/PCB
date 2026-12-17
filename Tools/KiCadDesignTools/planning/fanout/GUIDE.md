@@ -35,7 +35,7 @@
 | 大电源从哪边出 | `[[bga.<ref>.supply]]` `net`、`exit` | 布局（稳压器在哪边） |
 | 小电源的线宽档、是否必须 | `[[bga.<ref>.track]]` `width`、`must`、`thin` | 厂商指南、官方板 |
 | 背面电容 | `[[bga.<ref>.cap]]` `refs` | 原理图 |
-| 地过孔的比例 | `[[bga.<ref>.plane]]` `ratio` | 厂商指南 |
+| 地和大电源的过孔 | `[[bga.<ref>.plane]]` `per_via`、`reach`、`fill` | 不写死数量：规划时每个球接得到孔就够，其余最后补；总数只报告，和手册、官方板对照（待定，#252 改完 `ratio` 后定写法） |
 | 人工指定 | `[[pin]]` | 尽量少用，写明理由 |
 
 `fan_plan.toml`、`fan_assign.json`、`fan_geom.json` 都是产物，不手改；要干预就改 `fan.toml` 再重跑。官方板的坐标不抄进来，只用它的规则和统计数对照。
