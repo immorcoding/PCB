@@ -201,10 +201,10 @@ def main():
         cr, rt, lr, mo = new["cross"], new["retry"], new["leave_return"], new["more"]
         flank = lambda r: [w_ for (p_, q_), w_ in zip(zip(r.get("nodes") or [], (r.get("nodes") or [])[1:]), r.get("wide") or [])
                            if sorted([p_, q_]) == [[2, 1], [3, 1]]]
-        on_ = mo["on"]                                       # with the key: a via stays at (3, 2) (pinned, or a GND
-        if (mo["off"]["more"] or on_["more"] != [[3, 2]] or on_["status"] != 0 or not flank(on_)   # dog-bone joins it),
-                or (flank(on_) == [True] and on_["north"])):  # so VA at 0.2 beside it only with (3, 1) emptied
-            bad.append("more: %s" % mo)
+        on_, off_ = mo["on"], mo["off"]                      # with the key the more via at (3, 1) is held, VA laid at
+        if (off_["more"] or on_["more"] != [[3, 1]] or on_["status"] != 0 or off_["status"] != 0     # 0.2 past it with
+                or flank(off_) != [True] or flank(on_) != [True] or on_["south"]):    # (3, 2) emptied; without it (3, 1) is
+            bad.append("more: %s" % mo)                       # empty to the window (VA at 0.2 either way)
         if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
                 or cr["one net"] != {"rows": 0, "objective": 4.0}):
             bad.append("cross: %s" % cr)
@@ -292,8 +292,8 @@ def main():
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
               "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
-              "; more (issue 252): a part's more via at (3, 2) held, VA beside it at 0.2 %s with (3, 1) %s (key off: %s, not held)" % (
-                  flank(mo["on"]), "holding a via" if mo["on"]["north"] else "empty", flank(mo["off"])))
+              "; more (issue 252): a part's more via at (3, 1) held, VA at 0.2 past it with (3, 2) %s (key off: (3, 2) %s)" % (
+                  "holding a via" if mo["on"]["south"] else "emptied", "holding a via" if mo["off"]["south"] else "empty"))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

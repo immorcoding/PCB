@@ -144,6 +144,21 @@ def main():
         need("last: part", (any("courtyard" in t for t in texts), code, G["problems"]), (False, 0, []))
         said.append("fill last: the plan-only plan no reason (9 filled), the courtyard none (%s)" % (
             ", ".join("%s %s" % (list(q), "filled" if q in sites(F) else why(F).get(q)) for q in ((2, 3), (3, 3)))))
+        # 8. the fan-out check's `plan` item under fill = "last" (issue 252): fill copper on B2's planned way a note, any
+        #    other copper there still a failure (planning.fanout.check.plan_item, a board stand-in)
+        import types
+        from Tools.KiCadDesignTools.planning.fanout import check as fcheck
+        dP = prefs.folder(tmp, "plan_note", PLAN_ONLY, bga='unconnected = "low"\n' + PLANE % (lattice % "true"))
+        Bp = data.load(dP).bgas["U1"]
+        planB2 = {"balls": {"B2": planned(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"})}}
+        a_, b_ = Bp.site_xy(1, 1), Bp.site_xy(2, 1)
+        for fill_on, label in ((True, "fill"), (False, "track")):
+            cu = types.SimpleNamespace(segs=[("GND", "L1", b_, a_, 0.127)], vias=[("GND", b_, 0.30, 0.15)] if fill_on else [])
+            got = fcheck.plan_item(Bp, cu, planB2, lambda p_: p_, {}, 0.09, 0.09, 0.2, fill_idx={0} if fill_on else set())
+            fills = [x for x in got if x.get("fill")]
+            need("check plan: %s" % label, (bool(got), bool(fills), all(x.get("fill") for x in got)),
+                 (True, fill_on, fill_on))
+        said.append("check `plan` (fill = \"last\"): fill copper on a planned way a note, a track there a failure")
         # without fill: nothing
         F, G, code = pick(tmp, "none", ALL, 'mesh = "lattice"\n')
         need("no fill", (F, code, geo_fill(G), "fill" in G), (None, 0, [], False))

@@ -196,18 +196,19 @@ def cross(P, B):
 
 
 def more(P, B):
-    """Issue 252: a part's more via (B.cap_fix "must" GND at (3, 2), no GND ball's own via there: model.more_vias_of)
-    in the hand-made state's window: with [caps] more_vias the window holds it as a via (VA's 0.2 lane not through the
-    strip it flanks with (3, 1)), without the key (as before) it sees the site empty. -> per case VA's steps' widths and
-    whether the solution keeps a via at (3, 2)."""
+    """Issue 252: a part's more via (B.cap_fix "must" GND at (3, 1), VA's northern flank, A3's own via taken off it:
+    model.more_vias_of) in the hand-made state's window (variant B: the plane vias south of VA may move): with [caps]
+    more_vias the window holds it, so VA laid at 0.2 through the strip it flanks needs the southern flank (3, 2) empty;
+    without the key the site is empty to the window and (3, 2) may keep its via. -> per case VA's steps, the vias at
+    (3, 1) / (3, 2) in the solution and the pins."""
     out = {}
     for key in (False, True):
         P.caps["more_vias"] = key
         B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
         raw, balls = state(B)
-        gone = next(n for n, r in raw.items() if r.get("site") == [3, 2])
+        gone = next(n for n, r in raw.items() if r.get("site") == [3, 1])
         raw[gone] = {"site": None, "layer": None}
-        B.cap_fix = {"must": {((3, 2), "GND")}, "closed": {}, "layer": None, "blocked": set()}
+        B.cap_fix = {"must": {((3, 1), "GND")}, "closed": {}, "layer": None, "blocked": set()}
         win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
         raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="B", limit=60.0, diag=False)
         e = entries.get("B1") or {}

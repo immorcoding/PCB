@@ -1253,8 +1253,13 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                     if q in site_via:
                         fail["plan_only"].append({"ball": n, "what": "track over a via", "site": list(q), "pos": pt(at(B.site_xy(*q))),
                                                     "net": cu.vias[site_via[q][0]][0]})
+    plan_notes = []
     if "plan" in more:
-        fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c)
+        drawn_ = (getattr(P, "geometry", None) or {}).get("fill") == "last"
+        fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c, fill_idx=fill_idx if drawn_ else None)
+        if drawn_:                                           # issue 252: fill copper there is a note, not a failure
+            plan_notes = [x for x in fail["plan"] if x.get("fill")]
+            fail["plan"] = [x for x in fail["plan"] if not x.get("fill")]
     fill_res = None
     if "fill" in more:                                           # issue 187
         if plan is None:
@@ -1416,6 +1421,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 1 for q in blk if q in site_via and cu.vias[site_via[q][0]][0] == net))
     if fill_res is not None:
         res["practice"]["fill"] = fill_res
+    if plan_notes:                                               # issue 252: fill copper on a planned way (a note)
+        res["practice"]["plan_fill"] = {"count": len(plan_notes), "balls": sorted({x["ball"] for x in plan_notes})}
     if power_res is not None:                                    # issue 196
         res["power"] = power_res
     res["practice"]["steps"] = {L: {k: steps[L, k] for k in sorted(k_ for L_, k_ in steps if L_ == L)} for L in sorted({L_ for L_, _ in steps})}
@@ -1563,7 +1570,7 @@ def corridors_item(B, cu, C, layers, w, s, h2c):
                                          "two_rows": tot["two_rows"], "room": dict(tot["room"]), "used": dict(tot["used"])}}
 
 
-def plan_item(B, cu, plan, at, site_via, w, s, h2c):
+def plan_item(B, cu, plan, at, site_via, w, s, h2c, fill_idx=None):
     """Issue 173, the item `plan`: the plan-only balls' plan (fan_assign.json) against the copper on the board. A planned
     via (the rule area's via and hole at its site) nearer than the rules to a track (any layer: its pad the clearance,
     its hole the hole to copper) or to a via (pad to pad the clearance, hole to copper either way); a via standing on the
@@ -1580,6 +1587,9 @@ def plan_item(B, cu, plan, at, site_via, w, s, h2c):
     for k, (n, p, d, h) in enumerate(cu.vias):
         g.add(("v", k), _box(p, p, d / 2))
     out, seen = [], set()
+    fpos = [cu.vias[k][1] for k in sorted(fill_idx or ())]  # issue 252, fill = "last": the filled vias and their joins
+    is_fill_v = lambda k: k in (fill_idx or ())
+    is_fill_s = lambda k: any(math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-3 for p in fpos for q in (cu.segs[k][2], cu.segs[k][3]))
     for name, x in sorted(B.balls.items(), key=lambda kv: (kv[1].r, kv[1].c)):
         if not x.plan_only:
             continue
@@ -1591,14 +1601,15 @@ def plan_item(B, cu, plan, at, site_via, w, s, h2c):
                     n, lay, a, c, tw = cu.segs[k]
                     dist = seg_dist(vp, a, c) - tw / 2
                     if dist - pv < s - EPS or dist - ph < h2c - EPS:
-                        out.append({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
-                                    "layer": lay, "gap": r4(dist - pv), "hole_gap": r4(dist - ph)})
+                        out.append(dict({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
+                                         "layer": lay, "gap": r4(dist - pv), "hole_gap": r4(dist - ph)}, **({"fill": True} if is_fill_s(k) else {})))
                 else:
                     n, p, dv, hv = cu.vias[k]
                     dist = math.hypot(p[0] - vp[0], p[1] - vp[1])
                     if dist - dv / 2 - pv < s - EPS or dist - dv / 2 - ph < h2c - EPS or dist - hv / 2 - pv < h2c - EPS:
-                        out.append({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
-                                    "layer": "via", "gap": r4(dist - dv / 2 - pv), "hole_gap": r4(min(dist - dv / 2 - ph, dist - hv / 2 - pv))})
+                        out.append(dict({"ball": name, "what": "via", "site": list(d["via"]["site"]), "pos": pt(vp), "net": n,
+                                         "layer": "via", "gap": r4(dist - dv / 2 - pv), "hole_gap": r4(min(dist - dv / 2 - ph, dist - hv / 2 - pv))},
+                                        **({"fill": True} if is_fill_v(k) else {})))
         lines = []
         if d.get("layer") and d.get("nodes"):
             pad = d["layer"] == B.pad_layer
@@ -1624,8 +1635,9 @@ def plan_item(B, cu, plan, at, site_via, w, s, h2c):
                     what = "via"
                 if gap < s - EPS and (name, n, what, k) not in seen:
                     seen.add((name, n, what, k))
-                    out.append({"ball": name, "what": "path", "layer": L, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
-                                "net": n, "by": what, "gap": r4(gap)})
+                    fl_ = is_fill_s(k) if t == "s" else is_fill_v(k)
+                    out.append(dict({"ball": name, "what": "path", "layer": L, "pos": pt(((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)),
+                                     "net": n, "by": what, "gap": r4(gap)}, **({"fill": True} if fl_ else {})))
     return out
 
 
