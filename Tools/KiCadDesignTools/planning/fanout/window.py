@@ -422,6 +422,16 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     site_terms, u = collections.defaultdict(list), {}
     term_net = {}                                            # (site, var) -> the net of that via (one via per site;
                                                              # the balls on it: _one_ball_rows, issue 240)
+    more_at = {}                                             # issue 252 ([caps] more_vias): a part's via no ball's own
+    if P.caps.get("more_vias") and getattr(B, "cap_fix", None):     # holds stays where it is, as a fixed via
+        for m_ in model.more_vias_of(B, raw):
+            s_ = tuple(m_["site"])
+            if s_ not in fixed_via:
+                more_at[s_] = m_["net"]
+    for s, net in sorted(more_at.items()):
+        u[s, net] = pin()
+        site_terms[s].append((u[s, net], 1.0))
+        term_net[s, u[s, net]] = net
     for s, ns in sorted(fixed_via.items(), key=lambda kv: (len(kv[0]), kv[0])):
         for net in sorted({B.balls[n].net for n in ns}, key=str):
             u[s, net] = pin()
@@ -515,6 +525,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
             by_net[s, b.net].append((a[n, s], 1.0))
         M.con(row + lose(n), 1.0, 1.0)                       # its dog-bone, as now
     for (s, net), terms in sorted(by_net.items(), key=lambda kv: (len(kv[0][0]), kv[0][0], str(kv[0][1]))):
+        if more_at.get(s) == net:                            # issue 252: a more via there already (pinned): a dog-bone
+            continue                                         # of the net's ball may join it
         u[s, net] = M.var(integer=True)
         M.con([(u[s, net], 1.0)] + [(v_, -1.0) for v_, _ in terms], 0.0, 0.0)
         site_terms[s].append((u[s, net], 1.0))
@@ -672,6 +684,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
     gap_pin = []                                             # issue 258: (flow, layer, point, var, angle, +1 in / -1 out)
     len_terms = collections.defaultdict(list)                # issue 258: a line's length in the box (cap_len)
     info = {"lays": lays, "one_ball": one_rows}
+    if more_at:                                              # issue 252: the more vias held
+        info["more_pins"] = sorted(more_at)
     for L in lays:
         blk = (set(map(tuple, sfix["nodes"].get(L, ()))) if sfix.get("nodes") else set()) - freed_nodes[L]
         sst = set(sfix["strips"].get(L, ())) if sfix.get("strips") else set()
@@ -728,7 +742,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                     rows_of[L, e] += [(f1, 1.0), (f2, 1.0)]
                     bal[("o", n), L, e[0]] += [(f1, -1.0), (f2, 1.0)]
                     bal[("o", n), L, e[1]] += [(f1, 1.0), (f2, -1.0)]
-                    arrive_o[L, e[1]].append((f1, 1.0)), arrive_o[L, e[0]].append((f2, 1.0))
+                    own_ = arrive_s if (lines_on and n in rel_only) else arrive_o     # (a released lane's points stay its own)
+                    own_[L, e[1]].append((f1, 1.0)), own_[L, e[0]].append((f2, 1.0))
         for n in musts:                                      # step 7: a must lane laid again at its own width all the way
             wd = B.balls[n].width
             ku = float(math.ceil((wd + B.rules["clearance"]) / (B.track + B.rules["clearance"]) - 1e-9))
@@ -857,7 +872,7 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
                         xo = src_o[n, s, L, q] = M.var(integer=frozen)
                         row.append((xo, 1.0))
                         bal[("o", n), L, q].append((xo, 1.0))
-                        arrive_o[L, q].append((xo, 1.0))
+                        (arrive_s if (lines_on and n in rel_only) else arrive_o)[L, q].append((xo, 1.0))
                     else:
                         src_p[n, s, L, q] = x_
                     row.append((x_, 1.0))
@@ -997,8 +1012,8 @@ def solve(P, B, raw, ties, balls, win, variant="B", limit=300.0, diag=True, elas
         # a small supply's point is its own: no other track and no fixed track there
         if (smalls or musts) and EXCLUSIVE:
             for q in nodes:
-                if B.rim_sides(L, q):
-                    continue
+                if B.rim_sides(L, q) and not lines_on:       # (issue 258 / 252: a lane's rim point is its own too, as
+                    continue                                 # model.assign keeps it: B._small "nodes")
                 ws = ws_v[L, q] = M.var(integer=True, ub=0.0 if (q in fnodes[L] or q in blk) else 1.0)
                 if arrive_s.get((L, q)):
                     M.con(arrive_s[L, q] + [(ws, -1.0)], -INF, 0.0)

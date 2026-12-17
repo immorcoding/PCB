@@ -193,12 +193,16 @@ def main():
             print("FAIL fanout_window: the one-ball case exited %s\n%s" % (code, said))
             return 1
         new = {}                                             # issue 258
-        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {}))):
+        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d)):
             code, new[name], said = solve_case(dd, name)
             if code != 0 or new[name] is None:
                 print("FAIL fanout_window: the %s case exited %s\n%s" % (name, code, said))
                 return 1
-        cr, rt, lr = new["cross"], new["retry"], new["leave_return"]
+        cr, rt, lr, mo = new["cross"], new["retry"], new["leave_return"], new["more"]
+        flank = lambda r: [w_ for (p_, q_), w_ in zip(zip(r.get("nodes") or [], (r.get("nodes") or [])[1:]), r.get("wide") or [])
+                           if sorted([p_, q_]) == [[2, 1], [3, 1]]]
+        if mo["off"]["more"] or mo["on"]["more"] != [[3, 2]] or flank(mo["on"]) == [True] or flank(mo["off"]) != [True]:
+            bad.append("more: %s" % mo)
         if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
                 or cr["one net"] != {"rows": 0, "objective": 4.0}):
             bad.append("cross: %s" % cr)
@@ -285,7 +289,8 @@ def main():
               "; cross: one of two crossing flows, both apart or of one net; blockers: VA's way %d pitches clear, %s "
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
-              "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])))
+              "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
+              "; more (issue 252): a part's more via at (3, 2) held, VA beside it %s (key off: %s)" % (flank(mo["on"]), flank(mo["off"])))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

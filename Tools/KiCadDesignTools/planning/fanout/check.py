@@ -1260,7 +1260,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         if plan is None:
             raise data.FanError("%s: fill: the check holds the board against the vias the assignment filled in "
                                 "(fan_assign.json, or --assign FILE)" % B.ref)
-        fail["fill"], fill_res = fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect)
+        fail["fill"], fill_res = fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect,
+                                           drawn=(getattr(P, "geometry", None) or {}).get("fill") == "last")
     power_res = None
     if "neck" in more:                                           # issue 196: the supplies' widest way out
         from Tools.KiCadDesignTools.planning.fanout import neck
@@ -1640,7 +1641,7 @@ def _pad_dist(p, pad):
     return math.hypot(max(x0 - p[0], 0.0, p[0] - x1), max(y0 - p[1], 0.0, p[1] - y1))
 
 
-def fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect):
+def fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect, drawn=False):
     """Issue 187, the item `fill`: the vias the assignment filled in (fan_assign.json "fill") on the board. Each must be
     there (a via of its net at its site: `missing` otherwise, the board drawn from another assignment), keep the
     clearance (its pad) and the hole to copper (its hole) from every other net's track (any layer), via and pad, stand
@@ -1699,7 +1700,7 @@ def fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect):
                     hit.append("pad of %s %.4f mm" % (pad.net or "no net", dist - dv / 2))
         if q in planned:
             hit.append("plan-only ball %s's planned way" % planned[q])
-        for ref, f in sorted(b.fp.items()):
+        for ref, f in sorted(b.fp.items()) if not drawn else ():     # (issue 252, fill = "last": pads and stubs by DRC)
             if ref == B.ref or not f.get("crt") or not caps_.in_poly(p, [tuple(c) for c in f["crt"]]):
                 continue
             if not any((pd.net or None) == net and in_pad(p, pd) for pd in b.by_ref.get(ref, [])):

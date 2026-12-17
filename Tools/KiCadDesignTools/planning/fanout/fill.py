@@ -113,6 +113,8 @@ def overlay(K):
     gi, mm, Seg, Index, box = g_.gi, g_.mm, g_.Seg, g_.Index, g_._box
     pt_seg, seg_seg = g_._pt_seg, g_._seg_seg
     s_, rvia, rhole, h2c, rpad, w, wn = K.s, K.rvia, K.rhole, K.h2c, K.rpad, K.w, K.wn
+    drawn = getattr(K, "drawn", False)                       # issue 252, [geometry] fill = "last": the drawn copper only
+    planned_ = (lambda *a_: None) if drawn else K.planned
     pad_layer = B.pad_layer
     keep_mm = max(rvia + s_, rhole + h2c) / G
     vpos = lambda q: K.site_xy(*q)
@@ -196,17 +198,19 @@ def overlay(K):
             return "channel", "beside a power channel"
         if q in shut:                                        # issue 196
             return "channel", "the free side of the one-sided channel %s" % shut[q]
-        if B.reserved.get(q, {net}) != {net}:
+        if B.reserved.get(q, {net}) != {net} and not drawn:
             return "part", "reserved for a back-side pad of %s" % "/".join(sorted(B.reserved[q]))
         bl = [k for k in B.blocks if k["net"] == net]
         if bl and not any(neck_.in_block(k, (p[0] / G, p[1] / G)) for k in bl):
             return "block", "outside the net's [[block]]"
-        # the plan-only balls
-        if q in ph_sites:
+        # the plan-only balls (not with fill = "last": the drawn copper only)
+        if drawn:
+            pass
+        elif q in ph_sites:
             return "plan_only", "the planned via site of plan-only ball %s" % K.plan_via[q][1]
-        if q in ph_nodes:
+        if q in ph_nodes and not drawn:
             return "plan_only", "a node of a plan-only ball's planned pad-layer path"
-        if K.respect:
+        if K.respect and not drawn:
             for q2, (pos, gname) in K.plan_via.items():
                 if q2 in K.via_at:
                     continue
@@ -220,7 +224,7 @@ def overlay(K):
         pm = (p[0] / G, p[1] / G)
         for r in caps_placed:
             own =[k for k in ("rail_pad", "gnd_pad") if r[k]["net"] == net and product.cap_box(r[k]["box"]).inside(pm)]
-            if caps.in_poly(pm, [tuple(c) for c in r["court"]]) and not own:
+            if caps.in_poly(pm, [tuple(c) for c in r["court"]]) and not own and not drawn:
                 return "part", "inside the courtyard of %s" % r["ref"]
             for k in ("rail_pad", "gnd_pad"):
                 pd = r[k]
@@ -255,7 +259,7 @@ def overlay(K):
                     return "track", "%.4f mm from the via of %s" % ((dist - 2 * rvia) / G, o[2])
                 if dist - 2 * rhole < h2c - 0.5:
                     return "track", "%.4f mm from the hole of a via of %s" % ((dist - 2 * rhole) / G, o[2])
-        return strips(q, net)
+        return None if drawn else strips(q, net)
 
     def through(net, p):
         """The net's pad-layer segments that pass through p (not ending there) and those that end there."""
@@ -327,7 +331,7 @@ def overlay(K):
                     continue
             for W in widths(net):
                 sg = Seg(net, pad_layer, cp, p, W, "fill", "%s-#f%d" % (n or "", k))
-                bad = K.clear(sg, W, ix, net) or K.planned(sg, W)
+                bad = K.clear(sg, W, ix, net) or planned_(sg, W)
                 if bad is None and crosses_own(net, sg):
                     bad = "the net's own copper crossing it"
                 if bad is None:

@@ -3574,6 +3574,8 @@ def route(P, B, raw, ties=(), coupled=()):
         w["length"] = data.COST["length"]                    # a path needs a length cost to be a path
     from Tools.KiCadDesignTools.planning.fanout import product
     vias = {tuple(r["site"]) for r in raw.values() if r["site"]}
+    if P.caps.get("more_vias") and getattr(B, "cap_fix", None):     # issue 252: the parts' more vias are vias here too
+        vias |= {tuple(m_["site"]) for m_ in more_vias_of(B, raw)}
     for n, r in raw.items():
         if r["site"]:
             B.balls[n]._site = tuple(r["site"])

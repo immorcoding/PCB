@@ -887,7 +887,8 @@ CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "g
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
-GEOMETRY = {"space": None, "lane_shift": 0.005}     # fan.toml [geometry] (issue 161; lane_shift issue 177)
+GEOMETRY = {"space": None, "lane_shift": 0.005, "fill": None}     # fan.toml [geometry] (issue 161; lane_shift issue 177;
+                                                                  # fill issue 252: "last")
 REFERENCE = ("boards", "edge_vias", "ring1_blocked", "track_gap", "tol", "rings", "planes", "caps", "small")   # fan.toml [reference.<ref>]
 REF_CAPS = ("placed", "in_pad", "touch", "stub", "pad_via")    # issue 76: [reference.<ref>] caps = {...}, compared in the report only
 REF_PLANE = ("vias", "pieces", "largest", "on_lattice", "ortho", "thin_mm", "block_centres")     # issue 179: three; 187: block_centres
@@ -1799,6 +1800,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         P.geometry["space"] = float(P.geometry["space"])
         if P.geometry["space"] <= 0:
             raise FanError("%s: [geometry] space = %g (> 0)" % (fan_path, P.geometry["space"]))
+    if P.geometry["fill"] not in (None, "last"):             # issue 252 (the user 2026-12-17)
+        raise FanError("%s: [geometry] fill = %r (\"last\": the fill after every line is drawn and widened, a site judged "
+                       "on the drawn copper only)" % (fan_path, P.geometry["fill"]))
     P.geometry["lane_shift"] = float(P.geometry["lane_shift"])
     if not 0 <= P.geometry["lane_shift"] <= 0.05:
         raise FanError("%s: [geometry] lane_shift = %g (0 .. 0.05 mm, issue 177)" % (fan_path, P.geometry["lane_shift"]))

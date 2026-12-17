@@ -998,14 +998,15 @@ def _draw_bga(P, B, D, pick=False):
                 for nm_ in small_lane:
                     nd_ = paths[nm_]
                     dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
-                    thin_ = False
-                    for j in range(len(nd_) - 1):
-                        if j and dir_(j) != dir_(j - 1):
-                            thin_ = False
-                        if not small_wide_at(nm_, j):
-                            thin_ = True
-                        elif thin_:
-                            thin_run.add((nm_, (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))))
+                    run_ = []                                # issue 252: each straight with a thin step thin from
+                    for j in range(len(nd_) - 1):            # corner to corner, both ways (a width change inside a
+                        if j and dir_(j) != dir_(j - 1):     # straight left a jog shorter than min_seg: J1, W19 L3)
+                            run_ = []
+                        run_.append(j)
+                        if any(not small_wide_at(nm_, i_) for i_ in run_) and (j == len(nd_) - 2 or dir_(j + 1) != dir_(j)):
+                            for i_ in run_:
+                                if small_wide_at(nm_, i_):
+                                    thin_run.add((nm_, (min(nd_[i_], nd_[i_ + 1]), max(nd_[i_], nd_[i_ + 1]))))
             for _pass in range(2):                          # issue 164: a pair unit at its pitch in every strip or in none
                 strips.clear(), member.clear()
                 full, narrow = [], set()
@@ -1899,18 +1900,21 @@ def _draw_bga(P, B, D, pick=False):
             for kind_, text_, pos_, balls_ in lattice_faults(B, net, [x for x in segs if x.net == net and x.layer == pad_layer],
                                                              [v["pos"] for v in via_at.values() if v["net"] == net], h, rpad):
                 problem("lattice", "%s %s: %s" % (pad_layer, net, text_), pad_layer, pos_, balls_)
-    # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
-    # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
-    from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
-    import types
-    fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
-        B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
-        plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
-        rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
-        lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
-    # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
-    from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
-    power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
+    fill_last = (getattr(P, "geometry", None) or {}).get("fill") == "last"     # issue 252: the fill after the widening
+    if not fill_last:
+        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+        # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
+        from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
+        import types
+        fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
+            B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
+            plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
+            rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
+            lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
+    if not fill_last:
+        # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
+        from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
+        power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
     # ---- issue 188, fifth round: with small_first = "must" the small supplies' pieces below their class width as
     # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
     # not on the capacitors' layer, whose pads are placed after this)
@@ -1927,6 +1931,19 @@ def _draw_bga(P, B, D, pick=False):
             dict(s=s, rvia=rvia, rhole=rhole, h2c=h2c, min_len=gi(WIDEN_MIN), ms=ms_w, cell=cellsize,
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
+    if fill_last:                                            # (the fill lowest: nothing drawn yields to it)
+        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+        # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
+        from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
+        import types
+        fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
+            B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
+            plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
+            rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
+            lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers, drawn=True))
+        # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
+        from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
+        power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
     # ---- issue 228 round 4: a piece shorter than min_seg_k x its width (a short corner or step the width steps made
     # wide; the cells lay every track at its lane width). A signal: its one width change moves out past it (below).
     # Anything else (a supply): first the local repair moves its lines so that it reaches its length (below), and only

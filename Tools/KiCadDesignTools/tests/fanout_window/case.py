@@ -195,6 +195,29 @@ def cross(P, B):
     return out
 
 
+def more(P, B):
+    """Issue 252: a part's more via (B.cap_fix "must" GND at (3, 2), no GND ball's own via there: model.more_vias_of)
+    in the hand-made state's window: with [caps] more_vias the window holds it as a via (VA's 0.2 lane not through the
+    strip it flanks with (3, 1)), without the key (as before) it sees the site empty. -> per case VA's steps' widths and
+    whether the solution keeps a via at (3, 2)."""
+    out = {}
+    for key in (False, True):
+        P.caps["more_vias"] = key
+        B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+        raw, balls = state(B)
+        gone = next(n for n, r in raw.items() if r.get("site") == [3, 2])
+        raw[gone] = {"site": None, "layer": None}
+        B.cap_fix = {"must": {((3, 2), "GND")}, "closed": {}, "layer": None, "blocked": set()}
+        win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
+        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="A", limit=60.0, diag=False)
+        e = entries.get("B1") or {}
+        out["on" if key else "off"] = {"status": info.get("status"), "wide": e.get("wide"), "nodes": e.get("nodes"),
+                                        "more": [list(s) for s in sorted(info.get("more_pins") or [])]}
+    P.caps["more_vias"] = False
+    B.cap_fix = None
+    return out
+
+
 LR_PATH = [[1, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2], [6, 2], [7, 2]]
 
 
@@ -255,8 +278,8 @@ def retry(P, B):
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
-    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return"):
-        print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return}[sys.argv[2]](P, B))))
+    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return", "more"):
+        print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return, "more": more}[sys.argv[2]](P, B))))
         return
     if len(sys.argv) > 2 and sys.argv[2] == "one_ball":
         print(json.dumps(window.jsonable(one_ball(P, B))))
