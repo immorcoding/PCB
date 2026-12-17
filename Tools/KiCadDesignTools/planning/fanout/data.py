@@ -405,10 +405,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # and orientation pairs; no grounds_max, no sectors), then the rest by cost, up to
                                      # per_part times the type's parts. Absent: cands_max / grounds_max as before
     per_part = 60                    # (issue 252, with prune_by) the candidates kept per part of a type
-    more_vias = true                 # (issue 252, more vias) a part may stand on a via beyond the balls' own: a plane
-                                     # ball may carry more dog-bones (the half-diagonal to another of its corner sites,
-                                     # inside its block as its own via), a small supply with a part one more via at a
-                                     # corner of one of its balls, each only where a placed part's pad uses it (the
+    more_vias = true                 # (issue 252, more vias) a part may stand on a via beyond the balls' own: every net a
+                                     # [[cap]] part has a pad on may have more vias at corner sites of its balls, each
+                                     # joined to such a ball by the half-diagonal (a [[plane]] ball's more dog-bones,
+                                     # inside its block as its own via), each only where a placed part's pad uses it;
+                                     # none on a net of a pair or a [[group]] (named on stderr when a part is on one) (the
                                      # placing model; the main model keeps the parts' vias so; model.more_vias_of names
                                      # them, product "more_vias", the geometry draws each half-diagonal as a dog-bone of
                                      # its ball); a [[plane]] entry without ratio then asks for no via count (the count
@@ -416,7 +417,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # [reference] planes vias; `fill` puts vias back last, at the balls without a via
                                      # of their own first). Absent / false: as before
     large = { from = "4.7u", reach = 1.5 }   # (issue 252, with more_vias) a part of this capacitance and up (its
-                                     # footprint's value, planning.bga_dump) is a type of its own; on a small supply its
+                                     # footprint's value, planning.bga_dump) is a type of its own; on a net with more vias its
                                      # supply pad may stand up to `reach` mm from a more via of its net (candidates past
                                      # the normal reach, only on a more via). Absent: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart

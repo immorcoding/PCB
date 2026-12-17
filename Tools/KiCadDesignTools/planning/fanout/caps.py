@@ -739,6 +739,7 @@ def build(P, B):
     C.part_gap = cp.get("part_gap")                          # issue 229: the exact model (boxes, reindex)
     C.exact = C.part_gap is not None
     C.clr = clr
+    C.more_vias = bool(P.caps.get("more_vias"))              # issue 252 (model.cap_fix: a signal part on a more via)
     C.two_step = None                                        # issue 232: with part_gap, the parts in two steps (parts.py)
     if C.exact:
         from Tools.KiCadDesignTools.planning.fanout import parts
@@ -864,7 +865,7 @@ def build(P, B):
         if C.two_step:                                       # issue 232: step 1 (topology), parts.py
             _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
                       sites_near, site_xy, pinned, back)
-            if c0.get("large") and P.caps.get("more_vias") and any(b.net == c0["rail"] and b.kind == "track" for b in B.balls.values()):
+            if c0.get("large") and c0["rail"] in more_nets(B, C):
                 _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
                             sites_near, site_xy, pinned, back)
             return
@@ -1164,9 +1165,27 @@ def build(P, B):
     return C
 
 
+def more_nets(B, C):
+    """Issue 252, [caps] more_vias: the nets that may have more vias: every net a part's pad is on, but none whose
+    balls are in a differential pair or a [[group]] (high-speed lines; a part declared on such a net: C.more_refused,
+    named once on stderr). Empty without the key."""
+    if not getattr(C, "more_vias", False):
+        return set()
+    if getattr(C, "_more_nets", None) is None:
+        fast = {B.balls[n].net for pq in B.pairs for n in pq} | {b.net for b in B.balls.values() if b.group and b.net}
+        nets = {c[k] for c in B.cap_parts for k in ("rail", "gnd")}
+        C.more_refused = {net: sorted(c["ref"] for c in B.cap_parts if net in (c["rail"], c["gnd"])) for net in sorted(nets & fast)}
+        if C.more_refused:
+            import sys
+            print("notice: [caps] more_vias: no more via on %s (a pair or a [[group]] net)" % "; ".join(
+                "%s (%s)" % (n, " ".join(r)) for n, r in C.more_refused.items()), file=sys.stderr)
+        C._more_nets = nets - fast
+    return C._more_nets
+
+
 def _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near,
                 site_xy, pinned, back):
-    """Issue 252, [caps] large (with more_vias) on a small supply: a large part's supply pad may stand up to large.reach
+    """Issue 252, [caps] large (with more_vias), on a net with more vias: a large part's supply pad may stand up to large.reach
     from a via of its net that is a more via (model._more_track): the candidates beyond the normal reach (step 1 again
     with that reach, only the rows past the normal one), marked "loose" (the placing model puts them on a more via
     only) and "reach_max" (step 2 and the exact check hold that reach)."""

@@ -1197,6 +1197,8 @@ def cap_fix(C, chosen):
         fix["must"] |= {(tuple(r["gnd"]["site"]), T["gnd"])} | ({(tuple(r["rail"]["site"]), T["rail"])} if r["rail"]["site"] is not None else set())
         if r.get("signal"):                                  # issue 186: the signal ball leaves by that via or not at all
             fix.setdefault("signal", {})[r["guard"][0]] = tuple(r["rail"]["site"])
+            if getattr(C, "more_vias", False):               # issue 252: or the part stands on a more via of its net
+                fix.setdefault("signal_sites", {}).setdefault(r["guard"][0], set()).add(tuple(r["rail"]["site"]))
         for q, allowed in r["forbid"].items():
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
@@ -1255,7 +1257,21 @@ def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None):
     fix = getattr(B, "cap_fix", None)
     if not fix:
         return
+    sig_more = {}                                            # issue 252: a signal part's via may be a more via of its net
+    for n, sites in sorted((fix.get("signal_sites") or {}).items()):
+        if all((n, s) in (more or {}) for s in sites):
+            sig_more[n] = sites
+    for n, sites in sorted(sig_more.items()):                # the ball leaves by one of these sites or not at all, each
+        if t is not None and n in t:                         # site holds its via or the more one
+            M.ub[t[n]] = 0.0
+        for (m, s2, L), var in z.items():
+            if m == n and tuple(s2) not in sites:
+                M.ub[var] = 0.0
+        for s in sorted(sites):
+            M.con([(var, 1.0) for (m, s2, L), var in z.items() if m == n and tuple(s2) == s] + [(more[n, s], 1.0)], 1.0, INF)
     for n, s in sorted((fix.get("signal") or {}).items()):
+        if n in sig_more:
+            continue
         if t is not None and n in t:
             M.ub[t[n]] = 0.0
         for (m, s2, L), var in z.items():
@@ -1271,6 +1287,10 @@ def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None):
     holds = collections.defaultdict(list)                    # a ball's own via there (u alone could be a via of nobody)
     for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()) + sorted((more or {}).items()):
         holds[s, B.balls[n].net].append(var)                 # (issue 252: or a ball's more dog-bone or more via)
+    if more is not None:                                     # issue 252: a signal part's own ball's via (by its layers)
+        for (n, s, L), var in sorted(z.items()):
+            if B.balls[n].kind == "signal":
+                holds[s, B.balls[n].net].append(var)
     for key in sorted(fix["must"]):
         if holds.get(key):
             M.con([(v, 1.0) for v in holds[key]], 1.0, INF)
@@ -2004,7 +2024,7 @@ def more_vias_of(B, raw):
     for s, net in sorted(B.cap_fix["must"]):
         if (s, net) in own or len(s) != 2:
             continue
-        cand = [b for b in B.balls.values() if b.net == net and b.kind in ("plane", "track") and s in b.sites]
+        cand = [b for b in B.balls.values() if b.net == net and b.kind not in ("nc", "low") and not b.plan_only and s in b.sites]
         if not cand:
             continue
         b = min(cand, key=lambda b_: (n_of[b_.name], b_.r, b_.c))
@@ -2015,27 +2035,30 @@ def more_vias_of(B, raw):
 
 def more_keys(B, C, banned=frozenset()):
     """Issue 252, [caps] more_vias: the (site, net) keys some part's pad may use (its supply and its ground via), of the
-    candidates not banned: where the placing model offers a more via."""
+    candidates not banned: where the placing model offers a more via (never on a net of a pair or a [[group]]:
+    caps.more_nets)."""
     out = set()
+    ok = caps.more_nets(B, C)
     for t_i, T in enumerate(C.types):
         for k in T["cands"]:
             if k in banned:
                 continue
             r = C.cands[k].get("_grid") or C.cands[k]
-            if r["rail"]["site"] is not None:
+            if r["rail"]["site"] is not None and T["rail"] in ok:
                 out.add((tuple(r["rail"]["site"]), T["rail"]))
-            out.add((tuple(r["gnd"]["site"]), T["gnd"]))
+            if T["gnd"] in ok:
+                out.add((tuple(r["gnd"]["site"]), T["gnd"]))
     return out
 
 
-def _more_track(M, B, more, a, site_terms, f1=(), per_net=True):
-    """Issue 252, [caps] more_vias: a small supply ([[track]] balls) with a part may have one via more, at a corner site
-    of one of its balls joined to it on the pad layer by the half-diagonal (as a dog-bone), where a part's pad uses it
-    (_more_used). -> {(ball, site): var}; each is a via there (site_terms), never at its ball's own via site."""
-    one_more = per_net                                       # (the main model: the parts' vias, fixed, decide)
-    tv, per_net = {}, collections.defaultdict(list)
+def _more_track(M, B, more, a, site_terms, f1=()):
+    """Issue 252, [caps] more_vias: a net with a part's pad on it (the keys `more`, more_keys) may have a via more at a
+    corner site of one of its balls, joined to it on the pad layer by the half-diagonal (as a dog-bone), where that pad
+    uses it (_more_used); a [[plane]] net's are its balls' more dog-bones (_policy). -> {(ball, site): var}; each is a via
+    there (site_terms), never at its ball's own via site."""
+    tv = {}
     for b in sorted(B.balls.values(), key=lambda b_: (b_.r, b_.c)):
-        if b.kind != "track" or b.name in f1:
+        if b.kind in ("nc", "low") or (b.kind == "plane" and b.policy is not None) or b.name in f1 or b.plan_only:
             continue
         for s in b.sites:
             if len(s) == 2 and (s, b.net) in more:
@@ -2043,9 +2066,6 @@ def _more_track(M, B, more, a, site_terms, f1=(), per_net=True):
                 site_terms[s].append((tv[b.name, s], 1.0))
                 if (b.name, s) in a:
                     M.con([(tv[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
-                per_net[b.net].append((tv[b.name, s], 1.0))
-    for net, terms in sorted(per_net.items()) if one_more else ():
-        M.con(terms, -INF, 1.0)                              # one more via per small supply
     return tv
 
 
@@ -2658,7 +2678,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
             rs, gs = tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"])
             rt = [] if rs is None else [byball[n, rs] for n in guard if (n, rs) in byball] if guard else held.get((rs, T["rail"]), [])
             if r.get("loose"):                               # issue 252: [caps] large beyond the normal reach: a more via
-                rt = [v for (n_, s_), v in (tv or {}).items() if s_ == rs and B.balls[n_].net == T["rail"]]
+                rt = [v for (n_, s_), v in more_ if s_ == rs and B.balls[n_].net == T["rail"]]
                 if not rt:
                     continue
             gt = held.get((gs, T["gnd"]), [])
@@ -2897,7 +2917,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     ap, tx, xd = {}, {}, {}
     mfix = getattr(B, "cap_fix", None)                       # issue 252, [caps] more_vias: the parts' vias may be a
     more = set(mfix["must"]) if mfix and P.caps.get("more_vias") else None      # ball's more dog-bone or more via
-    tv = _more_track(M, B, more, y, site_terms, per_net=False) if more is not None else {}
+    tv = _more_track(M, B, more, y, site_terms) if more is not None else {}
     if pol:
         ap, tx, cover = _policy(M, B, pol, site_terms, u, free=P.cost["tie_gain"] > 0, more=more)
         for b in pol:
@@ -2920,7 +2940,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)
         xd = _diagonals(M, B, tx, site_terms, u)
-    _fix_caps(M, B, a, u, y, z, o, ap, t, more=dict(getattr(M, "more_bones", None) or {}, **{k_: v_ for k_, v_ in tv.items()}))
+    _fix_caps(M, B, a, u, y, z, o, ap, t, more=None if more is None else {**(getattr(M, "more_bones", None) or {}), **tv})
     _path_bans(M, B, z, t)                                   # issue 232 (K323): what the paths could not lay
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there

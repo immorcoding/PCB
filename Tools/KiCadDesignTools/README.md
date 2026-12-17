@@ -276,6 +276,31 @@ the supply site and orientation pairs; no `grounds_max`, no sectors), then the r
 `reps`). `[caps] order` may be a table per package (the supply reach's weight, the dearest nearest its via: `{ "0201" =
 4, "0402" = 2, "0603" = 1 }` lets the small parts take a contested via and the large ones move; the count is unchanged).
 Benchmark `tests/fanout_tie`; K346.
+Issue 252, more vias (keys absent: as before, byte for byte; the official boards tie every ground and supply via to a
+ball of its net on L1, but a ball often to 2-4 vias). `[caps] more_vias = true`: a part may stand on a via beyond the
+balls' own, the same rule for every net a [[cap]] part has a pad on (none on a net of a pair or a [[group]]:
+`caps.more_nets`, named on stderr): in the placing model a [[plane]] ball may carry more dog-bones (`model._policy`
+with `more`: the half-diagonal to another of its corner sites, a via there as its own, inside its block, per_via
+counting it, never at its own via's site, no cover of its own), any other ball of such a net more vias at its corner
+sites (`model._more_track`, a [[cap]] signal ball too; a lane's free sites stay closed as for any via); each only where
+a placed part's pad uses it (`_more_used`, keys from `more_keys`: the candidates' supply and ground sites). A
+signal = true part on a more via: its ball leaves by its own via at one of those sites or not at all (`cap_fix`
+"signal_sites"). The main model keeps the parts' vias
+(`cap_fix` "must") by a ball's own via or such a more one (`_fix_caps` with `more`); after the paths and windows
+`model.more_vias_of` names each part's via no ball's own holds, with the ball of its net at a corner joined to it
+(product `more_vias`, in `vias` with that ball; the product's check: a corner site the ball may use, not its own via's;
+the geometry draws the half-diagonal as a dog-bone of the ball, the draw and the fan-out check see a via and a track).
+A [[plane]] entry without `ratio` then asks for no via count: the count is the solve's, the report shows it beside the
+handbook's one per 1.5 balls (`product.HDG_RATIO`) and [reference] planes vias; `fill` puts vias back last, the sites
+at balls without a via of their own first. `[caps] large = { from = "4.7u", reach = 1.5 }` (with more_vias): a part
+of that capacitance and up (its footprint's value: `planning.bga_dump` records `value`) is a type of its own; on a
+net with more vias it gets candidates past the normal reach up to `reach` (`caps._make_large`, `parts.enumerate_type`'s
+`R_min`; "loose", `reach_max` for step 2 and the exact check) that stand on a more via only. `[solve] engine =
+"highspy"`: the placing model's count (class parts.count, solved also with limit = "nodes") by the highspy package in
+a child process (`planning/fanout/highs.py`: this Python when it has highspy, else `PCB_HIGHSPY_PY`; the worker keeps
+its scipy), stopped at `engine_nodes` (HIGHSPY_NODES 2000, about 15 minutes on the RK3568 copy) so that two runs agree;
+its lazy rounds start from the last point less its clashes with a quarter of the nodes (RESOLVE_SHARE, at most
+RESOLVE_ROUNDS). Benchmark `tests/fanout_more`; K349.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the

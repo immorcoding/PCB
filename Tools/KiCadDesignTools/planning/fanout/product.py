@@ -1498,7 +1498,7 @@ def verify(P, prod):
         for m in D.get("more_vias") or ():                   # issue 252: a more via, joined to its ball by the half-diagonal
             n, s = m["ball"], tuple(m["site"])
             b = B.balls.get(n)
-            if b is None or b.net != m["net"] or b.kind not in ("plane", "track") or s not in b.corners() or s not in b.sites:
+            if b is None or b.net != m["net"] or b.kind not in ("plane", "track", "signal") or s not in b.corners() or s not in b.sites:
                 say("more via %s at %s: not a corner site its ball %s may use" % (m["net"], list(s), n))
                 continue
             if (D["balls"][n].get("via") or {}).get("site") == list(s) or s in B.closed:

@@ -37,12 +37,11 @@ def fan(net, solve="", caps_="", extra=""):
     track = net == "VA"
     return ('[solve]\ntime = 60\n%s%s[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
-            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["%s"]\nsides = ["E"]\n'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
             '[[bga.U1.cap]]\nrefs = ["C1", "C2"]\n%s') % (
         'small_first = "lanes"\n' if track else "", solve, caps_,
         '[[bga.U1.track]]\nballs = ["B3"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n' if track else
-        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', net, extra)
+        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', extra)
 
 
 def parts(net, value=None):

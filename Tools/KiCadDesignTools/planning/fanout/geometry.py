@@ -761,7 +761,8 @@ def _draw_bga(P, B, D, pick=False):
                              "bone", name))
     for m in D.get("more_vias") or ():                       # issue 252: its half-diagonal, a dog-bone of its ball
         b = B.balls[m["ball"]]
-        bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(tuple(m["site"])), bone, "bone", m["ball"]))
+        bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(tuple(m["site"])), bone if b.kind in ("plane", "track") else w,
+                         "bone", m["ball"]))
     # ---- the leads, layer by layer
     not_drawn = {}
     for c in D.get("crossings", []):
