@@ -1400,9 +1400,21 @@ def verify(P, prod):
         share = D["solve"]["share"]
         # issue 228 (round 4 follow-up): a solve the later steps hung on that gave no answer, or the low-priority level
         # stopped at its time limit short of its bound (after its retry): listed, not passed silently
-        if ((D.get("capacitors") or {}).get("low") or {}).get("unknown"):
-            say("the low-priority count before the parts found nothing in its time ([solve] unknown = \"go\"): the "
-                "low-priority watch and the via need were left out")
+        lu_ = ((D.get("capacitors") or {}).get("low") or {})
+        if lu_.get("unknown"):
+            at_ = lu_.get("at")
+            if at_ is None:
+                say("the low-priority count before the parts found nothing in its time ([solve] unknown = \"go\"): the "
+                    "low-priority watch and the via need were left out")
+            for x in at_ or ():                              # issue 251: where it ran, and what it gave
+                what = "found nothing in its time" if x.get("out") is None else "stopped at %d out without proving it" % x["out"]
+                if x.get("stage") == "before":
+                    say("the low-priority count before the parts %s ([solve] unknown = \"go\"): %s" % (
+                        what, "the low-priority watch and the via need were left out" if x.get("out") is None else
+                        "its answer was taken as it stands"))
+                else:
+                    say("a low-priority count in the parts' back-off %s ([solve] unknown = \"go\"): its answer was "
+                        "taken as it stands" % what)
         Ph_ = (D["solve"].get("low") or {})
         if Ph_.get("status") not in (None, "optimal") and not Ph_.get("proven"):
             say("the low-priority level stopped at its time limit: %s / %s out, bound %s (gap %s)%s" % (
@@ -2056,7 +2068,14 @@ def report(P, prod, problems=()):
                     "、".join(r.get("released") or []) or "-", r.get("at02_before", "-"), r.get("at02_after", "-"),
                     "，".join("%s %s" % (k, "、".join(v)) for k, v in (r.get("moved") or {}).items() if v) or "无",
                     "格子轮次 %d，" % len(r["cell_rounds"]) if r.get("cell_rounds") else "", r.get("vars", "-"), r.get("seconds", "-"),
-                    "保留" if r.get("kept") else "不保留：%s" % r.get("why")))
+                    "保留" if r.get("kept") else "不保留：%s" % r.get("why")) +
+                  ("（换框再试：%s）" % r["retry"] if r.get("retry") else ""))
+            if Q.get("thin"):                                # issue 258 (small_window_lines): the thin stretches
+                for n, t in sorted(Q["thin"][1].items()):
+                    w("  %s 细段（窗口后）：%s" % (n, "，".join("%s mm 宽 %s mm" % (v, k) for k, v in sorted(t.items()))))
+            for n, u in sorted((Q.get("unlaid") or {}).items()):     # issue 258: the lines still not laid
+                w("  没铺上的线 %s（%s）：0.2 及以上 %s / %s mm；挡它的：%s" % (
+                    n, u.get("layer") or "无路", u["at02"], u["field"], "，".join(u["blockers"]) or "没找到（另有原因）"))
         if D.get("small_first"):                             # issue 188
             Q = D["small_first"]
             lv = Q.get("level") or {}

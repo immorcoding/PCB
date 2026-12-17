@@ -49,7 +49,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # every layer of its entry, each via corner, a way that avoids the parts' sites
                                      # too) and the placing model with the parts takes one of them or none: the parts'
                                      # weighted count first, then the class-width length, then the costs; what it
-                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part)
+                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part;
+                                     # issue 251: a low-priority ball only in the low-priority level, whose count
+                                     # keeps each best-effort lane full, thin or released, then gives back what it can)
     lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
     join_tie = false                 # (issue 252, with small_first = "lanes") two joined balls of a small supply (an
                                      # entry with join, orthogonal neighbours) may each keep a via of their own, tied on
@@ -68,6 +70,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # solved, outside frozen; false: the whole field laid again); the
                                      # windows lay a line on every layer of its [[track]] entry (prefer: the assignment's).
                                      # Absent / false: as before
+    small_window_lines = false       # (issue 258, with "C" and small_window_frozen only) true: no two window tracks
+                                     # cross at one lattice point (rows in the window model); a box grown round a track
+                                     # that leaves it and comes back (else that stretch kept as it is); a laid lane laid
+                                     # again is never shorter; another best-effort line released as it is at a length
+                                     # cost; a window kept only when the field's 0.2 length rises by more than the thin
+                                     # stretches grow; every line not laid tried again alone, then with the lines
+                                     # holding it, then with a thin start, within window.WINDOW_BUDGET (a released line's
+                                     # thin stretch grows 1 mm at most unless its 0.2 grows as much); the lines still not
+                                     # laid listed with their blockers (small_window.unlaid), the thin stretches
+                                     # (small_window.thin). Absent / false: as before
     levels = "three"                 # (issue 243, issue 242 stage 1) the order of the solves: 1. the high-priority balls
                                      # as the high-priority level solves them today, the supply, ground and small-supply
                                      # vias with them (mandatory as there), but no back-side part and no lane; of it only
@@ -880,6 +892,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "join_tie": False,                                                             # issue 252
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
+         "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
          "levels": "two", "level1": "pin",              # issue 243: "three" high-priority signals, power, low-priority (data.power_level)
          "limit": "seconds", "node_rate": None}                                         # issue 245
 SHARE = {"mode": "auto", "balls": 2, "max": None}
@@ -1676,11 +1689,15 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
-    for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen"):    # issue 235 steps 7-8 (with "C" only)
+    for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen", "small_window_lines"):    # issue 235 steps
+        # 7-8, issue 258 (with "C" only)
         if not isinstance(P.solve[k_], bool):
             raise FanError("%s: [solve] %s = %r (true or false)" % (fan_path, k_, P.solve[k_]))
     if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
         raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
+    if P.solve["small_window_lines"] and not (P.solve["small_window"] == "C" and P.solve["small_window_frozen"]):
+        raise FanError("%s: [solve] small_window_lines = true needs small_window = \"C\" with small_window_frozen = true "
+                       "(issue 258)" % fan_path)
     if P.solve["levels"] not in ("two", "three"):            # issue 243
         raise FanError("%s: [solve] levels = %r (\"two\" or \"three\")" % (fan_path, P.solve["levels"]))
     if P.solve["level1"] not in ("pin", "site"):            # issue 243 round 2

@@ -962,7 +962,41 @@ def _draw_bga(P, B, D, pick=False):
             # 45 degree piece and too much for a straight start (issue 211 moves it onto the line where the room allows)
             c_first = {(min(paths[n_][0], paths[n_][1]), max(paths[n_][0], paths[n_][1])) for n_ in paths
                        if not pad and len(paths[n_]) > 1 and tuple(sites.get(n_) or ()) in B.empty_sites}
-            for _pass in range(2):                           # issue 164: a pair unit at its pitch in every strip or in none
+
+            def small_wide_at(nm_, j):
+                """Issue 258: does step j of small supply nm_ take its class width here (one track in the strip, its vias
+                leaving the width its room, or the side beside empty positions free; as the strips below decide)."""
+                nd_ = paths[nm_]
+                k_ = (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))
+                if lanes[nm_][j][1] != 1:
+                    return False
+                c_ = corners(k_[0])
+                ew_ = nd_[j][0] != nd_[j + 1][0]
+                at_, bt_ = (there(c_["ne"]), there(c_["se"])) if ew_ else (there(c_["sw"]), there(c_["se"]))
+                if int(at_) + int(bt_) <= data.max_vias(B, B.balls[nm_].width, mm(2 * h)):
+                    return True
+                if pad or at_ == bt_:
+                    return False
+                fl_ = B.flank(L, *k_)[0]
+                return any(fl_.index(s_) == (1 if at_ else 0) for s_, _par in data.ext_side(B, L, k_[0], k_[1], B.balls[nm_].width))
+
+            # issue 258 ([solve] small_window_lines): a small supply's thin stretch runs on to the end of its straight run
+            # (to the next bend): a width change on a straight line moves its lane off the via there, a 45 degree jog of
+            # about 0.07 mm, shorter than a piece at the class width may be; at a bend the corner takes the change
+            thin_run = set()
+            if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+                for nm_ in small_lane:
+                    nd_ = paths[nm_]
+                    dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
+                    thin_ = False
+                    for j in range(len(nd_) - 1):
+                        if j and dir_(j) != dir_(j - 1):
+                            thin_ = False
+                        if not small_wide_at(nm_, j):
+                            thin_ = True
+                        elif thin_:
+                            thin_run.add((nm_, (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))))
+            for _pass in range(2):                          # issue 164: a pair unit at its pitch in every strip or in none
                 strips.clear(), member.clear()
                 full, narrow = [], set()
                 for name in sorted(paths, key=rc):
@@ -1022,7 +1056,9 @@ def _draw_bga(P, B, D, pick=False):
                             tries.append([p_lane if pr else (w + w + 1) // 2 + p_lane - w for pr in pairs_here])
                             widths.append([w] * n_tracks)
                         ext_ab = None                            # issue 206: the side beside empty positions
-                        if small_lane and n_tracks == 1 and who.get(0) in small_lane and \
+                        if thin_run and n_tracks == 1 and (who.get(0), key) in thin_run:
+                            pass                                 # issue 258: the thin stretch runs on (narrow, as is)
+                        elif small_lane and n_tracks == 1 and who.get(0) in small_lane and \
                                 int(a_there) + int(b_there) <= data.max_vias(B, B.balls[who[0]].width, mm(2 * h)):
                             widths = [[small_lane[who[0]]] for _ in widths]      # issue 188: its strip, its width
                         elif small_lane and n_tracks == 1 and who.get(0) in small_lane and not pad and a_there != b_there:

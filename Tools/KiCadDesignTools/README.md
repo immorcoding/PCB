@@ -145,6 +145,25 @@ cells inside the box whose bends do not fit (`model.cell_jams`) are tightened an
 0 / 1 "via here" of one net, and one ball on it but a join on one via as the assignment made it (`join = "ball"`;
 issue 240: two balls of one net without a join no longer share a site in the window; `[share]` is the plane nets' and
 does not apply there). Benchmark `tests/fanout_window`.
+Issue 258 (`[solve] small_window_lines = true`, with `"C"` and `small_window_frozen`; absent: as before): no two window
+tracks of different flows cross at one lattice point (rows in the window model, `window._cross_rows`; two released lines
+of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
+stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane
+laid before the windows may be laid again in a window, never shorter; a best-effort line that is not a line of the
+window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window is kept only
+when the 0.2 length of the whole field rises (all small supplies, not its lines alone) by more than the thin stretches
+(below `THIN_W` = 0.12) of all lines grow, and no line it lays gets a longer thin stretch without its own 0.2 growing.
+After the first pass every line not laid is tried again (forced laid), most missing first: alone in a widened box, then
+with the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays
+a lane), then, only when no try at 0.2 all the way had a solution, the same two with a thin start from the via
+(`RETRY_THIN`); in a retry a released line's thin stretch may grow `THIN_GROW` = 1 mm at most (in that window and against
+the state before the windows) unless its own 0.2 grows as much, else the window is solved once more with that line's
+length in the box held; with the key the geometry step lets a small supply's thin stretch run on to the end of its
+straight run (a width change on a straight moved the 0.2 lane off the via there, a 45 degree jog of about 0.07 mm,
+shorter than any piece may be: `short`; at a bend the corner takes the change); all windows share
+`WINDOW_BUDGET` nominal seconds (the virtual clock with `limit = "nodes"` plus `MEASURE_S` per measure). The product's
+`small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
+body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
@@ -213,8 +232,27 @@ failing that the release counted first stands (not counted again). With `lanes =
 out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HIGH` / `LANE_GIVE_LOW`). Known limit
 (full run R2, K343): the give-way and the refill judge low-priority balls by the back-off's low-priority count (the
 balls of the parts' area, node-limited, often unproven); it can miss a lane that the low-priority level's own model then
-finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). A trial key
-until the low-priority level can make a best-effort lane give way itself. K343.
+finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). K343.
+Issue 251 (stage 3 of issue 242, the same key): the low-priority level makes a best-effort lane give way itself. In
+its counts (`low_batch`) each kept best-effort lane of one ball is a choice (`lane_ind_spec`, `_lane_ind`): full, thin
+(its lattice points kept, the sites it keeps free not) or released (its ball a track like others that must get out; its
+via site and layer stay as `fixed` holds them, so a part on its via stays as placed); a lane of two balls and the
+required lanes stay as laid. The model is the fixed plan's (checked on R2's dump: the same count in every forced
+state): a kept lane closes its points to other tracks' starts, pair ways and meeting points, its strips by a row of its
+own (the vias beside them as free as with the strip closed), its points' outward vias and the sites under it, at class
+width also the sites beside it and its steps' via limits. The balls first, the lanes' mm a tie-break below one ball
+(`LANE_IND_TOP`, thin `LANE_THIN_PREF`); the choice is applied with `lanes.thin_out` / `release` (record `low_choice`,
+with the balls each change was for). After the level's batches (`_low_level_choose`, the second as `_low_more` gives it)
+a restore pass: each changed lane, the most mm first, back at full (then thin) with the others as they are, kept when a
+count with the level's number held, no objective and every plane via on a low-priority ball's corner free to move has
+a solution (class `low.restore`); then one pass of exchanges (that lane full, a shorter single lane near the same balls
+released); `LANE_RESTORE_COUNTS` (6) counts at most (record `low_restore`). The solve with the costs runs once, after
+it (`_low_tail`). Level 2 no longer makes lanes give way for a low-priority ball: its back-off counts them with the
+best-effort lanes released (`_low_count`), so a part moves only for a ball that stays in without them. The refill runs
+once after level 3 (`_refill3`: every ball pinned where level 3 left it). The windows' hand-over (`window.frozen_got`)
+takes no old way out of the box that comes back into it and refuses a laid line whose points another flow passes (R2:
+R22 through U22's line). With `unknown = "go"` the product names where an unproven low-priority count ran
+(`capacitors.low.at`). Benchmark `tests/fanout_choose` (`choice`, `states`, `handover`); K345.
 Issue 252 (the parts' side of issue 242; keys absent: as before, byte for byte). `[solve] join_tie = true` (with
 `small_first = "lanes"`): two balls of one small supply that their entry joins (`join = "ball"` or `"via"`) and that are
 orthogonal neighbours (`data.tie_joins`) may each keep a via of their own, tied on the pad layer by a track from pad to
