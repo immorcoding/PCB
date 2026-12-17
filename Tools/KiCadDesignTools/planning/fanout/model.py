@@ -5579,9 +5579,17 @@ def _low_tail(P, B, raw, rec, kept, limit, lows, fixed, move, starved, raw2, inf
         for n in sorted(move):                               # issue 211 round 4: where the moved vias went
             if n in raw2:
                 out[n] = dict(raw[n], site=raw2[n]["site"])
+    # issue 252: the bound only from the count question itself. batch 1's dual bound mixes the balls with the lanes'
+    # and the via need's gains (and the via need's gain taken off for every such ball), so floor(bound / W) could read
+    # below a count with more out (J2: "bound 252, proven" at the time limit, while the count proved 253): an optimal
+    # batch proves its own number; else the last proven count on this high-priority result (its lanes released, its
+    # move set the widest: no batch gets more out); else none
+    ref = getattr(B, "_count_ref", None)
     bound = None
-    if "bound_out" in info:
-        bound = max(got, min(len(lows), info["bound_out"] - high))
+    if ref is not None and ref.get("strict") and ref["placed"] == set(kept["placed"]) and ref["high"] == _high_key(B, raw):
+        bound = max(got, ref["out"])
+    elif info.get("status") == 0 and not info.get("floor"):
+        bound = got
     res = {"of": len(lows), "out": got, "bound": bound, "status": info["status"], "message": info["message"],
            "seconds": info["seconds"], "vars": info["vars"], "cons": info["cons"]}
     if retry is not None:                                    # issue 228 (round 4 follow-up)
