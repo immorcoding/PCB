@@ -44,9 +44,15 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           cross at one lattice point (_cross_rows; two released lines of one net may); a window's box grown round
           every track that leaves it and comes back (grow_box, GROW points a side at most), a stretch still outside kept
           as it was (its way out and back pinned: solve's gaps, frozen_got); a laid lane laid again never shorter; a
-          window kept only when the field's 0.2 length rises; every line not laid tried again alone, then with the lines
-          that hold it (blockers(), retry_trial()), WINDOW_BUDGET nominal seconds for all windows; the lines still not
-          laid listed with what blocks them (small_window.unlaid).
+          best-effort line of the field that is not a window line is released as it is (its own flow at REL_LEN per mm,
+          its via and layer kept); a window kept only when the field's 0.2 length rises by more than the thin stretches
+          (< THIN_W) of all lines grow and no line it lays gets a longer thin stretch without more 0.2; every line not
+          laid tried again (forced laid) alone in a widened box, then with the lines that hold it (blockers(),
+          retry_trial()), then the same with a thin start (RETRY_THIN) when no try at 0.2 all the way had a solution;
+          in a retry a released line's thin stretch grows THIN_GROW at most (in that window and against the state before
+          the windows) unless its own 0.2 grows as much, else the window once more with that line's length held;
+          WINDOW_BUDGET nominal seconds for all windows; the lines still not laid listed with what blocks them
+          (small_window.unlaid), the thin stretches per line (small_window.thin).
 """
 import collections, copy, json, math, sys, time
 

@@ -149,11 +149,16 @@ Issue 258 (`[solve] small_window_lines = true`, with `"C"` and `small_window_fro
 tracks of different flows cross at one lattice point (rows in the window model, `window._cross_rows`; two released lines
 of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
 stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane
-laid before the windows may be laid again in a window, never shorter; a window is kept only when the 0.2 length of the
-whole field rises (all small supplies, not its lines alone) and no line's thin stretch grows without its own 0.2
-growing. After the first pass every line not laid is tried again, most missing first: alone in a widened box, then with
-the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays a lane),
-then the same two with a thin start from the via (`RETRY_THIN`; the geometry step widens the rest); all windows share
+laid before the windows may be laid again in a window, never shorter; a best-effort line that is not a line of the
+window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window is kept only
+when the 0.2 length of the whole field rises (all small supplies, not its lines alone) by more than the thin stretches
+(below `THIN_W` = 0.12) of all lines grow, and no line it lays gets a longer thin stretch without its own 0.2 growing.
+After the first pass every line not laid is tried again (forced laid), most missing first: alone in a widened box, then
+with the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays
+a lane), then, only when no try at 0.2 all the way had a solution, the same two with a thin start from the via
+(`RETRY_THIN`); in a retry a released line's thin stretch may grow `THIN_GROW` = 1 mm at most (in that window and against
+the state before the windows) unless its own 0.2 grows as much, else the window is solved once more with that line's
+length in the box held; all windows share
 `WINDOW_BUDGET` nominal seconds (the virtual clock with `limit = "nodes"` plus `MEASURE_S` per measure). The product's
 `small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
 body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
