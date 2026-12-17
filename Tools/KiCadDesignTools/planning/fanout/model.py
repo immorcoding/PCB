@@ -475,6 +475,9 @@ PH_ROOM_W = 1.0e4       # issue 226: one low-priority ball out in the low-priori
 HARD_GRACE = 15.0       # issue 186: seconds past a solve's limit before the child is killed
 RETRY = 4.0             # issue 228 (round 4 follow-up): a solve the later steps depend on that found nothing (or stopped
                         # at its limit short of its bound) is tried once more with this many times its limit
+LANES_GAP = 0.05        # issue 252: batch 1's absolute gap on the lanes' mm (its count held by a row)
+RESTORE_TRY = 120.0     # issue 252: the lanes' restore pass: one try's limit (nominal s; at it: "does not fit")
+RESTORE_PASS = 600.0    # ... and the whole pass's (nominal s, now(P)); tries after it are not made
 MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
@@ -3432,6 +3435,12 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         gap = 0.5
     if fixed is not None and fixed.get("zero"):              # issue 251: a question of feasibility (no objective)
         M.obj = [0.0] * len(M.obj)
+    if fixed is not None and fixed.get("lanes_only") and LI:   # issue 252: level 3's batch 1 with the count's number
+        M.obj = [0.0] * len(M.obj)                           # held (low_floor): the best-effort lanes' mm only
+        for gid, (f_, h_, r_) in LI.items():
+            M.obj[f_] -= ind["spec"][gid]["value"]
+            M.obj[h_] -= LANE_THIN_PREF
+        gap = LANES_GAP
     if fixed is not None and fixed.get("min_move"):          # issue 252: the count held (low_floor), the fewest plane
         M.obj = [0.0] * len(M.obj)                           # vias moved off their sites
         for (n, s_), var in list(a.items()) + list(ap.items()):
@@ -4805,19 +4814,28 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     corner = {at_[tuple(s_)] for p in lows for s_ in B.balls[p].corners() if tuple(s_) in at_}
     free_mv = set(ctx["fixed"].get("move") or ()) | corner
     fixed_t = dict(ctx["fixed"], low_floor=target, zero=True, move=free_mv)
+    fixed_t.pop("lanes_only", None)
     raw_best = ctx["raw2"]
+    t_pass = now(P)                                      # issue 252: RESTORE_TRY per try, RESTORE_PASS for the pass
+    try_lim = min(float(limit), RESTORE_TRY)
 
     def fits(st_):
         """One count with the lanes at st_: (raw or None)."""
+        if now(P) - t_pass >= RESTORE_PASS:
+            _say("lanes' restore pass: %.0f s used of %.0f, no more tries" % (now(P) - t_pass, RESTORE_PASS))
+            counts[0] = LANE_RESTORE_COUNTS
+            return (None, None), {"status": None, "seconds": 0.0, "skipped": "pass limit"}
         counts[0] += 1
         keep = B._small, B._lane_record
         B._small, B._lane_record = _lane_states(B, snap, spec0, st_, by)
         try:
-            r_, i_ = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed_t, step="restore")
+            r_, i_ = assign(P, B, rec["share"], set(kept["placed"]), try_lim, True, kept["plan"], fixed_t, step="restore")
         finally:
             trial = B._small, B._lane_record
             B._small, B._lane_record = keep
         ok_ = r_ is not None and n_of(r_) >= target
+        if r_ is None and (i_ or {}).get("status") != 2:
+            _say("lanes' restore pass: a try stopped at its limit (%.0f s) without an answer: does not fit" % try_lim)
         return (r_, trial) if ok_ else (None, None), i_
     if target and ctx["raw2"] is not None:
         for gid in sorted((g for g, st in states.items() if st != "full"), key=lambda g: (-spec0[g]["value"], g)):
@@ -5468,8 +5486,40 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         if spec_:
             ind = (spec_, base_)
             B._small, B._lane_ind = base_, {"spec": spec_, "count": True}
+    ref = getattr(B, "_count_ref", None)                     # issue 252: the back-off's last proven count on this same
+    floor = None                                             # high-priority result and parts: batch 1 holds its number
+    if not more and ref is not None and ref["placed"] == set(kept["placed"]) and ref["high"] == _high_key(B, raw):
+        floor = ref["out"]
+        fixed.update(low_floor=floor, **({"lanes_only": True} if ind is not None else {}))
     try:
         raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+        took = None
+        if (floor is not None and raw2 is None and info.get("status") == 2 and P.solve.get("plane_move") == "all"
+                and getattr(B, "_plane_moved", None) is not None and not getattr(B, "_plane_full", False)):
+            _say("low-priority level: the count's %d out not possible with its moved plane vias (%d): every plane via "
+                 "free" % (floor, len(B._plane_moved)))          # (the narrow set, not the model: the full set first)
+            B._plane_full = True
+            move = _plane_move(P, B, raw, move, level3=True)
+            fixed["move"] = set(move)
+            raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+        if floor is not None and raw2 is None:
+            fixed.pop("low_floor"), fixed.pop("lanes_only", None)
+            if info.get("status") == 2:                      # proven: batch 1's model cannot have the count's number
+                _say("low-priority level: batch 1 cannot get the count's %d out (infeasible); the count's model differs: "
+                     "no unit rows (pre), no coupled units, every best-effort lane released; solved without the floor" % floor)
+                raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+                took = "infeasible"
+            else:                                            # at its limit with nothing: the count's own assignment
+                raw2 = dict(raw)
+                raw2.update({n: dict(r_) for n, r_ in ref["raw"].items() if r_})
+                info = dict(info, status=0, taken="count", **({"lanes_state": {gid: "released" for gid in ind[0]}} if ind else {}))
+                for n_, s_ in sorted(ref["move"].items()):
+                    move.setdefault(n_, s_)
+                fixed["move"] = set(move)
+                _say("low-priority level: batch 1 found nothing with the count's %d held in %.0f s: the count's own "
+                     "assignment taken (every best-effort lane released; its model has no unit rows (pre) and no "
+                     "coupled units)" % (floor, limit))
+                took = "count"
         high = sum(1 for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low"
                    and (raw.get(n, {}).get("layer") or (b.kind == "via" and raw.get(n, {}).get("site"))))
         # issue 228 (round 4 follow-up): stopped at the time limit short of its bound (or with nothing): once more with
@@ -5477,7 +5527,9 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         n_out = lambda r_: sum(1 for n in lows if (r_ or {}).get(n, {}).get("layer"))
         gap_ = lambda r_, i_: None if "bound_out" not in i_ else max(0, min(len(lows), i_["bound_out"] - high) - n_out(r_))
         retry = None
-        if info["status"] != 0 and (raw2 is None or gap_(raw2, info) is None or gap_(raw2, info) > 0):
+        if floor is not None and raw2 is not None and took != "infeasible":     # (the floor holds: its number is in)
+            info["floor"] = {"out": floor, "taken": took or "batch"}
+        elif info["status"] != 0 and (raw2 is None or gap_(raw2, info) is None or gap_(raw2, info) > 0):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), RETRY * limit, True, kept["plan"], fixed)
             retry = {"limit": round(RETRY * limit, 1), "first": {"out": n_out(raw2), "gap": gap_(raw2, info), "status": info["status"]},
                      "out": n_out(raw3), "gap": gap_(raw3, info3), "status": info3["status"], "seconds": info3["seconds"]}
@@ -6921,6 +6973,13 @@ def _count_proven(P, B, share, placed, limit, plan, fixed=None, what="count"):
     return raw, info
 
 
+def _high_key(B, raw):
+    """Issue 252: the high-priority result's via site and layer per ball (not low-priority): two counts on the same
+    high-priority result have the same key."""
+    lows = set(getattr(B, "_lows", ()) or ()) | {n for n, b in B.balls.items() if b.kind == "low"}
+    return {n: (tuple((raw.get(n) or {}).get("site") or ()), (raw.get(n) or {}).get("layer")) for n in B.balls if n not in lows}
+
+
 def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off"):
     """_low_count1; issue 251 (lanes = "choose"): with every best-effort lane the low-priority level may release
     released (lane_ind_spec's base): level 2 counts a low-priority ball lost only when no lane holds it, so a part moves
@@ -6978,6 +7037,9 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             if raw3 is not None and (raw2 is None or (i3 or {}).get("status") == 0 or n_out(raw3) >= n_out(raw2)):
                 raw2, i2 = raw3, i3
         stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
+        if stat["proven"]:                                   # issue 252: level 3's batch 1 holds this number (a row) on the
+            B._count_ref = {"out": n_out(raw2), "raw": {n: raw2.get(n) for n in set(lows) | set(mv or ())},   # same high result
+                            "high": _high_key(B, raw_high), "placed": set(placed), "move": dict(mv or {})}
         if P.solve.get("plane_move") == "all" and stat["proven"] and n_out(raw2) == len(lows):
             # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
             # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
@@ -6987,6 +7049,8 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             moved_ = lambda r_: {n for n in fixed.get("move", ()) if B.balls[n].kind == "plane" and (r_.get(n) or {}).get("site")
                                  and tuple(r_[n]["site"]) != tuple((raw_high.get(n) or {}).get("site") or ())}
             B._plane_moved = moved_(use_)
+            if use_ is raw_m:                                # (the count's own assignment as level 3 may take it)
+                B._count_ref["raw"] = {n: raw_m.get(n) for n in set(lows) | set(mv or ())}
             B._plane_count_out = n_out(raw2)
             stat["moved"] = {"count": len(moved_(raw2)), "fewest": len(B._plane_moved),
                              "status": (i_m or {}).get("status") if raw_m is not None else None}

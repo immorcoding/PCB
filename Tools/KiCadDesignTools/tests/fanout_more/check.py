@@ -146,12 +146,17 @@ def main():
         mv = mv or {}
         if (mv.get("off") != [] or mv.get("all") != ["C3"] or not mv.get("moved") or len(mv["moved"]) > 2
                 or (mv.get("narrow") or {}).get("out") != ["C3"] or (mv.get("narrow") or {}).get("full")
-                or (mv.get("fallback") or {}).get("out") != ["C3"] or not (mv.get("fallback") or {}).get("full")):
+                or (mv.get("fallback") or {}).get("out") != ["C3"] or not (mv.get("fallback") or {}).get("full")
+                or (mv.get("floor") or {}).get("out") != ["C3"] or ((mv.get("floor") or {}).get("floor") or {}).get("out") != 1
+                or (mv.get("stuck") or {}).get("out") != ["C3"] or (mv.get("stuck") or {}).get("taken") != "count"):
             bad.append("plane_move: %s" % (mv if mv else txt[-800:]))
         say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
                        "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
             mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
-            (mv.get("narrow") or {}).get("full"), (mv.get("fallback") or {}).get("out"), (mv.get("fallback") or {}).get("full"))
+            (mv.get("narrow") or {}).get("full"), (mv.get("fallback") or {}).get("out"), (mv.get("fallback") or {}).get("full")) + (
+            "; batch 1 with the count's number held %s (%s); stopped with nothing: %s (taken: %s)" % (
+                (mv.get("floor") or {}).get("out"), (mv.get("floor") or {}).get("floor"), (mv.get("stuck") or {}).get("out"),
+                (mv.get("stuck") or {}).get("taken")))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:
