@@ -62,9 +62,9 @@ def cap_case():
     return {"B1": {"via": {"site": [1, 2]}}, "C3": {"via": {"site": [3, 2]}}}, {"layer": "L6", "side": "B", "placed": [placed], "not": []}
 
 
-def pick(root, name, rows, plane, balls=None, extra="", caps=None):
+def pick(root, name, rows, plane, balls=None, extra="", caps=None, top=""):
     """A folder, the fill picked as the assignment step does, the geometry drawn again. -> (record, geometry BGA, code)."""
-    d = prefs.folder(root, name, rows, bga=extra + (PLANE % plane if plane is not None else ""), balls=balls)
+    d = prefs.folder(root, name, rows, top=top, bga=extra + (PLANE % plane if plane is not None else ""), balls=balls)
     path = os.path.join(d, "fan_assign.json")
     A = json.load(open(path, encoding="utf-8"))
     if caps:
@@ -132,6 +132,18 @@ def main():
              ([q for q in INSIDE if q not in ((3, 2), (2, 3), (3, 3), (1, 2))], "part", "part"))
         need("part: geometry", (code, G["problems"]), (0, []))
         said.append("part: (2, 2) on the ground pad filled, (2, 3) (3, 3) in the courtyard left")
+        # 7. LAST (issue 252, [geometry] fill = "last"): the drawn copper only: the plan-only plan and the courtyard no reason
+        last = '[geometry]\nfill = "last"\n'
+        F, G, code = pick(tmp, "plan_last", PLAN_ONLY, lattice % "true", extra='unconnected = "low"\n', top=last,
+                          balls={"B2": planned(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"}),
+                                 "C3": planned(via={"site": [3, 3]}, layer="L4", nodes=[[3, 2], [4, 2]], exit={"side": "E"})})
+        need("last: plan-only", (sites(F), code, G["problems"]), (list(INSIDE), 0, []))
+        balls, caps = cap_case()
+        F, G, code = pick(tmp, "part_last", PART, lattice % "true", balls=balls, caps=caps, top=last)
+        texts = [n["text"] for n in F["not"] if tuple(n["site"]) in ((2, 3), (3, 3))]
+        need("last: part", (any("courtyard" in t for t in texts), code, G["problems"]), (False, 0, []))
+        said.append("fill last: the plan-only plan no reason (9 filled), the courtyard none (%s)" % (
+            ", ".join("%s %s" % (list(q), "filled" if q in sites(F) else why(F).get(q)) for q in ((2, 3), (3, 3)))))
         # without fill: nothing
         F, G, code = pick(tmp, "none", ALL, 'mesh = "lattice"\n')
         need("no fill", (F, code, geo_fill(G), "fill" in G), (None, 0, [], False))

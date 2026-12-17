@@ -300,7 +300,13 @@ net with more vias it gets candidates past the normal reach up to `reach` (`caps
 a child process (`planning/fanout/highs.py`: this Python when it has highspy, else `PCB_HIGHSPY_PY`; the worker keeps
 its scipy), stopped at `engine_nodes` (HIGHSPY_NODES 2000, about 15 minutes on the RK3568 copy) so that two runs agree;
 its lazy rounds start from the last point less its clashes with a quarter of the nodes (RESOLVE_SHARE, at most
-RESOLVE_ROUNDS). Benchmark `tests/fanout_more`; K349.
+RESOLVE_ROUNDS). Benchmark `tests/fanout_more`; K349. After the joined run J1: the paths (`model.route`) and the
+windows (`window.solve`, a pinned via; a free plane ball's dog-bone may join it) hold the more vias too (J1: 11 product
+lines "at 0.2 ... between 2 vias", every one beside a more via the windows and the paths had not seen); with
+small_window_lines a window keeps a released best-effort lane's points, its rim point too, its own (J1: low-priority
+A21 started at J21's rim point); a small supply's thin stretch spans its whole straight, both ways from the thin step,
+so that its width changes only at corners (J1: a 0.0709 mm jog at 0.2 inside a straight, W19 L3). `[geometry] fill =
+"last"`: the fill after the widening, a site judged on the drawn copper only (see data.py); fanout_window case `more`.
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the

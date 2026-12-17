@@ -245,6 +245,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # via at one end by at most this much moves its lanes that much the other way where
                                      # that side has the room (absent: 0.005; 0: never). Only with `wide` or a [[track]]
                                      # width: a BGA without them is drawn as before
+    fill = "last"                    # (issue 252, the user 2026-12-17) the [[plane]] entries' fill after every line is
+                                     # drawn and widened (nothing drawn yields to a filled via), a site judged on the
+                                     # drawn copper only (pad, hole and joins the rule clearances to everything on every
+                                     # layer; pads and stubs of the parts, not their courtyards; no strip room, no
+                                     # plan-only or [[reserve]] margins); never the outermost row, never outside the net's
+                                     # block or below a neck; the fan-out check's `fill` item without the courtyard.
+                                     # Absent: as before (issue 187)
     [reference.U1]                   # (issue 161) a reference board's numbers for the same part, compared in the
                                      # fan-out check's report (listed, never failed); each a number or a list (one per
                                      # reference board); the tool carries no reference board's numbers
