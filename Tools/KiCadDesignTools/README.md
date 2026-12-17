@@ -306,7 +306,15 @@ lines "at 0.2 ... between 2 vias", every one beside a more via the windows and t
 small_window_lines a window keeps a released best-effort lane's points, its rim point too, its own (J1: low-priority
 A21 started at J21's rim point); a small supply's thin stretch spans its whole straight, both ways from the thin step,
 so that its width changes only at corners (J1: a 0.0709 mm jog at 0.2 inside a straight, W19 L3). `[geometry] fill =
-"last"`: the fill after the widening, a site judged on the drawn copper only (see data.py); fanout_window case `more`.
+"last"`: the fill after the widening, a site judged on the drawn copper only (see data.py; the fan-out check's `plan`
+item gives fill copper on a planned way as a note, `practice.plan_fill`); fanout_window case `more`. A small supply's
+straight whose width change still leaves a piece shorter than min_seg is drawn again thin from bend to bend (geometry
+`_short_straights`, product `thin_back`; K348's forward rule elsewhere). `[solve] plane_move = "all"`: the parts'
+back-off count (`_low_count`) and the low-priority level's batches (`low_batch`) let every plane via move (`_plane_move`),
+not only those at a low-priority ball's or pair's corners, so that a part is taken away only for a ball that stays in
+with level 3's own freedom (R3: the back-off removed 2 parts for R24 / R25 and M24, which come out with plane vias
+moved; with the key 0 removals, level 3 253 / 253 proven). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
+`jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
