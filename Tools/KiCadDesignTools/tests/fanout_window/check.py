@@ -60,6 +60,9 @@ Issue 258 ([solve] small_window_lines):
                  stretch stays outside); key off the hand-over fails ("1 tracks leave the box at (2, 3), 0 old ways
                  there", the RK3568 R3 window at (20, 13)); key on in the box as given the stretch is kept as it was
                  and the hand-over balances, in the grown box S1 is laid again inside it
+   jog           (geometry step) tests/fanout_small's three rows, VS at B1 leaving east thin between two vias and then
+                 beside one via, min_seg_k 1.0: key off the width change on the straight leaves a 0.0709 mm 45 degree
+                 jog (`short`, even narrow); key on the thin stretch runs on to the end of the straight (no finding)
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -113,6 +116,37 @@ def product_layers(root):
         if kept is not None:
             U["small_window"] = {"variant": "C", "windows": [{"window": 0, "side": "E", "lines": ["C1"], "kept": kept}]}
         out[name] = [p for p in product.verify(P, pr) if "leaves on" in p]
+    return out
+
+
+def jog(root):
+    """Issue 258 follow-up: tests/fanout_small's array of three rows, VS (a best-effort small supply, 0.2, exit 0.45) at
+    B1 on its NE site, every ground via pinned so that VS's straight way east along row B passes first between two vias
+    (thin) and then beside one via on the north (0.2 there stands off the via), min_seg_k 1.0 (RK3568's). The geometry
+    step on the assignment: key off, the width change on the straight leaves a 45 degree jog of 0.0709 mm, short even
+    narrow; [solve] small_window_lines on, the thin stretch runs on to the end of the straight (no jog, no finding).
+    -> {"off" / "on": (exit, problems, the lead's widths)}."""
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    from Tools.KiCadDesignTools.tests.fanout_small import check as sc
+    pins = sc.pin("B1", "NE") + "".join(sc.pin("A%d" % k, "NE") for k in range(1, 7)) + \
+        "".join(sc.pin("B%d" % k, "NE") for k in range(2, 7)) + sc.pin("C1", "SW") + sc.pin("C2", "NE") + \
+        "".join(sc.pin("C%d" % k, "SW") for k in range(3, 7))
+    d = syn.folder(root, "jog", sc.THREE % "VS", sc.fan([('nets = ["VS"]', sc.KEYS)], more=pins), {})
+    gp_ = os.path.join(d, "geo.json")
+    g_ = json.load(open(gp_, encoding="utf-8"))
+    g_["rules"]["min_seg_k"] = 1.0
+    json.dump(g_, open(gp_, "w", encoding="utf-8"))
+    code, prod, problems = assign.run(d, quiet=True)
+    out = {"assign": [code, problems[:3], (prod["bga"]["U1"]["balls"]["B1"].get("small") or {}).get("thin")]}
+    for name in ("off", "on"):
+        if name == "on":
+            t = open(os.path.join(d, "fan.toml"), encoding="utf-8").read()
+            open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(
+                t.replace("[solve]\n", '[solve]\nsmall_window = "C"\nsmall_window_lines = true\n', 1))
+        gc, gp, _ = geometry.run(d, quiet=True)
+        G = gp["bga"]["U1"]
+        tr = [t for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B1"]
+        out[name] = [gc, [p["text"] for p in G["problems"]], tr[0]["w"] if tr else None]
     return out
 
 
@@ -182,6 +216,10 @@ def main():
                 or not any(kp[i:i + 5] == stretch for i in range(len(kp))) or lr["grown"].get("error")
                 or not lr["grown"].get("path")):
             bad.append("leave and return: %s" % lr)
+        jg = jog(root)
+        if (jg["assign"][0] != 0 or jg["assign"][2] != 1 or not any("0.0709 mm" in p for p in jg["off"][1])
+                or jg["on"][0] != 0 or jg["on"][1] or 0.2 in (jg["on"][2] or [0.2])):
+            bad.append("jog: %s" % jg)
         pl = product_layers(root)
         B, A = out["B"], out["A"]
         for v in ("B", "A"):
@@ -246,7 +284,8 @@ def main():
               "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0] +
               "; cross: one of two crossing flows, both apart or of one net; blockers: VA's way %d pitches clear, %s "
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
-                  rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]))
+                  rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
+              "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
