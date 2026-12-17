@@ -5509,6 +5509,12 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
                      "no unit rows (pre), no coupled units, every best-effort lane released; solved without the floor" % floor)
                 raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
                 took = "infeasible"
+            elif not (ref.get("strict") and sorted(map(sorted, ref.get("coupled") or [])) == sorted(map(sorted, fixed.get("coupled") or []))):
+                _say("low-priority level: batch 1 found nothing with the count's %d held in %.0f s; the count's own "
+                     "assignment is not taken (%s): solved without the floor" % (
+                         floor, limit, "not a strict count" if not ref.get("strict") else "the count had other coupled units"))
+                raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
+                took = "no floor"
             else:                                            # at its limit with nothing: the count's own assignment
                 raw2 = dict(raw)
                 raw2.update({n: dict(r_) for n, r_ in ref["raw"].items() if r_})
@@ -5527,7 +5533,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         n_out = lambda r_: sum(1 for n in lows if (r_ or {}).get(n, {}).get("layer"))
         gap_ = lambda r_, i_: None if "bound_out" not in i_ else max(0, min(len(lows), i_["bound_out"] - high) - n_out(r_))
         retry = None
-        if floor is not None and raw2 is not None and took != "infeasible":     # (the floor holds: its number is in)
+        if floor is not None and raw2 is not None and took not in ("infeasible", "no floor"):     # (the floor holds: its number is in)
             info["floor"] = {"out": floor, "taken": took or "batch"}
         elif info["status"] != 0 and (raw2 is None or gap_(raw2, info) is None or gap_(raw2, info) > 0):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), RETRY * limit, True, kept["plan"], fixed)
@@ -6990,10 +6996,14 @@ def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raw
         spec_, base_ = lane_ind_spec(B, fix_, B._lane_record)
         if spec_:
             B._small = base_
+            n_st = len(getattr(B, "_low_stats", None) or [])
             try:
                 return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage)
             finally:
                 B._small = fix_
+                st_ = getattr(B, "_low_stats", None) or []
+                if len(st_) > n_st:                          # issue 252: the count asks with every best-effort lane
+                    st_[-1]["lanes_released"] = len(spec_)   # released (balls before lanes): said, level 3 holds the rest
     return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage)
 
 
@@ -7008,11 +7018,14 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
     for n in lows:
         B.balls[n].kind = "low"
     try:
-        # issue 246 (K340): "pre": no unit_nodes rows here: this count feeds _pad_crossers, which gives a ball the pad
-        # layer's units hold back a via need (and its corners' plane vias room) before the parts; counted honestly it
-        # is left instead (RK3568: M24, 249 -> 248, no via need, the parts' path another one: 61 -> 55 parts)
+        # issue 246 (K340): "pre": no unit_nodes rows in the count before the parts: it feeds _pad_crossers, which gives
+        # a ball the pad layer's units hold back a via need (and its corners' plane vias room) before the parts; counted
+        # honestly it is left instead (RK3568: M24, 249 -> 248, no via need, the parts' path another one: 61 -> 55
+        # parts). Issue 252: every other count (the back-off's, the tests') is strict, the unit rows as level 3 has
+        # them: a count without them proved 253 where level 3 could not (J2, AA22)
+        pre = stage == "before"
         fixed = {"balls": {n: raw_high.get(n) for n, b in B.balls.items() if b.kind != "low"}, "ties": ties or [], "coupled": [],
-                 "pre": True}
+                 **({"pre": True} if pre else {})}
         mv = _need_room(B, raw_high)                         # issue 228
         if P.solve.get("lanes") == "choose":                 # issue 251: the low-priority level's own freedom (its
             mv = dict(mv)                                    # plane vias at a low-priority ball's or pair's corners), so
@@ -7039,7 +7052,8 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
         stat["proven"] = raw2 is not None and (i2 or {}).get("status") == 0
         if stat["proven"]:                                   # issue 252: level 3's batch 1 holds this number (a row) on the
             B._count_ref = {"out": n_out(raw2), "raw": {n: raw2.get(n) for n in set(lows) | set(mv or ())},   # same high result
-                            "high": _high_key(B, raw_high), "placed": set(placed), "move": dict(mv or {})}
+                            "high": _high_key(B, raw_high), "placed": set(placed), "move": dict(mv or {}),
+                            "strict": not pre, "coupled": []}
         if P.solve.get("plane_move") == "all" and stat["proven"] and n_out(raw2) == len(lows):
             # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
             # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
