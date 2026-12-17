@@ -1918,7 +1918,9 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     variant = P.solve["small_window"]
     frozen = variant == "C" and P.solve.get("small_window_frozen", True)    # step 8 (else the whole field laid again)
     lines_on = frozen and P.solve.get("small_window_lines", False)         # issue 258
-    say = log or (lambda t: print(t, file=sys.stderr, flush=True))
+    if lines_on:                                             # (the measure's geometry step under the same key)
+        P2.solve["small_window_lines"] = True
+    say =log or (lambda t: print(t, file=sys.stderr, flush=True))
     model._dump(B, "window", raw=raw, got=got, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2,   # the state
                 route_attr={k: getattr(model.route, k, None) for k in ("wide", "why", "stuck", "jams", "cut")})  # before (debugging)
     t_all = time.time()

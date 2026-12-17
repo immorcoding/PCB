@@ -158,7 +158,9 @@ with the lines that hold it (`blockers()`: a line a kept window laid becomes a l
 a lane), then, only when no try at 0.2 all the way had a solution, the same two with a thin start from the via
 (`RETRY_THIN`); in a retry a released line's thin stretch may grow `THIN_GROW` = 1 mm at most (in that window and against
 the state before the windows) unless its own 0.2 grows as much, else the window is solved once more with that line's
-length in the box held; all windows share
+length in the box held; with the key the geometry step lets a small supply's thin stretch run on to the end of its
+straight run (a width change on a straight moved the 0.2 lane off the via there, a 45 degree jog of about 0.07 mm,
+shorter than any piece may be: `short`; at a bend the corner takes the change); all windows share
 `WINDOW_BUDGET` nominal seconds (the virtual clock with `limit = "nodes"` plus `MEASURE_S` per measure). The product's
 `small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
 body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
