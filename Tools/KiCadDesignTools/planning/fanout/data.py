@@ -72,6 +72,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # starts with the plane vias that count moved (the fewest, a second solve with
                                      # the count held) and takes every plane via free only when it falls short of the
                                      # count's number (said in the trace). Absent: as before
+    lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
+                                     # assignment (every ball it gets out, every best-effort lane released; the
+                                     # back-off's strict count when the high-priority result and parts are the same)
+                                     # and puts the lanes back by yes / no questions with that number held: all of them
+                                     # full, else by halves (the more valuable first), single lanes full then thin at
+                                     # the end; each capped, an unknown a no, the pass capped. Absent: batch 1 solves
+                                     # the lanes as choices of its count (the floor row held)
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -930,6 +937,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "join_tie": False,                                                             # issue 252
          "engine": "scipy", "engine_nodes": None,                                       # issue 252 (more vias)
          "plane_move": None,                                                            # issue 252 (back-off)
+         "lanes_back": None,                                                            # issue 252 (level 3)
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
@@ -1772,6 +1780,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if P.solve["plane_move"] not in (None, "all"):            # issue 252 (back-off)
         raise FanError("%s: [solve] plane_move = %r (\"all\": every plane via may move in the low-priority counts and "
                        "level; absent: as before)" % (fan_path, P.solve["plane_move"]))
+    if P.solve["lanes_back"] not in (None, "count"):          # issue 252 (level 3)
+        raise FanError("%s: [solve] lanes_back = %r (\"count\": level 3 from the count's assignment, the lanes put back "
+                       "by yes / no questions; absent: as before)" % (fan_path, P.solve["lanes_back"]))
     en_ = P.solve["engine_nodes"]
     if en_ is not None and (isinstance(en_, bool) or not isinstance(en_, int) or en_ < 1 or P.solve["engine"] != "highspy"):
         raise FanError("%s: [solve] engine_nodes = %r (an integer >= 1, with engine = \"highspy\")" % (fan_path, en_))
