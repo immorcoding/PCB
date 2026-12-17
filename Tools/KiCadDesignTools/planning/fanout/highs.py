@@ -18,6 +18,8 @@ HIGHSPY_NODES = 2000      # nodes of a parts.count solve: about 15 minutes of Hi
 HIGHSPY_SECONDS = 900.0   # its nominal seconds (the virtual clock with [solve] limit = "nodes")
 HIGHSPY_SAFETY = 3600.0   # seconds: the time limit, a safety only (a solve it stops is listed: the run may not repeat)
 GRACE = 30.0              # seconds past the safety before the child is killed
+RESOLVE_SHARE = 0.25      # a lazy round (the parts' clashes found in a solution, added as rows): from that solution less
+RESOLVE_ROUNDS = 4        # them, this share of the nodes; at most this many rounds (then model's lazy_fix as before)
 
 
 def python():
@@ -35,10 +37,10 @@ def python():
                         "Python that has it (pip install highspy into a Python with numpy, then set PCB_HIGHSPY_PY)")
 
 
-def run(obj, a, lo, hi, integ, lb, ub, options, nodes):
+def run(obj, a, lo, hi, integ, lb, ub, options, nodes, start=None):
     """One solve. a: a scipy sparse matrix; options as scipy's milp takes them (time_limit, mip_rel_gap, mip_abs_gap,
     random_seed, threads, presolve). -> (x, fun, dual bound, status, message, nodes) as model._milp returns them
-    (status 0 optimal, 1 a limit, 2 infeasible, 4 other)."""
+    (status 0 optimal, 1 a limit, 2 infeasible, 4 other). start: a solution to start from (or None)."""
     py = python()
     a = a.tocsc()
     with tempfile.TemporaryDirectory(prefix="pcb_highs_") as d:
@@ -48,7 +50,8 @@ def run(obj, a, lo, hi, integ, lb, ub, options, nodes):
                  ub=np.asarray(ub, float), nodes=int(nodes), time_limit=float(options.get("time_limit", HIGHSPY_SAFETY)),
                  rel_gap=float(options.get("mip_rel_gap", 0.0)), abs_gap=float(options.get("mip_abs_gap", 0.0)),
                  seed=int(options.get("random_seed", 0)), threads=int(options.get("threads", 1)),
-                 presolve=bool(options.get("presolve", True)))
+                 presolve=bool(options.get("presolve", True)),
+                 x0=np.zeros(0) if start is None else np.asarray(start, float))
         try:
             r = subprocess.run([py, "-m", "Tools.KiCadDesignTools.planning.fanout.highs", src, dst], cwd=_repo(),
                                capture_output=True, text=True, timeout=float(options.get("time_limit", HIGHSPY_SAFETY)) + GRACE)
@@ -95,6 +98,11 @@ def _solve_file(src, dst):
     if not bool(z["presolve"]):
         h.setOptionValue("presolve", "off")
     h.passModel(lp)
+    if len(z["x0"]):                                      # a feasible point to start from (the lazy rows' rounds)
+        sol = highspy.HighsSolution()
+        sol.col_value = [float(v) for v in z["x0"]]
+        sol.value_valid = True
+        h.setSolution(sol)
     t = time.time()
     h.run()
     st = h.getModelStatus()

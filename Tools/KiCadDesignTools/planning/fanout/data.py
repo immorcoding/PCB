@@ -59,6 +59,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # lane leaving from one of them: one more layout of the group beside its joins; the
                                      # second via is a via like any other (its site's cost), worth it where a back-side
                                      # part stands on it (or the lane gets longer). Absent / false: as before
+    engine = "highspy"               # (issue 252) the placing model's count (class parts.count, also with limit = "nodes",
+                                     # where scipy's is not solved) by the highspy package (HiGHS 1.16+), stopped at
+                                     # engine_nodes (highs.HIGHSPY_NODES, about 15 minutes on the RK3568 copy) so two runs
+                                     # give the same answer; run in this Python when it has highspy, else in the one
+                                     # PCB_HIGHSPY_PY names (the worker keeps its scipy). Absent / "scipy": as before
+    engine_nodes = 2000              # (issue 252, with engine = "highspy") that solve's node limit
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
     small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
                                      # window by window with the low-priority balls and plane vias around them for the
@@ -399,6 +405,20 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # and orientation pairs; no grounds_max, no sectors), then the rest by cost, up to
                                      # per_part times the type's parts. Absent: cands_max / grounds_max as before
     per_part = 60                    # (issue 252, with prune_by) the candidates kept per part of a type
+    more_vias = true                 # (issue 252, more vias) a part may stand on a via beyond the balls' own: a plane
+                                     # ball may carry more dog-bones (the half-diagonal to another of its corner sites,
+                                     # inside its block as its own via), a small supply with a part one more via at a
+                                     # corner of one of its balls, each only where a placed part's pad uses it (the
+                                     # placing model; the main model keeps the parts' vias so; model.more_vias_of names
+                                     # them, product "more_vias", the geometry draws each half-diagonal as a dog-bone of
+                                     # its ball); a [[plane]] entry without ratio then asks for no via count (the count
+                                     # is the solve's; the report shows it beside the handbook's 1 per 1.5 balls and
+                                     # [reference] planes vias; `fill` puts vias back last, at the balls without a via
+                                     # of their own first). Absent / false: as before
+    large = { from = "4.7u", reach = 1.5 }   # (issue 252, with more_vias) a part of this capacitance and up (its
+                                     # footprint's value, planning.bga_dump) is a type of its own; on a small supply its
+                                     # supply pad may stand up to `reach` mm from a more via of its net (candidates past
+                                     # the normal reach, only on a more via). Absent: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
     ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
                                      # reach first, then by cost up to grounds_max

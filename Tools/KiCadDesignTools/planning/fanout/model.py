@@ -312,6 +312,13 @@ class Lp:
             st["rows"] += len(rows)
             n_ += 1
             left = t_end - now(self.P)
+            if getattr(self, "engine", None) is not None:    # issue 252: highspy's rounds start from the last point less
+                from Tools.KiCadDesignTools.planning.fanout import highs    # its clashes, a share of its nodes each
+                fix_ = getattr(self, "lazy_fix", None)
+                if n_ > highs.RESOLVE_ROUNDS:
+                    break
+                self._start = fix_(np.array(x, float))[0] if fix_ is not None else None
+                left = float(limit)
             if left < 2.0:
                 _trace("clock lazy: %.1f s left of %.0f, round %d" % (left, LAZY_FACTOR * float(limit), n_))
                 break
@@ -362,10 +369,13 @@ class Lp:
         if eng is not None:
             from Tools.KiCadDesignTools.planning.fanout import highs
             nl = int(self.P.solve.get("engine_nodes") or highs.HIGHSPY_NODES)
+            start, self._start = getattr(self, "_start", None), None
+            share = 1.0 if start is None else highs.RESOLVE_SHARE      # a lazy round from its last point: a share
+            nl = max(1, int(round(nl * share)))
             secs = highs.HIGHSPY_SAFETY
             args[-1].update(time_limit=secs, node_limit=nl)
-            res = _Res(*highs.run(*args[:-1], args[-1], nl))
-            limit = highs.HIGHSPY_SECONDS                    # (its nominal seconds)
+            res = _Res(*highs.run(*args[:-1], args[-1], nl, start))
+            limit = highs.HIGHSPY_SECONDS * share            # (its nominal seconds)
         elif nodes and nl == 0:                              # issue 245: a class with rate 0 is not solved (HiGHS's
             res = _Res(None, None, None, 1, "node limit 0 (not solved)", 0)     # own answer to node_limit 0)
         else:

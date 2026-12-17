@@ -1,0 +1,171 @@
+"""Regression benchmark for issue 252, more vias (`[caps] more_vias`, `[caps] large`, no via count without `ratio`,
+`[solve] engine = "highspy"`): a part's via beyond the balls' own, joined to a ball of its net by the half-diagonal
+(model._policy's more dog-bones, model._more_track, model.more_vias_of, product / geometry / fill "more_vias").
+
+    D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_more.check
+
+A synthetic array (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4 the parts' side), two 0201 parts on one ball
+of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in two steps (part_gap):
+   plane     VB a [[plane]] net (one ball, no `ratio`): key off one part (one via per ball, and a via asked for per
+             ball); more_vias = true: both parts, the second on a more via at another corner of B3 (product
+             "more_vias", the plane net's vias 2, asked for 0), the geometry draws its half-diagonal as a dog-bone
+             (role "bone") with no problem, the product's own check clean
+   track     VA a required small supply on B3 (small_first = "lanes"): key off one part (its lane's via), on: both,
+             the second on the one more via of VA
+   large     [caps] large = { from = "4.7u", reach = 1.5 }: a 4.7 uF part is a type of its own with candidates past
+             the normal reach (loose, reach_max 1.5) on the small supply; data refused: large without more_vias,
+             engine = "x", engine_nodes without highspy
+   engine    [solve] engine = "highspy": with PCB_HIGHSPY_PY a Python with highspy, the track case twice, the same
+             product (node-limited); a Python without it and no PCB_HIGHSPY_PY: the FanError that says what to do
+
+Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
+import json, os, shutil, sys, tempfile
+
+from Tools.KiCadDesignTools.planning.fanout import assign, caps, data, geometry, highs
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+
+ROWS = """
+A S1  S2  S3  S4  S5  S6  S7
+B S8  GND %s  GND GND GND S9
+C S10 GND GND GND GND GND S11
+D S12 S13 S14 S15 S16 S17 S18
+"""
+BOARD = syn.BOARD
+
+
+def fan(net, solve="", caps_="", extra=""):
+    track = net == "VA"
+    return ('[solve]\ntime = 60\n%s%s[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\n%s'
+            '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
+            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["%s"]\nsides = ["E"]\n'
+            '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
+            '[[bga.U1.cap]]\nrefs = ["C1", "C2"]\n%s') % (
+        'small_first = "lanes"\n' if track else "", solve, caps_,
+        '[[bga.U1.track]]\nballs = ["B3"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n' if track else
+        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', net, extra)
+
+
+def parts(net, value=None):
+    return {"C1": ("0201", net, "GND"), "C2": ("0201", net, "GND")}
+
+
+def folder(root, name, net, text, values=None):
+    d = syn.folder(root, name, ROWS % net, text, parts(net), board=BOARD)
+    if values:                                               # the footprints' values (planning.bga_dump, issue 252)
+        p = os.path.join(d, "geo.json")
+        g = json.load(open(p, encoding="utf-8"))
+        for ref, v in values.items():
+            g["parts"][ref]["value"] = v
+        json.dump(g, open(p, "w", encoding="utf-8"), indent=0)
+    return d
+
+
+def run(root, name, net, text, geom=True):
+    d = folder(root, name, net, text)
+    code, prod, problems = assign.run(d, quiet=True)
+    U = prod["bga"]["U1"] if prod else {}
+    got = {"code": code, "problems": problems, "left": list(U.get("left", [])),
+           "parts": ((U.get("capacitors") or {}).get("totals") or {}).get("placed"),
+           "more": U.get("more_vias"), "planes": {k: (v["vias"], v["need"]) for k, v in (U.get("planes") or {}).items()},
+           "via": (U.get("balls", {}).get("B3", {}).get("via") or {}).get("site"), "prod": prod}
+    if geom and code == 0:
+        gc, gp, _ = geometry.run(d, quiet=True)
+        G = gp["bga"]["U1"]
+        got["geom"] = (gc, [p["text"] for p in G["problems"]][:3])
+        got["bones"] = sum(1 for t in G.get("tracks", []) if t["role"] == "bone" and t.get("ball") == "B3")
+    return got
+
+
+def main():
+    root = tempfile.mkdtemp(prefix="fanmore_")
+    bad, say = [], {}
+    try:
+        # data refused
+        for name, net, text in (("large without more_vias", "VA", fan("VA", caps_='large = { from = "4.7u", reach = 1.5 }\n')),
+                                ("engine x", "VA", fan("VA", 'engine = "x"\n')),
+                                ("engine_nodes without highspy", "VA", fan("VA", "engine_nodes = 10\n")),
+                                ("more_vias 1", "VA", fan("VA", caps_="more_vias = 1\n"))):
+            try:
+                data.load(folder(root, "e_" + name.replace(" ", "_"), net, text))
+                bad.append("data: %s accepted" % name)
+            except data.FanError:
+                pass
+        # plane: one VB ball, two parts on it
+        off = run(root, "plane_off", "VB", fan("VB"), geom=False)
+        if off["code"] != 0 or off["parts"] != 1 or off["more"] is not None or off["planes"].get("VB") != (1, 1):
+            bad.append("plane off: %s" % {k: off[k] for k in ("code", "problems", "parts", "more", "planes")})
+        on = run(root, "plane_on", "VB", fan("VB", caps_="more_vias = true\n"))
+        mv = on["more"] or []
+        if on["code"] != 0 or on["problems"] or on["parts"] != 2 or len(mv) != 1 or mv[0]["ball"] != "B3" or mv[0]["site"] == on["via"] \
+                or on["planes"].get("VB") != (2, 0) or on.get("geom", (1,))[0] != 0 or on["geom"][1] or on.get("bones") != 2:
+            bad.append("plane on: %s" % {k: on.get(k) for k in ("code", "problems", "parts", "more", "via", "planes", "geom", "bones")})
+        say["plane"] = "off %s part, VB vias / asked %s; on %s parts, more %s, VB %s, B3's dog-bones drawn %s" % (
+            off["parts"], off["planes"].get("VB"), on["parts"], [(m["ball"], m["site"]) for m in mv], on["planes"].get("VB"), on.get("bones"))
+        # track: a required small supply on one ball
+        toff = run(root, "track_off", "VA", fan("VA"), geom=False)
+        ton = run(root, "track_on", "VA", fan("VA", caps_="more_vias = true\n"))
+        tm = ton["more"] or []
+        if toff["code"] != 0 or toff["parts"] != 1 or toff["more"] is not None:
+            bad.append("track off: %s" % {k: toff[k] for k in ("code", "problems", "parts", "more")})
+        if ton["code"] != 0 or ton["problems"] or ton["parts"] != 2 or len(tm) != 1 or tm[0]["net"] != "VA" or ton["left"] \
+                or ton.get("geom", (1,))[0] != 0 or ton["geom"][1] or ton.get("bones") != 2:
+            bad.append("track on: %s" % {k: ton.get(k) for k in ("code", "problems", "parts", "more", "left", "geom", "bones")})
+        say["track"] = "off %s part; on %s parts, more %s" % (toff["parts"], ton["parts"], [(m["ball"], m["site"]) for m in tm])
+        # large: a 4.7 uF part's candidates past the normal reach on the small supply
+        d = folder(root, "large", "VA", fan("VA", caps_='more_vias = true\nlarge = { from = "4.7u", reach = 1.5 }\n'),
+                   values={"C1": "100nF", "C2": "4.7uF"})
+        P = data.load(d)
+        C = caps.build(P, P.bgas["U1"])
+        big = [t for t in C.types if "C2" in t["refs"]][0]
+        loose = [k for k in big["cands"] if C.cands[k].get("loose")]
+        small = [t for t in C.types if "C1" in t["refs"]][0]
+        if len(C.types) != 2 or big["refs"] != ["C2"] or not loose or any(C.cands[k].get("loose") for k in small["cands"]) or \
+                any(not (C.two_step["reach_supply"] < C.cands[k]["reach"]["rail"] <= 1.5 + 1e-9) for k in loose):
+            bad.append("large: types %s, loose %d" % ([t["refs"] for t in C.types], len(loose)))
+        say["large"] = "C2 a type of its own, %d of its %d candidates past %.2f mm (to 1.5)" % (len(loose), len(big["cands"]), C.two_step["reach_supply"])
+        # engine
+        env = os.environ.get("PCB_HIGHSPY_PY")
+        try:
+            os.environ["PCB_HIGHSPY_PY"] = os.path.join(root, "no_python.exe")
+            highs.python()
+            msg = "highspy importable here"
+        except data.FanError as e:
+            msg = "refused" if "PCB_HIGHSPY_PY" in str(e) else "other error: %s" % e
+            if msg != "refused":
+                bad.append("engine: %s" % msg)
+        finally:
+            if env is None:
+                os.environ.pop("PCB_HIGHSPY_PY", None)
+            else:
+                os.environ["PCB_HIGHSPY_PY"] = env
+        say["engine"] = "missing package %s" % msg
+        try:
+            highs.python()
+            have = True
+        except data.FanError:
+            have = False
+        if have:
+            runs = [run(root, "hs%d" % i, "VA", fan("VA", 'engine = "highspy"\nengine_nodes = 50\n', "more_vias = true\n"), geom=False)
+                    for i in (1, 2)]
+            strip = lambda p: json.dumps({k: v for k, v in p["bga"]["U1"].items() if k not in ("solve",)}, sort_keys=True, default=str)
+            if any(r["code"] != 0 or r["parts"] != 2 for r in runs) or strip(runs[0]["prod"]) != strip(runs[1]["prod"]):
+                bad.append("engine: %s" % [{k: r[k] for k in ("code", "problems", "parts")} for r in runs])
+            say["engine"] += "; highspy twice: %s parts, the same product" % runs[0]["parts"]
+        else:
+            say["engine"] += "; highspy not here (no PCB_HIGHSPY_PY): the two runs skipped"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if bad:
+        print("FAIL fanout_more: " + "; ".join(str(b) for b in bad))
+        return 1
+    print("OK fanout_more: data refused (large without more_vias, engine x, engine_nodes alone, more_vias 1); plane: %s; "
+          "track: %s; large: %s; engine: %s" % (say["plane"], say["track"], say["large"], say["engine"]))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    sys.exit(main())
