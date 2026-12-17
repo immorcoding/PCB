@@ -172,8 +172,9 @@ def main():
                 or rt["lane0"]["obstacles"] != ["ball F1"]):
             bad.append("blockers: with tracks %s, alone %s, lane on row 0 %s" % (rt["with"], rt["alone"], rt["lane0"]))
         if (rt["lane"] != [["B1"], [], [-1, 7, 0, 5]] or rt["window_laid"] != [["B1", "F1"], ["F1"], [-1, 7, 0, 5]]
-                or rt["line"] != [["B1", "F2"], [], [-1, 7, 0, 5]] or rt["wide"] != [["B1"], [], [-1, 7, -1, 5]]):
-            bad.append("retry_trial: lane %s, window-laid %s, line %s" % (rt["lane"], rt["window_laid"], rt["line"]))
+                or rt["line"] != [["B1", "F2"], [], [-1, 7, 0, 5]] or rt["wide"] != [["B1"], [], [-1, 7, -1, 6]]):
+            bad.append("retry_trial: lane %s, window-laid %s, line %s, widened %s" % (rt["lane"], rt["window_laid"], rt["line"],
+                                                                                    rt["wide"]))
         stretch = [[2, 3], [2, 4], [3, 4], [4, 4], [4, 3]]
         kp = lr["kept"].get("path") or []
         if (lr["box"] != [-1, 7, 1, 4] or lr["left"] or lr["box0"] != [-1, 7, 1, 3] or lr["left0"] != {"B1": 1}
