@@ -4781,14 +4781,20 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
     n_of = lambda r_: sum(1 for n in lows if ((r_ or {}).get(n) or {}).get("layer"))
     snap = copy.deepcopy((B._small, B._lane_record))
     spec0, _ = lane_ind_spec(B, *copy.deepcopy(snap))
+    _say("level 3: batch 1 starts (%d low-priority balls, limit %.0f s)" % (len(lows), limit))
+    t_l3 = now(P)
     _, ctx = low_batch(P, B, raw_high, rec, kept, limit, finish=False)
+    _say("level 3: batch 1 ends: %d out (%s), %.0f s" % (n_of(ctx["raw2"]), ((ctx["info"] or {}).get("floor") or {}).get("taken")
+                                                          or (ctx["info"] or {}).get("message"), now(P) - t_l3))
     view = lambda c: (dict(raw_high, **{n: c["raw2"][n] for n in lows if ((c["raw2"] or {}).get(n) or {}).get("layer")}),
                       {"out": n_of(c["raw2"]), "of": len(lows), "room": {"move": dict(c["move"])}})
     more = _low_more(P, B, raw_high, *view(ctx))
     again = None
     if more:                                             # (issue 211 round 4: once more with the plane vias at the corners)
         snap1 = copy.deepcopy((B._small, B._lane_record))
+        _say("level 3: batch 2 starts (%d plane vias at corners freed)" % len(more))
         _, ctx2 = low_batch(P, B, raw_high, rec, kept, limit, more, finish=False)
+        _say("level 3: batch 2 ends: %d out" % n_of(ctx2["raw2"]))
         again = {"more": more, "out": [n_of(ctx["raw2"]), n_of(ctx2["raw2"])]}
         if n_of(ctx2["raw2"]) > n_of(ctx["raw2"]):
             ctx = ctx2
@@ -4822,6 +4828,7 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
 
     def fits(st_):
         """One count with the lanes at st_: (raw or None)."""
+        _say("lanes' restore pass: asks %s" % {spec0[g]["ball"]: v for g, v in sorted(st_.items()) if v != states.get(g)})
         if now(P) - t_pass >= RESTORE_PASS:
             _say("lanes' restore pass: %.0f s used of %.0f, no more tries" % (now(P) - t_pass, RESTORE_PASS))
             counts[0] = LANE_RESTORE_COUNTS
@@ -4848,6 +4855,7 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
                 rest["tries"].append({"what": what, "skipped": "pass limit"})
                 return False
             counts[0] += 1
+            _say("lanes put back: asks %s (%d held)" % (what, target))
             keep = B._small, B._lane_record
             B._small, B._lane_record = _lane_states(B, snap, spec0, st_, by)
             try:
@@ -4857,6 +4865,7 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
                 B._small, B._lane_record = keep
             ok_ = r_ is not None and n_of(r_) >= target
             rest["tries"].append({"what": what, "fits": ok_, "status": (i_ or {}).get("status"), "seconds": (i_ or {}).get("seconds")})
+            _say("lanes put back: %s: %s (status %s, %s s)" % (what, "yes" if ok_ else "no", (i_ or {}).get("status"), (i_ or {}).get("seconds")))
             if r_ is None and (i_ or {}).get("status") != 2:
                 _say("lanes put back: %s stopped at its limit (%.0f s) without an answer: no" % (what, try_lim))
             if ok_:                                      # every state that fits is kept: stopping is valid any time
@@ -4928,7 +4937,10 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
             mv_[n] = list(raw_high[n]["site"])
         ctx["move"] = mv_
         ctx["fixed"] = dict(ctx["fixed"], move=set(mv_))
+    _say("level 3: the tail starts (the cost solve)")
+    t_tl = now(P)
     raw, level2 = _low_tail(P, B, **ctx)
+    _say("level 3: the tail ends: %s out, %.0f s" % (level2.get("out"), now(P) - t_tl))
     if again is not None:
         level2["again"] = again
     level2["restore"] = rest
@@ -5538,6 +5550,10 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         fixed.update(low_floor=floor, **({"lanes_only": True} if ind is not None else {}))
     back = (floor is not None and ind is not None and P.solve.get("lanes_back") == "count" and ref.get("strict")
             and _count_holds(P, B, raw, rec, kept, limit, fixed, ref, ind))
+    _say("low-priority batch: %s" % ("lanes_back (the count's assignment, %d out)" % floor if back else
+                                     "batch 1 with the count's %d held (%s)" % (floor, "lanes only" if ind is not None else "count")
+                                     if floor is not None else "batch %s (no count to hold%s)" % (
+                                         "2" if more else "1", "" if ref is None else ": other high-priority result or parts")))
     try:
         if back:                                             # issue 252: the count's own assignment, no solve here
             raw2, info = None, {"status": 1, "message": "count first", "seconds": 0.0, "vars": 0, "cons": 0}
@@ -7047,6 +7063,7 @@ def _count_holds(P, B, raw, rec, kept, limit, fixed, ref, ind):
     same = sorted(map(sorted, ref.get("coupled") or [])) == sorted(map(sorted, fixed.get("coupled") or []))
     if same:
         return True
+    _say("low-priority level: checks the count's assignment with level 3's %d coupled units" % len(fixed.get("coupled") or []))
     F = dict(fixed["balls"])
     for n, r_ in ref["raw"].items():
         if r_ is not None:
