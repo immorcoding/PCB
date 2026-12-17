@@ -479,7 +479,8 @@ LANES_GAP = 0.05        # issue 252: batch 1's absolute gap on the lanes' mm (it
 RESTORE_TRY = 120.0     # issue 252: the lanes' restore pass: one try's limit (nominal s; at it: "does not fit")
 RESTORE_PASS = 600.0    # ... and the whole pass's (nominal s, now(P)); tries after it are not made
 BACK_R = (3.0, 5.0)     # issue 252 (lanes_back): a lane's question frees what lies within this many pitches of it (then the second)
-BACK_PASS = 900.0       # issue 252 ([solve] lanes_back = "count"): the lanes put back: the whole pass (nominal s)
+BACK_PASS = 2400.0      # issue 252 ([solve] lanes_back = "count"): the lanes put back: both passes (nominal s)
+BACK_GROUP = 5          # ... lanes whose regions are apart asked together, at most this many
 MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
@@ -4853,33 +4854,42 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
 
         mvable = set(free_mv)
         site_now = lambda r_, n: tuple(((r_ or {}).get(n) or (raw_high.get(n) or {})).get("site") or ())
+        pitch_ = max(B.px, B.py)
+        bxy = {n: B.xy(b.c, b.r) for n, b in B.balls.items()}
+        lane_pts = {g: [bxy[spec0[g]["ball"]]] + [B.node_xy(L, q) for L, qs in spec0[g]["nodes"].items() for q in qs] for g in spec0}
+        cheb = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
-        def local(gid, R):
-            """the low-priority balls and movable plane vias within R pitches of lane gid's ball and points: free; every
-            other one pinned where the present state has it"""
-            pts = [B.xy(B.balls[spec0[gid]["ball"]].c, B.balls[spec0[gid]["ball"]].r)]
-            pts += [B.node_xy(L, q) for L, qs in spec0[gid]["nodes"].items() for q in qs]
-            reach = R * max(B.px, B.py) + 1e-9
-            near = lambda n: any(max(abs(B.xy(B.balls[n].c, B.balls[n].r)[0] - x), abs(B.xy(B.balls[n].c, B.balls[n].r)[1] - y))
-                                 <= reach for x, y in pts)
+        def region(g, R):
+            """the low-priority balls and movable plane vias within R pitches of lane g's ball and points"""
+            reach = R * pitch_ + 1e-9
+            near = lambda n: any(cheb(bxy[n], q) <= reach for q in lane_pts[g])
+            return {n for n in lows if near(n)}, {n for n in mvable if near(n)}
+
+        def local(gs, R):
+            """lanes gs: their regions free, every other low-priority ball and movable plane via pinned at the present state"""
             cur = state[1]
+            free_l, free_p = set(), set()
+            for g in gs:
+                l_, p_ = region(g, R)
+                free_l |= l_
+                free_p |= p_
             balls = dict(fixed_t["balls"])
-            free_l = [n for n in lows if near(n)]
             for n in lows:
                 if n not in free_l:
                     balls[n] = cur.get(n) if (cur.get(n) or {}).get("layer") else None
-            free_p = {n for n in mvable if near(n)}
             for n in mvable - free_p:
                 balls[n] = dict(balls.get(n) or {}, site=list(site_now(cur, n)))
-            return dict(fixed_t, balls=balls, move=free_p), len(free_l), len(free_p)
+            return dict(fixed_t, balls=balls, move=free_p), free_l | free_p
 
-        def ask(st_, what, gid, R):
+        changed = {}                                     # ball -> the question number it last moved at
+
+        def ask(st_, what, gs, R):
             if now(P) - t_back >= BACK_PASS:
                 rest["tries"].append({"what": what, "skipped": "pass limit"})
                 return False
             counts[0] += 1
-            fx, nl_, np_ = local(gid, R)
-            _say("lanes put back: asks %s, R %g (%d low-priority balls, %d plane vias free; %d held)" % (what, R, nl_, np_, target))
+            fx, free_ = local(gs, R)
+            _say("lanes put back: asks %s, R %g (%d balls and plane vias free; %d held)" % (what, R, len(free_), target))
             keep = B._small, B._lane_record
             B._small, B._lane_record = _lane_states(B, snap, spec0, st_, by)
             try:
@@ -4888,24 +4898,56 @@ def _low_level_choose(P, B, raw_high, rec, kept, limit):
                 trial = B._small, B._lane_record
                 B._small, B._lane_record = keep
             ok_ = r_ is not None and n_of(r_) >= target
-            rest["tries"].append({"what": what, "R": R, "free": [nl_, np_], "fits": ok_, "status": (i_ or {}).get("status"),
+            rest["tries"].append({"what": what, "R": R, "free": len(free_), "fits": ok_, "status": (i_ or {}).get("status"),
                                   "seconds": (i_ or {}).get("seconds"), "vars": (i_ or {}).get("vars"), "rows": (i_ or {}).get("cons")})
             _say("lanes put back: %s, R %g: %s (status %s, %s vars, %s rows, %s s)" % (
                 what, R, "yes" if ok_ else "no", (i_ or {}).get("status"), (i_ or {}).get("vars"), (i_ or {}).get("cons"),
                 (i_ or {}).get("seconds")))
             if ok_:                                      # every state that fits is kept: stopping is valid any time
+                for n in free_:
+                    a_, b_ = (state[1].get(n) or {}), (r_.get(n) or {})
+                    if (a_.get("site"), a_.get("layer")) != (b_.get("site"), b_.get("layer")):
+                        changed[n] = counts[0]
                 state[0], state[1] = st_, r_
                 B._small, B._lane_record = trial
             return ok_
+
+        def single(g, tag):
+            """one lane: full, then thin (when released); R then the wider R"""
+            for better in (("full", "thin") if state[0][g] == "released" else ("full",)):
+                st_ = dict(state[0])
+                st_[g] = better
+                what = "%s %s (%s)" % (spec0[g]["ball"], better, tag)
+                if ask(st_, what, [g], BACK_R[0]) or ask(st_, what, [g], BACK_R[1]):
+                    return True
+            return False
+
         state = [states, raw_best]
+        no_at = {}                                       # lane -> the question number of its last "no"
         for pass_ in (1, 2):                             # (a second pass: the neighbours have moved)
-            for gid in sorted((g for g, st in state[0].items() if st != "full"), key=lambda g: (-spec0[g]["value"], g)):
-                for better in (("full", "thin") if state[0][gid] == "released" else ("full",)):
-                    st_ = dict(state[0])
-                    st_[gid] = better
-                    what = "%s %s (pass %d)" % (spec0[gid]["ball"], better, pass_)
-                    if ask(st_, what, gid, BACK_R[0]) or ask(st_, what, gid, BACK_R[1]):
+            todo = sorted((g for g, st in state[0].items() if st != "full"), key=lambda g: (-spec0[g]["value"], g))
+            if pass_ == 2:                               # only where something moved since its no
+                todo = [g for g in todo if any(changed.get(n, -1) > no_at.get(g, -1)
+                                               for n in set().union(*region(g, BACK_R[1])))]
+            groups = []
+            for g in todo:                               # lanes whose regions are apart (one pitch between) asked together
+                for grp in groups:
+                    if len(grp) < BACK_GROUP and all(min(cheb(a, b) for a in lane_pts[g] for b in lane_pts[h])
+                                                     > (2 * BACK_R[0] + 1) * pitch_ for h in grp):
+                        grp.append(g)
                         break
+                else:
+                    groups.append([g])
+            for grp in groups:
+                if len(grp) > 1:
+                    st_ = dict(state[0])
+                    for g in grp:
+                        st_[g] = "full"
+                    if ask(st_, "+".join(spec0[g]["ball"] for g in grp) + " full (pass %d)" % pass_, grp, BACK_R[0]):
+                        continue
+                for g in grp:
+                    if not single(g, "pass %d" % pass_):
+                        no_at[g] = counts[0]
         states, raw_best = state
         rest["seconds"] = round(now(P) - t_back, 1)
     elif target and ctx["raw2"] is not None:
