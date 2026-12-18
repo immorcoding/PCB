@@ -1,0 +1,21 @@
+item,expected (J8),version F
+SoC high-priority balls out,119,119 / 119 (bound 119)
+SoC pairs out as a unit,48,48 of 48
+SoC low-priority balls out,"253 / 253 (bound 253, proven)","253 / 253 (bound 253, proven)"
+SoC back-side parts placed,64 / 64,64 / 64
+U2 / U3 balls out,52 / 52 each,52 / 52; 52 / 52
+"Small supplies, field length at >= 0.2 mm: before the windows -> geometry",73.2 -> 94.0 %,73.2 -> 94.0 % (assign: 152.23 of 207.94 mm; geometry report)
+GND vias before -> after the fill,136 -> 181,136 -> 181
+Assign time,about 7900 s (J8 7895 s),8384 s (2 h 19 min)
+Geometry findings (U1 / U2 / U3),0,0 / 0 / 0 (13 s)
+Drawn: parts / segments / vias,64 / 3138 / 572,64 (64 refs listed) / 3138 / 572
+DRC violations (refilled),768,759
+DRC silk_over_copper,168,168
+DRC silk_overlap,199,199
+DRC skew_out_of_range,3,3
+DRC track_dangling,199,199
+DRC via_dangling,199,190
+DRC hard types (anything else),none,none
+DRC unconnected,310,309
+Fan-out check: failing items,1: [pad_block] VDD_LOGIC on L6 is 2 zones (issue 248),"1: [pad_block] 1 处 — VDD_LOGIC（26.8000, 25.5000）：the pad block on L6 is 2 zones, its vias in them 1 group(s) (3 pitches): a piece more than it needs"
+Solves stopped by the time safety (limit.safety),—,low 372.3 s (limit 60); low 375.6 s (limit 60)
