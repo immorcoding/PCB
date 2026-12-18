@@ -1,0 +1,54 @@
+rk3568_ddr3_core/core/fan_assign.json vs C:/Users/22137/.claude/jobs/bf26d5cb/tmp/join/runs/J8/fan_assign.json: 20 differences
+  value /bga/U1/small_window/windows[0]/s: '42.5' / '37.3'
+  value /bga/U1/small_window/windows[2]/s: '36.7' / '31.8'
+  value /bga/U1/small_window/windows[3]/s: '42.9' / '37.9'
+  value /bga/U1/small_window/windows[4]/s: '42.3' / '37.2'
+  value /bga/U1/small_window/windows[5]/s: '1.6' / '1.4'
+  value /bga/U1/small_window/windows[6]/s: '33.4' / '29.3'
+  value /bga/U1/small_window/windows[8]/s: '29.8' / '25.9'
+  value /bga/U1/small_window/windows[9]/s: '1.0' / '0.8'
+  value /bga/U1/small_window/windows[10]/s: '1.7' / '1.5'
+  value /bga/U1/small_window/windows[11]/s: '2.2' / '2.0'
+  value /bga/U1/small_window/windows[12]/s: '34.2' / '30.0'
+  value /bga/U1/small_window/windows[13]/s: '1.5' / '1.3'
+  value /bga/U1/small_window/windows[14]/s: '38.3' / '33.3'
+  value /bga/U1/small_window/windows[15]/s: '31.3' / '27.8'
+  value /bga/U1/small_window/windows[16]/s: '31.4' / '27.4'
+  value /bga/U1/small_window/windows[18]/s: '31.1' / '27.6'
+  value /bga/U1/small_window/windows[19]/s: '33.8' / '29.2'
+  value /bga/U1/small_window/windows[20]/s: '36.2' / '31.6'
+  value /bga/U1/small_window/windows[21]/s: '1.1' / '1.0'
+  value /bga/U1/small_window/windows[22]/s: '28.4' / '25.9'
+rk3568_ddr3_core/core/fan_geom.json vs C:/Users/22137/.claude/jobs/bf26d5cb/tmp/join/runs/J8/fan_geom.json: EQUAL (times left out)
+fan_assign.txt diff lines: 64
+140,141c140,141
+<   第 2 级 电源（含带器件的球）：300 球，有过孔或引出 239；第 1 级的球之后仍引出 72（换了孔位 L7 F11 M15）；3694 s，145 次求解（5 次撞时限），最大模型 340508 变量 / 103014 约束
+<   第 3 级 低优先级：253 球，引出 253；2158 s，35 次求解（5 次撞时限），最大模型 300080 变量 / 96794 约束
+---
+>   第 2 级 电源（含带器件的球）：300 球，有过孔或引出 239；第 1 级的球之后仍引出 72（换了孔位 L7 F11 M15）；3412 s，145 次求解（5 次撞时限），最大模型 340508 变量 / 103014 约束
+>   第 3 级 低优先级：253 球，引出 253；2164 s，35 次求解（5 次撞时限），最大模型 300080 变量 / 96794 约束
+143c143
+< 电源块最窄通路的守卫（neck）：第 0 轮 8341.1 s：都够
+---
+> 电源块最窄通路的守卫（neck）：第 0 轮 7847.4 s：都够
+145c145
+< 求解按节点数截止（[solve] limit = "nodes"）；被时间保险截止的求解：low（时限 60.0 s，用了 372.3 s，None 个节点）；low（时限 60.0 s，用了 375.6 s，None 个节点）
+---
+> 求解按节点数截止（[solve] limit = "nodes"）；被时间保险截止的求解：low（时限 60.0 s，用了 375.6 s，None 个节点）；low（时限 60.0 s，用了 360.8 s，None 个节点）
+238,243c238,243
+< 补的过孔（fill，全补）GND：补了 45 个（GND 的过孔 136 → 181）；2 × 2 块中心有孔 7 → 11 / 18 块；候选位 321 个，没补上的：外排 36，器件 25，线 209，电源块通路 6；14.2 s
+< 补的过孔（fill，全补）VCC_DDR：补了 5 个（VCC_DDR 的过孔 7 → 12）；2 × 2 块中心有孔 1 → 1 / 2 块；候选位 23 个，没补上的：器件 5，铜皮块外 4，线 9；14.2 s
+< 补的过孔（fill，全补）VDD_CPU：补了 5 个（VDD_CPU 的过孔 4 → 9）；2 × 2 块中心有孔 1 → 3 / 3 块；候选位 12 个，没补上的：器件 2，铜皮块外 5；14.2 s
+< 补的过孔（fill，全补）VDD_GPU：补了 0 个（VDD_GPU 的过孔 4 → 4）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 7 个，没补上的：器件 1，铜皮块外 5，线 1；14.2 s
+< 补的过孔（fill，全补）VDD_LOGIC：补了 0 个（VDD_LOGIC 的过孔 7 → 7）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 11 个，没补上的：器件 5，铜皮块外 4，线 2；14.2 s
+< 补的过孔（fill，全补）VDD_NPU：补了 2 个（VDD_NPU 的过孔 2 → 4）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 5 个，没补上的：铜皮块外 3；14.2 s
+---
+> 补的过孔（fill，全补）GND：补了 45 个（GND 的过孔 136 → 181）；2 × 2 块中心有孔 7 → 11 / 18 块；候选位 321 个，没补上的：外排 36，器件 25，线 209，电源块通路 6；12.9 s
+> 补的过孔（fill，全补）VCC_DDR：补了 5 个（VCC_DDR 的过孔 7 → 12）；2 × 2 块中心有孔 1 → 1 / 2 块；候选位 23 个，没补上的：器件 5，铜皮块外 4，线 9；12.9 s
+> 补的过孔（fill，全补）VDD_CPU：补了 5 个（VDD_CPU 的过孔 4 → 9）；2 × 2 块中心有孔 1 → 3 / 3 块；候选位 12 个，没补上的：器件 2，铜皮块外 5；12.9 s
+> 补的过孔（fill，全补）VDD_GPU：补了 0 个（VDD_GPU 的过孔 4 → 4）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 7 个，没补上的：器件 1，铜皮块外 5，线 1；12.9 s
+> 补的过孔（fill，全补）VDD_LOGIC：补了 0 个（VDD_LOGIC 的过孔 7 → 7）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 11 个，没补上的：器件 5，铜皮块外 4，线 2；12.9 s
+> 补的过孔（fill，全补）VDD_NPU：补了 2 个（VDD_NPU 的过孔 2 → 4）；2 × 2 块中心有孔 0 → 0 / 0 块；候选位 5 个，没补上的：铜皮块外 3；12.9 s
+269c269
+<   间距模型：cap None, lazy {'models': 5, 'calls': 85, 'rounds': 13, 'rows': 13, 'seconds': 424.2, 'fixed': 1, 'max_rounds': 3, 'cons_last': 7089}
+fan_geom.txt diff lines: 0
