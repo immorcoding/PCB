@@ -11,6 +11,8 @@ calls = []
 def stand_in(answers):
     """model.assign as a stand-in: the i-th call gets answers[i] ((raw, info) or None for nothing)."""
     def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, **kw):
+        if fixed is not None and fixed.get("min_move"):     # issue 252 / 259: the all-out count's fewest moved plane vias
+            return None, {"status": 1, "message": "time limit", "seconds": limit, "vars": 1, "cons": 1}   # (not this test's)
         calls.append(round(limit, 3))
         a = answers[len(calls) - 1]
         if a is None:
@@ -20,7 +22,8 @@ def stand_in(answers):
 
 
 def board(kinds):
-    B = types.SimpleNamespace(ref="U9", balls={n: types.SimpleNamespace(kind=k, r=0, c=i) for i, (n, k) in enumerate(kinds.items())})
+    B = types.SimpleNamespace(ref="U9", balls={n: types.SimpleNamespace(kind=k, r=0, c=i) for i, (n, k) in enumerate(kinds.items())},
+                              pairs=[], pair_cls={})      # (issue 259: the low-priority count's own freedom, _pair_room, always)
     B._lows = [n for n, k in kinds.items() if k == "nc"]
     return B
 
