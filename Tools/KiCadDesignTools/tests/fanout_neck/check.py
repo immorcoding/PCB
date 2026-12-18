@@ -53,7 +53,7 @@ via sites. Nothing is written into the repository.
    (0.65 - 0.275 = 0.375 each side of it); solved without `neck` a GND via lands at (2, 3) beside VA's via and its way
    out is 0.369 (judged afterwards with neck 0.6); solved with `neck = 0.6` at least 0.6, no ball left or without a
    via, and the guard's record (`neck_rounds`) ends clean.
-10. BY BALL (issue 204, [solve] neck_by = "ball"): byball's docstring (0.369 own, 0.75 per ball; 0.10 apart).
+10. BY BALL (issue 204; since issue 259 the only way, the key neck_by gone): byball's docstring (0.369 own, 0.75 per ball; 0.10 apart).
 And without the new keys nothing changes: the other fan-out benchmarks' expected numbers (tests/fanout,
 fanout_geom, fanout_fill, fanout_check, fanout_caps, fanout_wide) are the ones before issue 196.
 
@@ -282,7 +282,7 @@ def guard(root, bad, said):
 
 
 def byball(root, bad, said):
-    """10. BY BALL (issue 204, [solve] neck_by = "ball"): 8 x 7, GND everywhere but VA at B6 and C6 (a [[plane]] entry
+    """10. BY BALL (issue 204; always since issue 259): 8 x 7, GND everywhere but VA at B6 and C6 (a [[plane]] entry
     with mesh = "lattice"); VA's block the whole field. C6's via at (6, 3) between the GND rows j = 2 and 4 (0.75 as
     WIDTHS' "one"); B6's via at (6, 1) with GND vias at (5, 0) (6, 0) (7, 0) (5, 1) (7, 1). In "joined" site (5, 2),
     a corner B6 and C6 share, is empty: B6's own via leaves only diagonally through it, between the GND vias at (5, 1)
@@ -291,7 +291,7 @@ def byball(root, bad, said):
     grid = [r.split() for r in ["GND " * 8] * 7]
     grid[1][5] = grid[2][5] = "VA"
     rows = [" ".join(r) for r in grid]
-    fan = ('[solve]\nneck_by = "ball"\n[[bga.U1.plane]]\nnets = ["VA"]\nmesh = "lattice"\n'
+    fan = ('[[bga.U1.plane]]\nnets = ["VA"]\nmesh = "lattice"\n'
            '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, -9, 9, 9]\nneck = 0.6\n')
     d = folder(root, "byball", rows)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write('geo = "geo.json"\n' + fan + '[bga.U1]\nbone = 0.254\ntie = 0.254\nstub = 0.3\n')

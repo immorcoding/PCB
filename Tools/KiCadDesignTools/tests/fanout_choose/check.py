@@ -4,7 +4,7 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_choose.check
 
-   data     lanes = "choose" without levels = "three" refused, lane_choices = 0 refused, weight on a required entry
+   data     lanes = "choose" without small_first = "lanes" refused, lane_choices = 0 refused, weight on a required entry
             refused (exit 2)
    room     a synthetic array (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4 signal and the parts' side): VS a
             required small supply, W1 and W2 best-effort ones (0.2 on L4) inside the field, two 0201 parts on VA:
@@ -68,7 +68,7 @@ BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = %s' % json.dumps(["VA",
 
 
 def fan(solve, weight=""):
-    return ('[solve]\ntime = 60\nsmall_first = "lanes"\nlevels = "three"\n%s[caps]\nsolve = "count"\n'
+    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\n'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.track]]\nnets = ["VS"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n%s'
             '[[bga.U1.track]]\nnets = %s\nlayers = ["L4"]\nwidth = 0.2\n'
@@ -76,11 +76,11 @@ def fan(solve, weight=""):
 
 
 def room(root, bad):
-    for name, solve, w in (("no three", 'lanes = "choose"\n', ""), ("choices 0", 'lanes = "choose"\nlane_choices = 0\n', ""),
+    for name, solve, w in (("no lanes", 'lanes = "choose"\n', ""), ("choices 0", 'lanes = "choose"\nlane_choices = 0\n', ""),
                            ("weight on must", 'lanes = "choose"\n', "weight = 2.0\n")):
         text = fan(solve, w)
-        if name == "no three":
-            text = text.replace('levels = "three"\n', "")
+        if name == "no lanes":
+            text = text.replace('small_first = "lanes"\n', "")
         try:
             data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, text, PARTS, board=BOARD))
             bad.append("data: %s accepted" % name)

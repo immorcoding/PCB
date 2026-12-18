@@ -102,9 +102,9 @@ gap per package (`[caps] gap = { default = 0.15, "0603" = 0.18 }`); the report c
 block may yield (`[[bga.<ref>.block]] yield = true`): other nets' parts stand in it, the block cut back round them stays
 one piece of 0.35 mm between its vias and pads (the product reports the cuts, the draw step keeps the pour out of them);
 the placing model's count weighted per package (`[caps] weight = { "0603" = 2 }`, the lightest part gives way first).
-Since 2026-12-09 (issue 204) a supply's way out may count per ball (`[solve] neck_by = "ball"`: any via the ball reaches
-on the pad layer, its lattice piece included; the products give both counts) and the back-side parts may go before the
-lanes and be held after them (`[caps] first = true`).
+Since 2026-12-09 (issue 204) a supply's way out counts per ball (any via the ball reaches on the pad layer, its lattice
+piece included; the products give both counts; `[solve] neck_by` chose it until issue 259 made it the only way) and
+the back-side parts may go before the lanes and be held after them (`[caps] first = true`).
 Since 2026-12-09 (issue 220) every ball that leaves by a via is in the placing model with the parts (via-only balls and
 the high-priority signal balls the count without parts gave a via: one site at least; the required low-priority balls as a gain), so
 no part takes its last site and the back-off normally removes nothing (it stays as a safety net; a part removed by a ban
@@ -172,22 +172,20 @@ check accepts on them the lines of a kept window (laid at 0.2 or released, issue
 only. It replaces `[solve] small_window_layers` (exit 2 names the new form). A cost
 for the other layers was tried first and dropped: it reached the counts and the solves but not the parts' placing
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
-Issue 243 (stage 1 of issue 242, `[solve] levels = "three"`; absent or `"two"`: as before): each BGA is solved in three
-levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
+Issue 243 (stage 1 of issue 242; since issue 259 the only way, `[solve] levels` / `level1` refused): each BGA is solved in
+three levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
 small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; only the signal balls'
 via sites and layers are kept (`B._fix1`), the power vias are decided again. Level 2, the power level, the steps as
-before (the lanes, the supply and ground vias, the back-side parts and their back-off) with the signals held:
-`[solve] level1 = "pin"` (default) their site and layer (the placing model holds the via, a variable fixed at 1 on its
-site; the lanes' guard counts the site taken; the main model lets the ball leave there or not at all, a loss named in
-the product, never an infeasible model); `"site"` their layer on any of their own sites (`LEVEL1_MOVE` per moved ball
-in the solves with the costs; the placing model and the lanes' guard give the ball a site of its own). Level 3, the
+before (the lanes, the supply and ground vias, the back-side parts and their back-off) with the signals held: their
+layer on any of their own sites (`LEVEL1_MOVE` per moved ball in the solves with the costs; the placing model and the
+lanes' guard give the ball a site of its own; round 2's "site"; "pin", the site held too, went with issue 259). Level 3, the
 low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,
 the balls of a `[[track]]` entry with width, the balls an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT,
 DDR_RZQ, HDMI_TX_REXT ...); not with `small_first = "must"`. The product's `levels` (and the report's lines): per level
 the balls, those out, the seconds, the solves, those at their time limit, the largest model (`model.SOLVES`), level 2's
 lost and moved level-1 balls. On the RK3568 copy neither mode reaches the two levels' result (K337). Benchmark
 `tests/fanout_levels`.
-Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `levels = "three"`, `small_first = "lanes"` and a
+Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a
 `[[cap]]` part; absent: as before, byte for byte): the best-effort small supplies' lanes are chosen in level 2's placing
 model together with the parts, the supply and ground vias. The required lanes are planned and checked as with `"must"`;
 then each best-effort group gets up to `[solve] lane_choices` (12) layouts of its own (`lanes.choices`: searched alone on
@@ -336,7 +334,7 @@ but those near the short types' candidates (4, 7, 10 pitches), one part more, co
 the strict count; kept only when no ball is lost (`_one_more`). J3: 63 -> 64 with no ball lost (without the corner
 rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
-Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
+Issue 241 (since issue 259 always, `[solve] least_at_limit` refused): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the
 low-priority count with every low-priority ball and moved plane via pinned there has a solution with the same number out
@@ -359,15 +357,15 @@ way, route_time, the cost squares, the lazy rows' rounds) reads `model.now(P)`: 
 solve advances by its nominal seconds (its limit at the node limit, else its class's mean time on the RK3568 copy,
 `data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class whose
 root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
-mostly ended at their seconds; least then goes square by square), K339. Issue 243's level 1 (`levels = "three"`) solves in
+mostly ended at their seconds; least then goes square by square), K339. Issue 243's level 1 solves in
 classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's): `l1.cost` 0
 (its root alone takes about 415 s of its 360; the count stands, as it did with the seconds).
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays (`FANOUT_SOLVE_DUMP_CLASS`: and every solve of a class). Benchmark `tests/fanout_nodes`.
-Issue 246, `[solve] unit_nodes = "hard"` (absent: as before, byte for byte): the levels' models get the paths step's
+Issue 246 (since issue 259 always, `[solve] unit_nodes` refused): the levels' models get the paths step's
 rule for a pair unit. A pair track's lone way (from its start node to the node where the unit forms) is crossed by any
 other track that arrives at one of its lattice points; the paths step finds that only when the units are laid out
-(`product.unit_faults`, then `block` closes the node and the layer is solved again, which can lose a ball: K288). With
-the key, `model._unit_nodes` adds per ball of a unit and node on any of its ways one row: the node's arrivals (every
+(`product.unit_faults`, then `block` closes the node and the layer is solved again, which can lose a ball: K288). There
+`model._unit_nodes` adds per ball of a unit and node on any of its ways one row: the node's arrivals (every
 flow's tracks into it, what starts there, every other way through it; its own unit's flow and its pair's ways left
 out) are zero when the ball takes a way through it (big-M: the node's strip capacities plus what may start or pass
 there). It sits in `assign` wherever units are built: the low-priority level and all its later solves (count, cost,

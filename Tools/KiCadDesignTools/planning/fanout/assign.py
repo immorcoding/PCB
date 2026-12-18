@@ -114,8 +114,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                       + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
                       + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the low-priority second solve
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))
-                      # issue 241: least_at_limit = "use" runs every low-priority level's cost solve (and its check)
-                      + (8 * (limit + 60.0 + 120.0) if P.solve["least_at_limit"] == "use" else 0.0)
+                      # issue 241: every low-priority level's cost solve runs (and its check)
+                      + 8 * (limit + 60.0 + 120.0)
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
         if r.returncode != 0:

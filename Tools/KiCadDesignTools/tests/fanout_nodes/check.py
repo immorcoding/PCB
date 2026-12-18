@@ -5,7 +5,7 @@ code give the same product, run after run, whatever the machine's speed; absent 
 
 The worker is tests/fanout_nodes/case.py (planning.fanout.model, each solve's stopping limit logged). Synthetic array
 (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4): fanout_least's 13 x 13 (ground on every fourth diagonal, every
-other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10], least_at_limit = "use"):
+other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10]):
    absent    [solve] limit not written
    seconds   limit = "seconds": fan_assign.json byte for byte the product of absent (the seconds aside)
    nodes 1/2 limit = "nodes", node_rate = { other = RATE }: run twice, fan_assign.json and fan_assign.txt the same
@@ -38,7 +38,7 @@ ROWS = "\n" + "\n".join(LETTERS[r] + " " + " ".join("GND" if (r + c) % 4 == 0 el
 
 
 def fan(solve=""):
-    return ('[solve]\ntime = 60\nleast_at_limit = "use"\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+    return ('[solve]\ntime = 60\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\n[bga.U1.low]\nnets = ["S*"]\n'
             '[cost]\nlayer = { L4 = 1 }\nring = [10, 10]\n') % solve
 

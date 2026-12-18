@@ -1,16 +1,16 @@
-"""Issue 246 (K340): [solve] unit_nodes = "hard", by hand (model.solve_bga on a small array in the solver's Python: numpy,
+"""Issue 246 (K340; since issue 259 always, the key unit_nodes gone), by hand (model.solve_bga on a small array in the solver's Python: numpy,
 scipy; check.py runs it through core.heavy).
 
 The array of `behind` (check.py, issue 228) without its capacitor: a low-priority ball SX (D6) behind a wall of seven
 diagonal low-priority pairs (strict units on L1) that may only leave east. On L1 SX's way east passes a node of a pair
 track's lone way; the low-priority level, counting strips, has it out there; laid out the unit crosses it, the paths
 close that node (`block`) and lose SX (K288). The paths step is wrapped to record its first call's layer solves.
-   off      unit_nodes absent, [solve] path_rounds = 0: SX lost in the paths after a `block` (the level had it on L1)
-   rounds   unit_nodes absent, path_rounds as default: the same loss, then a path round (ban, via need) brings SX out
-   hard     unit_nodes = "hard", path_rounds = 0: the level knows the rule: SX by a via, every pair a unit, the first
-            paths solve loses nothing and nothing is lost after a `block`
+   hard     path_rounds = 0: the level knows the rule: SX by a via, every pair a unit, the first paths solve loses
+            nothing and nothing is lost after a `block`
+(Before issue 259 the cases "off" and "rounds" ran without the rule: SX lost in the paths after a `block`, brought back
+by a path round.)
 
-Prints one JSON line: {"off": {...}, "rounds": {...}, "hard": {...}}."""
+Prints one JSON line: {"hard": {...}}."""
 import json, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import data, model
@@ -39,10 +39,8 @@ nets = ["D[A-G][PN]", "SX"]
 SX = "D6"
 
 
-def one(d, nodes, rounds):
+def one(d, rounds):
     P = data.load(d)
-    if nodes:
-        P.solve["unit_nodes"] = nodes
     if rounds is not None:
         P.solve["path_rounds"] = rounds
     B = P.bgas["U1"]
@@ -75,9 +73,7 @@ def main():
     res = {}
     try:
         d = syn.folder(root, "nodes", ROWS_BEHIND, FAN, {}, BOARD_BEHIND)
-        res["off"] = one(d, None, 0)
-        res["rounds"] = one(d, None, None)
-        res["hard"] = one(d, "hard", 0)
+        res["hard"] = one(d, 0)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print(json.dumps(res, sort_keys=True, default=str))

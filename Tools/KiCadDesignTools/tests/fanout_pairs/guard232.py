@@ -10,9 +10,9 @@ paths lost MIPI_DSI_TX1_D1 ("as a unit, room") although the low-priority level c
    always   on whatever sites: [solve] unknown = "go": the pair listed by the guard and lost; "stop" (the default):
             the assign step stops (data.FanError naming the pair and K323);
    off      `once` with [solve] path_rounds = 0 (the state before: the pair lost, unknown = "go" lists it);
-   single   `once` for the low-priority single SX (D3): round 1 its window of whole tracks (K324; the stand-in still loses the
-            same choice), round 2 the ban: SX out on another site or layer;
-   ban      `once` for the pair with [solve] path_fix = "ban" (K323): out after one round;
+   single   `once` for the low-priority single SX (D3): the round bans that choice (K323): SX out on another site or
+            layer (before issue 259 a window of whole tracks came first, [solve] path_fix = "window", K324; the case
+            "ban" wrote path_fix = "ban", now the only way, as `once`);
    parts    SX lost whenever it leaves on the pad layer (L1) and every via site of SX closed by any placed part (a
             stand-in for a part's pads and via, `closing`): the path round puts SX off L1 (a via need), the level leaves
             it, C1 gives way (K325), SX out by a via; no guard.
@@ -103,13 +103,11 @@ def closing(B, who):
     return cap_fix, real
 
 
-def one(d, mode, unknown="go", rounds=None, who=PAIR, fix=None, close=False):
+def one(d, mode, unknown="go", rounds=None, who=PAIR, close=False):
     P = data.load(d)
     P.solve["unknown"] = unknown
     if rounds is not None:
         P.solve["path_rounds"] = rounds
-    if fix is not None:
-        P.solve["path_fix"] = fix
     B = P.bgas["U1"]
     seen = []
     route, real = fake(mode, seen, who, list(B.layers))
@@ -140,8 +138,7 @@ def main():
         except data.FanError as e:
             res["stop"] = str(e)
         res["off"] = one(d, "once", rounds=0)
-        res["single"] = one(d, "once", who=SX, fix="window")     # K324: a window first, then the ban
-        res["ban"] = one(d, "once", fix="ban")               # K323: the ban at once
+        res["single"] = one(d, "once", who=SX)               # K323: the ban
         res["parts"] = one(d, "pad", who=SX, close=True)     # K325: off the pad layer, the part gives way
         res["back"] = one(d, "always", who=SX, close=True)   # issue 246: that round not kept: the part back
     finally:

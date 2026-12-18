@@ -21,21 +21,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # product on any machine); "all": go on until the costs are minimal too
     cap_time = 120                   # (issue 186) seconds of the back-side capacitors' placing model, each of its
                                      # solves (absent: 120, at most `time`)
-    pinch = "hard"                   # (issue 213, with a block's neck) "hard": a via of the net and another net's via that
-                                     # alone pinch its way out below neck never stand together, in every model (the
-                                     # supply's width before the back-side parts: on the RK3568 copy 55 parts, not 58);
-                                     # "cost": in the placing model with the capacitors such a pair costs a quarter of
-                                     # [cost] cap (a part is never given up for it), a capacitor's own ground via is no
-                                     # pinch of its supply via, and the later models keep apart only the pairs that
-                                     # touch no placed part's via; the guard after the solve either way
-    neck_by = "via"                  # (issue 204, with a block's neck) "ball": a supply ball has its way out when any via
-                                     # it reaches on the pad layer has one (its own, one it shares, and on a lattice
-                                     # net every via of its lattice piece: neck.ball_groups), as the official boards'
-                                     # H15 / R13 (their own via 0.37-0.39, joined on the top layer to a deeper one);
-                                     # the guard after the solve judges per ball, a pinching pair is not kept apart
-                                     # where every ball that may use the site has another corner site, neither the
-                                     # site nor the pinching one, shared with a ball of its net; the products give
-                                     # both counts. "via": every via its own way out (as before)
     route_time = 300                 # (issue 196 follow-up) seconds of the path step (one BGA, all its layers) in all: each
                                      # of its solves at most what is left (at least 30 s while some is left); once it is
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
@@ -44,7 +29,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
                                      # required ones only (the others are tracks like any other, widened at the end as
                                      # without lanes), "all" every small supply (trial only: K244-K248), "choose"
-                                     # (issue 247, with levels = "three" and a [[cap]] part: the required ones laid as
+                                     # (issue 247, with a [[cap]] part: the required ones laid as
                                      # with "must"; each best-effort group gets layouts of its own (lanes.choices: on
                                      # every layer of its entry, each via corner, a way that avoids the parts' sites
                                      # too) and the placing model with the parts takes one of them or none: the parts'
@@ -102,37 +87,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # thin stretch grows 1 mm at most unless its 0.2 grows as much); the lines still not
                                      # laid listed with their blockers (small_window.unlaid), the thin stretches
                                      # (small_window.thin). Absent / false: as before
-    levels = "three"                 # (issue 243, issue 242 stage 1) the order of the solves: 1. the high-priority balls
-                                     # as the high-priority level solves them today, the supply, ground and small-supply
-                                     # vias with them (mandatory as there), but no back-side part and no lane; of it only
-                                     # the signal balls' via sites and layers are kept; 2. the power level with the steps
-                                     # as before (lanes, the supply and ground vias decided again, the back-side parts and
-                                     # their back-off) with those signals held (level1); 3. the low-priority balls as
-                                     # before. Level 2's balls from the data (data.power_level): [[plane]] / ground balls,
-                                     # [[track]] entries with width, the balls a [[cap]] part's rail pad is on
-                                     # (DDR_VREFOUT, DDR_RZQ ...). Not with small_first = "must". The product's `levels`:
-                                     # per level balls, out, seconds, solves, those at their limit, the largest model.
-                                     # Absent / "two": as before
-    level1 = "pin"                   # (issue 243 round 2, with levels = "three") how level 2 holds a level-1 ball: "pin"
-                                     # its via site and layer, or it is left (named in the product); "site" its layer, any
-                                     # of its via sites (model.LEVEL1_MOVE per ball on another site in the solves with
-                                     # the costs; the placing model and the lanes' guard give it a site of its own)
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
                                      # capacitors.low {"unknown": true}, a failure of its check)
-    least_at_limit = "use"           # (issue 241) the low-priority level's cost solve (`least`: the count fixed, the fewest
-                                     # low-priority vias, then [cost] ring / layer) when it ends at its time limit with a
-                                     # solution: "use" it once the low-priority count solved again with every low-priority
-                                     # ball (and moved plane via) pinned where it put them has a solution with the same
-                                     # number out (the count solution's rules; else discarded as before, the product says
-                                     # why); with no solution in its time it is solved again square by square (2 x 2) from
-                                     # the count solution, the rest pinned, within its limit (model._least_windows); no
-                                     # later call of the BGA is skipped after such a time limit; "discard"
-                                     # (absent: as before, byte for byte) keeps the counted assignment and skips the later
-                                     # calls. The product's solve.low.least_log: every cost solve of the BGA (proven / used
-                                     # at the limit / discarded / skipped, its objective and the count solution's)
-    least_gap = 0.001                # (issue 241, with least_at_limit = "use") that cost solve stops once its relative gap
+    least_gap = 0.001                # (issue 241) the low-priority cost solve (below) stops once its relative gap
                                      # is below this (HiGHS mip_rel_gap; absent: 0, as before); a solution so stopped is
                                      # "within gap, used" after the same check as one at the time limit
     limit = "nodes"                  # (issue 245) "nodes": the same data and code give the same product on every run, on
@@ -154,13 +113,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (as if it found nothing). Classes: NODE_RATE's keys
     least_nodes = 50                 # (issue 241, benchmarks) that cost solve stops after this many branch-and-bound
                                      # nodes too (HiGHS node_limit; a limit independent of the machine's speed). Absent: none
-    unit_nodes = "hard"              # (issue 246, K340) the levels' models (the low-priority level and its later solves,
-                                     # and the high-priority level's solve with the costs; not the low-priority count
-                                     # before the parts, whose L1 balls _pad_crossers gives a via need) know the paths step's rule for
-                                     # a pair unit: no other track arrives at a lattice point of a pair track's lone way
-                                     # (its start node to the meeting node) when that way is taken (model._unit_nodes:
-                                     # per ball and node one row against the node's arrivals). Absent: as before, byte
-                                     # for byte (the paths find the crossing only when laid out: `block`, K288)
     plan = "file"                   # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
@@ -194,6 +146,30 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # matching that every other ball keeps a site; the solves take that as fixed (a
                                      # group whose lane costs a high-priority ball its way out is released: a track like others);
                                      # the geometry step widens as with "must"
+                                     # Always so since issue 259 (the keys of the other ways are refused, data.GONE):
+                                     # the three levels (issue 243): 1. the high-priority balls as the high-priority
+                                     # level solves them, the supply, ground and small-supply vias with them, no
+                                     # back-side part and no lane; of it only the signal balls' via sites and layers
+                                     # are kept; 2. the power level (lanes, the supply and ground vias again, the parts
+                                     # and their back-off) with each level-1 ball's layer held and any of its own via
+                                     # sites (model.LEVEL1_MOVE per ball on another site in the solves with the costs);
+                                     # 3. the low-priority balls. Level 2's balls: data.power_level. Not with small_first
+                                     # = "must". The product's `levels`: per level balls, out, seconds, solves.
+                                     # The low-priority cost solve (`least`: the count fixed, the fewest low-priority
+                                     # vias, then [cost] ring / layer) at its time limit with a solution: used once the
+                                     # low-priority count with every low-priority ball (and moved plane via) pinned
+                                     # there has the same number out (else discarded, the product says why); with none,
+                                     # solved again square by square from the count solution (model._least_windows);
+                                     # no later call skipped; the product's solve.low.least_log lists each (issue 241).
+                                     # The levels' models (not the low-priority count before the parts) know the paths'
+                                     # rule for a pair unit's lone way (model._unit_nodes; issue 246, K340).
+                                     # A block's neck (issue 204 / 213): a via of the net and another net's via that alone
+                                     # pinch its way out below neck never stand together, in every model; judged by ball
+                                     # (a supply ball has its way out when any via it reaches on the pad layer has one:
+                                     # neck.ball_groups; a pinching pair is not kept apart where every ball that may use
+                                     # the site has another corner site shared with a ball of its net); the guard after
+                                     # the solve per ball; the products give both counts. The paths' rounds ban a lost
+                                     # low-priority ball's choice (K323).
     [share]                          # two balls of one plane net on one via
     mode = "auto"                    # "never" | "auto" (only after a pass without sharing left something) | "always"
     balls = 2                        # balls per via
@@ -938,16 +914,13 @@ BEND_TOL = 1.1        # two tracks count as together within this many pitches: a
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
          "small_first": False,                                                          # issue 188
          "route_time": None,                                                            # issue 196 follow-up
-         "pinch": "hard",                                                               # issue 213
-         "neck_by": "via",                                                              # issue 204
          "lanes": "must",                                                               # issue 211
          "lane_choices": 12,                                                            # issue 247 (lanes = "choose")
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
-         "least_at_limit": "discard", "least_nodes": None, "least_gap": None,          # issue 241
+         "least_nodes": None, "least_gap": None,                                       # issue 241
          "unknown": "stop",                                                             # issue 228 (round 4 follow-up)
-         "path_rounds": 2, "path_fix": "ban", "path_window": 3,                         # issue 232 (K323, K324)
-         "unit_nodes": None,                                                            # issue 246 (K340)
+         "path_rounds": 2,                                                              # issue 232 (K323)
          "join_tie": False,                                                             # issue 252
          "engine": "scipy", "engine_nodes": None,                                       # issue 252 (more vias)
          "plane_move": None,                                                            # issue 252 (back-off)
@@ -955,8 +928,16 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
-         "levels": "two", "level1": "pin",              # issue 243: "three" high-priority signals, power, low-priority (data.power_level)
          "limit": "seconds", "node_rate": None}                                         # issue 245
+# Issue 259: the keys of an old way, deleted with it: the present way each names (a fan.toml that writes one: exit 2)
+GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
+        ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\")",
+        ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\", K340)",
+        ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\")",
+        ("solve", "neck_by"): "a block's neck is judged by ball (\"ball\")",
+        ("solve", "pinch"): "a pinching pair of vias is kept apart in every model (\"hard\")",
+        ("solve", "path_fix"): "a ball the paths lost is banned in that choice (\"ban\"; K324)",
+        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1163,7 +1144,7 @@ class Problem:
 
 
 def power_level(B):
-    """Issue 243, [solve] levels = "three": the high-priority balls of level 2 (the power level), from the data: the
+    """Issue 243 (the three levels): the high-priority balls of level 2 (the power level), from the data: the
     balls of the [[plane]] nets and the ground (kind "plane"), the balls of a [[track]] entry with width, and the balls an
     in-field part's rail pad connects to (its entry's `balls`, else every ball of its rail net; a part that returns on a
     plane net (ret) its return net's balls too), a signal or via-only ball among them as well (DDR_VREFOUT, DDR_RZQ,
@@ -1697,6 +1678,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if "small_window_layers" in P.solve:                      # issue 235 step 8: replaced (exit 2 names the new form)
         raise FanError("%s: [solve] small_window_layers is gone: a best-effort small supply's [[bga.<ref>.track]] lists every "
                        "layer it may use (layers) and the one(s) the assignment uses (prefer); the windows use them all" % fan_path)
+    gone = sorted("[%s] %s: %s" % (t, k, why) for (t, k), why in GONE.items() if k in (fan.get(t) or {}))
+    if gone:                                                 # issue 259
+        raise FanError("%s: key(s) of an old way, gone (issue 259; take them out): %s" % (fan_path, "; ".join(gone)))
     for name, d, known in (("solve", P.solve, SOLVE), ("share", P.share, SHARE), ("cost", P.cost, COST)):
         bad = sorted(set(d) - set(known))
         if bad:
@@ -1735,17 +1719,14 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
     if P.solve["lanes"] not in ("must", "all", "choose"):   # issue 211; issue 247: "choose"
         raise FanError("%s: [solve] lanes = %r (\"must\", \"all\" or \"choose\")" % (fan_path, P.solve["lanes"]))
-    if P.solve["lanes"] == "choose" and (P.solve["levels"] != "three" or P.solve["small_first"] != "lanes"):
-        raise FanError("%s: [solve] lanes = \"choose\" belongs to levels = \"three\" with small_first = \"lanes\"" % fan_path)
+    if P.solve["lanes"] == "choose" and P.solve["small_first"] != "lanes":
+        raise FanError("%s: [solve] lanes = \"choose\" belongs to small_first = \"lanes\"" % fan_path)
     lc_ = P.solve["lane_choices"]                            # issue 247
     if isinstance(lc_, bool) or not isinstance(lc_, int) or lc_ < 1:
         raise FanError("%s: [solve] lane_choices = %r (a whole number >= 1)" % (fan_path, lc_))
-    if P.solve["least_at_limit"] not in ("discard", "use"):  # issue 241
-        raise FanError("%s: [solve] least_at_limit = %r (\"discard\" or \"use\")" % (fan_path, P.solve["least_at_limit"]))
     lg_ = P.solve["least_gap"]                               # issue 241
-    if lg_ is not None and (isinstance(lg_, bool) or not isinstance(lg_, (int, float)) or not 0 < lg_ < 1
-                            or P.solve["least_at_limit"] != "use"):
-        raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1, with least_at_limit = \"use\")" % (fan_path, lg_))
+    if lg_ is not None and (isinstance(lg_, bool) or not isinstance(lg_, (int, float)) or not 0 < lg_ < 1):
+        raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1)" % (fan_path, lg_))
     ln_ = P.solve["least_nodes"]                             # issue 241
     if ln_ is not None and (isinstance(ln_, bool) or not isinstance(ln_, int) or ln_ < 1):
         raise FanError("%s: [solve] least_nodes = %r (a whole number >= 1)" % (fan_path, ln_))
@@ -1754,20 +1735,14 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
         raise FanError("%s: [solve] neck_rounds = %r (an integer >= 0: the neck guard's solves after the first)" % (fan_path, nr_))
     if P.solve["plan"] not in (None, "file"):                # issue 204 part two
         raise FanError("%s: [solve] plan = %r (\"file\": fan_plan.toml beside this file, planning.fanout.plan)" % (fan_path, P.solve["plan"]))
-    if P.solve.get("neck_by") not in ("via", "ball"):        # issue 204
-        raise FanError("%s: [solve] neck_by = %r (\"via\" or \"ball\")" % (fan_path, P.solve.get("neck_by")))
     if P.solve["unknown"] not in ("stop", "go"):            # issue 228 (round 4 follow-up)
         raise FanError("%s: [solve] unknown = %r (\"stop\" or \"go\")" % (fan_path, P.solve["unknown"]))
-    if P.solve["path_fix"] not in ("window", "ban"):        # issue 232 (K323, K324): what the paths' rounds do
-        raise FanError("%s: [solve] path_fix = %r (\"window\" or \"ban\")" % (fan_path, P.solve["path_fix"]))
     if not isinstance(P.solve["join_tie"], bool):            # issue 252
         raise FanError("%s: [solve] join_tie = %r (true: two joined balls may each keep a via, tied on the pad layer; "
                        "absent / false: as before)" % (fan_path, P.solve["join_tie"]))
     if P.solve["join_tie"] and P.solve["small_first"] != "lanes":
         raise FanError("%s: [solve] join_tie belongs to small_first = \"lanes\" (the lanes' joins)" % fan_path)
-    if P.solve["unit_nodes"] not in (None, "hard"):         # issue 246 (K340)
-        raise FanError("%s: [solve] unit_nodes = %r (\"hard\"; absent: as before)" % (fan_path, P.solve["unit_nodes"]))
-    for k_, lo_ in (("path_rounds", 0), ("path_window", 1)):
+    for k_, lo_ in (("path_rounds", 0),):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
     for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen", "small_window_lines"):    # issue 235 steps
@@ -1779,15 +1754,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if P.solve["small_window_lines"] and not (P.solve["small_window"] == "C" and P.solve["small_window_frozen"]):
         raise FanError("%s: [solve] small_window_lines = true needs small_window = \"C\" with small_window_frozen = true "
                        "(issue 258)" % fan_path)
-    if P.solve["levels"] not in ("two", "three"):            # issue 243
-        raise FanError("%s: [solve] levels = %r (\"two\" or \"three\")" % (fan_path, P.solve["levels"]))
-    if P.solve["level1"] not in ("pin", "site"):            # issue 243 round 2
-        raise FanError("%s: [solve] level1 = %r (\"pin\" or \"site\")" % (fan_path, P.solve["level1"]))
-    if P.solve["levels"] == "three" and P.solve["small_first"] == "must":
-        raise FanError("%s: [solve] levels = \"three\" with small_first = \"must\": the must level turns the signal balls "
-                       "into pads or via-only balls, so level 1 would not stand (use \"lanes\")" % fan_path)
-    if P.solve["pinch"] not in ("hard", "cost"):            # issue 213
-        raise FanError("%s: [solve] pinch = %r (\"hard\" or \"cost\")" % (fan_path, P.solve["pinch"]))
+    if P.solve["small_first"] == "must":                     # issue 243 (issue 259: the three levels are the only way)
+        raise FanError("%s: [solve] small_first = \"must\": the must level turns the signal balls into pads or via-only "
+                       "balls, so the three levels' level 1 would not stand (use \"lanes\")" % fan_path)
     if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
         raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
                        "placing model's count)" % (fan_path, P.solve["engine"]))
