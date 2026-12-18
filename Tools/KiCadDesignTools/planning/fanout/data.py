@@ -44,7 +44,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # lane leaving from one of them: one more layout of the group beside its joins; the
                                      # second via is a via like any other (its site's cost), worth it where a back-side
                                      # part stands on it (or the lane gets longer). Absent / false: as before
-    engine = "highspy"               # (issue 252) the placing model's count (class parts.count, also with the node limits,
+    engine = "highspy"               # (issue 252) the placing model's count (class parts.count, also with limit = "nodes",
                                      # where scipy's is not solved) by the highspy package (HiGHS 1.16+), stopped at
                                      # engine_nodes (highs.HIGHSPY_NODES, about 15 minutes on the RK3568 copy) so two runs
                                      # give the same answer; run in this Python when it has highspy, else in the one
@@ -94,7 +94,20 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     least_gap = 0.001                # (issue 241) the low-priority cost solve (below) stops once its relative gap
                                      # is below this (HiGHS mip_rel_gap; absent: 0, as before); a solution so stopped is
                                      # "within gap, used" after the same check as one at the time limit
-    node_rate = { "parts.lns" = 30 } # (issue 245) nodes per second of a solve class's limit instead of
+    limit = "nodes"                  # (issue 245) "nodes": the same data and code give the same product on every run, on
+                                     # a busy machine too: every solve stops on HiGHS's node limit instead of the wall
+                                     # clock: its class's rate (node_rate) times the seconds it had (time, cap_time and
+                                     # the model's own limits, as with "seconds"); the time limit is then NODE_SAFETY (6)
+                                     # times those seconds, at least NODE_SAFETY_MIN (300), a safety only (a solve it
+                                     # stops is listed in the product's `limit.safety`: that run may not repeat). Every
+                                     # budget that counted the wall clock (the parts' neighbourhoods, cost windows and
+                                     # back-off, the culprit search, the lanes giving way, the "alone" counts, the paths'
+                                     # route_time, the low-priority cost squares, the lazy rows' rounds) counts nominal
+                                     # seconds: per solve its seconds when it stopped at its node limit, else what such
+                                     # a solve of its class took on the RK3568 copy (NODE_SECS) or its share of its
+                                     # seconds by nodes, the more. The worker runs with PYTHONHASHSEED 0 unless set.
+                                     # Absent / "seconds": the wall clock, as before (byte for byte)
+    node_rate = { "parts.lns" = 30 } # (issue 245, with limit = "nodes") nodes per second of a solve class's limit instead of
                                      # data.NODE_RATE's (measured on the RK3568 copy); a class not listed takes its
                                      # parent's (the name before the last dot), else "other"; 0: the class is not solved
                                      # (as if it found nothing). Classes: NODE_RATE's keys
@@ -150,14 +163,6 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # no later call skipped; the product's solve.low.least_log lists each (issue 241).
                                      # The levels' models (not the low-priority count before the parts) know the paths'
                                      # rule for a pair unit's lone way (model._unit_nodes; issue 246, K340).
-                                     # Every solve stops on HiGHS's node limit (issue 245): its class's rate (node_rate)
-                                     # times the seconds it had (time, cap_time, the model's own limits); the time
-                                     # limit is NODE_SAFETY (6) times those seconds, at least NODE_SAFETY_MIN (300), a
-                                     # safety only (a solve it stops is listed in the product's `limit.safety`: that run
-                                     # may not repeat). Every budget counts nominal seconds (per solve its seconds when it
-                                     # stopped at its node limit, else NODE_SECS or its share by nodes, the more). The
-                                     # worker runs with PYTHONHASHSEED 0 unless set. ([solve] limit, "seconds" the wall
-                                     # clock, went with issue 259.)
                                      # A block's neck (issue 204 / 213): a via of the net and another net's via that alone
                                      # pinch its way out below neck never stand together, in every model; judged by ball
                                      # (a supply ball has its way out when any via it reaches on the pad layer has one:
@@ -923,7 +928,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
          "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
          "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
-         "node_rate": None}                                         # issue 245
+         "limit": "seconds", "node_rate": None}                                         # issue 245
 # Issue 259: the keys of an old way, deleted with it: the present way each names (a fan.toml that writes one: exit 2)
 GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
         ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\")",
@@ -932,9 +937,7 @@ GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
         ("solve", "neck_by"): "a block's neck is judged by ball (\"ball\")",
         ("solve", "pinch"): "a pinching pair of vias is kept apart in every model (\"hard\")",
         ("solve", "path_fix"): "a ball the paths lost is banned in that choice (\"ban\"; K324)",
-        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)",
-        ("solve", "limit"): "every solve stops on a node limit, its class's rate times its seconds (\"nodes\", issue 245); "
-                            "the time keys stay nominal seconds"}
+        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -1766,10 +1769,12 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     en_ = P.solve["engine_nodes"]
     if en_ is not None and (isinstance(en_, bool) or not isinstance(en_, int) or en_ < 1 or P.solve["engine"] != "highspy"):
         raise FanError("%s: [solve] engine_nodes = %r (an integer >= 1, with engine = \"highspy\")" % (fan_path, en_))
-    nr2 = P.solve["node_rate"]                               # issue 245
-    if nr2 is not None and (not isinstance(nr2, dict) or any(
+    if P.solve["limit"] not in ("seconds", "nodes"):          # issue 245
+        raise FanError("%s: [solve] limit = %r (\"seconds\" or \"nodes\")" % (fan_path, P.solve["limit"]))
+    nr2 = P.solve["node_rate"]
+    if nr2 is not None and (not isinstance(nr2, dict) or P.solve["limit"] != "nodes" or any(
             k not in NODE_RATE or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for k, v in nr2.items())):
-        raise FanError("%s: [solve] node_rate = %r ({class = nodes per second of its limit >= 0}; "
+        raise FanError("%s: [solve] node_rate = %r ({class = nodes per second of its limit >= 0}, with limit = \"nodes\"; "
                        "classes %s)" % (fan_path, nr2, " ".join(sorted(NODE_RATE))))
     rt = P.solve["route_time"]                               # issue 196 follow-up
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
@@ -3373,7 +3378,7 @@ def caps_values(P):
     return {k: v for k, v in P.caps.items() if not k.startswith("_") and (k not in CAPS_186 or k in P.caps["_written"])}
 
 
-# Issue 245 (node limits; issue 259: the only way): per solve class (model.Lp's cls, ".step" for a step of it) the nodes per second of
+# Issue 245, [solve] limit = "nodes": per solve class (model.Lp's cls, ".step" for a step of it) the nodes per second of
 # its time limit: a solve stops after round(rate x limit) branch-and-bound nodes (HiGHS node_limit; at least 1, rate 0:
 # not solved). Calibrated on the RK3568 copy (issue 245: the seconds run S0, full_T with least_at_limit = "use", then
 # one correction from the first nodes run N1): the nodes a class reached at its time limit over that limit (parts.lns
@@ -3400,7 +3405,7 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
-NODE_SAFETY = 6.0     # issue 245: the time limit is this many times the seconds a solve had (a safety),
+NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety),
 NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root does not stop at a node limit: K339)
 # Issue 245: per solve class the mean seconds of its solves that ended before their limit on the RK3568 copy (the
 # calibration run S0): what such a solve costs on the virtual clock (model.Lp._charge); not data (only the budgets read

@@ -1,23 +1,24 @@
-"""Regression benchmark for solves that stop on a node limit (issue 245; since issue 259 the only way, [solve] limit
-gone): the same data and code give the same product, run after run, whatever the machine's speed.
+"""Regression benchmark for solves that stop on a node limit (issue 245, [solve] limit = "nodes"): the same data and
+code give the same product, run after run, whatever the machine's speed; absent the wall clock as before.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_nodes.check
 
 The worker is tests/fanout_nodes/case.py (planning.fanout.model, each solve's stopping limit logged). Synthetic array
 (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4): fanout_least's 13 x 13 (ground on every fourth diagonal, every
 other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10]):
-   absent    no node_rate (data.NODE_RATE's rates): the product has `limit`
-   nodes 1/2 node_rate = { other = RATE }: run twice, fan_assign.json and fan_assign.txt the same
+   absent    [solve] limit not written
+   seconds   limit = "seconds": fan_assign.json byte for byte the product of absent (the seconds aside)
+   nodes 1/2 limit = "nodes", node_rate = { other = RATE }: run twice, fan_assign.json and fan_assign.txt the same
              bytes (the seconds aside), none stopped by the time safety (the product's limit.safety empty), the same
              solves stopping alike (these models end in the root)
    parts 1/2 as fanout_caps' "limit", smaller: 20 0201 on a 6 x 6 checkerboard of VA and GND ([caps] solve = "count",
-             cap_time = 5), every placing class at PART_RATE: run twice, the same bytes, at least
+             cap_time = 5), limit = "nodes" with every placing class at PART_RATE: run twice, the same bytes, at least
              one solve stopped by its node limit, none by the time safety
    rate 0    node_rate = { least = 0 }: the cost solve not solved (node limit 0), the counted assignment's squares as
-             with a cost solve that found nothing, the counts those of absent
-   data      [solve] limit (gone, issue 259), node_rate of an unknown class, a negative rate: refused; data.node_rate: a step takes its class's rate, an unknown class "other"'s, a level-1 class
+             with a cost solve that found nothing
+   data      limit = "minutes", node_rate without limit = "nodes", node_rate of an unknown class, a negative rate:
+             refused; data.node_rate: a step takes its class's rate, an unknown class "other"'s, a level-1 class
              ("l1.") its own (l1.cost 0) or its class's
-(Before issue 259 the case "seconds" wrote limit = "seconds", the wall clock: byte for byte the product of absent.)
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import os, re, shutil, sys, tempfile
 
@@ -54,12 +55,12 @@ def main():
     bad, got, U, texts, logs = [], {}, {}, {}, {}
     try:
         assign.WORKER = "Tools.KiCadDesignTools.tests.fanout_nodes.case"
-        nodes = 'node_rate = { other = %s }\n' % RATE
-        prate = 'node_rate = { %s, other = %s }\n' % (", ".join('"%s" = %s' % (c, PART_RATE) for c in PART_CLASSES), RATE)
+        nodes = 'limit = "nodes"\nnode_rate = { other = %s }\n' % RATE
+        prate = 'limit = "nodes"\nnode_rate = { %s, other = %s }\n' % (", ".join('"%s" = %s' % (c, PART_RATE) for c in PART_CLASSES), RATE)
         pfan = ('[solve]\ntime = 60\ncap_time = 5\n%s[caps]\nsolve = "count"\n[bga.U1]\n\n[[bga.U1.cap]]\nrefs = ["C*"]\n') % prate
         cparts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 21)}
-        for name, solve in (("absent", ""), ("nodes1", nodes), ("nodes2", nodes),
-                            ("rate0", 'node_rate = { least = 0 }\n'), ("parts1", None), ("parts2", None)):
+        for name, solve in (("absent", ""), ("seconds", 'limit = "seconds"\n'), ("nodes1", nodes), ("nodes2", nodes),
+                            ("rate0", 'limit = "nodes"\nnode_rate = { least = 0 }\n'), ("parts1", None), ("parts2", None)):
             log = os.path.join(root, name + ".log")
             os.environ["FANOUT_NODES_LOG"] = log
             d = syn.folder(root, name, ROWS, fan(solve), {}) if solve is not None else syn.folder(root, name, CHECKER, pfan, cparts)
@@ -69,8 +70,10 @@ def main():
             U[name] = prod["bga"]["U1"]
             texts[name] = [strip(open(os.path.join(d, f), encoding="utf-8").read()) for f in ("fan_assign.json", "fan_assign.txt")]
             logs[name] = open(log, encoding="utf-8").read().split("\n") if os.path.isfile(log) else []
-        if (U["absent"].get("limit") or {}).get("mode") != "nodes":
-            bad.append("absent: the product's limit %s (want mode nodes)" % U["absent"].get("limit"))
+        if texts["seconds"][0] != texts["absent"][0]:
+            bad.append("seconds: fan_assign.json differs from absent")
+        if "limit" in U["absent"] or "limit" in U["seconds"]:
+            bad.append("absent / seconds: the product has \"limit\"")
         for k, f in enumerate(("fan_assign.json", "fan_assign.txt")):
             if texts["nodes1"][k] != texts["nodes2"][k]:
                 bad.append("nodes: %s differs between the two runs" % f)
@@ -94,14 +97,15 @@ def main():
                                                                     (U["absent"]["totals"]["out"], U["absent"]["totals"].get("low_out"))))
         got["rate0"] = "%s (gain %s)" % (lg.get("status"), (lg.get("objective") or {}).get("gain"))
         refused = 0
-        for name, solve in (("limit", 'limit = "nodes"\n'), ("unknown class", "node_rate = { lns = 1 }\n"),
-                            ("negative", "node_rate = { other = -1 }\n")):
+        for name, solve in (("minutes", 'limit = "minutes"\n'), ("rate without nodes", "node_rate = { other = 1 }\n"),
+                            ("unknown class", 'limit = "nodes"\nnode_rate = { lns = 1 }\n'),
+                            ("negative", 'limit = "nodes"\nnode_rate = { other = -1 }\n')):
             try:
                 data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, fan(solve), {}))
                 bad.append("data: %s accepted" % name)
             except data.FanError:
                 refused += 1
-        P = data.load(syn.folder(root, "lookup", ROWS, fan("node_rate = { parts = 7, other = 3 }\n"), {}))
+        P = data.load(syn.folder(root, "lookup", ROWS, fan('limit = "nodes"\nnode_rate = { parts = 7, other = 3 }\n'), {}))
         look = (data.node_rate(P, "parts.lns"), data.node_rate(P, "parts"), data.node_rate(P, "least.square"),
                 data.node_rate(P, "nothing.such"), data.node_rate(P, "l1.cost"), data.node_rate(P, "l1.count"))
         want = (data.NODE_RATE["parts.lns"], 7.0, data.NODE_RATE["least.square"], 3.0, 0.0, data.NODE_RATE["count"])
@@ -117,7 +121,7 @@ def main():
         for b_ in bad:
             print("  " + b_)
         return 1
-    print("OK fanout_nodes: absent: limit nodes; nodes: %s; parts: %s; rate 0: %s; data %s" % (got["nodes"], got["parts"], got["rate0"], got["data"]))
+    print("OK fanout_nodes: seconds = absent; nodes: %s; parts: %s; rate 0: %s; data %s" % (got["nodes"], got["parts"], got["rate0"], got["data"]))
     return 0
 
 

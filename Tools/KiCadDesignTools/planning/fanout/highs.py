@@ -1,7 +1,7 @@
 """Issue 252, [solve] engine = "highspy": a solve of the placing model's count (class parts.count) by the highspy
 package (HiGHS 1.16 and later) instead of scipy's HiGHS, stopped by a node limit only (HIGHSPY_NODES, [solve]
 engine_nodes), so that two runs give the same answer; its time limit (HIGHSPY_SAFETY) is a safety, as with
-the node limits of every other solve (issue 245).
+[solve] limit = "nodes".
 
 The solve runs in a child process of a Python that has highspy (and numpy): this interpreter when it imports
 highspy, else the one PCB_HIGHSPY_PY names; neither: a FanError that says so. The model goes over in an .npz file
@@ -15,7 +15,7 @@ import numpy as np
 
 HIGHSPY_NODES = 2000      # nodes of a parts.count solve: about 15 minutes of HiGHS 1.16 on the RK3568 copy's placing
                           # model (issue 252: 1952 nodes in 900 s, 4 threads); [solve] engine_nodes overrides it
-HIGHSPY_SECONDS = 900.0   # its nominal seconds (the virtual clock)
+HIGHSPY_SECONDS = 900.0   # its nominal seconds (the virtual clock with [solve] limit = "nodes")
 HIGHSPY_SAFETY = 3600.0   # seconds: the time limit, a safety only (a solve it stops is listed: the run may not repeat)
 GRACE = 30.0              # seconds past the safety before the child is killed
 RESOLVE_SHARE = 0.25      # a lazy round (the parts' clashes found in a solution, added as rows): from that solution less

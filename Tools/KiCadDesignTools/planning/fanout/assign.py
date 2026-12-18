@@ -102,10 +102,11 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     argv += ["--time", str(limit)] if time is not None else []
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
-    # issue 245 (node limits, issue 259: the only way): the same data give the same product: the worker's string hashing
-    # fixed too (set iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
-    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED", "0")}
-    stretch = data.NODE_SAFETY
+    # issue 245, [solve] limit = "nodes": the same data give the same product: the worker's string hashing fixed too (set
+    # iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
+    nodes = P.solve.get("limit") == "nodes"
+    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED", "0")} if nodes else None
+    stretch = data.NODE_SAFETY if nodes else 1.0
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,

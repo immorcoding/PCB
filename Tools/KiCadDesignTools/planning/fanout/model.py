@@ -239,21 +239,20 @@ INF = float("inf")
 SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
 
 
-# issue 245: the virtual clock (the nominal seconds of every solve so far), the solves the time
+# issue 245: the virtual clock ([solve] limit = "nodes": the nominal seconds of every solve so far), the solves the time
 # safety stopped and FANOUT_SOLVE_DUMP's counter live in data: the worker runs this module as __main__ and window.py
 # imports it again, two module objects that must share them
 _VT, SAFETY_HITS, SOLVE_DUMPS = data.VCLOCK, data.SAFETY_HITS, data.SOLVE_DUMPS
 
 
 def nodes_mode(P):
-    """Issue 245: every solve of a problem stops on a node limit, every budget counts nominal seconds (issue 259: the
-    only way; the wall clock only where no problem is given, P None)."""
-    return P is not None
+    """Issue 245: [solve] limit = "nodes" (every solve stops on a node limit, every budget counts nominal seconds)."""
+    return P is not None and (getattr(P, "solve", None) or {}).get("limit") == "nodes"
 
 
 def now(P):
-    """Issue 245: what a loop's time budget reads: the virtual clock, advanced by each solve's nominal seconds
-    (Lp._charge), the same on every run (the wall clock only without a problem, P None)."""
+    """Issue 245: what a loop's time budget reads. [solve] limit absent / "seconds": the wall clock (as before);
+    "nodes": the virtual clock, advanced by each solve's nominal seconds (Lp._charge), the same on every run."""
     return _VT[0] if nodes_mode(P) else time.time()
 
 
@@ -340,7 +339,7 @@ class Lp:
         limit in the presolve of a large model (K172). Default: every solve whose limit is HARD_MIN or more (the
         same solve, only stopped from outside when it overruns). presolve (issue 228): False turns HiGHS's presolve
         off (K285: it called a feasible placing model infeasible).
-        Issue 245 (issue 259: always): the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
+        Issue 245, [solve] limit = "nodes": the solve stops on HiGHS's node limit, its class's rate (data.node_rate,
         nodes per second of the limit) times `limit`; the time limit is data.NODE_SAFETY times `limit` (at least
         data.NODE_SAFETY_MIN), a safety only
         (a solve stopped by it is listed: then the run may not repeat). Its nominal seconds advance the virtual clock
@@ -2253,7 +2252,7 @@ def _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix):
     tries = 0
     tried = set()
     hyp = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
-    t0 = now(M.P)                                            # (issue 245: nominal seconds)
+    t0 = now(M.P)                                            # (issue 245: nominal seconds with [solve] limit = "nodes")
     budget = min(LNS_BUDGET, LNS_FACTOR * limit)            # issue 186: twice the placing model's limit at most
     radius, nfree, wide = LNS_RADIUS, LNS_FREE, False
     while True:
@@ -2503,7 +2502,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         wins = collections.defaultdict(list)
         for k in ch:
             wins[int(math.floor(C.cands[k]["centre"][0] / POLISH_WINDOW)), int(math.floor(C.cands[k]["centre"][1] / POLISH_WINDOW))].append(k)
-        tp = now(P)                                          # (issue 245: nominal seconds)
+        tp = now(P)                                          # (issue 245: nominal seconds with [solve] limit = "nodes")
         for w_ in sorted(wins):
             if now(P) - tp >= min(POLISH_BUDGET, limit):
                 _trace("clock cost windows: %.0f s of %.0f spent" % (now(P) - tp, min(POLISH_BUDGET, limit)))
@@ -2605,7 +2604,7 @@ def _place_lanes(M, P, C, cv, keys, count, hold, best, limit, steps, fixed_solve
             best = (xn, in_)
             return True
         return False
-    t0, tries, passes = now(P), 0, 0                         # (issue 245: nominal seconds)
+    t0, tries, passes = now(P), 0, 0                         # (issue 245: nominal seconds with [solve] limit = "nodes")
     done = set()
     while now(P) - t0 < LANE_LNS_BUDGET:
         passes += 1
@@ -3605,7 +3604,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
 
 
 ROUTE_END = None      # issue 196 follow-up: now() when [solve] route_time runs out (None: no limit); issue 245: the
-ROUTE_P = [None]      # the virtual clock (ROUTE_P: route()'s P, for now())
+ROUTE_P = [None]      # virtual clock with [solve] limit = "nodes" (ROUTE_P: route()'s P, for now())
 
 
 def _route_limit(P):
@@ -5900,7 +5899,7 @@ def _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, l
     cur = {n: (out0.get(n) if (out0.get(n) or {}).get("layer") else None) for n in lows}
     msite = {n: (raw2 or {}).get(n, {}).get("site") or out0[n]["site"] for n in sorted(move)}
     val = _least_value(B, {n: r for n, r in cur.items() if r}, largs, lows)
-    t_end = now(P) + float(limit)                           # (issue 245: nominal seconds)
+    t_end = now(P) + float(limit)                           # (issue 245: nominal seconds with [solve] limit = "nodes")
     cs = sorted({b.c for b in B.balls.values()})
     rs = sorted({b.r for b in B.balls.values()})
     cut = lambda vals, k: vals[min(len(vals) - 1, len(vals) * k // LEAST_WINDOWS)]
@@ -6329,7 +6328,7 @@ def _lanes_give(P, B, lost, test, why, budget=None, key="_lane_gave", at_once=Fa
                 _trace("clock lanes give way: %.0f s spent, %s not tried" % (st["seconds"], X))
             continue
         st["tried"].add(X)
-        t_x, w_x = now(P), time.time()                       # (issue 245: nominal seconds)
+        t_x, w_x = now(P), time.time()                       # (issue 245: nominal seconds with [solve] limit = "nodes")
         saved = copy.deepcopy((fix, R))
         ok = bool(sum(lanes.thin_out(fix, R, g, at, LANE_REACH, [X], why) for g in near)) and test(X)
         if not ok and at_once:                               # issue 247: the low-priority count is dear: all of them at once
@@ -7516,7 +7515,7 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, low, ties
             near.append((2, d, k))
     cand = [k for _, _, k in sorted(near, key=lambda t: (cap_weight(C, t[2]), t))][:CULPRIT_LIST]   # issue 216: lightest first
     tests = 0
-    t0 = now(P)                                              # (issue 245: nominal seconds)
+    t0 = now(P)                                              # (issue 245: nominal seconds with [solve] limit = "nodes")
     lim = min(limit, CULPRIT_LIMIT)
     for size in range(1, min(P.caps["culprits"], len(cand)) + 1):
         for combo in itertools.combinations(cand[:CULPRIT_LIST - (size - 1)], size):
@@ -7929,7 +7928,7 @@ def _take(placed_, pinfo_, fallback):
 
 
 def _lane_give_seconds(P, B):
-    """Issue 249 (fix 1): with lanes = "choose" the seconds (nominal) the lanes' give-way counts have
+    """Issue 249 (fix 1): with lanes = "choose" the seconds (nominal with limit = "nodes") the lanes' give-way counts have
     spent so far: they have their own budgets (LANE_GIVE_HIGH, LANE_GIVE_LOW) and the parts' back-off rounds leave them
     out of theirs (LOCAL_BUDGET / BACKOFF_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
     that up and no parts round ran). Otherwise 0 (as before)."""
@@ -8212,7 +8211,7 @@ def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):
     ones left out), the supply vias held as before (the count only, ALONE_BUDGET for all). -> {type index: how many of
     it fit with no other capacitor, None when not judged}."""
     out = {}
-    t0 = now(P)                                              # (issue 245: nominal seconds)
+    t0 = now(P)                                              # (issue 245: nominal seconds with [solve] limit = "nodes")
     for t_i, T in enumerate(C.types):
         if not T["cands"] or sum(1 for k in chosen if C.cands[k]["type"] == t_i) >= len(T["refs"]):
             continue
@@ -8240,8 +8239,8 @@ def main(argv):
     for ref, B in P.bgas.items():
         h0 = len(SAFETY_HITS)
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
-        out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}    # issue 245: the solves the time safety
-                                                                            # stopped (none: the run repeats)
+        if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the
+            out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}        # run repeats)
     with open(opt("--raw"), "w", encoding="utf-8") as f:
         json.dump({"capacity": "--capacity" in argv, "share_mode": mode, "time": P.solve["time"], "bga": out}, f)
     return 0

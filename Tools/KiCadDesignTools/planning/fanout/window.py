@@ -81,7 +81,7 @@ INF = float("inf")
 # issue 258 ([solve] small_window_lines = true, with "C" frozen): see lines_doc below
 GROW = 3            # lattice points a window's box may grow on each side to hold a track that leaves it and comes back
 WINDOW_BUDGET = 900.0   # nominal seconds for all the windows (the first pass and the lines tried again): the solves'
-                        # nominal seconds (the virtual clock) and MEASURE_S
+                        # nominal seconds (the virtual clock with limit = "nodes", else the wall clock) and MEASURE_S
 MEASURE_S = 25.0    # nominal seconds per trial's geometry measure and cell check (about what one takes on RK3568)
 RETRY_THIN = True   # a line tried again also with a thin start from its via (after the tries at 0.2 all the way);
                     # a line whose thin stretch grows is kept only when its own 0.2 length grows too
@@ -1951,7 +1951,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                 route_attr={k: getattr(model.route, k, None) for k in ("wide", "why", "stuck", "jams", "cut")})  # before (debugging)
     t_all = time.time()
     vt0, nmeas = model.now(P), [0]
-    spent = lambda: model.now(P) - vt0 + MEASURE_S * nmeas[0]       # (issue 245: nominal seconds)
+    spent = lambda: (model.now(P) - vt0 + MEASURE_S * nmeas[0]) if model.nodes_mode(P) else time.time() - t_all
     R = jsonable(record(P, B, copy.deepcopy(raw), got, ties, coupled, rec, kept, level2))
     cur = {"raw": raw, "got": got, "R": R, "m": measure(P2, B.ref, R, caps)}
     first = cur["m"]
