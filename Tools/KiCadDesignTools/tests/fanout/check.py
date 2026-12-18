@@ -138,7 +138,7 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass. Issue 153's per-ring table follows.
 """
-import collections, json, os, shutil, sys, tempfile
+import collections, json, os, re, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry, product
 from Tools.KiCadDesignTools.tests.fanout import planes
@@ -320,10 +320,12 @@ def synthetic(root, bad):
            ("cost", [(1, 18, 0, "cost"), (2, 18, 0, "cost")]))
     if "先数个数：出得去 18 个（已证到上界）" not in txt:
         bad.append("8x8 report: the count-first line is missing")
-    # the same run again: the same file
+    # the same run again: the same file (issue 259: but the `levels` record's wall-clock seconds, which every product
+    # carries now that the three levels are the only way)
+    timeless = lambda t: re.sub(rb'"(seconds|solve_seconds)": [0-9.]+', b"", t)
     first = open(os.path.join(d, "fan_assign.json"), "rb").read()
     assign.run(d, quiet=True)
-    expect("second run identical", open(os.path.join(d, "fan_assign.json"), "rb").read() == first, True)
+    expect("second run identical", timeless(open(os.path.join(d, "fan_assign.json"), "rb").read()) == timeless(first), True)
     # a product that is wrong must fail the product check (the check is not a rubber stamp)
     P = data.load(d)
     for what, edit in (("via on a channel", lambda q: q["bga"]["U1"]["balls"]["C4"]["via"].update(site=[4, 3])),

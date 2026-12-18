@@ -328,3 +328,37 @@ parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + 
 | env variables | 10 | 9 | `PCB_FANOUT_PAIR_FLOW` |
 | `planning/fanout/*.py` lines | 32 484 | ≈ 30 900 (≈ 30 150 with Q1 and Q4) | removed ≈ 1 600 (+ ≈ 750); estimates |
 | `tests/fanout*` lines (py) | 10 867 | ≈ 10 000 (≈ 9 300 with Q1 / Q4) | deleted cases; rewrites roughly even |
+
+## Log
+
+### Batch 1a (2026-12-18; commits 478eb84, 9f7abff and the next)
+
+- Deleted with their old branches: `[solve] levels`, `level1`, `unit_nodes`, `least_at_limit`, `neck_by`, `pinch`,
+  `path_fix`, `path_window` (8 keys; `[solve]` 35 → 27). A fan.toml that writes one: exit 2 from the table `data.GONE`
+  naming the present way (a minimal version; batch 5 completes it).
+- Not mechanical: `small_first = "must"` was refused only with `levels = "three"`; with the three levels the only way it
+  is refused always (the must level makes level 1 impossible; the key's other values go in batch 2). `lanes = "choose"`
+  now needs only `small_first = "lanes"`. `lanes.Planner`'s level-1 "pin" taking (`v1`) and `place`'s fixed level-1
+  variables (`f1v`) went with "pin". `_neck_pairs` lost its `parts` / `soft` arguments. The product fields stay
+  (`levels.1.mode` = "site", `path_rounds[].windows` = [], `window_nodes` = 0, the neck guard's `part` field); the
+  report's line still prints "[solve] levels = "three"" / "level1 = site" (product text, unchanged on purpose).
+- Fixtures: fanout_levels (two / pin / absent cases out; one run, every ball out, parts 2, the record), fanout_least
+  (absent / discard out; use / none / gap checked against the counted assignment `least.before` instead of the absent
+  run), fanout_pairs (guard232: `ban` out, `single` without the window round; nodes246: `off` / `rounds` out), fanout_neck
+  (by-ball case writes no key), fanout_choose (the refusal case "no three" → "no lanes", fan.toml without levels),
+  fanout_nodes (no least_at_limit; its byte comparison also strips the `levels` record's `solve_seconds`, a wall-clock
+  number that every product now carries).
+- `small_first = "must"` refused now: fanout_lanes' case `plain` (must) dropped; fanout_small's `must`, `tight`, `lane`,
+  `empty` (all on a must supply) skipped with a note, to be rewritten or dropped with small_first in batch 2.
+- Every product now carries the `levels` record, whose `seconds` / `solve_seconds` are wall clock: the byte comparisons
+  of two runs strip them (fanout_nodes, fanout_lanes `same`, tests/fanout 8x8 "second run identical"; verified on the
+  8x8: the two runs differ only in `levels.1.seconds` / `solve_seconds`).
+- Lines: `planning/fanout/*.py` 32 484 → 32 353 (−131); `tests/fanout*` 10 867 → 10 804 (−63).
+- Full regress (59 benchmarks): 57 pass after the fixes above; **tests/fanout fails on two items whose expected numbers
+  changed for another reason than "it tested the deleted way" (not re-baselined, reported):**
+  1. `RK3568 cut off at 3 s` (fan_1.toml, `time = 3`, capacity): exit 1, 342 left listed as before, but
+     `solve.status` "optimal" (want "time limit") and the report lacks "到时限". With the three levels level 1 is the
+     cut-off one (nothing found in 3 s); level 2 holds level 1's result (no site, no layer: each level-1 ball barred
+     from every choice) and solves that trivial model to optimality, so the product's status is level 2's.
+  2. `mesh plane_via 30` (planes.py, issue 167): GND vias 4, balls on ties 12, assigned pieces 4 as by hand, but 2
+     diagonal ties instead of the measured 5 (`MESH_WANT["30"]`); the drawn mesh is still one piece of 16.
