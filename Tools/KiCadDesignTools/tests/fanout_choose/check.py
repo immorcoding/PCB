@@ -191,7 +191,7 @@ def main():
         if bad:
             print("FAIL fanout_choose: " + "; ".join(bad))
             return 1
-        print("OK fanout_choose: data refused (no three, lane_choices 0, weight on must); room: W1, W2 laid at 0.2 all the way "
+        print("OK fanout_choose: data refused (no lanes, lane_choices 0, weight on must); room: W1, W2 laid at 0.2 all the way "
               "(%s), both parts, every ball out, no choice without the key; compete: parts held, W1 none, W2 laid (%s), P1 not "
               "wanted: both laid; layer: %d row (the part and the layout through its edge); yield: thinned (not back), then "
               "released, Q1 back, the required lane kept (%d counts); yield2 (issue 249, one by one): %s; yield3 (no lane holds "

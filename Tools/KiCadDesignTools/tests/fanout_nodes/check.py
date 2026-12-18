@@ -44,7 +44,7 @@ def fan(solve=""):
 
 
 def strip(text):
-    return re.sub(r'"(seconds|s|build_s|pair_seconds)": [0-9.]+', "", re.sub(r"[0-9.]+ s\b", "", text))
+    return re.sub(r'"(seconds|s|build_s|pair_seconds|solve_seconds)": [0-9.]+', "", re.sub(r"[0-9.]+ s\b", "", text))
 
 
 def main():
