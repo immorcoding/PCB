@@ -226,11 +226,25 @@ def handover(bad):
     return res
 
 
+def refill_high(bad):
+    """issue 252 (J7): the refill after level 3 laid a small supply's lane (raw: its lane's site); a later level 3 (the
+    cells rounds) starts from raw_high: model._refill_to_high carries the refilled site over, a high-priority ball's
+    entry and an unchanged one stay."""
+    ball = lambda small: types.SimpleNamespace(small=small)
+    B = types.SimpleNamespace(balls={"U22": ball(True), "V21": ball(True), "S1": ball(False)})
+    raw_high = {"U22": {"site": [22, 16], "layer": "L4"}, "V21": {"site": [21, 17], "layer": "L4"}, "S1": {"site": [1, 1], "layer": "L6"}}
+    raw = {"U22": {"site": [22, 17], "layer": "L4"}, "V21": {"site": [21, 17], "layer": "L4"}, "S1": {"site": [2, 2], "layer": "L6"}}
+    got = model._refill_to_high(B, raw, raw_high)
+    if got != ["U22"] or raw_high["U22"] != {"site": [22, 17], "layer": "L4"} or raw_high["S1"]["site"] != [1, 1]:
+        bad.append("refill_high: %s %s" % (got, raw_high))
+    return got
+
+
 def main():
     bad = []
     out = {"compete": compete(bad), "layer": layer(bad), "yield": [list(t) if isinstance(t, tuple) else t for t in yield_(bad)],
            "yield2": yield2(bad), "yield3": yield3(bad), "budget": budget(bad), "choice": choice(bad), "states": states(bad),
-           "handover": handover(bad), "bad": bad}
+           "handover": handover(bad), "refill_high": refill_high(bad), "bad": bad}
     print(json.dumps(out, default=str))
 
 

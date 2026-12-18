@@ -4712,6 +4712,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
             levels["3"] = dict({"balls": level2["of"], "out": level2["out"], "seconds": round(time.time() - t3, 1)}, **_tally(i3))
         if P.solve.get("lanes") == "choose" and getattr(B, "_refill_ctx", None):     # issue 251: the refill once after it
             level2["refill"] = _refill3(P, B, raw, rec, kept, limit, level2.get("ties", rec.get("ties", [])))
+            _refill_to_high(B, raw, raw_high)
     if levels is not None:
         i4 = len(SOLVES)
     ties = rec.get("ties", [])
@@ -4719,6 +4720,28 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
+    return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf,
+                        i4 if levels is not None else None)
+
+
+def _refill_to_high(B, raw, raw_high):
+    """Issue 252: the small supplies the refill after level 3 laid (their site, layer and joins in raw now) the same in
+    the high-priority result a later level 3 starts from (the cells rounds' low_level): else that one puts the ball back
+    on its old site while the plan keeps the refill's lane (J7: U22 at (22, 16) with its lane from (22, 17), the
+    product's paths found no start angle). -> the balls changed."""
+    out = []
+    for n, r_ in raw.items():
+        if n in B.balls and B.balls[n].small and r_ is not None and r_ != raw_high.get(n):
+            raw_high[n] = dict(r_)
+            out.append(n)
+    return out
+
+
+def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4=None):
+    """_solve_bga from its paths on (split off at the dump "route", issue 252: a replay from that dump runs this same
+    code): the paths, the cells rounds (level 3 again from raw_high), the path rounds, the small supplies' windows, the
+    record. -> _solve_bga's result."""
+    low_level = lambda: _low_level(P, B, raw_high, rec, kept, limit)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2, raw_high=raw_high, limit=limit)
     got = route(P, B, raw, ties, coupled)
     # issue 220 (round 3): a cell the paths could not draw at the soft price (route.stuck) where the paths then dropped

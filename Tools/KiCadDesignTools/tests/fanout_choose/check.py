@@ -15,6 +15,9 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one); with
             plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before); the
             product's record lists no lane released (every one came back: the rebuilt record, not the old one)
+   refill_high issue 252 (J7): the refill after level 3 laid U22's lane from (22, 17) while raw_high kept (22, 16);
+            the cells rounds' level 3 put it back there and the product found no start angle: model._refill_to_high
+            carries the refilled small supplies' sites into raw_high (others unchanged)
    one_more issue 252, [caps] one_more (one_more.py, patched from the test side): the placing one part short, the
             question asked with the best-effort lanes as choices again (J5: fixed as the first placing laid them, the
             short part had no room), the part placed again (1 -> 2)
