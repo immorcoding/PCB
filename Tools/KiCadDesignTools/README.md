@@ -161,7 +161,7 @@ the state before the windows) unless its own 0.2 grows as much, else the window 
 length in the box held; with the key the geometry step lets a small supply's thin stretch run on to the end of its
 straight run (a width change on a straight moved the 0.2 lane off the via there, a 45 degree jog of about 0.07 mm,
 shorter than any piece may be: `short`; at a bend the corner takes the change); all windows share
-`WINDOW_BUDGET` nominal seconds (the virtual clock with `limit = "nodes"` plus `MEASURE_S` per measure). The product's
+`WINDOW_BUDGET` nominal seconds (the virtual clock plus `MEASURE_S` per measure). The product's
 `small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
 body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
@@ -294,7 +294,7 @@ at balls without a via of their own first. `[caps] large = { from = "4.7u", reac
 of that capacitance and up (its footprint's value: `planning.bga_dump` records `value`) is a type of its own; on a
 net with more vias it gets candidates past the normal reach up to `reach` (`caps._make_large`, `parts.enumerate_type`'s
 `R_min`; "loose", `reach_max` for step 2 and the exact check) that stand on a more via only. `[solve] engine =
-"highspy"`: the placing model's count (class parts.count, solved also with limit = "nodes") by the highspy package in
+"highspy"`: the placing model's count (class parts.count, solved also with the node limits) by the highspy package in
 a child process (`planning/fanout/highs.py`: this Python when it has highspy, else `PCB_HIGHSPY_PY`; the worker keeps
 its scipy), stopped at `engine_nodes` (HIGHSPY_NODES 2000, about 15 minutes on the RK3568 copy) so that two runs agree;
 its lazy rounds start from the last point less its clashes with a quarter of the nodes (RESOLVE_SHARE, at most
@@ -346,7 +346,7 @@ the count solution, a point of the model, reaches it); no later call is skipped 
 the gain, the check, the squares). RK3568 copy (K336): low-priority vias 125 -> 112, in rings 1-2 20 -> 3, on L4 35 ->
 27, counts, parts and products as without; `[solve] least_nodes` (HiGHS's node limit) is for benchmarks. Benchmark
 `tests/fanout_least` (a worker that reports the cost solves at their time limit, without a solution, or within the gap).
-Issue 245, `[solve] limit = "nodes"` (absent / `"seconds"`: the wall clock, byte for byte as before): the same data and
+Issue 245 (since issue 259 the only way, `[solve] limit` refused; the time keys stay nominal seconds): the same data and
 code give the same product run after run, on a busy machine too. Every solve stops on HiGHS's node limit: its class
 (`model.Lp`'s `cls`: `parts.lns`, `least`, `route` ...; the trace line names it) has a rate, nodes per second of the
 seconds the code gives it (`data.NODE_RATE`, calibrated on the RK3568 copy; `[solve] node_rate = { class = rate }`

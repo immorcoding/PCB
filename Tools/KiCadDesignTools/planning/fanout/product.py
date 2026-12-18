@@ -56,7 +56,7 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     and the steps / notches closed), totals "block_pieces" {"<layer> <net>": pieces},
     "blocks_closed" (issue 196 follow-up, with a [[block]] of issue 196): {"edges": {layer: lattice edges no track may
     take, in or beside a block}, "open": [{"net", "layer", "pinned"}] the blocks left open for a ball pinned to their
-    layer}, "limit" (issue 245, with [solve] limit = "nodes"): {"mode": "nodes", "safety": [{"class", "limit", "seconds",
+    layer}, "limit" (issue 245, every run): {"mode": "nodes", "safety": [{"class", "limit", "seconds",
     "nodes"}] the solves the time safety stopped (empty: the same data give the same product)}, "route_cut" (issue 196
     follow-up, with [solve] route_time): [{"layer", "what": "rounds" (the rounds that
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
@@ -951,7 +951,7 @@ def _build_bga(P, B, R):
                                       "via_pairs": sum(1 for r in pr_ if r.get("vias") and r["vias"][0] and r["vias"][1])}
     if "route_cut" in R:                                     # issue 196 follow-up: what [solve] route_time cut off
         D["route_cut"] = R["route_cut"]
-    if "limit" in R:                                         # issue 245: [solve] limit = "nodes", the time safety's hits
+    if "limit" in R:                                         # issue 245: the node limits, the time safety's hits
         D["limit"] = R["limit"]
     if "neck_rounds" in R:                                   # issue 213: the neck guard's rounds
         D["neck_rounds"] = R["neck_rounds"]
