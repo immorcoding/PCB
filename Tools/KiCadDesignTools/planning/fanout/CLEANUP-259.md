@@ -1,0 +1,304 @@
+# Issue 259, step 0: inventory of the fan-out keys (working file, removed in the last batch)
+
+Base `origin/integration/fanout-tools` 8a7fce1, branch `tools/259-cleanup`. No code changed in this step.
+
+- "J8" = the reference run on 8a7fce1 (64 / 64 parts, every ball out). Its `fan.toml`, `fan_plan.toml`, products
+  (`fan_assign.json` / `.txt`, `fan_geom.json` / `.txt`), `fan_assign.log` and `run.log` are copied outside the repo to
+  `E:\Projects\claude_workspace\PCB-issue259-baseline\` (the "before" run of the ticket).
+- Readers were found by an AST scan of every `P.solve` / `P.caps` / `P.geometry` / `P.share` / `P.pairs` / `P.cost`
+  subscript, `.get()`, `in` test and local alias (`cp = P.caps` ...) in `Tools/KiCadDesignTools/**.py`, then by hand for
+  the indirect ones (`getattr(P, "solve", None)`, attributes set from a key such as `B.neck_by`, `B._fix1["mode"]`,
+  `B.ext_empty`, `nodes_mode()`). `data.py:load` / `_caps_table` / `_bga` (the checks) read every key and are not repeated
+  per row. Line numbers are 8a7fce1's.
+- Fixtures: grep of the key and its old values over `tests/fanout*` (Python that writes the fan.toml text, the stored
+  `rk3568/fan.toml` copies, and Python that sets `P.solve[...]` / `P.caps[...]` directly). "del" = the case tests only the
+  old way and goes; "rewrite" = it must be kept and changed to the present way (or re-baselined).
+- Line estimates are estimates (± 50 %): code removed in `planning/fanout/*.py` incl. the `data.py` checks and the
+  `data.py` docstring lines of the key; fixtures counted apart.
+- Classes: **判断** keep, per-board judgement · **定论** fixed, old branch and key deleted · **调试** kept for debugging.
+- "new default" follows the ticket's default-flip rule (the J8 value); a "?" marks the rows where that rule is in doubt
+  (board data rather than a way of working, see question Q2).
+
+## 1. `[solve]` (35 keys; also the refused `small_window_layers`)
+
+| key | allowed values | default now | J8 | class | new default | functions that read it | fixtures | est. lines | note / doubt |
+|---|---|---|---|---|---|---|---|---|---|
+| `seed` | int | 1 | 1 | 判断 (ticket) | 1 | model: `_place_count`, `_place_lanes`, `_route_layer`, `_small_solve`, `assign`, `place`; window: `diagnose`, `solve` | caps/parts232.py, choose/units.py, the two `rk3568/fan.toml` | 0 | K338: HiGHS 1.2 ignores seed and threads; in fact a no-op (could be 调试) |
+| `threads` | 1..4 | 4 | 4 | 判断 | 4 | same as `seed` | same as `seed` | 0 | see `seed` |
+| `time` | s | 300 | 360 | 判断 | 360 | assign.run; model: `_route_limit`, `main`; `data.cap_time` (cap) | nearly all solving fixtures write `time = 60` | 0 | |
+| `prove` | count / all | count | count | 调试 (ticket batch 4: delete?) | count | model.assign (gap) | fanout/check.py, caps/check.py, the rk3568 copies | 2 if deleted | **disagree**: "all" is not an old way (prove the costs too), 1 line of code; keep |
+| `cap_time` | s > 0 / absent | None (→ min(time, 120)) | 90 | 判断 | 90 | data.cap_time (callers: model `_caps*`, `_lanes_first`, `_one_more` ...); data.load | caps/check.py, nodes/check.py | 0 | |
+| `small_first` | false, true, after_count, guided, must, lanes | false | lanes | 定论 | (key deleted; lanes) | check.check_bga; data: `_bga` (`B.ext_empty`), `_track_entries`; geometry.`_draw_bga`; model: `_high.one`, `_low_more`, `_low_room`, `_low_tail`, `_route_layer`, `assign`; indirectly every reader of `b.small` / `B.small_first` / `B._small` | small/check.py (404 lines: true / after_count / guided / must cases: del, the geometry cases row/thin/exit/join/balls: rewrite to lanes), lanes/check.py `plain` (must: del), levels/check.py `must` refusal (del), retry/probe.py, tie, choose, more, window, prefer (write lanes: rewrite to absent) | ≈ 520 (small level: `_small_rows` 43, `_small_layer` 75, `_lane_z` 8, `_small_solve` 70, `_small_paths` 28, `small_keys` 4 (already unused), `lane_weights` 11, `small_fix` 30, `_guided` 55, `_must_level` 58, `_high.one` branches ≈ 45, `assign` smode / small_tight ≈ 60, `_route_layer` ≈ 15, data ≈ 25, docstring ≈ 30) | **entangled**: with only "lanes", a `[[track]]` `wide = "unit"` entry (issue 178) can no longer be written (refused with small_first) → the whole issue-178 machinery is dead (`_wide` 48, `b.unit` in 6 files ≈ 300, `[cost] thin`, fanout_wide 252 lines + its rk3568 copy). Not in the ticket: Q4. `B.ext_empty` (data.ext_side) becomes true for every BGA: a behaviour change for fixtures without lanes |
+| `route_time` | s > 0 / absent | None | 300 | 判断 | 300 | model: `_after_route`, `route`; window.record | wide/check.py `budget` | 0 | |
+| `pinch` | hard / cost | hard | (hard) | 定论 | (key deleted; hard) | model: `_neck_pairs` (via `B._pinch`), `place`, `solve_bga` | none | ≈ 35 (`_neck_pairs` soft / parts / fixed / must, `place` branch, `NECK_SOFT`, `solve_bga` part filter, the guard's `part` field, docstring 7) | |
+| `neck_by` | via / ball | via | ball | 定论 | (key deleted; ball) | neck: `blocks` (sets `B.neck_by`), `pinches`, `apply`, `geometry_item`, `check_item`; model.`_neck_low` | neck/check.py case 10 (ball); cases 1–9 and `guard` run on the default "via" → rewrite / re-check | ≈ 25 (+ docstring 8) | `neck.judge` must still give the per-via numbers: the products record both counts (`power`, check item `neck`) |
+| `lanes` | must / all / choose | must | choose | 定论 | (key deleted; choose) | lanes.Planner: `__init__`, `_result` (product `scope`); model: `_solve_bga`, `_low_level`, `low_batch`, `_lanes_give`, `_lanes_first`, `_low_count`, `_low_count1`, `_lane_give_seconds`, `_caps_loop`; window.solve | choose/check.py (`absent` cases: del), choose/units.py, choose/one_more.py | ≈ 60 (guards made unconditional, `lanes == "all"` in `_lanes_first`, data check) | the non-choose branches of `_lanes_give` (≈ 35) and `low_batch` stay as fallbacks where `B._lane_layouts` / the lane record is absent (no part, no best-effort group): not deletable. Product field `lanes.scope` becomes constant: keep it |
+| `lane_choices` | int ≥ 1 | 12 | (12) | 调试 | 12 | model.`_lanes_first` | choose/check.py (refusal) | 0 | |
+| `plan` | absent / file | None | file | **判断** (ticket: 定论) | ? (Q5) | data.load (+ `_plan_file`, `_with_plan`) | plan/check.py `file`; check/check.py, geom/prefs.py, more/units.py, retry/probe.py, fanout/planes.py | 0 | **disagree**: absent is the only way for a board without `[[supply]]` (no fan_plan.toml), and `planning.fanout.plan` itself loads with `use_plan=False`; deleting it, or flipping the default to "file", makes every fixture without a fan_plan.toml fail |
+| `neck_rounds` | int ≥ 0 | 3 | (3) | 调试 | 3 | model.solve_bga | neck/check.py | 0 | |
+| `least_at_limit` | discard / use | discard | use | 定论 | (key deleted; use) | assign.run (timeout); model: `_low_tail` (2), `assign` | least/check.py `absent` / `discard` (del), nodes/check.py (writes use) | ≈ 15 (+ docstring 10) | |
+| `least_nodes` | int ≥ 1 / absent | None | – | 调试 | None | model.assign | least/check.py (refusal) | 0 | benchmarks only |
+| `least_gap` | 0 < x < 1 / absent | None | – | 调试 | None | model: `assign`, `_low_tail` | least/check.py `gap` | 0 | its check "only with use" goes with `least_at_limit` |
+| `unknown` | stop / go | stop | go | **调试** (ticket: decide) | go | model: `_pair_guard`, `_low_count1` (2), `_low_soft` (sets and restores it) | retry/check.py + probe.py (stop / go / limited_stop), pairs/guard232.py (sets `P.solve["unknown"]`), pairs/check.py | 0 (≈ 15 if deleted) | "stop" is a fail-fast guard of three solves (FanError, exit 2) – useful while tuning; with the flip, retry's `stop` cases must write `unknown = "stop"` |
+| `path_rounds` | int ≥ 0 | 2 | (2) | 调试 | 2 | model.`_path_rounds` | pairs/guard232.py, nodes246.py (set directly) | 0 | |
+| `path_fix` | window / ban | ban | (ban) | 定论 (not in ticket) | (key deleted; ban) | model.`_path_rounds`; `B._int_win` in `_flows`, `assign`; `_window` | pairs/guard232.py (window case: del) | ≈ 40 | K324: "window" did not help, default stayed ban |
+| `path_window` | int ≥ 1 | 3 | (3) | 定论 (with path_fix) | (deleted) | model.`_path_rounds` | none | (in path_fix) | |
+| `unit_nodes` | absent / hard | None | hard | 定论 | (key deleted; hard) | model.assign (`nodes_on`) | pairs/nodes246.py (None case: del; sets `P.solve` directly) | ≈ 5 (+ docstring 7) | the `pre` exception (no rows in the count before the parts) stays |
+| `join_tie` | bool | false | (false) | **调试 or 判断** (ticket: delete if unused) | false | data: `_bga` (`tie_joins`), load; via `B.tie_joins`: lanes.tie_layouts, `_tie_in`, model.assign / route, product, geometry | tie/check.py `tie`, `data` | ≈ 120 if deleted (est.) | **flag**: J8 does not use it, but it is an independent option (the official boards' V17 + V18 tie, K346), not an old way: Q3 |
+| `engine` | scipy / highspy | scipy | (scipy) | 判断 | scipy | model.`_place_count` (2) | more/check.py `engine` | 0 | with limit = nodes the class parts.count has rate 0: J8's placing count is "not solved" with scipy |
+| `engine_nodes` | int ≥ 1 / absent | None | – | 判断 / 调试 | None | model.Lp.`_solve1` | more/check.py | 0 | |
+| `plane_move` | absent / all | None | all | 定论 | (key deleted; all) | model: `_plane_move`, `low_batch` (2), `_low_count1` | more/units.py (sets `P.solve`), more/check.py, choose/check.py `plane` | ≈ 15 | **entangled** with `lanes_back` (both in `low_batch` / `_low_count1` / `B._count_ref`): same batch (the ticket has them in 2 and 4) |
+| `lanes_back` | absent / count | None | count | 定论 | (key deleted; count) | model.`low_batch` (2) | choose/check.py `batch` (del), `back` (keep) | ≈ 8 | **disagree** on scope: the old batch-1 solve is still the fallback when `_count_holds` says no or the count was not strict; only the switch goes, not "the old batch 1 and its swap pass" |
+| `small_window` | false / A / B / C | false | C | 定论 | (key deleted; C) | model.`_after_route`; window.run_all (variant) | window/check.py `current`, `B`, `A` (del or rewrite to C), case.py | ≈ 120 (window.py variants A / B and the non-frozen relay; est.) | product `small_window.variant` / `paths` become constant: keep the fields |
+| `small_window_hold` | bool | true | false | 定论 | (deleted; false) | window.solve | none | ≈ 5 | |
+| `small_window_thin` | bool | false | (false) | 定论? (not in ticket) | (deleted; false) | window.solve | none | ≈ 5 | issue 258's retry with a thin start passes its own `thin` and stays; the key itself is a step-7 trial; low doubt |
+| `small_window_frozen` | bool | true | true | 定论 | (deleted; true) | window: `solve`, `run_all` | none (default) | ≈ 40 (the "whole field laid again" relay) | |
+| `small_window_lines` | bool | false | true | 定论 | (deleted; true) | window: `solve`, `run_all` (sets P2); geometry: `draw_bga`, `_draw_bga.attempt` (via getattr) | window/case.py `leave_return` (sets it) | ≈ 30 | geometry reads it too: the geometry step's own behaviour flips |
+| `levels` | two / three | two | three | 定论 | (key deleted; three) | model.`_solve_bga` (+ `B._fix1` read by `cost_bound`, `place`, `assign`); data.power_level | levels/check.py `two`, `absent` (del), `data` (rewrite), choose/check.py | ≈ 15 | |
+| `level1` | pin / site | pin | site | 定论 | (key deleted; site) | model.`_solve_bga`; `B._fix1["mode"]` in `cost_bound`, `place`, `assign` | levels/check.py `three` (pin: del), `site` | ≈ 20 | |
+| `limit` | seconds / nodes | seconds | nodes | 定论 | (key deleted; nodes) | assign.run (hash seed, timeout); model.`nodes_mode` → `now` (≈ 22 callers), `Lp._solve1`, `main`; window.run_all | nodes/check.py `absent`, `seconds` (del), `data`; least/check.py; caps/check.py `limit`; **every fixture that solves depends on the default "seconds"** | ≈ 25 (+ docstring 13) | the riskiest flip: see R1 |
+| `node_rate` | {class: rate ≥ 0} | None | – | 调试 | None | data.node_rate (`Lp._solve1`) | nodes/check.py | 0 | its "only with limit = nodes" check goes |
+| *(refused)* `small_window_layers` | – | – | – | – | – | data.load (exit 2) | prefer/check.py | – | moves into the batch-5 table of deleted keys |
+| *(new, reserved)* via-in-pad | corner / pad | – | – | 判断 | corner | data.load only | new refusal case | +10 | see section 9 |
+
+## 2. `[caps]` (44 keys)
+
+| key | allowed values | default now | J8 | class | new default | functions that read it | fixtures | est. lines | note / doubt |
+|---|---|---|---|---|---|---|---|---|---|
+| `stub_max` | mm / {rail, ground} | 1.0 (0.4 with part_gap) | (→ reach 0.8) | 判断 | as now | caps.build; data `_bga` (`within`), `_caps_table` (alias of reach_supply) | caps/check.py, caps rk3568 | 0 | |
+| `stub_width` | mm | 0.254 | (0.254) | 判断 | 0.254 | caps: `build`, `build.make`; product.cap_records | caps rk3568 | 0 | |
+| `in_pad` | bool | true | (true) | 判断 | true | caps: `_make_two`, `build.make` | the rk3568 copies | 0 | back-side parts' via in their pad (≠ the reserved ball via-in-pad) |
+| `angles` | list / table | [0, 45, 90, 135] | [0, 90] | 判断 | [0, 90] | data.cap_angles (caps `make`, parts) | caps/check.py `diag` and many cases write it | 0 | fixtures that rely on the default 4 turns: re-check |
+| `per_via` | {rail, ground} | {1, 2} | {2, 3} | 判断 | {2, 3} ? | caps: `build`, `pairs`; check.caps_item; model: `_blockers`, `_place_caps`, `_rail_shared`, `cap_result`; window.solve | many write it | 0 | board fact (official boards) |
+| `signal_rings` | int ≥ 0 | 4 | (4) | 判断 | 4 | caps: `_cost`, `_judge`; check.caps_item; product.`_report_caps` | caps/check.py | 0 | |
+| `rounds` | int ≥ 0 | 3 | 8 | 调试 | 8 | model: `_caps`, `_caps_loop` | caps/check.py, pairs (guard232, nodes246) | 0 | |
+| `prune` | {pair, rail, ground} | {2, 6, 2} | – | 调试 / 定论 with Q1 | as now | caps.build (`make`, `widen`) | none | ≈ 10 | read only by the one-step model (no part_gap); goes with it if Q1 = delete |
+| `solve` | one / count | one | count | 定论 | (key deleted; count) | model: `place` (2), `_caps` (overlap) | caps/check.py issue-76 cases (default "one": del or rewrite), fanout/check.py, planes.py, most fixtures write count | ≈ 30 | |
+| `backoff` | overlap / path / local | None (local with count) | (local) | 定论 | (key deleted; local) | model: `_caps`, `_caps_diag`, `_caps_loop` (record) | caps/check.py `path` cases (del), parts232.py | ≈ 115 (`_caps` overlap ≈ 100, path ≈ 15) | product `capacitors.backoff` becomes constant: keep the field |
+| `culprits` | int ≥ 1 | 3 | (3) | **调试** (ticket: delete) | 3 | model.`_culprit` | caps/check.py | 0 | **disagree**: "local" (J8) calls `_culprit` too; not only the old path's |
+| `per_via_free` | {rail, ground} | = per_via | {1, 3} | 判断 | {1, 3} ? | model: `_place_caps`, `_rail_shared` | none | 0 | |
+| `rings` | cost / ban | cost | (cost) | 定论 | (deleted; cost) | caps: `_make_two.one`, `build.make` | the rk3568 copies (cost) | ≈ 6 | low doubt: "ban" is an independent option, tiny |
+| `gap` | mm / table | None (= part_gap) | (0.30 via part_gap) | 判断 | as now | caps: `_make_two.one`, `build`, `build.make`; check.caps_item; model: `_caps`, `_caps_path`, `_place_count`; product.cap_records | many | 0 | |
+| `clear` | mm | None | 5.2 | 判断 | None ? (board data) | data.`_bga`; product.cap_records | caps/check.py | 0 | RK3568's own number |
+| `pair` | bool | false | true | 判断 | true | caps.pairs; product.cap_records | caps/check.py and others | 0 | needs gap and per_via ground ≥ 2 |
+| `weight` | {package: n} | None | {"0603" = 2} | 调试 | {"0603" = 2} ? | caps.build; data.weight_of | caps/check.py, parts232, choose | 0 | |
+| `first` | bool | false | (false) | 定论 | (deleted; false) | model.`_lanes_first` (2) | small/check.py (4), others only in docstrings | ≈ 25 (incl. `KEEP_BONUS` use) | |
+| `diagonal` | {angles, packages} | None | – | 定论? (not in ticket) | (deleted) | data.cap_diag (caps one-step `make`); model.`_caps` → `_caps_diag` (41) | caps/check.py issue-220 cases (`jam220`, `yield220`) | ≈ 70 | issue 220's 45° parts in the one-step model; the two-step model has `diagonal_sites`; goes with Q1 |
+| `part_gap` | mm | None | 0.30 | 判断 | 0.30 ? (Q1) | caps.build; check.caps_item; data `_cap_parts`, `_caps_table`; product.cap_records | caps (parts229/232, check), more, tie | 0 / ≈ 350 with Q1 | the brief says "part_gap 0.28 is the user's"; J8 writes **0.30** (issue 232 close-out, two solder-mask bridges at 0.280); fixtures write 0.28. Absent = the whole one-step model (Q1) |
+| `far` | {package: n} | None | {3, 2, 1} | 调试 | J8's ? | data.far_of (caps `make`) | fanout/check.py, caps, yield220 | 0 | |
+| `cands_max` | int ≥ 1 | None (parts.CANDS_MAX 60) | 120 | **调试** (ticket: delete if old-only) | 120 | caps.build (dead branch, see note); parts.options | none written | 0 | **disagree**: J8 does not set prune_by, so cands_max / grounds_max are what J8 uses. Note: `caps.build`'s `elif C.exact:` (issue 229 without two_step, `cap_cands` 30 lines) is already unreachable (two_step is set whenever exact): delete as dead code |
+| `reach_supply` | mm > 0 | None (0.8) | (0.8) | 判断 | 0.8 | parts.options | caps, parts232, more | 0 | |
+| `reach_ground` | mm > 0 | None (1.3) | (1.3) | 判断 | 1.3 | parts.options | parts232 | 0 | |
+| `nudge` | mm ≥ 0 | None (half the grid) | – | 调试 | None | parts.options | caps, parts232 | 0 | |
+| `grounds_max` | int ≥ 1 | None (parts.GROUNDS_MAX) | – | **调试** (ticket: delete if old-only) | None | parts.options | none | 0 | **disagree**, as cands_max |
+| `rounds_max` | int ≥ 1 | None | – | 调试 | None | parts.options | parts232 | 0 | |
+| `weights` | {supply, ground, diag, diag_off} | None | – | 调试 | None | parts.options | none | 0 | |
+| `diagonal_sites` | true / false / diagonal | true | (true) | 定论 | (deleted; true) | parts.options (2) | none | ≈ 8 | |
+| `order` | size / far / table | size | (size) | 定论 for "far"; **flag** the table | size | caps.`_make_two` | fanout/check.py `order` is [[group]]'s (not this); tie/check.py table case | ≈ 8 ("far") | the table form (issue 252) is an independent option J8 does not use: Q3 |
+| `crt_margin` | mm ≥ 0 | 0.0005 | (0.0005) | 调试 (not in ticket) | 0.0005 | caps.build | none | 0 | a rule margin |
+| `ground_sectors` | bool | true | (true) | 定论 | (deleted; true) | parts.options | none | ≈ 10 | |
+| `spacing` | body / courtyard | body | (body) | 定论 | (deleted; body) | caps.`_keep_box` | geom/check.py, geom/prefs.py (check what they write) | ≈ 10 | |
+| `body_gap` | mm ≥ 0 | 0.30 | (0.30) | 判断 | 0.30 | caps.`_keep_box` | none | 0 | the user's number: stays |
+| `best_effort` | cost / ban | cost | **ban** | 定论 | (deleted; **ban**) | model.backoff_action (callers `_caps_loop`, parts232.py) | caps/check.py, parts232.py (cost cases: del) | ≈ 25 (penalty path, `BEST_EFFORT_PEN`) | the ticket's 现值 is J8's "ban": this deletes the **current default** "cost" |
+| `backoff_free` | near / none | near | (near) | 定论 | (deleted; near) | model.backoff_hold | parts232.py (sets `P.caps` directly; none case: del) | ≈ 3 | |
+| `backoff_radius` | pitches > 0 | 2.5 | (2.5) | 调试 (not in ticket) | 2.5 | model.backoff_hold | parts232.py | 0 | |
+| `prune_by` | absent / combo | None | **absent** | **flag** (ticket: 定论 combo) | absent ? | parts.options; caps.`_make_two` | tie/check.py `combo`, `data` | ≈ 60 if combo deleted | **disagree**: J8 does not write it, so the reference is the old pruning (cands_max / grounds_max); "combo" is the unused one (issue 252, K346): Q3 |
+| `per_part` | int ≥ 1 | None (parts.PER_PART 60) | – | with prune_by | None | parts.options | tie/check.py | 0 | |
+| `more_vias` | bool | false | true | 判断 | true | caps.build; data `_bga` (`B.no_floor`); model: `_after_route`, `assign`, `place`, `route`; window.solve | more/check.py (off cases: write false), window/case.py (sets it) | 0 | flips `[[plane]]` without ratio to "no via count" |
+| `large` | {from, reach} | None | (commented out) | 定论 (ticket, K349) | (deleted) | caps `_make_large`, `build.make`; data `_cap_parts` | more/check.py `large` (del) | ≈ 40 | not an old way, an option that did not help |
+| `corner_rows` | bool | false | (false) | 调试 (ticket) | false | model.place | none | 0 | `one_more` turns the corner rows on inside its own question regardless |
+| `one_more` | bool | false | true | 定论 (fixed on, key deleted) or 调试 off switch: Q6 | (on) | model `_caps_path` (2) (+ `place(one_more=)`, `_place_count`) | choose/one_more.py, more/one_more.py (set `P.caps`), more/check.py, choose/check.py | ≈ 4 | forced on, every caps fixture with a short type runs the extra question (time; results to re-check) |
+| `body` | {package: [l, w]} | None (caps.BODY) | – | 判断 | None | caps.`_keep_box` | none | 0 | |
+
+## 3. `[geometry]`, `[[bga.<ref>.plane]]`, `[share]`, `[pairs]`
+
+| key | allowed values | default now | J8 | class | new default | functions that read it | fixtures | est. lines | note / doubt |
+|---|---|---|---|---|---|---|---|---|---|
+| `[geometry] space` | mm > 0 | None | 0.1016 | 判断 | 0.1016 ? | data `_bga` → `B.space` (geometry, `_track_entries` k) | caps/geom rk3568, geom/check.py, prefs.py | 0 | the official boards' gap: board data? (Q2) |
+| `[geometry] lane_shift` | 0..0.05 | 0.005 | – | 调试 | 0.005 | data `_bga` → `B.lane_shift` (geometry) | none | 0 | |
+| `[geometry] fill` | absent / last | None | last | 定论 | (deleted; last) | geometry.`_draw_bga` (via getattr); check.check_bga (2); fill.overlay (`drawn`) | fill/check.py `last` + the cases on the old order (rewrite), neck/check.py | ≈ 30 | |
+| `[[plane]] nets` | patterns | – | ["GND"], 5 supplies | 判断 (data) | – | data `_bga` → `B.planes`, `b.policy` | many | 0 | |
+| `[[plane]] ratio` | ≥ 1 | 1.0 | (not written) | **判断** (ticket: delete the floor "if no longer used") | 1.0 | data `_bga` (`B.no_floor` with more_vias); model (`_policy`, place / assign floors); product report | fanout/*.toml, caps rk3568, check/check.py | 0 | **disagree**: written, it is still the handbook's 1-per-1.5 rule; not an old way |
+| `[[plane]] per_via` | ≥ 1 | 1 | 4, 4 | 判断 | 1 | data `_bga`; model, geometry, check | many | 0 | |
+| `[[plane]] reach` | 0..2 | 0 | 1, 1 | 判断 | 0 | data `_bga` (ties, diag) | many | 0 | |
+| `[[plane]] mesh` | false / true / lattice | false | lattice | 判断 | false | data `_bga`; geometry (`_lattice`, mesh pass); check | fill, planes.py, geom, neck | 0 | mesh = true (issue 161's orthogonal "井") is superseded on the RK3568 by lattice; old way or a per-board choice? (low priority, not in ticket) |
+| `[[plane]] link` | bool | false | true | 判断 | false | data; geometry | geom | 0 | |
+| `[[plane]] thin` | list / false | [] | list / false | 判断 | [] | data; geometry `_lattice` | geom/lattice.py | 0 | |
+| `[[plane]] fill` | bool / N | false | true | 判断 | false | data; fill.py; geometry | fill/check.py | 0 | |
+| `[share] mode` | never / auto / always | auto | never | 判断 | never ? | assign.run; model.main (2 passes) | many (fanout/*.toml, rk3568 copies, choose, geom, least, levels, neck ...) | 0 | the RK3568's handbook rule (Q2); flipping it changes every fixture's pass count |
+| `[share] balls` | ≥ 2 | 2 | (2) | 判断 | 2 | model.`_high` | many (the grep hit is mostly the word "balls") | 0 | |
+| `[share] max` | int / absent | None | – | 判断 | None | model.assign; product.verify | geom, prefs, tie | 0 | |
+| `[pairs] join` | mm > 0 | 1.0 | 1.0 | 判断 | 1.0 | data `_bga` (`B.join`); product.report | many | 0 | |
+| `[pairs] uncoupled` | mm > 0 | 1.0 | 1.67 | 判断 | 1.67 ? | model: `assign`, `_route_layer`, `why_split` | check, geom/pairs, pairs, the rk3568 copies | 0 | measured on the official boards for this SoC: board data (Q2) |
+
+## 4. `[cost]` (not classified, as asked)
+
+Every one of the 25 keys has a reader at 8a7fce1 (`model.cost_bound` and the rest); none is unread now.
+Unread **after** the batches: `small_tight` (only small_first = "must": `assign`, `_route_layer`) – delete with batch 2;
+`thin` (only `[[track]] wide = "unit"`) – goes if Q4 = delete. Still read after: `lane_site` (lanes.Planner,
+plan.Planner), `joined` (lanes), `cap` (`_place_caps`). J8 writes six `[cost]` values that the default-flip rule would
+also flip if it applies to `[cost]`: `cap_share` 100, `ring_out` 0.5, `plane_via` 30, `tie_gain` 0.2, `layer` { L4 = 1 }
+(a layer name of this board), `ring` [10, 10] (Q2).
+
+## 5. The other tables the loader reads (board data, all 判断 unless noted; no default flip)
+
+| table | keys (allowed) | read by | note |
+|---|---|---|---|
+| top level | `geo` | data.load | an unknown top-level table is not refused today (only noted) |
+| `[bga.<ref>]` | `layers`, `sides`, `via` ("through" only), `wide`, `bone`, `tie`, `stub`, `pair_gap`, `pair_width`, `track_min`, `unconnected` (skip / low), `outward`, `empty_sites`, `corridor_sites`, `corridor_len`, `unused`; refused: `width`, `clearance`, `via_size` (OLD_KEYS), `[[pair]]` | data.`_bga` → B attributes (geometry, model, check) | J8 does not write `empty_sites` (false) – with small_first = lanes `B.ext_empty` gives ext_side anyway |
+| `[[bga.<ref>.track]]` | `nets`, `balls`, `layers`, `width`, `wide` (unit), `exit_width`, `join`, `thin`, `settle`, `exit_from`, `beside`, `must`, `prefer`, `weight` | data `_track_entries`, `_small_entry` → Ball (`small`, `unit`, `thin` ...) | **`wide` = "unit" dies with small_first** (Q4); `join = true` (issue 178 form) too |
+| `[[bga.<ref>.plane]]` | section 3 (+ `mesh`, `link`, `thin`, `fill`) | data `_bga` | |
+| `[[bga.<ref>.channel]]` | `from`, `to`, `mode` (closed / avoid / one_side), `net` | data `_bga`; neck.one_side | J8 none (corridors found from the footprint) |
+| `[[bga.<ref>.block]]` | `net`, `rect`, `rects`, `poly`, `outline`, `holes`, `margin`, `layer`, `gap`, `neck`, `vias`, `yield` | neck.blocks | J8: from fan_plan.toml |
+| `[[bga.<ref>.reserve]]` | `net`, `rect` | data `_bga` | J8: from fan_plan.toml |
+| `[[bga.<ref>.via_only]]` | `nets` | data `_bga` | |
+| `[[bga.<ref>.cap]]` | `refs`, `balls`, `within`, `signal` | data `_bga`, `_cap_parts` | |
+| `[[bga.<ref>.supply]]` | `net`, `exit`, `neck`, `gap` | data `_supplies` (plan.py only) | |
+| `[bga.<ref>.low]` | `nets`, `netclasses`, `balls` | data `_low` | |
+| `[[group]]` | `name`, `bga`, `nets`, `layers`, `sides`, `target`, `order`, `peer`, `swap`; refused `spare` | data `_bga` | |
+| `[[pin]]` | `bga`, `balls`, `nets`, `rings`, `layer`, `site` | data `_bga` | |
+| `[reference.<ref>]` | `boards`, `edge_vias`, `ring1_blocked`, `track_gap`, `tol`, `rings`, `planes` (vias, pieces, largest, on_lattice, ortho, thin_mm, block_centres), `caps` (placed, in_pad, touch, stub, pad_via), `small` (in_field, exit, share, edge04) | data `_reference` → check / product reports | compared only, never fails |
+| fan_plan.toml `[bga.<ref>]` | `block`, `reserve` | data `_with_plan` | |
+
+## 6. Environment variables the fan-out code reads
+
+| variable | read in | class | note |
+|---|---|---|---|
+| `PCB_SOLVER_PY` | assign.solver_python | 判断 (machine) | also copper/supply_check |
+| `PCB_HIGHSPY_PY` | highs.py | 判断 (with engine = highspy) | |
+| `PYTHONHASHSEED` | assign.run (set to 0 for the worker with limit = nodes) | keep | becomes unconditional with the limit flip |
+| `FANOUT_TRACE` | model (`_trace`, `Lp._solve1`, main) | 调试 | |
+| `FANOUT_SOLVE_DUMP`, `FANOUT_SOLVE_DUMP_CLASS` | model (`Lp._solve1`, `assign`) | 调试 | replays |
+| `PCB_FANOUT_DUMP`, `PCB_FANOUT_DUMP_STOP` | model.`_dump` | 调试 | replays (the J8 `dump/` folder) |
+| `FANOUT_REPAIR_TRACE` | repair.py (4) | 调试 | |
+| `PCB_FANOUT_PAIR_FLOW` | model (`PAIR_FLOW`, `unit_key`) | 定论 (not in ticket) | "class" = issue 160's first build, kept "for a measurement" (issue 164); ≈ 4 lines. Low doubt |
+
+## 7. Disagreements with the ticket's rough sort
+
+1. `prune_by`: the ticket keeps "combo" and deletes the old pruning; **J8 does not write prune_by**, so the reference
+   is the old pruning (`cands_max` = 120, `grounds_max`); "combo" is the unused option. `cands_max` and `grounds_max`
+   stay (调试).
+2. `culprits`: not only the old back-off's – "local" calls `_culprit` too. Stays (调试).
+3. `plan`: absent is not an old way – it is the only way for a board without `[[supply]]`, and the planner itself loads
+   without the plan. Stays (判断); its default question is Q5.
+4. `lanes_back`: only the switch goes; the "old batch 1" stays as the fallback of the present way.
+5. `plane_move` belongs with `lanes_back` (batch 2), not batch 4: the same functions and the same `B._count_ref`.
+6. `prove` (batch 4): "all" is not an old way and costs one line; keep (调试).
+7. `[[plane]] ratio` (batch 4): written, it is the handbook's rule; keep (判断).
+8. `unknown`: keep both values (调试), "stop" is a fail-fast guard; default flips to "go".
+9. `join_tie`, `order` table: not used by J8 but independent options, not old ways (Q3).
+10. `best_effort`: the ticket's "现值" is J8's "ban", which deletes the present **default** "cost" – fine by the rule,
+    said so it is not a surprise.
+11. Not in the ticket, proposed 定论: `path_fix` / `path_window` (K324), `small_window_thin`, `[caps] diagonal`
+    (issue 220, with Q1), `PCB_FANOUT_PAIR_FLOW`, the dead `elif C.exact:` branch of `caps.build` (`cap_cands`).
+12. Not in the ticket, entangled: `small_first` → `[[track]] wide = "unit"` (issue 178) and `[cost] thin` (Q4);
+    `[caps] part_gap` default → the whole one-step capacitor model with `prune`, `diagonal` (Q1).
+13. The skeleton and demo templates have **no fan.toml** today (only comments in `templates/skeleton/board.toml`):
+    batch 5 has nothing to trim there; the ticket's "skeleton fan.toml keeps only board data" means writing one.
+
+### Questions for the main session (the classifications I am least sure of)
+
+- **Q1 `[caps] part_gap` absent.** Without part_gap the capacitors use the one-step model of issues 76 / 186
+  (`caps.build.make`'s enumeration ≈ 270 lines, `prune`, `[caps] diagonal` / `_caps_diag`); J8 uses the two-step model
+  (issue 232). Flipping part_gap's default to J8's 0.30 makes the one-step model unreachable – it is the old way, but most
+  capacitor fixtures (caps/check.py's issue-76 / 186 / 220 cases, blocks, levels, choose, nodes `parts`, pairs) run on it.
+  Delete it (≈ 400 lines, large fixture rewrite), or keep part_gap without a default (one-step = 调试)? And which number
+  is the user's: 0.28 (the brief, the fixtures, the docstring) or 0.30 (J8)?
+- **Q2 settings versus board data.** The flip rule gives `clear` 5.2, `per_via` {2, 3}, `per_via_free`, `weight`, `far`,
+  `[geometry] space` 0.1016, `[pairs] uncoupled` 1.67, `[share] mode` "never" and `[cost] layer` { L4 = 1 } (a layer
+  name) RK3568's numbers as tool defaults. Which of these are board data (no default; listed in the skeleton fan.toml)
+  rather than a way of working? Does the flip apply to `[cost]` at all?
+- **Q3 independent options J8 does not use**: `[solve] join_tie`, `[caps] prune_by = "combo"` (+ `per_part`), `[caps]
+  order` as a table. Per the brief they are not deleted for being unused; the ticket deletes join_tie if unused and
+  keeps combo as the decided way. Keep as 调试 (my proposal), or delete?
+- **Q4 `[[track]] wide = "unit"` (issue 178).** Unreachable once small_first is only "lanes" (≈ 350 lines, fanout_wide
+  and its rk3568 copy, `[cost] thin`). Delete in batch 2 (my proposal: it is the old way the small supplies' level
+  replaced), or keep small_first = false as a "no small level" debugging value?
+- **Q5 `[solve] plan`**: default absent (no fan_plan.toml read) or "file" with a way to say "no plan" for a board
+  without `[[supply]]`? Deleting absent is not possible without a behaviour change.
+- **Q6 `[caps] one_more`**: fixed on with the key deleted (the ticket), or kept as an off switch (调试: it costs time on
+  every run where a type is short)?
+- Lower doubt, said for completeness: `unknown` kept (调试), `prove` kept, `small_window_thin` deleted, `rings = "ban"`
+  deleted, `[[plane]] mesh = true` left alone, `PCB_FANOUT_PAIR_FLOW` deleted.
+
+## 8. Proposed batches (corrected)
+
+| batch | keys | fixtures | est. lines (code + doc) | est. hours (edit + full regress) |
+|---|---|---|---|---|
+| 1a order and levels | `levels`, `level1`, `unit_nodes`, `least_at_limit`, `neck_by`, `pinch`, `path_fix` + `path_window` | levels (two / pin / absent: del; data: rewrite), least (absent / discard: del), pairs/nodes246 (None: del), pairs/guard232 (window: del), neck (cases on per-via: re-check / rewrite) | ≈ 230 | 2 + 1 |
+| 1b limit | `limit` (+ `node_rate`'s check, `PYTHONHASHSEED` unconditional) | nodes (absent / seconds: del; data: rewrite); **every solving fixture re-baselined** (R1) | ≈ 40 | 2 + 2 (two full regresses: before / after, to tell a path change from a fault) |
+| 2 small supplies | `small_first` (+ `[cost] small_tight`), `lanes`, `small_window` + `_hold`, `_thin`, `_frozen`, `_lines`, `lanes_back` + `plane_move`; Q3 `join_tie`; Q4 `wide = "unit"` (+ `[cost] thin`) | small (most cases: del; geometry cases: rewrite to lanes), lanes `plain` (del), window (A / B / current: del or rewrite), choose (absent / batch: del), more/units, prefer, tie, levels; with Q4: wide (whole, 252 lines + rk3568 copy), small `unit` refusal | ≈ 950; + ≈ 350 with Q4 | 5–6 + 1 |
+| 3 back-side parts | `[caps]` `solve`, `backoff`, `rings`, `first`, `spacing`, `diagonal_sites`, `ground_sectors`, `best_effort`, `backoff_free`, `large`, `one_more` (+ addition a); dead `cap_cands` branch; Q1 one-step model (`prune`, `diagonal`); Q3 `prune_by` / `order` table | caps (issue-76 "one" / overlap / path cases: del; parts232 cost / none: del), more `large` (del), the one_more fixtures (assert the new record); with Q1: most of caps/check.py (1099 lines), blocks, levels, choose, nodes `parts`, pairs rewritten to part_gap | ≈ 330; + ≈ 400 with Q1 | 3–4 (+ 4 with Q1) + 1 |
+| 4 fill and odds | `[geometry] fill`, `PCB_FANOUT_PAIR_FLOW`; addition b (progress lines) | fill (old-order cases: rewrite), neck | ≈ 45 | 1 + 1 |
+| 5 close | the table of deleted keys (exit 2 naming the present way; absorbs `small_window_layers`, OLD_KEYS, `[[pair]]`, `spare`, `unconnected = "plan"`), the reserved via-in-pad key, `CAPS_186` / `caps_values`, `data.py` docstring, README fan-out part (≈ 60 lines name deleted keys), `docs/tools.md` (pointers only: K-items are history), the remaining default flips (Q2), skeleton note, regress check "manual table = code defaults" | a refusal case per deleted key (one table-driven check) | − ≈ 150 docstring, + ≈ 60 | 2–3 + 1 + the "after" full run 2 |
+
+Order: 1a before 2 (the data checks `lanes = "choose"` ⇒ levels three / small_first lanes overlap); 1b on its own so
+that its re-baselining is not mixed with deletions.
+
+## 9. Two additions and the reserved key (plan only)
+
+**(a) the `one_more` record reaches the product.** `B._one_more` (the rows of `_one_more`: R, round, kept / left,
+rows asked) is set in `model._caps_path` and read by nothing. Plan: reset `B._one_more = None` with the other per-BGA
+fields in `_solve_bga` (1 line); in `_caps_loop`'s record (`rec = {...}`, ≈ line 8177) add `"one_more"` when set (2);
+`model.cap_result` copies it beside `backoff` (≈ line 5364, 2); `product.cap_records` adds it to the copied keys (≈ line
+1163, 1) and `_report_caps` prints one line per question (≈ 4); the rows made JSON-able (`window.jsonable` exists) (1).
+≈ 11 lines; the two one_more fixtures assert it (+ 4 each). Batch 3. The product gains a field: J8's product has none.
+
+**(b) the assignment keeps its progress lines.** The worker's stdout and stderr are merged (`heavy.run(...,
+stdout=PIPE, stderr=STDOUT)`) into `said`, which `assign.run` reads only on failure. Plan: on success write `said` to
+`<out>/fan_assign.progress.log` beside `fan_assign.log` (≈ 4 lines in `assign.run` after the products are written, + 2
+docstring lines). Note: `fan_assign.log` is "not for commit" by the docstring but not in `.gitignore`; the new file is
+the same kind. Streaming the lines live would change `heavy.run`'s use: not proposed. Batch 4.
+
+**Reserved via-in-pad key.** Proposed name: `[bga.<ref>] via_at = "corner" | "pad"` (per BGA, beside the existing
+`via = "through"`, the via's kind; a board may put only one BGA's vias in the pads). The ticket's `[solve] ball_via` is
+possible too, but **`ball_via` is already a word of the copper tools' sites file** (`copper/bga_power.py`
+`self.ball_via`, `copper/copper_table.py`, `analysis/route_table.py` `[[route.table.ball_via]]`: ball → its via site),
+so it would mean two things. Neither name collides with `[caps] in_pad` (bool, the back-side parts' vias in their pads)
+or any fan.toml key. Check and error: in `data._bga` next to the `via != "through"` refusal (with `via_at`) or in
+`data.load` next to the other `[solve]` checks (with `ball_via`): `"pad"` → `FanError("... via_at = \"pad\" (the via
+in the ball's pad, no dog-bone; plated over, POFV) is not supported yet (issue 259) – not [caps] in_pad, the back-side
+parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + one refusal case in a fixture. Batch 5.
+
+## 10. Risks
+
+- **R1 limit flip**: every fixture that solves runs on node limits afterwards (and the classes with rate 0 –
+  `parts.count`, `parts.cost`, `least`, `l1.cost` – are not solved at all with scipy). Their expected numbers may move;
+  this cannot be pinned by writing the old value (it is deleted). Re-baseline with a full regress before and after.
+- **R2 the defaults flip all at once**: levels three, lanes choose, small_first lanes, unit_nodes hard, least use,
+  more_vias, pair, angles [0, 90], rounds 8, share never, one_more on … move every fixture's path. A fixture that
+  compares "absent" with "old written" inverts. The ticket's "write the tested value explicitly" works only for kept keys.
+- **R3 products that echo settings**: `capacitors.values` (`data.caps_values`) lists the `[caps]` keys **written** in
+  fan.toml – J8's lists `best_effort`, `one_more`, `solve` …; a cleaned fan.toml writes fewer, so the "same product" check
+  of the last batch must exclude or redefine that field (a record change: ask). Fields that become constant
+  (`small_window.variant` / `paths`, `limit.mode`, `capacitors.backoff`, `small_first.level.lanes.scope`, the `levels`
+  record) should stay so that the before / after products compare byte for byte.
+- **R4 shared helpers**: `_neck_pairs` (pinch) serves every model; `neck.judge` must keep the per-via counts the
+  products record; `small_name` (route, window) and `_small_joins` (`_refill3`) stay while the other small-level helpers
+  go; `small_keys` is already unused; `_low_soft` writes `P.solve["unknown"]` (keep with `unknown`).
+- **R5 fallbacks inside the present way**: the old batch-1 solve (`low_batch`) and the non-choose branch of
+  `_lanes_give` are reached by the present way when its preconditions fail – only their switches go.
+- **R6 `B.ext_empty`** becomes true for every BGA (ext_side) once small_first is gone: fixtures with empty positions but
+  no lanes change.
+- **R7 fixtures that set keys in Python**, not in TOML: pairs/guard232.py (`unknown`, `path_rounds`, `path_fix`),
+  pairs/nodes246.py (`unit_nodes`, `path_rounds`), caps/parts232.py (`P.caps = {"backoff_free" ...}`),
+  window/case.py (`more_vias`, `small_window_lines`), more/units.py (`plane_move`), the two one_more.py (`one_more`).
+- **R8 the data checks are linked**: lanes choose ⇒ levels three and small_first lanes; join_tie ⇒ lanes; least_gap ⇒
+  use; small_window_lines ⇒ C and frozen; per_part ⇒ combo; large ⇒ more_vias; diagonal ⇒ local / path; backoff path
+  ⇒ count. Each goes with the batch of the key it names.
+- **R9 `geometry` reads `[solve] small_window_lines`** (two places): the geometry step changes with batch 2.
+- **R10 docs/tools.md**: its K-items are history; add pointers, do not rewrite them.
+
+## 11. Totals
+
+| | now | after (this proposal) | note |
+|---|---|---|---|
+| `[solve]` keys | 35 | 17 + 1 reserved | 18 deleted (incl. `small_window_thin`, `path_fix`, `path_window`) |
+| `[caps]` keys | 44 | 33 (31 with Q1) | 11 deleted; + `prune`, `diagonal` with Q1; `prune_by` / `per_part` / `order` per Q3 |
+| `[geometry]` keys | 3 | 2 | `fill` |
+| `[[plane]]` keys | 8 | 8 | |
+| `[share]` / `[pairs]` keys | 3 / 2 | 3 / 2 | |
+| `[cost]` keys | 25 | 24 (23 with Q4) | `small_tight`; `thin` with Q4 |
+| env variables | 10 | 9 | `PCB_FANOUT_PAIR_FLOW` |
+| `planning/fanout/*.py` lines | 32 484 | ≈ 30 900 (≈ 30 150 with Q1 and Q4) | removed ≈ 1 600 (+ ≈ 750); estimates |
+| `tests/fanout*` lines (py) | 10 867 | ≈ 10 000 (≈ 9 300 with Q1 / Q4) | deleted cases; rewrites roughly even |
