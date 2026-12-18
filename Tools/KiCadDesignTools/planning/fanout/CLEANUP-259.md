@@ -417,3 +417,6 @@ different board loses solves that end proven within seconds (the table above is 
 f0238ae (nothing of it kept: its other changes were comment tidies tied to the key). `limit` and `node_rate` are 判断,
 default unchanged ("seconds"); a board writes `limit = "nodes"` once its rates are calibrated. How rate-0 classes behave
 is a separate ticket.
+
+After the revert (f0238ae): fanout, fanout_caps, fanout_choose, fanout_geom, fanout_least, fanout_levels, fanout_pairs and
+fanout_nodes: 8 benchmarks, 0 failed, their expectations as after batch 1a.
