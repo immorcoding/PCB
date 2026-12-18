@@ -326,8 +326,8 @@ class Planner:
         self.shut = {}
         self.groups = self._groups()
         self.group_of = {n: g for g in self.groups for n in g["balls"]}
-        # the groups laid here: the required ones (issue 247: the best-effort ones get layouts chosen with the parts)
-        self.todo = [g for g in self.groups if g["must"]]
+        # [solve] lanes: the groups laid ("must": the required ones; the others stay tracks like any other, and keep a way)
+        self.todo = [g for g in self.groups if g["must"] or P.solve.get("lanes", "must") == "all"]
         from Tools.KiCadDesignTools.planning.fanout import neck
         self.pinch_t = collections.defaultdict(set)          # site -> the nets whose way out a via there pinches
         for (net_, s_), ts in neck.pinches(B).items():
@@ -1036,7 +1036,7 @@ class Planner:
         share = lambda a: round(a[0] / a[1], 4) if a[1] else None
         both = [mm["must"][0] + mm["best"][0], mm["must"][1] + mm["best"][1]]
         record = {"groups": groups, "tracks": tracks, "balls": sum(len(g["balls"]) for g in self.todo), "planned": len(fix["balls"]),
-                  "scope": "choose",                     # (issue 259: [solve] lanes, the only way; the field kept)
+                  "scope": self.P.solve.get("lanes", "must"),
                   "free": sorted((list(s) for s in fix["free"]), key=lambda s: (len(s), s)),
                   "share": {"must": share(mm["must"]), "best": share(mm["best"]), "all": share(both)},
                   "mm": {"must": [round(x, 3) for x in mm["must"]], "best": [round(x, 3) for x in mm["best"]]},

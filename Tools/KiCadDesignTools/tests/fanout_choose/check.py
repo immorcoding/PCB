@@ -1,18 +1,20 @@
-"""Regression benchmark for issue 247 (stage 2 of issue 242, lanes "choose"; since issue 259 the only way): the best-effort small
+"""Regression benchmark for issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"`): the best-effort small
 supplies' lanes chosen in level 2's placing model with the back-side parts (lanes.choices, model.place /
 _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball before a part (model._lanes_give).
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_choose.check
 
-   data     [solve] lanes (gone, issue 259), lane_choices = 0, weight on a required entry: refused (exit 2)
+   data     lanes = "choose" without small_first = "lanes" refused, lane_choices = 0 refused, weight on a required entry
+            refused (exit 2)
    room     a synthetic array (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4 signal and the parts' side): VS a
             required small supply, W1 and W2 best-effort ones (0.2 on L4) inside the field, two 0201 parts on VA:
-            both laid (a layout taken, at class width all the way), both parts placed, every ball out, the product
-            check clean (before issue 259 also: without the key, lanes = "must", no group has a choice)
-   back     issue 252 (lanes_back "count", plane_move "all"; since issue 259 always): a low-priority ball LX beside W1
-            ([bga.U1.low]): level 3 from the count's own assignment, the lanes put back with its number held: exit 0,
-            LX out, the record's mode "back", its first question a lane full (a local one); the product's record lists
-            no lane released (every one came back). (Before issue 259 compared with batch 1, the keys absent.)
+            with lanes = "choose" both laid (a layout taken, at class width all the way), both parts placed, every ball
+            out, the product check clean; without the key no group has a choice
+   back     issue 252, [solve] lanes_back = "count": a low-priority ball LX beside W1 ([bga.U1.low]): level 3 from
+            the count's own assignment, the lanes put back with its number held: the same balls out and lanes laid as
+            batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one); with
+            plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before); the
+            product's record lists no lane released (every one came back: the rebuilt record, not the old one)
    refill_high issue 252 (J7): the refill after level 3 laid U22's lane from (22, 17) while raw_high kept (22, 16);
             the cells rounds' level 3 put it back there and the product found no start angle: model._refill_to_high
             carries the refilled small supplies' sites into raw_high (others unchanged)
@@ -66,7 +68,7 @@ BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = %s' % json.dumps(["VA",
 
 
 def fan(solve, weight=""):
-    return ('[solve]\ntime = 60\n%s[caps]\nsolve = "count"\n'
+    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\n'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.track]]\nnets = ["VS"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n%s'
             '[[bga.U1.track]]\nnets = %s\nlayers = ["L4"]\nwidth = 0.2\n'
@@ -74,53 +76,67 @@ def fan(solve, weight=""):
 
 
 def room(root, bad):
-    for name, solve, w in (("lanes", 'lanes = "choose"\n', ""), ("choices 0", "lane_choices = 0\n", ""),
-                           ("weight on must", "", "weight = 2.0\n")):
+    for name, solve, w in (("no lanes", 'lanes = "choose"\n', ""), ("choices 0", 'lanes = "choose"\nlane_choices = 0\n', ""),
+                           ("weight on must", 'lanes = "choose"\n', "weight = 2.0\n")):
         text = fan(solve, w)
+        if name == "no lanes":
+            text = text.replace('small_first = "lanes"\n', "")
         try:
             data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, text, PARTS, board=BOARD))
             bad.append("data: %s accepted" % name)
         except data.FanError:
             pass
-    d = syn.folder(root, "choose", ROWS, fan(""), PARTS, board=BOARD)
-    code, prod, problems = assign.run(d, quiet=True)
-    U = prod["bga"]["U1"]
-    R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
-    c = {"code": code, "problems": problems, "out": U["totals"]["out"], "left": list(U["left"]),
-         "parts": (U.get("capacitors") or {}).get("totals", {}).get("placed"),
-         "groups": {"+".join(g["balls"]): g for g in R.get("groups", [])}}
+    got = {}
+    for mode, solve in (("absent", ""), ("choose", 'lanes = "choose"\n')):
+        d = syn.folder(root, mode, ROWS, fan(solve), PARTS, board=BOARD)
+        code, prod, problems = assign.run(d, quiet=True)
+        U = prod["bga"]["U1"]
+        R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
+        got[mode] = {"code": code, "problems": problems, "out": U["totals"]["out"], "left": list(U["left"]),
+                     "parts": (U.get("capacitors") or {}).get("totals", {}).get("placed"),
+                     "groups": {"+".join(g["balls"]): g for g in R.get("groups", [])}}
+    a, c = got["absent"], got["choose"]
+    if any("choice" in g for g in a["groups"].values()):
+        bad.append("room absent: a group with a choice")
     if c["code"] != 0 or c["problems"]:
         bad.append("room choose: exit %d %s" % (c["code"], c["problems"][:3]))
     laid = {g: x for g, x in c["groups"].items() if x.get("choice") is not None}
     if set(laid) != {"C4", "D4"} or not all(all(ln["wide"]) for x in laid.values() for ln in x["lanes"]):
         bad.append("room: laid %s" % {g: (x.get("choice"), [ln["wide"] for ln in x["lanes"]]) for g, x in c["groups"].items()})
-    if c["parts"] != 2 or c["left"]:
-        bad.append("room: parts %s, out %s, left %s" % (c["parts"], c["out"], c["left"]))
+    if c["parts"] != 2 or c["left"] or c["out"] != a["out"]:
+        bad.append("room: parts %s, out %s, left %s (without the key out %s)" % (c["parts"], c["out"], c["left"], a["out"]))
     return {g: x["lanes"][0]["layer"] + " " + ",".join(map(str, x["lanes"][0]["site"])) for g, x in laid.items()}
 
 
 def back(root, bad):
-    """issue 252 (lanes_back "count" and plane_move "all", since issue 259 always): a low-priority ball LX (C5,
-    [bga.U1.low]) beside W1: level 3 from the count's own assignment, the lanes put back with its number held; the
-    record's mode "back" and its first question a lane full, no lane released, LX out. (Before issue 259 the same
-    balls out and lanes laid as batch 1, the keys absent, was checked against a run without them.)"""
+    """issue 252, [solve] lanes_back = "count": a low-priority ball LX (C5, [bga.U1.low]) beside W1: level 3 from the
+    count's own assignment, the lanes put back with its number held; the same balls out as batch 1 (the key absent), the
+    lanes laid as there, the record's mode "back" and its first question a lane full."""
     got = {}
-    text = fan("") + '[bga.U1.low]\nnets = ["LX"]\n'
-    d = syn.folder(root, "back_back", ROWS_BACK, text, PARTS, board=BOARD)
-    code, prod, problems = assign.run(d, quiet=True)
-    U = prod["bga"]["U1"]
-    R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
-    rs = (R.get("low_restore") or [{}])[-1]
-    b = got["back"] = {"code": code, "problems": problems[:3], "out": U["totals"]["out"], "left": sorted(U["left"]),
-                       "low": (U.get("solve") or {}).get("low", {}).get("out"),
-                       "laid": sorted("+".join(g["balls"]) for g in R.get("groups", []) if g.get("choice") is not None
-                                      and all(all(ln["wide"]) for ln in g["lanes"])),
-                       "mode": rs.get("mode"), "first": ((rs.get("tries") or [{}])[0]).get("what"),
-                       "released": sorted("+".join(r_["balls"]) for r_ in R.get("released") or [])}
-    if b["code"] != 0 or b["problems"] or b["low"] != 1 or b["mode"] != "back" or " full" not in str(b["first"] or ""):
-        bad.append("back: exit %s %s, low %s, mode %s, first question %s" % (b["code"], b["problems"], b["low"], b["mode"], b["first"]))
-    if b["released"]:                                        # (issue 252: the record the product holds is the plan's)
-        bad.append("back: released in the record %s, every lane put back" % b["released"])
+    for mode, solve in (("batch", 'lanes = "choose"\n'), ("back", 'lanes = "choose"\nlanes_back = "count"\n'),
+                        ("plane", 'lanes = "choose"\nlanes_back = "count"\nplane_move = "all"\n')):
+        text = fan(solve) + '[bga.U1.low]\nnets = ["LX"]\n'
+        d = syn.folder(root, "back_" + mode, ROWS_BACK, text, PARTS, board=BOARD)
+        code, prod, problems = assign.run(d, quiet=True)
+        U = prod["bga"]["U1"]
+        R = ((U.get("small_first") or {}).get("level") or {}).get("lanes") or {}
+        rs = (R.get("low_restore") or [{}])[-1]
+        got[mode] = {"code": code, "problems": problems[:3], "out": U["totals"]["out"], "left": sorted(U["left"]),
+                     "low": (U.get("solve") or {}).get("low", {}).get("out"),
+                     "laid": sorted("+".join(g["balls"]) for g in R.get("groups", []) if g.get("choice") is not None
+                                    and all(all(ln["wide"]) for ln in g["lanes"])),
+                     "mode": rs.get("mode"), "first": ((rs.get("tries") or [{}])[0]).get("what"),
+                     "released": sorted("+".join(r_["balls"]) for r_ in R.get("released") or [])}
+    a, b = got["batch"], got["back"]
+    if b["code"] != 0 or (b["out"], b["left"], b["low"], b["laid"]) != (a["out"], a["left"], a["low"], a["laid"]):
+        bad.append("back: %s against batch 1 %s" % (b, a))
+    if b["low"] != 1 or b["mode"] != "back" or " full" not in str(b["first"] or ""):
+        bad.append("back: low %s, mode %s, first question %s" % (b["low"], b["mode"], b["first"]))
+    if b["released"] or got["plane"]["released"]:            # (issue 252: the record the product holds is the plan's
+        bad.append("back: released in the record %s / %s, every lane put back" % (b["released"], got["plane"]["released"]))
+    c = got["plane"]                                         # (issue 252: with plane_move the parts stood on VS's
+    if c["code"] != 0 or c["problems"] or c["low"] != 1:     # required lane before the row for required lanes)
+        bad.append("back with plane_move: exit %s %s, low %s" % (c["code"], c["problems"], c["low"]))
     return got
 
 
@@ -129,7 +145,7 @@ def one_more(root, bad):
     board's placing one part short; the question sees the lanes as choices and places the part again."""
     import subprocess
     from Tools.KiCadDesignTools.core import heavy, paths
-    d = syn.folder(root, "one_more", ROWS, fan("").replace('[caps]\n', '[caps]\none_more = true\n'), PARTS, board=BOARD)
+    d = syn.folder(root, "one_more", ROWS, fan('lanes = "choose"\n').replace('[caps]\n', '[caps]\none_more = true\n'), PARTS, board=BOARD)
     r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_choose.one_more", d], cwd=paths.REPO,
                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
     txt = heavy.decode(r.stdout or b"")
@@ -175,8 +191,8 @@ def main():
         if bad:
             print("FAIL fanout_choose: " + "; ".join(bad))
             return 1
-        print("OK fanout_choose: data refused (lanes, lane_choices 0, weight on must); room: W1, W2 laid at 0.2 all the way "
-              "(%s), both parts, every ball out; compete: parts held, W1 none, W2 laid (%s), P1 not "
+        print("OK fanout_choose: data refused (no lanes, lane_choices 0, weight on must); room: W1, W2 laid at 0.2 all the way "
+              "(%s), both parts, every ball out, no choice without the key; compete: parts held, W1 none, W2 laid (%s), P1 not "
               "wanted: both laid; layer: %d row (the part and the layout through its edge); yield: thinned (not back), then "
               "released, Q1 back, the required lane kept (%d counts); yield2 (issue 249, one by one): %s; yield3 (no lane holds "
               "it): %d counts; budget: %s; choice (issue 251): %s; states: %s; handover: %s; lanes_back (issue 252): %s; one more: %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),

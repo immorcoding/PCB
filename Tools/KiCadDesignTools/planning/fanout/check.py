@@ -1373,7 +1373,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                 if n:
                     low = r4(min(r[1] for r in runs))
                     q["shortest"] = low if q["shortest"] is None else min(q["shortest"], low)
-                if x.small:                                  # issue 188, fifth round: widen_small's pieces
+                if x.small and P.solve["small_first"] in ("must", "lanes"):     # issue 188, fifth round: widen_small's pieces
                     second_exit = True
                 cls_ = B.pair_cls.get(name) or next((B.pair_cls[a_] for a_, b_ in B.pairs if b_ == name and a_ in B.pair_cls), None)
                 if n and cls_ is not None and cls_.get("own") and {r4(r[0]) for r in runs} <= {r4(cls_["width"]), r4(B.rules["track"])}:
@@ -1436,6 +1436,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         res["caps"] = cap_res
         res["practice"]["caps"] = {"placed": cap_res["placed"], "in_rings": cap_res["in_rings"], "in": cap_res["in"],
                                    "touch": cap_res["touch"], "stub": cap_res["stub"]}
+    if any(x.kind == "track" and x.unit for x in B.balls.values()):     # issue 178: listed, not judged
+        res["practice"]["small"] = small_item(B, cu, rect, plan)
     if any(x.kind == "track" and x.small for x in B.balls.values()):    # issue 188: listed, not judged
         res["practice"]["small_first"] = small_first_item(B, cu)
     if B.ref in P.reference:
@@ -1865,6 +1867,56 @@ def practice(P, B, cu, balls, pad_item, site_via, in_area, rect):
     return out
 
 
+def small_item(B, cu, rect, plan=None):
+    """Issue 178, listed, not judged: the nets of the [[track]] wide = "unit" entries on the board. Per net and in all
+    ("all"): their tracks on the entry's layers inside the ball field (the ball positions widened by half a pitch) by
+    width and layer, the share below the entry's width ("below", analysis.compare_runs: larger is worse) and at it or
+    wider ("at_width"); the widths where their tracks cross the rule area's edge ("exit", the median in all); with the
+    assignment (fan_assign.json) the balls it left narrow ("thin", compare_runs: more is worse)."""
+    C = B.centre
+    field = (C[0] - B.ncol * B.px / 2, C[1] - B.nrow * B.py / 2, C[0] + B.ncol * B.px / 2, C[1] + B.nrow * B.py / 2)
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    nets = sorted({x.net for x in B.balls.values() if x.kind == "track" and x.unit})
+    per, tot = {}, {"mm": 0.0, "below": 0.0, "widths": collections.Counter(), "layers": collections.Counter(), "exit": []}
+    for net in nets:
+        W0 = next(x.width for x in B.balls.values() if x.kind == "track" and x.net == net)
+        own = {L for x in B.balls.values() if x.kind == "track" and x.net == net for L in x.layers}   # not a capacitor's stub
+        widths, layers, mm_, below, ex = collections.Counter(), collections.Counter(), 0.0, 0.0, []
+        for k in cu.by_net[net]["s"]:
+            _, lay, a, c, tw = cu.segs[k]
+            if lay == B.pad_layer or lay not in own:
+                continue
+            if outside(a, rect) != outside(c, rect):
+                ex.append(r4(tw))
+            part = geometry._clip(a, c, field)
+            if not part:
+                continue
+            ln = math.hypot(c[0] - a[0], c[1] - a[1]) * (part[1] - part[0])
+            widths["%g" % r4(tw)] += ln
+            layers[lay] += ln
+            mm_ += ln
+            below += ln if tw < W0 - WTOL else 0.0
+        per[net] = {"width": W0, "field_mm": r4(mm_), "below": round(below / mm_, 4) if mm_ else None,
+                    "at_width": round(1 - below / mm_, 4) if mm_ else None,
+                    "widths": {k: r4(v) for k, v in sorted(widths.items(), key=lambda kv: float(kv[0]))},
+                    "layers": {k: r4(v) for k, v in sorted(layers.items())}, "exit": sorted(ex)}
+        tot["mm"] += mm_
+        tot["below"] += below
+        tot["widths"].update(widths)
+        tot["layers"].update(layers)
+        tot["exit"] += ex
+    e = sorted(tot["exit"])
+    out = {"nets": per, "all": {"field_mm": r4(tot["mm"]), "below": round(tot["below"] / tot["mm"], 4) if tot["mm"] else None,
+                                "at_width": round(1 - tot["below"] / tot["mm"], 4) if tot["mm"] else None,
+                                "widths": {k: r4(v) for k, v in sorted(tot["widths"].items(), key=lambda kv: float(kv[0]))},
+                                "layers": {k: r4(v) for k, v in sorted(tot["layers"].items())},
+                                "exit_median": (e[len(e) // 2] if len(e) % 2 else r4((e[len(e) // 2 - 1] + e[len(e) // 2]) / 2)) if e else None}}
+    if plan is not None and plan.get("small") is not None:
+        out["thin"] = len(plan["small"]["thin"])
+        out["wide"] = plan["small"]["wide"]
+    return out
+
+
 def small_first_item(B, cu):
     """Issue 188, listed, not judged: the nets of the small level's supplies on the board, on their entries' layers (not
     the pad layer): inside the ball field (the ball positions widened by half a pitch) their length per width class
@@ -1949,8 +2001,9 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
         except FileNotFoundError:
             raise data.FanError("no %s: the check holds the board against the plan-only balls and the filled vias of the "
                                 "assignment (unconnected = \"low\", [[plane]] fill; --assign FILE names another)" % path)
-    elif any(B.pairs for B in P.bgas.values()) and os.path.isfile(path):
+    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) for B in P.bgas.values()) and os.path.isfile(path):
         plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
+                                                                       # (issue 178: and which wide tracks narrow)
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
@@ -2046,6 +2099,16 @@ def report(res):
                     for L, by in X["steps"].items() for k, q in by.items()))
             if "pairs_stepped" in X:                         # issue 181
                 w("有线宽变化的差分对：%d 对" % X["pairs_stepped"])
+            if X.get("small"):                               # issue 178
+                A_ = X["small"]["all"]
+                w("宽线出的小电源（[[track]] wide = \"unit\"）：球区内 %.3f mm，低于 width 的占 %s；各层 %s；出口线宽中位 %s%s" % (
+                    A_["field_mm"], "%.1f%%" % (100 * A_["below"]) if A_["below"] is not None else "-",
+                    "，".join("%s %.3f mm" % kv for kv in A_["layers"].items()) or "-", A_["exit_median"],
+                    "；分配步按细线出 %d 球" % X["small"]["thin"] if "thin" in X["small"] else ""))
+                for net, r in X["small"]["nets"].items():
+                    w("  %s：球区内 %.3f mm（%s），低于 %g 的占 %s；出口 %s" % (
+                        net, r["field_mm"], "，".join("%s: %.3f" % kv for kv in r["widths"].items()) or "-", r["width"],
+                        "%.1f%%" % (100 * r["below"]) if r["below"] is not None else "-", " / ".join("%g" % v for v in r["exit"]) or "-"))
             if X.get("small_first"):                         # issue 188
                 S_ = X["small_first"]
                 pc = lambda v: "-" if v is None else "%.1f%%" % (100 * v)

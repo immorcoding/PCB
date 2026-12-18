@@ -141,12 +141,12 @@ def yield3(bad):
 
 
 def budget(bad):
-    """Issue 249 fix 1: the parts' back-off rounds leave the lanes' give-way seconds out of their budget
-    (model._lane_give_seconds). (Before issue 259 also: none with lanes = "must".)"""
+    """Issue 249 fix 1: the parts' back-off rounds leave the lanes' give-way seconds out of their budget with lanes =
+    "choose" (model._lane_give_seconds), not otherwise."""
     B = types.SimpleNamespace(_lane_gave={"seconds": 30.0}, _lane_gave_low={"seconds": 450.0})
-    got = {"choose": model._lane_give_seconds(types.SimpleNamespace(solve={}), B)}
-    got["choose, nothing given"] = model._lane_give_seconds(types.SimpleNamespace(solve={}), types.SimpleNamespace())
-    if got != {"choose": 480.0, "choose, nothing given": 0.0}:
+    got = {m: model._lane_give_seconds(types.SimpleNamespace(solve={"lanes": m}), B) for m in ("choose", "must")}
+    got["choose, nothing given"] = model._lane_give_seconds(types.SimpleNamespace(solve={"lanes": "choose"}), types.SimpleNamespace())
+    if got != {"choose": 480.0, "must": 0.0, "choose, nothing given": 0.0}:
         bad.append("budget: %s" % got)
     return got
 

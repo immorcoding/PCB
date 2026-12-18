@@ -7,11 +7,11 @@ low-priority balls as before.
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_levels.check
 
 Synthetic array (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4 signal and the parts' side), four rows of six:
-signals S1-S10, VA (power) and GND, VS a must small supply 0.2 on L4 (the lanes' planner runs
+signals S1-S10, VA (power) and GND, VS a must small supply 0.2 on L4 (small_first = "lanes": the lanes' planner runs
 in level 2 with level 1's vias taken), RZ a via-only ball with a 0201 to ground on it (R1: a part's rail on a signal
 ball, level 2), one 0201 on VA (C1), low-priority balls Q1-Q6:
-   data     data.power_level: the VA, GND, VS and RZ balls; the deleted keys levels, level1 and small_first (issue
-            259) refused (exit 2)
+   data     data.power_level: the VA, GND, VS and RZ balls; the deleted keys levels and level1 (issue 259) and
+            small_first = "must" refused (exit 2)
    levels   every ball out (high-priority, via-only, low-priority), both parts placed, the product check clean; the
             record's level 1 = the ten signals (the eight power-level balls solved with them), mode "site", none lost
             in level 2, level 3 the six low-priority balls
@@ -33,7 +33,7 @@ PARTS = {"C1": ("0201", "VA", "GND"), "R1": ("0201", "RZ", "GND")}
 
 
 def fan(solve=""):
-    return ('[solve]\ntime = 60\n%s[caps]\nsolve = "count"\n'
+    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\n'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.via_only]]\nnets = ["RZ"]\n'
             '[[bga.U1.track]]\nnets = ["VS"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n'
@@ -61,7 +61,7 @@ def main():
         if two != want:
             bad.append("data: power_level %s, want %s" % (sorted(two), sorted(want)))
         for name, text in (("levels", fan('levels = "three"\n')), ("level1", fan('level1 = "site"\n')),
-                           ("small_first", fan('small_first = "must"\n'))):
+                           ("must", fan().replace('"lanes"', '"must"'))):
             try:
                 data.load(syn.folder(root, "e_" + name, ROWS, text, PARTS, board=BOARD))
                 bad.append("data: %s accepted" % name)
@@ -85,7 +85,7 @@ def main():
         if bad:
             print("FAIL fanout_levels: " + "; ".join(bad))
             return 1
-        print("OK fanout_levels: power_level VA GND VS RZ; levels, level1 and small_first refused; %s; "
+        print("OK fanout_levels: power_level VA GND VS RZ; levels, level1 and small_first = \"must\" refused; %s; "
               "level 1 %d / %d out, level 2 %d / %d, level 3 %d / %d" % (
                   ", ".join("%s %s" % kv for kv in got.items()), Lv["1"]["out"], Lv["1"]["balls"],
                   Lv["2"]["out"], Lv["2"]["balls"], Lv["3"]["out"], Lv["3"]["balls"]))

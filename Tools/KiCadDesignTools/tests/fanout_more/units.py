@@ -2,8 +2,8 @@
     python -m Tools.KiCadDesignTools.tests.fanout_more.units <board dir>
 A 5 x 5 array, GND all round a low-priority ball LX (C3) that may leave on L1 only; the high-priority result (by
 hand) puts the GND vias on the eight lattice points round LX's four corners, none of them a corner of LX: no plane via
-is in the count's present move set. Prints one JSON line: LX out of the low-priority count (plane_move "all", since issue
-259 always; before, the case without the key, LX left, was checked too)."""
+is in the count's present move set. Prints one JSON line: LX out of the low-priority count without the key and with
+plane_move = "all"."""
 import json, sys
 
 from Tools.KiCadDesignTools.planning.fanout import data, model
@@ -22,8 +22,10 @@ def main():
     for n in lows:
         B.balls[n].kind = "nc"
     out = {}
-    got = model._low_count(P, B, 1, 60.0, set(SITES), None, raw, [])
-    out["all"] = sorted(got or [])
+    for key in (None, "all"):
+        P.solve["plane_move"] = key
+        got = model._low_count(P, B, 1, 60.0, set(SITES), None, raw, [])
+        out["all" if key else "off"] = sorted(got or [])
     # issue 252, the narrow set: the all-out count's fewest moved plane vias, level 3's batch with them, and its fall-back
     out["moved"] = sorted(getattr(B, "_plane_moved", None) or [])
     out["moved_stat"] = (B._low_stats[-1] or {}).get("moved")
