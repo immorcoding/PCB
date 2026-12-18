@@ -1720,7 +1720,7 @@ def _small_paths(B, L, x, f, starts, conv, skeys):
 
 
 # ---------------------------------------------------------------------------------------------------- the models
-def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=(), quick=False):
+def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(), fix=(), quick=False, one_more=None):
     """Supply vias alone: as many plane and track balls as possible with a via. -> {ball: site}, info.
 
     The balls of a [[bga.<ref>.plane]] net (issue 153) count here when they have a dog-bone or a tie within their
@@ -1789,6 +1789,19 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         wo = getattr(B, "_wayout", None) or {}
         wneed, wlow = set(wo.get("high", ())), set(wo.get("low", ()))
         vneed = (getattr(B, "_via_need", None) or set()) & (wneed | wlow)     # issue 228: a via site held, hard
+        # issue 252, [caps] corner_rows (and the "one more" question): a low-priority ball the count before the parts
+        # gave a via keeps one of its corner sites (a part's via of another net takes none of them all), hard, per ball;
+        # a ball that may leave on the pad layer from the outermost ring, or by a tie, is exempt
+        corner_need = set()
+        if P.caps.get("corner_rows") or one_more is not None:
+            tied = {n for pq in (getattr(B, "tie_cands", None) or ()) for n in pq}
+            ex_ = {n for n in wlow if n in tied or (B.pad_layer in (B.balls[n].layers or B.layers)
+                                                    and B.ring(B.balls[n].c, B.balls[n].r) == 1)}
+            corner_need = wlow - ex_
+            if not getattr(B, "_corner_said", False):
+                _say("corner rows: %d low-priority balls keep a corner, %d exempt (outermost ring on the pad layer, or a tie)" % (
+                    len(corner_need), len(ex_)))
+                B._corner_said = True
         for b in B.balls.values():
             if b.name in f1:                                 # issue 243: level 1's via, fixed (below)
                 continue
@@ -1809,7 +1822,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                     if b.name in wlow:
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
                 if row:
-                    M.con(row, 1.0 if b.name in wneed or b.name in vneed else -INF, 1.0)
+                    M.con(row, 1.0 if b.name in wneed or b.name in vneed or b.name in corner_need else -INF, 1.0)
     f1v = set()                                              # issue 243: level 1's vias stand (a variable fixed at 1 in
     f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # wv: the one-sided channels, the necks and
     for n in sorted(f1, key=lambda n: (len(n), n)):                        # the parts' closed sites see their net)
@@ -1988,6 +2001,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         else:
             _neck_pairs(M, B, site_terms, u, u, a, wv, tv)
     if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
+        if one_more is not None:                             # issue 252: the "one more" question (_one_more)
+            M.one_more = one_more
+            quick = "one_more"
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
         if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
             acc = caps.__dict__.setdefault("lazy_total", {"models": 0, "calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0,
@@ -2391,6 +2407,33 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         steps.append(dict(i_, step=step, fixed=len(ks)))
         return x_, i_
     warm = [k for k in warm if k in cv and k not in fix]
+    if quick == "one_more":                                  # issue 252: the parts as placed pinned but those within
+        om = M.one_more                                      # om["near"], one more in all, no holds (the corner rows
+        M.obj = [0.0] * len(M.obj)                           # stand for them), the lazy step-2 rows as usual
+        pins = {}
+        for k in keys:
+            if k not in om["near"]:
+                v_ = cv[k]
+                pins[v_] = (M.lb[v_], M.ub[v_])
+                M.lb[v_] = M.ub[v_] = 1.0 if k in om["chosen"] else 0.0
+        M.con([(cv[k], 1.0) for k in keys], float(om["total"]), INF)
+        if P.solve.get("engine") == "highspy":
+            M.engine = "highspy"
+        try:
+            xo, io = M.solve(limit, seed, threads, 0.5, hard=True, step="one_more")
+        finally:
+            M.engine = None
+        steps.append(dict(io, step="one_more", free=len(om["near"])))
+        if xo is not None and getattr(M, "lane_val", None) and C is not None:     # the lanes step, the parts held
+            (xo, io), _lr = _place_lanes(M, P, C, cv, keys, count, [], (xo, io), limit, steps)
+        M.obj = cost_obj
+        for v_, (lb_, ub_) in pins.items():
+            M.lb[v_], M.ub[v_] = lb_, ub_
+        for v, lb in saved.items():
+            M.lb[v] = lb
+        if xo is None:
+            return None, dict(io, caps_steps=steps, caps_count=0, caps_bound=None, caps_proven=False)
+        return xo, dict(io, caps_steps=steps, caps_count=n_of(xo), caps_bound=None, caps_proven=False)
     if quick == "refill":                                    # issue 249: the parts as they are (fix), the lanes alone
         lv = getattr(M, "lane_val", None) or []
         M.obj = [0.0] * len(M.obj)
@@ -7727,12 +7770,79 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned)
 
     placed, pinfo, plan, chosen, held = _take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
+    if P.caps.get("one_more"):                               # issue 252: one more part while a type is short
+        (placed, pinfo, plan, chosen, held), B._one_more = _one_more(
+            P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held))
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
     st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
     _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
     return _caps_loop(P, B, share, limit, C, placed0, pinfo0, **st)
+
+
+ONE_MORE_R = (4.0, 7.0, 10.0)   # issue 252, [caps] one_more: the radii (ball pitches) round the short types' candidates
+
+
+def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state):
+    """Issue 252, [caps] one_more: while a part type is short, the placing model once more with every part as placed
+    pinned but those within ONE_MORE_R pitches of the short types' candidates (each radius in turn), one part more in
+    all, no holds but the corner rows (place(one_more=)), the step-2 rows lazily, then the lanes step; kept only when the
+    count (assign, then the strict low-priority count) loses no ball the state before had out, else that state stays.
+    -> (state, record)."""
+    placed, pinfo, plan, chosen, held = state
+    is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
+    pitch = min(B.px, B.py)
+    rec = []
+
+    def judge(placed_, plan_, chosen_):
+        B.cap_fix = cap_fix(C, chosen_)
+        raw_c, cnt = assign(P, B, share, set(placed_), limit, True, plan_)
+        high = {n for n in want if is_out(raw_c, n)}
+        g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", [])) if lows else set()     # (an unknown
+        return high, g                                                                                       # is no answer)
+    base = None
+    while True:
+        n_t = collections.Counter(C.cands[k]["type"] for k in chosen)
+        short = [t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"]) and any(k not in banned for k in T["cands"])]
+        if not short:
+            break
+        if base is None:
+            _say("one more: %d parts, short %s; the count of the state now" % (
+                len(chosen), ", ".join(C.types[t]["refs"][0] for t in short)))
+            base = judge(placed, plan, chosen)
+        cen = [C.cands[k]["centre"] for t in short for k in C.types[t]["cands"] if k not in banned]
+        got = None
+        for R in ONE_MORE_R:
+            reach = R * pitch + 1e-9
+            near = {k for k, c in enumerate(C.cands) if k not in banned and
+                    min(math.hypot(c["centre"][0] - a, c["centre"][1] - b) for a, b in cen) <= reach}
+            t_ = now(P)
+            _say("one more: R %g, %d candidates free, %d parts, one more asked" % (R, len(near), len(chosen)))
+            pl, pi = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0),
+                           one_more={"chosen": set(chosen), "near": near, "total": len(chosen) + 1})
+            r_ = _take(pl, pi, None)
+            row = {"R": R, "free": len(near), "parts": None if r_ is None else len(r_[3]), "status": pi.get("status"),
+                   "seconds": round(now(P) - t_, 1)}
+            if r_ is None or len(r_[3]) <= len(chosen):
+                _say("one more: R %g: no solution (%s)" % (R, pi.get("status")))
+                rec.append(row)
+                continue
+            _say("one more: R %g: %d parts; the count" % (R, len(r_[3])))
+            h2, l2 = judge(r_[0], r_[2], r_[3])
+            lost = sorted((base[0] - h2) | ((base[1] or set()) - (l2 or set())), key=lambda n: (B.balls[n].r, B.balls[n].c))
+            row.update(lost=lost, seconds=round(now(P) - t_, 1))
+            rec.append(row)
+            _say("one more: R %g: %s" % (R, "kept, %d parts" % len(r_[3]) if not lost and l2 is not None else "lost %s: the state before stays" % lost))
+            if not lost and l2 is not None:
+                got = r_
+                base = (h2, l2)
+            break                                            # (a solution that loses a ball: no wider radius)
+        if got is None:
+            break
+        placed, pinfo, plan, chosen, held = got
+    B.cap_fix = cap_fix(C, chosen)
+    return (placed, pinfo, plan, chosen, held), rec
 
 
 def _take(placed_, pinfo_, fallback):

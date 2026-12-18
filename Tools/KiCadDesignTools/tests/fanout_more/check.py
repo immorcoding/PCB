@@ -15,6 +15,9 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
    large     [caps] large = { from = "4.7u", reach = 1.5 }: a 4.7 uF part is a type of its own with candidates past
              the normal reach (loose, reach_max 1.5) on the small supply; data refused: large without more_vias,
              engine = "x", engine_nodes without highspy
+   one_more  [caps] one_more = true (issue 252), one_more.py in the solver's Python with the model patched from the
+             test side: the placing's result one part short (one taken out before _one_more), the local question
+             places it again (1 -> 2); the count after the extra part made to lose a ball: the state before stays (1)
    group     VA in a [[group]] (a high-speed line group): no more via on it, the parts named (caps.more_nets)
    engine    [solve] engine = "highspy": with PCB_HIGHSPY_PY a Python with highspy, the track case twice, the same
              product (node-limited); a Python without it and no PCB_HIGHSPY_PY: the FanError that says what to do
@@ -102,6 +105,22 @@ def main():
             bad.append("plane on: %s" % {k: on.get(k) for k in ("code", "problems", "parts", "more", "via", "planes", "geom", "bones")})
         say["plane"] = "off %s part, VB vias / asked %s; on %s parts, more %s, VB %s, B3's dog-bones drawn %s" % (
             off["parts"], off["planes"].get("VB"), on["parts"], [(m["ball"], m["site"]) for m in mv], on["planes"].get("VB"), on.get("bones"))
+        # one more (issue 252, [caps] one_more): one_more.py in the solver's Python, the model patched from there: the
+        # placing's result one part short, the local question finds it again; the count after it losing a ball: the
+        # state before stays
+        d = folder(root, "one_more", "VB", fan("VB", caps_="more_vias = true\none_more = true\n"))
+        r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_more.one_more", d], cwd=paths.REPO,
+                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+        txt = heavy.decode(r.stdout or b"")
+        try:
+            om = json.loads(txt.strip().splitlines()[-1])
+        except Exception:
+            om = None
+        if not om or om["drop"] != {"before": 1, "after": 2} or om["lose"] != {"before": 1, "after": 1}:
+            bad.append("one more: %s" % (om if om else txt[-800:]))
+        say["one_more"] = "one part taken out: %s -> %s parts; as if the extra part cost a ball: %s -> %s (the state before)" % (
+            (om or {}).get("drop", {}).get("before"), (om or {}).get("drop", {}).get("after"),
+            (om or {}).get("lose", {}).get("before"), (om or {}).get("lose", {}).get("after"))
         # track: a required small supply on one ball
         toff = run(root, "track_off", "VA", fan("VA"), geom=False)
         ton = run(root, "track_on", "VA", fan("VA", caps_="more_vias = true\n"))
@@ -197,7 +216,8 @@ def main():
         print("FAIL fanout_more: " + "; ".join(str(b) for b in bad))
         return 1
     print("OK fanout_more: data refused (large without more_vias, engine x, engine_nodes alone, more_vias 1); plane: %s; "
-          "track: %s; large: %s; %s; %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["move"], say["engine"]))
+          "track: %s; large: %s; %s; %s; one more: %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["move"],
+                                                         say["one_more"], say["engine"]))
     return 0
 
 

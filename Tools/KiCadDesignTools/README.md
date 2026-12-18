@@ -328,7 +328,13 @@ and movable plane vias within `BACK_R` pitches of the lane free, the rest pinned
 something moved; each question at its node cap, all of them within `BACK_PASS`. Without the key batch 1 holds the
 count's number as a row (`low_floor`, the lanes' mm its objective). The lanes' restore pass is capped per try and per
 pass (`RESTORE_TRY`, `RESTORE_PASS`). The placing model keeps every part off a required lane's edges too
-(`_lane_parts`, before only the best-effort layouts had the row). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
+(`_lane_parts`, before only the best-effort layouts had the row). `[caps] corner_rows`: each low-priority ball the count before the parts
+gave a via keeps one of its corner sites in the placing model, a row per ball (before: the holds, a total of gains);
+a ball in the outermost ring that may leave on the pad layer, or with a tie, is exempt. `[caps] one_more`: after the
+placing model, before the back-off, while a type is short, the placing model again with every part as placed pinned
+but those near the short types' candidates (4, 7, 10 pitches), one part more, corner rows on, then the lanes step and
+the strict count; kept only when no ball is lost (`_one_more`). J3: 63 -> 64 with no ball lost (without the corner
+rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 241, `[solve] least_at_limit = "use"` (absent / `"discard"`: as before): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it

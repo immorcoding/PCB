@@ -443,6 +443,16 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # footprint's value, planning.bga_dump) is a type of its own; on a net with more vias its
                                      # supply pad may stand up to `reach` mm from a more via of its net (candidates past
                                      # the normal reach, only on a more via). Absent: none
+    corner_rows = true               # (issue 252) every low-priority ball the count before the parts gave a via keeps
+                                     # one of its corner sites in the placing model (a part's via of another net takes
+                                     # not all of them), hard, per ball; one that may leave on the pad layer from the
+                                     # outermost ring, or by a tie, is exempt. Absent / false: as before (the balls' via
+                                     # sites only as gains, the holds, a total)
+    one_more = true                  # (issue 252) after the placing model, before the back-off: while a type is short,
+                                     # the placing model again with the parts as placed pinned but those within 4, 7, 10
+                                     # pitches of the short types' candidates, one part more in all, the corner rows on,
+                                     # the step-2 rows lazily, then the lanes step and the strict low-priority count;
+                                     # kept only when no ball is lost, else the state before stays. Absent / false: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
     ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
                                      # reach first, then by cost up to grounds_max
@@ -902,11 +912,13 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "per_part": None,           # issue 252: with prune_by = "combo" the candidates kept per part of a type (parts.PER_PART)
         "more_vias": False,         # issue 252 (more vias): a part's via beyond the balls' own (a half-diagonal to a ball)
         "large": None,              # issue 252 (more vias): { from = "4.7u", reach = 1.5 } the large parts' supply reach
+        "corner_rows": False,       # issue 252: a low-priority ball's corner kept, per ball (model.place)
+        "one_more": False,          # issue 252: the "one more" question before the back-off (model._one_more)
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
 CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
             "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius", "prune_by", "per_part", "more_vias", "large")     # (and 216's, 204's, 220's, 229's, 232's)
+            "backoff_free", "backoff_radius", "prune_by", "per_part", "more_vias", "large", "corner_rows", "one_more")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -3349,6 +3361,9 @@ def _caps_table(fan_path, t):
     if d["per_part"] is not None and (not isinstance(d["per_part"], int) or isinstance(d["per_part"], bool) or d["per_part"] < 1
                                       or d["prune_by"] != "combo"):
         raise FanError("%s: [caps] per_part = %r (an integer >= 1, with prune_by = \"combo\")" % (fan_path, d["per_part"]))
+    for k_ in ("corner_rows", "one_more"):                   # issue 252
+        if not isinstance(d[k_], bool):
+            raise FanError("%s: [caps] %s = %r (true or false)" % (fan_path, k_, d[k_]))
     if not isinstance(d["more_vias"], bool):                 # issue 252 (more vias)
         raise FanError("%s: [caps] more_vias = %r (true or false)" % (fan_path, d["more_vias"]))
     if d["large"] is not None:
