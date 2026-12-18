@@ -380,3 +380,35 @@ parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + 
 - The run-twice comparisons now say in the fixture which fields are stripped and that nothing else may differ
   (fanout_nodes `strip`, fanout_lanes `same`, tests/fanout 8x8).
 - tests/fanout, fanout_lanes, fanout_nodes: 3 benchmarks, 0 failed.
+
+### Batch 1b (2026-12-18; commit ceb4499): STOPPED, numbers got worse, nothing re-baselined
+
+`[solve] limit` deleted (node limits the only way; `model.nodes_mode` true for every problem, the worker always with
+PYTHONHASHSEED 0, every product carries `limit`), fanout_nodes rewritten (case "seconds" out). Lines: `planning/fanout/*.py`
+32 359 → 32 354 (−5), tests 10 812 → 10 808 (−4); `[solve]` 27 → 26 keys. Full regress: **59 benchmarks, 7 failed** (fanout, fanout_caps, fanout_choose,
+fanout_geom, fanout_least, fanout_levels, fanout_pairs). The cause is not the cut-off as such but the node rates
+calibrated on the RK3568 copy (`data.NODE_RATE`): the classes with rate 0 are *not solved at all* (`parts.count`,
+`parts.cost`, `least`, `l1.cost`, `parts.lanes.whole`), and on the small fixtures those solves used to end proven within
+their seconds. Old (seconds) → new (nodes), worse in every case:
+
+| fixture / item | old (by hand / before) | new | why worse |
+|---|---|---|---|
+| fanout_caps pkg, diag0, diag1, sig, bound, path1, pathpin, local1, noshare | parts placed (1–2 each), bound proven | 0 placed, "the placing model stopped at its limit" | `parts.count` rate 0: the placing count not solved |
+| fanout_levels | parts 2 | parts 0 | same |
+| fanout_choose room / back | both lanes laid, both parts | parts 0, lanes not laid, C5 left | same |
+| fanout_pairs | every pair a unit, DC out | DC left; RC, W "not one unit: room"; assign / geometry exit 1 | level-1 cost solve (`l1.cost` 0) not solved: level 1 keeps its count solution, level 2 holds those layers |
+| fanout_least use / gap | "time limit, used" (cost solve's solution checked and used) | "time limit, windows from the count solution used" | `least` rate 0: the cost solve not solved, only the squares |
+| fanout_geom 96 balls | ends / L4 / L6 = 52 / 18 / 11 | 52 / 22 / 14 | more vias: the cost solves not run |
+| tests/fanout 8x8 | L1 16 / L4 2, byte inversions 3 → 1, order D0 D1 D3 DM … | L1 15 / L4 3, inversions 5 → 3, C3 on L4 by a via | `l1.cost` 0 |
+| tests/fanout planes b, c_reach0, c_reach2 | cost 20 / 0 / 40 (= enumeration) | 320 / 300 / 340 (an edge via, [cost] edge_site 300) | same: the solver no longer reaches the enumerated optimum |
+| tests/fanout mesh plane_via 0 / 30 | (16, 0, 0, 16) / (4, 12, 2, 4) | (12, 4, 0, 12), drawn 3 pieces / (4, 12, 4, 4) | same |
+| tests/fanout tie_gain mesh 1, sx 0.05, sx 1 | ties 33 / 27 / 27 | 24 / 16 / 12, signals changed layer | same |
+| tests/fanout ring [1, 10], [1, 1, 10] | B3 L1 / C3 L1 | both L4 | `least` rate 0 |
+| tests/fanout issue 161 outward on | L1 4 / L4 1 | L1 3 / L4 2 | same |
+| tests/fanout RK3568 per ring (ring 5) | 9 | 8 | same |
+
+Fixtures that pass unchanged under node limits: fanout_blocks, fanout_check, fanout_corridor, fanout_fill, fanout_lanes,
+fanout_more, fanout_neck, fanout_nodes, fanout_plan, fanout_prefer, fanout_repair, fanout_retry, fanout_small, fanout_tie,
+fanout_wide, fanout_window and every non-fan-out benchmark. Decision needed (main session): how the rate-0 classes behave
+on a small model (e.g. a floor of nodes, or solved when the model is small) before `limit` can go — a behaviour change I
+did not make; or revert ceb4499 and keep `limit` until then.
