@@ -1,0 +1,77 @@
+# Version F input check before the long assign run (2026-12-18). Scratch J8 = /c/Users/22137/.claude/jobs/bf26d5cb/tmp/join/J8/rk3568_ddr3_core
+
+## reserved sites per fan_plan.toml ([[bga.U1.reserve]] / [[bga.U1.block]])
+rk3568_ddr3_core/core/fan_plan.toml: reserve 93, block 10
+/c/Users/22137/.claude/jobs/bf26d5cb/tmp/join/J8/rk3568_ddr3_core/core/fan_plan.toml: reserve 79, block 10
+rk3568_ddr3_core/review/stage4o/input_check/fan_plan_regen_8a7fce1.toml: reserve 92, block 11
+
+## board fan_plan.toml -> J8 fan_plan.toml (the 14 reserves J8 lacks; fan_plan.txt of both equal apart from line ends)
+116,118d115
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-3.9, -3.9, -3.9, -3.9]
+120,122d116
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-3.9, -3.25, -3.9, -3.25]
+144,146d137
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-3.25, -2.6, -3.25, -2.6]
+152,154d142
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-2.6, -3.9, -2.6, -3.9]
+160,162d147
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-1.3, -3.9, -1.3, -3.9]
+164,166d148
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-0.65, -4.55, -0.65, -4.55]
+168,170d149
+< [[bga.U1.reserve]]
+< net = "VCC_DDR"
+< rect = [-0.65, -3.9, -0.65, -3.9]
+176,178d154
+< [[bga.U1.reserve]]
+< net = "VDD_CPU"
+< rect = [0.65, -3.25, 0.65, -3.25]
+284,286d259
+< [[bga.U1.reserve]]
+< net = "VDD_GPU"
+< rect = [-2.6, 9.1, -2.6, 9.1]
+304,306d276
+< [[bga.U1.reserve]]
+< net = "VDD_GPU"
+< rect = [-0.65, 1.95, -0.65, 1.95]
+308,310d277
+< [[bga.U1.reserve]]
+< net = "VDD_LOGIC"
+< rect = [-1.95, -0.65, -1.95, -0.65]
+344,346d310
+< [[bga.U1.reserve]]
+< net = "VDD_LOGIC"
+< rect = [1.3, -0.65, 1.3, -0.65]
+400,402d363
+< [[bga.U1.reserve]]
+< net = "VDD_LOGIC"
+< rect = [9.1, 0.65, 9.1, 0.65]
+412,414d372
+< [[bga.U1.reserve]]
+< net = "VDD_NPU"
+< rect = [3.25, -1.3, 3.25, -1.3]
+
+## loader, fan.toml only (use_plan off): python loadcmp.py rk3568_ddr3_core rk3568_ddr3_core/core/fan.toml <J8>/core/fan.toml
+loader problems equal: True len 467266 467266
+f8d4a4dcc911e287bc0f9cd90775d866b2dcc1af4c0fbf39d71999223755f28b
+f8d4a4dcc911e287bc0f9cd90775d866b2dcc1af4c0fbf39d71999223755f28b
+
+## geo: bga_dump (core.heavy, tools 8a7fce1) on a copy of the board folder with the pre-draw board d72e924 (= J8's board file)
+geo.json equal to J8 apart from the board path: True
+
+## whole problem (data.load, use_plan on), copy with J8's fan_plan.toml vs J8 (board's own fan_plan.toml: not equal, first difference at ball AH10's sites)
+loader problems equal: True 515884 515884
+6ff942ae08fd81d91e0e461eea9c4df15fdd0b7027bb483ac23bc0e3d87f65b4
+6ff942ae08fd81d91e0e461eea9c4df15fdd0b7027bb483ac23bc0e3d87f65b4
