@@ -18,13 +18,14 @@ def main():
     for mode in ("drop", "lose"):
         box = {"inside": False, "calls": 0}
 
-        def om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state):
+        def om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
             placed, pinfo, plan, chosen, held = state
             chosen = list(chosen)[:-1]                       # one part out: a type short
             B.cap_fix = model.cap_fix(C, chosen)
             box.update(inside=True, before=len(chosen))
             try:
-                return o_om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held))
+                return o_om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held),
+                            lane_pre)
             finally:
                 box["inside"] = False
 
@@ -32,7 +33,7 @@ def main():
             r, i = o_assign(*a, **k)
             if box["inside"] and mode == "lose" and r is not None:
                 box["calls"] += 1
-                if box["calls"] == 2:                        # (the count after the extra part: one ball less)
+                if box["calls"] == 1:                        # (the count after the extra part: one ball less)
                     n = sorted(x for x, v in r.items() if v and v.get("layer"))[0]
                     r = dict(r, **{n: {"site": None, "layer": None}})
             return r, i

@@ -15,6 +15,9 @@ _place_lanes / _lane_parts, lanes.apply_choice) and giving way to a lost ball be
             batch 1 (the key absent), the record's mode "back", its first question a lane full (a local one); with
             plane_move = "all" too exit 0 (the parts' row for a required lane: C1 stood on VS's lane before); the
             product's record lists no lane released (every one came back: the rebuilt record, not the old one)
+   one_more issue 252, [caps] one_more (one_more.py, patched from the test side): the placing one part short, the
+            question asked with the best-effort lanes as choices again (J5: fixed as the first placing laid them, the
+            short part had no room), the part placed again (1 -> 2)
    units.py (the solver's Python, through core.heavy):
    compete  the placing model's step (C) on a hand-built model (model._place_lanes): two parts, W1's only layout
             meets part P1 (a row "at most one"), W2's meets nothing: the parts' count held, W1 none, W2 laid; with
@@ -134,6 +137,25 @@ def back(root, bad):
     return got
 
 
+def one_more(root, bad):
+    """issue 252, [caps] one_more with lanes = "choose" (one_more.py in the solver's Python, patched from there): the room
+    board's placing one part short; the question sees the lanes as choices and places the part again."""
+    import subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    d = syn.folder(root, "one_more", ROWS, fan('lanes = "choose"\n').replace('[caps]\n', '[caps]\none_more = true\n'), PARTS, board=BOARD)
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_choose.one_more", d], cwd=paths.REPO,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    txt = heavy.decode(r.stdout or b"")
+    try:
+        y = json.loads(txt.strip().splitlines()[-1])
+    except Exception:
+        bad.append("one more: no result %s" % txt[-600:])
+        return None
+    if y.get("before") != 1 or y.get("after") != 2 or not y.get("lanes_as_choices") or not all(y["lanes_as_choices"]):
+        bad.append("one more: %s" % y)
+    return y
+
+
 def units(bad):
     """units.py in the solver's Python through core.heavy (compete, layer, yield)."""
     import subprocess
@@ -161,6 +183,7 @@ def main():
     try:
         laid = room(root, bad)
         bk = back(root, bad)
+        om = one_more(root, bad)
         y = units(bad)
         if bad:
             print("FAIL fanout_choose: " + "; ".join(bad))
@@ -169,12 +192,12 @@ def main():
               "(%s), both parts, every ball out, no choice without the key; compete: parts held, W1 none, W2 laid (%s), P1 not "
               "wanted: both laid; layer: %d row (the part and the layout through its edge); yield: thinned (not back), then "
               "released, Q1 back, the required lane kept (%d counts); yield2 (issue 249, one by one): %s; yield3 (no lane holds "
-              "it): %d counts; budget: %s; choice (issue 251): %s; states: %s; handover: %s; lanes_back (issue 252): %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
+              "it): %d counts; budget: %s; choice (issue 251): %s; states: %s; handover: %s; lanes_back (issue 252): %s; one more: %s" % (", ".join("%s %s" % kv for kv in sorted(laid.items())),
                                               y["compete"]["parts"], y["layer"], len(y["yield"]),
                                               ", ".join("%s %s %s" % (t[0], "+".join(t[1]), "back" if t[2] else "no") for t in y["yield2"]["trail"]),
                                               y["yield3"]["counts"], y["budget"], y["choice"]["state"], y["states"]["now"],
                                               {k: v[:7] for k, v in y["handover"].items()},
-                                              {m: (x["low"], x["laid"], x["mode"], x["first"]) for m, x in bk.items()}))
+                                              {m: (x["low"], x["laid"], x["mode"], x["first"]) for m, x in bk.items()}, om))
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

@@ -1798,10 +1798,10 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             ex_ = {n for n in wlow if n in tied or (B.pad_layer in (B.balls[n].layers or B.layers)
                                                     and B.ring(B.balls[n].c, B.balls[n].r) == 1)}
             corner_need = wlow - ex_
-            if not getattr(B, "_corner_said", False):
+            if getattr(B, "_corner_said", None) != (len(corner_need), len(ex_)):     # (said again when the numbers change:
                 _say("corner rows: %d low-priority balls keep a corner, %d exempt (outermost ring on the pad layer, or a tie)" % (
-                    len(corner_need), len(ex_)))
-                B._corner_said = True
+                    len(corner_need), len(ex_)))                 # the first placing, before the parts, has none)
+                B._corner_said = (len(corner_need), len(ex_))
         for b in B.balls.values():
             if b.name in f1:                                 # issue 243: level 1's via, fixed (below)
                 continue
@@ -6540,14 +6540,14 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
     return back
 
 
-def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None):
+def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None, retry=True):
     """Issue 249: _low_count for the lanes' own tests (giving way, the refill): an unproven or empty count is an answer
     here (what it found), never a stop, and leaves no "unknown" mark on the product."""
     keep_u, keep_f = P.solve.get("unknown", "stop"), getattr(B, "_low_unknown", False)
     keep_at = list(getattr(B, "_low_unknown_at", None) or [])
     P.solve["unknown"] = "go"
     try:
-        return _low_count(P, B, share, limit, placed, plan, raw_high, ties, raws=raws)
+        return _low_count(P, B, share, limit, placed, plan, raw_high, ties, raws=raws, retry=retry)
     finally:
         P.solve["unknown"] = keep_u
         B._low_unknown = keep_f
@@ -7249,7 +7249,7 @@ def _high_key(B, raw):
     return {n: (tuple((raw.get(n) or {}).get("site") or ()), (raw.get(n) or {}).get("layer")) for n in B.balls if n not in lows}
 
 
-def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off"):
+def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True):
     """_low_count1; issue 251 (lanes = "choose"): with every best-effort lane the low-priority level may release
     released (lane_ind_spec's base): level 2 counts a low-priority ball lost only when no lane holds it, so a part moves
     only for a ball that stays in without the lanes. stage: where it runs, for the record of an unproven count ("before":
@@ -7261,16 +7261,16 @@ def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raw
             B._small = base_
             n_st = len(getattr(B, "_low_stats", None) or [])
             try:
-                return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage)
+                return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry)
             finally:
                 B._small = fix_
                 st_ = getattr(B, "_low_stats", None) or []
                 if len(st_) > n_st:                          # issue 252: the count asks with every best-effort lane
                     st_[-1]["lanes_released"] = len(spec_)   # released (balls before lanes): said, level 3 holds the rest
-    return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage)
+    return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry)
 
 
-def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off"):
+def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True):
     """Issue 186: the low-priority level (issue 156) on a counting solve's high-priority balls: every high-priority ball held as raw_high
     has it, the low-priority balls counted (B._lows, kind "nc" while the high-priority balls are solved). -> the low-priority balls out,
     None when the solve found nothing in its time (unknown, not all lost). Issue 220: `sites` (a dict) gets each
@@ -7311,7 +7311,7 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
         n_out = lambda r_: sum(1 for n in lows if ((r_ or {}).get(n) or {}).get("layer"))
         stat = {"limit": round(float(limit), 1), "status": (i2 or {}).get("status") if raw2 is not None else None,
                 "seconds": (i2 or {}).get("seconds"), "out": n_out(raw2) if raw2 is not None else None}
-        if raw2 is None or (i2 or {}).get("status") != 0:
+        if retry and (raw2 is None or (i2 or {}).get("status") != 0):
             # issue 228 (round 4 follow-up): not dropped because the machine was busy; issue 232 round 3: a count that
             # stopped at its time limit is no answer either (r1 / r2: 53 of 249 at 90 s, optimal in 73-78 s on a quiet
             # machine; the low-priority watch and M24's via need were lost silently): once more, the better kept
@@ -7758,6 +7758,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
           want=list(want), base_info=base_info, limit=limit, local=local, lows=lows, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit, first=first)
+    lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     if first is not None:
@@ -7772,7 +7773,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     placed, pinfo, plan, chosen, held = _take(placed, pinfo, (placed0, dict(pinfo0), plan0, [], set()))
     if P.caps.get("one_more"):                               # issue 252: one more part while a type is short
         (placed, pinfo, plan, chosen, held), B._one_more = _one_more(
-            P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held))
+            P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held), lane_pre)
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
     st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
@@ -7782,35 +7783,68 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
 
 
 ONE_MORE_R = (4.0, 7.0, 10.0)   # issue 252, [caps] one_more: the radii (ball pitches) round the short types' candidates
+ONE_MORE_TIME = 300.0           # ... each radius' question (nominal s; the placing model's t_cap, 90 s, found none on J5)
 
 
-def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state):
+LANE_SNAP = ("_small", "_lane_record", "_lane_alts", "_lane_layouts", "_lane_choice")
+
+
+def _lane_snap(B):
+    """Issue 252: the lanes' plan, record, layouts and the small supplies' layers (deep copies, one memo)."""
+    return copy.deepcopy(({k: getattr(B, k, None) for k in LANE_SNAP}, {n: list(b.layers) for n, b in B.balls.items() if b.small}))
+
+
+def _lane_put(B, snap, keep=None):
+    """Issue 252: snap's lanes on B (copies); keep (the plan and record objects others hold): their contents replaced
+    in place and B pointing at them."""
+    vals, lays = copy.deepcopy(snap)
+    for k, v in vals.items():
+        setattr(B, k, v)
+    for n, ls in lays.items():
+        B.balls[n].layers = list(ls)
+    for attr_, old_ in (keep or {}).items():
+        new_ = getattr(B, attr_)
+        if old_ is not None and new_ is not None and new_ is not old_:
+            old_.clear()
+            old_.update(new_)
+            setattr(B, attr_, old_)
+
+
+def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
     """Issue 252, [caps] one_more: while a part type is short, the placing model once more with every part as placed
     pinned but those within ONE_MORE_R pitches of the short types' candidates (each radius in turn), one part more in
-    all, no holds but the corner rows (place(one_more=)), the step-2 rows lazily, then the lanes step; kept only when the
-    count (assign, then the strict low-priority count) loses no ball the state before had out, else that state stays.
+    all, no holds but the corner rows (place(one_more=)), the step-2 rows lazily, then the lanes step; kept only when its
+    count (assign, then one strict low-priority count at the back-off's limit, no retry) is proven and leaves no ball,
+    high- or low-priority, out; else that state stays (no count of the state before: a ball it leaves is the
+    back-off's).
+    The question has the lanes as choices again (lane_pre, the lanes before the first placing model: J5 had them
+    fixed as that model laid them, and C92 had no room at any radius); a state not kept puts the lanes back as they were.
     -> (state, record)."""
     placed, pinfo, plan, chosen, held = state
+    keep_objs = {"_small": getattr(B, "_small", None), "_lane_record": getattr(B, "_lane_record", None)}
+    post = _lane_snap(B) if lane_pre is not None else None
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     pitch = min(B.px, B.py)
     rec = []
 
     def judge(placed_, plan_, chosen_):
+        """the count of a new state: (high-priority balls left, low-priority balls left, proven)"""
         B.cap_fix = cap_fix(C, chosen_)
         raw_c, cnt = assign(P, B, share, set(placed_), limit, True, plan_)
-        high = {n for n in want if is_out(raw_c, n)}
-        g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", [])) if lows else set()     # (an unknown
-        return high, g                                                                                       # is no answer)
-    base = None
+        high_left = sorted(n for n in want if not is_out(raw_c, n))
+        if not lows:
+            return high_left, [], True
+        n0 = len(getattr(B, "_low_stats", None) or [])
+        g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", []), retry=False)
+        st_ = (getattr(B, "_low_stats", None) or [])[n0:]
+        proven = g is not None and bool(st_) and bool(st_[-1].get("proven"))
+        return high_left, sorted(set(lows) - (g or set())), proven
     while True:
         n_t = collections.Counter(C.cands[k]["type"] for k in chosen)
         short = [t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"]) and any(k not in banned for k in T["cands"])]
         if not short:
             break
-        if base is None:
-            _say("one more: %d parts, short %s; the count of the state now" % (
-                len(chosen), ", ".join(C.types[t]["refs"][0] for t in short)))
-            base = judge(placed, plan, chosen)
+        _say("one more: %d parts, short %s" % (len(chosen), ", ".join(C.types[t]["refs"][0] for t in short)))
         cen = [C.cands[k]["centre"] for t in short for k in C.types[t]["cands"] if k not in banned]
         got = None
         for R in ONE_MORE_R:
@@ -7818,26 +7852,36 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
             near = {k for k, c in enumerate(C.cands) if k not in banned and
                     min(math.hypot(c["centre"][0] - a, c["centre"][1] - b) for a, b in cen) <= reach}
             t_ = now(P)
+            if lane_pre is not None:
+                _lane_put(B, lane_pre)
             _say("one more: R %g, %d candidates free, %d parts, one more asked" % (R, len(near), len(chosen)))
-            pl, pi = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0),
+            pl, pi = place(P, B, share, ONE_MORE_TIME, C, banned, keep=(placed0, pinfo0),
                            one_more={"chosen": set(chosen), "near": near, "total": len(chosen) + 1})
             r_ = _take(pl, pi, None)
             row = {"R": R, "free": len(near), "parts": None if r_ is None else len(r_[3]), "status": pi.get("status"),
                    "seconds": round(now(P) - t_, 1)}
             if r_ is None or len(r_[3]) <= len(chosen):
-                _say("one more: R %g: no solution (%s)" % (R, pi.get("status")))
+                _say("one more: R %g: no solution (%s, %.0f s)" % (R, pi.get("status"), now(P) - t_))
                 rec.append(row)
+                if post is not None:
+                    _lane_put(B, post, keep_objs)
                 continue
-            _say("one more: R %g: %d parts; the count" % (R, len(r_[3])))
-            h2, l2 = judge(r_[0], r_[2], r_[3])
-            lost = sorted((base[0] - h2) | ((base[1] or set()) - (l2 or set())), key=lambda n: (B.balls[n].r, B.balls[n].c))
-            row.update(lost=lost, seconds=round(now(P) - t_, 1))
+            _say("one more: R %g: %d parts in %.0f s; the count" % (R, len(r_[3]), now(P) - t_))
+            hl, ll, proven = judge(r_[0], r_[2], r_[3])
+            row.update(high_left=hl, low_left=ll, proven=proven, seconds=round(now(P) - t_, 1))
             rec.append(row)
-            _say("one more: R %g: %s" % (R, "kept, %d parts" % len(r_[3]) if not lost and l2 is not None else "lost %s: the state before stays" % lost))
-            if not lost and l2 is not None:
+            ok = proven and not hl and not ll
+            _say("one more: R %g: %s" % (R, "kept, %d parts" % len(r_[3]) if ok else
+                                         "the state before stays (%s)" % ("count not proven" if not proven else
+                                                                          "left: %s" % ", ".join(hl + ll))))
+            if ok:
                 got = r_
-                base = (h2, l2)
-            break                                            # (a solution that loses a ball: no wider radius)
+                if post is not None:                         # (the lanes as this question laid them, kept)
+                    post = _lane_snap(B)
+                    _lane_put(B, post, keep_objs)
+            elif post is not None:
+                _lane_put(B, post, keep_objs)
+            break                                            # (a 64 that is not kept: no wider radius)
         if got is None:
             break
         placed, pinfo, plan, chosen, held = got

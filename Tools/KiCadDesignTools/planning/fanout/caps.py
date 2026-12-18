@@ -1551,11 +1551,12 @@ class YieldBlock:
             return None
         return g, ndimage.binary_dilation(g, structure=np.ones((3, 3), bool), iterations=YIELD_TOUCH)
 
-    def joined(self, gone):
-        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken."""
+    def joined(self, gone, own=()):
+        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken (issue
+        252: and the own pads `own` [Box] on it, as yield_report joins them)."""
         from scipy import ndimage
         lab, _ = ndimage.label(self.core & ~gone)
-        return self._all_joined(lab, self._groups(self.need))     # issue 229: piece by piece
+        return self._all_joined(lab, self._groups(self.need, own))     # issue 229: piece by piece
 
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the
@@ -1599,12 +1600,22 @@ def _shapes(rec, net):
     return out
 
 
+def _own_pad(C, rec, net):
+    """Issue 252: the candidate's own pad on the block of `net` (a part of that net standing on it, no via of its own:
+    yield_report joins that pad to the block's vias too) as [Box], else []."""
+    if rec.get("block") and (rec.get("rail") or {}).get("net") == net and (rec.get("boxes") or {}).get("rail") is not None:
+        return [rec["boxes"]["rail"]]
+    return []
+
+
 def _yield_cut(C, rec, keep=None):
     """Issue 216: the net of the first yielding block this candidate alone cuts apart, else None. Issue 220: with
-    `keep` (a via's centre to another net's copper) its own vias of other nets count too (they stand with it)."""
+    `keep` (a via's centre to another net's copper) its own vias of other nets count too (they stand with it). Issue
+    252: a part of the block's net standing on it keeps its own pad joined too (its other-net pad's cut may cut that
+    pad off: J5's VDD_NPU C46, which the geometry's yield report failed)."""
     for net, yb in sorted(C.yields.items()):
         sh = _shapes(rec, net) + (_own_vias(C, rec, net, keep) if keep is not None else [])
-        if sh and yb.near(sh, yb.clr + YIELD_WIDTH / 2).any() and not yb.judge(sh)[0]:
+        if sh and yb.near(sh, yb.clr + YIELD_WIDTH / 2).any() and not yb.judge(sh, _own_pad(C, rec, net))[0]:
             return net
     return None
 
@@ -1651,7 +1662,7 @@ def _yield_pairs(C, n0, keep):
                 if cells[j] & cells[k] and gsite(j) != gsite(k):
                     continue                                 # never placed together anyway (their squares meet)
                 gj = mine[j][0]
-                if (wk & gj).any() and not yb.joined(gk | gj):
+                if (wk & gj).any() and not yb.joined(gk | gj, _own_pad(C, C.cands[k], net) + _own_pad(C, C.cands[j], net)):
                     C.nogood.add((min(j, k), max(j, k)))
                     C.yield_pairs["pairs"] += 1
             r = C.cands[k]

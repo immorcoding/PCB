@@ -21,6 +21,9 @@ each through core.heavy, one at a time.
 2. A yielding pad block (tests/fanout_caps' PADMAP, VA on L4, the capacitors' layer) written once as one rectangle
    [-1.2, -0.55, -0.1, 0.55] and once as two overlapping ones: one piece both times (product "pad_blocks" "pieces",
    totals "block_pieces"), the same area, the same yield report (area, after, joined, width), two parts placed.
+   Issue 252 (own_pad.py): the block's own part keeps its own pad joined to the block's vias in the placing side's
+   checks: an own part whose other-net pad walls its own pad off is refused alone (caps._yield_cut), two other-net
+   pads that do it together are refused as a pair (YieldBlock.joined with the own pad).
 3. On a board (pcbnew, four copper layers): the blocks of part 1 (VA as an older product's rectangles, the others as
    pieces) and one cut rule area drawn by draw._pad_zones: zones per net VA 1, VB 2, VC 1 with one hole, VD 1, VE 1;
    KiCad's DRC with the zones refilled and saved: no zones_intersect; a second draw on the filled board (issue 215:
@@ -144,7 +147,21 @@ def yielding(root, bad):
             or res["one"][7] != {"L4 VA": 1}:
         bad.append("yield: one rectangle %s, two %s (want equal: 1 piece, 1.21 mm2, joined, 2 placed, block_pieces L4 VA 1)" % (
             res["one"], res["two"]))
-    return "%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed" % (
+    # issue 252: the block's own part keeps its own pad joined (own_pad.py in the solver's Python)
+    import subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_blocks.own_pad", os.path.join(root, "y_one")],
+                  cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    txt = heavy.decode(r.stdout or b"")
+    try:
+        op = json.loads(txt.strip().splitlines()[-1])
+    except Exception:
+        op = None
+    want = {"single": {"vias": True, "own": False, "yield_cut": "VA"}, "free": True,
+            "pair": {"alone": [True, True], "meet": True, "vias": True, "own": False}}
+    if op != want:
+        bad.append("own pad: %s (want %s)" % (op if op else txt[-600:], want))
+    return "%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed; own pad (issue 252): cut off alone refused, a pair refused" % (
         res["two"][0], res["two"][1], res["two"][2], res["two"][3], res["two"][5], res["two"][6])
 
 
