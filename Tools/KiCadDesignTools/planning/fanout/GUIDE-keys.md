@@ -8,7 +8,7 @@
 照 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)写，不需要按板子判断。#259 做完、缺省改成参考设置以后，这一类大多不用再写。
 
 `[solve]`：
-- <a id="key-plan"></a>`plan = "file"`：工具从 `fan.toml` 旁边的 `fan_plan.toml` 读大电源的块和预留孔位（`planning.fanout.plan` 写）。为什么：大电源的通道要在求解前占住（GUIDE.md 第 2 节第 2 步）；同时在 `fan.toml` 里写 `[[block]]` / `[[reserve]]` 会被拒。
+- <a id="key-plan"></a>`plan = "file"`：工具从 `fan.toml` 旁边的 `fan_plan.toml` 读大电源的块和预留孔位（`planning.fanout.plan` 写）。为什么：大电源的通道要在求解前占住（GUIDE.md 第 2 节第 2 步）；同时在 `fan.toml` 里写 `[[block]]` / `[[reserve]]` 会被拒。J4–J8、F 读的 `fan_plan.toml` 手删了 14 个预留孔位（[实测记录](GUIDE-records.md#runs)，#261）。
 - <a id="key-neck-by"></a>`neck_by = "ball"`：大电源球只要在焊盘层够得着的任一过孔有出路就算有出路。为什么：官方板 H15 / R13 就是这样；`"via"` 要每个过孔各有出路，多占孔位（issue 204）。
 - <a id="key-small-first"></a>`small_first = "lanes"`：工具在求解前按组铺小电源的线带（必保线带先、宽档先），各级求解把线带当固定。为什么：`lanes = "choose"` 必须有它；`"must"` 与 `levels = "three"` 同用时工具报错。
 - <a id="key-level1"></a>`level1 = "site"`：第 2 级保留第 1 级信号球的层，孔位可以换成这个球自己的别的孔位（每换一个计 `LEVEL1_MOVE` = 100 代价单位）。为什么：`"pin"` 钉死孔位时第 2 级丢得多（K337）。

@@ -1,6 +1,6 @@
 # BGA 扇出求解器使用说明
 
-本文件每次用求解器都先读：词表、管什么、流程、准备数据、命令、参考设置、现象 → 键、怎么看结果、求解之后推荐做的事、运行注意。键的说明在 [GUIDE-keys.md](GUIDE-keys.md)（改键、排查时读）；实测记录、拆分估算的参照点、待补项在 [GUIDE-records.md](GUIDE-records.md)（估时间、换芯片、查历史时读）。
+本文件每次用求解器都先读：词表、管什么、流程、准备数据、命令、参考设置、现象 → 键、怎么看结果、求解之后推荐做的事、运行注意。键的说明在 [GUIDE-keys.md](GUIDE-keys.md)（改键、排查时读）；实测记录、拆分估算的参照点、球区铜皮的试做、待补项在 [GUIDE-records.md](GUIDE-records.md)（估时间、换芯片、查历史、做第 8 节时读）。
 
 状态：定稿草案（[#242](https://github.com/immorcoding/PCB/issues/242)）。键名、缺省值、日志原文按 8a7fce1 核对过；8a7fce1 在分支 `tools/252-more-vias` 和 `integration/fanout-tools` 上，还没合进 `main`。每个键的完整含义在 `data.py` 开头，逐项历史在 `Tools/KiCadDesignTools/README.md`，踩过的坑在 `docs/tools.md`（K 编号）。
 
@@ -47,6 +47,9 @@
 | 进度行 | worker 写到 stderr 的 `[lanes HH:MM:SS] …` 行 |
 | 跟踪行 | 环境变量 `FANOUT_TRACE` 非空时 worker 写到 stderr 的行 |
 | 几何发现 | `geometry` 自检列出的问题条目 |
+| 球区 | 一颗 BGA 的规则区（RK3568 SoC：`BGA_SOC`） |
+| 领地 | 一路大电源在一层上的 `[[bga.<ref>.block]]` 矩形的并（`fan_plan.toml`，`planning.fanout.plan` 写） |
+| 铺铜区 | KiCad 的 zone；`cu_sketch apply` 按草图写 |
 
 用词约定：**必须** = 不这样做工具报错或结果不能用；**可以** = 允许，不做也对；**不得** = 禁止。
 
@@ -88,7 +91,7 @@
 | 地和大电源的过孔 | `[[bga.<ref>.plane]]` 的 `per_via`、`reach`、`fill` | 不写 `ratio`：开了 `[caps] more_vias` 时不写 `ratio` 的条目不设过孔下限，过孔数由求解和补孔定，报告把它和手册的“每 1.5 球 1 个”、`[reference]` 的官方板数并列 |
 | 人工指定 | `[[pin]]` | 尽量少用，写明理由 |
 
-`fan_plan.toml`、`fan_assign.json`、`fan_geom.json` 都是产物，不得手改；要干预就改 `fan.toml` 再重跑。官方板的坐标不得抄进来，只用它的规则和统计数对照。
+`fan_plan.toml`、`fan_assign.json`、`fan_geom.json` 都是产物，不得手改；要干预就改 `fan.toml` 再重跑（已知例外：验证过的整跑用的 `fan_plan.toml` 是手改过的，见第 5 节的已验证范围）。官方板的坐标不得抄进来，只用它的规则和统计数对照。
 
 ## 4. 命令
 
@@ -155,6 +158,8 @@ fill = "last"
 
 来源：RK3568 副本的整跑 J4–J8；J8 是这组设置在 8a7fce1 上的一次不中断整跑（[实测记录](GUIDE-records.md#runs)）。每一行的含义和为什么在 [GUIDE-keys.md](GUIDE-keys.md#reference)。
 
+已验证范围：RK3568 副本 J4–J8，和板子分支上的正式整跑 F（8a7fce1，标签 `stage4-verF`，产物与 J8 相同）。这几次用的 `fan_plan.toml` 都**不是** `planning.fanout.plan` 直接写出的：手删了 14 个预留孔位（93 → 79；判据：这 14 个单独拿掉、一起拿掉，都不降低本路电源的宽度）。[#261](https://github.com/immorcoding/PCB/issues/261) 让规划工具自己做，做完后 F 用工具写出的文件重跑。工具直接写出的规划文件配这组设置：未验证。别的芯片：未验证。
+
 `[caps]`（`part_gap`、`per_via` 等）、`[cost]`、`[[plane]]` 的其余键是板子数据和权重，不在参考设置里；RK3568 J4–J8 写的值列在 [板子取值](GUIDE-keys.md#board-values)。参考设置没写的 `[solve]` 键（`seed`、`threads`、`prove`、`engine`、`small_window_thin` 等），J4–J8 副本要么没写、要么写的就是代码缺省。
 
 ## 6. 现象 → 键
@@ -206,20 +211,37 @@ fill = "last"
 注意：
 - KiCad 每类最多列 199 条，看到 199 要当成“至少 199”。
 - 这一步正常会有的：悬空线头、没接平面的地孔、器件之间未连接。
+- DRC 前先重新填充（`kicad-cli pcb drc --refill-zones`）：画的一步写了垫块的铺铜区，不填充时多报悬空过孔（J8：768 条 / 未连接 310，填充后 759 / 309）。
+- 产物 `capacitors.totals.pad_gap_min` 把豁免的同网共孔焊盘对也算进去：F 报 0.175 mm，不算豁免的最小值是 0.300 mm（[#259](https://github.com/immorcoding/PCB/issues/259) 拆成两个数）。拿它和 `[caps] part_gap` 比之前先分清。
 
-参考量级：RK3568 副本的 J8 一行（[实测记录](GUIDE-records.md#runs)）。
+参考量级：RK3568 的 J8、F 两行（[实测记录](GUIDE-records.md#runs)）。
 
+<a id="copper"></a>
 ## 8. 求解之后推荐做的事
 
-推荐（不是必须的步骤）：求解之后，先让 LLM 按产物画一遍球区的电源铜皮，再往后做。用到的工具（命令按 `Tools/KiCadDesignTools/README.md` 的工具表原样抄，`...` = `Tools.KiCadDesignTools`）：
+推荐（不是必须的步骤）：扇出画进板子之后，让 LLM 按产物把球区的大电源铜皮画一遍，看每路大电源的球和过孔连不连得上、最窄处多宽，再往后做。在副本上试过一次（RK3568，2026-12-18）；那次的原样命令、结果表和偏差在 [GUIDE-records.md](GUIDE-records.md#copper-trial)。只在副本上做，板子目录的文件不动。
 
-| 工具 | 命令 | 做什么（README） |
-|---|---|---|
-| `copper.cu_sketch` | `-m ...copper.cu_sketch check/apply/read/measure ...` | 铜皮草图：检查、写成铺铜区、手改后读回、测量 |
-| `copper.copper_table` | `-m ...copper.copper_table <board dir> <board> <out>` | 铜皮一步的指标表：在重新填充的板子上按 pcbnew 看连通、每个平面层的网络和碎片、地过孔、DRC 按类 |
-| `copper.supply_check` | `-m ...copper.supply_check <board dir> [board] [--json F] [--txt F] [--grid 0.0125] [--wide 2.0] [--dump F]` | 核心区电源检查：在 kicad-cli 填充过的板子上，求每个电源球到板边的最窄截面（KiCad 的 python；流量计算经 `core.heavy` 起一个进程） |
+**范围**：只画 SoC 大电源的领地，在领地所在的层上（RK3568：L3）、球区内。不画：小电源线头以外的部分、地平面、球区外的铜皮（什么时候做不在本指南范围内，用户 2026-12-18）。产物里没有领地的芯片什么都不画；判据：`fan_assign.json` 的 `bga.<ref>` 没有 `outlines`，且 `fan_plan.toml` 没有 `[[bga.<ref>.block]]`（RK3568：U2、U3 两颗 DDR3）。
 
-球区以外的铺铜什么时候做，不在本指南范围内。这种用法（扇出之后画球区铜皮）在 RK3568 上还没有跑过：未验证。（用户 2026-12-18）
+**形状从哪来**：产物只有领地的数（`bga.<ref>.outlines` 每个（网络、层）只有 `area`、`pieces`、`holes`、`closed`），没有多边形。多边形必须从 `fan_plan.toml` 重建：取该层每个 `[[bga.<ref>.block]]` 的 `rects`，每个网络用 `planning.fanout.outline.pieces(本网络的 rects, 别的网络的 rects)` 求并（与 `planning.fanout.neck` 的调用相同）；重建的面积必须等于产物的 `area`（试做时到小数点后 4 位相同）。坐标：产物和规划文件是以 BGA 中心为原点的 mm；草图是板子局部 mm，草图写 `origin`（= `board.toml [board] origin`，板坐标 = 草图坐标 + origin）；规划坐标 = 局部坐标 − BGA 中心的局部坐标，BGA 中心从板子读。旋转不为 0 的 BGA：未试过。
+
+**相邻领地之间的间隙**：规划工具的 `gap`（`[[bga.<ref>.block]]` 的 `gap`，RK3568 0.2 mm）只在它的模型里起作用：共用一条边的两块领地各让一半（`neck.py` 的 `Region`），领地本身是贴着的；画成铜皮必须把间隙画出来。试做的做法：每块领地从别的网络的领地退半个间隙（方形膨胀，边保持 0 / 90°）；T 字和角上只剩 0.1 / 0.141 mm，再由后一个网络切掉角上的小方块（顺序 VCC_DDR、VDD_CPU、VDD_LOGIC、VDD_GPU、VDD_NPU；4 处，各 0.1 × 0.1 mm）。切角是产物以外的改动，必须逐个列出。**球区内这个间隙取多少还没有规则定：待用户定。**规格档 C、`DESIGN.md` 本板取值、PWR-8 是 0.5 mm，规划工具按 0.2 mm 规划；试做用 0.2 mm 只是沿用产物，不是规则。按 0.5 mm 时每块领地在每条共用边上少 0.25 mm。
+
+**草图参数**（和工具缺省不同的，都写理由）：`gap` = 上面的间隙；`minedge 0.1`（缺省 0.2：退半个间隙后，规划工具 0.325 mm 的矩形台阶上留下 0.100 / 0.125 mm 的边，`check` 报 6 个 `[short-edge]`；不磨平，磨平就改了形状）；`area <规则区> minwidth=<本板取值> layers=<层>`（RK3568：`area BGA_SOC minwidth=0.1 layers=L3`，`DESIGN.md` 本板取值 0.10 mm）；`planes` 必须与 `board.toml [layers]` 的角色一致，所以草图必须放在板子目录里；`plane_clearance` 留缺省 0.127。
+
+**步骤**（构建入口没有这一步，逐个调模块；KiCad 的任务经 `core.heavy`，一次一个）：
+
+1. 文字规划（PWR-7）：每个多边形的顶点，要连的本网络过孔和球，里面的别的网络过孔。
+2. `copper.cu_sketch check <草图>`，再加 `--board <板>`：0 错误。
+3. 在副本上重新填充 + DRC（`kicad-cli pcb drc --refill-zones --save-board --severity-all`，经 `core.heavy.kicad_cli`），记下“之前”。
+4. `copper.cu_sketch apply <草图> <板>`：写成铺铜区。它清掉板上**所有**铺铜区的填充（垫块的也清），必须接着重新填充。
+5. 重新填充 + DRC，按类和“之前”比。
+6. `copper.cu_sketch measure <板> --drc <DRC json> --json <out>`：每个铺铜区的填充面积、块数、碎片、最窄连接。
+7. 图：`views.copper_view`（画填充）。`views.layer_view` 不画填充，前后两组图逐字节相同。
+
+哪个数从哪来：填充面积、块数、最窄连接 = `cu_sketch measure`；DRC = `kicad-cli`；本网络过孔连上几个、球连上几个，工具里没有，试做用自己的脚本（板子分支 `copper_trial/scripts/conn_l3.py`，KiCad 的 python）。这一步不用 `copper.supply_check`（它量每个球到**板边**的最窄截面，要 `board.toml [supply_check]`；停在球区的铜皮到不了板边，每个球都读 0）和 `copper.copper_table`（要 `board.toml [copper.table] nets`，还读 `<out>/measure.json`、`<out>/drc.json`；没有时拒绝：`<板子目录>\board.toml: copper.table.nets is missing`）。
+
+**报告**，每路大电源一行：领地 / 铺铜区 / 填充面积（mm²），填充后块数，本网络过孔连上 / 总数，球连上 / 总数，最窄连接（mm，位置）；DRC 按类前后、未连接前后、有没有新类型和硬错误类型；切角、参数改动、两个别的网络过孔之间没填上铜的通道逐条列出。面积不作验收（第 2 节）；最窄连接和手册的球附近铜宽不是同一个量，只并列。
 
 ## 9. 运行注意
 
