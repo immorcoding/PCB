@@ -44,6 +44,8 @@ def fan(solve=""):
 
 
 def strip(text):
+    """The run-twice comparison: only the wall-clock fields ("seconds", "s", "build_s", "pair_seconds" and, issue 259, the
+    `levels` record's "solve_seconds") and the report's "<n> s" are stripped; every other byte must be the same."""
     return re.sub(r'"(seconds|s|build_s|pair_seconds|solve_seconds)": [0-9.]+', "", re.sub(r"[0-9.]+ s\b", "", text))
 
 

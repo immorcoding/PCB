@@ -438,7 +438,11 @@ def least(root, bad):
 MESH_ROWS = ["S1 S2 S3 S4 S5 S6", "S7 GND GND GND GND S8", "S9 GND GND GND GND S10", "S11 GND GND GND GND S12",
              "S13 GND GND GND GND S14", "S15 S16 S17 S18 S19 S20"]
 # by hand / measured: plane_via -> (GND vias, balls on ties, of them on a diagonal, the assignment's pieces of GND on L1)
-MESH_WANT = {"0": (16, 0, 0, 16), "30": (4, 12, 5, 4)}
+# Issue 259 (the three levels the only way): plane_via 30 gives 2 diagonal ties, not the two-level run's 5. Both are
+# proven optima of the same cost solve, objective 1999960 either way (8a7fce1 two levels / 478eb84 three levels, no
+# level-1 ball moved, so no LEVEL1_MOVE term): an equal optimum the three-level way reaches; the vias, the balls on
+# ties and the pieces are unchanged.
+MESH_WANT = {"0": (16, 0, 0, 16), "30": (4, 12, 2, 4)}
 
 
 def mesh(root, bad):

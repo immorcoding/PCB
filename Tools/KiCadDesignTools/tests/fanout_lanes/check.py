@@ -71,6 +71,8 @@ def run(root, name, rows, text, bad, geom=True, fail=False):
         G = gp["bga"]["U1"]
         if gc != 0 or G["problems"]:
             bad.append("%s: geometry exit %d %s" % (name, gc, [p["text"] for p in G["problems"]][:3]))
+    # the run-twice comparison (`same`): only the wall-clock fields "seconds" and (issue 259, the `levels` record)
+    # "solve_seconds" are stripped; every other byte must be the same
     text = re.sub(r'"(seconds|solve_seconds)": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
     return prod["bga"]["U1"], G, code, text
 

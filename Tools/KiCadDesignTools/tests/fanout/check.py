@@ -320,8 +320,8 @@ def synthetic(root, bad):
            ("cost", [(1, 18, 0, "cost"), (2, 18, 0, "cost")]))
     if "先数个数：出得去 18 个（已证到上界）" not in txt:
         bad.append("8x8 report: the count-first line is missing")
-    # the same run again: the same file (issue 259: but the `levels` record's wall-clock seconds, which every product
-    # carries now that the three levels are the only way)
+    # the same run again: the same file but for the wall-clock fields "seconds" / "solve_seconds" of the `levels` record
+    # (issue 259: every product carries it now that the three levels are the only way); nothing else may differ
     timeless = lambda t: re.sub(rb'"(seconds|solve_seconds)": [0-9.]+', b"", t)
     first = open(os.path.join(d, "fan_assign.json"), "rb").read()
     assign.run(d, quiet=True)

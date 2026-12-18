@@ -4601,6 +4601,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
                             **_tally(i1))}
+        # issue 259: level 1 stopped at its limit with balls of its own left: the run's status says so (product.py)
+        B._level1_limit = (rec1.get("assign") or {}).get("status") == 1 and levels["1"]["out"] < levels["1"]["balls"]
         _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
         t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
@@ -4752,6 +4754,8 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
     if levels is not None:                                   # issue 243: the three levels, then what came after them
         levels["after"] = _tally(i4)
         out["levels"] = levels
+    if getattr(B, "_level1_limit", False):                   # issue 259 (raw only: product.py's solve.status)
+        out["level1_limit"] = True
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed

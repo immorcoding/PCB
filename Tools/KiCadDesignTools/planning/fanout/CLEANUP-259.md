@@ -362,3 +362,21 @@ parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + 
      from every choice) and solves that trivial model to optimality, so the product's status is level 2's.
   2. `mesh plane_via 30` (planes.py, issue 167): GND vias 4, balls on ties 12, assigned pieces 4 as by hand, but 2
      diagonal ties instead of the measured 5 (`MESH_WANT["30"]`); the drawn mesh is still one piece of 16.
+
+#### Batch 1a, the main session's rulings on the two items (2026-12-18)
+
+- **Deliberate fix, `solve.status` of a cut-off level 1.** The expectation of tests/fanout's "RK3568 cut off at 3 s" is
+  right, the product was wrong: with the three levels a level 1 that stops at its limit with balls of its own left hands
+  level 2 a model that bars those balls from every choice, which level 2 solves to "optimal"; the product said
+  "optimal" (and the report lacked 到时限) for a run cut off by its limit. Now `model._solve_bga` notes it
+  (`B._level1_limit`: level 1's solve at its limit and out < balls), `_after_route` passes `level1_limit` in the raw
+  result only, and `product.py` composes `solve.status` from it: "time limit" when level 1 ended at its limit and left
+  balls of its own, else level 2's status as before. Nothing solved changes. J8 check (by the code path, no run): in
+  `PCB-issue259-baseline/fan_assign.json` level 1 got every ball out on U1 (72 / 72), U2 (52 / 52) and U3 (52 / 52), so the
+  flag is never set and `solve.status` stays "optimal" on all three, as in the baseline.
+- **Re-baselined, `MESH_WANT["30"]` (tests/fanout/planes.py) 5 → 2 diagonal ties.** Measured on the fixture: the two-level
+  code (8a7fce1) and the three-level code both end proven with the objective 1 999 960 (bound the same), no level-1 ball
+  moved (no LEVEL1_MOVE term): an equal optimum, 4 GND vias, 12 balls on ties, 4 pieces unchanged.
+- The run-twice comparisons now say in the fixture which fields are stripped and that nothing else may differ
+  (fanout_nodes `strip`, fanout_lanes `same`, tests/fanout 8x8).
+- tests/fanout, fanout_lanes, fanout_nodes: 3 benchmarks, 0 failed.

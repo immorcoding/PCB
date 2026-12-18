@@ -898,7 +898,9 @@ def _build_bga(P, B, R):
             from Tools.KiCadDesignTools.planning.fanout import neck
             rec.update(neck.channel_record(B, c, {s_: B.balls[ns[0]].net for s_, ns in by_site.items()}, left + no_via))
         channels.append(rec)
-    S = {"status": "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
+    # issue 259: the status of the first level that ended at its limit with balls of its own left (level 1 before level
+    # 2's, whose model holds level 1's result: a cut-off level 1 leaves level 2 a trivial, "optimal" model); else level 2's
+    S = {"status": "time limit" if R.get("level1_limit") else "optimal" if R["status"] == 0 else "time limit" if R["status"] == 1 else R["message"],
          "share": used["share"], "out": len(movers) - len(left),
          "bound_out": min(len(movers), used["assign"]["bound_out"]) if "bound_out" in used["assign"] else None,
          "kept": used.get("kept"),
