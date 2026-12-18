@@ -420,34 +420,3 @@ is a separate ticket.
 
 After the revert (f0238ae): fanout, fanout_caps, fanout_choose, fanout_geom, fanout_least, fanout_levels, fanout_pairs and
 fanout_nodes: 8 benchmarks, 0 failed, their expectations as after batch 1a.
-
-### Batch 2 (2026-12-18; commits after 5981725, the last green one): STOPPED, numbers got worse, nothing re-baselined
-
-Code done (pushed, work in progress): `[solve] small_first`, `lanes`, `small_window`, `small_window_hold`, `_thin`,
-`_frozen`, `_lines`, `lanes_back`, `plane_move` deleted (`[solve]` 27 → 18; data.GONE refuses them); the small level of
-issue 188 (`_small_rows`, `_small_layer`, `_small_solve`, `_guided`, `_must_level`, `small_fix`, small_tight's flows, ...),
-the lanes' "must" / "all" scopes, the window variants "A" / "B" and the relay, issue 178's wide units (`[[track]] wide`
-refused; `_wide`, `_wide_feeds`, `why_thin`, the paths' wide rounds, product / geometry / check records, embed's weight),
-`[cost] thin` (one line; `small_tight` kept, no reader). fanout_wide (and its rk3568 copy) deleted. Lines: py 32 359 →
-31 012 (−1 347); tests 10 812 → 10 424 (−388, fanout_wide's 1 693 lines of py / toml / json not all counted there).
-
-Full regress: **58 benchmarks, 6 failed**: fanout, fanout_geom, fanout_least, fanout_pairs, fanout_small, fanout_window.
-Old (before batch 2) → new, and why:
-
-| fixture / item | before | now | cause | worse? |
-|---|---|---|---|---|
-| fanout_pairs | RC a unit; `behind` via_need D6 | RC "not one unit: room" (assign exit 1); via_need None | lanes_back / plane_move always (the low-priority level's plane vias move) | **worse** (a split pair) |
-| fanout_small row / thin / exit / join | 0.2 side by side, thin -> 0.2 -> 0.45, B1 joined on one via | thin pieces (0.2 / 0.09 / 0.2 / 0.45), not side by side, join not made (2 vias) | small_first lanes: best-effort supplies without a [[cap]] part are not laid by the planner (lanes "choose" chooses only with parts); the small level did lay them | **worse** |
-| fanout_small empty | (must case, skipped since 1a) | without empty_sites 0 thin steps, with them widths 0.18 / 0.4 / ... | rewritten to a lane | not comparable |
-| fanout_window jog | the thin stretch runs on: no 0.2 piece | [0.2, 0.09, 0.2, 0.45] | the fixture uses fanout_small's array (a best-effort supply, see above) | **worse** |
-| fanout_window current / more / layers / shared | B / A break 0 rows; more off south held; layers VA on L3; shared must free 1 | "C": 18 rows broken by the hand-made state; south held both; VA on L4; must free 0 | the cases used the deleted variants "B" / "A" as their means | test data, not comparable |
-| fanout_geom issue 161 width beside / 173 width, lanes / 177 track | [0.09]; [0.09 x3, 0.2 x2]; all 0.09; 1 change | [0.09, 0.2]; [0.2, 0.09, 0.09, 0.2]; [0.2, 0.09 x5]; 2 changes | a [[track]] width is a small supply now (issue 161's plain "width where clear" went with small_first) | different meaning; 177's extra change worse |
-| tests/fanout two levels t_gnd / t_tie | the low level leaves the high-priority vias; counts 5 + 3 / 5, 4 + 0 / 2 | B4 / A2's GND via moved by the low level; counts the same | plane_move always | not worse (same counts) |
-| fanout_least use | 4 cost solves, each "time limit, used" | 1 cost solve (gain 14 493 against 7 626 ...), count 126 the same | lanes_back / plane_move change the low level's batches | not worse; the fixture's "at least 2 solves" no longer holds |
-
-Questions for the main session: (1) lanes_back + plane_move always split RC in fanout_pairs — keep them as switches
-(判断 / 调试, default off) or accept and look into the pair loss? (2) small_first = "lanes" on a board without back-side
-parts leaves best-effort small supplies unlaid (no choice model): keep `small_first` for such boards (e.g. the old small
-level as 调试), lay best-effort groups without parts, or accept? (3) the window fixture's hand-made state was built for
-"B" / "A": rebuild it for "C" or drop those cases? (4) fanout_geom's issue 161 / 173 / 177 [[track]] width cases: drop
-(their meaning went) or move to a small supply's expectations?
