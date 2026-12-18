@@ -82,8 +82,8 @@ Base `origin/integration/fanout-tools` 8a7fce1, branch `tools/259-cleanup`. No c
 | `small_window_lines` | bool | false | true | 定论 | (deleted; true) | window: `solve`, `run_all` (sets P2); geometry: `draw_bga`, `_draw_bga.attempt` (via getattr) | window/case.py `leave_return` (sets it) | ≈ 30 | geometry reads it too: the geometry step's own behaviour flips |
 | `levels` | two / three | two | three | 定论 | (key deleted; three) | model.`_solve_bga` (+ `B._fix1` read by `cost_bound`, `place`, `assign`); data.power_level | levels/check.py `two`, `absent` (del), `data` (rewrite), choose/check.py | ≈ 15 | |
 | `level1` | pin / site | pin | site | 定论 | (key deleted; site) | model.`_solve_bga`; `B._fix1["mode"]` in `cost_bound`, `place`, `assign` | levels/check.py `three` (pin: del), `site` | ≈ 20 | |
-| `limit` | seconds / nodes | seconds | nodes | 定论 | (key deleted; nodes) | assign.run (hash seed, timeout); model.`nodes_mode` → `now` (≈ 22 callers), `Lp._solve1`, `main`; window.run_all | nodes/check.py `absent`, `seconds` (del), `data`; least/check.py; caps/check.py `limit`; **every fixture that solves depends on the default "seconds"** | ≈ 25 (+ docstring 13) | the riskiest flip: see R1 |
-| `node_rate` | {class: rate ≥ 0} | None | – | 调试 | None | data.node_rate (`Lp._solve1`) | nodes/check.py | 0 | its "only with limit = nodes" check goes |
+| `limit` | seconds / nodes | seconds | nodes | **判断** (ruling 2026-12-18; was 定论) | seconds (unchanged) | assign.run (hash seed, timeout); model.`nodes_mode` → `now`, `Lp._solve1`, `main`; window.run_all | nodes/check.py (absent / seconds / nodes) | 0 | a board writes "nodes" once its rates (`data.NODE_RATE`) are calibrated; batch 1b (deleting "seconds") was withdrawn, see the log |
+| `node_rate` | {class: rate ≥ 0} | None | – | **判断** (with `limit`) | None | data.node_rate (`Lp._solve1`) | nodes/check.py | 0 | the rates are one board's calibration (rate 0: class not solved); how rate-0 classes behave is a separate ticket |
 | *(refused)* `small_window_layers` | – | – | – | – | – | data.load (exit 2) | prefer/check.py | – | moves into the batch-5 table of deleted keys |
 | *(new, reserved)* via-in-pad | corner / pad | – | – | 判断 | corner | data.load only | new refusal case | +10 | see section 9 |
 
@@ -319,14 +319,14 @@ parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + 
 
 | | now | after (this proposal) | note |
 |---|---|---|---|
-| `[solve]` keys | 35 | 17 + 1 reserved | 18 deleted (incl. `small_window_thin`, `path_fix`, `path_window`) |
+| `[solve]` keys | 35 | 18 + 1 reserved | 17 deleted (incl. `small_window_thin`, `path_fix`, `path_window`); `limit` stays (判断) |
 | `[caps]` keys | 44 | 33 (31 with Q1) | 11 deleted; + `prune`, `diagonal` with Q1; `prune_by` / `per_part` / `order` per Q3 |
 | `[geometry]` keys | 3 | 2 | `fill` |
 | `[[plane]]` keys | 8 | 8 | |
 | `[share]` / `[pairs]` keys | 3 / 2 | 3 / 2 | |
 | `[cost]` keys | 25 | 24 (23 with Q4) | `small_tight`; `thin` with Q4 |
 | env variables | 10 | 9 | `PCB_FANOUT_PAIR_FLOW` |
-| `planning/fanout/*.py` lines | 32 484 | ≈ 30 900 (≈ 30 150 with Q1 and Q4) | removed ≈ 1 600 (+ ≈ 750); estimates |
+| `planning/fanout/*.py` lines | 32 484 | ≈ 30 900 (≈ 30 150 with Q1 and Q4) | removed ≈ 1 570 (+ ≈ 750); estimates; `limit` kept (≈ 25 lines not removed) |
 | `tests/fanout*` lines (py) | 10 867 | ≈ 10 000 (≈ 9 300 with Q1 / Q4) | deleted cases; rewrites roughly even |
 
 ## Log
@@ -381,7 +381,7 @@ parts' vias")`, exit 2; other values refused. ≈ 6 lines + 6 docstring lines + 
   (fanout_nodes `strip`, fanout_lanes `same`, tests/fanout 8x8).
 - tests/fanout, fanout_lanes, fanout_nodes: 3 benchmarks, 0 failed.
 
-### Batch 1b (2026-12-18; commit ceb4499): STOPPED, numbers got worse, nothing re-baselined
+### Batch 1b (2026-12-18; commit ceb4499, reverted by f0238ae): WITHDRAWN
 
 `[solve] limit` deleted (node limits the only way; `model.nodes_mode` true for every problem, the worker always with
 PYTHONHASHSEED 0, every product carries `limit`), fanout_nodes rewritten (case "seconds" out). Lines: `planning/fanout/*.py`
@@ -409,6 +409,11 @@ their seconds. Old (seconds) → new (nodes), worse in every case:
 
 Fixtures that pass unchanged under node limits: fanout_blocks, fanout_check, fanout_corridor, fanout_fill, fanout_lanes,
 fanout_more, fanout_neck, fanout_nodes, fanout_plan, fanout_prefer, fanout_repair, fanout_retry, fanout_small, fanout_tie,
-fanout_wide, fanout_window and every non-fan-out benchmark. Decision needed (main session): how the rate-0 classes behave
-on a small model (e.g. a floor of nodes, or solved when the model is small) before `limit` can go — a behaviour change I
-did not make; or revert ceb4499 and keep `limit` until then.
+fanout_wide, fanout_window and every non-fan-out benchmark.
+
+**Ruling (main session, 2026-12-18): batch 1b withdrawn.** `[solve] limit` is not an old way: the node rates
+(`data.NODE_RATE`, rate 0 = class not solved) are a calibration of one board on one machine; as the only way, a small or
+different board loses solves that end proven within seconds (the table above is the evidence). ceb4499 reverted whole by
+f0238ae (nothing of it kept: its other changes were comment tidies tied to the key). `limit` and `node_rate` are 判断,
+default unchanged ("seconds"); a board writes `limit = "nodes"` once its rates are calibrated. How rate-0 classes behave
+is a separate ticket.
