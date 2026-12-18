@@ -19,6 +19,32 @@ Base `origin/integration/fanout-tools` 8a7fce1, branch `tools/259-cleanup`. No c
 - "new default" follows the ticket's default-flip rule (the J8 value); a "?" marks the rows where that rule is in doubt
   (board data rather than a way of working, see question Q2).
 
+## Decisions 2026-12-18 (main session, on this inventory)
+
+- **Q2 (the rule for all others)**: the default flip applies to *method switches* only. Board data keeps its present
+  default or absence unchanged: `clear`, `per_via`, `per_via_free`, `weight`, `far`, `[geometry] space`, `[pairs]`,
+  `[share]`, all of `[cost]` (incl. `layer`), the gaps. No behaviour change there; nothing optional today is made
+  required, except as Q1 says.
+- **Q1**: the one-step parts model (no `part_gap`) is obsolete and goes, with `prune` / `[caps] diagonal` where they
+  serve only it, as its own batch **3b**, the last code batch. `part_gap` is board data: no default; with `[[cap]]`
+  entries and no `part_gap` the loader reports an error naming the key. The board's number is 0.30 (issue 232 close-out);
+  no number changes. If 3b's fixture rewrite looks like more than a day: stop and report before starting it.
+- **Q3**: `join_tie`, `prune_by` (with `per_part`, `cands_max`, `grounds_max`) and the table form of `order` stay as 调试.
+- **Q4**: `[[track]] wide = "unit"` with fanout_wide, its rk3568 copy and `[cost] thin`'s reader: deleted in batch 2. The
+  `[cost] thin` key stays listed as "no reader" unless removing it is one line with its check.
+- **Q5**: `[solve] plan` stays as it is, default absent; class 判断 (a board with `[[supply]]` writes "file").
+- **Q6**: `one_more` keeps its switch, default becomes true; a fixture that needs it off writes `one_more = false`.
+  `corner_rows` stays 调试, default false.
+- Disagreements 1–11 (section 7): all accepted as proposed (incl. `lanes_back` + `plane_move` together in batch 2, only
+  the switches go, the old batch-1 solve stays as the fallback; `best_effort` fixed at "ban").
+- Reserved key: `[bga.<ref>] via_at = "corner" | "pad"`, "pad" refused "not supported yet, issue 259"; batch 5.
+- Product comparison at the end: `capacitors.values` (the written keys) is a declared exception, compared after removing
+  it; fields that become constant stay in the products.
+- Progress lines: `fan_assign.progress.log` as planned, its name added to `.gitignore` (it carries times); batch 4.
+- `B.ext_empty` and fixtures that set keys in Python: handled in the batch where they arise. A fixture whose expected
+  numbers change for any reason other than "it tested the deleted way": stop and report, never re-baseline silently.
+  Batch 1b (`limit`) is the foreseen exception: list every fixture whose numbers change, old and new.
+
 ## 1. `[solve]` (35 keys; also the refused `small_window_layers`)
 
 | key | allowed values | default now | J8 | class | new default | functions that read it | fixtures | est. lines | note / doubt |
