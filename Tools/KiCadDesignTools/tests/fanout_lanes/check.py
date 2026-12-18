@@ -1,6 +1,6 @@
 """Regression benchmark for the small supplies' lanes of the BGA fan-out (issue 211): lanes.py (the planner: groups,
 the search over the strips between via sites, the sites kept free, the matching that guards the other balls' sites,
-the pass that lays each group again), model.py (`[solve] small_first = "lanes"`: the plan fixed like the small level's,
+the pass that lays each group again), model.py (the lanes, since issue 259 the only way: the plan fixed like the small level's,
 the sites it keeps free closed to every via, the count with it fixed), product.py (fan_assign.json
 `small_first.level.lanes`, the report's lines), geometry.py (the lanes drawn at their class width).
 
@@ -41,8 +41,9 @@ def ent(net, layer, width=0.4):
 
 
 def fan(mode, body, more=""):
-    return ('[solve]\ntime = 60\nsmall_first = "%s"\n%s[bga.U1]\nlayers = ["L1", "L4"]\nempty_sites = true\noutward = false\n%s'
-            % (mode, more, body))
+    """(mode: "lanes", the only way since issue 259: [solve] small_first is gone, not written)"""
+    return ('[solve]\ntime = 60\n%s[bga.U1]\nlayers = ["L1", "L4"]\nempty_sites = true\noutward = false\n%s'
+            % (more, body))
 
 
 STACK_ROWS = ("\nA GND GND GND GND GND GND GND GND\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD . . . . . . . .\n"

@@ -1,6 +1,6 @@
 """The solver half of the fanout_window benchmark (check.py): run in the solver Python (scipy) through core.heavy.
     python -m Tools.KiCadDesignTools.tests.fanout_window.case <board dir>
-Prints one JSON line: per variant the window model's record on the hand-made state (check.py's doc)."""
+Prints one JSON line: the window model's record on the hand-made state (check.py's doc)."""
 import collections, json, sys
 
 from Tools.KiCadDesignTools.planning.fanout import data, window
@@ -51,7 +51,7 @@ def frozen(P, B):
     B.cap_fix = None
     raw, balls = state(B)
     win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
-    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
     res = {"status": info.get("status"), "laid": sorted(entries), "order_rows": info.get("order_rows"),
            "pass": sorted((info.get("frozen_out") or {}).get("pass", {}))}
     if raw2 is None:
@@ -97,9 +97,9 @@ def pairs(P, B):
     win = {"side": "E", "balls": [], "box": [-1, B.ncol, 1, 3]}
     units0 = {"L4": {"B1": {"pair": ["B1", "B3"], "meet": [3, 1], "flow": "unit:0:B1", "ways": {"B1": [[1, 1], [2, 1], [3, 1]],
                                                                                             "B3": [[2, 2], [3, 2], [3, 1]]}}}}
-    _, _, cur = window.solve(P, B, raw, [], dict(balls, C1=good), win, variant="C", limit=60.0, diag=False,
+    _, _, cur = window.solve(P, B, raw, [], dict(balls, C1=good), win, limit=60.0, diag=False,
                              current={"C1": ("L4", bad["nodes"])}, units0=units0)
-    raw2, entries, info = window.solve(P, B, raw, [], dict(balls, C1=good), win, variant="C", limit=60.0, diag=False, units0=units0)
+    raw2, entries, info = window.solve(P, B, raw, [], dict(balls, C1=good), win, limit=60.0, diag=False, units0=units0)
     st = info.get("step7") or {}
     fo = info.get("frozen_out") or {}
     own = {(1, 1), (2, 1), (3, 1), (2, 2), (3, 2)}
@@ -134,21 +134,21 @@ def shared(P, B):
                     "exit": {"side": "E"}},
              "C1": {"kind": "track", "layer": "L4", "nodes": lane, "exit": {"side": "E"}}}
     win = {"side": "E", "balls": ["B1"], "box": [-1, E, 1, 3]}
-    _, _, cur = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False, current=True)
-    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+    _, _, cur = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False, current=True)
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
     return {"status": info.get("status"), "solved": raw2 is not None, "laid": sorted(entries),
             "current_by_tag": cur["current"]["by_tag"], "must": (info.get("step7") or {}).get("must"),
             "at02": (info.get("at02_model_mm") or {}).get("B1")}
 
 
 def layers(P, B):
-    """Issue 235 step 8: VA's entry lists L4 and L3, prefer L4 (the assignment's layer); variant "A" on the hand-made
-    state: row B has vias on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3."""
+    """Issue 235 step 8: VA's entry lists L4 and L3, prefer L4 (the assignment's layer); the window (since issue 259 "C",
+    nothing fixed inside it; before, variant "A", the plane vias fixed) on the hand-made state. -> where it lays VA."""
     B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
     B.cap_fix = None
     raw, balls = state(B)
     win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
-    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="A", limit=60.0, diag=False)
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
     e = entries.get("B1") or {}
     return {"assignment": B.balls["B1"].layers, "window": B.balls["B1"].win_layers, "status": info.get("status"),
             "laid": sorted(entries), "layer": e.get("layer"), "wide": e.get("wide"), "nodes": e.get("nodes")}
@@ -167,9 +167,9 @@ def one_ball(P, B):
              "B2": {"kind": "track", "layer": "L4", "nodes": [[c, 1] for c in range(1, E + 1)], "small": {"fixed": False},
                     "exit": {"side": "E"}}}
     win = {"side": "E", "balls": ["B1", "B2"], "box": [-1, E, 0, 3]}
-    _, _, cur = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False, current=True)
+    _, _, cur = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False, current=True)
     B.balls["B1"].sites, B.balls["B2"].sites = [(1, 2), (1, 1)], [(1, 2)]     # B2 has that site only, B1 one more
-    raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+    raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
     return {"current_by_tag": cur["current"]["by_tag"], "status": info.get("status"), "solved": raw2 is not None,
             "laid": sorted(entries), "rows": info.get("one_ball"), "sites": {n: (raw2 or {}).get(n, {}).get("site") for n in ("B1", "B2")}}
 
@@ -197,7 +197,7 @@ def cross(P, B):
 
 def more(P, B):
     """Issue 252: a part's more via (B.cap_fix "must" GND at (3, 1), VA's northern flank, A3's own via taken off it:
-    model.more_vias_of) in the hand-made state's window (variant B: the plane vias south of VA may move): with [caps]
+    model.more_vias_of) in the hand-made state's window ("C"; before issue 259 variant B: the plane vias may move): with [caps]
     more_vias the window holds it, so VA laid at 0.2 through the strip it flanks needs the southern flank (3, 2) empty;
     without the key the site is empty to the window and (3, 2) may keep its via. -> per case VA's steps, the vias at
     (3, 1) / (3, 2) in the solution and the pins."""
@@ -210,7 +210,7 @@ def more(P, B):
         raw[gone] = {"site": None, "layer": None}
         B.cap_fix = {"must": {((3, 1), "GND")}, "closed": {}, "layer": None, "blocked": set()}
         win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
-        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="B", limit=60.0, diag=False)
+        raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
         e = entries.get("B1") or {}
         out["on" if key else "off"] = {"status": info.get("status"), "wide": e.get("wide"), "nodes": e.get("nodes"),
                                         "more": [list(s) for s in sorted(info.get("more_pins") or [])],
@@ -241,8 +241,8 @@ LR_PATH = [[1, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2
 def leave_return(P, B):
     """Issue 258: a track whose path leaves the window and comes back (check.py's doc: S1 at B1 on site (1, 2), its
     path along lattice row 2, down to row 4 for columns 2 to 4 and back, east to the rim; the box rows 1 to 3).
-    -> grow_box with GROW and with 0; per mode (key off, key on in the box as given, key on in the grown box) the
-    hand-over's error or S1's path after it."""
+    -> grow_box with GROW and with 0; per mode (in the box as given, in the grown box) the hand-over's error or S1's
+    path after it. (Before issue 259 also with [solve] small_window_lines off: the hand-over failed.)"""
     from Tools.KiCadDesignTools.planning.fanout import product
     box = [-1, B.ncol, 1, 3]
     raw = {"B1": {"site": [1, 2], "layer": "L4"}}
@@ -250,12 +250,11 @@ def leave_return(P, B):
     g3, left3 = window.grow_box(B, balls, box)
     g0, left0 = window.grow_box(B, balls, box, grow=0)
     out = {"box": g3, "left": left3, "box0": g0, "left0": left0}
-    for name, on, bx in (("off", False, box), ("kept", True, box), ("grown", True, g3)):
-        P.solve["small_window_lines"] = on
+    for name, bx in (("kept", box), ("grown", g3)):
         B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
         B.cap_fix = None
         win = {"side": "E", "balls": [], "box": bx}
-        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant="C", limit=60.0, diag=False)
+        raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
         res = {"status": info.get("status"), "segs": (info.get("frozen_out") or {}).get("segs")}
         if raw2 is not None:
             try:
@@ -269,7 +268,6 @@ def leave_return(P, B):
             except ValueError as ex:
                 res["error"] = str(ex)
         out[name] = res
-    P.solve["small_window_lines"] = False
     return out
 
 
@@ -312,18 +310,12 @@ def main():
         print(json.dumps(window.jsonable(pairs(P, B))))
         return
     out = {}
-    for variant in ("B", "A"):
-        B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
-        B.cap_fix = None
-        raw, balls = state(B)
-        win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}       # rows B to D: F1 / F2 enter from below
-        _, _, cur = window.solve(P, B, raw, [], balls, win, variant=variant, limit=60.0, diag=False, current=True)
-        raw2, entries, info = window.solve(P, B, raw, [], balls, win, variant=variant, limit=60.0, diag=False)
-        e = entries.get("B1") or {}
-        out[variant] = {"current_broken": cur["current"]["n_broken"], "status": info.get("status"), "laid": sorted(entries),
-                        "released": info.get("released"), "moved": info.get("moved"), "wide": e.get("wide"),
-                        "nodes": e.get("nodes"), "at02": (info.get("at02_model_mm") or {}).get("B1"), "vars": info.get("vars"),
-                        "new_sites": info.get("new_sites"), "same": raw2 == raw if raw2 is not None else None}
+    B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+    B.cap_fix = None
+    raw, balls = state(B)
+    win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}           # rows B to D: F1 / F2 enter from below
+    _, _, cur = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False, current=True)
+    out["current_broken"] = cur["current"]["n_broken"]       # (issue 259: the variants "B" / "A" of issue 235 went)
     out["frozen"] = frozen(P, B)
     print(json.dumps(window.jsonable(out)))
 

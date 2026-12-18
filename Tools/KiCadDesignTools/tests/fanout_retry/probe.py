@@ -74,7 +74,7 @@ second = ({"G1": {"layer": "L1", "site": [1, 1]}, "G2": {"layer": "L4", "site": 
                                                                                           "seconds": 0.04, "vars": 1, "cons": 1, "bound_out": 2})
 model.assign = stand_in([first, second])
 B = board({"G1": "low", "G2": "low"})
-P = types.SimpleNamespace(solve={"unknown": "stop", "small_first": False}, cost={"tie_gain": 0, "layer": None, "ring": None})
+P = types.SimpleNamespace(solve={"unknown": "stop"}, cost={"tie_gain": 0, "layer": None, "ring": None})
 raw, lev = model.low_batch(P, B, {}, {"ties": [], "assign": {"coupled": []}, "share": 2}, {"placed": [], "plan": None}, 0.01)
 out["level"] = {"out": lev["out"], "status": lev["status"], "retry": lev.get("retry"), "limits": list(calls)}
 print(json.dumps(out))

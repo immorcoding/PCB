@@ -26,19 +26,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # spent the rounds that redo a layer (cells, wide crossings, split pairs) stop at the
                                      # last result and the "why not wide / why split" solves are skipped ("why":
                                      # "budget"), all listed in the product (`route_cut`). Absent: no limit (as before)
-    lanes = "must"                   # (issue 211) with small_first = "lanes": which groups the planner lays: "must" the
-                                     # required ones only (the others are tracks like any other, widened at the end as
-                                     # without lanes), "all" every small supply (trial only: K244-K248), "choose"
-                                     # (issue 247, with a [[cap]] part: the required ones laid as
-                                     # with "must"; each best-effort group gets layouts of its own (lanes.choices: on
-                                     # every layer of its entry, each via corner, a way that avoids the parts' sites
-                                     # too) and the placing model with the parts takes one of them or none: the parts'
-                                     # weighted count first, then the class-width length, then the costs; what it
-                                     # takes is fixed as a required lane is, and gives way to a lost ball before a part;
-                                     # issue 251: a low-priority ball only in the low-priority level, whose count
-                                     # keeps each best-effort lane full, thin or released, then gives back what it can)
-    lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
-    join_tie = false                 # (issue 252, with small_first = "lanes") two joined balls of a small supply (an
+    lane_choices = 12                # (issue 247) the layouts per best-effort group at most
+    join_tie = false                 # (issue 252) two joined balls of a small supply (an
                                      # entry with join, orthogonal neighbours) may each keep a via of their own, tied on
                                      # the pad layer by a short track (the official boards' V17 + V18, U20 + U21), the
                                      # lane leaving from one of them: one more layout of the group beside its joins; the
@@ -50,43 +39,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # give the same answer; run in this Python when it has highspy, else in the one
                                      # PCB_HIGHSPY_PY names (the worker keeps its scipy). Absent / "scipy": as before
     engine_nodes = 2000              # (issue 252, with engine = "highspy") that solve's node limit
-    plane_move = "all"               # (issue 252) the low-priority counts (the parts' back-off, _low_count) and the
-                                     # low-priority level's batches let every plane via move (to another of its sites;
-                                     # the parts' vias stay), not only those at a low-priority ball's or pair's corners:
-                                     # a part is taken away only for a ball that stays in with that freedom. Level 3
-                                     # starts with the plane vias that count moved (the fewest, a second solve with
-                                     # the count held) and takes every plane via free only when it falls short of the
-                                     # count's number (said in the trace). Absent: as before
-    lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
-                                     # assignment (every ball it gets out, every best-effort lane released; the
-                                     # back-off's strict count when the high-priority result and parts are the same,
-                                     # else one on level 3's own) and puts the lanes back by yes / no questions with
-                                     # that number held, each local (what lies within 3, then 5 pitches of the lane
-                                     # free, the rest pinned): every lane once full (lanes far apart together), then
-                                     # those still out wider and thin, then a second look where something moved;
-                                     # each at its node cap (an unknown a no), all within a nominal budget. Absent:
-                                     # batch 1 solves the lanes as choices of its count (the floor row held)
     neck_rounds = 3                 # (issue 204 part two) the neck guard's solves after the first at most (issue 213)
-    small_window = false             # (issue 235) "B": after the paths' rounds, the best-effort small supplies re-solved
-                                     # window by window with the low-priority balls and plane vias around them for the
-                                     # longest 0.2 corridors (planning.fanout.window); "A": plane vias fixed; "C" (step
-                                     # 7, trial): nothing fixed inside a window (pairs, must lanes, via-only balls,
-                                     # tracks passing through, parts' vias at their pose); with it small_window_hold =
-                                     # false (a line not laid keeps nothing) and small_window_thin = true (a laid line
-                                     # may start thin); small_window_frozen = true (step 8: the window's paths as
-                                     # solved, outside frozen; false: the whole field laid again); the
-                                     # windows lay a line on every layer of its [[track]] entry (prefer: the assignment's).
-                                     # Absent / false: as before
-    small_window_lines = false       # (issue 258, with "C" and small_window_frozen only) true: no two window tracks
-                                     # cross at one lattice point (rows in the window model); a box grown round a track
-                                     # that leaves it and comes back (else that stretch kept as it is); a laid lane laid
-                                     # again is never shorter; another best-effort line released as it is at a length
-                                     # cost; a window kept only when the field's 0.2 length rises by more than the thin
-                                     # stretches grow; every line not laid tried again alone, then with the lines
-                                     # holding it, then with a thin start, within window.WINDOW_BUDGET (a released line's
-                                     # thin stretch grows 1 mm at most unless its 0.2 grows as much); the lines still not
-                                     # laid listed with their blockers (small_window.unlaid), the thin stretches
-                                     # (small_window.thin). Absent / false: as before
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
@@ -116,37 +69,21 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     plan = "file"                   # (issue 204 part two) the BGAs' [[block]] / [[reserve]] from fan_plan.toml beside
                                      # this file (planning.fanout.plan writes it from the [[supply]] entries); a
                                      # [[block]] or [[reserve]] written here as well is refused. Absent: as before
-    small_first = false              # (issue 188) true: the [[track]] entries with width are the small supplies' level:
-                                     # after the counting solve (and the capacitors) the small supplies alone are decided
-                                     # (model.py: at least the count's high-priority balls out; most tracks at their class width,
-                                     # then the shortest thin starts, then the shortest tracks; each lattice point theirs or
-                                     # the others'), and their vias, layers, paths and widths stay through the solve with
-                                     # the costs, the low-priority levels and the paths. Absent / false: as before.
-                                     # "after_count" (issue 188, second round): the low-priority balls count
-                                     # as much as the high-priority balls: first the count of the high-priority balls and the low-priority balls
-                                     # together (nothing fixed, the high-priority balls' own count held) gives N; the small level
-                                     # keeps both counts (the low-priority balls free to move, counted only) and takes what
-                                     # width is left; the solve with the costs holds the low-priority balls where the small
-                                     # level put them; the low-priority balls' own level decides them again, and its layer
-                                     # solve ([cost] layer) runs at its time limit too.
-                                     # "guided" (third round): the low-priority balls never enter the small level: the small
-                                     # level alone first (only to learn the via sites its class width wants free, a must
-                                     # track's weighing more), then the count of high-priority balls and low-priority balls (N) and, N
-                                     # held, the fewest vias at those sites; then the small level again with the
-                                     # low-priority balls and the signal balls held where that left them (model.py _guided)
-                                     # "must" (fourth round): the count of the high-priority balls and low-priority balls together
-                                     # (N), then a level of the must = true supplies alone (the other balls that need a
-                                     # via keep a corner site in it), fixed; the high-priority balls counted again with that fix;
-                                     # the other small supplies are best effort, routed as tracks. Fifth round: the
-                                     # geometry step widens every small supply's pieces below its class width after
-                                     # everything is drawn, as far as the copper beside them allows (geometry.widen_small)
-                                     # "lanes" (issue 211): no small level is solved: lanes.py lays every small supply's
-                                     # via site, layer and way out group by group (must first, the wider class first)
-                                     # before the solves, keeps the via sites its class width needs free and checks by a
-                                     # matching that every other ball keeps a site; the solves take that as fixed (a
-                                     # group whose lane costs a high-priority ball its way out is released: a track like others);
-                                     # the geometry step widens as with "must"
                                      # Always so since issue 259 (the keys of the other ways are refused, data.GONE):
+                                     # the small supplies (the [[track]] entries with width, issue 188) are laid by the
+                                     # lanes' planner (lanes.py, issue 211) before the solves, group by group (the required
+                                     # ones first, the wider class first), keeping the via sites their class width needs
+                                     # free, the other balls' sites guarded by a matching; the solves take them as fixed;
+                                     # the best-effort groups' layouts are chosen in level 2's placing model with the parts
+                                     # (issue 247: the parts' weighted count first, then the class-width length, then the
+                                     # costs; a lane gives way to a lost ball before a part; level 3 keeps each best-effort
+                                     # lane full, thin or released, issue 251); level 3 starts from the low-priority count's
+                                     # own assignment and puts the lanes back by yes / no questions (issue 252; the batch-1
+                                     # solve is its fallback), every plane via free to move in the low-priority counts and
+                                     # level; after the paths the best-effort small supplies' windows (window.py, issue 235
+                                     # "C" with issue 258's lines: nothing fixed inside a window, a line not laid keeps
+                                     # nothing, the window's own paths, the field outside frozen); the geometry step
+                                     # widens every small supply's pieces below its class width (geometry.widen_small).
                                      # the three levels (issue 243): 1. the high-priority balls as the high-priority
                                      # level solves them, the supply, ground and small-supply vias with them, no
                                      # back-side part and no lane; of it only the signal balls' via sites and layers
@@ -206,10 +143,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # (0.065 at 0.65 mm) if no track may take a longer way for it
     ring = [10, 10]                  # (issue 169) the low-priority second solve: a low-priority via of ring k weighs
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
-    thin = 150.0                     # (issue 178) per ball of a [[track]] wide = "unit" entry that leaves as a narrow
-                                     # track: below split and a capacitor, above every other cost
-    small_tight = 0.0                # (issue 188) per strip between two vias a best-effort small supply passes
-                                     # (small_first = "must"; 0: none, no flow of their own; K210)
+    small_tight = 0.0                # (issue 188, small_first = "must"'s; K210) no reader since issue 259: accepted, does
+                                     # nothing ([cost] thin, issue 178's wide units', went with them)
     lane_site = 0.0                  # (issue 202) small_first = "must": the must level weighs each via site some must
                                      # track's class width needs free (on any layer: once) by this times the number of
                                      # other balls with that site among their candidates (at least 1), above the thin
@@ -689,28 +624,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
                                      # (["L4", "L3"]): on it only the nets of this entry have tracks (no other ball's
                                      # flow is built there); the reports list what runs on it (for the copper step).
-                                     # Without wide = "unit" such a layer is left out, as before
-    width = 0.2                      # (issue 161) the geometry step draws the track this wide wherever it is clear of
-                                     # other copper, else the rule area's track; the assignment counts it as one track
-    wide = "unit"                    # (issue 178; needs width) the assignment counts the track as wide: in every strip it
-                                     # takes k = ceil((width + space) / (track + clearance)) narrow tracks' room (space:
-                                     # [geometry] space, else the clearance; track: track_min, else the area's narrowest),
-                                     # one integral flow per k as a pair unit takes 2, so it does not pass between two
-                                     # vias that hold one narrow track. A ball whose wide track does not get out leaves as
-                                     # a narrow one, at [cost] thin, its reason listed (room, ball, time). The geometry
-                                     # step lays the lanes at width. Absent: as before (one narrow track counted, wide
-                                     # where clear)
-    exit_width = 0.45                # (issue 178, needs wide = "unit") from where the track passes the outermost row of
-                                     # via sites to its end it is this wide, else 0.05 less at a time down to width
-                                     # (a second width change of such a track, the only one allowed)
-    join = true                      # (issue 178, needs wide = "unit") two balls of one net that are neighbours (straight
-                                     # or diagonal) may join: a track between their vias one pitch apart on the layer they
-                                     # leave on, one wide track out from there; each keeps its own via
-                                     # Issue 188, with [solve] small_first and width (the small supplies' level; wide =
-                                     # "unit" is then refused, the other keys need it):
+                                     # (a small supply's entry only: with width)
+    width = 0.2                      # (issue 188) with width the entry is a small supply (laid by the lanes' planner,
+                                     # issue 211): width its class width from the via outward. Without width: a supply
+                                     # that leaves as a plain track (the rule area's track). (Issue 178's wide = "unit",
+                                     # and its exit_width / join without width, went with issue 259.)
     balls = ["M20", "V17"]           # the entry's balls by name, beside or instead of nets: a ball named here takes this
                                      # entry before any entry whose nets match it (a ball named twice is refused)
-                                     # width: the class width, from the via outward (the official boards: 0.2; 0.3 the
+                                     # the class width: the official boards: 0.2; 0.3 the
                                      # high-current 0.9 V PHY balls and two balls on one track; 0.4 PMU_VDD_LOGIC)
     thin = [0.18, 0.15, 0.13]        # the thin start's widths tried in turn, the widest that is clear from the via to where
                                      # the track turns to its class width (then the rule area's narrowest); default this
@@ -817,10 +738,9 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "plane_via": None, "layer": None,          # issue 167: absent (None) = the model as before
         "tie_gain": 0.0, "ring": None,   # issue 169: 0 / None = the model as before
         "cap": 250.0, "cap_ring": 20.0, "cap_stub": 5.0, "cap_far": 5.0,   # issue 76: read only with a [[cap]] entry
-        "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
-        "small_tight": 0.0,
+        "small_tight": 0.0,              # issue 188 (the must level's): no reader since issue 259 (kept with its check)
         "pair_line": 20.0,               # issue 222: read only with board.toml [[pairs.class]] (a pair's two vias not in line
                                          # at right angles to the side nearest its balls)
         "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
@@ -912,10 +832,8 @@ PAIR_TOL = 1.05       # a pair's two track ends at most this many times its pitc
 BEND_TOL = 1.1        # two tracks count as together within this many pitches: at a 45 degree bend of two parallel
                       # tracks a corner of one stands pitch / cos(22.5) = 1.082 pitches from the other (issue 160)
 SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": None,     # issue 186: cap_time
-         "small_first": False,                                                          # issue 188
          "route_time": None,                                                            # issue 196 follow-up
-         "lanes": "must",                                                               # issue 211
-         "lane_choices": 12,                                                            # issue 247 (lanes = "choose")
+         "lane_choices": 12,                                                            # issue 247 (the lanes' choices)
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "least_nodes": None, "least_gap": None,                                       # issue 241
@@ -923,11 +841,6 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "path_rounds": 2,                                                              # issue 232 (K323)
          "join_tie": False,                                                             # issue 252
          "engine": "scipy", "engine_nodes": None,                                       # issue 252 (more vias)
-         "plane_move": None,                                                            # issue 252 (back-off)
-         "lanes_back": None,                                                            # issue 252 (level 3)
-         "small_window": False, "small_window_hold": True, "small_window_thin": False,  # issue 235 (trial; step 7)
-         "small_window_frozen": True,  # issue 235 step 8 (with "C" only): the window's paths as solved, outside frozen
-         "small_window_lines": False,  # issue 258 (with "C" frozen only): crossing rows, boxes grown, lines tried again
          "limit": "seconds", "node_rate": None}                                         # issue 245
 # Issue 259: the keys of an old way, deleted with it: the present way each names (a fan.toml that writes one: exit 2)
 GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
@@ -937,7 +850,19 @@ GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
         ("solve", "neck_by"): "a block's neck is judged by ball (\"ball\")",
         ("solve", "pinch"): "a pinching pair of vias is kept apart in every model (\"hard\")",
         ("solve", "path_fix"): "a ball the paths lost is banned in that choice (\"ban\"; K324)",
-        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)"}
+        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)",
+        # batch 2: the small supplies
+        ("solve", "small_first"): "a [[track]] entry with width is a small supply laid by the lanes' planner (\"lanes\", "
+                                  "issue 211); the small level of issue 188 (true, after_count, guided, must) is gone",
+        ("solve", "lanes"): "the required lanes are laid, the best-effort ones chosen with the parts (\"choose\", issue 247)",
+        ("solve", "small_window"): "the small supplies' windows run, nothing fixed inside a window (\"C\", issue 235)",
+        ("solve", "small_window_hold"): "a line a window does not lay keeps nothing (false)",
+        ("solve", "small_window_thin"): "a window lays a line without a thin start but in its retries (false; issue 258)",
+        ("solve", "small_window_frozen"): "a window's own paths, the field outside frozen (true)",
+        ("solve", "small_window_lines"): "the windows' lines rules of issue 258 (true)",
+        ("solve", "lanes_back"): "level 3 starts from the count's assignment and puts the lanes back (\"count\"; the "
+                                 "batch-1 solve stays as its fallback)",
+        ("solve", "plane_move"): "every plane via may move in the low-priority counts and level (\"all\")"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -986,8 +911,7 @@ class Ball:
         self.pin = None             # {"layer": .., "site": ..} as written
         self.boundary = False       # a plane ball with no site inside its own block (listed; any open site)
         self.width = None           # a supply that leaves as a track: its [[track]] entry's width (issue 161)
-        self.unit = None            # issue 178, a [[track]] wide = "unit" ball: the narrow tracks' room its track takes
-        self.exit_w = None          # ... its entry's exit_width, join, and the entry's index
+        self.exit_w = None          # a small supply's entry's exit_width, join, and the entry's index
         self.join = False
         self.entry = None
         self.small = False          # issue 188, a [[track]] ball with width under [solve] small_first: the small supplies'
@@ -1717,10 +1641,6 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     ct = P.solve["cap_time"]                                 # issue 186
     if ct is not None and (isinstance(ct, bool) or not isinstance(ct, (int, float)) or ct <= 0):
         raise FanError("%s: [solve] cap_time = %r (seconds > 0)" % (fan_path, ct))
-    if P.solve["lanes"] not in ("must", "all", "choose"):   # issue 211; issue 247: "choose"
-        raise FanError("%s: [solve] lanes = %r (\"must\", \"all\" or \"choose\")" % (fan_path, P.solve["lanes"]))
-    if P.solve["lanes"] == "choose" and P.solve["small_first"] != "lanes":
-        raise FanError("%s: [solve] lanes = \"choose\" belongs to small_first = \"lanes\"" % fan_path)
     lc_ = P.solve["lane_choices"]                            # issue 247
     if isinstance(lc_, bool) or not isinstance(lc_, int) or lc_ < 1:
         raise FanError("%s: [solve] lane_choices = %r (a whole number >= 1)" % (fan_path, lc_))
@@ -1740,32 +1660,12 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if not isinstance(P.solve["join_tie"], bool):            # issue 252
         raise FanError("%s: [solve] join_tie = %r (true: two joined balls may each keep a via, tied on the pad layer; "
                        "absent / false: as before)" % (fan_path, P.solve["join_tie"]))
-    if P.solve["join_tie"] and P.solve["small_first"] != "lanes":
-        raise FanError("%s: [solve] join_tie belongs to small_first = \"lanes\" (the lanes' joins)" % fan_path)
     for k_, lo_ in (("path_rounds", 0),):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
-    for k_ in ("small_window_hold", "small_window_thin", "small_window_frozen", "small_window_lines"):    # issue 235 steps
-        # 7-8, issue 258 (with "C" only)
-        if not isinstance(P.solve[k_], bool):
-            raise FanError("%s: [solve] %s = %r (true or false)" % (fan_path, k_, P.solve[k_]))
-    if P.solve["small_window"] not in (False, "A", "B", "C"):     # issue 235 (trial; "C" step 7)
-        raise FanError("%s: [solve] small_window = %r (false, \"A\", \"B\" or \"C\")" % (fan_path, P.solve["small_window"]))
-    if P.solve["small_window_lines"] and not (P.solve["small_window"] == "C" and P.solve["small_window_frozen"]):
-        raise FanError("%s: [solve] small_window_lines = true needs small_window = \"C\" with small_window_frozen = true "
-                       "(issue 258)" % fan_path)
-    if P.solve["small_first"] == "must":                     # issue 243 (issue 259: the three levels are the only way)
-        raise FanError("%s: [solve] small_first = \"must\": the must level turns the signal balls into pads or via-only "
-                       "balls, so the three levels' level 1 would not stand (use \"lanes\")" % fan_path)
     if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
         raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
                        "placing model's count)" % (fan_path, P.solve["engine"]))
-    if P.solve["plane_move"] not in (None, "all"):            # issue 252 (back-off)
-        raise FanError("%s: [solve] plane_move = %r (\"all\": every plane via may move in the low-priority counts and "
-                       "level; absent: as before)" % (fan_path, P.solve["plane_move"]))
-    if P.solve["lanes_back"] not in (None, "count"):          # issue 252 (level 3)
-        raise FanError("%s: [solve] lanes_back = %r (\"count\": level 3 from the count's assignment, the lanes put back "
-                       "by yes / no questions; absent: as before)" % (fan_path, P.solve["lanes_back"]))
     en_ = P.solve["engine_nodes"]
     if en_ is not None and (isinstance(en_, bool) or not isinstance(en_, int) or en_ < 1 or P.solve["engine"] != "highspy"):
         raise FanError("%s: [solve] engine_nodes = %r (an integer >= 1, with engine = \"highspy\")" % (fan_path, en_))
@@ -1779,8 +1679,6 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     rt = P.solve["route_time"]                               # issue 196 follow-up
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
         raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
-    if P.solve["small_first"] not in (True, False, "after_count", "guided", "must", "lanes"):      # issue 188, 211
-        raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
     st_ = P.cost["small_tight"]
     if isinstance(st_, bool) or not isinstance(st_, (int, float)) or st_ < 0:
         raise FanError("%s: [cost] small_tight = %r (a number >= 0)" % (fan_path, st_))
@@ -2092,12 +1990,10 @@ def _bga(P, ref, spec, geo, fan):
                 b.width = float(tr["width"])
                 if b.width <= 0:
                     raise FanError("%s: track %s: width = %g (> 0)" % (where, tr.get("nets"), b.width))
-            e = B.track_entries[k_tr]                        # issue 178: a power layer only for a wide = "unit" entry
-            b.layers = [L for L in (B.layers if e["unit"] or e["small"] else B.sig_layers) if L in tr.get("layers", []) and L != B.pad_layer]
+            e = B.track_entries[k_tr]                        # a power layer only for a small supply's entry
+            b.layers = [L for L in (B.layers if e["small"] else B.sig_layers) if L in tr.get("layers", []) and L != B.pad_layer]
             if not b.layers:
                 raise FanError("%s: track %s: no allowed layer other than the pad layer in %s" % (where, tr.get("nets"), tr.get("layers")))
-            if e["unit"]:
-                b.unit, b.exit_w, b.join, b.entry = e["k"], e["exit_width"], e["join"], k_tr
             if e["small"]:                                   # issue 188: the small supplies' level
                 b.small, b.exit_w, b.join, b.entry = True, e["exit_width"], e["join"], k_tr
                 b.thin, b.settle, b.exit_from, b.beside = list(e["thin"]), e["settle"], e["exit_from"], e["beside"]
@@ -2496,11 +2392,10 @@ def _bga(P, ref, spec, geo, fan):
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
             B.pair_base[p[0]] = B.pair_base[n[0]] = base
-    no_w = {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
-    no_e = {n for pq in B.pairs for n in pq} | no_w
-    for D_ in (B.empty_sites, B.mid_sites):                  # issue 206: no empty position for a pair or a wide unit;
-        for k_ in sorted(D_):                                # issue 226: a corridor's line site for a pair too
-            bad_ = (no_w if k_ in B.line_sites else no_e) & set(D_[k_])
+    no_e = {n for pq in B.pairs for n in pq}
+    for D_ in (B.empty_sites, B.mid_sites):                  # issue 206: no empty position for a pair;
+        for k_ in sorted(D_):                                # issue 226: a corridor's line site for a pair is fine
+            bad_ = (set() if k_ in B.line_sites else no_e) & set(D_[k_])
             if bad_:
                 for n_ in bad_:
                     B.balls[n_].sites = [s for s in B.balls[n_].sites if s != k_]
@@ -2543,7 +2438,7 @@ def _bga(P, ref, spec, geo, fan):
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     B.join_cands = join_cands(B)                             # issue 178
     B.small_first = any(b.small for b in B.balls.values())   # issue 188: the small supplies' level
-    B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
+    B.ext_empty = True                                       # issue 211 (ext_side; issue 259: the lanes always)
     B.ball_joins = ball_joins(B)
     B.tie_joins = tie_joins(B) if P.solve.get("join_tie") else []     # issue 252
     if P.caps.get("more_vias"):                              # issue 252 (more vias): the plane entries without ratio ask
@@ -2621,74 +2516,49 @@ def join_cands(B):
 
 
 def _track_entries(P, B, tracks, where):
-    """Issue 178: the [[bga.<ref>.track]] entries checked. B.track_entries: per entry {"unit": wide = "unit", "k" (the
-    narrow tracks' room its track takes in a strip: ceil((width + space) / (track + clearance)); space: [geometry] space,
-    else the clearance), "width", "exit_width", "join", "layers"}; B.sig_layers: the BGA's signal layers (signal and
-    low-priority balls take these); B.layers: those and the power layers a wide = "unit" entry names, in the stack's
-    order (without such an entry B.layers is B.sig_layers, as before)."""
+    """The [[bga.<ref>.track]] entries checked. B.track_entries: per entry {"small": an entry with width (issue 188: a
+    small supply, laid by the lanes' planner, issue 211), "width", "exit_width", "join", "layers", "prefer", ...};
+    B.sig_layers: the BGA's signal layers (signal and low-priority balls take these); B.layers: those and the power
+    layers a small supply's entry names, in the stack's order. An entry without width: a supply that leaves as a
+    plain track. (Issue 178's wide = "unit" went with issue 259.)"""
     B.sig_layers = list(B.layers)
     B.track_entries, power = [], []
-    s = B.rules["clearance"]
-    first = P.solve["small_first"]                            # issue 188
     for k, t in enumerate(tracks):
         tw = "%s: track %s" % (where, (t.get("nets") or t.get("balls")) if isinstance(t, dict) else t)
         if not isinstance(t, dict) or set(t) - set(TRACK_KEYS):
             raise FanError("%s: a [[bga.%s.track]] takes %s (%s)" % (where, B.ref, ", ".join(TRACK_KEYS), sorted(t) if isinstance(t, dict) else t))
+        if "wide" in t:                                       # issue 259
+            raise FanError("%s: wide = %r is gone (issue 259: issue 178's wide units): an entry with width is a small "
+                           "supply laid by the lanes' planner; take wide out" % (tw, t["wide"]))
         e = {"unit": False, "k": None, "width": None, "exit_width": None, "join": False, "layers": list(t.get("layers", [])),
              "small": False, "prefer": None}
         if "prefer" in t:                                     # issue 235 step 8: the layer(s) the assignment uses
             pf = [t["prefer"]] if isinstance(t["prefer"], str) else t["prefer"]
             if not isinstance(pf, list) or not pf or not all(isinstance(L, str) and L in e["layers"] for L in pf):
                 raise FanError("%s: prefer = %r (one of its layers %s, or a list of them)" % (tw, t["prefer"], e["layers"]))
-            if not (first and "width" in t) or t.get("must"):
-                raise FanError("%s: prefer belongs to a best-effort small supply's entry (width under [solve] small_first, "
-                               "not must)" % tw)
+            if "width" not in t or t.get("must"):
+                raise FanError("%s: prefer belongs to a best-effort small supply's entry (with width, not must)" % tw)
             e["prefer"] = list(pf)
         for key in ("nets", "balls"):                         # issue 188: balls = [names] beside or instead of nets
             if key in t and (not isinstance(t[key], list) or not all(isinstance(x, str) for x in t[key])):
                 raise FanError("%s: %s = %r (a list of %s)" % (tw, key, t[key], "patterns" if key == "nets" else "ball names"))
         if not t.get("nets") and not t.get("balls"):
             raise FanError("%s: neither nets nor balls" % tw)
-        wide = t.get("wide")
-        if wide is not None and wide != "unit":
-            raise FanError("%s: wide = %r (\"unit\", or leave it out)" % (tw, wide))
-        if first and "width" in t:                            # issue 188: the small supplies' level
-            if wide is not None:
-                raise FanError("%s: wide = \"unit\" is issue 178's way; [solve] small_first takes such an entry into the small "
-                               "supplies' level instead: leave one of the two out" % tw)
+        if "width" in t:                                      # issue 188: a small supply
             _small_entry(P, B, t, e, tw)
             power += [L for L in e["layers"] if L in P.power_layers and L not in power]
             B.track_entries.append(e)
             continue
-        new = [x for x in ("thin", "settle", "exit_from", "beside", "must") if x in t]
+        new = [x for x in ("thin", "settle", "exit_from", "beside", "must", "exit_width", "join", "weight") if x in t]
         if new:
-            raise FanError("%s: %s belong to the small supplies' level: [solve] small_first = true and width (issue 188)" % (tw, ", ".join(new)))
-        if wide is None and ("exit_width" in t or "join" in t):
-            raise FanError("%s: exit_width and join are wide = \"unit\"'s (issue 178) or, with width, [solve] small_first's (issue 188)" % tw)
-        if wide == "unit":
-            if "width" not in t:
-                raise FanError("%s: wide = \"unit\" needs width (the track's width inside the field)" % tw)
-            width = float(t["width"])
-            if width <= 0:
-                raise FanError("%s: width = %g (> 0)" % (tw, width))
-            sp = B.space if B.space else s
-            e.update(unit=True, width=width, k=max(1, int(math.ceil((width + sp) / (B.track + s) - 1e-9))))
-            if "exit_width" in t:
-                xw = t["exit_width"]
-                if isinstance(xw, bool) or not isinstance(xw, (int, float)) or xw < width - 1e-9:
-                    raise FanError("%s: exit_width = %r (mm, not below width %g)" % (tw, xw, width))
-                e["exit_width"] = float(xw)
-            if not isinstance(t.get("join", False), bool):
-                raise FanError("%s: join = %r (true or false)" % (tw, t["join"]))
-            e["join"] = bool(t.get("join", False))
-            power += [L for L in e["layers"] if L in P.power_layers and L not in power]
+            raise FanError("%s: %s belong to a small supply's entry (with width, issue 188)" % (tw, ", ".join(new)))
         B.track_entries.append(e)
     if power:
         B.layers = [L for L in P.all_layers if L in B.sig_layers or L in power]
 
 
 def _small_entry(P, B, t, e, tw):
-    """Issue 188: a [[track]] entry with width under [solve] small_first, checked into e: "small", "width" (the class
+    """Issue 188: a [[track]] entry with width (a small supply), checked into e: "small", "width" (the class
     width from the via outward), "thin" (the thin start's widths, widest first, ending with the rule area's narrowest),
     "settle" (mm past the last tight place before the class width), "exit_width" (or None), "exit_from" (pitches from the
     field's edge), "join" ("ball", "via" or False), "beside" (two small supplies side by side, centre distance less the

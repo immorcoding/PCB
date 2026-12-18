@@ -11,7 +11,8 @@ a supply via ([caps] per_via rail 1), the parts in two steps (part_gap):
    tie      join_tie = true: the placing model takes a tie layout (B3 and B4 a via each, tied on L1, the lane from one of
             them): both parts placed, the product says join_kind "tie", the geometry draws the tie on L1 (role "tie")
             with no problem, the product's own check clean, every ball out
-   data     join_tie without small_first = "lanes", prune_by = "x", per_part without prune_by: refused (exit 2)
+   data     small_first (gone, issue 259), prune_by = "x", per_part without prune_by: refused (exit 2) (before issue 259:
+            join_tie without small_first = "lanes")
    combo    prune_by = "combo" (per_part 30): every (supply site, ground site, orientation) kept before a second of one,
             the representatives counted in the product (capacitors.two_step), both parts placed with the tie
 
@@ -32,7 +33,7 @@ BOARD = syn.BOARD
 
 
 def fan(solve="", caps=""):
-    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\n%s'
+    return ('[solve]\ntime = 60\n%s[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.track]]\nballs = ["B3", "B4"]\nmust = true\nlayers = ["L3"]\nwidth = 0.2\njoin = "ball"\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
@@ -61,11 +62,9 @@ def main():
     root = tempfile.mkdtemp(prefix="fantie_")
     bad, say = [], {}
     try:
-        for name, solve, caps in (("join_tie without lanes", "join_tie = true\n", ""), ("prune_by x", "", 'prune_by = "x"\n'),
+        for name, solve, caps in (("small_first", 'small_first = "lanes"\n', ""), ("prune_by x", "", 'prune_by = "x"\n'),
                                   ("per_part alone", "", "per_part = 10\n")):
             text = fan(solve, caps)
-            if name.startswith("join_tie"):
-                text = text.replace('small_first = "lanes"\n', "")
             try:
                 data.load(syn.folder(root, "e_" + name.replace(" ", "_"), ROWS, text, PARTS, board=BOARD))
                 bad.append("data: %s accepted" % name)
@@ -94,7 +93,7 @@ def main():
     if bad:
         print("FAIL fanout_tie: " + "; ".join(str(b) for b in bad))
         return 1
-    print("OK fanout_tie: data refused (join_tie without lanes, prune_by x, per_part alone); off: %s; tie: %s; combo: %s" % (
+    print("OK fanout_tie: data refused (small_first, prune_by x, per_part alone); off: %s; tie: %s; combo: %s" % (
         say["off"], say["tie"], say["combo"]))
     return 0
 

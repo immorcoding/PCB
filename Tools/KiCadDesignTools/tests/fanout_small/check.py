@@ -1,9 +1,8 @@
-"""Regression benchmark for the small supplies' level of the BGA fan-out (issue 188): data.py ([solve] small_first;
-[[bga.<ref>.track]] balls, width as the class width, thin, settle, exit_from, exit_width, join = "ball" | "via", beside),
-model.py (the small level after the count: its flows, its nodes alone, the class width only through strips with room,
-fixed for the later solves; the low-priority balls it holds back), product.py (fan_assign.json balls' "small" / "join_kind",
-"small_first", its own check), geometry.py (the thin start, the class width `settle` past the last tight place, the exit
-widening within exit_from of the field's edge, two small supplies `beside` apart, "practice.small_first").
+"""Regression benchmark for the small supplies of the BGA fan-out (issue 188's entries; since issue 259 laid by the lanes,
+issue 211): data.py ([[bga.<ref>.track]] balls, width as the class width, thin, settle, exit_from, exit_width, join =
+"ball" | "via", beside), product.py (fan_assign.json balls' "small" / "join_kind", "small_first", its own check),
+geometry.py (the thin start, the class width `settle` past the last tight place, the exit widening within exit_from of
+the field's edge, two small supplies `beside` apart, "practice.small_first").
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_small.check
 
@@ -23,32 +22,19 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
             field's edge: within 3 with the default, within 1 with exit_from = 1 (not further in than with 3).
    join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
    balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
-   low      VS at A1, VT at B1, a ball without a net at A2 (unconnected = "low"), only L4 to leave on: without
-            small_first all leave (the low-priority ball 1 / 1); with it VS and VT take the two rows of lattice points, the low-priority ball
-            is held back, listed with VS as what holds it.
-   after    (second round, A) three rows, VS at A1, VT at B1, a low-priority ball at A2, small_first = "after_count": the count
-            with the low-priority ball is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
-            the low-priority ball 1 / 1, both small supplies at class width.
-   (must, tight, lane and empty run with small_first = "must", refused since issue 259 batch 1a: skipped, to be
-   rewritten or dropped with small_first in batch 2)
-   must     (fourth round) VS must = true at A1, VT best effort at B1, small_first = "must": VS alone in its level and
-            fixed at 0.2, VT not fixed, both out (the count with VS fixed still 2), VT as wide as the geometry step gets it
-            (fifth round: widen_small takes it to 0.2 where clear).
-   tight    (fourth round) VS best effort whose straight way crosses a strip between two vias (column 3 pinned): with
-            [cost] small_tight = 200 it goes one step round (strips between two vias on its way 1 -> 0).
    low_net  (D) a signal ball SP1 of [bga.U1.low] (it has a net): kind "low" in the assignment (its own level),
             drawn by the geometry step as a lead.
-   plain    the row case without small_first: no "small_first" in the products.
    widen    (fifth round) geometry.widen_small alone on segments laid by hand: a segment with another net's via
             beside it 0.15 by the via (0.2 does not fit there), 0.2 beyond it; two tracks of two nets 0.285 apart: the one
             taken first 0.2, the other 0.18 beside it, and the other way round in the other order, the gap kept.
-   lane     (issue 202) two must supplies 0.4 wide on L3 and L4 beside rows of signals: without [cost] lane_site both run
-            straight between the sites the signals want, with lane_site = 1 both a little longer along a row of no-net
-            balls (nobody's sites), on top of each other; lane_site = 0 the same product as no key.
-   empty    (issue 206) a row of empty ball positions beside a 0.4 must supply whose way passes a supply's vias on one
-            side and the ground's wanted sites on the other: with empty_sites the ground puts its vias on the empty
-            positions and the supply runs 0.4 beside them; empty_sites = false the same product as no key.
-   refused  thin without small_first, join = "x", wide = "unit" with small_first, a ball named twice: exit 2.
+   empty    (issue 206) a row of empty ball positions beside a 0.4 required supply (since issue 259 a lane; before, the
+            must level) whose way passes a supply's vias on one side and the ground's wanted sites on the other: with
+            empty_sites the ground puts its vias on the empty positions and the supply runs 0.4 beside them;
+            empty_sites = false the same product as no key.
+   refused  thin without width, join = "x", wide = "unit" (gone), a ball named twice: exit 2.
+(Issue 259 deleted the cases of the small level of issue 188 that no other way has: low (the level holding a
+low-priority ball back), after (small_first = "after_count"), guided, must, tight ([cost] small_tight), plain (no
+small_first) and lane ([cost] lane_site in the must level).)
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -73,8 +59,9 @@ def pin(ball, site=None, layer=None):
 
 
 def fan(entries, first=True, layers='["L1", "L4"]', more="", group=("VS",)):
-    """entries: [(selector line, keys)]."""
-    text = "[solve]\ntime = 60\n%s[bga.U1]\nlayers = %s\n" % ("small_first = true\n" if first else "", layers)
+    """entries: [(selector line, keys)]. (first: kept for the callers; since issue 259 an entry with width is a small
+    supply laid by the lanes, [solve] small_first is gone.)"""
+    text = "[solve]\ntime = 60\n[bga.U1]\nlayers = %s\n" % layers
     for sel, keys in entries:
         text += '[[bga.U1.track]]\n%s\nlayers = ["L4"]\n%s' % (sel, keys)
     text += '[[group]]\nname = "s"\nbga = "U1"\nnets = [%s]\nsides = ["E"]\n' % ", ".join('"%s"' % n for n in group)
@@ -179,43 +166,6 @@ def synthetic(root, bad):
     if (ca, cb) != (0.3, 0.2) or 0.3 not in wa:
         bad.append("balls: classes %s / %s, A1 widths %s" % (ca, cb, wa))
     got["balls"] = "A1 %s, B1 %s" % (ca, cb)
-    # low: the low-priority ball held back by the small supply's row
-    rows1 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\n"
-    text = lambda first: fan([('nets = ["VS", "VT"]', KEYS if first else "width = 0.2\n")], first=first, layers='["L4"]', group=("VS", "VT")).replace(
-        "[bga.U1]\n", "[bga.U1]\nunconnected = \"low\"\nsides = [\"E\"]\n")     # the low-priority ball east too
-    D0, _, _ = run(root, "low0", rows1, text(False), bad)
-    D1, _, _ = run(root, "low1", rows1, text(True), bad)
-    g0, g1 = D0["solve"]["low"]["out"], D1["solve"]["low"]["out"]
-    hold = (D1.get("small_first") or {}).get("low") or {}
-    if g0 != 1 or g1 != 0 or hold.get("freed") != ["A2"] or "A1" not in hold.get("by", {}).get("A2", []):
-        bad.append("low: low-priority balls %s without, %s with small_first; held %s" % (g0, g1, hold))
-    got["low"] = "low-priority ball %d -> %d, A2 held by %s" % (g0, g1, "、".join(hold.get("by", {}).get("A2", [])) or "-")
-    # after_count (A): three rows, the small level must keep the low-priority ball's count: VS and VT take two rows, A2 the third
-    rows3 = "\nA VS - GND GND GND GND\nB VT GND GND GND GND GND\nC GND GND GND GND GND GND\n"
-    text3 = fan([('nets = ["VS", "VT"]', KEYS)], layers='["L4"]', group=("VS", "VT")).replace(
-        "small_first = true\n", "small_first = \"after_count\"\n").replace("[bga.U1]\n", "[bga.U1]\nunconnected = \"low\"\nsides = [\"E\"]\n")
-    D, G, _ = run(root, "after", rows3, text3, bad)
-    lv = (D.get("small_first") or {}).get("level") or {}
-    tot = lv.get("total") or {}
-    ga = D["solve"]["low"]["out"]
-    at_cls = (pf(G).get("all") or {}).get("at_class")
-    if ga != 1 or tot.get("count") != 3 or lv.get("low") != 1 or at_cls != 2 or D["solve"]["high"]["out"] != 2:
-        bad.append("after_count: low-priority balls %s, count with them %s, the small level's low-priority balls %s, at class width %s" % (
-            ga, tot, lv.get("low"), at_cls))
-    got["after"] = "count 3 (2 high + 1 low-priority ball) kept, low-priority ball %d / 1, %s small supplies at class width" % (ga, at_cls)
-    # guided (third round): the same three rows, the low-priority ball kept off the sites the class width wants free
-    D, G, _ = run(root, "guided", rows3, text3.replace("small_first = \"after_count\"", "small_first = \"guided\""), bad)
-    lv = (D.get("small_first") or {}).get("level") or {}
-    gd = lv.get("guided") or {}
-    gg = D["solve"]["low"]["out"]
-    at_g = (pf(G).get("all") or {}).get("at_class")
-    if gg != 1 or (gd.get("count") or {}).get("N") != 3 or not gd.get("F") or (gd.get("in_F") or {}).get("after") != 0 or at_g != 2:
-        bad.append("guided: low-priority balls %s, steps %s, at class width %s" % (gg, gd, at_g))
-    got["guided"] = "N 3, F %s sites, vias in F %s -> %s, low-priority ball %d / 1, %s at class width" % (
-        gd.get("F"), (gd.get("in_F") or {}).get("before"), (gd.get("in_F") or {}).get("after"), gg, at_g)
-    # must, small_tight (fourth round): small_first = "must" is refused since issue 259 batch 1a (the three levels are the
-    # only way); these cases are rewritten or dropped with small_first in batch 2
-    got["must"] = got["tight"] = "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"
     # low_net (D): a signal ball of [bga.U1.low] (with a net): planned as a low-priority ball, drawn as a signal
     textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\n[bga.U1.low]\nnets = ["SP*"]\n'
     D, G, _ = run(root, "low_net", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
@@ -225,13 +175,9 @@ def synthetic(root, bad):
     if sp["kind"] != "low" or D["solve"]["low"]["out"] != 1 or not ls or "A2" in G["left"]:
         bad.append("low_net: kind %s, low-priority balls %s, drawn %s, left %s" % (sp["kind"], D["solve"].get("low"), bool(ls), G["left"]))
     got["low_net"] = "SP1 planned as a low-priority ball (%s), drawn on %s" % (sp["kind"], ls and ls["layer"])
-    # plain: no small_first, no new keys
-    D, G, _ = run(root, "plain", TWO % ("VS", "VT"), fan([('nets = ["VS", "VT"]', "width = 0.2\n")], first=False, group=("VS", "VT")), bad)
-    if "small_first" in D or "small" in D["balls"]["A1"] or "small_first" in (G.get("practice") or {}):
-        bad.append("plain: new keys in the products")
     # refused
     n_ref = 0
-    for name, text_ in (("thin_alone", fan([('nets = ["VS"]', "width = 0.2\nthin = [0.13]\n")], first=False)),
+    for name, text_ in (("thin_alone", fan([('nets = ["VS"]', "thin = [0.13]\n")])),
                         ("badjoin", fan([('nets = ["VS"]', KEYS + 'join = "x"\n')])),
                         ("unit", fan([('nets = ["VS"]', KEYS + 'wide = "unit"\n')])),
                         ("twice", fan([('balls = ["A1"]', KEYS), ('balls = ["A1"]', KEYS)]))):
@@ -243,46 +189,8 @@ def synthetic(root, bad):
             n_ref += 1
     got["refused"] = n_ref
     got["widen"] = widen(bad)
-    got["lane"] = lane(root, bad)
     got["empty"] = empty(root, bad)
     return got
-
-
-def lane(root, bad):
-    """Issue 202: two must supplies 0.4 wide (no via beside them at 0.65 mm) on two layers, VA at B1 on L3, VB at C1 on
-    L4, east; the rest of rows B and C signals (leaving on L1, their corners their candidates), rows A, D and E balls
-    without a net (not planned: nobody's). Without [cost] lane_site both run straight along row C (the shortest), between
-    the site rows the signals want; with it both go down to row E, a little longer, the sites beside them nobody's, the
-    two on top of each other (the sites past their starts shared). lane_site = 0 gives the same product as no key (times aside)."""
-    return "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"   # (issue 259 batch 1a: a "must" supply; batch 2)
-    rows = ("\nA - - - - - - - -\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD - - - - - - - -\n"
-            "E - - - - - - - -\n")
-    ent = lambda net, L: '[[bga.U1.track]]\nnets = ["%s"]\nlayers = ["%s"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n' % (net, L)
-    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\n' + ent("VA", "L3") + ent("VB", "L4") +
-            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VB"]\nsides = ["E"]\n'
-            '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\nlayers = ["L1"]\n')
-    got, prods = {}, {}
-    for name, cost in (("lane_none", ""), ("lane_0", "[cost]\nlane_site = 0\n"), ("lane_1", "[cost]\nlane_site = 1\n")):
-        d = syn.folder(root, name, rows, base + cost, {})
-        code, prod, problems = assign.run(d, quiet=True)
-        if problems:
-            bad.append("%s: assign exit %d %s" % (name, code, problems[:3]))
-        prods[name] = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
-        U = prod["bga"]["U1"]
-        ys = [round((U["balls"][b].get("path") or [[0, None]])[-1][1], 3) for b in ("B1", "C1")]     # the row each ends on
-        lv = (U.get("small_first") or {}).get("level") or {}
-        got[name] = (ys, U["balls"]["B1"].get("layer"), U["balls"]["C1"].get("layer"), lv.get("lane"), lv.get("mm"))
-    if prods["lane_none"] != prods["lane_0"]:
-        bad.append("lane: lane_site = 0 differs from no key")
-    y0, _, _, _, mm0 = got["lane_0"]
-    y1, la, lb, rec, mm1 = got["lane_1"]
-    tr = (rec or {}).get("tracks") or {}
-    ss = [{tuple(s) for s in t["sites"]} for t in tr.values()]
-    same = len(ss) == 2 and len(ss[0] & ss[1]) >= min(len(ss[0]), len(ss[1])) - 2      # on top of each other past their starts
-    if not rec or (la, lb) != ("L3", "L4") or y0[0] != y0[1] or y1[0] != y1[1] or y1[0] <= y0[0] or not same or not mm1 > mm0:
-        bad.append("lane: rows %s without, %s with lane_site (layers %s / %s, %s -> %s mm); record %s" % (y0, y1, la, lb, mm0, mm1, rec))
-    return "both on y %g (%s mm) -> both on y %g (%s mm), %d sites held (the two share all but their starts), cost %s" % (
-        y0[0], mm0, y1[0], mm1, (rec or {}).get("held", 0), (rec or {}).get("cost"))
 
 
 def widen(bad):
@@ -322,11 +230,10 @@ def empty(root, bad):
     B / C sites (outward = false) and VA stays thin most of the way; with it the ground beside row C puts its vias on the empty positions, VA runs
     0.4 along row B with the B / C sites free (off VB's vias towards row C), every ball out, the geometry clean.
     empty_sites = false gives the same product as no key (times aside)."""
-    return "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"   # (issue 259 batch 1a: a "must" supply; batch 2)
     rows = "\nA VB VB VB VB VB VB VB VB\nB VA GND GND GND GND GND GND GND\nC . . . . . . . .\nD GND GND GND GND GND GND GND GND\n"
     pins = "".join(pin("A%d" % k, "SW") for k in range(1, 9))
     # (issue 226: row C is a corridor, whose line sites are on by default; this case is issue 206's empty_sites alone)
-    base = ('[solve]\ntime = 60\nsmall_first = "must"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\ncorridor_sites = false\n%s'
+    base = ('[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\ncorridor_sites = false\n%s'
             '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n' + pins)
     got, prods = {}, {}
@@ -368,9 +275,8 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; low %s; after_count %s; guided %s; must %s; small_tight %s; low_net %s; refused %d; widen %s; lane_site %s; empty_sites %s" % (
-        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["low"], got["after"], got["guided"], got["must"], got["tight"], got["low_net"], got["refused"],
-        got["widen"], got["lane"], got["empty"]))
+    print("OK fanout_small: row %s; thin %s; exit %s; join %s; balls %s; low_net %s; refused %d; widen %s; empty_sites %s" % (
+        got["row"], got["thin"], got["exit"], got["join"], got["balls"], got["low_net"], got["refused"], got["widen"], got["empty"]))
     return 0
 
 

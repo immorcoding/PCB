@@ -314,7 +314,7 @@ def _meeting(T, names):
     return sorted(pairs, key=lambda pr: (index[pr[0]], index[pr[1]]))
 
 
-def embed(B, L, paths, sites, swap=True, need=None, keep=(), weight=None, room=None):
+def embed(B, L, paths, sites, swap=True, need=None, keep=()):
     """Every path of one layer, all flows together, laid out without crossings.
 
     paths: {ball: [nodes]}; sites: {ball: via site} (the layers other than the pad layer). The paths of one flow never
@@ -325,26 +325,8 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=(), weight=None, room=N
     order of the tracks in every strip and at every sink then follows from where two paths part.
     -> (paths, lanes {ball: [[m, n] per step]} = the m-th of the n tracks in that strip, 0 the northern or western
     one; slots {ball: [m, n]} at its sink, 0 the left one seen going out; crossings [{"layer", "node", "pos", "balls"}]).
-    Issue 178: weight {ball: tracks it takes in a strip} (a wide track: k), room(a, b): a strip's room in tracks; a
-    change of tails that involves such a ball is taken only where every strip of the two new paths keeps its room."""
+    (Issue 178's weight / room for wide tracks went with issue 259.)"""
     paths = {n: [tuple(q) for q in p] for n, p in paths.items()}
-    weight = weight or {}
-    load = collections.Counter()
-    if weight:
-        for n, p in paths.items():
-            for a, b in zip(p, p[1:]):
-                load[min(a, b), max(a, b)] += weight.get(n, 1)
-
-    def fits(p, r, new_p, new_r):
-        if not weight or (p not in weight and r not in weight):
-            return True
-        after = collections.Counter(load)
-        for n, old, new in ((p, paths[p], new_p), (r, paths[r], new_r)):
-            for a, b in zip(old, old[1:]):
-                after[min(a, b), max(a, b)] -= weight.get(n, 1)
-            for a, b in zip(new, new[1:]):
-                after[min(a, b), max(a, b)] += weight.get(n, 1)
-        return all(after[e] <= room(*e) for e in {(min(a, b), max(a, b)) for new in (new_p, new_r) for a, b in zip(new, new[1:])})
     names = sorted(paths, key=lambda n: (B.balls[n].r, B.balls[n].c))
     for n in names:
         if len(set(paths[n])) != len(paths[n]):
@@ -366,13 +348,7 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=(), weight=None, room=N
                     new_p, new_r = paths[p][:ib + 1] + paths[r][jb + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
                 else:                                         # opposite ways: each turns off where the other came in
                     new_p, new_r = paths[p][:ia + 1] + paths[r][ja + 1:], paths[r][:jb + 1] + paths[p][ib + 1:]
-                if allowed(p, new_p) and allowed(r, new_r) and fits(p, r, new_p, new_r):
-                    if weight:
-                        for n, old, new in ((p, paths[p], new_p), (r, paths[r], new_r)):
-                            for a, b in zip(old, old[1:]):
-                                load[min(a, b), max(a, b)] -= weight.get(n, 1)
-                            for a, b in zip(new, new[1:]):
-                                load[min(a, b), max(a, b)] += weight.get(n, 1)
+                if allowed(p, new_p) and allowed(r, new_r):
                     paths[p], paths[r] = new_p, new_r
                     T[p], T[r] = trace(B, L, p, new_p, sites.get(p)), trace(B, L, r, new_r, sites.get(r))
                     done = True
@@ -424,22 +400,6 @@ def embed(B, L, paths, sites, swap=True, need=None, keep=(), weight=None, room=N
         for m, n in enumerate(ordered(here, q)):
             slots[n] = [m, len(here)]
     return {n: [list(q) for q in paths[n]] for n in names}, lanes, slots, crossings
-
-
-def wide_room(B, L, own, names, vias, closed=()):
-    """Issue 178: embed()'s weight and room for layer L: {ball: k} of the balls whose track is a wide flow's ("wide:" in
-    own), and a strip's room in narrow tracks with the vias at `vias` (a join's strip, `closed`, none). -> (weight, room)
-    or (None, None) when no ball of `names` is wide."""
-    weight = {n: B.balls[n].unit for n in names if str(own.get(n, "")).startswith("wide:")}
-    if not weight:
-        return None, None
-
-    def room(a, b):
-        if (a, b) in closed or (a[0], a[1], 0) in vias or (b[0], b[1], 0) in vias:
-            return 0
-        fl, width = B.flank(L, a, b)
-        return B.caps(L, width)[sum(1 for k in fl if k in vias)]
-    return weight, room
 
 
 def _side_key(B, L, n):
@@ -579,10 +539,6 @@ WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join �
        "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）", "budget": "路径一步的时间（route_time）用完，没问"}
 
 
-THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含低优先级球）出不来", "time": "路径求解到时间上限",
-            "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）",
-            "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉",       # issue 178
-            "budget": "路径一步的时间（route_time）用完，没问"}                                # issue 196 follow-up
 
 
 def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
@@ -812,12 +768,6 @@ def _build_bga(P, B, R):
                 d["via"]["mid"] = True
             by_site[s].append(name)
             b._site = s
-        if b.kind == "track" and b.unit:                     # issue 178: wide or not (and why), joined to which ball
-            d["wide"] = r.get("wide")
-            if r.get("thin"):
-                d["thin"] = r["thin"]
-            if r.get("join"):
-                d["join"] = r["join"]
         if b.small:                                          # issue 188: its class width, the model's thin start, its join
             fx = (R.get("small_first") or {}).get("balls", {}).get(name)
             d["small"] = {"width": b.width, "fixed": fx is not None, "thin": fx["thin"] if fx else None}
@@ -833,12 +783,7 @@ def _build_bga(P, B, R):
     for L, per_cls in R["flows"].items():
         got, need, keep = layer_paths(B, L, per_cls, R["sinks"][L], R["start"], own, chosen, units.get(L, {}),
                                       lambda n: balls[n]["layer"] == L)
-        # issue 178: a wide track changes tails only where its strips keep their room (as the paths model's own layout)
-        wt, room = wide_room(B, L, own, got, {tuple(r["site"]) for r in R["balls"].values() if r.get("site")},
-                             {data.join_strip(R["balls"][r["join"]]["site"], r["site"]) for r in R["balls"].values()
-                              if r.get("join") and r.get("layer") == L and r.get("join_kind") != "tie"})
-        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep,
-                                           weight=wt, room=room)
+        paths, lanes, slots, cross = embed(B, L, got, {n: balls[n]["via"]["site"] for n in got if balls[n]["via"]}, need=need, keep=keep)
         crossings += cross
         for name, path in paths.items():
             d = balls[name]
@@ -981,8 +926,6 @@ def _build_bga(P, B, R):
         D["more_vias"] = [dict(m) for m in R["more_vias"]]
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
-    if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
-        D["small"] = small_record(B, balls)
     if B.small_first:                                        # issue 188: the small supplies' level
         D["small_first"] = small_first_record(B, balls, R.get("small_first") or {}, R.get("low"))
     return dict(D, **{
@@ -1003,25 +946,6 @@ def outlines_record(B):
     return [{"net": k[0], "layer": k[1], "pieces": len(v["pieces"]), "area": round(sum(outline.area(pc) for pc in v["pieces"]), 4),
              "holes": sum(len(pc["holes"]) for pc in v["pieces"]), "closed": v["notes"]}
             for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
-
-
-def small_record(B, balls):
-    """Issue 178: the [[track]] wide = "unit" balls: {"balls", "out", "wide", "thin": [{"ball", "net", "layer", "why",
-    "balls" (for "ball")}], "joined": [[lead, joined ball]], "layers": {layer: balls}, "power": {layer: [balls]} (on a
-    power layer: the copper step keeps clear of them), "k": {net: the narrow tracks' room it takes}}."""
-    mine = [n for n, b in B.balls.items() if b.kind == "track" and b.unit]
-    key = lambda n: (B.balls[n].r, B.balls[n].c)
-    out = [n for n in mine if balls[n]["layer"]]
-    rec = {"balls": len(mine), "out": len(out), "wide": sum(1 for n in out if balls[n].get("wide")),
-           "thin": [dict({"ball": n, "net": B.balls[n].net, "layer": balls[n]["layer"]}, **(balls[n].get("thin") or {"why": "count"}))
-                    for n in sorted(out, key=key) if not balls[n].get("join") and not balls[n].get("wide")],
-           "joined": [[balls[n]["join"], n] for n in sorted(out, key=key) if balls[n].get("join")],
-           "layers": dict(sorted(collections.Counter(balls[n]["layer"] for n in out).items())),
-           "k": {B.balls[n].net: B.balls[n].unit for n in sorted(mine, key=lambda n: B.balls[n].net)}}
-    power = [L for L in B.layers if L not in B.sig_layers]
-    if power:
-        rec["power"] = {L: sorted((n for n in out if balls[n]["layer"] == L), key=key) for L in power}
-    return rec
 
 
 def small_first_record(B, balls, S, lows=None):
@@ -1604,8 +1528,8 @@ def verify(P, prod):
         for n, d in D["balls"].items():
             if d["layer"] and d["nodes"]:
                 L = d["layer"]
-                for a, b2 in zip(d["nodes"], d["nodes"][1:]):   # issue 178: a wide track takes k tracks' room
-                    use[L, min(tuple(a), tuple(b2)), max(tuple(a), tuple(b2))] += B.balls[n].unit if d.get("wide") else 1
+                for a, b2 in zip(d["nodes"], d["nodes"][1:]):
+                    use[L, min(tuple(a), tuple(b2)), max(tuple(a), tuple(b2))] += 1
                 if L == B.pad_layer:
                     for q in d["nodes"]:
                         if tuple(q) in vias:
@@ -2068,19 +1992,6 @@ def report(P, prod, problems=()):
             neck.report(w, D["power"])
         if D.get("capacitors"):                              # issue 76
             _report_caps(w, P, B, D)
-        if D.get("small"):                                   # issue 178
-            Q = D["small"]
-            w("宽线出的小电源（[[track]] wide = \"unit\"）：%d 球，出去 %d，宽线 %d，并线 %d，按细线出 %d（每个付 [cost] thin %g）；"
-              "各层 %s；占的细线位 %s" % (Q["balls"], Q["out"], Q["wide"], len(Q["joined"]), len(Q["thin"]), P.cost["thin"],
-                                     "，".join("%s %d" % kv for kv in Q["layers"].items()) or "-",
-                                     "，".join("%s %d" % kv for kv in sorted(Q["k"].items()))))
-            for t in Q["thin"]:
-                w("  细线出：%s %s %s：%s%s" % (t["ball"], t["net"], t["layer"], THIN_WHY.get(t["why"], t["why"]),
-                                           "（%s）" % "、".join(t["balls"]) if t.get("balls") else ""))
-            if Q["joined"]:
-                w("  并线（后者的过孔在走线层连到前者的过孔，一起出去）：" + "，".join("%s ← %s" % tuple(j) for j in Q["joined"]))
-            for L, names in (Q.get("power") or {}).items():
-                w("  电源层 %s 上的线（铜皮那一步要避让）：%s" % (L, "，".join("%s %s" % (n, D["balls"][n]["net"]) for n in names) or "无"))
         if D.get("small_window"):                            # issue 235: the small supplies' windows
             Q = D["small_window"]
             w("小电源窗口（[solve] small_window = %s，路径%s）：%d 个窗口，保留 %d 个；球区内 0.2 及以上 %.2f -> %.2f mm（几何一步量的）；%.1f s" % (

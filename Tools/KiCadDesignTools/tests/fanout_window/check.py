@@ -12,12 +12,9 @@ strip of VA's row has a via on both sides; VA on its south-west corner site (0, 
 rim; S1 / S2 on the field's bottom edge, their tracks up and east along the lattice rows of C and D (they start below
 the window, rows B to D, so their paths there stay as they are and VA has no other row). The model solved in the
 solver Python (case.py, through core.heavy):
-   current  every free variable at the state's value breaks no row (variants B and A)
-   B        the plane vias in the window free: C's vias move to their southern corners (row 3, not the field's edge),
-            A's stay (their other corners are edge sites), VA is laid at 0.2 from its via to the rim (every step)
-   A        the plane vias fixed: no step of VA can be at 0.2, nothing is laid, the state stays as it is (the case
-            where the window's result is not kept)
-   frozen   (step 8) variant "C", the window's paths as solved and everything outside as it was (frozen_got): VA laid
+   current  every free variable at the state's value breaks no row ("C", nothing fixed inside the window; issue 259:
+            the variants "B" (plane vias free) and "A" (plane vias fixed) and their cases went)
+   frozen   (step 8) the window's paths as solved and everything outside as it was (frozen_got): VA laid
             and its path after the hand-over the window's own; S1 / S2 keep their way up to the window and enter
             where they did (their part inside laid again, a flow of their class), each ball still has a path
 Pair case (issue 235 step 8, the paths step's pair rule in the window model): the same array's columns, rows A (no
@@ -36,8 +33,8 @@ balls on that one via, the south flank of VA's first step) down to row D and eas
             summed the balls on it, VM's free lead and its partner's fixed via made 2 against a 0 / 1 variable, and the
             window had no solution: RK3568 full run, V17 / V18, window 4)
 Layers case (issue 235 step 8, [[track]] prefer): the main array, VA's entry layers = ["L4", "L3"], prefer = "L4":
-   layers   the assignment has VA on L4 only, the window all its layers; variant "A" (plane vias fixed): row B has vias
-            on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3
+   layers   the assignment has VA on L4 only, the window all its layers (before issue 259 variant "A", plane vias fixed: row B has vias
+            on both flanks, row C is S1's on L4, so the window lays VA at 0.2 along row C on L3)
 One-ball case (issue 240): rows B (VA at B1 and B2, a best-effort [[track]] 0.2 on L4 without a join, [share] never),
 A, C to E no net; the hand-made state: both VA balls on their common corner site (1, 2), B1's track along row C, B2's
 along row B. Variant "C":
@@ -48,7 +45,7 @@ Product-layers case (issue 240, the product check): tests/fanout_prefer's array 
 "L3"], prefer = "L4"), the assignment's product with VS moved to L3 and not a fixed small supply (a line a window
 released, not laid): with a kept window that lists it the check accepts L3 (before: "leaves on L3, allowed ['L4']",
 RK3568 full runs, W19, W14, P9); in a window not kept, or with no window, it does not
-Issue 258 ([solve] small_window_lines):
+Issue 258 (the lines rule; since issue 259 always, its key and the cases with it off went):
    cross         window._cross_rows on four flow variables at one point: two classes W-E against N-S keep one flow
                  (one row), W-N against E-S both (no row), two released lines of one net (GND) both
    blockers      VA's way to the east rim on the main hand-made state: clear along lattice row 0 (8 pitches; the
@@ -72,26 +69,26 @@ from Tools.KiCadDesignTools.tests.fanout_caps import syn
 
 ROWS = ("\nA GND GND GND GND GND GND .\nB VA . . . . . .\nC GND GND GND GND GND GND .\nD - - - - - - -\nE - - - - - - -\n"
         "F S1 S2 - - - - -\n")
-FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "B"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+FAN = ('[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
        '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
        '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "S1", "S2"]\nsides = ["E"]\n')
-LAYERS_FAN = FAN.replace('small_window = "B"', 'small_window = "C"').replace(
+LAYERS_FAN = FAN.replace(
     '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\n', '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4", "L3"]\nprefer = "L4"\n')
 PAIR_ROWS = "\nA - - - - - - -\nB X_P - X_N - - - -\nC S1 - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
-PAIR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+PAIR_FAN = ('[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["X_P", "X_N", "S1"]\nsides = ["E"]\n')
 PAIR_BOARD = syn.BOARD + '[[pairs.group]]\nname = "x"\nbases = ["X"]\n'
 SHARED_ROWS = "\nA - - - - - - -\nB VA . . . . . .\nC VM VM - - - - -\nD - - - - - - -\nE - - - - - - -\n"
-SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+SHARED_FAN = ('[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
               '[[bga.U1.track]]\nnets = ["VM"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\njoin = "ball"\n'
               '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
               '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
 SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')
 LR_ROWS = "\nA - - - - - - -\nB S1 - - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
-LR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\nsmall_window_lines = true\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+LR_FAN = ('[solve]\ntime = 60\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
           '[[group]]\nname = "s"\nbga = "U1"\nnets = ["S1"]\nsides = ["E"]\n')
 ONE_ROWS ="\nA - - - - - - -\nB VA VA - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
-ONE_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[share]\nmode = "never"\n'
+ONE_FAN = ('[solve]\ntime = 60\n[share]\nmode = "never"\n'
            '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
            '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
            '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n')
@@ -144,8 +141,8 @@ def jog(root, back=False):
     B1 on its NE site, every ground via pinned so that VS's straight way east along row B passes first between two vias
     (thin) and then beside one via on the north (0.2 there stands off the via), min_seg_k 1.0 (RK3568's). The geometry
     step on the assignment: key off, the width change on the straight leaves a 45 degree jog of 0.0709 mm, short even
-    narrow; [solve] small_window_lines on, the thin stretch runs on to the end of the straight (no jog, no finding).
-    -> {"off" / "on": (exit, problems, the lead's widths)}."""
+    narrow; with issue 258's lines rule (since issue 259 always) the thin stretch runs on to the end of the straight (no
+    jog, no finding). -> {"on": (exit, problems, the lead's widths)}."""
     from Tools.KiCadDesignTools.planning.fanout import geometry
     from Tools.KiCadDesignTools.tests.fanout_small import check as sc
     # back (issue 252, J1's W19): the two vias come later on the straight (C5 on its NE site, C2 on its SW one), so that the
@@ -161,11 +158,7 @@ def jog(root, back=False):
     json.dump(g_, open(gp_, "w", encoding="utf-8"))
     code, prod, problems = assign.run(d, quiet=True)
     out = {"assign": [code, problems[:3], (prod["bga"]["U1"]["balls"]["B1"].get("small") or {}).get("thin")]}
-    for name in ("off", "on"):
-        if name == "on":
-            t = open(os.path.join(d, "fan.toml"), encoding="utf-8").read()
-            open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write(
-                t.replace("[solve]\n", '[solve]\nsmall_window = "C"\nsmall_window_lines = true\n', 1))
+    for name in ("on",):                                     # (issue 259: the lines rule always; "off" went)
         gc, gp, _ = geometry.run(d, quiet=True)
         G = gp["bga"]["U1"]
         tr = [t for t in G["tracks"] if t["role"] == "lead" and t["ball"] == "B1"]
@@ -245,7 +238,7 @@ def main():
         stretch = [[2, 3], [2, 4], [3, 4], [4, 4], [4, 3]]
         kp = lr["kept"].get("path") or []
         if (lr["box"] != [-1, 7, 1, 4] or lr["left"] or lr["box0"] != [-1, 7, 1, 3] or lr["left0"] != {"B1": 1}
-                or "leave the box" not in (lr["off"].get("error") or "") or lr["kept"].get("error")
+                or lr["kept"].get("error")
                 or not any(kp[i:i + 5] == stretch for i in range(len(kp))) or lr["grown"].get("error")
                 or not lr["grown"].get("path")):
             bad.append("leave and return: %s" % lr)
@@ -256,21 +249,12 @@ def main():
         ss = short_straights()
         if ss != {"jog": [[[1, 0], [2, 0]], [[2, 0], [3, 0]], [[3, 0], [4, 0]]], "no finding": [], "not small": []}:
             bad.append("short straights: %s" % ss)
-        if (jg["assign"][0] != 0 or jg["assign"][2] != 1 or not any("0.0709 mm" in p for p in jg["off"][1])
+        if (jg["assign"][0] != 0 or jg["assign"][2] != 1
                 or jg["on"][0] != 0 or jg["on"][1] or 0.2 in (jg["on"][2] or [0.2])):
             bad.append("jog: %s" % jg)
         pl = product_layers(root)
-        B, A = out["B"], out["A"]
-        for v in ("B", "A"):
-            if out[v]["current_broken"]:
-                bad.append("current %s: the state breaks %d rows" % (v, out[v]["current_broken"]))
-        moved_c = [n for n in (B["moved"] or {}).get("plane", []) if n.startswith("C")]
-        if B["laid"] != ["B1"] or not B["wide"] or not all(B["wide"]) or not moved_c or any(n.startswith("A") for n in B["moved"]["plane"]):
-            bad.append("B: laid %s, wide %s, plane vias moved %s" % (B["laid"], B["wide"], (B["moved"] or {}).get("plane")))
-        if any(s_[1] in (0, 4) for s_ in B["new_sites"] or []):
-            bad.append("B: a new via on the field's edge %s" % B["new_sites"])
-        if A["laid"] or (A["moved"] or {}).get("plane") or A["same"] is not True:
-            bad.append("A: laid %s, moved %s, state the same %s" % (A["laid"], A["moved"], A["same"]))
+        if out["current_broken"]:
+            bad.append("current: the state breaks %d rows" % out["current_broken"])
         F = out["frozen"]
         if F.get("error") or F.get("laid") != ["B1"]:
             bad.append("frozen: laid %s, %s" % (F.get("laid"), F.get("error") or F.get("status")))
@@ -308,26 +292,23 @@ def main():
             print(json.dumps(pl, indent=1))
             print(json.dumps(new, indent=1))
             return 1
-        print("OK fanout_window: current state breaks no row (B, A); B: VA laid at 0.2 on all %d steps (%.2f mm), %d plane vias "
-              "moved off its southern flank (%s); A: nothing laid, the state unchanged; model %d variables; frozen: VA as the "
-              "window laid it, S1 / S2 unchanged up to the window (%d order rows); pairs: the bad state breaks %d pairblock "
+        print("OK fanout_window: current state breaks no row; frozen: VA as the window laid it (%s), S1 / S2 unchanged up "
+              "to the window (%d order rows); pairs: the bad state breaks %d pairblock "
               "rows, the solution keeps the pair's points (%s)" % (
-                  len(B["wide"]), B["at02"], len(B["moved"]["plane"]), ", ".join(B["moved"]["plane"]), B["vars"],
-                  F.get("order_rows") or 0, pc["current_by_tag"]["pairblock"],
+                  F.get("entry", {}).get("B1"), F.get("order_rows") or 0, pc["current_by_tag"]["pairblock"],
                   "kept" if pc["pairs_kept"] else "laid again from %s" % list(pc["units"].values())) +
               "; shared: two balls on one via beside VA's 0.2 step, the window solves (laid %s, VA %.2f mm at 0.2)" % (
                   ", ".join(sc["laid"]) or "-", sc["at02"] or 0.0) +
-              "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on L3 (%d steps)" % len(lc["wide"]) +
+              "; layers: assignment L4, window L3 + L4, VA laid at 0.2 on %s (%d steps)" % (lc["layer"], len(lc["wide"] or [])) +
               "; one ball: two VA balls on one via break %d one_ball rows, the solution puts them on %s / %s" % (
                   oc["current_by_tag"]["one_ball"], oc["sites"]["B1"], oc["sites"]["B2"]) +
               "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0] +
               "; cross: one of two crossing flows, both apart or of one net; blockers: VA's way %d pitches clear, %s "
-              "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays (key off: %s)" % (
-                  rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"], lr["off"]["error"]) +
-              "; jog: key off %s, on the thin stretch runs on (%s)" % (jg["off"][1][0], " -> ".join("%g" % x for x in jg["on"][2])) +
+              "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays" % (
+                  rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"]) +
+              "; jog: the thin stretch runs on (%s)" % " -> ".join("%g" % x for x in jg["on"][2]) +
               "; rim (issue 252): a lane's rim point its own and a released lane's points its own with the key, neither without" +
-              "; jog control (issue 252: the thin start covers it): key off %s, on no finding, nothing drawn again" % (
-                  (jb["off"][1] or ["no finding"])[0]) +
+              "; jog control (issue 252: the thin start covers it): no finding, nothing drawn again" +
               "; short straights: a short jog on (2.6, 0) gives the straight (1, 0)-(4, 0), none without a finding or off a small supply" +
               "; more (issue 252): a part's more via at (3, 1) held, VA at 0.2 past it with (3, 2) %s (key off: (3, 2) %s)" % (
                   "holding a via" if mo["on"]["south"] else "emptied", "holding a via" if mo["off"]["south"] else "empty"))

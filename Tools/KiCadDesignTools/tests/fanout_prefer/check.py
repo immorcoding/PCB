@@ -30,7 +30,7 @@ MUST = '[[bga.U1.track]]\nnets = ["VM"]\nmust = true\nlayers = ["L4", "L3"]\nwid
 
 
 def fan(layers, prefer, block=False, solve=""):
-    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s%s'
+    return ('[solve]\ntime = 60\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s%s'
             '[[bga.U1.track]]\nnets = ["VS"]\nlayers = %s\nwidth = 0.2\n%s'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VS", "VM"]\nsides = ["E"]\n') % (
         solve, BLOCK if block else "", MUST, layers, ("prefer = %s\n" % prefer) if prefer else "")

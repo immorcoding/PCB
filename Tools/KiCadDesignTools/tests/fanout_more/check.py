@@ -10,7 +10,7 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
              ball); more_vias = true: both parts, the second on a more via at another corner of B3 (product
              "more_vias", the plane net's vias 2, asked for 0), the geometry draws its half-diagonal as a dog-bone
              (role "bone") with no problem, the product's own check clean
-   track     VA a required small supply on B3 (small_first = "lanes"): key off one part (its lane's via), on: both,
+   track     VA a required small supply on B3 (laid by the lanes): key off one part (its lane's via), on: both,
              the second on the one more via of VA
    large     [caps] large = { from = "4.7u", reach = 1.5 }: a 4.7 uF part is a type of its own with candidates past
              the normal reach (loose, reach_max 1.5) on the small supply; data refused: large without more_vias,
@@ -44,7 +44,7 @@ def fan(net, solve="", caps_="", extra=""):
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
             '[[bga.U1.cap]]\nrefs = ["C1", "C2"]\n%s') % (
-        'small_first = "lanes"\n' if track else "", solve, caps_,
+        "", solve, caps_,
         '[[bga.U1.track]]\nballs = ["B3"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n' if track else
         '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', extra)
 
@@ -168,15 +168,15 @@ def main():
         except Exception:
             mv = None
         mv = mv or {}
-        if (mv.get("off") != [] or mv.get("all") != ["C3"] or not mv.get("moved") or len(mv["moved"]) > 2
+        if (mv.get("all") != ["C3"] or not mv.get("moved") or len(mv["moved"]) > 2
                 or (mv.get("narrow") or {}).get("out") != ["C3"] or (mv.get("narrow") or {}).get("full")
                 or (mv.get("fallback") or {}).get("out") != ["C3"] or not (mv.get("fallback") or {}).get("full")
                 or (mv.get("floor") or {}).get("out") != ["C3"] or ((mv.get("floor") or {}).get("floor") or {}).get("out") != 1
                 or (mv.get("stuck") or {}).get("out") != ["C3"] or (mv.get("stuck") or {}).get("taken") != "count"):
             bad.append("plane_move: %s" % (mv if mv else txt[-800:]))
-        say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
+        say["move"] = ("LX (C3) behind GND vias off its corners: out %s (every plane via may move); the count's "
                        "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
-            mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
+            mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
             (mv.get("narrow") or {}).get("full"), (mv.get("fallback") or {}).get("out"), (mv.get("fallback") or {}).get("full")) + (
             "; batch 1 with the count's number held %s (%s); stopped with nothing: %s (taken: %s)" % (
                 (mv.get("floor") or {}).get("out"), (mv.get("floor") or {}).get("floor"), (mv.get("stuck") or {}).get("out"),
