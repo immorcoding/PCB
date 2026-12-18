@@ -1,3 +1,13 @@
+# VERSION F (issue 99): NOT THE PLANNER'S PLAIN OUTPUT. This is the file planning.fanout.plan wrote (fan_plan.txt beside
+# it is that run's report, unchanged) with 14 [[bga.U1.reserve]] entries REMOVED BY HAND (93 -> 79), as in the verified
+# scratch run J8 (issue 252's analysis, docs/tools.md K349: of the empty reserved sites these 14 can be taken, singly
+# and together, without lowering their supply's width by ball). Removed (block coordinates, net):
+#   VCC_DDR (-3.9, -3.9) (-3.9, -3.25) (-3.25, -2.6) (-2.6, -3.9) (-1.3, -3.9) (-0.65, -4.55) (-0.65, -3.9)
+#   VDD_CPU (0.65, -3.25); VDD_GPU (-2.6, 9.1) (-0.65, 1.95); VDD_LOGIC (-1.95, -0.65) (1.3, -0.65) (9.1, 0.65);
+#   VDD_NPU (3.25, -1.3)
+# The planner cannot produce this yet (issue 261); once 261 is done, version F is to be run again with the
+# tool-written file (OPEN.md #84). Running the planner now overwrites this file.
+#
 # fan_plan.toml: written by planning.fanout.plan (issue 204), never edited by hand: change the [[bga.<ref>.supply]]
 # entries of fan.toml and run the planner again. The assignment reads it with [solve] plan = "file".
 
@@ -113,13 +123,7 @@ rect = [-5.2, -1.3, -5.2, -1.3]
 net = "VCC_DDR"
 rect = [-4.55, -1.3, -4.55, -1.3]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-3.9, -3.9, -3.9, -3.9]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-3.9, -3.25, -3.9, -3.25]
 
 [[bga.U1.reserve]]
 net = "VCC_DDR"
@@ -141,41 +145,23 @@ rect = [-3.25, -3.9, -3.25, -3.9]
 net = "VCC_DDR"
 rect = [-3.25, -3.25, -3.25, -3.25]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-3.25, -2.6, -3.25, -2.6]
 
 [[bga.U1.reserve]]
 net = "VCC_DDR"
 rect = [-3.25, -1.95, -3.25, -1.95]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-2.6, -3.9, -2.6, -3.9]
 
 [[bga.U1.reserve]]
 net = "VCC_DDR"
 rect = [-1.95, -3.9, -1.95, -3.9]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-1.3, -3.9, -1.3, -3.9]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-0.65, -4.55, -0.65, -4.55]
 
-[[bga.U1.reserve]]
-net = "VCC_DDR"
-rect = [-0.65, -3.9, -0.65, -3.9]
 
 [[bga.U1.reserve]]
 net = "VCC_DDR"
 rect = [0, -4.55, 0, -4.55]
 
-[[bga.U1.reserve]]
-net = "VDD_CPU"
-rect = [0.65, -3.25, 0.65, -3.25]
 
 [[bga.U1.reserve]]
 net = "VDD_CPU"
@@ -281,9 +267,6 @@ rect = [-2.6, 7.8, -2.6, 7.8]
 net = "VDD_GPU"
 rect = [-2.6, 8.45, -2.6, 8.45]
 
-[[bga.U1.reserve]]
-net = "VDD_GPU"
-rect = [-2.6, 9.1, -2.6, 9.1]
 
 [[bga.U1.reserve]]
 net = "VDD_GPU"
@@ -301,13 +284,7 @@ rect = [-0.65, 0.65, -0.65, 0.65]
 net = "VDD_GPU"
 rect = [-0.65, 1.3, -0.65, 1.3]
 
-[[bga.U1.reserve]]
-net = "VDD_GPU"
-rect = [-0.65, 1.95, -0.65, 1.95]
 
-[[bga.U1.reserve]]
-net = "VDD_LOGIC"
-rect = [-1.95, -0.65, -1.95, -0.65]
 
 [[bga.U1.reserve]]
 net = "VDD_LOGIC"
@@ -341,9 +318,6 @@ rect = [0, -0.65, 0, -0.65]
 net = "VDD_LOGIC"
 rect = [0.65, -0.65, 0.65, -0.65]
 
-[[bga.U1.reserve]]
-net = "VDD_LOGIC"
-rect = [1.3, -0.65, 1.3, -0.65]
 
 [[bga.U1.reserve]]
 net = "VDD_LOGIC"
@@ -397,9 +371,6 @@ rect = [7.8, 0.65, 7.8, 0.65]
 net = "VDD_LOGIC"
 rect = [8.45, 0.65, 8.45, 0.65]
 
-[[bga.U1.reserve]]
-net = "VDD_LOGIC"
-rect = [9.1, 0.65, 9.1, 0.65]
 
 [[bga.U1.reserve]]
 net = "VDD_NPU"
@@ -409,9 +380,6 @@ rect = [2.6, -1.3, 2.6, -1.3]
 net = "VDD_NPU"
 rect = [2.6, -0.65, 2.6, -0.65]
 
-[[bga.U1.reserve]]
-net = "VDD_NPU"
-rect = [3.25, -1.3, 3.25, -1.3]
 
 [[bga.U1.reserve]]
 net = "VDD_NPU"
