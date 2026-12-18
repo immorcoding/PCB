@@ -105,7 +105,7 @@
 
 输出在哪里：
 - `assign` 的标准输出：每颗 BGA 一行 `U1: N / M out (…), vias …, shared …, no via …; solve …, … s`，再有 `  high-priority balls … (bound …); low-priority balls … (bound …, proven|not proven; …)`、`  left: …`、`  pair …: …`、`  fill <net>: N vias added (a -> b), …`、`  CHECK …`。
-- 进度行和跟踪行写在 worker 的 stderr。`assign` 经 `core.heavy.run` 起 worker 并截下它的输出，**worker 成功时这些行被丢掉**，只在 worker 失败时随错误打出（`assign.py`）。8a7fce1 没有既出产物又保存进度行的命令（第 13 节）；本说明里引用的进度行原文是给读 worker 输出时对照用的，判断时先看产物字段。
+- 进度行和跟踪行写在 worker 的 stderr。`assign` 经 `core.heavy.run` 起 worker 并截下它的输出，**worker 成功时这些行被丢掉**，只在 worker 失败时随错误打出（`assign.py`）。8a7fce1 没有既出产物又保存进度行的命令（第 13 节）；J4–J7 用的是一个不在仓库里的草稿脚本：替换 `assign.heavy.run`，把 worker 的输出写进文件，worker 仍经 `core.heavy` 起。本说明里引用的进度行原文是给读 worker 输出时对照用的，判断时先看产物字段。
 
 ## 5. 参考设置
 
@@ -129,10 +129,10 @@ small_window = "C"
 small_window_hold = false
 small_window_frozen = true
 small_window_lines = true
-# 下面两行按板子判断（6.2）。值是 RK3568 副本的起点值（time：K339、K340 的整跑 N1、N7、P6；cap_time：J5，model.py ONE_MORE_TIME 的注释），
-# J4–J7 实际写的值：无数据
+# 下面三行按板子判断（6.2），值是 J4–J7 副本写的
 time = 360
 cap_time = 90
+route_time = 300
 
 [caps]
 more_vias = true
@@ -148,7 +148,7 @@ fill = "last"
 
 来源：RK3568 副本的整跑 J4–J7（第 12 节）。最后一次 J7 在窗口一步 worker 崩溃，修复在 8a7fce1，崩溃那一步在修复后重放过；**用这组设置在 8a7fce1 上不中断的整跑还没有做过**。
 
-`[caps]`（`part_gap`、`body` 等）、`[cost]`、`[[plane]]` 的其余键是板子数据和权重，不在参考设置里（6.4）。J4–J7 副本的这些值没有入库：无数据。
+`[caps]`（`part_gap`、`per_via` 等）、`[cost]`、`[[plane]]` 的其余键是板子数据和权重，不在参考设置里；RK3568 J4–J7 写的值列在 6.4。参考设置没写的 `[solve]` 键（`seed`、`threads`、`prove`、`engine`、`small_window_thin` 等），J4–J7 副本要么没写、要么写的就是代码缺省。
 
 ## 6. 键
 
@@ -199,29 +199,29 @@ fill = "last"
 #### `[solve] time`（时间上限）
 
 - **作用**：工具给每次求解（一颗 BGA、一遍）的秒数；`limit = "nodes"` 时这个秒数乘求解类速率成为节点上限，墙钟上限变成它的 6 倍（`NODE_SAFETY`，至少 300 s）的保险；后面的步骤要用的求解在时限内没有解（或停在上限、没到上界）时，按 `RETRY` = 4 倍的时限再解一次。
-- **取值**：数，单位秒，> 0；代码缺省 300 s；参考值 360 s（RK3568 副本 N1、N7、P6 整跑的值，K339、K340；J4–J7 的值：无数据）。`assign --time S` 覆盖它。
+- **取值**：数，单位秒，> 0；代码缺省 300 s；参考值 360 s（J4–J7 副本；N1、N7、P6 整跑也是这个值，K339、K340）。`assign --time S` 覆盖它。
 - **适用条件**：每块板都要写。
 - **代价**：RK3568 副本：低优先级一级 360 s 时 251 / 253、间隙 1，重试 1440 s 证到 253，这一级 1321 s（不加 `unit_nodes` 时 228 s）（K340）。别的值：无数据，先做计时试跑。
 - **判据**：`assign` 输出 `low-priority balls a / b (bound c, not proven; …)`；`  CHECK <ref>: the low-priority level stopped at its time limit: …`；产物 `limit.safety` 非空（有求解被保险截止，这次整跑不保证可重复）；`levels.<n>.at_limit`。
-- **已验证范围**：RK3568 副本，360 s。别的值、别的芯片：未验证。
+- **已验证范围**：RK3568 副本，360 s（J4–J7，c159178–fced1c2）。别的值、别的芯片：未验证。
 
 #### `[solve] cap_time`（摆位时间）
 
 - **作用**：工具给摆位模型每次求解的秒数（节点模式下同样换算成节点上限）；退让（`backoff` 为 `"local"` 时）总预算是它的 8 倍（`LOCAL_BUDGET`）。
-- **取值**：数，单位秒，> 0；不写时取 `min(time, 120)`；参考值 90 s（J5，`model.py` `ONE_MORE_TIME` 的注释）。
+- **取值**：数，单位秒，> 0；不写时取 `min(time, 120)`；参考值 90 s（J4–J7 副本）。
 - **适用条件**：有 `[[bga.<ref>.cap]]` 条目时才读。
 - **代价**：摆位的完整计数（9431 变量）根节点 268 s，比 90 s 长，所以节点模式下这一类（`parts.count`）速率是 0、不解，加大 `cap_time` 不改变这一点（K339）。J5 上 90 s 的摆位模型问不出“多一颗”，所以 `one_more` 每问用自己的 300 名义秒（`ONE_MORE_TIME`）。别的值：无数据，先做计时试跑。
 - **判据**：产物 `capacitors.not` 里 `why` 为 `"time"` 的器件；跟踪行 `clock back-off: S s spent at round R`。
-- **已验证范围**：RK3568 副本，90 s。别的值：未验证。
+- **已验证范围**：RK3568 副本，90 s（J4–J7）。别的值：未验证。
 
 #### `[solve] route_time`（路径时间）
 
 - **作用**：工具给路径一步（一颗 BGA、全部层）的总秒数；用完以后重排一层的轮次停在上一次结果，“why not wide / why split”的求解跳过。
-- **取值**：数，单位秒，> 0；不写 = 不限；参考值：无数据（RK3568 板子 2026-12-11 的 `fan.toml` 写的是 300，K218）。
+- **取值**：数，单位秒，> 0；不写 = 不限；参考值 300 s（J4–J7 副本，K218）。
 - **适用条件**：每块板可以写；不写时路径一步没有总时限。
 - **代价**：RK3568 副本上路径一步的模型约 4 万变量、2 万约束，不到 20 s（整跑 S1、J1）。上限截住时的质量损失：无数据，先做计时试跑。
 - **判据**：产物 `route_cut`（被砍掉的轮次）；跟踪行 `clock route_time: spent`；路径记录里 `"why": "budget"`。
-- **已验证范围**：未验证（J4–J7 写的值无数据）。
+- **已验证范围**：RK3568 副本，300 s（J4–J7）。别的值：未验证。
 
 #### `[solve] node_rate`（节点速率）
 
@@ -235,7 +235,7 @@ fill = "last"
 #### `[solve] engine`、`engine_nodes`（求解器）
 
 - **作用**：`engine = "highspy"` 时，工具用 highspy 包（HiGHS 1.16 以上，子进程）解摆位模型的计数（类 `parts.count`），在 `engine_nodes` 个节点停；`"scipy"` 时这一类用 scipy 的 HiGHS 1.2，节点模式下速率 0、不解。
-- **取值**：`engine` 字符串 `"scipy"` | `"highspy"`，代码缺省 `"scipy"`；`engine_nodes` 整数 ≥ 1，只能与 `"highspy"` 同用，不写 = `highs.HIGHSPY_NODES`（2000）；参考值：都不写（J4–J7 是否写过：无数据）。
+- **取值**：`engine` 字符串 `"scipy"` | `"highspy"`，代码缺省 `"scipy"`；`engine_nodes` 整数 ≥ 1，只能与 `"highspy"` 同用，不写 = `highs.HIGHSPY_NODES`（2000）；参考值：都不写（J4–J7 没写，即 `"scipy"`）。
 - **适用条件**：本 Python 有 highspy，或环境变量 `PCB_HIGHSPY_PY` 指向有 highspy 的 Python。
 - **代价**：2000 个节点在 RK3568 副本上约 15 分钟（README）。对器件数的影响：无数据，先做计时试跑。
 - **判据**：器件没摆满（产物 `capacitors.not` 非空）且节点模式下 `parts.count` 不解。
@@ -305,7 +305,7 @@ fill = "last"
 | `neck_rounds` | 3（整数 ≥ 0） | 大电源出路守卫第一次之后最多再解几次（issue 204、213） |
 | `pinch` | `"hard"` \| `"cost"` | 大电源出路被两个过孔夹窄时：硬禁止，或在摆位模型里计代价（issue 213） |
 | `lane_choices` | 12（整数 ≥ 1） | 每个尽量档组最多几种走法（issue 247） |
-| `small_window_thin` | `false` | `true` 时窗口铺的线可以细起始；参考设置不写 |
+| `small_window_thin` | `false` | `true` 时窗口铺的线可以细起始；J4–J7 没写 |
 
 环境变量：
 
@@ -319,7 +319,39 @@ fill = "last"
 
 ### 6.4 不在本说明分类内的键
 
-`[caps]` 除 `more_vias`、`large`、`one_more`、`corner_rows` 以外的键（器件间距、焊盘到孔的距离、候选裁剪、退让方式、封装尺寸等），`[cost]` 的全部权重，`[[plane]]` 除 `fill` 以外的键，`[geometry] space`、`lane_shift`，`[share]`：是板子数据和权重，含义在 `data.py` 开头，按板子已有的 `fan.toml` 写，每行注释写出处。RK3568 J4–J7 副本里的值没有入库：无数据。
+`[caps]` 除 `more_vias`、`large`、`one_more`、`corner_rows` 以外的键（器件间距、焊盘到孔的距离、候选裁剪、退让方式、封装尺寸等），`[cost]` 的全部权重，`[[plane]]` 除 `fill` 以外的键，`[geometry] space`、`lane_shift`，`[share]`：是板子数据和权重，含义在 `data.py` 开头，按板子已有的 `fan.toml` 写，每行注释写出处。RK3568 J4–J7 副本写的值（J4 少 `one_more`，J5 多 `corner_rows = true`，其余相同；副本的 `fan.toml` 没有入库）：
+
+```toml
+[caps]
+best_effort = "ban"
+angles = [0, 90]
+solve = "count"
+part_gap = 0.30
+clear = 5.2
+per_via = { rail = 2, ground = 3 }
+per_via_free = { rail = 1, ground = 3 }
+pair = true
+weight = { "0603" = 2 }
+far = { "0201" = 3, "0402" = 2, "0603" = 1 }
+cands_max = 120
+rounds = 8
+
+[cost]
+cap_share = 100.0
+ring_out = 0.5
+plane_via = 30
+tie_gain = 0.2
+layer = { L4 = 1 }
+ring = [10, 10]
+
+[geometry]
+space = 0.1016
+
+[share]
+mode = "never"
+```
+
+两个 `[[bga.U1.plane]]` 条目（GND；VCC_DDR、VDD_CPU、VDD_LOGIC、VDD_GPU、VDD_NPU）都是 `fill = true`、`per_via = 4`、`reach = 1`、`mesh = "lattice"`、`link = true`，不写 `ratio`；GND `thin = [0.127, 0.1016]`，大电源 `thin = false`。
 
 ## 7. 现象 → 键
 
@@ -330,7 +362,7 @@ fill = "last"
 | **球出不来** | | | |
 | 低优先级球少一两个、没证明 | `low-priority balls a / b (bound c, not proven; …)`；`  CHECK <ref>: the low-priority level stopped at its time limit: …` | `time`（看重试 `RETRY` 后是否证到）；`unknown` | K340 |
 | 前一步说能出，路径一步丢 | 产物 `path_rounds` 非空 | `unit_nodes = "hard"`；不要先加时间 | K288、K340 |
-| 低优先级球被尽量档线带挡住 | 进度行 `lanes put back: <线带>, R 3: no (…)`；`fan_assign.txt` 的线带段 | `lanes_back = "count"`；`lanes = "choose"` | K343、K345、K349 |
+| 低优先级球被尽量档线带挡住 | 进度行 `lanes put back: <线带> full (R3 round), R 3: no (status …)`；`fan_assign.txt` 的线带段 | `lanes_back = "count"`；`lanes = "choose"` | K343、K345、K349 |
 | 退让撤了器件，第 3 级球却全出 | `capacitors.not` 里 `why` 为 `"ball"`、`text` 为 `given way to ball X` | `plane_move = "all"` | K349 |
 | 第 3 级用旧的平面过孔集不够 | 进度行 `low-priority level: N out with the back-off count's moved plane vias (M), the count had K: every plane via free` | 正常回退，不改键；这一批会变慢 | K349 |
 | 退让前的计数没有结果 | `  CHECK <ref>: the low-priority count before the parts found nothing in its time ([solve] unknown = "go"): …` | `cap_time`、`time` | issue 228 |
@@ -460,7 +492,7 @@ fill = "last"
 - [ ] 合并 `tools/252-more-vias`
 - [ ] 第 4 段的正式整跑（#242）
 - [ ] #259（搁置中）：删旧路径、缺省改成参考设置、预留焊盘内过孔的键；改完后第 5 节的块可以缩短，第 6.3 节的“对照写法”跟着改
-- [ ] J4–J7 副本的完整 `fan.toml`（`[caps]`、`[cost]` 的值）入库，作为新板的起点值
+- [ ] J4–J7 副本的完整 `fan.toml` 入库（6.4 只抄了 `[caps]`、`[cost]`、`[[plane]]` 的值）
 - [ ] 一个既出产物又保存进度行的命令（现在 `assign` 成功时丢掉 worker 的 stderr）
 - [ ] 大电源预留：按孔位留还是按宽度留，等测量结果
 - [ ] 一份从空板子到扇出完成的最小例子
