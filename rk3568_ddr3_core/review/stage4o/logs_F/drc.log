@@ -1,0 +1,3 @@
+kicad-cli exit 0
+violations 759 {'silk_over_copper': 168, 'silk_overlap': 199, 'skew_out_of_range': 3, 'track_dangling': 199, 'via_dangling': 190}
+unconnected 309

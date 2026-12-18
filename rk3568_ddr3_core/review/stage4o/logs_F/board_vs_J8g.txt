@@ -1,0 +1,3 @@
+F board (drawn, refilled, saved) vs a copy of J8's drawn board (J8g) refilled the same way (drc.py --refill): lines without (uuid / (tstamp, sorted:
+30
+differing lines, all in filled_polygon vertex lists (KiCad's fill); unsorted the zone order of the pad-block cut areas differs too
