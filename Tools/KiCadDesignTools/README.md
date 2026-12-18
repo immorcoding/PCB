@@ -123,29 +123,28 @@ through strips with the room, a thin start from the via (`thin`, `settle`), wide
 (`exit_from`, `exit_width`), two side by side `beside` apart, joined on one via (`join = "ball"`) or to the other's via
 (`"via"`); the low-priority balls it holds back listed with their blockers, `practice.small_first` in the geometry and the
 fan-out check, `[reference.<ref>] small = { share, edge04 }`.
-Issue 235 (`[solve] small_window`, off by default; `"B"` the plane vias in a window free as well, `"A"` them fixed): after
+Issue 235 (`[solve] small_window = "C"`, off by default; issue 259: the variants `"A"` / `"B"`, the relay and the keys
+`small_window_hold` / `_thin` / `_frozen` / `_lines` went, their present values fixed): after
 the paths' rounds the best-effort small supplies are taken window by window (`planning.fanout.window`; per side the lines
 that leave by it, joined when their balls touch or their paths share a strip; the window their box to the rim, two
 pitches wider), each solved again with the low-priority balls and the plane vias around it for the longest 0.2 run. A
 line is laid (a lane of lattice points of its own, at 0.2 from its via to the rim, then fixed in `B._small` like the
 must lanes) or released (it keeps its via, path and free flank sites); a window's result is kept only when the
 geometry step, run on that BGA, measures more 0.2 on its lines and on the field, nothing is lost and no finding is
-added. Its values (`G_02`, `LEN`, `BEND`, `THIN_START`, `SIDE_RULE`, `HOLD_RELEASED`) live in `window.py`; the product's
+added. Its values (`G_02`, `LEN`, `BEND`, `SIDE_RULE`) live in `window.py`; the product's
 `small_window` and the report's lines give each window (lines laid / released, vias moved, model size, seconds, kept or
-why not). `"C"` (step 7, trial): nothing fixed inside a window (pairs kept or laid again as a unit, must lanes, via-only
-balls, tracks passing through laid again from their entry, parts on another candidate at their pose). Step 8 (with `"C"`,
-`[solve] small_window_frozen`, default true): the window's own solution is used inside its box (vias, layers, paths as
+why not). `"C"` (step 7): nothing fixed inside a window (pairs kept or laid again as a unit, must lanes, via-only
+balls, tracks passing through laid again from their entry, parts on another candidate at their pose). Step 8: the window's own solution is used inside its box (vias, layers, paths as
 solved, integral flows) and everything outside stays as it was (`window.frozen_got`: no whole-field re-lay; a track
 crossing the box keeps its entry, an old way out of the box is kept where the window leaves by it); the window
 model has the paths step's pair rule (a kept pair's lone stretches and meeting point, a re-laid pair's start point
 are the pair's) and the order at a lattice point a fixed track passes (a window track keeps to one side of it);
 cells inside the box whose bends do not fit (`model.cell_jams`) are tightened and the window solved again
-(`CELL_ROUNDS`); false: the whole field laid again after each window (as before, for comparison). The product's
-`small_window.paths` says which (`frozen` / `relay`), each window its `cell_rounds`. A via site in the window model is a
+(`CELL_ROUNDS`). The product's `small_window.paths` says "frozen", each window its `cell_rounds`. A via site in the window model is a
 0 / 1 "via here" of one net, and one ball on it but a join on one via as the assignment made it (`join = "ball"`;
 issue 240: two balls of one net without a join no longer share a site in the window; `[share]` is the plane nets' and
 does not apply there). Benchmark `tests/fanout_window`.
-Issue 258 (`[solve] small_window_lines = true`, with `"C"` and `small_window_frozen`; absent: as before): no two window
+Issue 258 (with `small_window = "C"` since issue 259): no two window
 tracks of different flows cross at one lattice point (rows in the window model, `window._cross_rows`; two released lines
 of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
 stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane

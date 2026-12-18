@@ -615,7 +615,7 @@ def draw_bga(P, B, D, pick=False):
         b.kind = "signal"
     try:
         out = _draw_bga(P, B, D, pick)
-        if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+        if (getattr(P, "solve", None) or {}).get("small_window") == "C":
             # issue 252: a width change on a straight that still leaves a piece shorter than min_seg (the jog is set by
             # the lanes' offset, not by where on the straight it stands): that straight thin from bend to bend, the
             # line drawn again; every other straight as K348's rule draws it
@@ -1029,11 +1029,11 @@ def _draw_bga(P, B, D, pick=False):
                 fl_ = B.flank(L, *k_)[0]
                 return any(fl_.index(s_) == (1 if at_ else 0) for s_, _par in data.ext_side(B, L, k_[0], k_[1], B.balls[nm_].width))
 
-            # issue 258 ([solve] small_window_lines): a small supply's thin stretch runs on to the end of its straight run
+            # issue 258 (with the windows, small_window = "C"): a small supply's thin stretch runs on to the end of its straight run
             # (to the next bend): a width change on a straight line moves its lane off the via there, a 45 degree jog of
             # about 0.07 mm, shorter than a piece at the class width may be; at a bend the corner takes the change
             thin_run = set()
-            if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+            if (getattr(P, "solve", None) or {}).get("small_window") == "C":
                 for nm_ in small_lane:
                     nd_ = paths[nm_]
                     dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
