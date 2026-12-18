@@ -28,7 +28,7 @@ piece), then the LP again. What no candidate fixes stays as drawn and is reporte
 off (D["repair"] False: model.cell_jams judges the cells as the solver left them).
 Nothing runs where nothing was found: a drawing without findings is byte for byte what it was.
 """
-import collections, math
+import collections, math, os, sys
 
 SQ2 = math.sqrt(2.0)
 MOVE_MAX = 0.15          # mm: the most a line may move
@@ -427,6 +427,8 @@ def _solve(tracks, var_of, others, env, K, near, mode="exact"):
             continue
         seen.add(key)
         lp_rows.append((co, op, need - c))
+    if os.environ.get("FANOUT_REPAIR_TRACE"):
+        print("    LP rows", len(lp_rows), "vars", nv, file=sys.stderr, flush=True)
     if len(lp_rows) > MAX_ROWS:
         return None                                          # too big for a local repair: reported as it is
     mv = K["move_max"]
@@ -440,6 +442,84 @@ def _solve(tracks, var_of, others, env, K, near, mode="exact"):
     val = lambda E: (int(round(E.c[0] + sum(delta[v] * a[0] for v, a in E.k.items()))),
                      int(round(E.c[1] + sum(delta[v] * a[1] for v, a in E.k.items()))))
     return {ball: [(p, val(a), val(b)) for p, a, b, d in rs] for ball, rs in model.items()}
+
+
+def _jogs(tracks, K):
+    """Issue 252: a track's line shorter than its shortest segment between two parallel lines (a jog of a few um: the
+    strips put the track a little off its line before; J2 USB3_HOST1_D on L6, 0.0052 mm, its pair 0.0037 off pitch):
+    the variant without it (_straighten), its two lines one. -> [("jog", ball, line index)]."""
+    out = []
+    for ball, lines in sorted(tracks.items()):
+        for li in range(1, len(lines) - 1):
+            if lines[li - 1]["d"] != lines[li + 1]["d"]:
+                continue
+            ln = sum(math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]) for p in lines[li]["pieces"])
+            if all(ln < K["shortest"](p) for p in lines[li]["pieces"]):
+                out += [("jog", ball, li, "before"), ("jog", ball, li, "after"), ("jog", ball, li, "thin")]
+    return out
+
+
+def _meet(P, d, q, e):
+    """Where the line through P along d meets the line through q along e (grid units), else None."""
+    den = d[0] * e[1] - d[1] * e[0]
+    if den == 0:
+        return None
+    t = ((q[0] - P[0]) * e[1] - (q[1] - P[1]) * e[0]) / float(den)
+    return (int(round(P[0] + d[0] * t)), int(round(P[1] + d[1] * t)))
+
+
+def _straighten(tracks, ball, li, Seg, onto, thin=None):
+    """tracks[ball] without its line li (a short jog between two parallel lines), the two lines one: `onto` "before"
+    moves line li + 1 onto line li - 1, "after" line li - 1 onto line li + 1 (new pieces; the vertex with the line
+    beyond the moved one recomputed, that line's piece starting or ending there). The track's first and last points
+    stay. thin (with "before"): the moved line's pieces at that width where they are wider (the jog was there to keep
+    a clearance the narrow width keeps too). -> (ids of the replaced pieces, (the first replaced piece, the new pieces in
+    order)) or None."""
+    lines = tracks[ball]
+    A, J, C = lines[li - 1], lines[li], lines[li + 1]
+    d = A["d"]
+    n = (-d[1], d[0])
+    nn = float(n[0] * n[0] + n[1] * n[1])
+    base = A["pieces"][0].a if onto == "before" else C["pieces"][0].a
+    off = lambda p: ((p[0] - base[0]) * n[0] + (p[1] - base[1]) * n[1]) / nn
+    proj = lambda p: (int(round(p[0] - n[0] * off(p))), int(round(p[1] - n[1] * off(p))))
+    cp = lambda p, a, b: Seg(p.net, p.layer, a, b, p.w, p.role, p.ball)
+    olds, lead, tail = [], [], []
+    if onto == "before":
+        newA = [cp(p, p.a, p.b) for p in A["pieces"]]
+        newC = [cp(p, proj(p.a), proj(p.b)) for p in C["pieces"]]
+        if thin is not None:
+            for q in newC:
+                q.w = min(q.w, thin)
+        newA[-1] = cp(A["pieces"][-1], A["pieces"][-1].a, newC[0].a)
+        if li + 2 >= len(lines):
+            return None                                      # (the last point stays: a jog before it is left)
+        D_ = lines[li + 2]
+        X = _meet(newC[-1].a, d, D_["pieces"][0].b, D_["d"])
+        if X is None:
+            return None
+        newC[-1] = cp(newC[-1], newC[-1].a, X)
+        tail = [cp(D_["pieces"][0], X, D_["pieces"][0].b)]
+        lines[li - 1:li + 3] = [{"d": d, "pieces": newA + newC}, {"d": D_["d"], "pieces": tail + list(D_["pieces"][1:])}]
+        olds = list(A["pieces"]) + list(J["pieces"]) + list(C["pieces"]) + [D_["pieces"][0]]
+    else:
+        if li - 2 < 0:
+            return None                                      # (the first point stays)
+        Z = lines[li - 2]
+        newC = [cp(p, p.a, p.b) for p in C["pieces"]]
+        newA = [cp(p, proj(p.a), proj(p.b)) for p in A["pieces"]]
+        X = _meet(newA[0].b, d, Z["pieces"][-1].a, Z["d"])
+        if X is None:
+            return None
+        newA[0] = cp(A["pieces"][0], X, newA[0].b)
+        newA[-1] = cp(A["pieces"][-1], newA[-1].a, newC[0].a)
+        lead = [cp(Z["pieces"][-1], Z["pieces"][-1].a, X)]
+        lines[li - 2:li + 2] = [{"d": Z["d"], "pieces": list(Z["pieces"][:-1]) + lead}, {"d": d, "pieces": newA + newC}]
+        olds = [Z["pieces"][-1]] + list(A["pieces"]) + list(J["pieces"]) + list(C["pieces"])
+    news = lead + newA + newC + tail
+    if any(q.a == q.b for q in news) or any(_dir(q.a, q.b) != (d[0], d[1]) for q in newA + newC):
+        return None
+    return {id(p) for p in olds}, (olds[0], news)
 
 
 def _variants(tracks):
@@ -493,12 +573,22 @@ def _fix(segs, L, pos, env, K, Seg):
     others = [x for x in lay if id(x) not in mine and (inb(x.a, big) or inb(x.b, big))]
     ids_before = {i for f in before for i in f[2]}
     solvable = False
-    for variant in [None] + _variants({b: _lines(c) for b, c in chains.items()}):
-        if variant is not None and solvable:
-            break                                            # the variants only where no LP had a solution
+    t0_ = {b: _lines(c) for b, c in chains.items()}
+    for variant in [None] + _variants(t0_) + _jogs(t0_, K):
+        if variant is not None and solvable and variant[0] != "jog":
+            continue                                         # the variants only where no LP had a solution (a jog's
+                                                             # always: the jog itself is what no LP can mend)
+        if os.environ.get("FANOUT_REPAIR_TRACE"):
+            print("repair variant", variant, file=sys.stderr, flush=True)
         tracks = {b: _lines(c) for b, c in chains.items()}
         extra = None
-        if variant:
+        merged = None
+        if variant and variant[0] == "jog":                  # issue 252: a short jog out, the two lines one
+            merged = _straighten(tracks, variant[1], variant[2], Seg, "before" if variant[3] == "thin" else variant[3],
+                                 K["w"] if variant[3] == "thin" else None)
+            if merged is None:
+                continue
+        elif variant:
             b0, ax = variant
             p0 = tracks[b0][0]["pieces"][0]
             extra = Seg(p0.net, p0.layer, p0.a, p0.a, p0.w, p0.role, p0.ball)
@@ -514,6 +604,8 @@ def _fix(segs, L, pos, env, K, Seg):
         while tries:
             near, mode = tries.pop(0)
             got = _solve(tracks, var_of, others, env, K, near, mode)
+            if os.environ.get("FANOUT_REPAIR_TRACE") and merged is not None:
+                print("  jog LP", near, mode, "none" if got is None else "solution", file=sys.stderr, flush=True)
             if got is None:
                 continue                                     # (more rows cannot help an LP without a solution)
             solvable = True
@@ -526,6 +618,31 @@ def _fix(segs, L, pos, env, K, Seg):
                     swap[id(p)] = q
                     new.append(q)
             if any(q.a == q.b for q in new if q.role == "lead"):
+                continue
+            if merged is not None:                           # (the jog's track: its new pieces in place of the old)
+                gone_, order_ = merged
+                trial = []
+                for x in lay:
+                    if id(x) == id(order_[0]):
+                        trial += [swap.get(id(q), q) for q in order_[1]]
+                    elif id(x) not in gone_:
+                        trial.append(swap.get(id(x), x))
+                after = faults(trial, env, K, big)
+                moved_ids = {id(q) for q in new}
+                if os.environ.get("FANOUT_REPAIR_TRACE"):
+                    print("  jog after", [(f[0], f[1]) for f in after], "before", [(f[0], f[1]) for f in before], file=sys.stderr, flush=True)
+                if len(after) < len(before) and not any(set(f[2]) & moved_ids for f in after) and \
+                        not ({i for f in after for i in f[2]} - ids_before):
+                    out_ = []
+                    for x in segs:
+                        if id(x) == id(order_[0]):
+                            out_ += [swap.get(id(q), q) for q in order_[1]]
+                        elif id(x) not in gone_:
+                            out_.append(swap.get(id(x), x))
+                    segs[:] = out_
+                    return {"fixed": not after, "balls": sorted(b for b, rs in got.items()
+                                                                 if any((p.a, p.b) != (a, bb) for p, a, bb in rs)),
+                            "variant": ["jog", variant[1], variant[3]]}
                 continue
             trial = [swap.get(id(x), x) for x in lay] + ([swap[id(extra)]] if extra is not None else [])
             after = faults(trial, env, K, big)

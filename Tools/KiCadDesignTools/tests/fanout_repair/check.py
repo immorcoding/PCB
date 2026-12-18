@@ -14,6 +14,9 @@ Hand cases (the three of RK3568 round 3, issue 228, in the cell's own coordinate
    nets    a lead from a via (its 45 degree piece on the cell's diagonal) beside another net's turn whose parallel 45
            degree piece is 0.133 away centre to centre (needs 0.18): repaired, the clearance holds.
    lp      the LP itself on three small problems with known optima.
+   jog     issue 252 (J2, USB3_HOST1_D on L6): a 45 degree jog of 0.0052 mm keeping a ground via's hole clearance,
+           the partner 0.0037 off the pair's pitch before it: no LP mends it; the variant without the jog (the line after
+           it on the line before, at the narrow width there) and the partner at the pitch: no finding left.
 Random: a clean bus (five tracks turning together at 0.18, vias beside it) perturbed 40 times (seed 228): one line of
 one track moved by 0.02 - 0.06 mm across; every trial that breaks a rule is handed to the repair; how many are clean
 again, and no trial makes copper outside its window move. Expected numbers below (EXPECT).
@@ -90,6 +93,30 @@ expect("nets: findings before", sorted({f[0] for f in before}), ["clearance"])
 rec, left = run(segs, env)
 expect("nets: findings after", left, [])
 
+# ---- jog: issue 252, J2's USB3_HOST1_D on L6 (clearance 0.1, pair 0.1074 / gap 0.1 / pitch 0.2074): P24 thin
+# between two vias at the midline, then 0.0037 lower to keep the hole clearance of a ground via ahead, by a 45 degree
+# jog of 0.0052 mm (shorter than a segment may be); its partner 0.2111 away up to the jog (gap 0.1037). No LP mends
+# it (the jog cannot grow nor vanish); the variant without the jog, the line after it on the line before it at the
+# narrow width (the narrow width keeps that clearance), and the partner at the pair's pitch
+KJ = dict(K, s=1000, w=900, shortest=lambda x: max(int(math.ceil(1.0 * x.w)), 1))
+P24 = [Seg("DP", "L6", a, b, w_, "lead", "P24") for a, b, w_ in (
+    ((65000, -6500), (68250, -3250), 1074), ((68250, -3250), (71000, -3250), 1074), ((71000, -3250), (72000, -3250), 900),
+    ((72000, -3250), (74731, -3250), 1074), ((74731, -3250), (74768, -3287), 1074), ((74768, -3287), (77550, -3287), 1074),
+    ((77550, -3287), (79377, -3287), 900), ((79377, -3287), (81525, -1139), 1074), ((81525, -1139), (95000, -1139), 1074))]
+P25 = track("DM", "P25", [(71500, -6500), (72639, -5361), (80237, -5361), (82385, -3213), (95000, -3213)], 1074)
+segs = P24 + P25
+jenv = {"vias": [((65000, -6500), "DP"), ((71500, -6500), "DM"), ((71500, 0), "RN"), ((78000, 0), "GND")], "pads": []}
+jpairs = {"P24": ("P25", 2074, 1000, 1074), "P25": ("P24", 2074, 1000, 1074)}
+before = repair.faults(segs, jenv, dict(KJ, pairs=jpairs))
+expect("jog: findings before", sorted({f[0] for f in before}), ["pair_gap", "short"])
+rec = repair.repair(segs, {"L6": jenv}, dict(KJ, pairs={"L6": jpairs}), Seg)
+left = repair.faults(segs, jenv, dict(KJ, pairs=jpairs))
+expect("jog: findings after", left, [])
+expect("jog: the variant", [r.get("variant") for r in rec][:1], [["jog", "P24", "thin"]])
+p24 = [x for x in segs if x.ball == "P24"]
+expect("jog: P24 straight at the midline to its 45 degree piece", sorted({x.a[1] for x in p24[1:-2]}), [-3250])
+jog_thin = round(sum(ln(x) for x in p24 if x.w < 1074) / G, 4)
+
 # ---- random: a bus of five turning together, vias beside it; one line moved
 rnd = random.Random(228)
 
@@ -148,4 +175,5 @@ expect("random: repaired", fixed, EXPECT["random_fixed"])
 if fails:
     print("FAIL fanout_repair: " + "; ".join(fails))
     sys.exit(1)
-print("OK fanout_repair: corner, pair, nets, lp; random %d / %d repaired" % (fixed, broken))
+print("OK fanout_repair: corner, pair, nets, lp; jog (issue 252) straightened, P24 narrow %.4f mm; random %d / %d repaired" % (
+    jog_thin, fixed, broken))

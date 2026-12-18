@@ -1,5 +1,5 @@
-"""BGA fan-out, the vias filled in last (issue 187): after the assignment has decided everything (the real balls, both
-placeholder levels, the back-side capacitors, the small supplies, every path), the empty via sites of a [[bga.<ref>.plane]]
+"""BGA fan-out, the vias filled in last (issue 187): after the assignment has decided everything (the high-priority balls,
+the low-priority levels, the back-side capacitors, the small supplies, every path), the empty via sites of a [[bga.<ref>.plane]]
 entry with `fill` take a via of its net wherever one fits. Geometric and deterministic: no solve, and nothing decided
 before moves. A fan.toml without `fill` gives the products as before.
 
@@ -19,19 +19,20 @@ the assignment step with `pick`, so the two never disagree). Candidates: every v
                site (unless the site lies on a pad of the capacitor of the via's own net, its ground pad); a capacitor's
                pad or stub of another net nearer than the clearance (the via's pad) or the hole to copper (its hole)
   block        a [[block]] of the net that does not hold the site
-  placeholder  a placeholder's planned via site or pad-layer path node, its planned via or pad-layer path (a track of
+  plan_only    a plan-only ball's planned via site or pad-layer path node, its planned via or pad-layer path (a track of
                the narrow width on its centre line) nearer than the rules, a strip beside the site on another layer
-               whose tracks and placeholders would no longer fit (the fan-out check's `placeholder` count)
+               whose tracks and plan-only balls would no longer fit (the fan-out check's `plan_only` count)
   track        another net's copper on any layer nearer than the clearance (the via's pad) or the hole to copper (its
                hole): tracks, track ends, joins, ties, the lattice, pads, vias; a strip beside the site on another
                signal layer whose tracks would no longer fit with the via (the fan-out check's `capacity` count:
                data.strip_cap with the BGA's track and clearance beside the vias on the strip's two sites); and a site
                the net's copper cannot reach (no half-diagonal or dog-bone of the net clear)
   neck         (issue 196, a [[block]] with `neck`) the via would take a supply's via below its block's neck, and below
-               what it had (planning.fanout.neck: every via so far, the placeholders' planned ones, each filled one)
+               what it had (planning.fanout.neck: every via so far, the plan-only balls' planned ones, each filled one)
 Order (where `fill = N` stops at N vias of the net on the BGA): the centres of 2 x 2 blocks of the net's balls first,
 then by the number of the net's balls at the four corners (more first), then nearer the field's centre, then by row
-and column. Each via taken is copper for the next ones.
+and column. Each via taken is copper for the next ones. Issue 252 ([caps] more_vias, the product's "more_vias"): the
+sites at the corners of more of the net's balls without a via of their own first, then as above.
 How it is joined (on the pad layer): mesh = "lattice": the four half-diagonals from the site to its corner positions
 that lead to a ball of the net or to a position the net's lattice already reaches, each at the lattice's widths in turn
 (`tie`, `thin`, the narrowest) where clear; one that is already drawn (the lattice through an empty site) is kept and
@@ -50,9 +51,9 @@ import collections, json, math, os, sys, time
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
-WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "placeholder": "占位", "track": "线",
+WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "plan_only": "只规划的球", "track": "线",
        "neck": "电源块通路"}
-ORDER = ("edge", "channel", "part", "block", "placeholder", "track", "neck")
+ORDER = ("edge", "channel", "part", "block", "plan_only", "track", "neck")
 CHANNELS = True       # the sites beside a power channel stay empty (a trial switches it off to measure what they cost)
 
 
@@ -112,6 +113,8 @@ def overlay(K):
     gi, mm, Seg, Index, box = g_.gi, g_.mm, g_.Seg, g_.Index, g_._box
     pt_seg, seg_seg = g_._pt_seg, g_._seg_seg
     s_, rvia, rhole, h2c, rpad, w, wn = K.s, K.rvia, K.rhole, K.h2c, K.rpad, K.w, K.wn
+    drawn = getattr(K, "drawn", False)                       # issue 252, [geometry] fill = "last": the drawn copper only
+    planned_ = (lambda *a_: None) if drawn else K.planned
     pad_layer = B.pad_layer
     keep_mm = max(rvia + s_, rhole + h2c) / G
     vpos = lambda q: K.site_xy(*q)
@@ -127,12 +130,12 @@ def overlay(K):
             ws = [K.tie] + ([] if th is False else sorted({gi(v) for v in th if gi(v) < K.tie}, reverse=True) + ([wn] if wn < K.tie else []))
             return list(dict.fromkeys(ws))
         return list(dict.fromkeys([K.bone, wn]))
-    # the placeholders' plan: planned via sites, pad-layer path nodes, strips on the other layers
+    # the plan-only balls' plan: planned via sites, pad-layer path nodes, strips on the other layers
     ph_sites = {q for q in K.plan_via}
     ph_nodes = set()
     ph_use = collections.Counter()
     for name, d in D["balls"].items():
-        if B.balls[name].kind != "placeholder" or not d.get("layer") or not d.get("nodes"):
+        if not B.balls[name].plan_only or not d.get("layer") or not d.get("nodes"):
             continue
         nodes = [tuple(q) for q in d["nodes"]]
         if d["layer"] == pad_layer:
@@ -148,13 +151,24 @@ def overlay(K):
         if x.layer in other_layers:
             by_layer[x.layer].append(x)
     ix = K.copper()                                          # every seg, pad, via and planned via as drawn so far
+    if drawn:                                                # issue 252: the drawn copper only, no planned via
+        class _Drawn:
+            def __init__(self, ix_):
+                self.ix_ = ix_
+
+            def near(self, bx):
+                return [o for o in self.ix_.near(bx) if o[0] != "plan_only"]
+
+            def add(self, item, bx):
+                self.ix_.add(item, bx)
+        ix = _Drawn(ix)
     # issue 196: the free side of each one-sided channel, and the supplies' widest ways out (neck.Guard)
     from Tools.KiCadDesignTools.planning.fanout import neck as neck_
     shut = neck_.closed_sites(B, D)
     guard, keep_n = None, neck_.keep_of(B)
     if neck_.has_neck(B):
         held_ = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], keep_n, "%s %s" % (v["net"], list(q))) for q, v in sorted(K.via_at.items())]
-        held_ += [((pos[0] / G, pos[1] / G), None, keep_n, "placeholder %s" % g) for q, (pos, g) in sorted(K.plan_via.items()) if q not in K.via_at]
+        held_ += [((pos[0] / G, pos[1] / G), None, keep_n, "plan-only ball %s" % g) for q, (pos, g) in sorted(K.plan_via.items()) if q not in K.via_at]
         guard = neck_.Guard(B, B.regions, B.necks, held_, B.rules["via"] / 2, tracks=neck_.seg_tracks(B, K.segs, G))
     reach = rvia + s_ + h2c + max([x.w for x in K.segs] + [w]) + max(rpad, rvia)
     from Tools.KiCadDesignTools.planning.fanout import caps, product
@@ -183,7 +197,7 @@ def overlay(K):
                     r0 = data.strip_cap(ln, B.track, B.rules["clearance"], halves + planned)
                     r1 = data.strip_cap(ln, B.track, B.rules["clearance"], halves + planned + [keep_mm])
                     if used + k_ph > r1 and r1 < r0:
-                        return "placeholder", "%s: the strip %s-%s holds %d tracks and %d placeholders, room for %d with the via" % (
+                        return "plan_only", "%s: the strip %s-%s holds %d tracks and %d plan-only balls, room for %d with the via" % (
                             L, list(q), list(q2), used, k_ph, r1)
         return None
 
@@ -195,31 +209,33 @@ def overlay(K):
             return "channel", "beside a power channel"
         if q in shut:                                        # issue 196
             return "channel", "the free side of the one-sided channel %s" % shut[q]
-        if B.reserved.get(q, {net}) != {net}:
+        if B.reserved.get(q, {net}) != {net} and not drawn:
             return "part", "reserved for a back-side pad of %s" % "/".join(sorted(B.reserved[q]))
         bl = [k for k in B.blocks if k["net"] == net]
         if bl and not any(neck_.in_block(k, (p[0] / G, p[1] / G)) for k in bl):
             return "block", "outside the net's [[block]]"
-        # the placeholders
-        if q in ph_sites:
-            return "placeholder", "the planned via site of placeholder %s" % K.plan_via[q][1]
-        if q in ph_nodes:
-            return "placeholder", "a node of a placeholder's planned pad-layer path"
-        if K.respect:
+        # the plan-only balls (not with fill = "last": the drawn copper only)
+        if drawn:
+            pass
+        elif q in ph_sites:
+            return "plan_only", "the planned via site of plan-only ball %s" % K.plan_via[q][1]
+        if q in ph_nodes and not drawn:
+            return "plan_only", "a node of a plan-only ball's planned pad-layer path"
+        if K.respect and not drawn:
             for q2, (pos, gname) in K.plan_via.items():
                 if q2 in K.via_at:
                     continue
                 d = math.hypot(pos[0] - p[0], pos[1] - p[1])
                 if d - 2 * rvia < s_ - 0.5 or d - rvia - rhole < h2c - 0.5:
-                    return "placeholder", "the planned via of placeholder %s" % gname
+                    return "plan_only", "the planned via of plan-only ball %s" % gname
             for a, b, gname in ph_lines:
                 if pt_seg(p, a, b) - w / 2.0 - rvia < s_ - 0.5:
-                    return "placeholder", "the planned way of placeholder %s" % gname
+                    return "plan_only", "the planned way of plan-only ball %s" % gname
         # the back-side capacitors
         pm = (p[0] / G, p[1] / G)
         for r in caps_placed:
             own =[k for k in ("rail_pad", "gnd_pad") if r[k]["net"] == net and product.cap_box(r[k]["box"]).inside(pm)]
-            if caps.in_poly(pm, [tuple(c) for c in r["court"]]) and not own:
+            if caps.in_poly(pm, [tuple(c) for c in r["court"]]) and not own and not drawn:
                 return "part", "inside the courtyard of %s" % r["ref"]
             for k in ("rail_pad", "gnd_pad"):
                 pd = r[k]
@@ -254,7 +270,7 @@ def overlay(K):
                     return "track", "%.4f mm from the via of %s" % ((dist - 2 * rvia) / G, o[2])
                 if dist - 2 * rhole < h2c - 0.5:
                     return "track", "%.4f mm from the hole of a via of %s" % ((dist - 2 * rhole) / G, o[2])
-        return strips(q, net)
+        return None if drawn else strips(q, net)
 
     def through(net, p):
         """The net's pad-layer segments that pass through p (not ending there) and those that end there."""
@@ -326,7 +342,7 @@ def overlay(K):
                     continue
             for W in widths(net):
                 sg = Seg(net, pad_layer, cp, p, W, "fill", "%s-#f%d" % (n or "", k))
-                bad = K.clear(sg, W, ix, net) or K.planned(sg, W)
+                bad = K.clear(sg, W, ix, net) or planned_(sg, W)
                 if bad is None and crosses_own(net, sg):
                     bad = "the net's own copper crossing it"
                 if bad is None:
@@ -337,8 +353,8 @@ def overlay(K):
             if new and not lattice:
                 break                                        # one dog-bone for the other nets
         if not new and not have and not on and not ends:
-            if why and "placeholder" in why:
-                return "placeholder", "no join of %s is clear (%s)" % (net, why)
+            if why and "plan-only" in why:
+                return "plan_only", "no join of %s is clear (%s)" % (net, why)
             return "track", "no join of %s is clear%s" % (net, " (%s)" % why if why else "")
         return new, have, on
 
@@ -400,13 +416,19 @@ def overlay(K):
                     if not mine:
                         continue
                     p = vpos(q)
-                    cands.append(((0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
+                    bare = 0                                 # issue 252 ([caps] more_vias): the balls without a via of
+                    if "more_vias" in D:                     # their own first
+                        bare = -sum(1 for n in corner_balls(B, q) if n is not None and B.balls[n].kind == "plane"
+                                    and B.balls[n].net == net and not (D["balls"][n].get("via")))
+                        cands.append((bare, (0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
+                    else:
+                        cands.append(((0 if mine == 4 else 1), -mine, round(math.hypot(p[0] - cx, p[1] - cy)), j, i))
             cands.sort()
             target = want[net]
             room = None if target is True else max(0, int(target) - before[net])
             got, why_n, untried = 0, collections.Counter(), 0
             for c in cands:
-                q = (c[4], c[3])
+                q = (c[-1], c[-2])
                 if room is not None and got >= room:
                     untried += 1
                     continue

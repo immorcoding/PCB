@@ -739,6 +739,7 @@ def build(P, B):
     C.part_gap = cp.get("part_gap")                          # issue 229: the exact model (boxes, reindex)
     C.exact = C.part_gap is not None
     C.clr = clr
+    C.more_vias = bool(P.caps.get("more_vias"))              # issue 252 (model.cap_fix: a signal part on a more via)
     C.two_step = None                                        # issue 232: with part_gap, the parts in two steps (parts.py)
     if C.exact:
         from Tools.KiCadDesignTools.planning.fanout import parts
@@ -769,7 +770,7 @@ def build(P, B):
     pinned = {}                                             # site -> (ball, net) of a pinned signal ball
     for n in B.pins:
         b = B.balls[n]
-        if b.kind in ("signal", "placeholder") and b.pin and "site" in b.pin:
+        if b.kind in ("signal", "low") and b.pin and "site" in b.pin:
             pinned[tuple(b.sites[0])] = (n, b.net)
     all_sites = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1) if (i, j) not in B.closed] + sorted(B.out_sites) + \
         sorted(B.empty_sites) + sorted(getattr(B, "mid_sites", {}))          # issue 226: a corridor's midpoints too
@@ -821,6 +822,8 @@ def build(P, B):
     types = collections.OrderedDict()
     for c in B.cap_parts:
         key = (c["entry"], c["lib"], c["rail"], c["gnd"], repr(c["pads"]["rail"]), repr(c["pads"]["gnd"]), repr(c["court"]))
+        if c.get("large"):                                   # issue 252: a large part ([caps] large) a type of its own
+            key += ("large",)
         types.setdefault(key, []).append(c)
     C.types, C.cands, C.none = [], [], {}
     C.why = {}                                               # type index -> Counter of what took its positions
@@ -860,8 +863,12 @@ def build(P, B):
         gsites = sites_of.get(c0["gnd"], {})
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         if C.two_step:                                       # issue 232: step 1 (topology), parts.py
-            return _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
-                             sites_near, site_xy, pinned, back)
+            _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                      sites_near, site_xy, pinned, back)
+            if c0.get("large") and c0["rail"] in more_nets(B, C):
+                _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                            sites_near, site_xy, pinned, back)
+            return
         # first every position and ground way with its cost alone (cheap), the best few per key kept; then the full
         # judgement (forbidden sites, clearances), the squares and the edges of the cheapest ones that pass
         heaps = collections.defaultdict(list)                # key -> max-heap of (-cost, n, entry)
@@ -1158,6 +1165,47 @@ def build(P, B):
     return C
 
 
+def more_nets(B, C):
+    """Issue 252, [caps] more_vias: the nets that may have more vias: every net a part's pad is on, but none whose
+    balls are in a differential pair or a [[group]] (high-speed lines; a part declared on such a net: C.more_refused,
+    named once on stderr). Empty without the key."""
+    if not getattr(C, "more_vias", False):
+        return set()
+    if getattr(C, "_more_nets", None) is None:
+        fast = {B.balls[n].net for pq in B.pairs for n in pq} | {b.net for b in B.balls.values() if b.group and b.net}
+        nets = {c[k] for c in B.cap_parts for k in ("rail", "gnd")}
+        C.more_refused = {net: sorted(c["ref"] for c in B.cap_parts if net in (c["rail"], c["gnd"])) for net in sorted(nets & fast)}
+        if C.more_refused:
+            import sys
+            print("notice: [caps] more_vias: no more via on %s (a pair or a [[group]] net)" % "; ".join(
+                "%s (%s)" % (n, " ".join(r)) for n, r in C.more_refused.items()), file=sys.stderr)
+        C._more_nets = nets - fast
+    return C._more_nets
+
+
+def _make_large(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near,
+                site_xy, pinned, back):
+    """Issue 252, [caps] large (with more_vias), on a net with more vias: a large part's supply pad may stand up to large.reach
+    from a via of its net that is a more via (model._more_track): the candidates beyond the normal reach (step 1 again
+    with that reach, only the rows past the normal one), marked "loose" (the placing model puts them on a more via
+    only) and "reach_max" (step 2 and the exact check hold that reach)."""
+    opts = C.two_step
+    R0 = min(opts["reach_supply"], c0["within"]) if c0.get("within") is not None else opts["reach_supply"]
+    old = dict(opts)
+    n0, topo = len(T["cands"]), C.topo.get(t_i)
+    opts.update(reach_supply=P.caps["large"]["reach"], _r_min=R0)
+    try:
+        _make_two(C, P, B, t_i, dict(c0, within=None), T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
+                  sites_near, site_xy, pinned, back)
+    finally:
+        opts.clear()
+        opts.update(old)
+    for k in T["cands"][n0:]:
+        C.cands[k]["loose"] = True
+        C.cands[k]["reach_max"] = P.caps["large"]["reach"]
+    C.topo[t_i] = dict(topo or {}, large=len(T["cands"]) - n0)
+
+
 def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r, sites_near, site_xy,
               pinned, back):
     """Issue 232, step 1 (parts.py): the candidates of one type as (supply site, ground site, orientation, centre on the
@@ -1201,9 +1249,11 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
     # factor); a core rail's (plane net's) 0603 is drawn to the edge of its rail's ball field, not its centre. "far": as
     # before (issue 229: cap_far by package, the smallest nearest)
     m_s, far_xy = 1.0, rail_xy
-    if cp.get("order", "size") == "size":
-        hit = data.pkg_keys(parts.SIZE_STUB, c0["lib"])
-        m_s = max(parts.SIZE_STUB[k] for k in hit) if hit else 1.0
+    order = cp.get("order", "size")
+    if order == "size" or isinstance(order, dict):          # issue 252: a table, the supply reach's weight per package
+        tbl = order if isinstance(order, dict) else parts.SIZE_STUB      # (the small parts' { "0201" = 4, "0402" = 2,
+        hit = data.pkg_keys(tbl, c0["lib"])                              # "0603" = 1 }: the smallest nearest its via)
+        m_s = max(tbl[k] for k in hit) if hit else float(tbl.get("default", 1.0))
         far_k = 1.0
         core = any(b.net == c0["rail"] and b.kind == "plane" for b in B.balls.values())
         if is0603 and core:
@@ -1226,14 +1276,20 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rail_sites[BLK] = []
     ctx = {"B": B, "G": G, "via_r": via_r, "keep": keep, "shapes": shapes, "rail_sites": rsites, "blk": blk, "gsites": set(gsites),
            "site_xy": site_xy, "sites_near": sites_near, "R_s": R_s, "R_g": R_g, "in_pad": cp["in_pad"], "opts": opts, "cost": cost,
-           "cover": cover, "in_margin": IN_MARGIN}
+           "cover": cover, "in_margin": IN_MARGIN, **({"R_min": opts["_r_min"]} if opts.get("_r_min") is not None else {})}
     order, st = parts.enumerate_type(ctx)
     n_max = opts["cands_max"]
-    made = 0
+    combo = opts.get("prune_by") == "combo"                  # issue 252: per_part times the type's parts, the
+    if combo:                                                # combinations' representatives first
+        n_max = opts["per_part"] * len(T["refs"])
+        if opts.get("_reps_all"):                            # (a trial: every representative, beyond the cap)
+            n_max = max(n_max, st["combos"])
+    made = reps = 0
     min_piece = C.min_piece
-    for cst, theta, org, S, S2, ds, dg in order:
-        if made >= n_max:
-            break
+
+    def one(row):
+        """the row judged; its record appended (True) or refused (False)"""
+        cst, theta, org, S, S2, ds, dg = row
         rp0, gp0, court0 = shapes[theta]
         rp, gp = rp0.moved(org), gp0.moved(org)
         court = [tuple(_r4(q)) for q in _envelope(rp, gp).corners()]
@@ -1247,37 +1303,37 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec = _judge(B, P, T, t_i, theta, org, rp, gp, court, S, kind, rpath, L, S2, gkind, gpath, glen, wt, keep, clr,
                      sites_near, site_xy, pinned, why, rail_xy, depth, rail_sites, far_k)
         if rec is None:
-            continue
+            return False
         if any(math.hypot(b[0] - a[0], b[1] - a[1]) < min_piece(rec["width"]) - 1e-9 for p_ in (rpath, gpath) if p_
                for a, b in zip(p_, p_[1:])):
             why["a stub piece shorter than the shortest segment (min_seg_k x its width)"] += 1
-            continue
+            return False
         if S == BLK:
             rec["rail"]["site"] = None
             rec["block"] = True
         if near_block(B, rec["boxes"], {"rail": rec["rail"]["net"], "gnd": rec["gnd"]["net"]}, clr,
                       [(k, rec[k]["path"], rec["width"]) for k in ("rail", "gnd") if rec[k]["path"]]) is not None:
             why[NEAR_BLOCK] += 1
-            continue
+            return False
         if C.yields and _yield_cut(C, rec, keep) is not None:
             why[YIELD_SPLIT] += 1
-            continue
+            return False
         if rec["ring"] and cp["rings"] == "ban":
             why["in the outer signal rings"] += 1
-            continue
+            return False
         rec["court_box"] = rect_of(court) or _envelope(rp, gp)
         rec["crt_box"] = _keep_box(C, P, c0, theta, back, org)     # round 3: body + body_gap / 2, or the courtyard
         rec["crt"] = [tuple(_r4(q)) for q in rec["crt_box"].corners()]
         if any(_fixed_hit(rec, [tuple(q) for q in f["poly"]], C.part_gap) for f in B.cap_fixed):
             why["another part's courtyard"] += 1
-            continue
+            return False
         vias = [(rec[k]["path"], site_xy[tuple(rec[k]["site"])]) for k in ("rail", "gnd") if rec[k]["path"] and rec[k]["site"] is not None]
         g2 = C.part_gap / 2.0                                # round 3: the pads part_gap apart in the cells too (with
         pads_ = [Box(rp.c, rp.u, rp.v, rp.hu + g2, rp.hv + g2), Box(gp.c, gp.u, gp.v, gp.hu + g2, gp.hv + g2)]   # spacing =
         cells = parts.cells_of(G, rec["crt_box"], vias, nudge, via_r + clr, rec["width"] / 2, pads_)     # body they stick out)
         if cells is None:
             why["outside the grid"] += 1
-            continue
+            return False
         for k in ("rail", "gnd"):                            # two stubs into one via at least SHARE_ANGLE apart: per via
             d_ = _stub_dir(rec, k)                           # and three neighbouring 45 degree directions a cell of its own
             if d_ is not None:
@@ -1301,8 +1357,28 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec["id"] = len(C.cands)
         C.cands.append(rec)
         T["cands"].append(rec["id"])
-        made += 1
-    C.topo[t_i] = dict(st, kept=made)
+        return True
+
+    tried = set()
+    if combo:                                                # issue 252: each combination its cheapest valid row
+        by_combo = ctx.get("_combo") or {}
+        for row in order[:st["combos"]]:
+            if made >= n_max:
+                break
+            for r2 in by_combo.get((row[3], row[4], row[1]), [row]):
+                tried.add(id(r2))
+                if one(r2):
+                    made += 1
+                    reps += 1
+                    break
+    for row in order:
+        if made >= n_max:
+            break
+        if id(row) in tried:
+            continue
+        if one(row):
+            made += 1
+    C.topo[t_i] = dict(st, kept=made, **({"reps": reps, "cap": n_max} if combo else {}))
     if not T["cands"]:
         text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or ("no position within reach (%d raw)" % st["raw"])
         for r in T["refs"]:
@@ -1475,11 +1551,12 @@ class YieldBlock:
             return None
         return g, ndimage.binary_dilation(g, structure=np.ones((3, 3), bool), iterations=YIELD_TOUCH)
 
-    def joined(self, gone):
-        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken."""
+    def joined(self, gone, own=()):
+        """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken (issue
+        252: and the own pads `own` [Box] on it, as yield_report joins them)."""
         from scipy import ndimage
         lab, _ = ndimage.label(self.core & ~gone)
-        return self._all_joined(lab, self._groups(self.need))     # issue 229: piece by piece
+        return self._all_joined(lab, self._groups(self.need, own))     # issue 229: piece by piece
 
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the
@@ -1523,12 +1600,22 @@ def _shapes(rec, net):
     return out
 
 
+def _own_pad(C, rec, net):
+    """Issue 252: the candidate's own pad on the block of `net` (a part of that net standing on it, no via of its own:
+    yield_report joins that pad to the block's vias too) as [Box], else []."""
+    if rec.get("block") and (rec.get("rail") or {}).get("net") == net and (rec.get("boxes") or {}).get("rail") is not None:
+        return [rec["boxes"]["rail"]]
+    return []
+
+
 def _yield_cut(C, rec, keep=None):
     """Issue 216: the net of the first yielding block this candidate alone cuts apart, else None. Issue 220: with
-    `keep` (a via's centre to another net's copper) its own vias of other nets count too (they stand with it)."""
+    `keep` (a via's centre to another net's copper) its own vias of other nets count too (they stand with it). Issue
+    252: a part of the block's net standing on it keeps its own pad joined too (its other-net pad's cut may cut that
+    pad off: J5's VDD_NPU C46, which the geometry's yield report failed)."""
     for net, yb in sorted(C.yields.items()):
         sh = _shapes(rec, net) + (_own_vias(C, rec, net, keep) if keep is not None else [])
-        if sh and yb.near(sh, yb.clr + YIELD_WIDTH / 2).any() and not yb.judge(sh)[0]:
+        if sh and yb.near(sh, yb.clr + YIELD_WIDTH / 2).any() and not yb.judge(sh, _own_pad(C, rec, net))[0]:
             return net
     return None
 
@@ -1575,7 +1662,7 @@ def _yield_pairs(C, n0, keep):
                 if cells[j] & cells[k] and gsite(j) != gsite(k):
                     continue                                 # never placed together anyway (their squares meet)
                 gj = mine[j][0]
-                if (wk & gj).any() and not yb.joined(gk | gj):
+                if (wk & gj).any() and not yb.joined(gk | gj, _own_pad(C, C.cands[k], net) + _own_pad(C, C.cands[j], net)):
                     C.nogood.add((min(j, k), max(j, k)))
                     C.yield_pairs["pairs"] += 1
             r = C.cands[k]

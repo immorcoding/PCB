@@ -47,13 +47,13 @@ Five negatives, each a copy with one change and one failure of its own kind (and
                                                                           -> hole_track GND via at (20.325, 19.025)
 Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on the board (a ball two ties from a
 via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
-via, placeholders of a hand-written assignment against the board (a strip over its room, a via on the planned site;
-issue 158: a placeholder walking north counted on the strips it crosses).
+via, plan-only balls of a hand-written assignment against the board (a strip over its room, a via on the planned site;
+issue 158: a plan-only ball walking north counted on the strips it crosses).
 Issue 161 (issue161() below, by hand): the numbers set beside a reference board on the positive, and the rows of a
 [reference.U1] with one far.
 Issue 167 (issue167() below): two GND tracks crossing in the rule area, and two meeting at 45 degrees outside every
 pad and via, each one `corner` failure.
-Issue 173 (issue173() below): the item `plan`: a placeholder's planned via with a GND track on L6 0.005 from its hole
+Issue 173 (issue173() below): the item `plan`: a plan-only ball's planned via with a GND track on L6 0.005 from its hole
 (and without: passes), its planned L1 path with a GND track 0.035 from it (and without: passes).
 Values from the data: the positive with the rule file's hole to copper at 0.21 fails on that one place (0.205 <
 0.21, the via's own room unchanged); without the rule area the check stops (exit 2); escape_check run on U1 says
@@ -232,16 +232,16 @@ def issue153(root, bad, expect):
       per_via  VA with per_via 1: the shared via of B4 + C4 fails.
       reserve  a rectangle round site (3, 1), where B3's GND via stands, reserved for VA: reserve; for GND: passes.
       via_only S7 (its via and an L4 track) passes; S12 (an L1 track, no via) fails via_only D3.
-      plan     S12's ball without a net (no copper) and unconnected = "plan": the assignment (written here) plans it
+      plan     S12's ball without a net (no copper) and unconnected = "low": the assignment (written here) plans it
                on L1 south through E2-E3 (room 1): passes; with S7 on L1 through the same strip (the capacity
-               negative's track) the strip has 1 track + 1 placeholder: placeholder; the placeholder planned with a
-               via on D2's GND via site (1, 4): placeholder.
+               negative's track) the strip has 1 track + 1 plan-only ball: plan_only; the plan-only ball planned with a
+               via on D2's GND via site (1, 4): plan_only.
       north    (issue 158) S15's ball E2 without a net too, planned on L1 north up the column between 2 and 3 (nodes
                (2, 4) .. (2, 0): strips D2-D3, C2-C3, B2-B3, A2-A3, each with nothing else), D3 south as in `pass`
-               (E2-E3): passes. Each strip holds one placeholder; the two meet only in the cell between D2, D3, E2
+               (E2-E3): passes. Each strip holds one plan-only ball; the two meet only in the cell between D2, D3, E2
                and E3 (E2 from its south-west corner up the west side, D3 from its north-east corner down the east
                side). Before issue 158 the check passed the two nodes of a step in walking order to Bga.flank, which
-               wants them sorted, and counted the step (2, 4) -> (2, 3) on E2-E3: placeholder, 0 tracks + 2 > 1."""
+               wants them sorted, and counted the step (2, 4) -> (2, 3) on E2-E3: plan_only, 0 tracks + 2 > 1."""
     base = design()
     fails = lambda D: {k: v for k, v in D["fail"].items() if v}
     gnd = rename(base, "VA", "GND")
@@ -270,7 +270,7 @@ def issue153(root, bad, expect):
         for k in want:
             if check.TITLE[k] not in text:
                 bad.append("issue 153 %s: the report does not name it" % name)
-    # placeholders
+    # plan-only balls
     nc = replace(base, "S12", "L1", [])
     nc["nets"][2, 3] = None
     planned = lambda d3: {"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": d3}}}}
@@ -279,21 +279,21 @@ def issue153(root, bad, expect):
     crowd = replace(crowd, "S7", "L1", [("S7", "L1", [ball(2, 2), (-0.415, 0.415), (-0.415, 3.0)])])
     for name, dd, d3, want in (
             ("pass", nc, south, {}),
-            ("strip", crowd, south, {"placeholder": [{"what": "strip", "layer": "L1", "between": "E2-E3", "pos": [19.675, 21.3], "tracks": 1,
-                                                      "placeholders": 1, "room": 1, "nets": ["S7"]}]}),
+            ("strip", crowd, south, {"plan_only": [{"what": "strip", "layer": "L1", "between": "E2-E3", "pos": [19.675, 21.3], "tracks": 1,
+                                                      "plan_only": 1, "room": 1, "nets": ["S7"]}]}),
             ("site", nc, {"via": {"site": [1, 4]}, "layer": None, "nodes": None},
-             {"placeholder": [{"ball": "D3", "what": "via site", "site": [1, 4], "pos": [19.025, 20.975], "net": "GND"}]})):
-        rc, D, _ = run(write(os.path.join(root, "plan_" + name), dd, fan='[bga.U1]\nunconnected = "plan"\n', assignment=planned(d3)))
-        expect("issue 153 placeholder %s" % name, (rc, fails(D), D["balls_by_kind"].get("placeholder")), (1 if want else 0, want, 1))
+             {"plan_only": [{"ball": "D3", "what": "via site", "site": [1, 4], "pos": [19.025, 20.975], "net": "GND"}]})):
+        rc, D, _ = run(write(os.path.join(root, "plan_" + name), dd, fan='[bga.U1]\nunconnected = "low"\n', assignment=planned(d3)))
+        expect("issue 153 plan-only ball %s" % name, (rc, fails(D), D["balls_by_kind"].get("low")), (1 if want else 0, want, 1))
     # issue 158: a step north (or west) is counted on the strip it crosses, not on the one a step further south (east)
     pair = replace(nc, "S15", "L1", [])
     pair["nets"][1, 4] = None
     north = {"via": None, "layer": "L1", "nodes": [[2, 4], [2, 3], [2, 2], [2, 1], [2, 0]]}
-    rc, D, _ = run(write(os.path.join(root, "plan_north"), pair, fan='[bga.U1]\nunconnected = "plan"\n',
+    rc, D, _ = run(write(os.path.join(root, "plan_north"), pair, fan='[bga.U1]\nunconnected = "low"\n',
                          assignment={"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": south, "E2": north}}}}))
-    expect("issue 158 placeholders north and south through one cell", (rc, fails(D), D["balls_by_kind"].get("placeholder")), (0, {}, 2))
-    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, placeholders against the board; " \
-           "issue 158: a placeholder's step north counted on the strip it crosses"
+    expect("issue 158 plan-only balls north and south through one cell", (rc, fails(D), D["balls_by_kind"].get("low")), (0, {}, 2))
+    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, plan-only balls against the board; " \
+           "issue 158: a plan-only ball's step north counted on the strip it crosses"
 
 
 REFERENCE = """[bga.U1]
@@ -333,8 +333,8 @@ def issue161(root, base, expect):
 
 
 def issue173(root, base, expect):
-    """Issue 173, the item `plan` on the board of issue153's placeholders (S12's ball D3 without a net, nothing of
-    it on the board; unconnected = "plan"):
+    """Issue 173, the item `plan` on the board of issue153's plan-only balls (S12's ball D3 without a net, nothing of
+    it on the board; unconnected = "low"):
       via   D3 planned with a via at site (2, 4) (-0.325, 0.975): nothing within the rules (the GND dog-bone of D2
             0.34 from its hole, the stubs of E2 / E3 0.46 from its centre): passes. A GND track on L6 from D2's via
             at site (1, 4) east to (-0.45, 0.975): its end 0.125 from the planned via's centre, the via's pad
@@ -358,12 +358,12 @@ def issue173(root, base, expect):
             ("path_pass", nc, south, {}),
             ("path", strap("L1"), south, {"plan": [{"ball": "D3", "what": "path", "layer": "L1", "pos": [19.8375, 20.8125], "net": "GND",
                                                    "by": "track", "gap": 0.035}]})):
-        rc, D, text = run(write(os.path.join(root, "i173_" + name), dd, fan='[bga.U1]\nunconnected = "plan"\n', assignment=planned(d3)))
+        rc, D, text = run(write(os.path.join(root, "i173_" + name), dd, fan='[bga.U1]\nunconnected = "low"\n', assignment=planned(d3)))
         expect("issue 173 plan %s" % name, (rc, fails(D)), (1 if want else 0, want))
         if want and check.TITLE["plan"] not in text:
             expect("issue 173 plan %s: the report names it" % name, False, True)
         got.append("%s %s" % (name, "fails plan" if (D["fail"].get("plan")) else "passes"))
-    return "issue 173: the placeholders' plan on the board (%s)" % ", ".join(got)
+    return "issue 173: the plan-only balls' plan on the board (%s)" % ", ".join(got)
 
 
 def issue167(root, base, expect):

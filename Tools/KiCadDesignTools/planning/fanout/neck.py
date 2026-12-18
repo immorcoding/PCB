@@ -18,7 +18,7 @@ come out lower by that offset. A via counts as joined to a strip whose centre li
 the strip's width. Widths above CAP are reported as CAP.
 
 The one-sided channel (`one_side`): of the two rows of via sites beside the empty row or column, one may hold vias of
-other nets (any: real balls, placeholders, plane balls, supplies that leave as tracks, the vias filled in last); the
+other nets (any: signal balls, plan-only balls' planned ones, plane balls, supplies that leave as tracks, the vias filled in last); the
 other holds none but the channel's net's own. The solver picks the side (model.py `_one_side`); `must` refuses a
 channel both of whose sides hold a ball that cannot do without them.
 """
@@ -335,7 +335,7 @@ def needs(B, b):
         return True
     if b.kind == "plane":
         return b.policy is None or not B.planes[b.policy]["reach"]
-    return b.kind in ("signal", "placeholder") and bool(b.pin) and "site" in b.pin
+    return b.kind in ("signal", "low") and bool(b.pin) and "site" in b.pin
 
 
 def must(B, where):
@@ -353,7 +353,7 @@ def must(B, where):
 
 
 def foreign(ch, at_net):
-    """{side: [sites holding a via of another net]}; at_net: {site: net of its via} (None: a placeholder's)."""
+    """{side: [sites holding a via of another net]}; at_net: {site: net of its via} (None: a plan-only ball's)."""
     return {side: [s for s in sites if s in at_net and at_net[s] != ch["net"]] for side, sites in sorted(ch["sides"].items())}
 
 
@@ -839,7 +839,7 @@ def has_neck(B):
 
 def apply(P, prod):
     """The assignment step (after the fill): prod["bga"][ref]["power"] for each BGA with a block's neck, from the
-    product's vias (every net, the placeholders' and the filled ones too), each the rule area's via, and (issue 196
+    product's vias (every net, the plan-only balls' and the filled ones too), each the rule area's via, and (issue 196
     follow-up) its tracks: each ball's path from its via (or its pad on the pad layer), at its [[track]] width where
     the product has it wide, else the rule area's track."""
     for ref, B in P.bgas.items():
@@ -874,30 +874,30 @@ def product_tracks(B, D):
         start = tuple(d["pos"]) if d["layer"] == B.pad_layer or not d.get("via") else tuple(d["via"]["pos"])
         pts = [start] + [tuple(q) for q in d["path"]]
         wd = b.width if b.width and d.get("wide") else B.track
-        lab = "track of %s %s" % (b.net or "placeholder", n)
+        lab = "track of %s %s" % (b.net or "plan-only", n)
         out += [track(a, c, b.net, d["layer"], wd, B.rules["clearance"], lab) for a, c in zip(pts, pts[1:]) if a != c]
     return out
 
 
 def _label(v):
-    return "%s %s" % (v["net"] or "placeholder", "+".join(v["balls"]) if v.get("balls") else list(v["site"]))
+    return "%s %s" % (v["net"] or "plan-only", "+".join(v["balls"]) if v.get("balls") else list(v["site"]))
 
 
 def geometry_item(B, via_at, plan_via, G, problem, segs=(), plan_lines=()):
     """The geometry step's self-check item `neck` (positions in its grid units, G per mm); issue 196 follow-up: the
-    copper drawn (segs, geometry.Seg) and the placeholders' planned lines [(layer, ball, points)] at the rule area's
+    copper drawn (segs, geometry.Seg) and the plan-only balls' planned lines [(layer, ball, points)] at the rule area's
     track cut the blocks too. -> the product's "power"."""
     if not has_neck(B):
         return None
     s = B.rules["clearance"]
     tracks = seg_tracks(B, segs, G)
     for L, g, pts in plan_lines:
-        tracks += [track((a[0] / G, a[1] / G), (c[0] / G, c[1] / G), None, L, B.track, s, "placeholder %s" % g)
+        tracks += [track((a[0] / G, a[1] / G), (c[0] / G, c[1] / G), None, L, B.track, s, "plan-only ball %s" % g)
                    for a, c in zip(pts, pts[1:]) if a != c]
     R = keep_of(B)
     vias = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], R, "%s %s" % (v["net"], "+".join(v["balls"]) or list(q)))
             for q, v in sorted(via_at.items())]
-    vias += [((pos[0] / G, pos[1] / G), None, R, "placeholder %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
+    vias += [((pos[0] / G, pos[1] / G), None, R, "plan-only ball %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
     groups = None
     if getattr(B, "neck_by", "via") == "ball":               # issue 204: judged per ball
         vsn = {q: None for q in plan_via}
@@ -929,7 +929,7 @@ def seg_tracks(B, segs, G):
 
 def check_item(B, cu, C, plan, s, h2c):
     """The fan-out check's item `neck` on the board: cu.vias [(net, pos, diameter, hole)] in local mm, C the BGA
-    centre; each via's hole its own size; the placeholders' planned vias (the assignment) at the rule area's; issue
+    centre; each via's hole its own size; the plan-only balls' planned vias (the assignment) at the rule area's; issue
     196 follow-up: cu.segs [(net, layer, a, b, width)] cut the blocks too, and a block with another net's track in it
     fails. -> (failures, the record)."""
     vias = []
@@ -940,10 +940,10 @@ def check_item(B, cu, C, plan, s, h2c):
         R = keep_of(B)
         for name, d in plan.get("balls", {}).items():
             b = B.balls.get(name)
-            if b is not None and b.kind == "placeholder" and d.get("via"):
+            if b is not None and b.plan_only and d.get("via"):
                 q = B.via_xy(tuple(d["via"]["site"]))
                 if not any(math.hypot(q[0] - v[0][0], q[1] - v[0][1]) < 1e-3 for v in vias):
-                    vias.append((q, None, R, "placeholder %s" % name))
+                    vias.append((q, None, R, "plan-only ball %s" % name))
     tracks = [track((a[0] - C[0], a[1] - C[1]), (e[0] - C[0], e[1] - C[1]), n, lay, w, s, "track of %s (%.4f, %.4f)" % (n, a[0], a[1]))
               for n, lay, a, e, w in cu.segs if tuple(a) != tuple(e)]
     groups = None

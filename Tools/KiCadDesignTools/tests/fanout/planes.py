@@ -1,5 +1,5 @@
 """Issue 153 on small arrays (part of tests/fanout/check.py): the plane nets' entries ([[bga.U1.plane]] ratio, per_via,
-reach), soft power channels, reserved rectangles, via-only balls and placeholders, each solved by the assignment step
+reach), soft power channels, reserved rectangles, via-only balls and low-priority balls, each solved by the assignment step
 and by an enumeration written here, which knows nothing of the model: every choice of via site per ball and every
 set of ties is tried, and the balls that get out are a maximum flow (augmenting paths) over the pad layer.
 
@@ -43,7 +43,7 @@ The cases (rows of the map, north first; "." no ball, "-" a ball without a net):
   e_reserve  S1 S2 S3 / VA GND S4, VA's four sites reserved for VA: VA's via lies in the rectangle, GND's
              outside it
   e_via      S1 RZQ S2 / S3 S4 S5, RZQ via-only: its via (in a gap) counts as out
-  e_plan     S1 S2 S3 / S4 - S5 with unconnected = "plan": the placeholder counts and takes a gap; e_skip the same
+  e_plan     S1 S2 S3 / S4 - S5 with unconnected = "low": the low-priority ball counts and takes a gap; e_skip the same
              with "skip"
 """
 import collections, itertools, json, math, os
@@ -243,19 +243,19 @@ def enumerate_best(rows, sides=("N",), policy=None, avoid=(), reserved=None, via
 
 
 def enumerate_two_level(rows, sides=("N",), **kw):
-    """Issue 156: the real balls first, by enumerate_best with the balls without a net as pads and nothing more (as
-    with unconnected = "skip"); then, for each best assignment of theirs, the placeholders that get out with every via
-    and tie of it fixed. The real balls' paths may move, so that is the maximum flow of the real balls and the
-    placeholders together less the real balls: every real ball is out in these cases (asserted), and an augmenting
-    path never takes a ball out again. -> (the real balls' numbers, {(via sites, tie strips): placeholders out})."""
+    """Issue 156: the high-priority balls first, by enumerate_best with the balls without a net as pads and nothing more (as
+    with unconnected = "skip"); then, for each best assignment of theirs, the low-priority balls that get out with every via
+    and tie of it fixed. The high-priority balls' paths may move, so that is the maximum flow of the high-priority balls and the
+    low-priority balls together less the high-priority balls: every high-priority ball is out in these cases (asserted), and an augmenting
+    path never takes a ball out again. -> (the high-priority balls' numbers, {(via sites, tie strips): low-priority balls out})."""
     best, optima = enumerate_best(rows, sides=sides, keep=True, **kw)
     g, ncol, nrow = grid(rows)
     policy, via_only = kw.get("policy") or {}, kw.get("via_only", ())
-    real = [p for p, net in sorted(g.items()) if net is not None and net not in PLANES and net not in via_only]
-    ghosts = [p for p, net in sorted(g.items()) if net is None]
-    if best["out"] - sum(1 for net in g.values() if net in via_only) != len(real):
-        raise ValueError("enumerate_two_level: a case with a real ball left (the level-2 count would depend on which)")
-    return best, {key: signals_out(g, ncol, nrow, real + ghosts, set(key[0]), key[1], sides) - len(real) for key in optima}
+    high = [p for p, net in sorted(g.items()) if net is not None and net not in PLANES and net not in via_only]
+    lows = [p for p, net in sorted(g.items()) if net is None]
+    if best["out"] - sum(1 for net in g.values() if net in via_only) != len(high):
+        raise ValueError("enumerate_two_level: a case with a high-priority ball left (the level-2 count would depend on which)")
+    return best, {key: signals_out(g, ncol, nrow, high + lows, set(key[0]), key[1], sides) - len(high) for key in optima}
 
 
 # ---------------------------------------------------------------------------------------------------- the product's numbers
@@ -308,20 +308,20 @@ CASES = [
     ("d_unused", ["S1 S2 S3 S4", ". VA VA .", ". . . .", "VB . . VB"], CHANNEL, {"avoid": D_AVOID}, None),
     ("e_reserve", E_ROWS, plane("GND", 1, 1, 0) + reserve("VA", [-0.975, 0.0, -0.325, 0.65]), {"policy": {"GND": (1, 1, 0)}}, E_SITES),
     ("e_via", ["S1 RZQ S2", "S3 S4 S5"], '[[bga.U1.via_only]]\nnets = ["RZQ"]\n', {"via_only": ("RZQ",)}, None),
-    # the placeholder counted in the balls out; since issue 156 it is the second level (TWO below): the real balls
-    # first, here all five, so the enumeration's number is the real balls' alone
-    ("e_plan", ["S1 S2 S3", "S4 - S5"], 'unconnected = "plan"\n', {}, None),
+    # the low-priority ball counted in the balls out; since issue 156 it is the second level (TWO below): the high-priority balls
+    # first, here all five, so the enumeration's number is the high-priority balls' alone
+    ("e_plan", ["S1 S2 S3", "S4 - S5"], 'unconnected = "low"\n', {}, None),
     ("e_skip", ["S1 S2 S3", "S4 - S5"], "", {}, None),
 ]
 
-# Issue 156, the placeholders' level: name, rows, fan.toml [bga.U1] additions (unconnected = "plan" added; the same
-# without it is the real balls' run), the enumeration's arguments.
-#   t_none  S1 S2 S3 / S4 - S5: the real balls take both gaps of row A, the placeholder none (0 / 1, bound 0)
-#   t_room  S1 . S3 S4 S5 / S6 - - S7 - / - S8 - . -: six placeholders, three get out beside the eight real balls
-#   t_gnd   S1 . S2 . S3 / - GND - GND - / S4 - . - S5: the real balls' first level places the two GND vias without
-#           seeing the placeholders; depending on which sites it takes (its best choices are equal for the real
-#           balls) 1 to 3 placeholders get out: the solver's must match the enumeration of its own choice
-#   t_tie   S1 GND GND S2 / S3 - S4 -: GND ratio 2, reach 1: the real level's via and tie stay, the placeholders 0 / 2
+# Issue 156, the low-priority level: name, rows, fan.toml [bga.U1] additions (unconnected = "low" added; the same
+# without it is the high-priority balls' run), the enumeration's arguments.
+#   t_none  S1 S2 S3 / S4 - S5: the high-priority balls take both gaps of row A, the low-priority ball none (0 / 1, bound 0)
+#   t_room  S1 . S3 S4 S5 / S6 - - S7 - / - S8 - . -: six low-priority balls, three get out beside the eight high-priority balls
+#   t_gnd   S1 . S2 . S3 / - GND - GND - / S4 - . - S5: the high-priority balls' first level places the two GND vias without
+#           seeing the low-priority balls; depending on which sites it takes (its best choices are equal for the high-priority
+#           balls) 1 to 3 low-priority balls get out: the solver's must match the enumeration of its own choice
+#   t_tie   S1 GND GND S2 / S3 - S4 -: GND ratio 2, reach 1: the high-priority level's via and tie stay, the low-priority balls 0 / 2
 TWO = [
     ("t_none", ["S1 S2 S3", "S4 - S5"], "", {}),
     ("t_room", ["S1 .  S3 S4 S5", "S6 -  -  S7 -", "-  S8 -  .  -"], "", {}),
@@ -331,75 +331,75 @@ TWO = [
 
 
 def two_level(root, bad):
-    """Issue 156: each case of TWO solved with unconnected = "plan" and without it. The real balls' via sites and
-    layers are the same in both (the first level is the run without placeholders); the run without them matches the
-    enumeration's real numbers; the placeholders out are the enumeration's for the real level the solver chose (one of
+    """Issue 156: each case of TWO solved with unconnected = "low" and without it. The high-priority balls' via sites and
+    layers are the same in both (the first level is the run without low-priority balls); the run without them matches the
+    enumeration's high-priority numbers; the low-priority balls out are the enumeration's for the high-priority level the solver chose (one of
     the enumeration's best), the bound is proven, those left are listed. -> {name: (plan product's BGA, skip's)},
     [summary]."""
     said, got = [], {}
     pos = lambda n: (int(n[1:]) - 1, LETTERS.index(n[0]))
     for name, rows, bga, kw in TWO:
-        dp = folder(root, "tl_" + name, rows, 'unconnected = "plan"\n' + bga)
+        dp = folder(root, "tl_" + name, rows, 'unconnected = "low"\n' + bga)
         ds = folder(root, "ts_" + name, rows, bga)
         cp, prod_p, prob_p = assign.run(dp, quiet=True)
         cs, prod_s, prob_s = assign.run(ds, quiet=True)
         Dp, Ds = prod_p["bga"]["U1"], prod_s["bga"]["U1"]
         best, opts = enumerate_two_level(rows, **kw)
-        real = lambda D: {n: json.dumps([d["via"] and d["via"]["site"], d["layer"]]) for n, d in D["balls"].items()
-                          if d["kind"] not in ("placeholder", "nc")}
+        high = lambda D: {n: json.dumps([d["via"] and d["via"]["site"], d["layer"]]) for n, d in D["balls"].items()
+                          if d["kind"] not in ("low", "nc")}
         if prob_p or prob_s:
             bad.append("two levels %s: product check %r %r" % (name, prob_p[:2], prob_s[:2]))
-        if real(Dp) != real(Ds):
-            bad.append("two levels %s: the real balls differ from the run without placeholders: %r" % (
-                name, sorted(set(real(Dp).items()) ^ set(real(Ds).items()))[:4]))
+        if high(Dp) != high(Ds):
+            bad.append("two levels %s: the high-priority balls differ from the run without low-priority balls: %r" % (
+                name, sorted(set(high(Dp).items()) ^ set(high(Ds).items()))[:4]))
         n_s = numbers(prod_s)
         if n_s != best:
-            bad.append("two levels %s: real balls %r, enumeration %r" % (name, n_s, best))
+            bad.append("two levels %s: high-priority balls %r, enumeration %r" % (name, n_s, best))
         key = (frozenset(tuple(v["site"]) for v in Dp["vias"]),
                frozenset(tie_strip(pos(t["balls"][0]), pos(t["balls"][1])) for t in Dp.get("ties", [])))
-        Ph = Dp["solve"]["placeholders"]
-        ghosts = sorted(n for n, d in Dp["balls"].items() if d["kind"] == "placeholder")
-        left = sorted(n for n in ghosts if not Dp["balls"][n]["layer"])
+        Ph = Dp["solve"]["low"]
+        lows = sorted(n for n, d in Dp["balls"].items() if d["kind"] == "low")
+        left = sorted(n for n in lows if not Dp["balls"][n]["layer"])
         if key not in opts or Ph["out"] != opts[key] or Ph["bound"] != Ph["out"] or not Ph["proven"] or sorted(Ph["left"]) != left \
-                or Dp["totals"]["placeholder_out"] != Ph["out"] or Dp["solve"]["real"]["out"] != best["out"] or cp != (1 if left else 0):
-            bad.append("two levels %s: placeholders %r (exit %d), enumeration %s for the solver's vias %r (all best: %r)" % (
+                or Dp["totals"]["low_out"] != Ph["out"] or Dp["solve"]["high"]["out"] != best["out"] or cp != (1 if left else 0):
+            bad.append("two levels %s: low-priority balls %r (exit %d), enumeration %s for the solver's vias %r (all best: %r)" % (
                 name, Ph, cp, opts.get(key), sorted(key[0]), sorted(set(opts.values()))))
         got[name] = (Dp, Ds)
-        said.append("%s %d+%d/%d" % (name, Dp["solve"]["real"]["out"], Ph["out"], Ph["of"]))
+        said.append("%s %d+%d/%d" % (name, Dp["solve"]["high"]["out"], Ph["out"], Ph["of"]))
     return got, said
 
 
 def unused(root, bad, skip):
-    """[bga.<ref>] unused (user 2026-12-08): t_room with unconnected = "plan" and B2, B3 (two of its six balls without a
-    net) left out: they stay kind "nc" (no via, no layer, not left), four placeholders are planned, the real balls are
-    those of the run without placeholders (`skip`: that run's BGA), the product check passes; a listed ball that carries
+    """[bga.<ref>] unused (user 2026-12-08): t_room with unconnected = "low" and B2, B3 (two of its six balls without a
+    net) left out: they stay kind "nc" (no via, no layer, not left), four low-priority balls are planned, the high-priority balls are
+    those of the run without low-priority balls (`skip`: that run's BGA), the product check passes; a listed ball that carries
     a net (S1) and a name that is no ball (Z9) are refused. -> summary."""
     rows = TWO[1][1]
-    d = folder(root, "un_t_room", rows, 'unconnected = "plan"\nunused = ["B2", "B3"]\n')
+    d = folder(root, "un_t_room", rows, 'unconnected = "low"\nunused = ["B2", "B3"]\n')
     code, prod, problems = assign.run(d, quiet=True)
     D = prod["bga"]["U1"]
-    real = lambda D_: {n: json.dumps([x["via"] and x["via"]["site"], x["layer"]]) for n, x in D_["balls"].items()
-                       if x["kind"] not in ("placeholder", "nc")}
+    high = lambda D_: {n: json.dumps([x["via"] and x["via"]["site"], x["layer"]]) for n, x in D_["balls"].items()
+                       if x["kind"] not in ("low", "nc")}
     got = ([D["balls"][n]["kind"] for n in ("B2", "B3")], [D["balls"][n]["via"] or D["balls"][n]["layer"] for n in ("B2", "B3")],
-           D["solve"]["placeholders"]["of"], D["totals"]["placeholder"], sorted(set(D["left"]) & {"B2", "B3"}), problems, real(D) == real(skip))
+           D["solve"]["low"]["of"], D["totals"]["low"], sorted(set(D["left"]) & {"B2", "B3"}), problems, high(D) == high(skip))
     if got != (["nc", "nc"], [None, None], 4, 4, [], [], True):
-        bad.append("unused: %r, by hand (nc, no via or layer, 4 placeholders, not left, no problem, real balls as without placeholders)" % (got,))
+        bad.append("unused: %r, by hand (nc, no via or layer, 4 low-priority balls, not left, no problem, high-priority balls as without low-priority balls)" % (got,))
     for name, key in (("net", '"S1"'), ("none", '"Z9"')):
         try:
-            data.load(folder(root, "un_" + name, rows, 'unconnected = "plan"\nunused = [%s]\n' % key))
+            data.load(folder(root, "un_" + name, rows, 'unconnected = "low"\nunused = [%s]\n' % key))
             bad.append("unused = [%s] was accepted" % key)
         except data.FanError:
             pass
-    return "unused: B2, B3 left out (4 placeholders planned, real balls unchanged), a ball with a net and an unknown name refused"
+    return "unused: B2, B3 left out (4 low-priority balls planned, high-priority balls unchanged), a ball with a net and an unknown name refused"
 
 
-# Issue 167, the placeholders' second solve ([cost] layer): name, rows, layers, fan.toml [cost] layer, the board's
-# signal layers. With the count proven the same number again with the fewest placeholder vias, then the fewest on the
-# layers that cost. The real balls as without the key.
-#   l_straight  S1 - S2 / S3 . ., L1 / L4: S3 takes the gap A1-A2; the placeholder A2 out straight from its pad (no
+# Issue 167, the low-priority second solve ([cost] layer): name, rows, layers, fan.toml [cost] layer, the board's
+# signal layers. With the count proven the same number again with the fewest low-priority vias, then the fewest on the
+# layers that cost. The high-priority balls as without the key.
+#   l_straight  S1 - S2 / S3 . ., L1 / L4: S3 takes the gap A1-A2; the low-priority ball A2 out straight from its pad (no
 #               via) or down a via at its east corners to L4,
 #               one out either way; layer = {} takes the pad
-#   l_layer     S1 S2 S3 / S4 - S5, L1 / L4 / L6: S4 and S5 take the two gaps of row A on L1, so the placeholder B2 needs
+#   l_layer     S1 S2 S3 / S4 - S5, L1 / L4 / L6: S4 and S5 take the two gaps of row A on L1, so the low-priority ball B2 needs
 #               a via (the count alone took L6); layer = {L6 = 1} puts it on L4
 BOARD6 = BOARD.replace('roles = ["signal", "ground", "power", "signal"]', 'roles = ["signal", "ground", "power", "signal", "ground", "signal"]')
 LEAST = [
@@ -409,20 +409,20 @@ LEAST = [
 
 
 def least(root, bad):
-    """Issue 167: each case of LEAST solved with unconnected = "plan" without and with [cost] layer: the real balls'
-    via sites and layers the same, the placeholders out the same, after the second solve the vias and layers by hand."""
+    """Issue 167: each case of LEAST solved with unconnected = "low" without and with [cost] layer: the high-priority balls'
+    via sites and layers the same, the low-priority balls out the same, after the second solve the vias and layers by hand."""
     said = []
     for name, rows, layers, lay, board, want in LEAST:
         got = {}
         for key, top in (("count", ""), ("least", "[cost]\nlayer = %s\n" % lay)):
-            d = folder(root, "%s_%s" % (name, key), rows, 'unconnected = "plan"\n', layers=layers, top=top)
+            d = folder(root, "%s_%s" % (name, key), rows, 'unconnected = "low"\n', layers=layers, top=top)
             open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)
             code, prod, problems = assign.run(d, quiet=True)
             D = prod["bga"]["U1"]
-            ghosts = [n for n, b in D["balls"].items() if b["kind"] == "placeholder"]
-            got[key] = (code, problems, {n: (b["via"] and b["via"]["site"], b["layer"]) for n, b in D["balls"].items() if b["kind"] not in ("placeholder", "nc")},
-                        D["solve"]["placeholders"]["out"], sum(1 for n in ghosts if D["balls"][n]["via"]),
-                        dict(collections.Counter(D["balls"][n]["layer"] for n in ghosts if D["balls"][n]["layer"])), D["solve"]["placeholders"].get("least"))
+            lows = [n for n, b in D["balls"].items() if b["kind"] == "low"]
+            got[key] = (code, problems, {n: (b["via"] and b["via"]["site"], b["layer"]) for n, b in D["balls"].items() if b["kind"] not in ("low", "nc")},
+                        D["solve"]["low"]["out"], sum(1 for n in lows if D["balls"][n]["via"]),
+                        dict(collections.Counter(D["balls"][n]["layer"] for n in lows if D["balls"][n]["layer"])), D["solve"]["low"].get("least"))
         c, l = got["count"], got["least"]
         if (c[0], c[1], l[0], l[1]) != (0, [], 0, []) or c[2] != l[2] or c[3] != l[3] or (l[4], l[5]) != want or not l[6] or l[6]["kept"] != "least":
             bad.append("least %s: count-only %r, with [cost] layer %r, by hand %r" % (name, c, l, want))
@@ -504,7 +504,7 @@ def tie_gain(root, bad):
     return said
 
 
-# Issue 169, [cost] ring: the placeholders B3 (ring 2) and C3 (ring 3) can both reach the one slot of row A the real
+# Issue 169, [cost] ring: the low-priority balls B3 (ring 2) and C3 (ring 3) can both reach the one slot of row A the high-priority
 # balls leave free (A3-A4, north only, L1 / L4); one leaves there on L1, the other down a via to L4: one via either
 # way. ring = [1, 10] keeps ring 2 off a via (B3 on L1, C3 on L4); ring = [1, 1, 10] the other way round.
 RING_ROWS = ["S1 S2 S3 S4 S5", "S6 S7 - . S9", ". . - . .", ". . . . .", "S10 . . . ."]
@@ -513,20 +513,20 @@ PIN_E1 = '[[pin]]\nbga = "U1"\nballs = ["E1"]\nlayer = "L4"\n'      # S10 down a
 
 
 def ring(root, bad):
-    """Issue 169: RING_ROWS with unconnected = "plan" and [cost] ring, the real balls as without the key."""
-    said, real = [], None
+    """Issue 169: RING_ROWS with unconnected = "low" and [cost] ring, the high-priority balls as without the key."""
+    said, high = [], None
     for rg, want in RING_WANT.items():
-        d = folder(root, "ring169_%d" % len(rg), RING_ROWS, 'unconnected = "plan"\n' + PIN_E1, layers=("L1", "L4"), top="[cost]\nring = %s\n" % rg)
+        d = folder(root, "ring169_%d" % len(rg), RING_ROWS, 'unconnected = "low"\n' + PIN_E1, layers=("L1", "L4"), top="[cost]\nring = %s\n" % rg)
         code, prod, problems = assign.run(d, quiet=True)
         D = prod["bga"]["U1"]
         got = {n: D["balls"][n]["layer"] for n in want}
         r = {n: (b["layer"], b["via"] and b["via"]["site"]) for n, b in D["balls"].items() if b["kind"] == "signal"}
-        Lq = D["solve"]["placeholders"].get("least") or {}
-        if (code, problems, got, Lq.get("kept")) != (0, [], want, "least") or (real is not None and r != real):
-            bad.append("ring %s: exit %d %r, placeholders %r (by hand %r), least %r, real balls %s" % (
-                rg, code, problems[:2], got, want, Lq, "the same" if real is None or r == real else "changed"))
-        real = r
-        said.append("ring %s: B3 %s, C3 %s, placeholder vias by ring %s" % (rg, got["B3"], got["C3"], Lq.get("after", {}).get("rings")))
+        Lq = D["solve"]["low"].get("least") or {}
+        if (code, problems, got, Lq.get("kept")) != (0, [], want, "least") or (high is not None and r != high):
+            bad.append("ring %s: exit %d %r, low-priority balls %r (by hand %r), least %r, high-priority balls %s" % (
+                rg, code, problems[:2], got, want, Lq, "the same" if high is None or r == high else "changed"))
+        high = r
+        said.append("ring %s: B3 %s, C3 %s, low-priority vias by ring %s" % (rg, got["B3"], got["C3"], Lq.get("after", {}).get("rings")))
     return said
 
 

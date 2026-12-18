@@ -24,7 +24,7 @@ via site (i, j) the cell corner between columns i - 1, i and rows j - 1, j.
    177 (one width change at most, narrow inside) 0.09 on the way west before too: 0.09 all the way (before, 0.2 on
    the way west). No finding either way.
 """
-import contextlib, json, os
+import collections, contextlib, json, os
 
 from Tools.KiCadDesignTools.planning.fanout import data, geometry, product
 
@@ -49,9 +49,9 @@ def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), 
     os.makedirs(d)
     cells = [r.split() for r in rows]
     ncol, nrow = len(cells[0]), len(cells)
-    # "~": a ball without a net (KiCad's name for an unconnected pin; a placeholder under unconnected = "plan", issue 173)
-    pads = [{"ref": "U1", "num": "%s%d" % ("ABCD"[r], c + 1), "layers": ["L1"], "r": round(pad / 2, 4),
-             "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCD"[r], c + 1) if net == "~" else net,
+    # "~": a ball without a net (KiCad's name for an unconnected pin; a plan-only ball under unconnected = "low", issue 173)
+    pads = [{"ref": "U1", "num": "%s%d" % ("ABCDEFGHJK"[r], c + 1), "layers": ["L1"], "r": round(pad / 2, 4),
+             "net": "unconnected-(U1-x-Pad%s%d)" % ("ABCDEFGHJK"[r], c + 1) if net == "~" else net,
              "pos": [round(20 + (c - (ncol - 1) / 2) * P, 4), round(20 + (r - (nrow - 1) / 2) * P, 4)]}
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
     hx, hy = ((ncol - 1) / 2 + 2) * P, ((nrow - 1) / 2 + 2) * P
@@ -143,7 +143,54 @@ def run(root, bad):
         need("width %s" % name, (code, G["problems"], w), (0, [], want))
         said.append("width %s: %s" % (name, "/".join("%g" % x for x in w)))
     return "issue 161: " + "; ".join(said) + "; " + issue167(root, bad) + "; " + issue169(root, bad) + "; " + issue171(root, bad) + \
-        "; " + issue173(root, bad) + "; " + issue175(root, bad) + "; " + issue177(root, bad) +         "; " + issue181(root, bad)
+        "; " + issue173(root, bad) + "; " + issue175(root, bad) + "; " + issue177(root, bad) +         "; " + issue181(root, bad) + \
+        "; " + issue236(root, bad)
+
+
+# Issue 236 (the RK3568 core board's L6 round D17-F18 in issue 235's whole run, `win235/runs/full_off`, cut down to its
+# columns 16-18, rows A-F; the assignment's nodes and sites as there, shifted): five leads north on L6 from their vias,
+# DQ30 (D2) and SDA (D3) from sites (2, 3) / (3, 3), DM3 (E2), SCL (E3), SCLK (F3) from (2, 4), (3, 4), (3, 5); GND
+# vias at B1 (0, 1) and C3 (2, 2); `wide` 0.1016, space 0.1016, the rule area's widest 0.1234. The bends of cell [1, 2]
+# (D2, E2, E3) and [1, 3] (E2, E3, F3) do not fit (short by 0.058 / 0.047 mm) with or without the lane shift; the local
+# repair makes them clean (E2 0.0165 west, D2's bend 0.07 north). Issue 177's shift moved the strips of column 1 by
+# 0.1 um west, so that D2 clears the via at (2, 2) at 0.1016; the width step then widened D2 from 0.09 mm after its bend
+# (inside cell [1, 2]), the narrow piece there exactly the shortest segment: the repair could no longer move that bend,
+# 15 findings (2 cell, 13 clearance), as on the board. Now no strip at the sides of a cell that does not fit before any
+# move moves (geometry.LANES_TIGHT; before: off), the other strips as before
+F236 = [". . .", "GND . .", ". . GND", ". DQ30 SDA", ". DM3 SCL", ". . SCLK"]
+F236_BALLS = {"B1": {"via": {"site": [0, 1]}}, "C3": {"via": {"site": [2, 2]}},
+              "D2": lead("L6", [[1, 2], [1, 1], [1, 0], [1, -1]], "N", [2, 3]),
+              "D3": lead("L6", [[2, 2], [2, 1], [2, 0], [1, 0], [1, -1]], "N", [3, 3]),
+              "E2": lead("L6", [[1, 3], [1, 2], [0, 2], [0, 1], [0, 0], [0, -1]], "N", [2, 4]),
+              "E3": lead("L6", [[2, 3], [1, 3], [1, 2], [1, 1], [1, 0], [1, -1]], "N", [3, 4]),
+              "F3": lead("L6", [[2, 4], [1, 4], [1, 3], [0, 3], [0, 2], [0, 1], [0, 0], [0, -1]], "N", [3, 5])}
+
+
+def issue236(root, bad):
+    got = {}
+    for way, flags in (("177", {"LANES_TIGHT": False}), ("off", {"LANES": False}), ("now", {})):
+        d = folder(root, "shift236_" + way, F236, top="[geometry]\nspace = 0.1016\n", bga="wide = 0.1016\n", balls=F236_BALLS,
+                   w_max=0.1234)
+        was = {k: getattr(geometry, k) for k in flags}          # (not _Switch: the repair stays on, it is what fails)
+        try:
+            for k, v in flags.items():
+                setattr(geometry, k, v)
+            code, prod, _ = geometry.run(d, quiet=True)
+        finally:
+            for k, v in was.items():
+                setattr(geometry, k, v)
+        G = prod["bga"]["U1"]
+        t = next(t for t in G["tracks"] if t["ball"] == "D2" and t["role"] == "lead")
+        cut = [t["pts"][k + 1] for k in range(len(t["w"]) - 1) if t["w"][k] != t["w"][k + 1]]
+        got[way] = (code, sorted(collections.Counter(p["kind"] for p in G["problems"]).items()), G["lanes"]["strips"], cut)
+    # D2 0.1016 from 0.09 mm after its bend, inside cell [1, 2] (centre (0, 0)), with the shift as issue 177 had it;
+    # from 0.0082 mm beyond the cell's north side without the shift and now
+    want = {"177": (1, [("cell", 2), ("clearance", 13)], 12, [[-0.0009, -0.1809]]), "off": (0, [], 0, [[-0.0008, -0.3332]]),
+            "now": (0, [], 7, [[-0.0008, -0.3332]])}
+    if got != want:
+        bad.append("issue 236: (exit, findings by kind, strips moved, D2's width change) %r, by hand %r" % (got, want))
+    return "issue 236: findings %d with the shift as issue 177 had it (%d strips moved), %d without it, %d now (%d strips)" % (
+        sum(n for _, n in got["177"][1]), got["177"][2], sum(n for _, n in got["off"][1]), sum(n for _, n in got["now"][1]), got["now"][2])
 
 
 # Issue 177 (the RK3568 SoC's "beads": 0.1 mm narrow at every via passed, wide again in between): a track's width
@@ -359,21 +406,21 @@ def issue175(root, bad):
     return "issue 175: " + "; ".join(said)
 
 
-# Issue 173 (each case drawn with geometry.PLAN off, the way before, and on; "~" a ball without a net, a placeholder
-# under unconnected = "plan", its plan written here; nothing of it is drawn):
-#  1. the mesh pass (MESH173, GND under mesh = true): A1 / B2 GND diagonal through site (1, 1), A2 the placeholder.
+# Issue 173 (each case drawn with geometry.PLAN off, the way before, and on; "~" a ball without a net, a plan-only ball
+# under unconnected = "low", its plan written here; nothing of it is drawn):
+#  1. the mesh pass (MESH173, GND under mesh = true): A1 / B2 GND diagonal through site (1, 1), A2 the plan-only ball.
 #     via:  A2 planned with a via at (1, 1): before, the diagonal A1-B2 runs over it (its pad -0.277, its hole -0.202
 #           from the tie: the self-check's new `plan` lists it twice, the via and the planned dog-bone, exit 1); now it
-#           is not drawn (GND 2 pieces, apart "placeholder"), exit 0
+#           is not drawn (GND 2 pieces, apart "plan_only"), exit 0
 #     path: A2 planned on L1 south through (1, 1), (1, 2): the same diagonal across its way (-0.172 from a 0.09 track on
 #           its centre line), now left out
-#     ortho (ORTHO173, A1 A2 GND, B1 the placeholder): B1 planned on L1 north through (1, 1), (1, 0), across the strip
+#     ortho (ORTHO173, A1 A2 GND, B1 the plan-only ball): B1 planned on L1 north through (1, 1), (1, 0), across the strip
 #           A1-A2: before the orthogonal tie A1-A2 lies across it (-0.172), now it is left out
 #  2. widths and lanes on L4 (the WIDTH array of issue 161, VT's [[track]] width 0.2):
-#     width: C3 the placeholder, its via planned at (2, 2), 0.325 from VT's way west along row 1: before VT is 0.2 there
+#     width: C3 the plan-only ball, its via planned at (2, 2), 0.325 from VT's way west along row 1: before VT is 0.2 there
 #           (its pad 0.075, its hole 0.15 from the edge: `plan`); now 0.09 beside it (0.205 to the hole), 0.2 before and
 #           after: [0.2, 0.09, 0.09, 0.2]
-#     lanes: A2 the placeholder, its via planned at (2, 1), the east end of the strip VT and S12 (C2) take north from
+#     lanes: A2 the plan-only ball, its via planned at (2, 1), the east end of the strip VT and S12 (C2) take north from
 #           (1, 1): before the two lanes stand in the strip's middle (VT 0.235 from the planned via: at 0.2 its pad
 #           0.075 away; at 0.09 still 0.04, its hole 0.115: the narrow width alone is not enough); now the lanes keep
 #           off it as off a real via (VT at -0.65, 0.325 from it), no finding
@@ -397,8 +444,8 @@ def issue173(root, bad):
     def need(what, got, want):
         if got != want:
             bad.append("issue 173 %s: %r, by hand %r" % (what, got, want))
-    ghost = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
-    plane = 'unconnected = "plan"\n[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n'
+    planned = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
+    plane = 'unconnected = "low"\n[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n'
 
     def draw(name, rows, bga, balls, plan=True, top=""):
         d = folder(root, name, rows, top=top, bga=bga, balls=balls)
@@ -406,9 +453,9 @@ def issue173(root, bad):
             code, prod, _ = geometry.run(d, quiet=True)
         return code, prod["bga"]["U1"]
     for name, rows, balls, plans in (
-            ("via", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": ghost(via={"site": [1, 1]})}, 2),
-            ("path", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": ghost(layer="L1", nodes=[[1, 1], [1, 2]], exit={"side": "S"})}, 1),
-            ("ortho", ORTHO173, {"B2": lead("L1", [[2, 1]], "E"), "B1": ghost(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"})}, 1)):
+            ("via", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": planned(via={"site": [1, 1]})}, 2),
+            ("path", MESH173, {"B1": lead("L1", [[0, 1]], "W"), "A2": planned(layer="L1", nodes=[[1, 1], [1, 2]], exit={"side": "S"})}, 1),
+            ("ortho", ORTHO173, {"B2": lead("L1", [[2, 1]], "E"), "B1": planned(layer="L1", nodes=[[1, 1], [1, 0]], exit={"side": "N"})}, 1)):
         got = {}
         for plan in (False, True):
             code, G = draw("mesh173_%s_%d" % (name, plan), rows, plane, balls, plan)
@@ -416,14 +463,14 @@ def issue173(root, bad):
                          G["mesh"]["GND"]["pieces"], G["mesh"]["GND"]["apart"])
         tie = "A1-A2" if name == "ortho" else "A1-B2"
         need("mesh %s before" % name, got[False], (1, ["plan"] * plans, [tie], 1, {}))
-        need("mesh %s now" % name, got[True], (0, [], [], 2, {"placeholder": 1}))
+        need("mesh %s now" % name, got[True], (0, [], [], 2, {"plan_only": 1}))
         said.append("mesh %s: the %s tie over the plan before (%d plan finding(s)), left out now" % (name, tie, plans))
-    track = 'unconnected = "plan"\n[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n'
+    track = 'unconnected = "low"\n[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n'
     base = {"A1": lead("L1", [[0, 0]], "N"), "A5": lead("L1", [[4, 0]], "N"), "C1": lead("L1", [[0, 3]], "S"),
             "C4": lead("L1", [[3, 3]], "S"), "C5": lead("L1", [[4, 3]], "S"),
             "B3": lead("L4", [[2, 1], [1, 1], [1, 0], [1, -1]], "N", [3, 1])}
-    cases = {"width": dict(base, C2=lead("L1", [[1, 3]], "S"), C3=ghost(via={"site": [2, 2]})),
-             "lanes": dict(base, C3=lead("L1", [[2, 3]], "S"), C2=lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2]), A2=ghost(via={"site": [2, 1]}))}
+    cases = {"width": dict(base, C2=lead("L1", [[1, 3]], "S"), C3=planned(via={"site": [2, 2]})),
+             "lanes": dict(base, C3=lead("L1", [[2, 3]], "S"), C2=lead("L4", [[1, 1], [1, 0], [1, -1]], "N", [1, 2]), A2=planned(via={"site": [2, 1]}))}
     # issue 177 (now): narrow from the via up to past the plan, the [[track]] width once from there (width: the cut in
     # the middle of a segment, five pieces); lanes: narrow beside S12 to the end, so narrow all the way
     want = {"width": ((1, ["plan"], [0.2, 0.2, 0.2, 0.2]), (0, [], [0.09, 0.09, 0.09, 0.2, 0.2])),

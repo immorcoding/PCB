@@ -82,7 +82,7 @@ class Guard:
     """The matching of the balls that need a via to via sites. Demands: ("b", ball) one site of its own; ("n", net, k)
     the k-th via of a [[plane]] net (any site of its balls)."""
 
-    def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, ghosts=(), cover=None):
+    def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, lows=(), cover=None):
         closed = closed or {}
         ok = lambda b, s: s not in closed or (b.net is not None and b.net in closed[s])
         self.cands, self.match, self.at, self.gone, self.active = {}, {}, {}, set(), set()
@@ -97,14 +97,22 @@ class Guard:
         for p, q, s in getattr(B, "diag_cands", ()):
             self.ties[p].append((q, tuple(s))), self.ties[q].append((p, tuple(s)))
         self.by_site = collections.defaultdict(set)          # site -> the [[plane]] balls whose cover it touches
-        ghosts = set(ghosts)
+        lows = set(lows)
         need = data.need_vias(B)
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
-        for n in sorted(B.balls, key=_key):
+        f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls, decided: no demand,
+        f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # their vias stand (below); round 2 (B,
+        for n in sorted(B.balls, key=_key):                                    # "site"): a via at any of its sites
             b = B.balls[n]
-            kind = "placeholder" if n in ghosts else b.kind
-            if kind == "nc" or not b.sites:
+            kind = "low" if n in lows else b.kind
+            if f1_site and n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
+                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s))
+                self.sites_of[n] = (self.cands["b", n], 1.0)
+                for s in self.cands["b", n]:
+                    self.want[s] += 1.0
+                continue
+            if kind == "nc" or not b.sites or n in f1:
                 continue
             cs = tuple(s for s in b.sites if ok(b, s))
             w = 1.0
@@ -118,7 +126,7 @@ class Guard:
                 self.cands["b", n] = cs
             elif kind == "track" or kind == "via":
                 self.cands["b", n] = cs
-            elif kind in ("signal", "placeholder"):
+            elif kind in ("signal", "low"):
                 if needs_via(B, b):
                     self.cands["b", n] = cs
                 elif list(b.layers) == [B.pad_layer]:
@@ -137,6 +145,10 @@ class Guard:
             ins = tuple(s for s in cs if len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])) if pb and pb.get("vias") else ()
             for i in range(k):
                 self.cands["n", net, i] = ins if i < (pb["vias"] if ins else 0) else cs
+        v1 = {} if f1_site else {tuple(r["site"]): n for n, r in sorted(f1.items()) if r and r.get("site") is not None}
+        for s, n in sorted(v1.items(), key=lambda kv: (len(kv[0]), kv[0])):     # issue 243: level 1's vias
+            self.taken[s] = "%s (level 1)" % n
+            self.gone.add(s)
         # the vias that are there already (the capacitors'): the site is taken, its net's demand met
         for s, net in sorted(held, key=lambda x: (len(x[0]), x[0], str(x[1]))):
             s = tuple(s)
@@ -156,6 +168,8 @@ class Guard:
                 del self.cands["b", mine[0]]
         # a ball with one candidate surely has its via there
         self.taken_net = {s: net for s, net in held}             # site -> the net of the via surely there
+        for s, n in v1.items():                                  # (issue 243: level 1's too)
+            self.taken_net.setdefault(s, B.balls[n].net)
         for d in sorted(self.cands, key=str):
             cs = [s for s in self.cands[d] if s not in self.gone]
             if d[0] == "b" and len(cs) == 1 and d[1] not in small and cs[0] not in self.taken:
@@ -305,7 +319,7 @@ def _shut(B, L, W, net):
 
 
 class Planner:
-    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
+    def __init__(self, P, B, placed=None, targets=None, cap_fix=None, lows=(), cover=None, demand=None):
         self.P, self.B = P, B
         self.demand = {tuple(s_): net for s_, net in (demand or {}).items()}      # site -> the net of the part's via there
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
@@ -314,7 +328,7 @@ class Planner:
         cap_fix = cap_fix or {}
         self.cap_fix = cap_fix
         self.guard_args = dict(placed=placed, targets=targets, held=sorted(cap_fix.get("must", ()), key=str),
-                               closed=dict(cap_fix.get("closed", {})), ghosts=tuple(sorted(ghosts)), cover=cover)
+                               closed=dict(cap_fix.get("closed", {})), lows=tuple(sorted(lows)), cover=cover)
         self.nodes = {L: set(B.nodes(L)) for L in B.layers if L != B.pad_layer}
         self.shut = {}
         self.groups = self._groups()
@@ -326,8 +340,8 @@ class Planner:
         for (net_, s_), ts in neck.pinches(B).items():
             for t in ts:
                 self.pinch_t[tuple(t)].add(net_)
-        ghosts_ = set(ghosts)
-        self.others = sorted((n for n, b in B.balls.items() if n not in ghosts_ and not b.small
+        lows_ = set(lows) | set((getattr(B, "_fix1", None) or {}).get("balls") or ())     # (issue 243: level 1 decided)
+        self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 
     # ---- groups
@@ -351,8 +365,11 @@ class Planner:
             out.append({"balls": balls, "must": any(B.balls[m].must for m in balls), "width": max(B.balls[m].width for m in balls),
                         "joins": [c for c in cands if {c[1], c[2]} == set(balls)] if len(balls) == 2 else []})
         out.sort(key=lambda g: (not g["must"], -g["width"], _key(g["balls"][0])))
+        ties = {frozenset((p, q)): (p, q, e, sides) for p, q, e, sides in getattr(B, "tie_joins", None) or ()}
         for k, g in enumerate(out):
             g["id"] = k
+            if len(g["balls"]) == 2 and frozenset(g["balls"]) in ties:     # issue 252: [solve] join_tie
+                g["tie"] = ties[frozenset(g["balls"])]
         return out
 
     def fresh(self):
@@ -368,12 +385,18 @@ class Planner:
         ban = getattr(self, "ban", None) or {}               # issue 229: an alternative's search (`alternatives`)
         site_ok = lambda n, s: s in B.balls[n].sites and s not in S.freed and own(s, n) and \
             (S.G.pinned.get(n) in (None, s)) and s in S.G.cands.get(("b", n), ()) and s not in ban.get(n, ())
+        # issue 247 (lanes.choices): every layer of the entry (wide_layers) or one layer alone (layer_only)
+        lay = (lambda m: _entry_layers(B, m)) if getattr(self, "wide_layers", False) else (lambda m: B.balls[m].layers)
+        only = getattr(self, "layer_only", None)
+        tie_mode = getattr(self, "tie_mode", None)
+        if part is None and len(g["balls"]) == 2 and tie_mode and g.get("tie"):
+            return self._tie_options(S, g, site_ok, lay, only, tie_mode)
         if part is None and len(g["balls"]) == 2:
             for kind, lead, joiner, sl, sj in g["joins"]:
                 if not (site_ok(lead, sl) and site_ok(joiner, sj)):
                     continue
-                for L in B.balls[lead].layers:
-                    if L not in B.balls[joiner].layers or L == B.pad_layer:
+                for L in lay(lead):
+                    if L not in lay(joiner) or L == B.pad_layer or (only is not None and L != only):
                         continue
                     o = {"lead": lead, "joiner": joiner, "kind": kind, "sites": [sl] if kind == "ball" else [sl, sj], "layer": L,
                          "strip": None, "skip": ()}
@@ -393,11 +416,38 @@ class Planner:
         n = part or g["balls"][0]
         b = B.balls[n]
         sites = [s for s in b.sites if site_ok(n, s)]
-        for L in b.layers:
-            if L == B.pad_layer:
+        for L in lay(n):
+            if L == B.pad_layer or (only is not None and L != only):
                 continue
             for s in sites:
                 out.append({"lead": n, "joiner": None, "kind": None, "sites": [s], "layer": L, "strip": None, "skip": ()})
+        return out
+
+    def _tie_options(self, S, g, site_ok, lay, only, mode):
+        """Issue 252, [solve] join_tie: the group's two balls each on a via of its own (corner sites), tied on the pad
+        layer by a track from pad to pad (data.tie_joins), the lane from the lead's via; the tie's side sites that are
+        not the group's own vias stay free of vias (`beside`, as a join's empty positions). mode "only": these alone
+        (`tie_joiner`: that ball the joiner)."""
+        B, out = self.B, []
+        p, q, e, sides = g["tie"]
+        want_j = getattr(self, "tie_joiner", None)
+        for lead, joiner in ((p, q), (q, p)):
+            if want_j is not None and joiner != want_j:
+                continue
+            for sl in B.balls[lead].sites:
+                if len(sl) != 2 or not site_ok(lead, sl):
+                    continue
+                for sj in B.balls[joiner].sites:
+                    if len(sj) != 2 or sj == sl or not site_ok(joiner, sj):
+                        continue
+                    beside = tuple(x for x in sides if x not in (sl, sj))
+                    if any(S.occupied.get(x) is not None for x in beside):
+                        continue
+                    for L in lay(lead):
+                        if L not in lay(joiner) or L == B.pad_layer or (only is not None and L != only):
+                            continue
+                        out.append({"lead": lead, "joiner": joiner, "kind": "tie", "sites": [sl, sj], "layer": L,
+                                    "strip": None, "skip": (), "beside": beside, "tie": tuple(e)})
         return out
 
     def _search(self, S, g, o, bump, hard):
@@ -592,7 +642,7 @@ class Planner:
     def _lay(self, S, g, part=None):
         """One group (or one ball of it) laid on S with the guard. -> its lane (committed) or None, the balls that
         held it."""
-        bump, hard, held = {}, set(), []
+        bump, hard, held = {}, set(getattr(self, "avoid", None) or ()), []      # (issue 247: a way that avoids another's points)
         B = self.B
         for attempt in range(RETRIES + HARD_TRIES):
             r = self._best(S, g, bump, hard, part)
@@ -643,8 +693,8 @@ class Planner:
     def _stranded(self, S, g, r):
         """The small supplies still without a lane, within NEAR lattice steps of lane r, that have no way out on S."""
         B, out = self.B, []
-        for n in self.small + self.others:
-            if n in S.done or n in g["balls"]:
+        for n in (self.small if getattr(self, "strand_small", True) else []) + self.others:     # (issue 247: choices
+            if n in S.done or n in g["balls"]:                                                  # of one group alone)
                 continue
             b = B.balls[n]
             if min(max(abs(q[0] - b.c), abs(q[1] - b.r)) for q in r["nodes"]) > NEAR:
@@ -705,8 +755,8 @@ class Planner:
     def _group(self, S, g):
         """A group laid: joined where the data lets it, else (or where that leaves it thin and apart it does not)
         each ball alone. -> [lanes]."""
-        if len(g["balls"]) == 1:
-            r, held = self._lay(S, g)
+        if len(g["balls"]) == 1 or (getattr(self, "tie_mode", None) == "only" and g.get("tie")):
+            r, held = self._lay(S, g)                        # (issue 252: a tie layout, joined or none)
             return [r] if r else [], held
         snap = self._snapshot(S)
         r, held = self._lay(S, g)
@@ -944,6 +994,8 @@ class Planner:
                     fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
                                                  "join": o["lead"], "join_kind": "via"}
                     fix["strips"][L].add(o["strip"])
+                elif o["kind"] == "tie":                     # issue 252
+                    _tie_in(B, fix, o, L)
                 # round 4: a step that keeps only the side beside the empty positions free stands off towards them and
                 # turns back to its lattice line where the run of such steps ends; the strip between those positions
                 # (its `par`) at the first and the last step of each run is closed to every other track in the solves
@@ -967,8 +1019,10 @@ class Planner:
                         "beside_empty": self._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
                         "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
                         "parts": parts, "pars": sorted([list(p_), list(q_)] for p_, q_ in _run_ends(B, L, nd, g["width"], r["pars"]))}
-                if o["kind"] == "via":
+                if o["kind"] in ("via", "tie"):
                     lane["joiner_site"] = list(o["sites"][1])
+                if o["kind"] == "tie":                       # issue 252: the pad-layer strip the tie crosses
+                    lane["tie"] = [list(x) for x in o["tie"]]
                 rec["lanes"].append(lane)
                 if r["thin"] != 0 and (g["must"] or r["thin"] is None):
                     why = {"balls": [n for n in (o["lead"], o["joiner"]) if n], "must": g["must"], "thin": r["thin"],
@@ -1022,6 +1076,22 @@ class Planner:
         return sorted(out)
 
 
+def _tie_in(B, fix, o, L):
+    """Issue 252: a tie layout's joiner into fix: its own via at its site (its layer the lane's: counted out there, no
+    path of its own), "join_kind" "tie"; the pad-layer strip the tie crosses closed to every other track ("strips" of
+    the pad layer; the side sites are in the lane's free sites)."""
+    fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
+                                 "join": o["lead"], "join_kind": "tie"}
+    fix["strips"][B.pad_layer].add(tuple(tuple(x) for x in o["tie"]))
+    fix.setdefault("pad_layer", B.pad_layer)
+
+
+def _tie_out(fix, ln):
+    """Issue 252: a tie lane's pad-layer strip given back (a lane record with "tie"; anything else: nothing)."""
+    if ln and ln.get("tie") and fix.get("pad_layer"):
+        fix["strips"][fix["pad_layer"]].discard(tuple(tuple(x) for x in ln["tie"]))
+
+
 def _run_ends(B, L, nodes, W, pars):
     """Round 4: of a lane's stand-off strips (`pars`, one per step that keeps only the side beside empty positions
     free), those at the first and the last step of each run of such steps, where the lane turns off and back onto its
@@ -1038,12 +1108,12 @@ def _run_ends(B, L, nodes, W, pars):
     return out
 
 
-def plan(P, B, placed=None, targets=None, cap_fix=None, ghosts=(), cover=None, demand=None):
+def plan(P, B, placed=None, targets=None, cap_fix=None, lows=(), cover=None, demand=None):
     """The lanes of B's small supplies. placed: the balls the placing model gave a via (None: all); targets: {net:
     vias} of the [[plane]] nets (None: what their ratio asks); cover: the balls of those nets the placing model reached
     (None: all); cap_fix: model.cap_fix (the capacitors' vias "must" and the sites they close to other nets "closed");
-    ghosts: the balls without a net that are planned (placeholders)."""
-    return Planner(P, B, placed, targets, cap_fix, ghosts, cover, demand).run()
+    lows: the low-priority balls (a level that runs without them has them of another kind meanwhile)."""
+    return Planner(P, B, placed, targets, cap_fix, lows, cover, demand).run()
 
 
 def _refree(fix, record):
@@ -1102,6 +1172,8 @@ def release(fix, record, group, by, why):
                 for ln in g_["lanes"]:
                     if ln["lead"] == n:
                         fix["strips"][r["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
+        if r.get("join_kind") == "tie":                      # issue 252: its tie's pad-layer strip
+            _tie_out(fix, next((ln for x in record["groups"] if n in x["balls"] for ln in x["lanes"] if ln.get("joiner") == n), None))
         if r.get("join_kind") == "via":
             lead = next(x for x in record["groups"] if n in x["balls"])
             for ln in lead["lanes"]:
@@ -1138,8 +1210,10 @@ def _lane_rec(planner, g, r):
             "beside_empty": planner._beside(L, nd), "steps": len(nd) - 1, "wide": list(r["wide"]),
             "under": sorted((list(s_) for s_ in r["under"]), key=lambda x: (len(x), x)), "beside": [[list(s_) for s_ in b_] for b_ in r["beside"]],
             "parts": [], "pars": sorted([list(p_), list(q_)] for p_, q_ in _run_ends(B, L, nd, g["width"], r["pars"]))}
-    if o["kind"] == "via":
+    if o["kind"] in ("via", "tie"):
         lane["joiner_site"] = list(o["sites"][1])
+    if o["kind"] == "tie":                                   # issue 252
+        lane["tie"] = [list(x) for x in o["tie"]]
     return lane
 
 
@@ -1204,7 +1278,15 @@ def alternatives(planner, record, k=ALTS):
                 continue
             seen.add(sig)
             alts.append(a)
+        if g.get("tie") and len(alts[0]["joiners"]) == 1:   # issue 252, [solve] join_tie: the tie layouts, each ball
+            alts += tie_layouts(planner, S, g, seen, thin_max=alts[0]["thin_mm"])     # in turn the joiner on each site
         out[gid] = alts
+    return out, bad_pairs(out)
+
+
+def bad_pairs(out):
+    """Issue 229: {((g, i), (h, j))}: two layouts of two groups that cannot both be taken (a via site in common, one's
+    via on a site the other keeps free, one lattice point of one layer in common); only pairs with a later layout."""
     bad = set()
     keys = [(gid, i) for gid in sorted(out) for i in range(len(out[gid]))]
     for x in range(len(keys)):
@@ -1216,7 +1298,45 @@ def alternatives(planner, record, k=ALTS):
             sa, sb = set(a["sites"].values()), set(b["sites"].values())
             if sa & sb or sa & b["free"] or sb & a["free"] or any(a["nodes"].get(L, set()) & ns for L, ns in b["nodes"].items()):
                 bad.add((keys[x], keys[y]))
-    return out, bad
+    return bad
+
+
+TIE_ALTS = 8          # issue 252: tie layouts per group at most (each ball in turn the joiner, each of its corners)
+
+
+def tie_layouts(planner, S, g, seen, thin_max=None, layer=None):
+    """Issue 252, [solve] join_tie: up to TIE_ALTS layouts of group g as a tie (each ball its own via, tied on the pad
+    layer, the lane from the other's via): for each ball as the joiner and each of its corner sites (its other sites
+    banned) the planner's cheapest such way on S (layer: that one only). Kept when whole, new (`seen`, the layouts'
+    site signatures, updated) and no thinner than thin_max. -> [layout (_alt)]."""
+    B, out = planner.B, []
+    old = (getattr(planner, "tie_mode", None), getattr(planner, "tie_joiner", None), getattr(planner, "ban", None),
+           getattr(planner, "layer_only", None))
+    try:
+        for n in g["balls"]:
+            for s in sorted((x for x in B.balls[n].sites if len(x) == 2), key=str):
+                if len(out) >= TIE_ALTS:
+                    break
+                planner.tie_mode, planner.tie_joiner = "only", n
+                planner.ban = dict(old[2] or {}, **{n: set(B.balls[n].sites) - {s}})
+                if layer is not None:
+                    planner.layer_only = layer
+                snap = planner._snapshot(S)
+                new, _h = planner._group(S, g)
+                planner._restore(S, snap)
+                if not new or not planner._whole(g, new):
+                    continue
+                a = _alt(planner, g, new)
+                sig = tuple(sorted(a["sites"].items())) if layer is None else \
+                    (layer, tuple(sorted(a["sites"].items())), tuple(sorted((L_, tuple(sorted(ns))) for L_, ns in a["nodes"].items())))
+                if sig in seen or (thin_max is not None and a["thin_mm"] > thin_max + 1e-9):
+                    continue
+                seen.add(sig)
+                a["tie"] = True
+                out.append(a)
+    finally:
+        planner.tie_mode, planner.tie_joiner, planner.ban, planner.layer_only = old
+    return out
 
 
 def base_without(planner, fix, record, gids):
@@ -1233,6 +1353,7 @@ def base_without(planner, fix, record, gids):
             fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
             if ln.get("joiner_site"):
                 fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+            _tie_out(fix, ln)                                # (issue 252)
         gr["lanes"] = []
     _refree(fix, record)
     return fix
@@ -1259,6 +1380,7 @@ def apply_alts(planner, fix, record, alts, chosen):
             fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
             if ln.get("joiner_site"):
                 fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+            _tie_out(fix, ln)                                # (issue 252)
         a = alts[gid][i]
         for r in a["lanes"]:
             o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
@@ -1273,6 +1395,8 @@ def apply_alts(planner, fix, record, alts, chosen):
                 fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
                                              "join": o["lead"], "join_kind": "via"}
                 fix["strips"][L].add(o["strip"])
+            elif o["kind"] == "tie":                         # issue 252
+                _tie_in(B, fix, o, L)
             fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
             for n in (o["lead"], o["joiner"]):
                 if n:
@@ -1281,6 +1405,305 @@ def apply_alts(planner, fix, record, alts, chosen):
         gr["alternative"] = i
     _refree(fix, record)
     record["alternatives"] = {str(k): v for k, v in sorted(chosen.items()) if v}
+    return fix, record
+
+
+CHOICES = 12          # issue 247: [solve] lane_choices when not written
+DETOUR = 1.0          # issue 247: a layout's mm beyond its group's shortest count this much against its class-width mm
+
+
+def _entry_layers(B, n):
+    """Issue 247: the layers a small supply's lane may take in the choices: every layer of its entry (win_layers, with
+    prefer) the BGA has, but the pad layer."""
+    b = B.balls[n]
+    return [L for L in (getattr(b, "win_layers", None) or b.layers) if L in B.layers and L != B.pad_layer]
+
+
+def shape(B, g, a):
+    """Issue 247: what a layout (an _alt) takes beyond its sites: {"edges": {layer: lattice edges}, "strips": {layer:
+    strips closed to the others (its joins, the ends of its stand-off runs)}, "mm", "wide_mm"}."""
+    edges, strips = collections.defaultdict(set), collections.defaultdict(set)
+    mm = wide = 0.0
+    for r in a["lanes"]:
+        o, L, nd = r["opt"], r["opt"]["layer"], [tuple(q) for q in r["nodes"]]
+        edges[L] |= {(min(p, q), max(p, q)) for p, q in zip(nd, nd[1:])}
+        strips[L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
+        if o.get("strip") is not None:
+            strips[L].add(tuple(o["strip"]))
+        mm += r["mm"]
+        wide += r["mm"] - r["thin_mm"]
+    return {"edges": dict(edges), "strips": dict(strips), "mm": round(mm, 4), "wide_mm": round(wide, 4)}
+
+
+def choices(planner, record, k=CHOICES, others=(), witnesses=False):
+    """Issue 247, [solve] lanes = "choose": up to k layouts of each best-effort group for the placing model, each
+    searched alone on the plan's required lanes (those still planned; no other best-effort group taken as laid), with
+    the guard and the reserved sites, blocks and regions as the plan has them: per layer of its entry, per via corner of
+    its first ball (the other one's free), the cheapest way (the planner's search: a thin start or thin stretch allowed,
+    THIN_BEST per mm), then once more avoiding that way's lattice points past its first step (vias at corner sites
+    only: K341); `others`: more planners
+    (the one that prices the sites the parts placed without lanes used, PART_SITE) searched the same way. Kept when the
+    group is whole; no two with the same sites, layer and points; per layer in turn the cheapest first (the plan's
+    price of the layout on the required lanes). -> {group id: [layout]} (lanes._alt with "layer", "price", "how" and
+    shape()'s "edges", "strips", "mm", "wide_mm"; "value": what the placing model earns for it: the entry's weight times
+    the class-width mm less DETOUR times the mm beyond the group's shortest layout), and the record per group."""
+    B = planner.B
+    live = set()
+    for gr in record["groups"]:
+        if gr.get("released") or not gr["lanes"]:
+            continue
+        g = next((x for x in planner.todo if x["balls"] == gr["balls"]), None)
+        if g is not None:
+            live.add(g["id"])
+    laid = {gid: (planner.laid.get(gid, []) if gid in live else []) for gid in planner.laid}
+    best = [g for g in planner.groups if not g["must"]]
+    cands = {g["id"]: [] for g in best}
+    wit = {g["id"]: [] for g in best}                        # issue 249 round 2: the thin witnesses
+    seen = {g["id"]: set() for g in best}
+    t0 = time.time()
+    for how, PL in [("plan", planner)] + [("parts", x) for x in others]:
+        S = PL._replay(laid, None)
+        PL.wide_layers, PL.strand_small = True, False
+        try:
+            for g in best:
+                first = g["balls"][0]
+                Ls = sorted({L for n in g["balls"] for L in _entry_layers(B, n)}, key=lambda L: B.layers.index(L))
+                # a layout's vias at corner sites only (K341: a fixed lane's via on an empty position's site, which
+                # closes its own lattice point, left the count after the placing model without a solution)
+                off = {n: {x for x in B.balls[n].sites if len(x) != 2} for n in g["balls"]}
+                for L in Ls:
+                    for s in sorted((x for x in B.balls[first].sites if len(x) == 2), key=str):
+                        PL.layer_only, PL.avoid = L, None
+                        PL.ban = dict(off, **{first: set(B.balls[first].sites) - {s}})
+                        for var in ("first", "other"):
+                            snap = PL._snapshot(S)
+                            new, _h = PL._group(S, g)
+                            PL._restore(S, snap)
+                            if not new or not PL._whole(g, new):
+                                break
+                            a = _alt(PL, g, new)
+                            sig = (L, tuple(sorted(a["sites"].items())), tuple(sorted((L_, tuple(sorted(ns))) for L_, ns in a["nodes"].items())))
+                            if sig not in seen[g["id"]]:
+                                seen[g["id"]].add(sig)
+                                a.update(shape(B, g, a), layer=L, how=how if var == "first" else how + " (another way)",
+                                         price=round(PL._price(S, g, new), 3))
+                                cands[g["id"]].append(a)
+                            PL.avoid = {("node", tuple(q)) for r in new for q in r["nodes"][2:]}
+                        if how == "plan" and witnesses:          # issue 249 round 2: a thin way out from this corner
+                            PL.avoid = None                      # on this layer (the track's own width: no via site
+                            gt = dict(g, width=B.track)          # beside it asked free), a witness only
+                            snap = PL._snapshot(S)
+                            new, _h = PL._group(S, gt)
+                            PL._restore(S, snap)
+                            if new and PL._whole(g, new):
+                                a = _alt(PL, gt, new)
+                                sig = ("w", L, tuple(sorted(a["sites"].items())), tuple(sorted((L_, tuple(sorted(ns))) for L_, ns in a["nodes"].items())))
+                                if sig not in seen[g["id"]]:
+                                    seen[g["id"]].add(sig)
+                                    a.update(shape(B, gt, a), layer=L, how="witness", price=round(PL._price(S, gt, new), 3), witness=True)
+                                    a["wide_mm"] = 0.0
+                                    wit[g["id"]].append(a)
+                    if g.get("tie"):                         # issue 252, [solve] join_tie: the tie layouts on L
+                        cands[g["id"]] += tie_choices(PL, S, g, L, seen[g["id"]], how)
+        finally:
+            PL.wide_layers, PL.strand_small, PL.layer_only, PL.ban, PL.avoid = False, True, None, {}, None
+    out, rec = {}, {}
+    for g in best:
+        cs = [a for a in cands[g["id"]] if not a.get("tie")]
+        ties = [a for a in cands[g["id"]] if a.get("tie")]  # issue 252: beside the k, up to TIE_ALTS of them
+        by_l = collections.defaultdict(list)
+        for a in sorted(cs, key=lambda a: (a["price"], a["layer"], a["how"])):
+            by_l[a["layer"]].append(a)
+        pick, i = [], 0
+        while len(pick) < k and any(by_l.values()):
+            L = sorted(by_l, key=lambda L: B.layers.index(L))[i % len(by_l)]
+            if by_l[L]:
+                pick.append(by_l[L].pop(0))
+            i += 1
+            by_l = collections.defaultdict(list, {L_: v for L_, v in by_l.items() if v})
+            if not by_l:
+                break
+        pick += pick_ties(B, ties)
+        if pick:
+            revalue(B, g, pick)
+        ws = []                                              # issue 249 round 2: the witnesses, per layer in turn
+        by_w = collections.defaultdict(list)
+        for a in sorted(wit[g["id"]], key=lambda a: (a["price"], a["layer"])):
+            by_w[a["layer"]].append(a)
+        while len(ws) < k and any(by_w.values()):
+            for L in sorted(by_w, key=lambda L: B.layers.index(L)):
+                if by_w[L] and len(ws) < k:
+                    ws.append(by_w[L].pop(0))
+        for a in ws:
+            a["value"] = 0.0
+        if pick or ws:
+            out[g["id"]] = pick + ws
+        rec[str(g["id"])] = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "width": g["width"], "found": len(cs),
+                             "kept": len(pick), "layers": sorted({a["layer"] for a in pick}), "witnesses": len(ws)}
+        if ties:                                             # issue 252
+            rec[str(g["id"])]["ties"] = {"found": len(ties), "kept": sum(1 for a in pick if a.get("tie"))}
+    return out, {"groups": rec, "seconds": round(time.time() - t0, 1)}
+
+
+def tie_choices(PL, S, g, L, seen, how="plan"):
+    """Issue 252: a best-effort group's tie layouts on layer L for the choices (lanes.tie_layouts with the choices'
+    off-corner sites banned), each with shape(), "layer", "how" and "price" as the others. -> [layout]."""
+    B = PL.B
+    PL.layer_only, PL.avoid = L, None
+    PL.ban = {n: {x for x in B.balls[n].sites if len(x) != 2} for n in g["balls"]}
+    out = []
+    for a in tie_layouts(PL, S, g, seen, layer=L):
+        a.update(shape(B, g, a), layer=L, how=how + " (tie)", price=round(PL._price(S, g, a["lanes"]), 3))
+        out.append(a)
+    return out
+
+
+def pick_ties(B, ties):
+    """Issue 252: of a group's tie layouts up to TIE_ALTS, per layer in turn the cheapest first (beside the k others)."""
+    by_t, out = collections.defaultdict(list), []
+    for a in sorted(ties, key=lambda a: (a["price"], a["layer"], a["how"])):
+        by_t[a["layer"]].append(a)
+    while len(out) < TIE_ALTS and any(by_t.values()):
+        for L in sorted(by_t, key=lambda L: B.layers.index(L)):
+            if by_t[L] and len(out) < TIE_ALTS:
+                out.append(by_t[L].pop(0))
+    return out
+
+
+def revalue(B, g, pick):
+    """Issue 247: what the placing model earns for each of a group's layouts: the entry's weight times its class-width
+    mm less DETOUR times its mm beyond the group's shortest."""
+    short = min(a["mm"] for a in pick)
+    w = max(getattr(B.balls[n], "lane_weight", 1.0) for n in g["balls"])
+    for a in pick:
+        a["value"] = round(w * (a["wide_mm"] - DETOUR * (a["mm"] - short)), 4)
+
+
+def choice_rows(items):
+    """Issue 247: the rows between layouts of different groups the placing model needs beyond its sites: one per
+    lattice point of a layer two or more layouts take (at most one of them: two lanes never share a point), and one per
+    pair where one layout's closed strip is an edge of the other's way. items: {key: layout with "nodes", "edges",
+    "strips"}. -> (cliques [[key]], pairs [(key, key)])."""
+    at = collections.defaultdict(list)
+    for key in sorted(items):
+        for L, ns in sorted(items[key]["nodes"].items()):
+            for q in sorted(ns):
+                at[L, tuple(q)].append(key)
+    cliques, seenc = [], set()
+    for (L, q), ks in sorted(at.items()):
+        ks = tuple(ks)
+        if len({x[0] for x in ks}) > 1 and ks not in seenc:
+            seenc.add(ks)
+            cliques.append(list(ks))
+    by_edge = collections.defaultdict(set)
+    for key in sorted(items):
+        for L, es in (items[key].get("edges") or {}).items():
+            for e in es:
+                by_edge[L, e].add(key)
+    pairs = set()
+    for key in sorted(items):
+        for L, ss in (items[key].get("strips") or {}).items():
+            for e in ss:
+                for other in by_edge.get((L, tuple(e)), ()):
+                    if other[0] != key[0]:
+                        pairs.add(tuple(sorted((key, other))))
+    return cliques, sorted(pairs)
+
+
+def _put(B, g, fix, a, gid):
+    """Issue 247 / 249: layout a of group g (id gid) into fix (B._small) as a required lane is; a ball on a layer of its
+    entry beyond prefer gets that layer."""
+    for r in a["lanes"]:
+        o, L, nd = r["opt"], r["opt"]["layer"], r["nodes"]
+        fix["balls"][o["lead"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": [list(q) for q in nd], "thin": r["thin"],
+                                   "wide": list(r["wide"])}
+        fix["nodes"][L] |= {tuple(q) for q in nd}
+        if o["kind"] == "ball":
+            fix["balls"][o["joiner"]] = {"site": list(o["sites"][0]), "layer": L, "nodes": None, "thin": None,
+                                         "join": o["lead"], "join_kind": "ball"}
+            fix["on_lead"].add(o["joiner"])
+        elif o["kind"] == "via":
+            fix["balls"][o["joiner"]] = {"site": list(o["sites"][1]), "layer": L, "nodes": None, "thin": None,
+                                         "join": o["lead"], "join_kind": "via"}
+            fix["strips"][L].add(tuple(o["strip"]))
+        elif o["kind"] == "tie":                             # issue 252
+            _tie_in(B, fix, o, L)
+        fix["strips"][L] |= set(_run_ends(B, L, nd, g["width"], r["pars"]))
+        for n in (o["lead"], o["joiner"]):
+            if n:
+                fix["groups"][n] = gid
+                if L not in B.balls[n].layers:               # a layer of its entry beyond prefer
+                    B.balls[n].layers = list(B.balls[n].layers) + [L]
+
+
+def swap_layout(B, groups, fix, record, gid, a, by, why):
+    """Issue 249: a best-effort group's lanes in the plan replaced by its layout a (another of its candidates), in place:
+    its lattice points, strips and free sites out as `release` gives them back, a's in; the record's group gets a's
+    lanes and "swapped". -> the group's balls."""
+    g = groups[gid]
+    gr = next(x for x in record["groups"] if x["balls"] == g["balls"] and "choice" in x)
+    balls = sorted(n for n, k in fix["groups"].items() if k == gid)
+    for n in balls:
+        r = fix["balls"].pop(n)
+        fix["on_lead"].discard(n)
+        if r.get("nodes"):
+            fix["nodes"][r["layer"]] -= {tuple(q) for q in r["nodes"]}
+        del fix["groups"][n]
+    for ln in gr["lanes"]:
+        fix["strips"][ln["layer"]] -= {(tuple(p_), tuple(q_)) for p_, q_ in ln.get("pars", ())}
+        if ln.get("joiner_site"):
+            fix["strips"][ln["layer"]].discard(data.join_strip(ln["site"], ln["joiner_site"]))
+        _tie_out(fix, ln)                                    # (issue 252)
+    _put(B, g, fix, a, gid)
+    gr["lanes"] = [dict(x) for x in a["recs"]]
+    gr.update(layer=a["layer"], how=a["how"], value=a.get("value"), wide_mm=a["wide_mm"], mm=a["mm"])
+    gr.setdefault("swapped", []).append({"by": by, "why": why, "layer": a["layer"], "sites": sorted(map(list, a["sites"].values()))})
+    _refree(fix, record)
+    return balls
+
+
+def apply_choice(B, groups, fix, record, best, pick, info=None):
+    """Issue 247: the best-effort layouts the placing model took (pick: {group id: index or None}) put into the plan as
+    the required lanes are (fix: B._small, record: the product's lanes record), in place; a ball whose lane runs on a
+    layer of its entry beyond prefer gets that layer (the later solves pin it there). The record gets every
+    best-effort group with "choice": the index taken or None ("none": its balls are tracks like others), "candidates"
+    and its lanes. -> (fix, record)."""
+    for gid, i in sorted(pick.items()):
+        g = groups[gid]
+        old = next((x for x in record["groups"] if x["balls"] == g["balls"] and "choice" in x), None)
+        wit_ = best[gid][i] if i is not None and best[gid][i].get("witness") else None
+        if wit_ is not None:                                 # issue 249 round 2: a thin witness only: not pinned, the
+            i = None                                         # ball a track like others (its way exists)
+        if old is not None and i is None:                    # issue 249 (refill): a group left as it was
+            continue
+        gr = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "must": False, "width": g["width"], "lanes": [],
+              "choice": i, "candidates": len(best.get(gid) or ())}
+        if wit_ is not None:
+            gr["witness"] = {"layer": wit_["layer"], "sites": sorted(map(list, wit_["sites"].values())), "mm": wit_["mm"]}
+        if old is not None:                                  # issue 249 (refill): taken now, the record updated in place
+            old.clear()
+            old.update(gr, refilled=True)
+            gr = old
+        if i is not None:
+            a = best[gid][i]
+            _put(B, g, fix, a, gid)
+            gr["lanes"] = [dict(x) for x in a["recs"]]
+            gr.update(layer=a["layer"], how=a["how"], value=a["value"], wide_mm=a["wide_mm"], mm=a["mm"])
+        if old is None:
+            record["groups"].append(gr)
+    _refree(fix, record)
+    mm = [0.0, 0.0]
+    for gr in record["groups"]:
+        if not gr["must"]:
+            for ln in gr["lanes"]:
+                mm[0] += ln["mm"] - ln["thin_mm"]
+                mm[1] += ln["mm"]
+    record["mm"]["best"] = [round(x, 3) for x in mm]
+    record["share"]["best"] = round(mm[0] / mm[1], 4) if mm[1] else None
+    record["tracks"] = sum(len(gr["lanes"]) for gr in record["groups"])
+    record["planned"] = len(fix["balls"])
+    if info is not None:
+        record["choose"] = info
     return fix, record
 
 
@@ -1294,10 +1717,20 @@ def lines(R):
     for g in R["groups"]:
         for ln in g["lanes"]:
             out.append("  %s%s %s %g%s：%s 孔位 (%s) 朝 %s，%d 步%s，贴空球位 %d 步，清空 %d 个，代价 %g" % (
-                ln["lead"], " + %s（%s）" % (ln["joiner"], "同一过孔" if ln["join"] == "ball" else "线到前者的过孔") if ln["joiner"] else "",
+                ln["lead"], " + %s（%s）" % (ln["joiner"], "同一过孔" if ln["join"] == "ball" else "各一孔，焊盘层相连" if ln["join"] == "tie" else "线到前者的过孔") if ln["joiner"] else "",
                 g["net"], g["width"], "（必保）" if g["must"] else "", ln["layer"], ",".join(str(x) for x in ln["site"]), ln["side"] or "-",
                 ln["steps"], "" if all(ln["wide"]) else "（细到边）" if not any(ln["wide"]) else "（其中 %d 步细）" % sum(1 for w_ in ln["wide"] if not w_),
                 ln["beside_empty"], len(ln["free"]), ln["cost"]) + ("；占了器件要的孔位 %d 个" % len(ln["parts"]) if ln.get("parts") else ""))
+    ch = R.get("choose")
+    if ch:                                                   # issue 247: lanes = "choose"
+        bg = [g for g in R["groups"] if "choice" in g]
+        st = ch.get("steps") or {}
+        out.append("  尽量档线带（lanes = \"choose\"）：%d 组里摆位模型铺了 %d 组，到档宽 %g mm（权重后 %s）；候选 %d 个，%s s；模型 %s" % (
+            len(bg), sum(1 for g in bg if g["choice"] is not None), round(sum(g.get("wide_mm", 0.0) for g in bg if g["choice"] is not None), 3),
+            st.get("kept", "-"), sum(g["candidates"] for g in bg), ch.get("seconds"), ch.get("model")))
+        none = [g for g in bg if g["choice"] is None]
+        if none:
+            out.append("  不铺（当普通细线）：" + "、".join("%s（候选 %d）" % ("+".join(g["balls"]), g["candidates"]) for g in none))
     for s in R["short"]:
         out.append("  没到档宽：%s%s：%s%s%s" % ("、".join(s["balls"]), "（必保）" if s["must"] else "",
                                          {"guard": "守卫（别的球要这些孔位）", "vias": "已有的过孔挡着", "no way": "没有路"}[s["why"]],

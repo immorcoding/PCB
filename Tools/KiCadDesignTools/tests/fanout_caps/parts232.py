@@ -19,6 +19,7 @@ feed    case 4 by a hand-made placing model: part A has two candidates (a1 the c
 backoff r4's back-off loop (issue 232 round 3, K321): model.backoff_action gives a best-effort ball's culprit type a
         penalty the first time and the ban from the second; a required ball's culprits the ban at once; with [caps]
         best_effort = "ban" the ban at once (round 2's back-off).
+neighbours  a back-off round after a ban (back-off neighbours, [caps] backoff_free): neighbours()'s docstring.
 infeas  step 2's LP with no solution: three 0201 stacked 0.55 apart in y (courtyards 0.59 high, so each pair overlaps
         0.04), nudge 0.01: the elastic LP names them, the set found has no solution alone and none of its parts can go
         (two neighbours: two parts); with nudge 0.05 it settles (the middle one stays, each outer one moved 0.0415 =
@@ -135,7 +136,57 @@ def main():
     out["backoff"] = {"loop": acts, "required": model.backoff_action(P_, req, True, [("X", 1)], collections.Counter()),
                       "ban_mode": model.backoff_action(types.SimpleNamespace(caps={"best_effort": "ban"}), be, True, [("Y", 1)],
                                                        collections.Counter())}
+    out["neighbours"] = neighbours()
     print(json.dumps(out, sort_keys=True))
+
+
+def neighbours():
+    """Issue 232 (back-off neighbours, stage-4 version E's C59 / C95): a back-off round's placing model after a ban
+    (model._round_place, model.backoff_hold, model._moved) with a hand-made placing model in place of model.place
+    (the parts' count of _place_count, quick as the "local" back-off has it). Ball X at (0, 0), pitch 0.65; part A
+    was at a1 (0.3, 0), its culprit, now banned; its other candidates a2 (1.0, 0), which clashes with part B at b1
+    (1.3, 0), and in the tie case a3 (-1.0, 0), which clashes with nothing; B's other candidate b2 (2.6, 0); part D at d1
+    (5, 0), far. "none" (every other part held, as before): A has no position (2 parts). "near" at 2.5 pitches (1.625
+    mm: B is 1.3 from X, 1.0 from a1; D is held): A at a2, B moved to b2 (3 parts). "near" at 1 pitch: nobody near,
+    the solve as before (2 parts, no record). Tie: with a3 there A goes there and B stays (STAY_GAIN), nothing moved."""
+    import types
+    P = types.SimpleNamespace(caps={}, solve={"seed": 1, "threads": 1})
+    B = types.SimpleNamespace(px=0.65, py=0.65, balls={"X": types.SimpleNamespace(c=0, r=0)}, xy=lambda c, r: (0.65 * c, 0.65 * r))
+
+    def run(cands, clash, chosen, culprit, mode, radius):
+        C = _C()
+        C.cands = [{"centre": list(xy), "type": t, "cost": 1.0} for t, xy in cands]
+        C.types = [{"refs": [r], "cands": [k for k, (t, _) in enumerate(cands) if t == i], "weight": 1.0} for i, r in enumerate("ABD")]
+        P.caps = {"backoff_free": mode, "backoff_radius": radius}
+
+        def place(P_, B_, share, limit, C_, banned, keep=None, warm=(), fix=(), quick=False):
+            M = model.Lp()
+            cv = {k: M.var(integer=True) for k in range(len(C_.cands)) if k not in banned}
+            for T in C_.types:
+                M.con([(cv[k], 1.0) for k in T["cands"] if k in cv], -model.INF, float(len(T["refs"])))
+            for j, k in clash:
+                if j in cv and k in cv:
+                    M.con([(cv[j], 1.0), (cv[k], 1.0)], -model.INF, 1.0)
+            x, info = model._place_count(M, P_, cv, limit, fix=fix, C=C_, quick=quick)
+            info["caps"] = sorted(k for k in cv if x is not None and x[cv[k]] > 0.5)
+            info["_held"] = set()
+            return {}, info
+        old = model.place
+        model.place = place
+        try:
+            others = [k for k in chosen if k not in culprit]
+            _, info, rec = model._round_place(P, B, 1, 10.0, C, set(culprit), {}, {}, others, "X", culprit, True)
+        finally:
+            model.place = old
+        ch = info["caps"]
+        return {"placed": len(ch), "near": None if rec is None else {k: rec[k] for k in ("free", "held", "placed", "kept")},
+                "moved": model._moved(C, others, ch)}
+    base = [(0, (0.3, 0.0)), (0, (1.0, 0.0)), (1, (1.3, 0.0)), (1, (2.6, 0.0)), (2, (5.0, 0.0))]   # a1 a2 b1 b2 d1
+    clash = [(1, 2)]                                         # a2 + b1
+    res = {name: run(base, clash, [0, 2, 4], [0], mode, rad) for name, mode, rad in
+           (("none", "none", 2.5), ("near", "near", 2.5), ("near1", "near", 1.0))}
+    res["tie"] = run(base + [(0, (-1.0, 0.0))], clash, [0, 2, 4], [0], "near", 2.5)
+    return res
 
 
 if __name__ == "__main__":

@@ -120,8 +120,8 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    WIDTH array with `wide` 0.1016: no 0.09 left, the lanes 0.1916 apart, between two vias no track fits any more, a
    value outside the area's width range refused).
 11. Issue 173 (prefs.py, each before with geometry.PLAN or WIDE_GAP as they were, and now): the mesh pass over a
-   placeholder's planned via, across its planned L1 path through a site and across it through a strip (the tie drawn
-   and a `plan` finding before; left out now, reason "placeholder"); a [[track]] width 0.2 beside a planned via (0.2
+   plan-only ball's planned via, across its planned L1 path through a site and across it through a strip (the tie drawn
+   and a `plan` finding before; left out now, reason "plan_only"); a [[track]] width 0.2 beside a planned via (0.2
    and a `plan` finding before; 0.09 beside it now) and two lanes beside one (in the strip's middle before, 0.04 from
    the via's pad even at 0.09; kept off it now); two lanes at track + space = wide + clearance past a tight place
    (narrow to the track ends before, L4 82.7 %; wide again past the last via now, 17.7 %, its narrow end 1.4287 inside
@@ -156,6 +156,11 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    The RK3568 case 4: its 49 pairs each at one width, on the board too. On the board (pairs181): the check passes and
    lists the pair's widths; with the last piece of one track set to 0.1016 by hand it fails `steps` (one change, one
    pair with a width change); DRC without clearance, hole, short, crossing, short-segment or angle findings.
+16. Issue 236 (prefs.py has the array and the numbers): the RK3568 core board's L6 round D17-F18 cut down to 3 x 6 (five
+   leads north from their vias, two cells whose bends do not fit with or without the lane shift, the local repair
+   making them clean): with the shift as issue 177 had it (geometry.LANES_TIGHT off) 12 strips move 0.1 um, the width
+   step widens DQ30 inside cell [1, 2] and the repair can no longer move its bend: 2 cell and 13 clearance findings;
+   without the shift none; now the strips at the sides of the two cells stay (7 move), no finding.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """

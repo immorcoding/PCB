@@ -650,7 +650,7 @@
    "shared": [],
    "solve": {"bound_out": 342, "kept": "cost", "out": 342, "share": 1, "status": "optimal"},
    "ties": [],
-   "totals": {"balls": 636, "by_layer": {"L1": 182, "L4": 82, "L6": 78}, "left": 0, "nc": 0, "out": 342, "pairs": 0, "placeholder": 0, "placeholder_out": 0, "plane": 294, "shared": 0, "signal": 342, "track": 0, "via": 0, "via_out": 0, "vias": 454},
+   "totals": {"balls": 636, "by_layer": {"L1": 182, "L4": 82, "L6": 78}, "left": 0, "nc": 0, "out": 342, "pairs": 0, "low": 0, "low_out": 0, "plane": 294, "shared": 0, "signal": 342, "track": 0, "via": 0, "via_out": 0, "vias": 454},
    "vias": [
     {"balls": ["A1"], "net": "GND", "site": [0, 0]},
     {"balls": ["N1"], "net": "GND", "site": [0, 12]},

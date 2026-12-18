@@ -36,8 +36,8 @@ plane_via = 30                       # per via of a [[plane]] net, above `tied` 
                                      # hangs on ties (orthogonal and diagonal through an empty via site)
 tie_gain = 0.2                       # every tie of a [[plane]] net with reach earns this (K131: 0 / 0.05 / 0.2 gave the
                                      # largest ground piece 185 / 183 / 182 after the links, so the value matters little)
-layer = { L4 = 1 }                   # the placeholders' second solve: fewest vias, then fewest on L4 (cmp_soc 1b)
-ring = [10, 10]                      # ... with a placeholder via in ring 1 or 2 weighing 10 (HDG p.152: the outer two
+layer = { L4 = 1 }                   # the low-priority second solve: fewest vias, then fewest on L4 (cmp_soc 1b)
+ring = [10, 10]                      # ... with a low-priority via in ring 1 or 2 weighing 10 (HDG p.152: the outer two
                                      # rings leave on the pad layer; the official boards 0-1 such vias, cmp_soc 1a)
 
 [geometry]
@@ -68,14 +68,14 @@ stub = 0.5                           # track ends 0.5 mm outside the rule area (
 pair_width = 0.0965                  # issue 181 / 178: the pairs at the official boards' width
 pair_gap = 0.15                      # the pairs' gap inside the field: official 0.152 inside and outside the fields (cmp_soc,
                                      # cmp_dram; OPEN.md #60): pitch 0.1016 + 0.15 = 0.2516 (official 0.0965 + 0.152 = 0.249)
-unconnected = "plan"                 # the 268 balls without a net keep a way out as on a full board (#60 decision
-                                     # 3), solved after the real balls (issue 156: level 1 = the real balls exactly as
-                                     # with "skip", level 2 = the placeholders counted, the real vias fixed); not drawn
+unconnected = "low"                 # the 268 balls without a net keep a way out as on a full board (#60 decision
+                                     # 3), solved after the high-priority balls (issue 156: level 1 = the high-priority balls exactly as
+                                     # with "skip", level 2 = the low-priority balls counted, the high-priority vias fixed); not drawn
 
 [[bga.U1.plane]]
 nets = ["GND"]
 ratio = 1.18                         # with [cost] plane_via the vias go down towards this bound (ceil(209 / 1.18) = 178;
-                                     # official 179 / 188); HDG p.175 asks 1.5 at least. 1.15 left one placeholder in
+                                     # official 179 / 188); HDG p.175 asks 1.5 at least. 1.15 left one low-priority ball in
                                      # the t167 trial (267 / 268), 1.18 none (K124)
 per_via = 4
 reach = 1

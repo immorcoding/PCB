@@ -37,6 +37,7 @@ REACH_SUPPLY = 0.8      # mm, default [caps] reach_supply: the official boards' 
 REACH_GROUND = 1.3      # mm, default [caps] reach_ground: their ground stubs up to 1.3 (tmp/l6gnd)
 CANDS_MAX = 60          # default [caps] cands_max: candidates kept per part (round-robin over its supply sites)
 GROUNDS_MAX = 6         # default [caps] grounds_max: ground sites kept per supply site (the cheapest)
+PER_PART = 60           # issue 252, default [caps] per_part: with prune_by = "combo" a type keeps this many per part it has
 ROUNDS_MAX = 8          # default [caps] rounds_max: feedback rounds per solve
 WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5, "diag_off": 6.0}   # [caps] weights: per mm of pad-to-via distance ([cost] cap_stub
                                                         # units) and, diag, [cost] units per part at 45 degrees
@@ -170,7 +171,8 @@ def options(P):
     cands_max, grounds_max, rounds_max, weights."""
     cp = P.caps
     w = dict(WEIGHTS, **(cp.get("weights") or {}))
-    return {"reach_supply": cp.get("reach_supply") if cp.get("reach_supply") is not None else REACH_SUPPLY,
+    more = {"prune_by": cp["prune_by"], "per_part": cp.get("per_part") or PER_PART} if cp.get("prune_by") else {}   # issue 252
+    return {**more, "reach_supply": cp.get("reach_supply") if cp.get("reach_supply") is not None else REACH_SUPPLY,
             "reach_ground": cp.get("reach_ground") if cp.get("reach_ground") is not None else REACH_GROUND,
             "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
             "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w,
@@ -246,6 +248,8 @@ def enumerate_type(ctx):
             dr, lu, lv = _vreach(ox, oy, rp0, s, via_r)
             ds = np.maximum(dr - via_r, 0.0)
             ok = ds <= R_s + 1e-9
+            if ctx.get("R_min") is not None:                 # issue 252: [caps] large, only beyond the normal reach
+                ok &= ds > ctx["R_min"] + 1e-9
             # the supply via's centre in its pad only with [caps] in_pad and where its copper fits in the pad (as
             # in_pad has it); else the via touches the pad's edge or stands off on a stub
             inside = (np.abs(lu) <= rp0.hu - ctx["in_margin"]) & (np.abs(lv) <= rp0.hv - ctx["in_margin"])
@@ -319,6 +323,9 @@ def enumerate_type(ctx):
     rows = []
     for S, S2, theta, x, y, ds, dg in picked:
         rows.append((ctx["cost"](theta, (x, y), ds, dg, S, S2), theta, (x, y), S, S2, ds, dg))
+    if ctx["opts"].get("prune_by") == "combo":               # issue 252: every combination first, then by cost
+        out, st, ctx["_combo"] = combo_order(rows, raw)
+        return out, st
     by_s = collections.defaultdict(list)
     for r in rows:
         by_s[r[3]].append(r)
@@ -357,6 +364,43 @@ def enumerate_type(ctx):
             break
         i += 1
     return out, {"raw": raw, "pareto": len(rows), "grounds": len(out)}
+
+
+def combo_order(rows, raw):
+    """Issue 252, [caps] prune_by = "combo" (the same rule for every type): the picked rows (cost, theta, org, S, S2, ds,
+    dg) ordered so that every (supply site, ground site, orientation) has its cheapest row before any combination has a
+    second one: the representatives first, round-robin over the (supply site, orientation) pairs (each pair's own by
+    cost, the pairs by their cheapest), then every other row by cost. No ground site is left out here (no grounds_max,
+    no sectors); the caller cuts at [caps] per_part times the type's parts, the representatives first (a representative
+    its judge refuses gives way to its combination's next row there: `by_combo`).
+    -> (ordered rows, stats {raw, pareto, grounds, combos}, by_combo {(S, S2, theta): its rows by cost})."""
+    key = lambda r: (r[0], r[5] + r[6], r[1], r[2], str(r[3]), str(r[4]))
+    by_c = collections.defaultdict(list)
+    for r in rows:
+        by_c[r[3], r[4], r[1]].append(r)
+    reps, rest = [], []
+    for c in by_c:
+        rs = by_c[c] = sorted(by_c[c], key=key)
+        reps.append(rs[0])
+        rest += rs[1:]
+    by_st = collections.defaultdict(list)
+    for r in reps:
+        by_st[r[3], r[1]].append(r)
+    for k in by_st:
+        by_st[k].sort(key=key)
+    order = sorted(by_st, key=lambda k: (key(by_st[k][0]), str(k)))
+    out, i = [], 0
+    while True:
+        got = False
+        for k in order:
+            if i < len(by_st[k]):
+                out.append(by_st[k][i])
+                got = True
+        if not got:
+            break
+        i += 1
+    out += sorted(rest, key=key)
+    return out, {"raw": raw, "pareto": len(rows), "grounds": len(rows), "combos": len(reps)}, dict(by_c)
 
 
 BLK = (-99, -99)        # caps.BLK: the "rail site" of a part whose supply pad stands on its pad block
@@ -511,7 +555,7 @@ def _model(C, parts, nudge, opts, vias=None):
     rows = []
     nb = collections.defaultdict(set)
     for i, p in enumerate(parts):                            # one part: reach, the via sites of other nets
-        for role, R in (("rail", R_s), ("gnd", R_g)):
+        for role, R in (("rail", p.rec.get("reach_max", R_s)), ("gnd", R_g)):     # (issue 252: a large part's own)
             v = p.vias[role]
             if v is None:
                 continue
@@ -903,7 +947,7 @@ def exact(C, moves, vias=None):
                     if any(caps.seg_pt(xy, tuple(a), tuple(b)) < keep + g["width"] / 2 - 1e-6 for a, b in zip(pth, pth[1:])):
                         out.append(([k], "%d: its %s stub nearer site %s than a via's keep" % (k, role, list(q))))
                         break
-            R = opts["reach_supply"] if role == "rail" else opts["reach_ground"]
+            R = C.cands[k].get("reach_max", opts["reach_supply"]) if role == "rail" else opts["reach_ground"]
             s = site(k, role)
             if s is not None:
                 v = C.site_xy[s]

@@ -41,7 +41,7 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              a track through the strip) is left out and listed. A tie the assignment chose (issue 153: a ball of a
              [[bga.<ref>.plane]] net without a dog-bone of its own reaches one over it) must be drawn: not clear is a
              finding ("tie", exit 1), and without `tie` the step stops (exit 2).
-  issue 153  a via-only ball: its via and dog-bone, no lead; a placeholder (a ball without a net the assignment
+  issue 153  a via-only ball: its via and dog-bone, no lead; a plan-only ball (a ball without a net the assignment
              planned): nothing drawn, not counted among the leads.
   track ends every lead's end outside the rule area with its layer, side, position and width, in order along each side.
   issue 160  a pair the assignment leaves as one unit: where its two tracks leave the field farther apart than the
@@ -93,13 +93,13 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              its net there (DRC judges a corner at a via centre, not at a pad centre: K68, K132), and one from a ball
              to a via counts on that via as the ball's dog-bone (the [[plane]] entry's per_via, as the fan-out check
              counts it).
-  issue 173  the placeholders' plan (unconnected = "plan"; still nothing of it drawn) is held by what is drawn after
+  issue 173  the plan-only balls' plan (unconnected = "low"; still nothing of it drawn) is held by what is drawn after
              the assignment: a planned via stands for the lanes as a real via does (strips, cells, the moves of issue
              156, the close-up of issue 160), for the widths (a wide or [[track]] width falls back to the narrow one
              beside it) and for the supply and ground dog-bones (`bone` falls back); the ties not chosen by the
              assignment, the mesh pass's diagonals and dog-bones to a neighbour's via keep off the planned vias, dog-bones
-             and pad-layer paths as the links do (left out: "placeholder" among the reasons in "mesh" apart). A new
-             finding `plan` (only where there are placeholders): a track or via nearer to a planned via than the rules
+             and pad-layer paths as the links do (left out: "plan_only" among the reasons in "mesh" apart). A new
+             finding `plan` (only where there are plan-only balls): a track or via nearer to a planned via than the rules
              allow, a pad-layer dog-bone, tie, mesh dog-bone or link nearer to a planned pad-layer path or dog-bone (a
              track of the narrow width on its centre line) than the clearance. Every BGA: a wide piece needs exactly
              wide + clearance from another lead (before 0.1 um more: two lanes at track + space = wide + clearance,
@@ -136,7 +136,7 @@ What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1
              the capacitors' layer) and "capacitors" ({"layer", "side", "placed": [{"ref", "lib", "pos", "theta", "side",
              "layer", "pads", "court"}], "stubs"}: what the draw step places); a new finding `caps`: a pad or stub nearer
              than the clearance to another net's track on that layer or to another net's via (hole to copper; a
-             placeholder's planned via too), another net's track under a courtyard, a pad without its via, two
+             plan-only ball's planned via too), another net's track under a courtyard, a pad without its via, two
              courtyards overlapping. Without capacitors the product is as before.
   issue 178  a [[track]] wide = "unit" ball the assignment left wide ("wide" in fan_assign.json): its lane in every strip
              and its 45 degree pieces in every cell at its width (the room the assignment counted for it: k narrow
@@ -187,7 +187,7 @@ segments shorter than the rule files' shortest segment, corners other than 45 de
 room, a cell whose bends cannot be spread even so (its balls, its centre, how much is missing), and (issue 167,
 `corner`) ties or dog-bones of one net that cross or meet at 90 degrees or less outside its pads and vias, and (issue
 196, `neck`, only with a [[block]] that has `neck`) a supply one of whose vias has no way out through its block to the
-field's edge at least that wide, every via drawn (the fill's too) and the placeholders' planned ones holed out
+field's edge at least that wide, every via drawn (the fill's too) and the plan-only balls' planned ones holed out
 (planning.fanout.neck; the product's "power" lists each supply, a report line each). Each finding of
 copper names the nets and balls on both sides, the place and the distance. The strip count of the assignment does not
 see everything (a turn and a lead in one cell between four pads lack 0.005 mm at 0.65 mm pitch unless the lead gives
@@ -215,12 +215,14 @@ WIDE_GAP = 0                  # issue 173: grid units a wide piece keeps beyond 
 RESPREAD = True               # issue 156: a cell whose bends do not fit moves the tracks of its strips (a test switches it off)
 PAIR_GAP_TOL = 20             # issue 171: 2 um, a pair's gap on a segment its two tracks share may differ this much from pair_gap
 MATES = True                  # issue 171: a pair unit's two 45 degree pieces in a cell at its pitch (a test switches it off)
-PLAN = True                   # issue 173: the real copper keeps off the placeholders' plan (a test switches it off)
-PLAN_NET = "\0plan"           # issue 173: the net of a placeholder's planned via among the real copper (no net matches it)
+PLAN = True                   # issue 173: the real copper keeps off the plan-only balls' plan (a test switches it off)
+PLAN_NET = "\0plan"           # issue 173: the net of a plan-only ball's planned via among the real copper (no net matches it)
 SPACE_FIRST = True            # issue 175: [geometry] space before `wide` (lanes, cells, widths; a test switches it off)
 NECK = True                   # issue 177: a track changes its width once at most (narrow inside, wide outside; a test
                               # switches it off: every piece wide where clear, as before)
 LANES = True                  # issue 177: a strip whose track just misses the wide width moves (a test switches it off)
+LANES_TIGHT = True            # issue 236: no lane moves at the sides of a cell whose bends do not fit before any move (a
+                              # test switches it off: such a cell, not fitting either way, did not count as made worse)
 BESIDE = True                 # issue 188: two small supplies across one empty via site `beside` apart (a test switches it off)
 WIDEN = True                  # issue 188 (fifth round): with small_first = "must", the small supplies' pieces below their
                               # class width widened after everything is drawn (widen_small; a test switches it off)
@@ -606,16 +608,55 @@ def _clean(pts):
 
 def draw_bga(P, B, D, pick=False):
     """One BGA of the assignment D -> its part of the product. pick (issue 187, the assignment step's fill): the vias
-    filled in are picked here (planning.fanout.fill) and returned as "fill_pick" too. Issue 188 (D): the balls of a
-    [[group]] with spare = true, planned as placeholders, are drawn as signals."""
-    spare = [b for b in B.balls.values() if b.spare and b.kind == "placeholder"]
-    for b in spare:
+    filled in are picked here (planning.fanout.fill) and returned as "fill_pick" too. Issue 188 (D): the low-priority
+    balls with a net are drawn as signals (issue 234: every low-priority ball but the plan-only ones)."""
+    drawn = [b for b in B.balls.values() if b.kind == "low" and not b.plan_only]
+    for b in drawn:
         b.kind = "signal"
     try:
-        return _draw_bga(P, B, D, pick)
+        out = _draw_bga(P, B, D, pick)
+        if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+            # issue 252: a width change on a straight that still leaves a piece shorter than min_seg (the jog is set by
+            # the lanes' offset, not by where on the straight it stands): that straight thin from bend to bend, the
+            # line drawn again; every other straight as K348's rule draws it
+            back = _short_straights(B, D, out)
+            if back:
+                B._thin_back = back
+                try:
+                    out = _draw_bga(P, B, D, pick)
+                finally:
+                    B._thin_back = None
+                out["thin_back"] = sorted("%s %s-%s" % (n, list(e[0]), list(e[1])) for n, e in back)
+        return out
     finally:
-        for b in spare:
-            b.kind = "placeholder"
+        for b in drawn:
+            b.kind = "low"
+
+
+def _short_straights(B, D, out):
+    """Issue 252: the small supplies' straights (their path's steps in one direction, bend to bend) holding a `short`
+    finding of that ball at a width change -> {(ball, step)} of their steps (thin_run's keys)."""
+    got = set()
+    for p in out.get("problems") or ():
+        if p.get("kind") != "short" or not p.get("pos") or not p.get("layer"):
+            continue
+        for n in p.get("balls") or ():
+            d = (D.get("balls") or {}).get(n) or {}
+            b = B.balls.get(n)
+            if b is None or not b.small or d.get("layer") != p["layer"] or not d.get("nodes"):
+                continue
+            nd = [tuple(q) for q in d["nodes"]]
+            xy = [B.node_xy(p["layer"], q) for q in nd]
+            near = min(range(len(nd) - 1), key=lambda j: _pt_seg(tuple(p["pos"]), xy[j], xy[j + 1]))
+            dir_ = lambda j: (nd[j + 1][0] - nd[j][0], nd[j + 1][1] - nd[j][1])
+            lo = hi = near
+            while lo > 0 and dir_(lo - 1) == dir_(near):
+                lo -= 1
+            while hi < len(nd) - 2 and dir_(hi + 1) == dir_(near):
+                hi += 1
+            for j in range(lo, hi + 1):
+                got.add((n, (min(nd[j], nd[j + 1]), max(nd[j], nd[j + 1]))))
+    return got
 
 
 def _draw_bga(P, B, D, pick=False):
@@ -716,20 +757,26 @@ def _draw_bga(P, B, D, pick=False):
 
     # ---- vias and dog-bones
     via_at = {}
-    ghost = {n for n, b in B.balls.items() if b.kind == "placeholder"}      # planned, never drawn (issue 153)
+    plan_only = {n for n, b in B.balls.items() if b.plan_only}  # planned, never drawn (issue 153)
     for name in sorted(B.balls, key=lambda n: (B.balls[n].r, B.balls[n].c)):
         d = D["balls"][name]
-        if d["via"] and name not in ghost:
+        if d["via"] and name not in plan_only:
             site = tuple(d["via"]["site"])
             v = via_at.setdefault(site, {"pos": vpos(site), "net": B.balls[name].net, "balls": [], "role": B.balls[name].kind})
             v["balls"].append(name)
             if v["net"] != B.balls[name].net:
                 raise data.FanError("%s: via site %s holds balls of two nets (%s)" % (where, list(site), ", ".join(v["balls"])))
-    # issue 173: the placeholders' plan (unconnected = "plan"; nothing of them is drawn): a planned via keeps the rule's
+    for m in D.get("more_vias") or ():                       # issue 252: a part's via joined to a ball by the half-diagonal
+        site = tuple(m["site"])
+        v = via_at.setdefault(site, {"pos": vpos(site), "net": m["net"], "balls": [], "role": B.balls[m["ball"]].kind})
+        v["balls"].append(m["ball"])
+        if v["net"] != m["net"]:
+            raise data.FanError("%s: via site %s holds a more via of %s and a via of %s" % (where, list(site), m["net"], v["net"]))
+    # issue 173: the plan-only balls' plan (unconnected = "low"; nothing of them is drawn): a planned via keeps the rule's
     # distance from the real copper as a via of another net does (the lanes beside it, the widths, the dog-bones), and
     # the pad-layer copper drawn after the assignment (ties, mesh, links) keeps off the planned pad-layer paths too
     plan_via, plan_lines = {}, []                            # site -> (pos, ball); [(layer, ball, points)]
-    for g in sorted(ghost, key=lambda n: (B.balls[n].r, B.balls[n].c)):
+    for g in sorted(plan_only, key=lambda n: (B.balls[n].r, B.balls[n].c)):
         dg, bg = D["balls"][g], B.balls[g]
         if dg.get("via"):
             plan_via.setdefault(tuple(dg["via"]["site"]), (vpos(dg["via"]["site"]), g))
@@ -747,14 +794,18 @@ def _draw_bga(P, B, D, pick=False):
     bones = []
     for name in sorted(B.balls, key=lambda n: (B.balls[n].r, B.balls[n].c)):
         d = D["balls"][name]
-        if d["via"] and name not in ghost:
+        if d["via"] and name not in plan_only:
             b = B.balls[name]
             bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(d["via"]["site"]), bone if b.kind in ("plane", "track") else w,
                              "bone", name))
+    for m in D.get("more_vias") or ():                       # issue 252: its half-diagonal, a dog-bone of its ball
+        b = B.balls[m["ball"]]
+        bones.append(Seg(b.net, pad_layer, ball_xy(b.c, b.r), vpos(tuple(m["site"])), bone if b.kind in ("plane", "track") else w,
+                         "bone", m["ball"]))
     # ---- the leads, layer by layer
     not_drawn = {}
     for c in D.get("crossings", []):
-        if c["balls"][1] not in ghost:
+        if c["balls"][1] not in plan_only:
             not_drawn.setdefault(c["balls"][1], "crosses %s on %s (listed by the assignment)" % (c["balls"][0], c["layer"]))
     leads, exits, gate_at = {}, {}, {}
     via_keep = max(rvia + s, rhole + h2c)                    # a via: what its pad or its hole keeps from a track's edge
@@ -762,7 +813,7 @@ def _draw_bga(P, B, D, pick=False):
         pad = L == pad_layer
         paths, sites = {}, {}
         for name, d in D["balls"].items():
-            if d["layer"] != L or not d["nodes"] or name in not_drawn or name in ghost:
+            if d["layer"] != L or not d["nodes"] or name in not_drawn or name in plan_only:
                 continue
             b = B.balls[name]
             nodes = [tuple(q) for q in d["nodes"]]
@@ -789,7 +840,7 @@ def _draw_bga(P, B, D, pick=False):
             if pad:
                 return {"nw": (n[0] - 1, n[1] - 1), "ne": (n[0], n[1] - 1), "se": (n[0], n[1]), "sw": (n[0] - 1, n[1])}
             return {"nw": (n[0], n[1]), "ne": (n[0] + 1, n[1]), "se": (n[0] + 1, n[1] + 1), "sw": (n[0], n[1] + 1)}
-        # issue 173: a placeholder's planned via is there for the lanes as a real via is (the assignment counted it so)
+        # issue 173: a plan-only ball's planned via is there for the lanes as a drawn via is (the assignment counted it so)
         there = (lambda k: k in B.at or (k[0], k[1], 0) in via_at) if pad else (lambda k: k in via_at or k in held)    # 206: a via
                                                              # on an empty position stands where a pad would
         keep_edge = rpad + s if pad else via_keep            # to a track's edge
@@ -960,7 +1011,42 @@ def _draw_bga(P, B, D, pick=False):
             # 45 degree piece and too much for a straight start (issue 211 moves it onto the line where the room allows)
             c_first = {(min(paths[n_][0], paths[n_][1]), max(paths[n_][0], paths[n_][1])) for n_ in paths
                        if not pad and len(paths[n_]) > 1 and tuple(sites.get(n_) or ()) in B.empty_sites}
-            for _pass in range(2):                           # issue 164: a pair unit at its pitch in every strip or in none
+
+            def small_wide_at(nm_, j):
+                """Issue 258: does step j of small supply nm_ take its class width here (one track in the strip, its vias
+                leaving the width its room, or the side beside empty positions free; as the strips below decide)."""
+                nd_ = paths[nm_]
+                k_ = (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))
+                if lanes[nm_][j][1] != 1:
+                    return False
+                c_ = corners(k_[0])
+                ew_ = nd_[j][0] != nd_[j + 1][0]
+                at_, bt_ = (there(c_["ne"]), there(c_["se"])) if ew_ else (there(c_["sw"]), there(c_["se"]))
+                if int(at_) + int(bt_) <= data.max_vias(B, B.balls[nm_].width, mm(2 * h)):
+                    return True
+                if pad or at_ == bt_:
+                    return False
+                fl_ = B.flank(L, *k_)[0]
+                return any(fl_.index(s_) == (1 if at_ else 0) for s_, _par in data.ext_side(B, L, k_[0], k_[1], B.balls[nm_].width))
+
+            # issue 258 ([solve] small_window_lines): a small supply's thin stretch runs on to the end of its straight run
+            # (to the next bend): a width change on a straight line moves its lane off the via there, a 45 degree jog of
+            # about 0.07 mm, shorter than a piece at the class width may be; at a bend the corner takes the change
+            thin_run = set()
+            if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+                for nm_ in small_lane:
+                    nd_ = paths[nm_]
+                    dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
+                    thin_ = False
+                    for j in range(len(nd_) - 1):
+                        if j and dir_(j) != dir_(j - 1):
+                            thin_ = False
+                        if not small_wide_at(nm_, j):
+                            thin_ = True
+                        elif thin_:
+                            thin_run.add((nm_, (min(nd_[j], nd_[j + 1]), max(nd_[j], nd_[j + 1]))))
+                thin_run |= set(getattr(B, "_thin_back", None) or ())     # issue 252: straights a short jog was found on
+            for _pass in range(2):                          # issue 164: a pair unit at its pitch in every strip or in none
                 strips.clear(), member.clear()
                 full, narrow = [], set()
                 for name in sorted(paths, key=rc):
@@ -1020,7 +1106,9 @@ def _draw_bga(P, B, D, pick=False):
                             tries.append([p_lane if pr else (w + w + 1) // 2 + p_lane - w for pr in pairs_here])
                             widths.append([w] * n_tracks)
                         ext_ab = None                            # issue 206: the side beside empty positions
-                        if small_lane and n_tracks == 1 and who.get(0) in small_lane and \
+                        if thin_run and n_tracks == 1 and (who.get(0), key) in thin_run:
+                            pass                                 # issue 258: the thin stretch runs on (narrow, as is)
+                        elif small_lane and n_tracks == 1 and who.get(0) in small_lane and \
                                 int(a_there) + int(b_there) <= data.max_vias(B, B.balls[who[0]].width, mm(2 * h)):
                             widths = [[small_lane[who[0]]] for _ in widths]      # issue 188: its strip, its width
                         elif small_lane and n_tracks == 1 and who.get(0) in small_lane and not pad and a_there != b_there:
@@ -1211,14 +1299,25 @@ def _draw_bga(P, B, D, pick=False):
                 flagged = lay({})
             else:
                 before = lay({})
-                while True:
+                if before and LANES_TIGHT:
+                    # issue 236 (K328): a cell flagged before any move has no room to spare, and "worse" (flagged now,
+                    # not before) cannot see it: the moves at its sides are not taken. The move itself is a few 0.1 um;
+                    # what it buys is a track widened by the width step inside that cell, and the local repair, which
+                    # makes such a cell clean afterwards, then has no room (the RK3568 core board's L6 cell [16, 2]: D17
+                    # 0.1016 from 0.09 mm after its bend, its bend no longer able to move: 15 findings, none unmoved)
+                    tight_ = {member[c[0], j][0] for n in before for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
+                    moves = [m for m in moves if not m[0] & tight_]
+                flagged = before                             # (the strips as lay({}) left them)
+                while moves:
                     flagged = lay({k: d for keys, d in moves for k in keys})
                     worse = flagged - before
-                    if not worse or not moves:
+                    if not worse:
                         break
                     near_ = {member[c[0], j][0] for n in worse for c in cells[n] for j in (c[1] - 1, c[1]) if (c[0], j) in member}
                     keep_ = [m for m in moves if not m[0] & near_]
                     moves = keep_ if len(keep_) < len(moves) else []
+                    if not moves:
+                        flagged = lay({})
             lane_moved[L] = [(len(keys), sum(strips[k]["n"] for k in keys), d) for keys, d in moves]
             return flagged, full
 
@@ -1601,6 +1700,11 @@ def _draw_bga(P, B, D, pick=False):
         first = next((x for x in segs if x.role == "lead" and x.ball == p), None)
         if first is None:
             continue
+        if D["balls"][q].get("join_kind") == "tie":          # issue 252: pad to pad on the pad layer (its own via has
+            bp_, bq_ = B.balls[p], B.balls[q]                # its dog-bone as every ball's)
+            segs.append(Seg(bq_.net, pad_layer, ball_xy(bp_.c, bp_.r), ball_xy(bq_.c, bq_.r), first.w, "tie", p + "-" + q))
+            joins_drawn.append(q)
+            continue
         segs.append(Seg(B.balls[q].net, leads[p][0], vpos(D["balls"][q]["via"]["site"]), vpos(D["balls"][p]["via"]["site"]), first.w, "join", q))
         joins_drawn.append(q)
 
@@ -1620,10 +1724,10 @@ def _draw_bga(P, B, D, pick=False):
                     continue
                 if _pt_seg(o[1], sg.a, sg.b) - o[2] - width / 2.0 < s - 0.5:
                     return "the pad of %s (%s)" % (o[4], o[3])
-            elif o[0] == "ghost":                            # issue 173: a placeholder's planned via
+            elif o[0] == "plan_only":                            # issue 173: a plan-only ball's planned via
                 dist = _pt_seg(o[1], sg.a, sg.b) - width / 2.0
                 if respect and (dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5):
-                    return "the placeholder plan (the planned via of %s)" % o[2]
+                    return "the plan-only plan (the planned via of %s)" % o[2]
             else:
                 if o[2] == skip_net:
                     continue
@@ -1640,9 +1744,9 @@ def _draw_bga(P, B, D, pick=False):
             ix.add(("pad", pd[0], pd[1], pd[2], pd[3]), _box(pd[0], pd[0]))
         for pos, net in via_list:
             ix.add(("via", pos, net), _box(pos, pos))
-        for q, (pos, g) in sorted(plan_via.items()):           # issue 173: the placeholders' planned vias
+        for q, (pos, g) in sorted(plan_via.items()):           # issue 173: the plan-only balls' planned vias
             if q not in via_at:
-                ix.add(("ghost", pos, g), _box(pos, pos))
+                ix.add(("plan_only", pos, g), _box(pos, pos))
         return ix
     ix = copper()
     narrowed = []
@@ -1653,11 +1757,11 @@ def _draw_bga(P, B, D, pick=False):
             narrowed.append({"ball": sg.ball, "net": sg.net, "why": clear(sg, sg.w, ix, sg.net)})
             sg.w = wn
         segs.append(sg)
-    # the placeholders' planned pad-layer paths and vias (nothing of them is drawn): a link (issue 169) keeps off them
-    # as it would off a track and a via, so that the fan-out check's placeholder item holds on the board; since issue
+    # the plan-only balls' planned pad-layer paths and vias (nothing of them is drawn): a link (issue 169) keeps off them
+    # as it would off a track and a via, so that the fan-out check's plan_only item holds on the board; since issue
     # 173 the ties and the mesh pass too (planned(): the copper drawn after the assignment that the model did not count)
     gix = Index(cellsize)
-    for g in sorted(ghost):
+    for g in sorted(plan_only):
         dg = D["balls"][g]
         bg = B.balls[g]
         if dg.get("via"):
@@ -1669,7 +1773,7 @@ def _draw_bga(P, B, D, pick=False):
             for a_, b_ in zip(pts_, pts_[1:]):
                 gix.add(("seg", a_, b_), _box(a_, b_))
 
-    def ghost_clear(sg, W):
+    def plan_clear(sg, W):
         for o in gix.near(_box(sg.a, sg.b, W + s + via_keep)):
             if o[0] == "via" and _pt_seg(o[1], sg.a, sg.b) < W / 2.0 + via_keep:
                 return False
@@ -1678,8 +1782,8 @@ def _draw_bga(P, B, D, pick=False):
         return True
 
     def planned(sg, W):
-        """Issue 173: sg at width W in the way of a placeholder's plan (its planned via, dog-bone or pad-layer path)."""
-        return "the placeholder plan" if respect and not ghost_clear(sg, W) else None
+        """Issue 173: sg at width W in the way of a plan-only ball's plan (its planned via, dog-bone or pad-layer path)."""
+        return "the plan-only plan" if respect and not plan_clear(sg, W) else None
     # ---- ties between orthogonally adjacent balls of one plane net; those the assignment chose (issue 153: a ball
     # without a dog-bone of its own reaches one over them) must be drawn: one that is not clear is a finding
     ties_drawn, ties_skipped = 0, []
@@ -1746,7 +1850,7 @@ def _draw_bga(P, B, D, pick=False):
             if x.role == "tie" and x.a[0] != x.b[0] and x.a[1] != x.b[1]:
                 diag[x.net] += 1
         why = collections.defaultdict(list)                  # ball -> what kept a link of it from being drawn
-        kind = lambda t: "placeholder" if "placeholder" in t else "via" if "via" in t else "pad" if "pad" in t else "track"
+        kind = lambda t: "plan_only" if "plan-only" in t else "via" if "via" in t else "pad" if "pad" in t else "track"
         for x in ties_skipped:                               # the orthogonal ties left out above
             for n_ in x["balls"]:
                 why[n_].append(kind(x["why"]))
@@ -1802,7 +1906,7 @@ def _draw_bga(P, B, D, pick=False):
         for net in mesh_nets:
             pol_ = next(B.planes[b.policy] for b in B.balls.values() if b.kind == "plane" and b.net == net and b.policy is not None)
             if pol_.get("link"):
-                links[net] = _links(B, net, segs, ix, via_at, diag_at, clear, [tie, wn] if wn < tie else [tie], h, pad_layer, ghost_clear)
+                links[net] = _links(B, net, segs, ix, via_at, diag_at, clear, [tie, wn] if wn < tie else [tie], h, pad_layer, plan_clear)
         parent = {}
 
         def find(x):
@@ -1835,18 +1939,21 @@ def _draw_bga(P, B, D, pick=False):
             for kind_, text_, pos_, balls_ in lattice_faults(B, net, [x for x in segs if x.net == net and x.layer == pad_layer],
                                                              [v["pos"] for v in via_at.values() if v["net"] == net], h, rpad):
                 problem("lattice", "%s %s: %s" % (pad_layer, net, text_), pad_layer, pos_, balls_)
-    # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
-    # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
-    from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
-    import types
-    fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
-        B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
-        plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
-        rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
-        lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
-    # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
-    from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
-    power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
+    fill_last = (getattr(P, "geometry", None) or {}).get("fill") == "last"     # issue 252: the fill after the widening
+    if not fill_last:
+        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+        # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
+        from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
+        import types
+        fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
+            B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
+            plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
+            rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
+            lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
+    if not fill_last:
+        # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
+        from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
+        power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
     # ---- issue 188, fifth round: with small_first = "must" the small supplies' pieces below their class width as
     # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
     # not on the capacitors' layer, whose pads are placed after this)
@@ -1863,6 +1970,19 @@ def _draw_bga(P, B, D, pick=False):
             dict(s=s, rvia=rvia, rhole=rhole, h2c=h2c, min_len=gi(WIDEN_MIN), ms=ms_w, cell=cellsize,
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
+    if fill_last:                                            # (the fill lowest: nothing drawn yields to it)
+        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+        # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
+        from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
+        import types
+        fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
+            B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
+            plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
+            rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
+            lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers, drawn=True))
+        # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
+        from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
+        power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
     # ---- issue 228 round 4: a piece shorter than min_seg_k x its width (a short corner or step the width steps made
     # wide; the cells lay every track at its lane width). A signal: its one width change moves out past it (below).
     # Anything else (a supply): first the local repair moves its lines so that it reaches its length (below), and only
@@ -1985,7 +2105,7 @@ def _draw_bga(P, B, D, pick=False):
                 if gap < s - 0.5:
                     problem("clearance", "%s: track of %s (%s) %.4f mm from the pad of %s (clearance %.4f)" % (
                         x.layer, x.net, x.ball, gap / G, o[4], s / G), x.layer, o[1], [x.ball] if "-" not in x.ball else [])
-            elif o[0] == "ghost":                            # issue 173: the item `plan` below
+            elif o[0] == "plan_only":                            # issue 173: the item `plan` below
                 continue
             else:
                 if o[2] == x.net:
@@ -2012,11 +2132,11 @@ def _draw_bga(P, B, D, pick=False):
                 else:
                     problem("short", "%s %s: a stub's segment of %.4f mm at %.4f wide (shortest allowed %.4f)" % (
                         t_["layer"], t_["net"], ln_, t_["w"][i_], seg_k * t_["w"][i_]), t_["layer"], (gi(a_[0]), gi(a_[1])), [])
-    # issue 173: the placeholders' plan against the copper as drawn (finding `plan`, as the fan-out check's item of the
+    # issue 173: the plan-only balls' plan against the copper as drawn (finding `plan`, as the fan-out check's item of the
     # name on the board): a planned via nearer to a track or via than the rules allow (any layer: its pad the
     # clearance, its hole the hole to copper); a dog-bone, tie, mesh dog-bone or link on the pad layer nearer to a planned
     # pad-layer path or dog-bone (a track of the narrow width on its centre line) than the clearance. The leads are the
-    # strips' business (the assignment counted them with the placeholders)
+    # strips' business (the assignment counted them with the plan-only balls)
     if plan_via or plan_lines:
         pix2 = Index(cellsize)
         for q, (pos, g) in sorted(plan_via.items()):
@@ -2027,13 +2147,16 @@ def _draw_bga(P, B, D, pick=False):
                 for a_, b_ in zip(pts_, pts_[1:]):
                     pix2.add(("line", a_, b_, g), _box(a_, b_))
         said_ = set()
+        fill_pos = {v["pos"] for v in via_at.values() if v.get("role") == "fill"} if fill_last else set()
         for x in segs:
+            if fill_last and x.role == "fill":                # (issue 252: fill = "last" keeps no plan-only margin)
+                continue
             for o in pix2.near(_box(x.a, x.b, x.w + s + via_keep)):
                 if o[0] == "via":
                     dist = _pt_seg(o[1], x.a, x.b) - x.w / 2.0
                     if (dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5) and (o[2], x.ball, x.layer) not in said_:
                         said_.add((o[2], x.ball, x.layer))
-                        problem("plan", "%s: track of %s (%s) %.4f mm from the planned via of placeholder %s (its pad %.4f, its "
+                        problem("plan", "%s: track of %s (%s) %.4f mm from the planned via of plan-only ball %s (its pad %.4f, its "
                                 "hole %.4f: clearance %.4f, hole to copper %.4f)" % (
                                     x.layer, x.net, x.ball, (dist - rvia) / G, o[2], (dist - rvia) / G, (dist - rhole) / G, s / G, h2c / G),
                                 x.layer, o[1], [q for q in [o[2]] + x.ball.split("#")[0].split("-") if q in B.balls])
@@ -2041,15 +2164,17 @@ def _draw_bga(P, B, D, pick=False):
                     gap = _seg_seg(x.a, x.b, o[1], o[2]) - x.w / 2.0 - w / 2.0
                     if gap < s - 0.5 and (o[3], x.ball, "line") not in said_:
                         said_.add((o[3], x.ball, "line"))
-                        problem("plan", "%s: %s of %s (%s) %.4f mm from the planned way of placeholder %s (clearance %.4f)" % (
+                        problem("plan", "%s: %s of %s (%s) %.4f mm from the planned way of plan-only ball %s (clearance %.4f)" % (
                             x.layer, x.role, x.net, x.ball, gap / G, o[3], s / G), x.layer, x.a,
                             [q for q in [o[3]] + x.ball.split("#")[0].split("-") if q in B.balls])
         for pos, net in via_list:
+            if pos in fill_pos:
+                continue
             for o in pix2.near(_box(pos, pos, 2 * rvia + s + h2c)):
                 if o[0] == "via":
                     dist = math.hypot(o[1][0] - pos[0], o[1][1] - pos[1]) - rvia
                     if dist - rvia < s - 0.5 or dist - rhole < h2c - 0.5:
-                        problem("plan", "the via of %s (%s) %.4f mm from the planned via of placeholder %s" % (
+                        problem("plan", "the via of %s (%s) %.4f mm from the planned via of plan-only ball %s" % (
                             net, ", ".join(via_balls[pos]), (dist - rvia) / G, o[2]), None, o[1], [o[2]])
     # issue 171 (#71): a pair unit at its pitch with pair_gap: every segment its two tracks run side by side at
     # pair_gap, on straight and 45 degree pieces alike. Side by side as DRC couples them (parallel, overlapping, nothing
@@ -2167,9 +2292,9 @@ def _draw_bga(P, B, D, pick=False):
     tracks = []
     order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4, "lattice": 5, "join": 6, "fill": 7}     # issue 187: fill
     chains = collections.OrderedDict()
-    for x in segs:
-        chains.setdefault((x.role, x.ball, x.layer), []).append(x)
-    for (role, ball, L), items in sorted(chains.items(), key=lambda kv: (order[kv[0][0]], _ball_key(B, kv[0][1]), kv[0][2])):
+    for x in segs:                                           # (issue 252: a ball's more dog-bones each a track of its own)
+        chains.setdefault((x.role, x.ball, x.layer) + ((x.b,) if x.role == "bone" and D.get("more_vias") else ()), []).append(x)
+    for (role, ball, L, *_), items in sorted(chains.items(), key=lambda kv: (order[kv[0][0]], _ball_key(B, kv[0][1]), kv[0][2])):
         pts, ws = [items[0].a], []
         for x in items:
             pts.append(x.b)
@@ -2221,7 +2346,7 @@ def _draw_bga(P, B, D, pick=False):
     kinds = collections.Counter(p["kind"] for p in problems)
     more = {}
     if product.extras(B):
-        more = {"via_only": len(only), "via_only_drawn": sum(1 for n in only if D["balls"][n]["via"]), "placeholders": len(ghost),
+        more = {"via_only": len(only), "via_only_drawn": sum(1 for n in only if D["balls"][n]["via"]), "plan_only": len(plan_only),
                 "ties_chosen": len(chosen)}
     return dict(extra_keys, **{
         "centre": list(B.data_centre), "pitch": B.px, "cols": B.ncol, "rows": B.nrow, "pad_layer": pad_layer,
@@ -2410,7 +2535,7 @@ def widen_small(tracks, segs, vias, pads, pad_layer, K):
     to copper; pads on the pad layer the clearance; two small supplies `gap`), never below its present width. A
     segment at least twice K["min_len"] long is cut where that widest step changes, no piece shorter than min_len (a
     short piece takes its narrower neighbour's width, a short narrow one grows into the next piece). vias: [(pos, net)]
-    (a placeholder's planned via with PLAN_NET); pads: [(pos, radius, net, name)]; K: s, rvia, rhole, h2c, min_len,
+    (a plan-only ball's planned via with PLAN_NET); pads: [(pos, radius, net, name)]; K: s, rvia, rhole, h2c, min_len,
     cell, gap(ball, ball) the clearance between two leads (grid units), skip: layers left as they are, joins: a
     joiner's "join" segment (its track to its lead's via) widened like a lead (issue 211 round 4, small_first = "lanes").
     -> (segs with the cut pieces in place, {ball: [[old width, new width, mm], ...]} its pieces that changed)."""
@@ -2725,7 +2850,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
     named "cap:<reference>", never a ball's name, on its layer) and the record the draw step places the parts by ("placed": ref,
     lib, pos (the footprint's origin, BGA-centre mm), theta, side, layer, pads); finding `caps` for a pad or stub nearer
     than the clearance to another net's track on that layer or to another net's via (its pad the clearance, its hole the
-    hole to copper; a placeholder's planned via too), another net's track on that layer through a courtyard, a pad
+    hole to copper; a plan-only ball's planned via too), another net's track on that layer through a courtyard, a pad
     without its via at its site, two courtyards that overlap."""
     from Tools.KiCadDesignTools.planning.fanout import caps, outline
     R = B.rules
@@ -2733,7 +2858,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
     L = K["layer"]
     on_layer = [(mm(x.a[0]), mm(x.a[1]), mm(x.b[0]), mm(x.b[1]), mm(x.w), x.net, x.ball) for x in segs if x.layer == L]
     vias = [((mm(v["pos"][0]), mm(v["pos"][1])), v["net"], ", ".join(v["balls"])) for v in via_at.values()]
-    vias += [((mm(pos[0]), mm(pos[1])), None, "placeholder %s" % g) for k, (pos, g) in sorted(plan_via.items()) if k not in via_at]
+    vias += [((mm(pos[0]), mm(pos[1])), None, "plan-only ball %s" % g) for k, (pos, g) in sorted(plan_via.items()) if k not in via_at]
     tracks, placed = [], []
     say = lambda text, pos: problem("caps", text, L, (gi(pos[0]), gi(pos[1])), [])
     pcs = outline.of_records(K.get("pad_blocks", []))         # issue 223: one polygon per piece (an older product merged)
@@ -2818,7 +2943,7 @@ def _caps_drawn(B, K, segs, via_at, plan_via, problem):
 LINK_STEPS = 16       # issue 169: a link is at most this many half-pitch moves long
 
 
-def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost_clear):
+def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, plan_clear):
     """Issue 169, the official boards' way of joining a plane net's pieces on the pad layer (docs/tools.md K129):
     a link from a ball or via of one piece to a ball or via of another through the positions without a ball and the
     via sites without a via, as a polyline of 45 degree pieces (position <-> site) and straight pieces along a lattice
@@ -2880,7 +3005,7 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, ghost
         k = (min(a, b), max(a, b), W)
         if k not in edge_ok:
             sg = Seg(net, pad_layer, xy(*a), xy(*b), W, "link", "x")
-            edge_ok[k] = clear(sg, W, ix, net) is None and ghost_clear(sg, W) and not any(
+            edge_ok[k] = clear(sg, W, ix, net) is None and plan_clear(sg, W) and not any(
                 o[0] == "seg" and o[1].net == net and o[1].layer == pad_layer and _seg_seg(sg.a, sg.b, o[1].a, o[1].b) == 0.0
                 and not (o[1].a in (sg.a, sg.b) or o[1].b in (sg.a, sg.b)) for o in ix.near(_box(sg.a, sg.b, 1))) and not square(a, b)
         return edge_ok[k]
@@ -3103,9 +3228,9 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
     (2c, 2r), a site (i, j) is (2i - 1, 2j - 1)); an edge is the half-diagonal from a position to one of its four corner
     sites. Per net, in the order of the [[plane]] entries:
       1. candidates: from each ball of the net and each position without a ball to its corner sites that are empty or
-         hold a via of the net (not a placeholder's planned via); the dog-bones and the assignment's ties are there
+         hold a via of the net (not a plan-only ball's planned via); the dog-bones and the assignment's ties are there
          already (they count as edges, never taken off);
-      2. drawn where clear of other nets' copper (the drawn copper, pads, vias, the placeholders' plan) at `tie`, else
+      2. drawn where clear of other nets' copper (the drawn copper, pads, vias, the plan-only balls' plan) at `tie`, else
          at each `thin` width in turn, else at the rule area's narrowest (thin = false: `tie` only); two edges of the net
          may meet anywhere at a node (a star). Order: a ball to another ball's via of the net (R1; within the entry's
          per_via, as a dog-bone to that via: role "mesh", in the via's "mesh" list), a ball through an empty site to a
@@ -3440,7 +3565,7 @@ def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, p
         Wn = widths[-1]
 
         def free(q):
-            """A node a line may pass: no ball, no via, no copper of the net, not a placeholder's planned via."""
+            """A node a line may pass: no ball, no via, no copper of the net, not a plan-only ball's planned via."""
             if q in ball_at or q in cover or q in anchors or not in_field(q):
                 return False
             if not is_pos(q):
@@ -4035,7 +4160,7 @@ def dumps(prod):
 
 KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段太短", "angle": "线形", "capacity": "通道超容量", "cell": "格内的折线排不开",
         "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
-        "pair_gap": "差分对的间隙不对", "plan": "挡住占位计划", "lattice": "格网有正交球到球线或断头",
+        "pair_gap": "差分对的间隙不对", "plan": "挡住只规划的球的计划", "lattice": "格网有正交球到球线或断头",
         "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜", "fill": "补的过孔放不下",
         "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
 
@@ -4069,8 +4194,8 @@ def report(P, prod):
         if D.get("power"):                                   # issue 196
             neck_mod.report(w, D["power"])
         if "ties_chosen" in T:                             # issue 153
-            w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；占位的球 %d 个（不画）" % (
-                T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["placeholders"]))
+            w("分配步选中的“井”字连线 %d 条（必须画出）；只要过孔的球 %d 个、画了过孔 %d 个；只规划的球 %d 个（不画）" % (
+                T["ties_chosen"], T["via_only"], T["via_only_drawn"], T["plan_only"]))
         if D.get("spacing"):                                 # issue 161
             sp = D["spacing"]
             w("线到线：偏好间距 %g（[geometry] space），最小 %s；出线长度 %.3f mm 里贴着规则间距的占 %.1f%%，小于偏好间距的占 %.1f%%" % (

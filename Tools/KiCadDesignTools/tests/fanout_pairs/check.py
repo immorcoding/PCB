@@ -1,6 +1,6 @@
 """Regression benchmark for every differential pair of a BGA (issue 222): data.py (board.toml [pairs] detect, the pairs
 by name, [[pairs.class]] with its width / gap from numbers or a net class, its default layers from the layer roles,
-the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a spare pair
+the error for a pair of no class), model.py (a class's layers only, a via pair on two adjacent sites, a low-priority pair
 as one unit or not at all), product.py (per pair: class, via sites, what fails), geometry.py (each class at its own
 width and pitch, the ring-1 lead starting off its pad towards its partner: the pair's pitch inside the field).
 
@@ -12,7 +12,7 @@ system Python (scipy) through core.heavy; nothing is written into the repository
 The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, via 0.30 / 0.15), 10 x 10, six layers
 (signal, ground, power, signal, ground, signal: the classes' default layers are L1 and L6), the fan-out on L1, L4, L6:
    A3 / B3   AP / AN     ring 1 / 2, one behind the other (north): class "a" 0.104 / 0.15 (numbers)
-   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, spare balls ([[group]] spare: a strict unit): class "a"
+   A5 / B6   DCP / DCN   ring 1 / 2, diagonal, low-priority balls ([bga.U1.low]: a strict unit): class "a"
    A9 / B9   UDP / UDM   DP / DM names, ring 1 / 2: class "b", net class USBX -> [project.diff_pairs] 0.1146 / 0.11
    D4 / D5   WP / WN     ring 4, side by side along the north edge: class "a"; the pad layer has no room for a unit
                          (one track between two pads): through vias on L6, never L4
@@ -84,7 +84,8 @@ outward = false
 [[group]]
 name = "spare"
 bga = "U1"
-spare = true
+nets = ["DCP", "DCN"]
+[bga.U1.low]
 nets = ["DCP", "DCN"]
 """
 NAMES = ["DDR_CK_P", "DDR_CK_N", "HDMI_TX_CLKP", "HDMI_TX_CLKN", "USB2_HOST2_DP", "USB2_HOST2_DM", "PCIE30_REFCLKP_IN",
@@ -93,7 +94,7 @@ WANT_NAMES = [("DDR_CK_P", "DDR_CK_N", "DDR_CK"), ("HDMI_TX_CLKP", "HDMI_TX_CLKN
               ("PCIE30_REFCLKP_IN", "PCIE30_REFCLKN_IN", "PCIE30_REFCLK_IN"), ("USB2_HOST2_DP", "USB2_HOST2_DM", "USB2_HOST2_D")]
 
 
-# issue 228: a spare ball (SX, D6) behind a wall of seven diagonal spare pairs (ring 1 / ring 2, the RK3568 eDP / USB3
+# issue 228: a low-priority ball (SX, D6) behind a wall of seven diagonal low-priority pairs (ring 1 / ring 2, the RK3568 eDP / USB3
 # east side) that may only leave east; a capacitor on the back (L4) so that the "local" back-off runs
 ROWS_BEHIND = """
 A GND - GND - GND - GND DAP
@@ -126,22 +127,22 @@ refs = ["C1"]
 [[group]]
 name = "spare"
 bga = "U1"
-spare = true
 nets = ["DAP", "DAN", "DBP", "DBN", "DCP", "DCN", "DDP", "DDN", "DEP", "DEN", "DFP", "DFN", "DGP", "DGN"]
 [[group]]
 name = "sx"
 bga = "U1"
-spare = true
 nets = ["SX"]
 sides = ["E"]
+[bga.U1.low]
+nets = ["D[A-G][PN]", "SX"]
 """
 
 
 def behind(root, bad, info):
-    """Issue 228: the placeholders' count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
+    """Issue 228: the low-priority count puts SX on L1, where the pad layer's paths, the seven pairs laid as units, do
     not bring it out (without the pairs they do): model._pad_crossers names it, the pad layer is closed to it, its via
     site is held in the placing model before the part. Expected: the record via_need {balls: [D6], by_via: [D6]}; SX out
-    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 placeholders; C1 placed; the geometry clean."""
+    by a via on L4 to the east; the seven pairs units on L1; 15 / 15 low-priority balls; C1 placed; the geometry clean."""
     import json
     d = syn.folder(root, "behind", ROWS_BEHIND, FAN_BEHIND, {"C1": ("0201", "VA", "GND")}, BOARD_BEHIND)
     code, prod, problems = assign.run(d, quiet=True)
@@ -150,9 +151,9 @@ def behind(root, bad, info):
     vn = (L["passes"][0].get("caps") or {}).get("via_need")
     sx = U["balls"]["D6"]
     units = sum(1 for r in U["pairs"] if r["unit"] and r["layer"] == "L1")
-    Ph = U["solve"].get("placeholders") or {}
+    Ph = U["solve"].get("low") or {}
     gc, gp, _ = geometry.run(d, quiet=True)
-    info.append("behind: via_need %s, SX %s %s, units %d, placeholders %s / %s, parts %s, geometry %d" % (
+    info.append("behind: via_need %s, SX %s %s, units %d, low-priority balls %s / %s, parts %s, geometry %d" % (
         vn, (sx.get("via") or {}).get("site"), sx.get("layer"), units, Ph.get("out"), Ph.get("of"),
         U["capacitors"]["totals"]["placed"], gc))
     if code != 0 or problems:
@@ -162,7 +163,7 @@ def behind(root, bad, info):
     if not sx.get("via") or sx.get("layer") != "L4" or (sx.get("exit") or {}).get("side") != "E":
         bad.append("behind: SX %s (want a via, L4, east)" % {k: sx.get(k) for k in ("via", "layer", "exit")})
     if units != 7 or Ph.get("out") != 15 or Ph.get("of") != 15 or U["capacitors"]["totals"]["placed"] != 1:
-        bad.append("behind: units %d (7), placeholders %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
+        bad.append("behind: units %d (7), low-priority balls %s / %s (15), parts %s (1)" % (units, Ph.get("out"), Ph.get("of"),
                                                                                    U["capacitors"]["totals"]["placed"]))
     if gc != 0 or gp["bga"]["U1"]["problems"]:
         bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
@@ -213,6 +214,51 @@ def guard232(bad, info):
     if "D3" in g_["lost"] or g_["guard"] or not gave or "C1" not in str(gave) or (g_["layers"] or [None])[0] in (None, "L1") \
             or "C1" in g_["parts"]:
         bad.append("guard232 parts: %s (want C1 to give way, SX out by a via, no guard)" % g_)
+    k_ = y["back"]                                           # issue 246: a round not kept gives the part back
+    info.append("guard232: back %s" % k_)
+    gave = [r_ for r_ in k_["rounds"] if "C1" in str(r_.get("parts_gave"))]
+    if "D3" not in k_["lost"] or not gave or any(r_.get("kept") for r_ in gave) or not all(r_.get("parts_back") for r_ in gave) \
+            or "C1" not in k_["parts"]:
+        bad.append("guard232 back: %s (want C1 given in a round that is not kept, and back in the product)" % k_)
+
+
+def _solver_json(mod, bad, name):
+    """Run a fixture module in the solver's Python through core.heavy; its last line as JSON (None: noted in bad)."""
+    import json, subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = None
+    for _ in range(40):
+        r = heavy.run([assign.solver_python(), "-m", mod], cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      timeout=1800)
+        if r.returncode != heavy.BUSY:
+            break
+        heavy.rest(30)
+    said = heavy.decode(r.stdout or b"")
+    try:
+        return json.loads(said.strip().splitlines()[-1])
+    except Exception:
+        bad.append("%s: no result (exit %s) %s" % (name, r.returncode, said[-600:]))
+        return None
+
+
+def nodes246(bad, info):
+    """Issue 246 (K340): nodes246.py, [solve] unit_nodes on the array of `behind` without its part. Expected: off (key
+    absent, no path rounds): SX (D6) lost by the paths after a `block` although the level had it out; rounds (key
+    absent): the same loss in the first paths, a path round, SX out; hard: SX out by a via, seven units, the first paths
+    lose nothing, nothing lost after a `block`, no path round."""
+    y = _solver_json("Tools.KiCadDesignTools.tests.fanout_pairs.nodes246", bad, "nodes246")
+    if y is None:
+        return
+    o, r, h = y["off"], y["rounds"], y["hard"]
+    info.append("nodes246: off %s; rounds %s; hard %s" % (o, r, h))
+    after = lambda x: sorted({n for c in x["first"][1:] for n in c["lost"]})
+    if "D6" not in o["lost"] or "D6" not in after(o) or o["rounds"]:
+        bad.append("nodes246 off: %s (want D6 lost by the paths after a block)" % o)
+    if "D6" in r["lost"] or "D6" not in after(r) or not r["rounds"]:
+        bad.append("nodes246 rounds: %s (want D6 lost after a block in the first paths, out after a path round)" % r)
+    if h["lost"] or (h["first"] and h["first"][0]["lost"]) or after(h) or h["rounds"] or h["units"] != 7 \
+            or not h["sx"]["site"] or h["sx"]["layer"] != "L4":
+        bad.append("nodes246 hard: %s (want D6 out by a via at once, 7 units, nothing lost in the paths)" % h)
 
 
 def main():
@@ -270,6 +316,7 @@ def main():
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
         behind(root, bad, info)                              # issue 228
         guard232(bad, info)                                  # issue 232 (K323)
+        nodes246(bad, info)                                  # issue 246 (K340)
         # a pair of no class: refused, named
         d2 = syn.folder(root, "noclass", ROWS, FAN, {}, BOARD % '["A*", "DC*"]')
         try:
@@ -285,9 +332,10 @@ def main():
         print("\n".join(info))
         return 1
     print("OK fanout_pairs: 5 pairs (A, DC, UD, W, RC) on their classes' layers, ring 1 / 2 at pitch inside the field, W on "
-          "adjacent sites on L6, nothing between; a pair of no class refused; a spare ball behind seven pair units "
+          "adjacent sites on L6, nothing between; a pair of no class refused; a low-priority ball behind seven pair units "
           "leaves by a via (issue 228); a pair the paths lose: banned in that choice and out on other sites, else the "
-          "guard stops (issue 232, K323)")
+          "guard stops (issue 232, K323), a round not kept gives its part back; unit_nodes: the level knows a lone way's "
+          "nodes, the paths lay its answer at once (issue 246, K340)")
     print("\n".join(info))
     return 0
 
