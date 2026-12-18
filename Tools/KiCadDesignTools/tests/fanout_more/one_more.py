@@ -2,8 +2,10 @@
 the plane case's folder with one_more = true, the model's functions patched from here (no switch in the model):
   drop  the placing's result one part short (one placed part taken out before _one_more): the local question places
         it again
-  lose  as drop, and the count after the extra part (its assign) leaves a high-priority ball out that it had: the state
-        before stays
+  lose  as drop, and every count after the extra part (its assign) leaves a high-priority ball out: the state before
+        stays
+  lose_once  only the first count leaves it out: the rows for that ball (its way, the parts that touch it) and the
+        question again, the second answer kept
 Prints one JSON line: {mode: the parts _caps_loop starts from, ...}.
     python -m Tools.KiCadDesignTools.tests.fanout_more.one_more <board dir>"""
 import json, sys
@@ -15,7 +17,7 @@ def main():
     d = sys.argv[1]
     out = {}
     o_om, o_loop, o_assign = model._one_more, model._caps_loop, model.assign
-    for mode in ("drop", "lose"):
+    for mode in ("drop", "lose", "lose_once"):
         box = {"inside": False, "calls": 0}
 
         def om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
@@ -31,15 +33,17 @@ def main():
 
         def assign(*a, **k):
             r, i = o_assign(*a, **k)
-            if box["inside"] and mode == "lose" and r is not None:
+            if box["inside"] and mode in ("lose", "lose_once") and r is not None:
                 box["calls"] += 1
-                if box["calls"] == 1:                        # (the count after the extra part: one ball less)
+                if box["calls"] == 1 or (mode == "lose" and box["calls"] > 1):     # (the count after the extra part:
+                                                                                   # one ball less; lose_once: the first time)
                     n = sorted(x for x, v in r.items() if v and v.get("layer"))[0]
                     r = dict(r, **{n: {"site": None, "layer": None}})
             return r, i
 
         def loop(P, B, share, limit, C, placed0, pinfo0, **st):
             box["after"] = len(st["chosen"])
+            box["rec"] = [{k: r.get(k) for k in ("R", "round", "parts", "high_left", "rows")} for r in (getattr(B, "_one_more", None) or [])]
             return o_loop(P, B, share, limit, C, placed0, pinfo0, **st)
         model._one_more, model._caps_loop, model.assign = om, loop, assign
         try:
@@ -49,7 +53,7 @@ def main():
                 model.solve_bga(P, B, P.share["mode"], float(P.solve["time"]), False)
         finally:
             model._one_more, model._caps_loop, model.assign = o_om, o_loop, o_assign
-        out[mode] = {"before": box.get("before"), "after": box.get("after")}
+        out[mode] = {"before": box.get("before"), "after": box.get("after"), "tries": len(box.get("rec") or [])}
     print(json.dumps(out))
 
 

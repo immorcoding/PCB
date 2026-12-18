@@ -2004,6 +2004,32 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         if one_more is not None:                             # issue 252: the "one more" question (_one_more)
             M.one_more = one_more
             quick = "one_more"
+            for X in one_more.get("ways", ()):               # a ball an earlier answer lost: one of its via sites free
+                bx = B.balls[X]                              # of other nets' vias and of parts that close it for its net
+                fs = []
+                for s_ in bx.sites:
+                    f_ = M.var(integer=True)
+                    fs.append((f_, 1.0))
+                    for (s2, net_), vs in held.items():
+                        if tuple(s2) == tuple(s_) and net_ != bx.net:
+                            for v_ in vs:
+                                M.con([(f_, 1.0), (v_, 1.0)], -INF, 1.0)
+                    for k_, v_ in cv.items():
+                        fb_ = caps.cands[k_]["forbid"].get(tuple(s_))
+                        if fb_ is not None and bx.net not in fb_:
+                            M.con([(f_, 1.0), (v_, 1.0)], -INF, 1.0)
+                if fs:
+                    M.con(fs, 1.0, INF)
+            for X in one_more.get("lanes", ()):              # a small supply an earlier answer lost: a lane of its
+                g_ = best_of.get(X)                          # group laid (a witness is no lane)
+                ys_ = [(bsel[g_, i], 1.0) for i, al in enumerate(LB.get(g_, [])) if not al.get("witness") and (g_, i) in bsel] \
+                    if g_ is not None else []
+                if ys_:
+                    M.con(ys_, 1.0, INF)
+            for ks_ in one_more.get("blocks", ()):           # ... and not all of the parts that took its way together
+                ks_ = [k_ for k_ in ks_ if k_ in cv]
+                if ks_:
+                    M.con([(cv[k_], 1.0) for k_ in ks_], -INF, float(len(ks_) - 1))
         x, info = _place_count(M, P, cv, limit, warm, fix, caps, quick)
         if getattr(caps, "lazy", False) and getattr(M, "lazy_stats", None):     # issue 229: the lazy rows, summed up
             acc = caps.__dict__.setdefault("lazy_total", {"models": 0, "calls": 0, "rounds": 0, "rows": 0, "seconds": 0.0,
@@ -7783,6 +7809,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
 
 
 ONE_MORE_R = (4.0, 7.0, 10.0)   # issue 252, [caps] one_more: the radii (ball pitches) round the short types' candidates
+ONE_MORE_ROUNDS = 3            # ... the questions per radius (a 64 that loses a ball: rows, then again)
 ONE_MORE_TIME = 300.0           # ... each radius' question (nominal s; the placing model's t_cap, 90 s, found none on J5)
 
 
@@ -7828,17 +7855,49 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
     rec = []
 
     def judge(placed_, plan_, chosen_):
-        """the count of a new state: (high-priority balls left, low-priority balls left, proven)"""
+        """the count of a new state: (high-priority balls left, low-priority balls left, proven, its raw)"""
         B.cap_fix = cap_fix(C, chosen_)
         raw_c, cnt = assign(P, B, share, set(placed_), limit, True, plan_)
         high_left = sorted(n for n in want if not is_out(raw_c, n))
         if not lows:
-            return high_left, [], True
+            return high_left, [], True, raw_c
         n0 = len(getattr(B, "_low_stats", None) or [])
-        g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", []), retry=False)
+        raws_ = {}
+        g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", []), raws=raws_, retry=False)
         st_ = (getattr(B, "_low_stats", None) or [])[n0:]
         proven = g is not None and bool(st_) and bool(st_[-1].get("proven"))
-        return high_left, sorted(set(lows) - (g or set())), proven
+        return high_left, sorted(set(lows) - (g or set())), proven, dict(raw_c or {}, **(raws_.get("raw") or {}))
+    ref = lambda k: C.types[C.cands[k]["type"]]["refs"][0]
+
+    def rows_for(X, chosen0, chosen1, raw_, lane_of):
+        """issue 252: after a 64 that lost X: (1) X's own way (one of its sites free) unless the 64 had one free, (2) the
+        changed parts that touch X's sites or the first two steps of its lane (else those within 2 pitches): not all"""
+        bx = B.balls[X]
+        site_free = []
+        for s_ in bx.sites:
+            closed = any((C.cands[k]["forbid"].get(tuple(s_)) is not None and bx.net not in C.cands[k]["forbid"][tuple(s_)])
+                         for k in chosen1)
+            taken = any(r and r.get("site") and tuple(r["site"]) == tuple(s_) and n != X and B.balls[n].net != bx.net
+                        for n, r in (raw_ or {}).items() if n in B.balls)
+            site_free.append(not closed and not taken)
+        out = {"ball": X, "site_free": site_free}
+        way = not any(site_free) and bool(bx.sites)
+        changed = sorted(set(chosen1) - set(chosen0))
+        lr = ((lane_of or {}).get("balls") or {}).get(X) or {}
+        lane_e = set()
+        if lr.get("nodes") and lr.get("layer") == C.layer:
+            nd = [tuple(q) for q in lr["nodes"][:3]]
+            lane_e = {(min(p_, q_), max(p_, q_)) for p_, q_ in zip(nd, nd[1:])}
+        touch = [k for k in changed if any(C.cands[k]["forbid"].get(tuple(s_)) is not None for s_ in bx.sites)
+                 or (lane_e and set(map(tuple, C.cands[k].get("edges") or ())) & lane_e)]
+        if not touch:
+            bxy = B.xy(bx.c, bx.r)
+            touch = [k for k in changed if math.hypot(C.cands[k]["centre"][0] - bxy[0], C.cands[k]["centre"][1] - bxy[1]) <= 2 * pitch + 1e-9]
+            out["widened"] = True
+        lane = bool(bx.small) and not lr.get("nodes")             # its lane not laid in that answer
+        out.update(way=way, lane=lane, block=[ref(k) for k in touch])
+        return way, touch, lane, out
+    ways, blocks, lanes_ = [], [], []
     while True:
         n_t = collections.Counter(C.cands[k]["type"] for k in chosen)
         short = [t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"]) and any(k not in banned for k in T["cands"])]
@@ -7851,37 +7910,63 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
             reach = R * pitch + 1e-9
             near = {k for k, c in enumerate(C.cands) if k not in banned and
                     min(math.hypot(c["centre"][0] - a, c["centre"][1] - b) for a, b in cen) <= reach}
-            t_ = now(P)
-            if lane_pre is not None:
-                _lane_put(B, lane_pre)
-            _say("one more: R %g, %d candidates free, %d parts, one more asked" % (R, len(near), len(chosen)))
-            pl, pi = place(P, B, share, ONE_MORE_TIME, C, banned, keep=(placed0, pinfo0),
-                           one_more={"chosen": set(chosen), "near": near, "total": len(chosen) + 1})
-            r_ = _take(pl, pi, None)
-            row = {"R": R, "free": len(near), "parts": None if r_ is None else len(r_[3]), "status": pi.get("status"),
-                   "seconds": round(now(P) - t_, 1)}
-            if r_ is None or len(r_[3]) <= len(chosen):
-                _say("one more: R %g: no solution (%s, %.0f s)" % (R, pi.get("status"), now(P) - t_))
-                rec.append(row)
+            for rnd in range(ONE_MORE_ROUNDS):
+                t_ = now(P)
+                if lane_pre is not None:
+                    _lane_put(B, lane_pre)
+                _say("one more: R %g round %d, %d candidates free, %d parts, one more asked (%d way rows, %d block rows, lanes %s)" % (
+                    R, rnd, len(near), len(chosen), len(ways), len(blocks), lanes_))
+                pl, pi = place(P, B, share, ONE_MORE_TIME, C, banned, keep=(placed0, pinfo0),
+                               one_more={"chosen": set(chosen), "near": near, "total": len(chosen) + 1, "ways": list(ways),
+                                         "blocks": [list(b_) for b_ in blocks], "lanes": list(lanes_)})
+                r_ = _take(pl, pi, None)
+                row = {"R": R, "round": rnd, "free": len(near), "parts": None if r_ is None else len(r_[3]),
+                       "status": pi.get("status"), "seconds": round(now(P) - t_, 1)}
+                if r_ is None or len(r_[3]) <= len(chosen):
+                    _say("one more: R %g round %d: no solution (%s, %.0f s)" % (R, rnd, pi.get("status"), now(P) - t_))
+                    rec.append(row)
+                    if post is not None:
+                        _lane_put(B, post, keep_objs)
+                    break                                    # (the next radius)
+                _say("one more: R %g round %d: %d parts in %.0f s; the count" % (R, rnd, len(r_[3]), now(P) - t_))
+                hl, ll, proven, raw_ = judge(r_[0], r_[2], r_[3])
+                lane_now = copy.deepcopy(getattr(B, "_small", None))     # (the answer's lanes, for the rows)
+                row.update(high_left=hl, low_left=ll, proven=proven, seconds=round(now(P) - t_, 1),
+                           added=[ref(k) for k in sorted(set(r_[3]) - set(chosen))],
+                           removed=[ref(k) for k in sorted(set(chosen) - set(r_[3]))])
+                ok = proven and not hl and not ll
+                if ok:
+                    rec.append(row)
+                    _say("one more: R %g round %d: kept, %d parts" % (R, rnd, len(r_[3])))
+                    got = r_
+                    if post is not None:                     # (the lanes as this question laid them, kept)
+                        post = _lane_snap(B)
+                        _lane_put(B, post, keep_objs)
+                    break
                 if post is not None:
                     _lane_put(B, post, keep_objs)
-                continue
-            _say("one more: R %g: %d parts in %.0f s; the count" % (R, len(r_[3]), now(P) - t_))
-            hl, ll, proven = judge(r_[0], r_[2], r_[3])
-            row.update(high_left=hl, low_left=ll, proven=proven, seconds=round(now(P) - t_, 1))
-            rec.append(row)
-            ok = proven and not hl and not ll
-            _say("one more: R %g: %s" % (R, "kept, %d parts" % len(r_[3]) if ok else
-                                         "the state before stays (%s)" % ("count not proven" if not proven else
-                                                                          "left: %s" % ", ".join(hl + ll))))
-            if ok:
-                got = r_
-                if post is not None:                         # (the lanes as this question laid them, kept)
-                    post = _lane_snap(B)
-                    _lane_put(B, post, keep_objs)
-            elif post is not None:
-                _lane_put(B, post, keep_objs)
-            break                                            # (a 64 that is not kept: no wider radius)
+                if not proven:
+                    rec.append(row)
+                    _say("one more: R %g round %d: the count not proven: the next radius" % (R, rnd))
+                    break
+                added_rows = []
+                n_rows = (len(ways), len(blocks), len(lanes_))
+                for X in hl + ll:
+                    way, touch, lane, why = rows_for(X, chosen, r_[3], raw_, lane_now)
+                    if way and X not in ways:
+                        ways.append(X)
+                    if lane and X not in lanes_:
+                        lanes_.append(X)
+                    if touch and tuple(sorted(touch)) not in {tuple(sorted(b_)) for b_ in blocks}:
+                        blocks.append(sorted(touch))
+                    added_rows.append(why)
+                row["rows"] = added_rows
+                rec.append(row)
+                _say("one more: R %g round %d: left %s; rows %s" % (R, rnd, ", ".join(hl + ll), added_rows))
+                if (len(ways), len(blocks), len(lanes_)) == n_rows:     # (nothing new to ask with: the next radius)
+                    break
+            if got is not None:
+                break
         if got is None:
             break
         placed, pinfo, plan, chosen, held = got

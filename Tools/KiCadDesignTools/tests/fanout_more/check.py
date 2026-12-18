@@ -116,11 +116,16 @@ def main():
             om = json.loads(txt.strip().splitlines()[-1])
         except Exception:
             om = None
-        if not om or om["drop"] != {"before": 1, "after": 2} or om["lose"] != {"before": 1, "after": 1}:
+        if not om or {k: om["drop"].get(k) for k in ("before", "after")} != {"before": 1, "after": 2} or \
+                {k: om["lose"].get(k) for k in ("before", "after")} != {"before": 1, "after": 1} or \
+                {k: om["lose_once"].get(k) for k in ("before", "after")} != {"before": 1, "after": 2} or om["lose_once"]["tries"] < 2:
             bad.append("one more: %s" % (om if om else txt[-800:]))
-        say["one_more"] = "one part taken out: %s -> %s parts; as if the extra part cost a ball: %s -> %s (the state before)" % (
+        say["one_more"] = ("one part taken out: %s -> %s parts; as if every extra part cost a ball: %s -> %s (the state "
+                           "before); as if the first one did: %s -> %s in %s tries") % (
             (om or {}).get("drop", {}).get("before"), (om or {}).get("drop", {}).get("after"),
-            (om or {}).get("lose", {}).get("before"), (om or {}).get("lose", {}).get("after"))
+            (om or {}).get("lose", {}).get("before"), (om or {}).get("lose", {}).get("after"),
+            (om or {}).get("lose_once", {}).get("before"), (om or {}).get("lose_once", {}).get("after"),
+            (om or {}).get("lose_once", {}).get("tries"))
         # track: a required small supply on one ball
         toff = run(root, "track_off", "VA", fan("VA"), geom=False)
         ton = run(root, "track_on", "VA", fan("VA", caps_="more_vias = true\n"))
