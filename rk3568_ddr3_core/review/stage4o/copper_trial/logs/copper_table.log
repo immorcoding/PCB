@@ -1,0 +1,24 @@
+EXIT 1
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\copper\copper_table.py", line 356, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ^^^^^^^^^^^^^^^^^^
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\copper\copper_table.py", line 352, in main
+    return table(config.load(argv[0]), argv[1], argv[2])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\copper\copper_table.py", line 74, in table
+    L, n_mine = general(cfg, b, odir, RP)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\copper\copper_table.py", line 96, in general
+    cl = clusters(b, copper_nets(cfg))
+                     ^^^^^^^^^^^^^^^^
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\copper\copper_table.py", line 65, in copper_nets
+    return list(cfg.need("copper.table.nets"))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Projects\claude_workspace\PCB\.claude\worktrees\rk3568-tools\Tools\KiCadDesignTools\core\config.py", line 137, in need
+    raise ConfigError("%s: %s is missing" % (self.toml, dotted))
+Tools.KiCadDesignTools.core.config.ConfigError: E:\Projects\claude_workspace\PCB-copper-trial\rk3568_ddr3_core\board.toml: copper.table.nets is missing
+

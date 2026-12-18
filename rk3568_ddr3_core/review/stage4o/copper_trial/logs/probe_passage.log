@@ -1,0 +1,11 @@
+EXIT 0
+VCC_DDR without [125.175, 121.275] [125.825, 121.275] GND GND sizes 0.3 0.3 flash L3 True True no copper on the line
+VDD_CPU without [129.075, 122.575] [129.075, 123.225] VCCIO_FLASH GND sizes 0.3 0.3 flash L3 True True no copper on the line
+VDD_CPU without [131.675, 123.875] [132.325, 123.875] VCCIO_SD GND sizes 0.3 0.3 flash L3 True True no copper on the line
+VDD_CPU without [132.0, 123.55] [132.65, 123.55] USB3_OTG0_ID SDMMC0_D1 sizes 0.3 0.3 flash L3 True True no copper on the line
+VCC_DDR sample [118.025, 119.325] [118.675, 119.325] GND GND sizes 0.3 0.3 flash L3 True True copper from 0.278 to 0.372 mm (0.094 wide)
+VCC_DDR sample [118.675, 119.325] [119.325, 119.325] GND GND sizes 0.3 0.3 flash L3 True True copper from 0.278 to 0.372 mm (0.094 wide)
+VCC_DDR sample [118.675, 121.925] [119.325, 121.925] GND DDR_DQ7 sizes 0.3 0.3 flash L3 True True copper from 0.278 to 0.372 mm (0.094 wide)
+VCC_DDR sample [118.675, 124.525] [119.325, 124.525] GND DDR_DQ15 sizes 0.3 0.3 flash L3 True True copper from 0.278 to 0.372 mm (0.094 wide)
+
+

@@ -1,0 +1,8 @@
+EXIT 0
+VCC_DDR asked 93.95 filled 75.73 pieces 1 | vias 12/12 (in field 12) | balls 14/14 [] | 0.65 passages cu 82 none 1
+VDD_CPU asked 84.01 filled 67.78 pieces 1 | vias 9/9 (in field 9) | balls 10/10 [] | 0.65 passages cu 53 none 3
+VDD_LOGIC asked 26.22 filled 20.43 pieces 1 | vias 7/7 (in field 7) | balls 10/10 [] | 0.65 passages cu 7 none 0
+VDD_GPU asked 25.09 filled 19.80 pieces 1 | vias 4/4 (in field 4) | balls 5/5 [] | 0.65 passages cu 14 none 0
+VDD_NPU asked 10.25 filled 8.95 pieces 1 | vias 4/4 (in field 4) | balls 5/5 [] | 0.65 passages cu 0 none 0
+
+

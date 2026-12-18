@@ -1,0 +1,208 @@
+{
+ "board": "E:/Projects/claude_workspace/PCB-copper-trial/rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb",
+ "u1": [
+  126.475,
+  126.475
+ ],
+ "nets": {
+  "VCC_DDR": {
+   "zone": "cu:vcc_ddr_L3",
+   "asked_mm2": 93.9494,
+   "filled_mm2": 75.7347,
+   "pieces": 1,
+   "min_width": 0.1,
+   "clearance": 127000,
+   "vias_in_field": 12,
+   "vias_inside": 12,
+   "vias_joined": 12,
+   "vias_not_joined": [],
+   "balls": 14,
+   "balls_joined": [
+    "H11",
+    "H12",
+    "H14",
+    "H15",
+    "H9",
+    "J11",
+    "J12",
+    "J14",
+    "J9",
+    "K10",
+    "L10",
+    "L9",
+    "M10",
+    "M9"
+   ],
+   "balls_not_joined": [],
+   "passages_065": {
+    "with_copper": 82,
+    "without": 1,
+    "list_without": [
+     [
+      [
+       125.175,
+       121.275
+      ],
+      [
+       125.825,
+       121.275
+      ],
+      "GND",
+      "GND"
+     ]
+    ]
+   }
+  },
+  "VDD_CPU": {
+   "zone": "cu:vdd_cpu_L3",
+   "asked_mm2": 84.0144,
+   "filled_mm2": 67.7822,
+   "pieces": 1,
+   "min_width": 0.1,
+   "clearance": 127000,
+   "vias_in_field": 9,
+   "vias_inside": 9,
+   "vias_joined": 9,
+   "vias_not_joined": [],
+   "balls": 10,
+   "balls_joined": [
+    "J15",
+    "K15",
+    "K16",
+    "K17",
+    "K18",
+    "L15",
+    "L16",
+    "L17",
+    "L18",
+    "M17"
+   ],
+   "balls_not_joined": [],
+   "passages_065": {
+    "with_copper": 53,
+    "without": 3,
+    "list_without": [
+     [
+      [
+       129.075,
+       122.575
+      ],
+      [
+       129.075,
+       123.225
+      ],
+      "VCCIO_FLASH",
+      "GND"
+     ],
+     [
+      [
+       131.675,
+       123.875
+      ],
+      [
+       132.325,
+       123.875
+      ],
+      "VCCIO_SD",
+      "GND"
+     ],
+     [
+      [
+       132.0,
+       123.55
+      ],
+      [
+       132.65,
+       123.55
+      ],
+      "USB3_OTG0_ID",
+      "SDMMC0_D1"
+     ]
+    ]
+   }
+  },
+  "VDD_LOGIC": {
+   "zone": "cu:vdd_logic_L3",
+   "asked_mm2": 26.2156,
+   "filled_mm2": 20.4254,
+   "pieces": 1,
+   "min_width": 0.1,
+   "clearance": 127000,
+   "vias_in_field": 7,
+   "vias_inside": 7,
+   "vias_joined": 7,
+   "vias_not_joined": [],
+   "balls": 10,
+   "balls_joined": [
+    "L12",
+    "M12",
+    "N13",
+    "N16",
+    "P13",
+    "P16",
+    "R12",
+    "R16",
+    "T12",
+    "T16"
+   ],
+   "balls_not_joined": [],
+   "passages_065": {
+    "with_copper": 7,
+    "without": 0,
+    "list_without": []
+   }
+  },
+  "VDD_GPU": {
+   "zone": "cu:vdd_gpu_L3",
+   "asked_mm2": 25.0925,
+   "filled_mm2": 19.8038,
+   "pieces": 1,
+   "min_width": 0.1,
+   "clearance": 127000,
+   "vias_in_field": 4,
+   "vias_inside": 4,
+   "vias_joined": 4,
+   "vias_not_joined": [],
+   "balls": 5,
+   "balls_joined": [
+    "R13",
+    "T13",
+    "U11",
+    "U12",
+    "U13"
+   ],
+   "balls_not_joined": [],
+   "passages_065": {
+    "with_copper": 14,
+    "without": 0,
+    "list_without": []
+   }
+  },
+  "VDD_NPU": {
+   "zone": "cu:vdd_npu_L3",
+   "asked_mm2": 10.2456,
+   "filled_mm2": 8.9533,
+   "pieces": 1,
+   "min_width": 0.1,
+   "clearance": 127000,
+   "vias_in_field": 4,
+   "vias_inside": 4,
+   "vias_joined": 4,
+   "vias_not_joined": [],
+   "balls": 5,
+   "balls_joined": [
+    "M19",
+    "N19",
+    "P18",
+    "P19",
+    "P20"
+   ],
+   "balls_not_joined": [],
+   "passages_065": {
+    "with_copper": 0,
+    "without": 0,
+    "list_without": []
+   }
+  }
+ }
+}
