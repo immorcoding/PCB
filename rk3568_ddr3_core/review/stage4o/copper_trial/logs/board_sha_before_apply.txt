@@ -1,0 +1,2 @@
+167297aa4f6b427017bf5f8b9e9872257be77a5e944ae4194fd704c902c72dc0 *E:/Projects/claude_workspace/PCB-copper-trial/rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb
+167297aa4f6b427017bf5f8b9e9872257be77a5e944ae4194fd704c902c72dc0 *rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb

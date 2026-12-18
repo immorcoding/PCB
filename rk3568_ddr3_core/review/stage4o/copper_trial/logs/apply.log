@@ -1,0 +1,5 @@
+EXIT 0
+cu_sketch check E:/Projects/claude_workspace/PCB-copper-trial/rk3568_ddr3_core/trial.sketch: 0 error(s), 0 warning(s)
+5 zones written to E:/Projects/claude_workspace/PCB-copper-trial/rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb (0 of this tool's zones replaced); the fills of all 11 zones on the board are cleared, refill with `measure --refill`
+
+
