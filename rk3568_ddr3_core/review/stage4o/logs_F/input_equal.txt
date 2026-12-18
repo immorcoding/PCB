@@ -1,0 +1,5 @@
+loader problems equal: True 515884 515884
+6ff942ae08fd81d91e0e461eea9c4df15fdd0b7027bb483ac23bc0e3d87f65b4
+6ff942ae08fd81d91e0e461eea9c4df15fdd0b7027bb483ac23bc0e3d87f65b4
+geo board path: E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb | E:/Projects/claude_workspace/PCB/.claude/worktrees/rk3568-tools/rk3568_ddr3_core/rk3568_ddr3_core.kicad_pcb
+geo equal apart from path: True
