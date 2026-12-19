@@ -600,7 +600,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # positions without a ball to the corner sites that are empty or hold a via of the
                                      # net, where clear (`tie`, then `thin`, then the narrowest); no orthogonal ball-to-
                                      # ball tie (the assignment's ties of these nets diagonal only: with reach, [cost]
-                                     # plane_via is needed); no loose end; crossings at empty sites and positions
+                                     # plane_via is needed); no loose end; crossings at empty sites and positions.
+                                     # Issue 264: a ball's dog-bone to its via on an empty position or a corridor
+                                     # midpoint bends at a corner site of the ball (the lattice joins its nodes only)
     thin = [0.127, 0.1016]           # (issue 179, mesh = "lattice") the widths tried in turn where `tie` is not clear, then
                                      # the rule area's narrowest; [] or absent: the narrowest alone; false: nothing
                                      # thinner than `tie` for these nets (the big supplies)
@@ -610,7 +612,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # copper and of the low-priority balls' planned paths; `tie` wide, else the track.
                                      # With mesh = "lattice" (issue 179): straight 0 / 90 degree thin lines along a row
                                      # of via sites or a column of empty positions (one 45 degree bend at most) join
-                                     # what the lattice left apart from the net's largest piece
+                                     # what the lattice left apart from the net's largest piece; issue 264: a straight
+                                     # run drawn as two 45 degree pieces through nodes where that is clear (rare)
     fill = true                      # (issue 187) after everything else is decided (the high-priority balls, both low-priority ball
                                      # levels, the capacitors, the small supplies, the paths), the empty via sites of
                                      # these nets take a via wherever it fits (planning.fanout.fill: geometric, no

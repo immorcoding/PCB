@@ -20,7 +20,12 @@ routes files and the fork tool.
 What is drawn, per BGA (coordinates in mm relative to the BGA centre, on the 0.1 um grid; 0 / 45 / 90 degrees only):
   vias       one at every via site the assignment uses, of the rule area's via size.
   dog-bones  pad centre to via centre on the pad layer; a ground or supply ball's with fan.toml `bone` (when that is
-             not clear of other copper: the track width, listed).
+             not clear of other copper: the track width, listed). Issue 264: a lattice net's ball whose via stands on
+             an empty position (c, r, 0) or a corridor midpoint inside the field: bent at a corner site of the ball (a
+             node of the lattice): two half-diagonals through the corner it shares with the position, or a
+             half-diagonal to the corner on the midpoint's row (column) and the straight half pitch to the via; a corner
+             with another net's via (drawn, filled later or planned) is not taken; where neither fits, the straight one
+             and the reason (product "bent": bones, kept; links, links_kept).
   leads      every ball that leaves: from its pad (pad layer) or its via (other layers) through the strips of its path
              to `stub` outside the BGA's rule area. A ball of the outermost row leaves straight from its pad. Inside the
              field a track crosses each strip square to it, at its lane: the tracks of a strip keep track + clearance
@@ -3256,6 +3261,11 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
          degree piece at its start or end at most, THIN_STEPS pitches at most) to the nearest copper of the net in
          another piece, the widest of `thin` and the narrowest that is clear (thin = false: `tie`); the smallest pieces
          first, until no piece can be joined; a ball-to-via line counts on that via as a dog-bone (per_via). Role "link".
+         Issue 264: a line's straight run is drawn as two 45 degree pieces through nodes (_link_bend) where its new
+         nodes are free and its pieces clear at its width or wider; else it stays straight, listed with the reason
+         (the two pieces are lattice edges, which step 2 draws wherever they are clear: such a bend is rare, docs/tools.md K357).
+    Issue 264: a dog-bone bent at a corner site (_bend_bones) is two edges here (a midpoint's straight half pitch is no
+    edge: the lattice keeps off what crosses it; its edges at the corner meet it at 45 degrees, at a node).
     Straight runs of edges through nodes where nothing else meets are one track (role "lattice", named by the balls
     at its two ends, "" where none, "#k" numbered per BGA). Segments are appended to `segs`.
     -> {net: the product's numbers (plane_stats and the pass's counts)}."""
