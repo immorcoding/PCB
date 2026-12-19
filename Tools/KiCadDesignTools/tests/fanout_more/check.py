@@ -12,6 +12,9 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
              (role "bone") with no problem, the product's own check clean
    track     VA a required small supply on B3 (small_first = "lanes"): key off one part (its lane's via), on: both,
              the second on the one more via of VA
+   via       VX a via-only ball on B3 (issue 268, J9's NPOR_U on AH27: the check refused a more via on a "via" ball
+             and the totals were one short): one part, its own via on the part's site and no more via; two parts on
+             two corners, one more via, the check clean, totals "vias" as listed, its half-diagonal drawn
    large     [caps] large = { from = "4.7u", reach = 1.5 }: a 4.7 uF part is a type of its own with candidates past
              the normal reach (loose, reach_max 1.5) on the small supply; data refused: large without more_vias,
              engine = "x", engine_nodes without highspy
@@ -38,23 +41,24 @@ D S12 S13 S14 S15 S16 S17 S18
 BOARD = syn.BOARD
 
 
-def fan(net, solve="", caps_="", extra=""):
+def fan(net, solve="", caps_="", extra="", refs=("C1", "C2")):
     track = net == "VA"
     return ('[solve]\ntime = 60\n%s%s[caps]\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
-            '[[bga.U1.cap]]\nrefs = ["C1", "C2"]\n%s') % (
+            '[[bga.U1.cap]]\nrefs = %s\n%s') % (
         'small_first = "lanes"\n' if track else "", solve, caps_,
         '[[bga.U1.track]]\nballs = ["B3"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n' if track else
-        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', extra)
+        '[[bga.U1.via_only]]\nnets = ["VX"]\n' if net == "VX" else      # issue 268: a via-only ball
+        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', json.dumps(list(refs)), extra)
 
 
-def parts(net, value=None):
-    return {"C1": ("0201", net, "GND"), "C2": ("0201", net, "GND")}
+def parts(net, value=None, refs=("C1", "C2")):
+    return {r: ("0201", net, "GND") for r in refs}
 
 
-def folder(root, name, net, text, values=None):
-    d = syn.folder(root, name, ROWS % net, text, parts(net), board=BOARD)
+def folder(root, name, net, text, values=None, refs=("C1", "C2")):
+    d = syn.folder(root, name, ROWS % net, text, parts(net, refs=refs), board=BOARD)
     if values:                                               # the footprints' values (planning.bga_dump, issue 252)
         p = os.path.join(d, "geo.json")
         g = json.load(open(p, encoding="utf-8"))
@@ -64,14 +68,16 @@ def folder(root, name, net, text, values=None):
     return d
 
 
-def run(root, name, net, text, geom=True):
-    d = folder(root, name, net, text)
+def run(root, name, net, text, geom=True, refs=("C1", "C2")):
+    d = folder(root, name, net, text, refs=refs)
     code, prod, problems = assign.run(d, quiet=True)
     U = prod["bga"]["U1"] if prod else {}
     got = {"code": code, "problems": problems, "left": list(U.get("left", [])),
            "parts": ((U.get("capacitors") or {}).get("totals") or {}).get("placed"),
            "more": U.get("more_vias"), "planes": {k: (v["vias"], v["need"]) for k, v in (U.get("planes") or {}).items()},
-           "via": (U.get("balls", {}).get("B3", {}).get("via") or {}).get("site"), "prod": prod}
+           "via": (U.get("balls", {}).get("B3", {}).get("via") or {}).get("site"), "prod": prod,
+           "vias": ((U.get("totals") or {}).get("vias"), len(U.get("vias") or [])),
+           "sites": sorted(tuple(p["rail_pad"]["site"]) for p in (U.get("capacitors") or {}).get("placed", []) if p["rail_pad"].get("site"))}
     if geom and code == 0:
         gc, gp, _ = geometry.run(d, quiet=True)
         G = gp["bga"]["U1"]
@@ -141,6 +147,19 @@ def main():
                 or ton.get("geom", (1,))[0] != 0 or ton["geom"][1] or ton.get("bones") != 2:
             bad.append("track on: %s" % {k: ton.get(k) for k in ("code", "problems", "parts", "more", "left", "geom", "bones")})
         say["track"] = "off %s part; on %s parts, more %s" % (toff["parts"], ton["parts"], [(m["ball"], m["site"]) for m in tm])
+        # issue 268 (J9: NPOR_U's AH27): a via-only ball. One part: its own via on the part's site, no more via; two
+        # parts on two of its corners: one more via, the product's check passes it, the totals match
+        v1 = run(root, "via_one", "VX", fan("VX", caps_="more_vias = true\n", refs=("C1",)), refs=("C1",))
+        v2 = run(root, "via_two", "VX", fan("VX", caps_="more_vias = true\n"))
+        vm = v2["more"] or []
+        if v1["code"] != 0 or v1["problems"] or v1["parts"] != 1 or v1["more"] != [] or v1["sites"] != [tuple(v1["via"] or ())]:
+            bad.append("via one: %s" % {k: v1.get(k) for k in ("code", "problems", "parts", "more", "via", "sites")})
+        if v2["code"] != 0 or v2["problems"] or v2["parts"] != 2 or len(vm) != 1 or vm[0]["ball"] != "B3" or vm[0]["site"] == v2["via"] \
+                or sorted([tuple(vm[0]["site"]), tuple(v2["via"] or ())]) != v2["sites"] or v2["vias"][0] != v2["vias"][1] \
+                or v2.get("geom", (1,))[0] != 0 or v2["geom"][1] or v2.get("bones") != 2:
+            bad.append("via two: %s" % {k: v2.get(k) for k in ("code", "problems", "parts", "more", "via", "sites", "vias", "geom", "bones")})
+        say["via"] = "one part: its site %s, B3's own via %s, more %s; two: sites %s, B3's via %s, more %s, vias %s / %s" % (
+            v1["sites"], v1["via"], v1["more"], v2["sites"], v2["via"], [(m["ball"], m["site"]) for m in vm], *v2["vias"])
         # large: a 4.7 uF part's candidates past the normal reach on the small supply
         d = folder(root, "large", "VA", fan("VA", caps_='more_vias = true\nlarge = { from = "4.7u", reach = 1.5 }\n'),
                    values={"C1": "100nF", "C2": "4.7uF"})
@@ -226,8 +245,8 @@ def main():
         print("FAIL fanout_more: " + "; ".join(str(b) for b in bad))
         return 1
     print("OK fanout_more: data refused (large without more_vias, engine x, engine_nodes alone, more_vias 1); plane: %s; "
-          "track: %s; large: %s; %s; %s; one more: %s; engine: %s" % (say["plane"], say["track"], say["large"], say["group"], say["move"],
-                                                         say["one_more"], say["engine"]))
+          "track: %s; via-only (issue 268): %s; large: %s; %s; %s; one more: %s; engine: %s" % (
+              say["plane"], say["track"], say["via"], say["large"], say["group"], say["move"], say["one_more"], say["engine"]))
     return 0
 
 
