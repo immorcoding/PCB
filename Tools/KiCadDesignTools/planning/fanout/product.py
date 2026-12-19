@@ -1144,10 +1144,20 @@ def cap_records(P, B, C, balls, by_site):
         cs = [(r["ref"], cap_box_of(r["crt"])) for r in placed if r.get("crt")]
         totals["courtyards_overlap"] = sum(1 for i, (ra, a) in enumerate(cs) for rb, b in cs[i + 1:]
                                            if caps_mod().box_sep(a, b) < caps_mod().CRT_MIN - 1e-9)
-        bx = [(r["ref"], [cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")]) for r in placed]
-        gaps = [caps_mod().box_dist(x, y) for i, (ra, pa) in enumerate(bx) for rb, pb in bx[i + 1:]
-                if math.hypot(pa[0].c[0] - pb[0].c[0], pa[0].c[1] - pb[0].c[1]) < 4.0 for x in pa for y in pb]
+        # issue 259: pad_gap_min over the pad pairs part_gap applies to; two pads of one net on one via site (a shared
+        # via, parts.py's exemption) apart in shared_pad_gap_min (reporting only)
+        bx = [[(r[k], cap_box(r[k]["box"])) for k in ("rail_pad", "gnd_pad")] for r in placed]
+        gaps, shared_gaps = [], []
+        for i, pa in enumerate(bx):
+            for pb in bx[i + 1:]:
+                if math.hypot(pa[0][1].c[0] - pb[0][1].c[0], pa[0][1].c[1] - pb[0][1].c[1]) >= 4.0:
+                    continue
+                for x, X in pa:
+                    for y, Y in pb:
+                        one = x.get("net") == y.get("net") and x.get("site") is not None and x.get("site") == y.get("site")
+                        (shared_gaps if one else gaps).append(caps_mod().box_dist(X, Y))
         totals["pad_gap_min"] = round(min(gaps), 4) if gaps else None
+        totals["shared_pad_gap_min"] = round(min(shared_gaps), 4) if shared_gaps else None
     if getattr(B, "pad_blocks", None):                       # issue 196 part 2: the pad blocks (drawn as zones)
         totals["block"] = kinds.get("block", 0)
         out["pad_blocks"] = [{"net": net, "layer": pb["layer"], "pieces": [outline.as_json(pc) for pc in pb["pieces"]],     # issue 223
@@ -1162,7 +1172,7 @@ def cap_records(P, B, C, balls, by_site):
                                                                       # issue 229: the shared supply vias, the clashes
         if k in C:
             out[k] = C[k]
-    for k in ("backoff", "keep_exit", "low"):       # issue 186, second round: [caps] backoff = "path"
+    for k in ("backoff", "keep_exit", "low", "one_more"):       # issue 186, second round: the back-off; issue 259: one_more
         if k in C:
             out[k] = C[k]
         totals["angles"] = dict(sorted(collections.Counter("%s %s" % (str(r["lib"]).split(":")[-1], "diag" if r["theta"] % 90 else "ortho")
@@ -1887,6 +1897,16 @@ def _report_caps(w, P, B, D):
     w("背面电容（%s 面，%s 层）：清单 %d 颗，摆上 %d 颗；焊盘接过孔 孔在焊盘内 %d、搭接 %d、短线 %d；进到最外 %d 圈的 %d 颗；"
       "候选位 %d 个%s" % (K["side"], K["layer"], T["wanted"], T["placed"], T["in"], T["touch"], T["stub"], P.caps["signal_rings"],
                        T["in_rings"], K["candidates"], "；短线退到最窄线宽的 %d 颗" % T["narrow_stubs"] if T["narrow_stubs"] else ""))
+    if K.get("one_more"):                                     # issue 259: [caps] one_more's questions
+        Q = K["one_more"]
+        w("  再摆一颗（[caps] one_more）：问了 %d 次（半径 %s 球距），保留 %d 次%s" % (
+            Q["rounds"], " / ".join("%g" % r for r in Q["radii"]), Q["kept"],
+            "，多摆 %s" % " ".join(Q["gained"]) if Q["gained"] else ""))
+        why_ = {"kept": "保留", "no solution": "无解", "not proven": "计数未证明", "left": "丢球"}
+        for a in Q["asked"]:
+            w("    R %g 第 %d 轮：%s%s%s" % (a["R"], a["round"], why_.get(a["why"], a["why"]),
+                                      "（%s）" % " ".join((a.get("high_left") or []) + (a.get("low_left") or [])) if a["why"] == "left" else "",
+                                      "，加 %s" % " ".join(a["added"]) if a.get("added") else ""))
     if "near_block" in K:                                    # issue 196 follow-up
         w("  焊盘离别的网络的垫块不到间距、不要的位置 %d 个" % K["near_block"])
     if K.get("baseline"):
@@ -1906,8 +1926,9 @@ def _report_caps(w, P, B, D):
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))
     if "courtyards_overlap" in T:                            # issue 229
-        w("  外框重叠 %d 处；两颗焊盘最近 %s mm；两焊盘都走短线（不碰过孔）的 %d 颗；0603 焊盘盖住多个本网络孔位的 %d 颗" % (
-            T["courtyards_overlap"], T.get("pad_gap_min"), T.get("on_stub", 0), T.get("covers", 0)))
+        w("  外框重叠 %d 处；两颗焊盘最近 %s mm（共用一个本网络孔位的两焊盘不算，它们最近 %s mm）；两焊盘都走短线（不碰过孔）的 %d 颗；"
+          "0603 焊盘盖住多个本网络孔位的 %d 颗" % (T["courtyards_overlap"], T.get("pad_gap_min"), T.get("shared_pad_gap_min"),
+                                            T.get("on_stub", 0), T.get("covers", 0)))
         for s in K.get("rail_shared", []):
             w("  一个电源孔两颗（最后手段）：%s 于 %s：%s" % ("+".join(s["refs"]), s["via"], s["text"]))
         if K.get("clash"):

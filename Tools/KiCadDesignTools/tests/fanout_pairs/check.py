@@ -118,7 +118,6 @@ gap = 0.12
 FAN_BEHIND = """[solve]
 time = 60
 [caps]
-solve = "count"
 [bga.U1]
 layers = ["L1", "L4"]
 outward = false

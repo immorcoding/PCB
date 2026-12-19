@@ -575,41 +575,6 @@ def reindex(C):
     return C.index_stats
 
 
-CANDS_MAX = 40        # issue 229: the candidates kept per part (type), the cheapest; [caps] cands_max
-
-
-def cap_cands(C, n_max):
-    """Issue 229: per type, a candidate dominated by another (the same two via sites, turn and ways, no shorter
-    stubs, no cheaper) is dropped, then the n_max cheapest are kept (the shortest supply stub first on a tie). The
-    candidate list is renumbered. -> {"before", "after", "per_type": [min, median, max]}."""
-    keep = []
-    for t_i, T in enumerate(C.types):
-        best = {}
-        for k in T["cands"]:
-            r = C.cands[k]
-            key = (tuple(r["rail"]["site"]) if r["rail"]["site"] is not None else None, tuple(r["gnd"]["site"]), r["theta"] % 180,
-                   r["rail"]["kind"], r["gnd"]["kind"])
-            score = (r["rail"]["len"] + r["gnd"]["len"], r["cost"], k)
-            if key not in best or score < best[key][0]:
-                best[key] = (score, k)
-        ks = sorted((v[1] for v in best.values()), key=lambda k: (C.cands[k]["cost"], C.cands[k]["rail"]["len"], k))
-        keep += ks[:n_max]
-    keep = sorted(set(keep))
-    before = len(C.cands)
-    new = {k: i for i, k in enumerate(keep)}
-    C.cands = [C.cands[k] for k in keep]
-    for i, r in enumerate(C.cands):
-        r["id"] = i
-        r["cells"] = []
-    per = []
-    for T in C.types:
-        T["cands"] = [new[k] for k in T["cands"] if k in new]
-        per.append(len(T["cands"]))
-    per.sort()
-    C.cap_stats = {"before": before, "after": len(C.cands), "per_type": [per[0], per[len(per) // 2], per[-1]] if per else []}
-    return C.cap_stats
-
-
 def lazy_clashes(C, chosen):
     """Issue 229: the clashing pairs among the chosen candidates (exact: `clash`)."""
     g = C.part_gap
@@ -1151,11 +1116,6 @@ def build(P, B):
         C.lazy = True
         if C.yields:
             _yield_pairs(C, 0, keep)
-    elif C.exact:                                            # issue 229: the candidates per part capped; their clashes
-        cap_cands(C, cp.get("cands_max") or CANDS_MAX)       # go into the placing model lazily (model.Lp.lazy)
-        C.lazy = True
-        if C.yields:
-            _yield_pairs(C, 0, keep)
     C.block_edges = set()                                    # issue 196 part 2: the capacitors' layer's edges a pad
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # block closes to every track
         reg = pb["region"]
@@ -1246,20 +1206,20 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
 
     # issue 232 round 3, [caps] order = "size" (default): on a rail with several packages the larger one takes the via
     # (its supply stub dearer by size, parts.SIZE_STUB), the 0201s the stubs, every package as near its ball (no `far`
-    # factor); a core rail's (plane net's) 0603 is drawn to the edge of its rail's ball field, not its centre. "far": as
-    # before (issue 229: cap_far by package, the smallest nearest)
+    # factor); a core rail's (plane net's) 0603 is drawn to the edge of its rail's ball field, not its centre. (Issue 259:
+    # "far", issue 229's order, went: K319)
     m_s, far_xy = 1.0, rail_xy
     order = cp.get("order", "size")
-    if order == "size" or isinstance(order, dict):          # issue 252: a table, the supply reach's weight per package
-        tbl = order if isinstance(order, dict) else parts.SIZE_STUB      # (the small parts' { "0201" = 4, "0402" = 2,
-        hit = data.pkg_keys(tbl, c0["lib"])                              # "0603" = 1 }: the smallest nearest its via)
-        m_s = max(tbl[k] for k in hit) if hit else float(tbl.get("default", 1.0))
-        far_k = 1.0
-        core = any(b.net == c0["rail"] and b.kind == "plane" for b in B.balls.values())
-        if is0603 and core:
-            mine = {(b.c, b.r) for b in B.balls.values() if b.net == c0["rail"]}
-            edge = [B.xy(c, r) for c, r in sorted(mine) if any((c + dc, r + dr) not in mine for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
-            far_xy = edge or rail_xy
+    # issue 252: [caps] order may be a table, the supply reach's weight per package
+    tbl = order if isinstance(order, dict) else parts.SIZE_STUB      # (the small parts' { "0201" = 4, "0402" = 2,
+    hit = data.pkg_keys(tbl, c0["lib"])                              # "0603" = 1 }: the smallest nearest its via)
+    m_s = max(tbl[k] for k in hit) if hit else float(tbl.get("default", 1.0))
+    far_k = 1.0
+    core = any(b.net == c0["rail"] and b.kind == "plane" for b in B.balls.values())
+    if is0603 and core:
+        mine = {(b.c, b.r) for b in B.balls.values() if b.net == c0["rail"]}
+        edge = [B.xy(c, r) for c, r in sorted(mine) if any((c + dc, r + dr) not in mine for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+        far_xy = edge or rail_xy
 
     def cost(theta, org, ds, dg, S=None, S2=None):
         rp0, gp0, _ = shapes[theta]

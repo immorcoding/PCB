@@ -57,7 +57,7 @@ def main():
         assign.WORKER = "Tools.KiCadDesignTools.tests.fanout_nodes.case"
         nodes = 'limit = "nodes"\nnode_rate = { other = %s }\n' % RATE
         prate = 'limit = "nodes"\nnode_rate = { %s, other = %s }\n' % (", ".join('"%s" = %s' % (c, PART_RATE) for c in PART_CLASSES), RATE)
-        pfan = ('[solve]\ntime = 60\ncap_time = 5\n%s[caps]\nsolve = "count"\n[bga.U1]\n\n[[bga.U1.cap]]\nrefs = ["C*"]\n') % prate
+        pfan = ('[solve]\ntime = 60\ncap_time = 5\n%s[caps]\n[bga.U1]\n\n[[bga.U1.cap]]\nrefs = ["C*"]\n') % prate
         cparts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 21)}
         for name, solve in (("absent", ""), ("seconds", 'limit = "seconds"\n'), ("nodes1", nodes), ("nodes2", nodes),
                             ("rate0", 'limit = "nodes"\nnode_rate = { least = 0 }\n'), ("parts1", None), ("parts2", None)):

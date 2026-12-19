@@ -151,13 +151,12 @@ forced wide (why_thin): "room", "ball" (the balls it would cost, low-priority ba
 Issue 186, only with its keys (without them the model is as issue 76 had it, byte for byte): [caps] angles per package
 and [cost] cap_diag (caps.py), [caps] prune (caps.py, how many candidates are kept), [solve] cap_time (the placing
 model's seconds), a [[cap]] entry's signal = true (caps.py offers the via sites of its net's signal balls; `_place_caps`
-asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and [caps] solve
-= "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
-capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
-placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`). [caps] backoff = "path" (second
-round, `_caps_path`): one lost ball a round (the high-priority count first, then the low-priority level on it: `_low_count`),
+asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and (issue 186) the placing model's
+count first and its bound (`_place_count`), each type with parts left over placed alone (`_alone`) and every part not
+placed with its blockers (`_blockers`). The back-off (second round, `_caps_path`, "local"): one lost ball a round (the high-priority count first, then the low-priority level on it: `_low_count`),
 its culprit by taking placed parts away one at a time, then in pairs (`_culprit`), only that candidate banned and the
-placing model solved again with every other part held; balls pinned to the capacitors' layer keep their exit from the
+placing model solved again with one count, the parts near the ball free to move, the others held (issue 259: issue 76's
+one objective and its "overlap" back-off, and the "path" back-off with the whole placing model each round, went); balls pinned to the capacitors' layer keep their exit from the
 start (`_pinned_exits`); the product's rounds name the ball, the culprit, the candidate banned and the parts placed after.
 
 Issue 196, only with a channel of mode = "one_side" (without one the model is as before, byte for byte): each such
@@ -451,19 +450,6 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
-def backoff_action(P, ball, high_lost, keys, seen):
-    """Issue 232 round 3: what the back-off does with the culprits of a lost ball: "penalty" (BEST_EFFORT_PEN of a part
-    in the count) for a best-effort small supply's way out the first time each (ball, culprit type) comes up, with
-    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a low-priority ball, a pair, a culprit type
-    already penalised for that ball, or best_effort = "ban": round 2's back-off)."""
-    if P.caps.get("best_effort", "cost") != "cost" or not high_lost:
-        return "ban"
-    if ball.kind != "track" or not getattr(ball, "small", False) or getattr(ball, "must", False):
-        return "ban"
-    return "ban" if any(seen[k] for k in keys) else "penalty"
-
-
-BEST_EFFORT_PEN = 0.75  # issue 232 round 3: the part of a part's count a culprit of a best-effort track's way out pays
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
@@ -1958,12 +1944,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
         M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(wlow)
-        if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
-            for var, g in hold:
-                M.gain(var, g * P.cost["cap"])
         gap = CAP_GAP
         _neck_pairs(M, B, site_terms, u, u, a, wv, tv)     # issue 213
-    if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
+    if caps is not None:                                     # issue 186: the count first, then the cost
         if one_more is not None:                             # issue 252: the "one more" question (_one_more)
             M.one_more = one_more
             quick = "one_more"
@@ -2221,7 +2204,6 @@ WAYOUT_GAIN = 100.0     # issue 220: a required low-priority ball's via site in 
 LANE_ALT_COST = 2.0     # issue 229: a lane layout other than the plan's first ([cost] units, a part is [cost] cap)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
-KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
 
 
 LNS_TIME = 30.0         # issue 186: seconds of one neighbourhood solve
@@ -2236,7 +2218,6 @@ POLISH_BUDGET = 120.0   # issue 186: seconds of all cost windows together
 CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
 CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
 ROUND_TIME = 60.0       # issue 186: seconds of each solve of a round's placing model (the other parts held)
-BACKOFF_BUDGET = 2400.0  # issue 186: seconds of the "path" back-off's rounds; past it the nearest parts give way
 LOCAL_BUDGET = 8.0      # issue 186: the "local" back-off (placing included) in [solve] cap_time units
 LOW_TIME = 2.0        # issue 186: a low-priority count in the "local" back-off, in cap_time units
 POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
@@ -2352,14 +2333,6 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     cost_obj = list(M.obj)
     keys = sorted(cv)
     wk = {k: (C.types[C.cands[k]["type"]].get("weight", 1.0) if C is not None else 1.0) for k in keys}   # issue 216
-    kept = getattr(C, "_keep", None) or ()                   # issue 204, [caps] first: a part where it stood before the
-    for k in keys:                                           # lanes earns KEEP_BONUS more (it stays unless that costs a part)
-        if k in kept:
-            wk[k] += KEEP_BONUS
-    pen = getattr(C, "_pen", None) or {}                     # issue 232 round 3: a best-effort track's culprits
-    for k in keys:
-        if k in pen:
-            wk[k] *= 1.0 - pen[k]
     stay = getattr(C, "_stay", None) or {}                   # issue 232 neighbours: a freed part where it stood (a tie-break)
     for k in keys:
         if k in stay:
@@ -2742,7 +2715,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
-            var = M.var(integer=True, gain=P.cost["cap"] * (1.0 - (getattr(C, "_pen", None) or {}).get(k, 0.0)) - r["cost"])
+            var = M.var(integer=True, gain=P.cost["cap"] - r["cost"])
             cv[k] = var
             mine.append((var, 1.0))
             if rt:
@@ -4570,12 +4543,12 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the low-priority balls alone with every high-priority ball's via site, layer and ties fixed (`low_batch`)."""
     B.cap_fix, B.cap_cands = None, None
-    B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
     B._least_log = []                                             # issue 241: every cost solve of low_batch
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
+    B._one_more = None                                            # issue 252 / 259: [caps] one_more's rows (_one_more)
     B._small_window = None                                        # issue 235: set by window.run_all
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
@@ -5287,6 +5260,8 @@ def cap_result(P, B, C, rec, raw):
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
+    if rec.get("one_more") is not None:                      # issue 259: [caps] one_more's questions
+        out["one_more"] = rec["one_more"]
     if rec.get("backoff") in ("path", "local"):              # issue 186, second round (issue 232: its real value)
         out["backoff"] = rec["backoff"]
         out["keep_exit"] = len(rec.get("keep_exit", {}))
@@ -6726,14 +6701,12 @@ def _lanes_first(P, B, share, limit, out):
     # the back-side parts placed once without lanes: the via sites that placement uses are dear to a lane (it goes round
     # them or passes them thin), a small supply's via where its part's stands
     C, demand, parts0 = getattr(B, "cap_cands", None), {}, None
-    if C is not None and (P.solve["lanes"] == "all" or P.caps.get("first")):   # ("must": the few required lanes are laid
-        t_d = time.time()                                    # without it; issue 204, [caps] first: with it, and kept)
+    if C is not None and P.solve["lanes"] == "all":         # ("must": the few required lanes are laid without it)
+        t_d = time.time()
         _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))
         chosen_d = pinfo_d.get("caps", [])
         demand = {tuple(s_): net for s_, net in sorted(cap_fix(C, chosen_d)["must"], key=str)}
         parts0 = {"placed": len(chosen_d), "sites": len(demand), "seconds": round(time.time() - t_d, 1)}
-        if P.caps.get("first"):
-            B._parts_first = list(chosen_d)
     demand_c = {}                                            # issue 247, lanes = "choose": the same placement (its count alone)
     if C is not None and P.solve["lanes"] == "choose":       # prices the best-effort layouts' sites in one more search
         t_d = time.time()                                    # (the required lanes are planned as with "must")
@@ -7032,123 +7005,20 @@ def _high(P, B, share_mode, limit, capacity):
 
 
 def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
-    """Issue 76: the back-side capacitors placed with the supply vias, the signals after them. The count without
-    capacitors (once); then up to [caps] rounds of: the placing model with the capacitors, the count with them fixed;
-    while it has fewer balls out, the candidates of the capacitors within two pitches of a ball that no longer gets out
-    (and every candidate whose squares meet theirs) are banned and both are solved again. Still short at the end: the
-    capacitors nearest to such balls are taken away one by one (the count solved again each time) until the count
-    is back ("ball": given way to that ball). -> placed, pinfo, plan, the count's raw and info, the record for the
-    product (JSON)."""
+    """Issue 76 / 186: the back-side capacitors placed with the supply vias, the signals after them. The count without
+    capacitors (once); then the placing model (the count first, then the cost with the count held) and the "local"
+    back-off (_caps_path; issue 220: _caps_diag with [caps] diagonal). (Issue 259: issue 76's one objective, [caps] solve =
+    "one", and its "overlap" back-off, the "path" back-off went.) -> placed, pinfo, plan, the count's raw and info, the
+    record for the product (JSON)."""
     t0 = now(P)                                              # issue 245: the back-off's budget ("nodes": nominal seconds)
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
     base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the high-priority count before the parts")
     base = {n for n in want if is_out(base_raw, n)}
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the low-priority balls)
-    if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
-        if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
-            return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
-        return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0,
-                          local=P.caps["backoff"] == "local")
-    banned, rounds, given = set(), [], {}
-    pitch = min(B.px, B.py)
-    cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
-    by_cell = collections.defaultdict(set)
-    for k, cs in cells_of.items():
-        for c in cs:
-            by_cell[c].add(k)
-
-    def overlapping(k):
-        """The candidates whose courtyard overlaps k's (exactly where both are rectangles, else by the squares)."""
-        a = C.cands[k].get("court_box")
-        near = {j for c in cells_of[k] for j in by_cell[c]}
-        return {j for j in near if a is None or C.cands[j].get("court_box") is None or a.meets(C.cands[j]["court_box"])}
-    ban_for = {}                                             # candidate -> the ball it was banned for
-    count_mode = P.caps["solve"] == "count"                  # issue 186
-    t_cap = data.cap_time(P, limit)
-    warm, tried = (), {}
-    widened = []
-    for rnd in range(P.caps["rounds"] + 1):
-        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm)
-        if count_mode and rnd == 0 and "objective" in pinfo and not P.caps["gap"]:    # issue 186: the short types, unpruned
-            placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo)
-            if widened:
-                cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
-                by_cell.clear()
-                for k, cs in cells_of.items():
-                    for c in cs:
-                        by_cell[c].add(k)
-        chosen = pinfo.pop("caps")
-        held = pinfo.pop("_held")
-        if "objective" not in pinfo:                         # no solution in time: the supply vias as before, no capacitor
-            placed, chosen, held = placed0, [], set()
-            pinfo = dict(pinfo0, caps_status=pinfo["message"], **{k: pinfo[k] for k in ("caps_bound", "caps_proven", "caps_steps") if k in pinfo})
-        plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
-        B.cap_fix = cap_fix(C, chosen)
-        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
-        got = {n for n in want if is_out(raw_c, n)}
-        lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
-        rounds.append({"round": rnd, "placed": len(chosen), "out": len(got), "of": len(base), "lost": lost,
-                       "place": {k: pinfo[k] for k in ("status", "seconds", "vars", "cons")}, "count": {k: counted[k] for k in ("status", "seconds")}})
-        if count_mode:                                       # issue 186: the bound of this round's placing model
-            rounds[-1]["place"].update({k: pinfo[k] for k in ("caps_bound", "caps_proven", "caps_steps") if k in pinfo})
-        if len(got) >= len(base) or rnd == P.caps["rounds"]:
-            break
-        new = set()
-        for n in lost:
-            bx, by = B.xy(B.balls[n].c, B.balls[n].r)
-            for k in chosen:
-                cx, cy = C.cands[k]["centre"]
-                if math.hypot(cx - bx, cy - by) <= 2 * pitch + 1e-9:
-                    for j in {k} | overlapping(k):
-                        if j not in banned:
-                            new.add(j)
-                            ban_for.setdefault(j, n)
-        if not new:
-            break
-        banned |= new
-        if count_mode:
-            warm = [k for k in chosen if k not in banned]   # issue 186: this round's choice less the banned, to start from
-    while len(got) < len(base) and chosen:                   # still short: give way, nearest capacitor first
-        lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
-        best = None
-        for k in chosen:
-            cx, cy = C.cands[k]["centre"]
-            for n in lost:
-                bx, by = B.xy(B.balls[n].c, B.balls[n].r)
-                d = math.hypot(cx - bx, cy - by)
-                if best is None or (cap_weight(C, k), d, k) < (cap_weight(C, best[1]),) + best[:2]:   # issue 216: lightest first
-                    best = (d, k, n)
-        if count_mode:                                       # issue 186: first another position of that part
-            mv = _move_cap(P, B, share, limit, t_cap, C, best[1], best[2], chosen, banned, placed0, pinfo0, want, base, lost, is_out)
-            tried[best[1]] = mv["tried"]
-            if mv["ok"]:
-                placed, pinfo, plan, chosen, held, raw_c, counted = (mv[k] for k in ("placed", "pinfo", "plan", "chosen", "held", "raw", "counted"))
-                got = {n for n in want if is_out(raw_c, n)}
-                rounds.append({"round": "move", "placed": len(chosen), "out": len(got), "of": len(base), "for": best[2],
-                               "tried": mv["tried"]})
-                continue
-        chosen = [k for k in chosen if k != best[1]]
-        given[best[1]] = best[2]
-        B.cap_fix = cap_fix(C, chosen)
-        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
-        got = {n for n in want if is_out(raw_c, n)}
-        rounds.append({"round": "give", "placed": len(chosen), "out": len(got), "of": len(base), "gave": best[2]})
-        if count_mode:
-            rounds[-1]["tried"] = tried[best[1]]
-    rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
-           "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
-           "ban_for": {str(k): n for k, n in sorted(ban_for.items())},
-           "held": sorted([list(s), net] for s, net in held), "seconds": round(now(P) - t0, 1)}
-    if count_mode:                                           # issue 186: the bound, the tries, each short type alone
-        last = next((r["place"] for r in reversed(rounds) if isinstance(r["round"], int)), {})
-        rec["bound"] = {"count": last.get("caps_bound"), "proven": bool(last.get("caps_proven"))}
-        rec["tried"] = {str(k): n for k, n in sorted(tried.items())}
-        rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
-        rec["widened"] = widened
-        rec["seconds"] = round(now(P) - t0, 1)
-        B.cap_fix = cap_fix(C, chosen)
-    return placed, pinfo, plan, raw_c, counted, rec
+    if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
+        return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
+    return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=True)
 
 
 CULPRIT_LIST = 6        # issue 186, back-off "path": the placed capacitors tried as a lost ball's culprit
@@ -7539,37 +7409,15 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, low, ties
     return [], tests, cand
 
 
-def _first_fix(B, C, ks):
-    """Issue 204, [caps] first: of the parts placed before the lanes (ks, candidates), those the lanes leave room for:
-    neither of their vias on a site a lane keeps free, none of the sites they close to other nets a lane's own via.
-    None without [caps] first."""
-    if ks is None:
-        return None
-    fx = getattr(B, "_small", None) or {}
-    free = {tuple(s) for s in (fx.get("free") or ())}
-    lane_v = {tuple(r["site"]): B.balls[n].net for n, r in sorted((fx.get("balls") or {}).items()) if r and r.get("site")}
-    keep = []
-    for k in ks:
-        r = C.cands[k]
-        sites = [tuple(r["gnd"]["site"])] + ([tuple(r["rail"]["site"])] if r["rail"]["site"] is not None else [])
-        if any(s in free for s in sites) or any(q in lane_v and lane_v[q] not in al for q, al in r["forbid"].items()):
-            continue
-        keep.append(k)
-    return keep
-
-
 BACKOFF_RADIUS = 2.5    # issue 232 neighbours: [caps] backoff_radius when not written, in ball pitches
 STAY_GAIN = 0.02        # issue 232 neighbours: what a freed part earns in the count for staying where it stood (a tie-break) ...
-STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a penalised part's 0.25: never a part)
+STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a part)
 
 
 def backoff_hold(P, B, C, others, X, culprit):
-    """Issue 232 (neighbours), [caps] backoff_free: which of the placed parts `others` a back-off round's placing model holds. "none":
-    all of them (as before: the banned part only gets a position its held neighbours leave); "near": those farther than
-    backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move. ->
-    (held, free), both candidate lists in the order of `others`."""
-    if P.caps.get("backoff_free", "none") != "near":
-        return list(others), []
+    """Issue 232 (neighbours): which of the placed parts `others` a back-off round's placing model holds: those farther than
+    backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move (issue 259: holding
+    them all, [caps] backoff_free = "none", went: K326). -> (held, free), both candidate lists in the order of `others`."""
     reach = P.caps.get("backoff_radius", BACKOFF_RADIUS) * min(B.px, B.py) + 1e-9
     b = B.balls[X]
     at = [B.xy(b.c, b.r)] + [tuple(C.cands[k]["centre"]) for k in culprit]
@@ -7577,9 +7425,9 @@ def backoff_hold(P, B, C, others, X, culprit):
     return [k for k in others if not near(k)], [k for k in others if near(k)]
 
 
-def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local):
-    """Issue 232 (neighbours): a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban or the penalty. With
-    [caps] backoff_free = "near" the parts backoff_hold frees may move (each earns STAY_GAIN for staying, all together
+def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit):
+    """Issue 232 (neighbours): a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban: the parts backoff_hold
+    frees may move (each earns STAY_GAIN for staying, all together
     at most STAY_TOTAL: the count decides, the tie keeps them); a solve that is not proven or places fewer than the parts
     held is followed by the one with every other part held (as before), the better kept (parts first, then the
     candidates' cost). -> placed, pinfo, None (nothing freed: the solve as before) or {"free", "held", "placed",
@@ -7587,12 +7435,12 @@ def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culp
     lim = min(t_cap, ROUND_TIME)
     hold, free = backoff_hold(P, B, C, others, X, culprit)
     if not free:
-        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=True)
         return placed2, pinfo2, None
     t_ = time.time()
     C._stay = {k: min(STAY_GAIN, STAY_TOTAL / len(free)) for k in free}
     try:
-        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=hold, quick=local)
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=hold, quick=True)
     finally:
         C._stay = None
     got = lambda pi: list(pi.get("caps", [])) if "objective" in pi else None
@@ -7601,7 +7449,7 @@ def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culp
     rec = {"free": len(free), "held": len(hold), "placed": key(n2)[0], "status": pinfo2.get("status")}
     kept = "near" if n2 is not None else None
     if n2 is None or pinfo2.get("status") != 0 or len(n2) < len(others):
-        placed1, pinfo1 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        placed1, pinfo1 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=True)
         n1 = got(pinfo1)
         rec["all_held"] = key(n1)[0]
         if n1 is not None and key(n1) > key(n2):
@@ -7641,9 +7489,8 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     the required low-priority balls out (counted on each one's high-priority balls) and the parts are each no fewer. -> as _caps_path,
     its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"high", "low",
     "parts", "seconds"}, "refs": the diagonal result's parts turned by 45 degrees}."""
-    local = P.caps["backoff"] == "local"
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
-    glim = min(limit, LOW_TIME * data.cap_time(P, limit)) if local else limit
+    glim = min(limit, LOW_TIME * data.cap_time(P, limit))
     runs = []
     for straight in (True, False):
         t_ = now(P)
@@ -7654,7 +7501,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             C.diag_only = {t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"])}
             if not C.diag_only:                              # every part placed straight: nothing to turn
                 break
-        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
+        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, warm=warm)
         placed, pinfo, plan, raw_c, counted, rec = res
         B.cap_fix = cap_fix(C, rec["chosen"])
         g = _low_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_lows", None) else set()
@@ -7677,8 +7524,8 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     return res
 
 
-def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False, warm=()):
-    """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, warm=()):
+    """Issue 186, the "local" back-off: each round takes the first ball that the count with the
     capacitors leaves (then, the high-priority balls all out, the first low-priority ball the low-priority level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
     placed capacitor held (a part whose candidates are all banned is not placed: "ball", the positions banned listed).
@@ -7689,7 +7536,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     base = {n for n in want if is_out(base_raw, n)}
     lows = list(getattr(B, "_lows", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
-    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
+    glim = min(limit, LOW_TIME * t_cap)                      # issue 186: the low-priority counts
     gsite, graw = {}, {}
     B._low_stats = []                                      # issue 232 round 3: the count before the parts gets the full
     gbase = _low_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw, stage="before") if lows else set()
@@ -7721,18 +7568,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     B._pre_parts = {"high": set(base), "low": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
     keep_exit = _pinned_exits(B, C, base_raw)
     banned = set(keep_exit)
-    first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
-    C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
-          want=list(want), base_info=base_info, limit=limit, local=local, lows=lows, gbase=gbase, gstat0=gstat0,
-          via_need=via_need, keep_exit=keep_exit, first=first)
+          want=list(want), base_info=base_info, limit=limit, lows=lows, gbase=gbase, gstat0=gstat0,
+          via_need=via_need, keep_exit=keep_exit)
     lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
-    if first is not None:
-        ch_ = set(pinfo.get("caps", []))
-        B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
-        _say("parts first: %s" % B._parts_kept)
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
     if "objective" in pinfo and not P.caps["gap"]:
@@ -7743,7 +7584,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         (placed, pinfo, plan, chosen, held), B._one_more = _one_more(
             P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held), lane_pre)
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
-    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, lows=lows,
+    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
     _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
@@ -7777,6 +7618,35 @@ def _lane_put(B, snap, keep=None):
             old_.clear()
             old_.update(new_)
             setattr(B, attr_, old_)
+
+
+def one_more_record(rows):
+    """Issue 259: _one_more's rows (B._one_more) for the product's capacitors.one_more: {"radii": the radii asked (ball
+    pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
+    questions added (refs), "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
+    kept, why ("kept", "no solution", "not proven", "left": balls it lost), added, removed, high_left, low_left,
+    seconds}]}."""
+    asked, radii, gained = [], [], []
+    for r in rows or ():
+        if r["R"] not in radii:
+            radii.append(r["R"])
+        if r.get("parts") is None or "proven" not in r:
+            why = "no solution"
+        elif not r["proven"]:
+            why = "not proven"
+        elif r.get("high_left") or r.get("low_left"):
+            why = "left"
+        else:
+            why = "kept"
+        a = {"R": r["R"], "round": r["round"], "free": r["free"], "parts": r.get("parts"), "status": r.get("status"),
+             "kept": why == "kept", "why": why, "seconds": r.get("seconds")}
+        for k in ("added", "removed", "high_left", "low_left"):
+            if k in r:
+                a[k] = list(r[k])
+        if why == "kept":
+            gained += list(r.get("added") or ())
+        asked.append(a)
+    return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "asked": asked}
 
 
 def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
@@ -7930,21 +7800,21 @@ def _take(placed_, pinfo_, fallback):
 def _lane_give_seconds(P, B):
     """Issue 249 (fix 1): with lanes = "choose" the seconds (nominal with limit = "nodes") the lanes' give-way counts have
     spent so far: they have their own budgets (LANE_GIVE_HIGH, LANE_GIVE_LOW) and the parts' back-off rounds leave them
-    out of theirs (LOCAL_BUDGET / BACKOFF_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
+    out of theirs (LOCAL_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
     that up and no parts round ran). Otherwise 0 (as before)."""
     if P.solve.get("lanes") != "choose":
         return 0.0
     return sum(B.__dict__.get(k_, {}).get("seconds", 0.0) for k_ in ("_lane_gave", "_lane_gave_low"))
 
 
-def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, lows, gbase, gstat0,
+def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, base, lows, gbase, gstat0,
                via_need, keep_exit, placed, pinfo, plan, chosen, held, first, pre, pre_steps, widened):
     """_caps_path's back-off rounds, the parts that give way and the record, from the first placing model's result on
     (split off where the dump "rounds" stands, issue 232 neighbours: a replay starts here with C built again and the
     widened types widened again). -> as _caps_path."""
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     t_cap = data.cap_time(P, limit)
-    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
+    glim = min(limit, LOW_TIME * t_cap)                      # issue 186: the low-priority counts
     take = _take
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
@@ -7953,7 +7823,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
-    t_b = now(P) if local else t0                            # (issue 245: now(), t0 from _caps: nominal with "nodes")
+    t_b = now(P)                                         # (issue 245: now(), t0 from _caps: nominal with "nodes")
     l_b = _lane_give_seconds(P, B)                           # issue 249 (fix 1)
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
@@ -7988,7 +7858,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         # released, and the low-priority level chooses them)
         X = lost[0] if lost else (glost[0] if glost else None)
         spent = now(P) - t_b - (_lane_give_seconds(P, B) - l_b)
-        if X is None or rnd == P.caps["rounds"] or spent >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
+        if X is None or rnd == P.caps["rounds"] or spent >= LOCAL_BUDGET * t_cap:
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
                 _trace("clock back-off: %.0f s spent at round %d" % (spent, rnd))
@@ -8008,31 +7878,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             row["nearest"] = True
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
-        bx_ = B.balls[X]
-        if backoff_action(P, bx_, bool(lost), [(X, C.cands[k]["type"]) for k in culprit], seen) == "penalty":
-            # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
-            # count the first time (a required ball, a low-priority ball or a pair still bans); the same culprit type for the
-            # same ball again: the ban below (r4: eight rounds of penalties on the same three candidates, K321)
-            for k in culprit:
-                seen[X, C.cands[k]["type"]] += 1
-            pen = C.__dict__.setdefault("_pen", {})
-            r_ = base_raw.get(X) or {}
-            usable, closes = _usable(B, C, X, [k for k in chosen if k not in ban], r_.get("layer") == C.layer)
-            for k in culprit:                                # (r3: one candidate penalised, the part moved next to it and
-                for j in C.types[C.cands[k]["type"]]["cands"]:     # closed the ball again three rounds running): every
-                    if usable and all(closes(j, q) for q in usable):     # one of its type that closes all the sites
-                        ban.add(j)                           # the ball can still use
-            for k in ban:
-                pen[k] = BEST_EFFORT_PEN
-            row.update(banned=[], penalised=sorted(ban))
-            others = [k for k in chosen if k not in ban]
-            placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local)
-            placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
-            if near is not None:                             # issue 232 neighbours: the parts near the ball were free to move
-                row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
-            row["after"] = len(chosen)
-            row["seconds"] = round(time.time() - t_r, 1)
-            continue
         r_ = base_raw.get(X) or {}
         rest = [k for k in chosen if k not in ban]
         usable, closes = _usable(B, C, X, rest, r_.get("layer") == C.layer)
@@ -8051,8 +7896,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
         n_was = collections.Counter(C.cands[k]["type"] for k in chosen)
-        placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit,
-                                             local)          # "local": one count with the others held, nothing more
+        placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit)
+        # ("local": one count with the others held, nothing more)
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
         if near is not None:                                 # issue 232 neighbours: the parts near the ball were free to move
             row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
@@ -8096,7 +7941,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
-           "backoff": P.caps["backoff"], "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "backoff": "local", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
            "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if lows:
@@ -8107,6 +7952,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         rec["low"] = {"unknown": True, "at": list(getattr(B, "_low_unknown_at", None) or [])}     # issue 251: where
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
+    if getattr(B, "_one_more", None) is not None:           # issue 259: [caps] one_more's questions, for the product
+        rec["one_more"] = one_more_record(B._one_more)
     rec["first_steps"] = pre_steps                           # issue 228 (the log only)
     if via_need is not None:
         rec["via_need"] = via_need
@@ -8169,41 +8016,6 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned=frozens
 
 ALONE_BUDGET = 180.0    # issue 186: seconds of all the "alone" counts together
 MOVE_TRIES = 3          # issue 186: the other positions a part tries before it gives way to a ball
-
-
-def _move_cap(P, B, share, limit, t_cap, C, k, ball, chosen, banned, placed0, pinfo0, want, base, lost, is_out):
-    """Issue 186: before candidate k gives way to `ball`: the placing model again with every other chosen capacitor
-    fixed, k and its type's candidates within two pitches of the ball banned (and each position tried that did not
-    bring the ball back), up to MOVE_TRIES times; a try that has fewer balls short (none newly short) is kept. ->
-    {"ok", "tried", and with ok "placed", "pinfo", "plan", "chosen", "held", "raw", "counted"}."""
-    t_i = C.cands[k]["type"]
-    pitch = min(B.px, B.py)
-    bx, by = B.xy(B.balls[ball].c, B.balls[ball].r)
-    ban = set(banned) | {k} | {j for j in C.types[t_i]["cands"]
-                               if math.hypot(C.cands[j]["centre"][0] - bx, C.cands[j]["centre"][1] - by) <= 2 * pitch + 1e-9}
-    others = [j for j in chosen if j != k]
-    n_type = sum(1 for j in others if C.cands[j]["type"] == t_i)
-    tried = 0
-    for _ in range(MOVE_TRIES):
-        placed, pinfo = place(P, B, share, t_cap, C, ban, keep=(placed0, pinfo0), fix=others)
-        ch = pinfo.pop("caps")
-        held = pinfo.pop("_held")
-        if "objective" not in pinfo:
-            break
-        mine = [j for j in ch if C.cands[j]["type"] == t_i and j not in others]
-        if len(mine) + n_type <= n_type:                     # no other position of that type is left
-            break
-        tried += 1
-        plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
-        B.cap_fix = cap_fix(C, ch)
-        raw, counted = assign(P, B, share, set(placed), limit, True, plan)
-        short = base - {n for n in want if is_out(raw, n)}
-        if len(short) < len(lost) and short <= set(lost):
-            return {"ok": True, "tried": tried, "placed": placed, "pinfo": pinfo, "plan": plan, "chosen": ch, "held": held,
-                    "raw": raw, "counted": counted}
-        ban |= set(mine)
-    B.cap_fix = cap_fix(C, chosen)
-    return {"ok": False, "tried": tried}
 
 
 def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):

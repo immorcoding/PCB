@@ -292,30 +292,19 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     prune = { pair = 2, rail = 6, ground = 2 }   # (issue 186) the candidates kept (the cheapest that pass) per pair of
                                      # rail and ground via site, per rail via site, and the ground ways per position;
                                      # 0 keeps all (more candidates, a longer build and solve)
-    solve = "one"                    # (issue 186) "one": the placing model's one objective, cap less each one's cost (as
-                                     # issue 76); "count": the most capacitors first (its bound in the product: no
-                                     # choice of the candidates places more; proven or at the time limit), a
-                                     # neighbourhood search round the types left short, then their cost with that
-                                     # count held; the types left short get the candidates `prune` rail cut off
-                                     # (once); each round starts from the last one's capacitors; a
-                                     # part tries other positions before it gives way to a ball; each part not placed
-                                     # is judged alone (how many of its type fit with no other capacitor) and its
-                                     # blockers listed (the placed parts, the other nets' vias)
-    backoff = "local"                # (issue 186) the default: "local" with solve = "count", else "overlap". "local": as
-                                     # "path" below (one lost ball a round, high-priority balls first, then the required
-                                     # low-priority balls counted on the high-priority count; its culprit banned), but the parts are
-                                     # placed again with one count (the others held), not the whole placing model;
-                                     # all of it within 8 x [solve] cap_time, a low-priority count 2 x cap_time.
-                                     # "overlap": a ball the capacitors keep out bans every candidate within
-                                     # two pitches of it and every one whose courtyard meets those (issue 76); "path"
-                                     # (needs solve = "count"): each round takes one lost ball (high-priority balls first, then
-                                     # the low-priority level counted on the high-priority count), finds its culprit (the
-                                     # placed parts that close its via site, then its layer's edges near it, then the
-                                     # others within two pitches; each taken away alone and the count solved again,
-                                     # then pairs, up to `culprits` together), bans only that candidate and places
-                                     # again with every other part held; a ball pinned to the capacitors' layer keeps
-                                     # the via site and an open lattice edge it had without capacitors from the start
-    culprits = 3                     # (issue 186, backoff = "path") the most placed parts taken away together
+    # (issue 186; issue 259: always so, [caps] solve and backoff went) the placing model: the most capacitors first (its
+    # bound in the product: no choice of the candidates places more; proven or at the time limit), a neighbourhood
+    # search round the types left short, then their cost with that count held; the types left short get the candidates
+    # `prune` rail cut off (once); a part tries other positions before it gives way to a ball; each part not placed is
+    # judged alone (how many of its type fit with no other capacitor) and its blockers listed (the placed parts, the other
+    # nets' vias). The "local" back-off: one lost ball a round (high-priority balls first, then the required low-priority
+    # balls counted on the high-priority count), its culprit found (the placed parts that close its via site, then its
+    # layer's edges near it, then the others within two pitches; each taken away alone and the count solved again, then
+    # pairs, up to `culprits` together) and banned, the parts placed again with one count (the others held; the parts near
+    # the lost ball and its culprits free to move, backoff_radius), all of it within 8 x [solve] cap_time, a low-priority
+    # count 2 x cap_time; a ball pinned to the capacitors' layer keeps the via site and an open lattice edge it had without
+    # capacitors from the start; a best-effort small supply's culprits banned at once like any other's
+    culprits = 3                     # (issue 186, the back-off) the most placed parts taken away together
     per_via_free = { rail = 1, ground = 2 }   # (issue 186) pads a via takes before [cost] cap_share is paid for each
                                      # one more (per_via stays the hard limit; absent: per_via, nothing paid)
     gap = 0.15                       # (issue 186, third round) mm between the pads of two back-side parts: the body is
@@ -329,19 +318,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     weight = { "0603" = 2 }          # (issue 216) the placing model's count per package (keys as in angles, `default`;
                                      # absent: 1 each): the weighted count is maximised, the back-off gives up the
                                      # lightest part first; the product's counts stay plain
-    first = true                     # (issue 204, with small_first = "lanes") the parts are placed once before the lanes
-                                     # (with the supply vias, no lane, no signal); the lanes find their via sites dear
-                                     # (lanes.PART_SITE); in the placing model after the lanes each of them that no lane
-                                     # keeps a site free under or meets with a via earns model.KEEP_BONUS (0.5) more in
-                                     # the count, so it stays where it was unless that costs a part (held hard they did
-                                     # not fit with the lanes' supply vias on the copy: K266); then the back-off as
-                                     # before. Absent: as before
     pair = true                      # (issue 216; needs gap and per_via ground >= 2) two parts may share one ground via,
                                      # the official boards' way: their ground pads and ground stubs meet there (one net),
                                      # every other piece of copper and the bodies the pair's gap apart, judged exactly
                                      # for each two candidates on one ground site (caps.pairs); the placing model lets
                                      # such two share the squares they both cover. Absent (false): as before
-    diagonal = { angles = [45, 135], packages = ["0201", "0402"] }   # (issue 220, needs backoff "local" or "path") the
+    diagonal = { angles = [45, 135], packages = ["0201", "0402"] }   # (issue 220) the
                                      # turns added for these packages (keys as in angles; an 0603 is never diagonal):
                                      # the parts solved first with the straight turns only (as without it), then again
                                      # with every candidate, all parts free, the straight result the warm start; the
@@ -385,11 +367,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     weights = { supply = 2, ground = 1, diag = 1.5, diag_off = 6 }   # (issue 232) step 1's cost: [cost] cap_stub per mm of supply /
                                      # ground reach times these, and diag [cost] units per part at 45 degrees
     diagonal_sites = true            # (issue 232) 45 / 135 degrees (never an 0603): true wherever both pads reach their
-                                     # vias (round 3; at weights.diag a part), "diagonal" only for two diagonal sites (round
-                                     # 2), false none
+                                     # vias (round 3; at weights.diag a part), false none (the only way to keep every part
+                                     # straight with part_gap: angles' 45 / 135 apply without it; issue 259: round 2's
+                                     # "diagonal" went)
     order = "size"                   # (issue 232 round 3) on a rail with several packages the larger takes the via, the
-                                     # 0201s the stubs, a core rail's 0603 the edge of its ball field; "far": issue 229's
-                                     # order (cap_far by package, the smallest nearest its ball); issue 252: a table
+                                     # 0201s the stubs, a core rail's 0603 the edge of its ball field (issue 259: "far",
+                                     # issue 229's order, went); issue 252: a table
                                      # { "0201" = 4, "0402" = 2, "0603" = 1 } gives the supply reach's weight per package
                                      # ("size" is { "0201" = 1, "0402" = 2, "0603" = 4 }): the dearest stands nearest its
                                      # via, so where parts compete for one via the small ones take it and the large ones
@@ -425,19 +408,12 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the step-2 rows lazily, then the lanes step and the strict low-priority count;
                                      # kept only when no ball is lost, else the state before stays. Absent / false: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
-    ground_sectors = true            # (issue 232 round 3) per supply site a ground site in each 45 degree sector within
-                                     # reach first, then by cost up to grounds_max
     spacing = "body"                 # (issue 232 round 3, the user 2026-12-11) two parts apart by their bodies: each keeps
                                      # body + body_gap / 2 (the length along its pads) free of the others (cells, step 2,
                                      # the exact check, the product); "courtyard": by the footprints' courtyards (round 2)
-    best_effort = "cost"             # (issue 232 round 3) the back-off for a best-effort small supply's way out: the
-                                     # culprits' candidates penalised the first time (model.BEST_EFFORT_PEN), banned when
-                                     # the same part type blocks the same ball again; "ban": banned at once (round 2)
-    backoff_free = "near"            # (issue 232 neighbours) a back-off round's placing model after a ban or a penalty: "near" the
-                                     # placed parts within backoff_radius of the lost ball or its culprit free to move
-                                     # (the others held; the solve with all of them held as well when this one is not
-                                     # proven or places fewer, the better kept); "none": every other part held (before)
-    backoff_radius = 2.5             # (issue 232 neighbours) ball pitches round the lost ball and each culprit's centre
+    backoff_radius = 2.5             # (issue 232 neighbours) ball pitches round the lost ball and each culprit's centre: the
+                                     # placed parts within it free to move in a back-off round (the solve with all of them
+                                     # held as well when this one is not proven or places fewer, the better kept)
     body_gap = 0.30                  # (issue 232 round 3) mm between two bodies (official boards 0.30; JLCPCB's table 0.15 /
                                      # 0.18 for 0201-0402 / 0603 pairs, its guide 0.3); pads still part_gap apart
     body = { "0201" = [0.6, 0.3], "0402" = [1.0, 0.5], "0603" = [1.6, 0.8] }   # (issue 232 round 3) mm, length x width
@@ -845,10 +821,10 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 186: the candidates kept per (rail site, ground site), per rail site and the ground ways per position
         # (0: all), and the placing model's objective ("one": capacitors less their cost, as issue 76; "count": the most
         # capacitors first, then their cost); the product's [caps] values carry these two only when written
-        "prune": {"pair": 2, "rail": 6, "ground": 2}, "solve": "one",
-        # issue 186, second round: the back-off ("overlap": as issue 76; "path": only the candidate that closes a lost
-        # ball's way, found by banning one at a time, low-priority balls counted) and the most candidates banned together
-        "backoff": None, "culprits": 3,             # backoff None: "local" with solve = "count", else "overlap"
+        "prune": {"pair": 2, "rail": 6, "ground": 2},
+        # issue 186, second round: the "local" back-off's most candidates banned together (issue 259: [caps] solve and
+        # backoff went: the count first, then the cost; the "local" back-off)
+        "culprits": 3,
         # issue 186: the pads a via takes before [cost] cap_share is paid per pad more (default: per_via, nothing paid)
         "per_via_free": None,
         "rings": "cost",             # issue 186: "cost" ([cost] cap_ring) or "ban": no candidate reaches the signal rings
@@ -859,7 +835,6 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 216: two parts may share one ground via (their ground copper meets there, the rest gap apart)
         "pair": False,
         "weight": None,             # issue 216: the count's weight per package ({ "0603" = 2 }; absent: 1 each)
-        "first": False,             # issue 204: the parts placed before the lanes and held
         "diagonal": None,           # issue 220: { angles = [45, 135], packages = ["0201", "0402"] } solved with the straight
         # issue 229: the parts apart exactly (their courtyards never overlap, pads at least part_gap apart; caps.py
         # `clashes`), with it stub_max 0.4 and the stub as wide as the pad's narrow side (at most 0.254) when not written
@@ -869,15 +844,11 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         # issue 232 (with part_gap, parts.py): the pads' reach to their vias, step 2's nudge (None: half the grid's step),
         # the ground sites kept per supply site, the feedback rounds, the weights of step 1's cost
         "reach_supply": None, "reach_ground": None, "nudge": None, "grounds_max": None, "rounds_max": None, "weights": None,
-        "diagonal_sites": True,
-        "order": "size",            # issue 232 round 3: "size" the larger package on the via, "far" issue 229's order
+        "diagonal_sites": True,     # issue 232: true 45 / 135 degrees wherever both pads reach (round 3), false none
+        "order": "size",            # issue 232 round 3: "size" the larger package on the via; issue 252: a table
         "crt_margin": 0.0005,       # issue 232: mm, two courtyards CRT_MIN and this apart in step 2 (parts.CRT_MARGIN)
-        "ground_sectors": True,     # issue 232 round 3: per supply site a ground site per 45 degree sector first
         "spacing": "body",          # issue 232 round 3: "body" (body + body_gap / 2 the keep-out), "courtyard" (the footprint's)
         "body_gap": 0.30,           # issue 232 round 3: mm, two parts' bodies at least this far apart
-        "best_effort": "cost",      # issue 232 round 3: the back-off for a best-effort small supply: "cost" (a penalty,
-                                    # then the ban), "ban" (round 2's)
-        "backoff_free": "near",     # issue 232 neighbours: "near" the parts near the lost ball move in a back-off round, "none" held
         "backoff_radius": 2.5,      # issue 232 neighbours: ball pitches (model.BACKOFF_RADIUS)
         "prune_by": None,           # issue 252: "combo" every (supply site, ground site, orientation) first, then by cost
         "per_part": None,           # issue 252: with prune_by = "combo" the candidates kept per part of a type (parts.PER_PART)
@@ -886,10 +857,10 @@ CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 
         "corner_rows": False,       # issue 252: a low-priority ball's corner kept, per ball (model.place)
         "one_more": False,          # issue 252: the "one more" question before the back-off (model._one_more)
         "body": None}               # issue 232 round 3: { "0201" = [0.6, 0.3], ... } the bodies (default caps.BODY)     # issue 232: 45 / 135 degrees for two diagonal sites (never an 0603); false: none
-CAPS_186 = ("prune", "solve", "backoff", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight", "first",
+CAPS_186 = ("prune", "culprits", "per_via_free", "rings", "gap", "clear", "pair", "weight",
             "diagonal", "part_gap", "far", "cands_max", "reach_supply", "reach_ground", "nudge", "grounds_max", "rounds_max",
-            "weights", "diagonal_sites", "order", "crt_margin", "ground_sectors", "spacing", "body_gap", "body", "best_effort",
-            "backoff_free", "backoff_radius", "prune_by", "per_part", "more_vias", "large", "corner_rows", "one_more")     # (and 216's, 204's, 220's, 229's, 232's)
+            "weights", "diagonal_sites", "order", "crt_margin", "spacing", "body_gap", "body",
+            "backoff_radius", "prune_by", "per_part", "more_vias", "large", "corner_rows", "one_more")     # (and 216's, 204's, 220's, 229's, 232's)
 PART_STUB_MAX = 0.4   # issue 229: [caps] stub_max with part_gap when not written (mm; the official boards' stubs ~0.24)
 PART_STUB_W = 0.254   # issue 229: the widest stub with part_gap when stub_width is not written (else the pad's narrow side)
 CAP_TIME = 120.0      # issue 76 / 186: the capacitors' placing model's seconds without [solve] cap_time (at most [solve] time)
@@ -935,7 +906,17 @@ GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
         ("solve", "small_window_hold"): "with small_window = \"C\" a line a window does not lay keeps nothing (false)",
         ("solve", "small_window_thin"): "a window lays a line at 0.2 from its via but in issue 258's retries (false)",
         ("solve", "small_window_frozen"): "a window's own paths, the field outside frozen (true; the relay went)",
-        ("solve", "small_window_lines"): "issue 258's lines rules come with small_window = \"C\" (true)"}
+        ("solve", "small_window_lines"): "issue 258's lines rules come with small_window = \"C\" (true)",
+        # batch 3: the back-side parts' rejected ways (CLEANUP-259.md section 12)
+        ("caps", "solve"): "the placing model counts first, then the cost with the count held (\"count\"; issue 186)",
+        ("caps", "backoff"): "the \"local\" back-off: a lost ball's culprit banned, the parts placed again with one count "
+                             "(K196)",
+        ("caps", "first"): "the lanes and the parts are choices of one model (lanes = \"choose\", issue 247; issue 204: "
+                           "54 against 55)",
+        ("caps", "ground_sectors"): "per supply site a ground site in each 45 degree sector first (K319)",
+        ("caps", "best_effort"): "a best-effort small supply's culprits are banned at once (\"ban\"; K321, K322)",
+        ("caps", "backoff_free"): "the placed parts near the lost ball and its culprits may move in a back-off round "
+                                  "(\"near\"; K326)"}
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
@@ -3286,21 +3267,24 @@ def _caps_table(fan_path, t):
     for k in ("grounds_max", "rounds_max"):                   # issue 232
         if d[k] is not None and (not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 1):
             raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
-    if not isinstance(d["diagonal_sites"], bool) and d["diagonal_sites"] != "diagonal":     # issue 232
-        raise FanError("%s: [caps] diagonal_sites = %r (true, false or \"diagonal\")" % (fan_path, d["diagonal_sites"]))
+    if d["diagonal_sites"] == "diagonal":                   # issue 259: round 2's rule went (K319)
+        raise FanError("%s: [caps] diagonal_sites = \"diagonal\" is gone (issue 259: 45 degrees only between two diagonal "
+                       "sites lost against round 3's; write true (45 degrees wherever both pads reach) or false (none))"
+                       % fan_path)
+    if not isinstance(d["diagonal_sites"], bool):            # issue 232
+        raise FanError("%s: [caps] diagonal_sites = %r (true or false)" % (fan_path, d["diagonal_sites"]))
     if isinstance(d["order"], dict):                         # issue 252: the supply reach's weight per package
         if not d["order"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["order"].items()):
             raise FanError("%s: [caps] order = %r ({ \"<package>\" = weight > 0 }: the supply reach's weight per package, "
                            "the dearest nearest its via; keys as in angles)" % (fan_path, d["order"]))
         d["order"] = {k: float(v) for k, v in d["order"].items()}
-    elif d["order"] not in ("size", "far"):                 # issue 232 round 3
-        raise FanError("%s: [caps] order = %r (\"size\", \"far\" or a table per package)" % (fan_path, d["order"]))
+    elif d["order"] == "far":                                # issue 259: issue 229's order went (K319)
+        raise FanError("%s: [caps] order = \"far\" is gone (issue 259: issue 229's order lost against round 3's; write "
+                       "\"size\" or a table per package)" % fan_path)
+    elif d["order"] != "size":                               # issue 232 round 3
+        raise FanError("%s: [caps] order = %r (\"size\" or a table per package)" % (fan_path, d["order"]))
     if not num(d["crt_margin"]) or d["crt_margin"] < 0:
         raise FanError("%s: [caps] crt_margin = %r (mm >= 0)" % (fan_path, d["crt_margin"]))
-    if d["best_effort"] not in ("cost", "ban"):              # issue 232 round 3
-        raise FanError("%s: [caps] best_effort = %r (\"cost\" or \"ban\")" % (fan_path, d["best_effort"]))
-    if d["backoff_free"] not in ("near", "none"):            # issue 232 neighbours
-        raise FanError("%s: [caps] backoff_free = %r (\"near\" or \"none\")" % (fan_path, d["backoff_free"]))
     if not num(d["backoff_radius"]) or d["backoff_radius"] <= 0:
         raise FanError("%s: [caps] backoff_radius = %r (ball pitches > 0)" % (fan_path, d["backoff_radius"]))
     if d["spacing"] not in ("body", "courtyard"):             # issue 232 round 3
@@ -3313,8 +3297,6 @@ def _caps_table(fan_path, t):
                                                                    or not all(num(x) and x > 0 for x in v) for k, v in d["body"].items()):
             raise FanError("%s: [caps] body = %r ({ \"<package>\" = [length, width] } mm, keys as in angles)" % (fan_path, d["body"]))
         d["body"] = {k: (float(v[0]), float(v[1])) for k, v in d["body"].items()}
-    if not isinstance(d["ground_sectors"], bool):
-        raise FanError("%s: [caps] ground_sectors = %r (true or false)" % (fan_path, d["ground_sectors"]))
     wts = d["weights"]
     if wts is not None and (not isinstance(wts, dict) or set(wts) - {"supply", "ground", "diag", "diag_off"} or not all(num(v) and v >= 0 for v in wts.values())):
         raise FanError("%s: [caps] weights = %r ({ supply = n, ground = n, diag = n, diag_off = n }, n >= 0)" % (fan_path, wts))
@@ -3341,8 +3323,6 @@ def _caps_table(fan_path, t):
         if not isinstance(d["far"], dict) or not d["far"] or any(not isinstance(k, str) or not k or not mm_ok(v) for k, v in d["far"].items()):
             raise FanError("%s: [caps] far = %r ({ \"<package>\" = n > 0, default = n }; keys as in angles)" % (fan_path, d["far"]))
         d["far"] = {k: float(v) for k, v in d["far"].items()}
-    if not isinstance(d["first"], bool):                     # issue 204
-        raise FanError("%s: [caps] first = %r (true or false)" % (fan_path, d["first"]))
     if not isinstance(d["pair"], bool):                      # issue 216
         raise FanError("%s: [caps] pair = %r (true or false)" % (fan_path, d["pair"]))
     if d["pair"] and (d["gap"] is None or d["per_via"]["ground"] < 2):
@@ -3350,18 +3330,8 @@ def _caps_table(fan_path, t):
                        "ground via)" % fan_path)
     if d["rings"] not in ("cost", "ban"):
         raise FanError("%s: [caps] rings = %r (\"cost\" or \"ban\")" % (fan_path, d["rings"]))
-    if d["backoff"] is None:                                 # issue 186: the default by the placing model's objective
-        d["backoff"] = "local" if d["solve"] == "count" else "overlap"
-    if d["backoff"] not in ("overlap", "path", "local"):
-        raise FanError("%s: [caps] backoff = %r (\"overlap\" or \"path\")" % (fan_path, d["backoff"]))
     if not isinstance(d["culprits"], int) or isinstance(d["culprits"], bool) or d["culprits"] < 1:
         raise FanError("%s: [caps] culprits = %r (an integer >= 1)" % (fan_path, d["culprits"]))
-    if d["solve"] not in ("one", "count"):
-        raise FanError("%s: [caps] solve = %r (\"one\" or \"count\")" % (fan_path, d["solve"]))
-    if d["backoff"] in ("path", "local") and d["solve"] != "count":
-        raise FanError("%s: [caps] backoff = \"path\" needs solve = \"count\" (the placing model with parts held)" % fan_path)
-    if d["diagonal"] is not None and d["backoff"] not in ("path", "local"):     # issue 220
-        raise FanError("%s: [caps] diagonal needs solve = \"count\" and backoff \"local\" or \"path\"" % fan_path)
     d["_written"] = sorted(t)
     return d
 

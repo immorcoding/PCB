@@ -46,7 +46,6 @@ layers = ["L4"]
 FAN = """[solve]
 time = 30
 [caps]
-solve = "count"
 [bga.U1]
 layers = ["L1", "L4"]
 outward = false

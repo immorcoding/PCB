@@ -44,6 +44,7 @@ def main():
         def loop(P, B, share, limit, C, placed0, pinfo0, **st):
             box["after"] = len(st["chosen"])
             box["rec"] = [{k: r.get(k) for k in ("R", "round", "parts", "high_left", "rows")} for r in (getattr(B, "_one_more", None) or [])]
+            box["record"] = model.one_more_record(getattr(B, "_one_more", None))     # issue 259: the product's form
             return o_loop(P, B, share, limit, C, placed0, pinfo0, **st)
         model._one_more, model._caps_loop, model.assign = om, loop, assign
         try:
@@ -53,7 +54,10 @@ def main():
                 model.solve_bga(P, B, P.share["mode"], float(P.solve["time"]), False)
         finally:
             model._one_more, model._caps_loop, model.assign = o_om, o_loop, o_assign
-        out[mode] = {"before": box.get("before"), "after": box.get("after"), "tries": len(box.get("rec") or [])}
+        rc = box.get("record") or {}
+        out[mode] = {"before": box.get("before"), "after": box.get("after"), "tries": len(box.get("rec") or []),
+                     "record": {"rounds": rc.get("rounds"), "kept": rc.get("kept"), "gained": len(rc.get("gained") or []),
+                                "why": [a["why"] for a in rc.get("asked") or []]}}
     print(json.dumps(out))
 
 

@@ -68,7 +68,7 @@ BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = %s' % json.dumps(["VA",
 
 
 def fan(solve, weight=""):
-    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\n'
+    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\n'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.track]]\nnets = ["VS"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n%s'
             '[[bga.U1.track]]\nnets = %s\nlayers = ["L4"]\nwidth = 0.2\n'

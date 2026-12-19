@@ -33,7 +33,7 @@ PARTS = {"C1": ("0201", "VA", "GND"), "R1": ("0201", "RZ", "GND")}
 
 
 def fan(solve=""):
-    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\nsolve = "count"\n'
+    return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\n'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[bga.U1.via_only]]\nnets = ["RZ"]\n'
             '[[bga.U1.track]]\nnets = ["VS"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n'
