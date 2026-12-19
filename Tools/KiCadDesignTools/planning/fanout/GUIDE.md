@@ -4,9 +4,9 @@
 
 状态：定稿草案（[#242](https://github.com/immorcoding/PCB/issues/242)）。键名、缺省值、日志原文按 8a7fce1 核对过；8a7fce1 在分支 `tools/252-more-vias` 和 `integration/fanout-tools` 上，还没合进 `main`。每个键的完整含义在 `data.py` 开头，逐项历史在 `Tools/KiCadDesignTools/README.md`，踩过的坑在 `docs/tools.md`（K 编号）。
 
-读者是从零开始的 agent。照第 5 节的参考设置起步，按 [GUIDE-keys.md](GUIDE-keys.md#judge) 判断要改的键，出了问题查第 6 节。
+读者是从零开始的 agent。照第 5 节的参考设置起步（新板子按第 5.1 节的步骤），按 [GUIDE-keys.md](GUIDE-keys.md#judge) 判断要改的键，出了问题查第 6 节。
 
-**仅供参考**：本指南的用时、节点速率、内存数字都在一台电脑上测得，换机器会变；只作量级参考，不作承诺或阈值。那台电脑：Ryzen 7 8745H、8 核，睿频关闭，负载突变时硬复位过，重任务低优先级、每个只用 4 个逻辑核（第 9 节）。求解器的时限是名义秒：节点上限让结果可重复，墙钟时间随机器变。球数、器件数、过孔数、占比是结果，不是性能数字。
+**仅供参考**：本指南的用时、节点速率、内存数字都在一台电脑上测得，换机器会变；只作量级参考，不作承诺或阈值。那台电脑：Ryzen 7 8745H、8 核，睿频关闭，负载突变时硬复位过，重任务低优先级、每个只用 4 个逻辑核（第 9 节）。`limit = "seconds"` 时求解的时限是墙钟秒；`limit = "nodes"` 时是名义秒，节点上限让结果可重复，墙钟时间随机器变。球数、器件数、过孔数、占比是结果，不是性能数字。
 
 ## 0. 词表
 
@@ -37,6 +37,8 @@
 | 代价求解 | 球数钉住后求最少过孔、最少用贵层的求解（least） |
 | 窗口 | `small_window` 一步：按区域重解尽量档小电源 |
 | 0.2 占比 | 小电源在球区内宽度 ≥ 0.2 mm 的长度 ÷ 小电源在球区内的总长 |
+| 求解类 | 一次求解的类名（如 `parts.count`、`least`；第 1 级加 `l1.`），速率表按它取速率 |
+| 速率表 | `data.NODE_RATE`：每个求解类的节点 / 秒，在 RK3568 上量的；`limit = "nodes"` 时把秒数换成节点上限；0 = 这一类不解 |
 | 名义秒 | `limit = "nodes"` 时预算读的虚拟钟秒数 |
 | 墙钟秒 | 实际经过的秒数 |
 | 证明 | 求解器的上界等于解（产物和日志里的 proven） |
@@ -119,7 +121,7 @@
 <a id="reference-settings"></a>
 ## 5. 参考设置
 
-8a7fce1 的代码缺省和下面的参考设置还不一样（例如代码缺省 `levels = "two"`、`limit = "seconds"`、`small_window_hold = true`）；#259 会把缺省改成参考设置，在那之前**必须**把下面整块抄进 `fan.toml`，不得省掉任何一行。
+8a7fce1 的代码缺省和下面的参考设置还不一样（例如代码缺省 `levels = "two"`、`small_window_hold = true`）；#259 会把缺省改成参考设置，在那之前**必须**把下面整块抄进 `fan.toml`。行尾标 `[按板子]` 的行按注释判断，其余行不得省掉。
 
 ```toml
 [solve]
@@ -130,21 +132,22 @@ levels = "three"
 level1 = "site"
 lanes = "choose"
 unit_nodes = "hard"
-limit = "nodes"
+limit = "seconds"      # [按板子] 新板子必须 "seconds"。J4–J8、F 写 "nodes"：只因速率表是在 RK3568 上量的（第 5.1 节）
 least_at_limit = "use"
 unknown = "go"
-plane_move = "all"
+plane_move = "all"     # [按板子] 只在有背面器件（[[bga.<ref>.cap]]）的板子上写；没有就删掉这一行（#263）
 lanes_back = "count"
 small_window = "C"
 small_window_hold = false
 small_window_frozen = true
 small_window_lines = true
-# 下面三行按板子判断（GUIDE-keys.md），值是 J4–J8 副本写的
+# [按板子] 下面三行的值是 J4–J8 副本写的，那里是名义秒（limit = "nodes"）；"seconds" 时是墙钟秒；新板子的值：无数据
 time = 360
 cap_time = 90
 route_time = 300
+# 不写 node_rate（只在 limit = "nodes" 时读，GUIDE-keys.md）
 
-[caps]
+[caps]                 # 只在有 [[bga.<ref>.cap]] 时起作用
 more_vias = true
 one_more = true
 corner_rows = false
@@ -156,9 +159,25 @@ fill = "last"
 # fill = true
 ```
 
-来源：RK3568 副本的整跑 J4–J8；J8 是这组设置在 8a7fce1 上的一次不中断整跑（[实测记录](GUIDE-records.md#runs)）。每一行的含义和为什么在 [GUIDE-keys.md](GUIDE-keys.md#reference)。
+来源：RK3568 副本的整跑 J4–J8；J8 是这组设置在 8a7fce1 上的一次不中断整跑（[实测记录](GUIDE-records.md#runs)）。和 J4–J8、F 的差别只有 `limit` 一行（它们是 `"nodes"`）。每一行的含义和为什么在 [GUIDE-keys.md](GUIDE-keys.md#reference)；`limit`、`plane_move`、`time` 等三行在 [按板子判断](GUIDE-keys.md#judge)。
 
-已验证范围：RK3568 副本 J4–J8，和板子分支上的正式整跑 F（8a7fce1，标签 `stage4-verF`，产物与 J8 相同）。这几次用的 `fan_plan.toml` 都**不是** `planning.fanout.plan` 直接写出的：手删了 14 个预留孔位（93 → 79；判据：这 14 个单独拿掉、一起拿掉，都不降低本路电源的宽度）。[#261](https://github.com/immorcoding/PCB/issues/261) 让规划工具自己做，做完后 F 用工具写出的文件重跑。工具直接写出的规划文件配这组设置：未验证。别的芯片：未验证。
+已验证范围：RK3568 副本 J4–J8，和板子分支上的正式整跑 F（8a7fce1，标签 `stage4-verF`，产物与 J8 相同），都是 `limit = "nodes"`；这一块配 `limit = "seconds"` 的整跑：未验证。这几次用的 `fan_plan.toml` 都**不是** `planning.fanout.plan` 直接写出的：手删了 14 个预留孔位（93 → 79）；这 14 个是在一份做完的分配上量出来的（被占后本路电源的宽度不降），规划工具在分配之前没有这份数据，重复不了（K351，[实测记录](GUIDE-records.md#runs)）。规划工具写出的规划文件配这组设置：试跑中，未验证（[#261](https://github.com/immorcoding/PCB/issues/261)）。别的芯片：未验证。
+
+<a id="new-board"></a>
+### 5.1 新板子的步骤
+
+“新板子”= RK3568 副本以外的任何板子。都在副本上做。
+
+1. 准备数据（第 3 节），跑 `planning.fanout.plan`。8a7fce1 的规划工具有一个已知缺陷：一条走廊的预留可能关掉旁边的线上孔位，读回后有球没有孔位（K350；修复在分支 `tools/261-plan-release`，未合并）。
+2. 把上面的块抄进 `fan.toml`：`limit = "seconds"`，不写 `node_rate`；没有背面器件就删掉 `plane_move` 一行。
+3. 大板子先做计时试跑（[拆分判断](GUIDE-keys.md#split)）。
+4. 跑 `assign`、`geometry`，按第 7 节的顺序看结果。另外读这几处，判断结果是否可能随机器负载变：
+   - `fan_assign.txt` 的 `三级求解（[solve] levels = "three"）：` 段，每级一行 `… s，N 次求解（K 次撞时限），最大模型 V 变量 / C 约束`；K > 0 的级可能不可重复；
+   - 产物 `bga.<ref>.levels`（每级 `at_limit`、`largest`）；
+   - 标准输出 `low-priority balls a / b (bound c, proven|not proven; …)`。
+5. K 都是 0：没有求解撞时限，留在 `"seconds"`。各步的总预算（如 `route_time`、退让）仍读墙钟：产物 `route_cut` 非空、或 `capacitors.not` 里有 `why` 为 `"time"` 时，那一步也可能随负载变。整跑两次是否逐字相同：未验证。
+6. K > 0 且需要可重复：现在没有办法。`"nodes"` 要有本板、本机量的速率，而标定工具还没有（[#262](https://github.com/immorcoding/PCB/issues/262)），手工量法没有验证过。所以继续用 `"seconds"`，在报告里写明哪一级撞了时限、结果可能随负载变。不得写 `limit = "nodes"` 去借 RK3568 的表（不写 `node_rate` 就是借它）：速率 0 的类在别的板子上整类不解，器件可能一颗都不摆（[速率表](GUIDE-keys.md#rate-table)）。
+7. 若已经写了 `"nodes"` 而出现第 6 节“器件为 0 或明显偏少”那一行的现象，改回 `"seconds"` 重跑。
 
 `[caps]`（`part_gap`、`per_via` 等）、`[cost]`、`[[plane]]` 的其余键是板子数据和权重，不在参考设置里；RK3568 J4–J8 写的值列在 [板子取值](GUIDE-keys.md#board-values)。参考设置没写的 `[solve]` 键（`seed`、`threads`、`prove`、`engine`、`small_window_thin` 等），J4–J8 副本要么没写、要么写的就是代码缺省。
 
@@ -168,11 +187,15 @@ fill = "last"
 
 | 现象 | 判据（原文或字段） | 先查 | 依据 |
 |---|---|---|---|
+| **结果不对或不可重复** | | | |
+| 器件为 0 或明显偏少，摆位的求解很快结束 | `capacitors.not` 里 `why` 为 `"time"`、`text` 为 `a free position was left (the placing model stopped at its limit)`；`fan_assign.log` 里求解步 `"status": 1`、`"seconds": 0.0`、没有 `objective`，或 `"message": "node limit 0"` | [`limit`](GUIDE-keys.md#key-limit) 改 `"seconds"`；[速率表](GUIDE-keys.md#rate-table)（0 = 不解） | `CLEANUP-259.md` Batch 1b（分支 `tools/259-cleanup`） |
+| 两次运行结果不同 | `limit = "seconds"` 且 `fan_assign.txt` 三级求解行 `（K 次撞时限）` 的 K > 0（产物 `levels.<n>.at_limit`）；`limit = "nodes"` 时产物 `limit.safety` 非空 | [`limit`](GUIDE-keys.md#key-limit)；第 5.1 节第 6 步；机器是否被别的作业占着 | K339 |
 | **球出不来** | | | |
 | 低优先级球少一两个、没证明 | `low-priority balls a / b (bound c, not proven; …)`；`  CHECK <ref>: the low-priority level stopped at its time limit: …` | [`time`](GUIDE-keys.md#key-time)（看重试 `RETRY` 后是否证到）；[`unknown`](GUIDE-keys.md#key-unknown) | K340 |
 | 前一步说能出，路径一步丢 | 产物 `path_rounds` 非空 | [`unit_nodes = "hard"`](GUIDE-keys.md#key-unit-nodes)；不要先加时间 | K288、K340 |
 | 低优先级球被尽量档线带挡住 | 进度行 `lanes put back: <线带> full (R3 round), R 3: no (status …)`；`fan_assign.txt` 的线带段 | [`lanes_back = "count"`](GUIDE-keys.md#key-lanes-back)；[`lanes = "choose"`](GUIDE-keys.md#key-lanes) | K343、K345、K349 |
 | 退让撤了器件，第 3 级球却全出 | `capacitors.not` 里 `why` 为 `"ball"`、`text` 为 `given way to ball X` | [`plane_move = "all"`](GUIDE-keys.md#key-plane-move) | K349 |
+| 没有背面器件的板子上差分对被拆开 | 差分对记录有 `fail`、`not one unit: room`，而 `fan.toml` 写了 `plane_move` | 删掉 [`plane_move`](GUIDE-keys.md#key-plane-move) | #263 |
 | 第 3 级用旧的平面过孔集不够 | 进度行 `low-priority level: N out with the back-off count's moved plane vias (M), the count had K: every plane via free` | 正常回退，不改键；这一批会变慢 | K349 |
 | 退让前的计数没有结果 | `  CHECK <ref>: the low-priority count before the parts found nothing in its time ([solve] unknown = "go"): …` | [`cap_time`](GUIDE-keys.md#key-cap-time)、[`time`](GUIDE-keys.md#key-time) | issue 228 |
 | 差分对不同出 | `  pair <名> (…): …` | `[pairs] join`、`uncoupled`（板子数据） | issue 222 |
@@ -186,7 +209,6 @@ fill = "last"
 | **太慢** | | | |
 | 某一级特别久 | `第 N 级 … s，K 次求解（J 次撞时限），最大模型 V 变量` | [拆分判断](GUIDE-keys.md#split)；根节点不受节点上限约束 | K339 |
 | 第 3 级慢 | 进度行出现 `… every plane via free` | 正常回退的代价；J2（全部平面过孔放开）第 3 级两个多小时，所以现在先只放开挪动最少的那些（[`plane_move`](GUIDE-keys.md#key-plane-move)） | K349 |
-| 两次结果不一样 | 产物 `limit.safety` 非空，或没写 `limit = "nodes"` | [`limit = "nodes"`](GUIDE-keys.md#key-limit)；机器是否被别的作业占着 | K339 |
 | `one_more` 很久 | 进度行 `one more: R r round k, …` 的条数 | 上限估算：3 个半径 × 最多 3 轮 × 300 名义秒 = 2700 名义秒，另加每个找到的解一次严格计数（[`one_more`](GUIDE-keys.md#key-one-more)） | 8a7fce1 代码 |
 | 路径一步久 | 跟踪行 `clock route_time: spent` | [`route_time`](GUIDE-keys.md#key-route-time) | issue 196 |
 | **几何或检查发现** | | | |
@@ -213,6 +235,8 @@ fill = "last"
 - 这一步正常会有的：悬空线头、没接平面的地孔、器件之间未连接。
 - DRC 前先重新填充（`kicad-cli pcb drc --refill-zones`）：画的一步写了垫块的铺铜区，不填充时多报悬空过孔（J8：768 条 / 未连接 310，填充后 759 / 309）。
 - 产物 `capacitors.totals.pad_gap_min` 把豁免的同网共孔焊盘对也算进去：F 报 0.175 mm，不算豁免的最小值是 0.300 mm（[#259](https://github.com/immorcoding/PCB/issues/259) 拆成两个数）。拿它和 `[caps] part_gap` 比之前先分清。
+
+- #264、#265、#266 合并以后（现在都未合并）：`fan_geom.json` 多 `bent`（L1 网格到格外过孔的连线）和 `small_line`（小电源的微调和细段，`small_line.thin` 里 `class` 为 `"A"` 的应为空），读法在 [GUIDE-keys.md 第 4 节](GUIDE-keys.md#geometry-fixed)；最短线段系数改由 `place.toml [rule_areas] min_seg_k` 定（[`min_seg_k`](GUIDE-keys.md#key-min-seg-k)）。
 
 参考量级：RK3568 的 J8、F 两行（[实测记录](GUIDE-records.md#runs)）。
 
