@@ -168,6 +168,11 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    (geometry._link_bend) on hand-made paths. On the board (mesh264): the three balls reach their own vias in the
    fan-out check, no `corner`, `exception`, `lattice` or `hole_track` item; DRC without clearance, hole, short,
    crossing, short-segment or angle findings.
+18. Issue 265 (thin265.py has the array and the end points by hand): a small supply's line inside its own channel at
+   the width the small level laid: a step beside one via that the thin run kept on the line moves, with the rest of the
+   straight, to where its class width fits, one jog of a 45 degree piece as long as it is wide; widen_small's 0.01 mm
+   grid on a segment it leaves at one width; widen_small at the width step's margin (two small supplies exactly
+   `beside` apart).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -1093,10 +1098,16 @@ def mesh264(root, bad):
     return "; ".join(said)
 
 
+def thin265(root, bad):
+    """Issue 265: thin265.py's cases (the product, widen_small)."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import thin265 as t265
+    return t265.run(root, bad)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181, mesh264)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181, mesh264, thin265)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
