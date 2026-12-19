@@ -21,7 +21,9 @@ The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, v
 Expected: the 5 pairs found (names A, DC, UD, W, RC), each on one layer of its class and by one side, none on L4; the
 ring-1 / 2 pairs on L1 without vias, units, the pitch reached inside the field's edge, the ring-1 lead started off its
 pad; the W pair's two vias on adjacent sites on L6; nothing between any two; class a drawn at 0.104, b at 0.1146.
-`behind` (issue 228, its own array): see behind(). `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
+`behind` (issue 228, its own array): see behind(). `move263` (issue 263): the same array with plane_move = "all", no
+parts: way a the key-off product; way b (every plane via free) every pair a unit, no moved via on a site the pair
+units keep free; without that constraint one there; the split pair's sentence with moved vias named. `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
 on a list of names (_P / _N, P / N, DP / DM, P_IN / N_IN, nets that only look like halves).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -168,6 +170,100 @@ def behind(root, bad, info):
         bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
 
 
+def _plain(v):
+    """A product less its timings (seconds, the solves' tallies), for comparing two runs."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items() if k not in ("seconds", "nominal", "solve_seconds")}
+    return [_plain(x) for x in v] if isinstance(v, list) else v
+
+
+def _run_with(d, worker):
+    """assign.run with another solver worker module (move263.py: way b), the product's U1, the log's U1."""
+    import json
+    keep = assign.WORKER
+    assign.WORKER = worker
+    try:
+        code, prod, problems = assign.run(d, quiet=True)
+    finally:
+        assign.WORKER = keep
+    return code, prod["bga"]["U1"], problems, json.load(open(os.path.join(d, "fan_assign.log"), encoding="utf-8"))["U1"]
+
+
+def _on_keep(B, U, L):
+    """Issue 263: the plane vias level 3 moved onto a site the high-priority level's pair units kept free (the passes'
+    unit_keep less the sites that held a via in that level's result). -> [[ball, from, to, P ball]]."""
+    at = ((U["solve"].get("low") or {}).get("room") or {}).get("at") or {}
+    moved = {n: v for n, v in at.items() if v[0] != v[1]}
+    held = {tuple(v[0]) for v in moved.values()} | {tuple((r.get("via") or {}).get("site") or ()) for n, r in U["balls"].items()
+                                                    if n not in moved and B.balls[n].kind != "low"}
+    keep = {}
+    for p_ in L["passes"]:
+        for s_, own in ((p_.get("assign") or {}).get("unit_keep") or {}).get("sites", []):
+            if tuple(s_) not in held:
+                keep[tuple(s_)] = own
+    return sorted([n, a_, b_, keep[tuple(b_)]] for n, (a_, b_) in moved.items() if tuple(b_) in keep)
+
+
+def move263(root, U0, bad, info):
+    """Issue 263: the main array with [solve] plane_move = "all", no parts (no back-off, no list of plane vias to move).
+    Before: every GND via free in level 3 at no cost (on tools/259-cleanup 24 moved and RC split, on 8a7fce1 27 moved
+    and W split for "room"; exit 1 either way): W's unit lost its way north (B4's via to (4, 2)); the level's model
+    still counted it a unit (its flows take a zig-zag that turns back), the paths found the U-turn and split it.
+    (a) way a (model.PLANE_NEED_LIST, the default): no list, no move: the key-off product. (b) way b (move263.py: every
+    plane via free) with the constraint (model._unit_ban: no moved plane via on a site the high-priority level's pair
+    units keep free): exit 0, every pair a unit, no moved via on such a site. (c) the same without the constraint
+    (move263_noban.py): a moved via on such a site (the constraint is what holds (b)). Then the report sentence of a
+    pair split after level 3 moved plane vias (product.pair_moved / pair_split_text on the product's own records, a
+    moved via made up): not "几何上不可能", the moved via named."""
+    import json
+    from Tools.KiCadDesignTools.planning.fanout import product
+    d = syn.folder(root, "pairs_move", ROWS, FAN.replace("[solve]\n", '[solve]\nplane_move = "all"\n', 1), {},
+                   BOARD % '["A*", "DC*", "W*"]')
+    code, prod, problems = assign.run(d, quiet=True)
+    U = prod["bga"]["U1"]
+    pr = {r["pair"]: r for r in U["pairs"]}
+    rc = pr.get("RC", {})
+    same = json.dumps(_plain(U), sort_keys=True, default=str) == json.dumps(_plain(U0), sort_keys=True, default=str)
+    info.append("move263 (a): exit %d, RC unit %s (%s), low %s, same product as without the key %s" % (
+        code, rc.get("unit"), rc.get("why"), (U["solve"].get("low") or {}).get("out"), same))
+    if code != 0 or problems or not rc.get("unit"):
+        bad.append("move263 (a): exit %d %s, RC %s" % (code, problems[:3], {k: rc.get(k) for k in ("unit", "why", "fail")}))
+    if not same:
+        a, b = _plain(U0), _plain(U)
+        diff = sorted(k for k in set(a) | set(b) if json.dumps(a.get(k), sort_keys=True, default=str) != json.dumps(b.get(k), sort_keys=True, default=str))
+        bad.append("move263 (a): the product differs from the key-off one in %s" % diff)
+    P = data.load(d)
+    B = P.bgas["U1"]
+    for tag, worker in (("b", "Tools.KiCadDesignTools.tests.fanout_pairs.move263"),
+                        ("c", "Tools.KiCadDesignTools.tests.fanout_pairs.move263_noban")):
+        d_ = syn.folder(root, "pairs_move_" + tag, ROWS, FAN.replace("[solve]\n", '[solve]\nplane_move = "all"\n', 1), {},
+                        BOARD % '["A*", "DC*", "W*"]')
+        code_, U_, problems_, L_ = _run_with(d_, worker)
+        at = ((U_["solve"].get("low") or {}).get("room") or {}).get("at") or {}
+        split = sorted(r["pair"] for r in U_["pairs"] if not r["unit"])
+        hit = _on_keep(B, U_, L_)
+        info.append("move263 (%s): exit %d, pairs split %s, plane vias moved %d, on a kept site %s" % (
+            tag, code_, split, sum(1 for v in at.values() if v[0] != v[1]), hit))
+        if tag == "b" and (code_ != 0 or problems_ or split or hit or not any(v[0] != v[1] for v in at.values())):
+            bad.append("move263 (b): exit %d %s, split %s, on kept sites %s" % (code_, problems_[:3], split, hit))
+        if tag == "c" and not hit:
+            bad.append("move263 (c): no moved via on a kept site without the constraint (exit %d, split %s)" % (code_, split))
+    # the sentence: RC's record as if split for "room" after level 3 moved D7's via next to it
+    P = data.load(d)
+    B = P.bgas["U1"]
+    r_ = dict(rc, unit=False, why="room", meet=None)
+    product.pair_moved(B, [r_], {"D7": [[7, 4], [6, 3]], "A1": [[0, 0], [0, 0]], "K10": [[9, 9], [10, 10]]})
+    txt = product.pair_split_text(r_)
+    info.append("move263: sentence %s" % txt)
+    if "几何上不可能" in txt or "D7" not in txt or "A1" in txt or r_.get("moved_count") != 2 or \
+            [m[0] for m in r_.get("moved") or []] != ["D7", "K10"]:
+        bad.append("move263 sentence: %s %s" % (txt, r_.get("moved")))
+    r0 = dict(rc, unit=False, why="room", meet=None)
+    product.pair_moved(B, [r0], {})
+    if "几何上不可能" not in product.pair_split_text(r0) or "moved" in r0:
+        bad.append("move263 sentence without moves: %s" % product.pair_split_text(r0))
+
+
 def guard232(bad, info):
     """Issue 232 (K323): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
     through core.heavy). Expected: once: the pair out on other sites than the first, a kept path round, no guard;
@@ -308,6 +404,7 @@ def main():
                 widths.setdefault(t["ball"], set()).update(t["w"])
         if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
+        move263(root, U, bad, info)                          # issue 263
         behind(root, bad, info)                              # issue 228
         guard232(bad, info)                                  # issue 232 (K323)
         nodes246(bad, info)                                  # issue 246 (K340)

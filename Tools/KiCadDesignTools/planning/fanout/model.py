@@ -468,6 +468,9 @@ BACK_R = (3.0, 5.0)     # issue 252 (lanes_back): a lane's question frees what l
 BACK_PASS = 3600.0      # issue 252 ([solve] lanes_back = "count"): the lanes put back: all its rounds (nominal s)
 BACK_GROUP = 5          # ... lanes whose regions are apart asked together, at most this many
 MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
+PLANE_NEED_LIST = True  # issue 263 (way a): without the back-off's list (B._plane_moved) level 3 and its own strict
+                        # count move no plane via under plane_move = "all"; False (way b): every plane via free there
+                        # (as issue 252 had it). Both measured for the user's choice
 HARD_MIN = 30.0         # issue 186: solves with at least this limit run in a child process (a few seconds to start)
 
 
@@ -3080,6 +3083,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(mm_ + leave, 0.0, 0.0)
 
     nodes_on = not (fixed or {}).get("pre")                  # issue 246 (K340; issue 259: always)
+    uflow = {}                                               # issue 263: {layer: {unit key: edges}}, for unit_keep
 
     def unit_keys(U):
         keys = sorted({k for k, _ in U["src"]}) if U else []
@@ -3122,6 +3126,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 src[key] += terms
             fpad, _, arrive = _flows(M, B, pad, classes + keys, src, top_cap, w, specs=specs, weight=wts, integer=integ, use=U["use"],
                                      rows=pad_rows)
+            uflow[pad] = {k: fpad[k] for k in keys if k in fpad}
             if nodes_on:                                      # issue 246 (K340): no track through a lone way's node
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, pad, U, fpad, src)
             for n, terms in U["at"].items():
@@ -3284,6 +3289,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             f, _, _ = _flows(M, B, L, classes + keys + wkeys, src, in_cap, w, specs={**specs, **wspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
                              use=U["use"], rows=rows)
+            uflow[L] = {k: f[k] for k in keys if k in f}     # issue 263
             if nodes_on:                                      # issue 246 (K340)
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, L, U, f, src)
         elif wkeys:
@@ -3403,6 +3409,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
             if n in F and n not in free_:
                 pin(var, site_of(n) == s)
+        ban_ = fixed.get("unit_ban")                         # issue 263: a moving plane via keeps off the sites the
+        if ban_:                                             # earlier level's pair units keep free (_unit_ban)
+            for (n, s), var in list(a.items()) + list(ap.items()):
+                if n in ban_["balls"] and n in free_ and s != site_of(n) and _unit_banned(B, ban_, n, s):
+                    M.ub[var] = 0.0
         for n, var in t.items():
             if n in F:
                 pin(var, layer_of(n) == pad)
@@ -3594,6 +3605,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if units:                                                # issue 160: the pairs that leave as one unit
         info["coupled"] = sorted([p, q] for p, q in soft + hard
                                  if sum(x[var] for U in units.values() for var in U["mm"].get((p, q), {}).values()) > 0.5)
+        if P.solve.get("plane_move") == "all":               # issue 263: what those units take (_unit_keep, _unit_ban)
+            info["unit_keep"] = _unit_keep(B, units, uflow, x, info["coupled"])
     movers = sum(1 for n, r in raw.items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
     info["out"] = movers
     if "bound" in info:                                      # no solution has more balls out than this
@@ -4572,6 +4585,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
     B._fix1 = None                                                # issue 243: level 1's balls
+    B._unit_keep = None                                           # issue 263: the pair units' sites (_unit_keep)
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
@@ -4586,6 +4600,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t1, i1 = time.time(), len(SOLVES)                    # issue 243: level 1, then level 2 with it fixed
         raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
         B._fix1 = {"balls": {n: raw1.get(n) for n in one}, "mode": "site"}      # (issue 259: level1 = "site" only)
+        B._unit_keep = (rec1.get("assign") or {}).get("unit_keep")     # issue 263: level 1's units for the back-off
         levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
@@ -5640,9 +5655,15 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         move.setdefault(n, s)
     for n in more:                                           # ... and those at a low-priority ball the first try left
         move.setdefault(n, list(raw[n]["site"]))
+    narrow_ = set(move)
     move = _plane_move(P, B, raw, move, level3=True)         # issue 252: [solve] plane_move = "all"
     if move:
         fixed["move"] = set(move)
+    if P.solve.get("plane_move") == "all":                   # issue 263: the high-priority level's pair units keep their
+        B._unit_keep = (rec.get("assign") or {}).get("unit_keep")      # sites free of the plane vias the key frees (its
+        ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)  # own strict count below too)
+        if ban_:
+            fixed["unit_ban"] = ban_
     # issue 251 (lanes = "choose"): the best-effort lanes are choices of this count (full, thin, released)
     ind = None
     fix0 = getattr(B, "_small", None)
@@ -5692,6 +5713,9 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
             B._plane_full = True
             move = _plane_move(P, B, raw, move, level3=True)
             fixed["move"] = set(move)
+            ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)     # issue 263: under the constraint
+            if ban_:
+                fixed["unit_ban"] = ban_
             raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
         if floor is not None and raw2 is None:
             fixed.pop("low_floor"), fixed.pop("lanes_only", None)
@@ -5745,6 +5769,9 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
             B._plane_full = True
             move = _plane_move(P, B, raw, move, level3=True)
             fixed["move"] = set(move)
+            ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)     # issue 263: under the constraint
+            if ban_:
+                fixed["unit_ban"] = ban_
             raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
             if raw4 is not None and (raw2 is None or n_out(raw4) >= n_out(raw2)):
                 raw2, info = raw4, info4
@@ -6047,6 +6074,89 @@ def _pair_room(B, raw):
     return out
 
 
+def _unit_keep(B, units, uflow, x, coupled):
+    """Issue 263: what a pair the solution x leaves as a unit (coupled) takes on each layer, as the strips' rule has it
+    (route's cap, assign's in_cap / top_cap, flank_vias): its lone ways and its unit flow's strips and nodes. -> {"sites":
+    {site: P ball}, the via sites that would close or narrow one of them (an inner layer: the strips' flank sites, the
+    corridor midpoints standing in for a flank, an empty position's site on a node, a line site that closes a strip;
+    the pad layer: the nodes (the corner sites), the midpoints standing in for a pad, a line site that closes a strip
+    or node), "pad_edges", "pad_nodes": the pad-layer strips and nodes (a dog-bone to an empty position or a midpoint
+    crosses or passes them: data.empty_cross, data.bone_fx)}; JSON-safe lists."""
+    pad = B.pad_layer
+    mine = {p for p, q in coupled}
+    lfx = getattr(B, "line_fx", None) or {}
+    sites, pe, pn = {}, set(), set()
+    for L, U in units.items():
+        pair_of = {b: pq for pq in U["mm"] for b in pq}
+        strips, nodes = {}, {}
+        for (b, _k), ways in U["ap"].items():
+            pq = pair_of.get(b)
+            if pq is None or pq[0] not in mine:
+                continue
+            for v, path in ways:
+                if x[v] > 0.5:
+                    for n_ in path:
+                        nodes.setdefault(tuple(n_), pq[0])
+                    for a_, c_ in zip(path, path[1:]):
+                        strips.setdefault((min(tuple(a_), tuple(c_)), max(tuple(a_), tuple(c_))), pq[0])
+        for k, edges in (uflow.get(L) or {}).items():
+            own = k[2] if len(k) == 3 else None              # (PAIR_FLOW "class": the class's units together)
+            if own is not None and own not in mine:
+                continue
+            for (a_, c_), (f1, f2) in edges.items():
+                if x[f1] + x[f2] > 0.5:
+                    e = (min(a_, c_), max(a_, c_))
+                    strips.setdefault(e, own or "unit")
+                    nodes.setdefault(a_, own or "unit"), nodes.setdefault(c_, own or "unit")
+        for e, p in strips.items():
+            st = data.stand_list(B, L, e) or [[], []]
+            for m in st[0] + st[1]:
+                sites.setdefault(tuple(m), p)
+            if L == pad:
+                pe.add(e)
+            else:
+                for s_ in B.flank(L, *e)[0]:
+                    sites.setdefault(tuple(s_), p)
+        for n_, p in nodes.items():
+            if L == pad:
+                sites.setdefault(tuple(n_), p)
+                pn.add(tuple(n_))
+            else:
+                sites.setdefault((n_[0], n_[1], 0), p)
+        for m, fx in lfx.items():                            # a line site's via closes strips (issue 226)
+            hit = fx["pad_closed"] if L == pad else fx["in_closed"]
+            p = next((strips[tuple(e)] for e in hit if tuple(e) in strips), None)
+            if p is not None:
+                sites.setdefault(tuple(m), p)
+    return {"sites": sorted([list(s_), p] for s_, p in sites.items()), "pad_edges": sorted(list(map(list, e)) for e in pe),
+            "pad_nodes": sorted(list(n_) for n_ in pn)}
+
+
+def _unit_ban(P, B, keep, raw, balls):
+    """Issue 263: the constraint of plane_move = "all": a plane via the key frees (balls: not those the narrow room of
+    _low_room, _pair_room, _need_room, _low_more frees, as before the key) takes no site the earlier level's pairs left
+    as units keep free (keep: that level's assign info "unit_keep"; the sites that held a via in raw, the result the
+    moves start from, are not kept free and stay open). None without the key, the record or such a ball. -> {"balls",
+    "sites": {site: P ball}, "pad_edges", "pad_nodes"} for assign's fixed["unit_ban"]."""
+    if P.solve.get("plane_move") != "all" or not keep or not balls:
+        return None
+    held = {tuple(r["site"]) for r in raw.values() if r and r.get("site")}
+    return {"balls": set(balls), "sites": {tuple(s_): p for s_, p in keep["sites"] if tuple(s_) not in held},
+            "pad_edges": {(tuple(e[0]), tuple(e[1])) for e in keep["pad_edges"]}, "pad_nodes": {tuple(n_) for n_ in keep["pad_nodes"]}}
+
+
+def _unit_banned(B, ban, n, s):
+    """Issue 263: may plane ball n not move its via to site s (_unit_ban): the site itself, or a dog-bone to an empty
+    position or a midpoint that crosses a kept pad-layer strip or passes a kept node."""
+    if tuple(s) in ban["sites"]:
+        return True
+    if len(s) == 3 and (tuple(s) in B.empty_sites or tuple(s) in (getattr(B, "mid_sites", None) or {})):
+        e_, n_ = data.bone_fx(B, n, tuple(s))
+        return any((min(tuple(a_), tuple(c_)), max(tuple(a_), tuple(c_))) in ban["pad_edges"] for a_, c_ in e_) or \
+            any(tuple(q) in ban["pad_nodes"] for q in n_)
+    return False
+
+
 def _need_room(B, raw):
     """Issue 228: a low-priority ball that must leave by a via (B._via_need) and whose corners hold the high-priority level's plane
     vias (RK3568: M24's two sites, one of them L24's ground via): those [[plane]] / plane balls may move to another site
@@ -6076,6 +6186,8 @@ def _plane_move(P, B, raw, move, level3=False):
         return move
     move = dict(move)
     narrow = getattr(B, "_plane_moved", None)                # issue 252: level 3 first with the vias the back-off's last
+    if level3 and narrow is None and PLANE_NEED_LIST:        # issue 263 (way a): no back-off list, no plane via moved
+        return move
     if level3 and narrow is not None and not getattr(B, "_plane_full", False):    # count moved (low_batch falls back)
         for n in sorted(narrow):
             r = raw.get(n) or {}
@@ -7065,7 +7177,17 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             mv = dict(mv)                                    # plane vias at a low-priority ball's or pair's corners), so
             for n, s_ in list(_low_room(P, B, raw_high, lows)[0].items()) + list(_pair_room(B, raw_high).items()):
                 mv.setdefault(n, s_)                         # that a part moves only for a ball level 3 cannot get out
-        mv = _plane_move(P, B, raw_high, mv)                 # issue 252: [solve] plane_move = "all"
+        # issue 252: [solve] plane_move = "all". Issue 263 (way a, PLANE_NEED_LIST): level 3's own strict count
+        # (lanes_back, stage "level 3") is level 3, its assignment is taken there: without the back-off's list
+        # (B._plane_moved) the key does nothing in it (no plane via freed beyond the corners below, no fewest-moved solve)
+        key = P.solve.get("plane_move") == "all" and not (
+            PLANE_NEED_LIST and stage == "level 3" and getattr(B, "_plane_moved", None) is None)
+        if key:
+            narrow_ = set(mv)
+            mv = _plane_move(P, B, raw_high, mv)
+            ban_ = _unit_ban(P, B, getattr(B, "_unit_keep", None), raw_high, set(mv) - narrow_)    # issue 263: the
+            if ban_:                                                  # earlier level's pair units' sites (B._unit_keep)
+                fixed["unit_ban"] = ban_
         if stage == "level 3":                               # issue 252 (lanes_back): level 3's own freedom too, the
             at_ = {}                                         # plane vias on any low-priority ball's corners (its second
             for n, r in raw_high.items():                    # batch, _low_more, and the restore pass have them)
@@ -7098,7 +7220,7 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
             B._count_ref = {"out": n_out(raw2), "raw": {n: raw2.get(n) for n in set(lows) | set(mv or ())},   # same high result
                             "high": _high_key(B, raw_high), "placed": set(placed), "move": dict(mv or {}),
                             "strict": not pre, "coupled": []}
-        if P.solve.get("plane_move") == "all" and stat["proven"] and n_out(raw2) == len(lows):
+        if key and stat["proven"] and n_out(raw2) == len(lows):
             # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
             # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
             fixed_m = dict(fixed, low_floor=n_out(raw2), min_move=True)

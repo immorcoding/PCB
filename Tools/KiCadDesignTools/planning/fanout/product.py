@@ -588,6 +588,38 @@ WHY = {"left": "没出去", "group": "两根不在同一线组", "join": "join �
        "far": "会合点都要单独走超过 [pairs] uncoupled（几何上不可能）", "budget": "路径一步的时间（route_time）用完，没问"}
 
 
+PAIR_MOVED_NAMES = 6    # issue 263: a split pair's sentence names at most this many of level 3's moved plane vias
+
+
+def pair_moved(B, recs, at):
+    """Issue 263: a pair split for a reason the text calls geometric ("room", "join", "far") while level 3 moved plane
+    vias (`at`: level 3's room record {ball: [from, to]}) is not shown as impossible: the record gets "moved" (the
+    moved vias nearest the pair first, [ball, from, to], at most PAIR_MOVED_NAMES) and "moved_count" (all of them);
+    whether the pair would come out with them on their first sites is not asked."""
+    mv = [(n, a, b) for n, (a, b) in sorted((at or {}).items()) if list(a) != list(b)]
+    if not mv:
+        return recs
+    for r in recs:
+        if r.get("unit") or r.get("why") not in ("room", "join", "far"):
+            continue
+        cs = [tuple(s) for n in r["balls"] for s in B.balls[n].corners()]
+        near = lambda s: min(max(abs(s[0] - c[0]), abs(s[1] - c[1])) for c in cs)
+        order = sorted(mv, key=lambda m: (min(near(m[1]), near(m[2])), len(m[0]), m[0]))
+        r["moved"] = [[n, list(a), list(b)] for n, a, b in order[:PAIR_MOVED_NAMES]]
+        r["moved_count"] = len(mv)
+    return recs
+
+
+def pair_split_text(r):
+    """The report's words for a split pair (WHY), issue 263: with level 3's moved plane vias named instead of "几何上
+    不可能" (pair_moved)."""
+    w = WHY[r["why"]]
+    if r.get("moved"):
+        w = w.split("（")[0] + "（第 3 级挪了 %d 个平面过孔，近的：%s；过孔留在原位时是否可能没有问）" % (
+            r["moved_count"], "、".join("%s %s→%s" % (n, a, b) for n, a, b in r["moved"]))
+    return "拆开出：" + w + ("（%s）" % "、".join(r["for"]) if r.get("for") else "")
+
+
 THIN_WHY = {"room": "这些过孔位下没有宽线出到规则区边的路", "ball": "走宽线就有别的球（含低优先级球）出不来", "time": "路径求解到时间上限",
             "cost": "宽线的路有，代价选了细线", "count": "分配用的是计数解（没有宽线）",
             "cell": "宽线要过的格子几何步画不开", "cross": "宽线排出来会和别的线交叉",       # issue 178
@@ -1045,6 +1077,7 @@ def _build_bga(P, B, R):
         D["corridors"] = recs
     if B.pairs:                                              # issue 160
         D["pairs"] = pair_records(B, balls, units, set(by_site), [list(pq) for pq in R.get("crossed", [])], R.get("split_why"))
+        pair_moved(B, D["pairs"], ((R.get("low") or {}).get("room") or {}).get("at"))     # issue 263
         totals["pairs_unit"] = sum(1 for r in D["pairs"] if r["unit"])
         if getattr(B, "pair_cls", None):                     # issue 222: per class and what fails
             pr_ = D["pairs"]
@@ -2329,7 +2362,7 @@ def report(P, prod, problems=()):
                 w("  %s（%s / %s）：%s %s 边，%s；线头中心距 %s%s" % (
                     r["pair"], r["balls"][0], r["balls"][1], r["layer"] or "-", r["side"] or "-",
                     "会合点 %s，单独走 %d / %d 步，未并行约 %.2f / %.2f mm（估计）" % (r["meet"], r["alone"][0], r["alone"][1], *r["uncoupled"])
-                    if r["unit"] else "拆开出：" + WHY[r["why"]] + ("（%s）" % "、".join(r["for"]) if r.get("for") else ""),
+                    if r["unit"] else pair_split_text(r),
                     "%.4f" % r["pitch"] if r["pitch"] is not None else "-",
                     "，中间夹着 " + "、".join(r["between"]) if r["between"] else ""))
                 if "class" in r:                             # issue 222

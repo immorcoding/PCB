@@ -3,7 +3,8 @@
 A 5 x 5 array, GND all round a low-priority ball LX (C3) that may leave on L1 only; the high-priority result (by
 hand) puts the GND vias on the eight lattice points round LX's four corners, none of them a corner of LX: no plane via
 is in the count's present move set. Prints one JSON line: LX out of the low-priority count without the key and with
-plane_move = "all"."""
+plane_move = "all"; issue 263: way b (no list, every plane via free) with the sites the free moves took marked as a
+pair unit's way (assign info unit_keep): no plane via moves onto one of them."""
 import json, sys
 
 from Tools.KiCadDesignTools.planning.fanout import data, model
@@ -66,6 +67,28 @@ def main():
                 B.balls[n].kind = "nc"
         out[name] = {"out": sorted(n for n in lows if ((ctx["raw2"] or {}).get(n) or {}).get("layer")),
                      "floor": (ctx["info"] or {}).get("floor"), "taken": (ctx["info"] or {}).get("taken")}
+    # issue 263, the constraint: way b (model.PLANE_NEED_LIST False: no list, every plane via free), no count to hold.
+    # "free": LX out by moving GND vias; "ban": the same with the empty sites those moves took marked as a pair unit's
+    # way (as the high-priority level's assign info unit_keep has them): no plane via moves onto one of them
+    model.PLANE_NEED_LIST = False
+    B._plane_moved, B._plane_full, B._count_ref, B._plane_count_out = None, False, None, None
+    held = {tuple(s) for s in SITES.values()}
+    for name in ("free", "ban"):
+        rec_ = dict(rec, assign=dict(rec["assign"]))
+        if name == "ban":
+            rec_["assign"]["unit_keep"] = {"sites": [[s, "P"] for s in out["free"]["banned"]], "pad_edges": [], "pad_nodes": []}
+        for n in lows:
+            B.balls[n].kind = "low"
+        try:
+            _, ctx = model.low_batch(P, B, raw, rec_, kept, 60.0, finish=False)
+        finally:
+            for n in lows:
+                B.balls[n].kind = "nc"
+        r2 = ctx["raw2"] or {}
+        to = {n: r2[n]["site"] for n in SITES if (r2.get(n) or {}).get("site") and r2[n]["site"] != SITES[n]}
+        out[name] = {"out": sorted(n for n in lows if (r2.get(n) or {}).get("layer")), "to": to,
+                     "banned": sorted({tuple(s) for s in to.values()} - held), "ban": sorted((ctx["fixed"].get("unit_ban") or {}).get("sites", {}))}
+    model.PLANE_NEED_LIST = True
     print(json.dumps(out, default=str))
 
 
