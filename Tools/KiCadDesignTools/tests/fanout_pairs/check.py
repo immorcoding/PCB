@@ -266,6 +266,9 @@ def main():
         G = gp["bga"]["U1"]
         if code != 0 or problems:
             bad.append("assign exit %d %s" % (code, problems[:3]))
+        prog = os.path.join(d, "fan_assign.progress.log")       # issue 259: the worker's progress lines kept
+        if not os.path.isfile(prog) or not open(prog, encoding="utf-8").read().strip():
+            bad.append("no fan_assign.progress.log beside the products")
         if gc != 0 or G["problems"]:
             bad.append("geometry exit %d %s" % (gc, [p["text"] for p in G["problems"]][:4]))
         pr = {r["pair"]: r for r in U["pairs"]}
