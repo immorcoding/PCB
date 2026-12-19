@@ -2,7 +2,7 @@
 own channel at the width the small level laid, on a small array with an assignment written by hand (no solver). Pitch
 0.65, pads 0.30, the rule area BGA_MCU's values (track 0.09, clearance 0.09, via 0.30 / 0.15, hole to copper 0.2:
 a via keeps max(0.15 + 0.09, 0.075 + 0.2) = 0.275 from a track's edge), min_seg_k 1.0 (a piece at least as long as it
-is wide); [solve] small_first = "lanes" with issue 258's small_window_lines (the thin run). 8 x 3, ball (c, r) at
+is wide); [solve] small_first = "lanes" with small_window = "C" (issue 258's thin run comes with it since issue 259). 8 x 3, ball (c, r) at
 ((c - 3.5) x 0.65, (r - 1) x 0.65) mm, site (i, j) at ((i - 4) x 0.65, (j - 1.5) x 0.65).
 
           1     2     3     4     5     6     7     8
@@ -44,7 +44,7 @@ from Tools.KiCadDesignTools.planning.fanout import geometry
 from Tools.KiCadDesignTools.tests.fanout_geom import prefs
 
 ROWS = ["GND GND GND GND GND GND GND GND", "VS . . . . . . .", "GND GND GND GND GND GND GND GND"]
-TOP = '[solve]\nsmall_first = "lanes"\nsmall_window = "C"\nsmall_window_lines = true\n'
+TOP = '[solve]\nsmall_first = "lanes"\nsmall_window = "C"\n'
 TRACK = '[[bga.U1.track]]\nnets = ["VS"]\nlayers = ["L4"]\nwidth = %s\n'
 BOARD = prefs.BOARD.replace('nets = ["VA"]', 'nets = ["VS"]')
 PINS = {"A2": {"via": {"site": [2, 1]}}, "A3": {"via": {"site": [3, 1]}}, "A4": {"via": {"site": [4, 1]}},
