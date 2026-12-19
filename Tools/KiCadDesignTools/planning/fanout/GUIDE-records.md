@@ -190,7 +190,7 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [x] 第 4 段的正式整跑（#242，版本 F，板子分支）：2026-12-18 完成，结果与 J8 相同（[F](#run-f)）
 - [ ] 68d79e3 上整跑一次参考设置（J9 的两处缺陷 #268 修了之后没有整跑）；先改 F 的数据（[上面](#runs)：去掉 11 个删掉的键，`[[track]]` 条目 1、6 写 `own_via`，两个 `[[plane]]` 条目的 `own_via` 由用户定）
 - [ ] RK3568 每个电源、地网络有自己过孔的球数（#267 起按网络写 `own_via`，不写即每球一个）：厂商写大电源每球一个，官方板 VDD_CPU 只配得出 9 / 10、VCC_DDR 12 或 17 孔对 14 球（wiki BGA 扇出，main dace47d 的 2026-12-19 重数），F 补孔前 VCC_DDR 7 / 14 等；没有仿真。fan.toml 注释和 `DESIGN.md` 第 4 节仍写每球一个：待用户定（[GUIDE-data.md 第 4 节](GUIDE-data.md#vias)）
-- [ ] RK3568 的低优先级名单和 2026-12-19 的规则不一致：晶振 `XIN24M`、`XOUT24M` 在 `low` 里，`VDD_CPU_COM` 规则没点到（[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）；下次整跑前带给用户
+- [ ] RK3568 的低优先级名单和 2026-12-19 的规则不一致：晶振 `XIN24M`、`XOUT24M` 在 `low` 里（`VDD_CPU_COM` 是电源的反馈线，算高优先级，用户 2026-12-19）（[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）；下次整跑前带给用户
 - [ ] [#261](https://github.com/immorcoding/PCB/issues/261)：守卫缺陷（K350）和放开规则（K351）在分支 `tools/261-plan-release` 上，未合并（68d79e3 没有）；工具写出的规划（83 个预留）配参考设置的整跑：未验证（[第 1 节](#runs)）
 - [x] [#263](https://github.com/immorcoding/PCB/issues/263)：合进 68d79e3（挪出的平面过孔不得站在差分对单元留空的孔位上；没有退让名单时第 3 级不挪）；[GUIDE-keys.md 的 `plane_move`](GUIDE-keys.md#key-plane-move) 已改。RK3568 整跑：未做
 - [ ] [#262](https://github.com/immorcoding/PCB/issues/262)：为本板、本机量速率的标定工具；在那之前 RK3568 以外的板子只能 `limit = "seconds"`。另一条可以先做：有求解类因速率 0 被跳过时，产物和文字报告列出哪几类、各几次（现在只在 `fan_assign.log` 的求解步里看得到）
