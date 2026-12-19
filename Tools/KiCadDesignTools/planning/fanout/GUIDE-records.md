@@ -1,6 +1,6 @@
 # BGA 扇出求解器：实测记录、拆分估算的参照点、球区铜皮的试做、待补项
 
-本文件是实测记录（整跑 J4–J8、正式整跑 F、回归）、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项，估时间、换芯片、查某个数字的来历、做 GUIDE.md 第 8 节时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)；键的说明在 [GUIDE-keys.md](GUIDE-keys.md)。
+本文件是实测记录（整跑 J4–J8、正式整跑 F、回归）、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项，估时间、换芯片、查某个数字的来历、做 GUIDE.md 第 8 节时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)；键的说明在 [GUIDE-keys.md](GUIDE-keys.md)。下面的整跑都在 8a7fce1 上（#259、#263–#268 之前）；指南按 68d79e3 写，68d79e3 上没有整跑记录。
 
 <a id="runs"></a>
 ## 1. 实测记录
@@ -21,6 +21,7 @@
 | J7 | fced1c2，修复 8a7fce1 | 119 / 48 / 253 / 64 | 73.2 → 94.9 % | 136 → 180 | 6635（到崩溃）+ 最后一步重放 | 历史：`one_more` 第 1 轮保留 64；worker 在窗口一步崩溃（8a7fce1 修），最后一步重放；不是一次不中断的整跑，由 J8 确认 |
 | J8 | 8a7fce1 | 119 / 48 / 253 / 64 | 73.2 → 94.0 % | 136 → 181 | 7895（`assign`）+ 14（`geometry`） | 参考设置配 `limit = "nodes"`（与 J7 相同），一次不中断的整跑；详见下面 |
 | F | 8a7fce1（标签 `stage4-verF`） | 119 / 48 / 253 / 64 | 73.2 → 94.0 % | 136 → 181 | 8384（`assign`）+ 13（`geometry`） | 板子分支上的正式整跑，设置和输入与 J8 相同；结果与 J8 相同；详见下面 |
+| J9 | 9ae1270（`tools/261-plan-release` 的头：8a7fce1 加 #261） | — | — | — | — | `assign` 退出 3（只要过孔的球上的多出过孔，模型给、检查不认）、`geometry` 退出 1（VDD_NPU 让位块 0.28 < 0.35）；两处由 #268 修（K360）；球数等没有记在本指南的出处里 |
 
 ### J8（确认整跑）
 
@@ -59,7 +60,11 @@
 
 ### 回归
 
-8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。
+8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。#259 各批的回归记在 `CLEANUP-259.md` 的 Log。68d79e3 的全量回归：本指南没有核对。
+
+### F 的数据在 68d79e3 上
+
+用 68d79e3 的 `data.gone` 读 F 的 `core/fan.toml`（标签 `stage4-verF`）：11 处被拒，`[solve]` 的 `levels`、`level1`、`unit_nodes`、`least_at_limit`、`neck_by`、`small_window_hold`、`small_window_frozen`、`small_window_lines`，`[caps]` 的 `solve`、`best_effort`，`[geometry] fill`。去掉这些以后（按 `data._floors` 读代码得出，没有跑：`geo.json` 没有入库）：`[[track]]` 条目 1（V17、V18）、6（V10、V11）是 `join = "ball"` 而没写 `own_via`，退出 2；两个 `[[plane]]` 条目不写 `own_via` 即 `"all"`，F 的过孔数（补孔前 GND 136 对 209 球、VCC_DDR 7 对 14 球等）达不到；新规则下整跑的结果：没有跑过。
 
 ### 其它实测点
 
@@ -159,7 +164,7 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 <a id="redraws"></a>
 ## 4. F 的分配在副本上的重画（#264、#265、#266）
 
-**副本上重画，未合并，未整跑。** 三张票只改 `geometry`（和 #266 的规则数据），F 的分配产物不变，在副本上重画后比；三个分支依次叠加（`tools/264-mesh-joins` → `tools/265-thin-spots` → `tools/266-min-seg-k`），每行的“之后”包括前面的票。出处：K357、K358、K359（各分支的 `docs/tools.md`）、#266 正文，和仓库外工作目录 `temp/pcb-scratch/264-work/` 里的产物（`base_geom/`、`F/fan_geom_264.json`、`F/fan_geom_265.json`、`g266_keep164/`、`d266/rows_final.json`）。键和产物字段的读法在 [GUIDE-keys.md 第 4 节](GUIDE-keys.md#geometry-fixed)、[`min_seg_k`](GUIDE-keys.md#key-min-seg-k)。
+**副本上重画（合并前的分支），未整跑。** 三张票已合进 `integration/fanout-tools`（2563e53，68d79e3 含它们）。三张票只改 `geometry`（和 #266 的规则数据），F 的分配产物不变，在副本上重画后比；三个分支依次叠加（`tools/264-mesh-joins` → `tools/265-thin-spots` → `tools/266-min-seg-k`），每行的“之后”包括前面的票。出处：K357、K358、K359（各分支的 `docs/tools.md`）、#266 正文，和仓库外工作目录 `temp/pcb-scratch/264-work/` 里的产物（`base_geom/`、`F/fan_geom_264.json`、`F/fan_geom_265.json`、`g266_keep164/`、`d266/rows_final.json`）。键和产物字段的读法在 [GUIDE-keys.md 第 4 节](GUIDE-keys.md#geometry-fixed)、[`min_seg_k`](GUIDE-keys.md#key-min-seg-k)。
 
 | 票 | 量 | F | 之后 |
 |---|---|---|---|
@@ -183,10 +188,13 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 ## 5. 待补
 
 - [x] 第 4 段的正式整跑（#242，版本 F，板子分支）：2026-12-18 完成，结果与 J8 相同（[F](#run-f)）
-- [ ] [#261](https://github.com/immorcoding/PCB/issues/261)：守卫缺陷（K350）和放开规则（K351）在分支 `tools/261-plan-release` 上，未合并；工具写出的规划（83 个预留）配参考设置的整跑：试跑中，未验证（[第 1 节](#runs)）
-- [ ] [#263](https://github.com/immorcoding/PCB/issues/263)：`plane_move` 没有退让名单时放开全部平面过孔、不计代价；修法在另一分支上做，未合并；合并后改 [GUIDE-keys.md 的 `plane_move`](GUIDE-keys.md#key-plane-move) 的适用条件
-- [ ] [#262](https://github.com/immorcoding/PCB/issues/262)：为本板、本机量速率的标定工具（排在 #259 删完之后）；在那之前 RK3568 以外的板子只能 `limit = "seconds"`。另一条可以先做：有求解类因速率 0 被跳过时，产物和文字报告列出哪几类、各几次（现在只在 `fan_assign.log` 的求解步里看得到）
-- [ ] #264、#265、#266 合并，之后整跑一次（[第 4 节](#redraws)是副本上的重画）
+- [ ] 68d79e3 上整跑一次参考设置（J9 的两处缺陷 #268 修了之后没有整跑）；先改 F 的数据（[上面](#runs)：去掉 11 个删掉的键，`[[track]]` 条目 1、6 写 `own_via`，两个 `[[plane]]` 条目的 `own_via` 由用户定）
+- [ ] RK3568 每个电源、地网络有自己过孔的球数（#267 起按网络写 `own_via`，不写即每球一个）：厂商写大电源每球一个，官方板 VDD_CPU 只配得出 9 / 10、VCC_DDR 12 或 17 孔对 14 球（wiki BGA 扇出，main dace47d 的 2026-12-19 重数），F 补孔前 VCC_DDR 7 / 14 等；没有仿真。fan.toml 注释和 `DESIGN.md` 第 4 节仍写每球一个：待用户定（[GUIDE-data.md 第 4 节](GUIDE-data.md#vias)）
+- [ ] RK3568 的低优先级名单和 2026-12-19 的规则不一致：晶振 `XIN24M`、`XOUT24M` 在 `low` 里，`VDD_CPU_COM` 规则没点到（[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）；下次整跑前带给用户
+- [ ] [#261](https://github.com/immorcoding/PCB/issues/261)：守卫缺陷（K350）和放开规则（K351）在分支 `tools/261-plan-release` 上，未合并（68d79e3 没有）；工具写出的规划（83 个预留）配参考设置的整跑：未验证（[第 1 节](#runs)）
+- [x] [#263](https://github.com/immorcoding/PCB/issues/263)：合进 68d79e3（挪出的平面过孔不得站在差分对单元留空的孔位上；没有退让名单时第 3 级不挪）；[GUIDE-keys.md 的 `plane_move`](GUIDE-keys.md#key-plane-move) 已改。RK3568 整跑：未做
+- [ ] [#262](https://github.com/immorcoding/PCB/issues/262)：为本板、本机量速率的标定工具；在那之前 RK3568 以外的板子只能 `limit = "seconds"`。另一条可以先做：有求解类因速率 0 被跳过时，产物和文字报告列出哪几类、各几次（现在只在 `fan_assign.log` 的求解步里看得到）
+- [x] #264、#265、#266 合并（2563e53）；之后整跑一次：并入上面 68d79e3 的整跑
 - [ ] 三路 PMU 电源那一处：走廊正中的过孔上挪约 0.1 mm，下半边就能放两根 0.2 mm 的线；过孔位置的格点太粗，要动分配；不急（用户，#265 的评论）
 - [ ] [#260](https://github.com/immorcoding/PCB/issues/260)（已开、搁置）：重任务的并发数、核数、优先级做成可设置
 - [x] 球区铜皮：相邻领地之间的间隙在球区内取多少：0.2 mm（规格档 C“电源层块间的缝”一行，用户 2026-12-18，main 069f414）；RK3568 的 `DESIGN.md` 本板取值仍写 0.5 mm（未改）
@@ -195,12 +203,11 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 球区铜皮：构建入口没有这一步；没有工具给“本网络过孔 / 球连上几个”（试做用自己的脚本）
 - [ ] 球区铜皮：规划工具的间距模型（0.09 / 孔 0.2 mm，留 0.10 mm）和 KiCad 填充（0.127 mm，留 0.094–0.096 mm）对不上
 - [ ] 球区铜皮：只在副本上做过一次；板子本身的 `copper.sketch` 和板文件没改
-- [ ] #259（清点进行中）：删旧路径、缺省改成参考设置、预留焊盘内过孔的键、`capacitors.totals.pad_gap_min` 拆成两个数（豁免的同网共孔焊盘对 / 其余；F 0.175 / 0.300 mm）；改完后 GUIDE.md 第 5 节的块可以缩短，GUIDE-keys.md 第 7 节的“对照写法”跟着改
-- [ ] #259 合并后键表缩短：`CLEANUP-259.md` 第 13 节，第 1a–5 批删了 20 个键（`[solve]` 35 → 23、`[caps]` 44 → 38、`[geometry]` 3 → 2、`[cost]` 25 → 24；第 3b 批待定，还会删 `prune`、`diagonal`、`cap_diag`）；本指南的键表按 8a7fce1 写，合并时跟着改。`limit`、`node_rate` 留着（第 1b 批撤回）
+- [x] #259 第 1a–5 批合进 `integration/fanout-tools`：删了 20 个键和 5 个值（`data.GONE` 共 32 条，另 7 条是更早就拒绝的键和值），`pad_gap_min` 拆成两个数，`capacitors.one_more` 记录，`fan_assign.progress.log`，预留 `via_at`；缺省不改（参考设置块仍要整块写）；本指南的键表已按 68d79e3 改
+- [ ] #259 第 3b 批（删一步摆位模型、`prune`、`[caps] diagonal`，没有 `part_gap` 时报错）：估 10–14 小时，等用户答复（`CLEANUP-259.md`）
 - [ ] J4–J8 副本的完整 `fan.toml` 入库（[板子取值](GUIDE-keys.md#board-values)只抄了 `[caps]`、`[cost]`、`[[plane]]` 的值）
-- [ ] 一个既出产物又保存进度行的命令（现在 `assign` 成功时丢掉 worker 的 stderr；#259 第 4 批让 `assign` 把它写进 `fan_assign.progress.log`，未合并）
-- [ ] `one_more` 的记录进产物（现在只在进度行和 `capacitors.not` 里看得到）
+- [x] 一个既出产物又保存进度行的命令：`assign` 写 `fan_assign.progress.log`（#259 第 4 批）
+- [x] `one_more` 的记录进产物：`capacitors.one_more`（#259 第 3 批）
 - [ ] 大电源预留：按孔位留还是按宽度留，等测量结果
 - [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
-- [ ] 哪些接口算高优先级的通用清单：#234 留到以后（[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
-- [ ] RK3568 五路大电源补孔后的过孔数低于每球一个（VCC_DDR 12 / 14 等），fan.toml 注释和 `DESIGN.md` 第 4 节仍写每球一个：待用户定（[GUIDE-data.md 第 4 节](GUIDE-data.md#vias)）
+- [x] 哪些接口算高优先级：存储、晶振、电源（用户 2026-12-19，[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）

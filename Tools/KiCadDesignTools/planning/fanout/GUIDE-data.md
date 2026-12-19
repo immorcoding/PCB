@@ -1,8 +1,8 @@
 # BGA 扇出求解器：从一块板到 fan.toml，逐项怎么定
 
-本文件在一块新板子第一次准备扇出数据时从头读一遍，以后改哪一项数据就查哪一节。流程（哪一步跑什么命令、读什么、出什么）在 [GUIDE.md 第 2 节](GUIDE.md#flow)，数据写在哪的索引在 [GUIDE.md 第 3 节](GUIDE.md#data)；本文件讲每一项**怎么定**。词表和“必须 / 可以 / 不得”的意思同 [GUIDE.md 第 0 节](GUIDE.md)。设置块（`[solve]`、`[caps]` 的四个参考键、`[geometry] fill`）不在这里，见 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)。
+本文件在一块新板子第一次准备扇出数据时从头读一遍，以后改哪一项数据就查哪一节。流程（哪一步跑什么命令、读什么、出什么）在 [GUIDE.md 第 2 节](GUIDE.md#flow)，数据写在哪的索引在 [GUIDE.md 第 3 节](GUIDE.md#data)；本文件讲每一项**怎么定**。词表和“必须 / 可以 / 不得”的意思同 [GUIDE.md 第 0 节](GUIDE.md)。设置块（`[solve]`、`[caps]` 的三个参考键、`[[plane]] fill`）不在这里，见 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)。
 
-键名、缺省值、报错原文按 8a7fce1 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`，下面简称 fan.toml），版本 F（标签 `stage4-verF`）。
+键名、缺省值、报错原文按 68d79e3 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`，下面简称 fan.toml），版本 F（标签 `stage4-verF`，工具 8a7fce1）。F 的 fan.toml 在 68d79e3 上被拒（写了 #259 删掉的键，`[[track]]` 的 `join = "ball"` 条目没写 `own_via`），下面每节写出要改的地方。
 
 每一节固定七部分：**问题**、**判据**（可以判定的规则：个数、有没有、某份文件的原话）、**依据去哪找**、**谁定**、**写成什么**、**RK3568 上是怎么定的**、**常见错法**。
 
@@ -19,15 +19,15 @@
 | [1](#bga) | 哪几颗 BGA、可用层、出边、焊盘层、过孔类型、规则区 | `fan.toml [bga.<ref>]` |
 | [2](#rules) | 规则值和几何值 | `place.toml [rule_areas]`；`fan.toml [bga.<ref>]` 的 `wide` 等、`[geometry] space` |
 | [3](#power) | 地和电源；大电源 / 小电源；每路的值 | `board.toml [power]`；`[[bga.<ref>.supply]]`、`[[bga.<ref>.track]]` |
-| [4](#vias) | 地和大电源的过孔 | `[[bga.<ref>.plane]]`、`[share]` |
+| [4](#vias) | 每个电源、地网络几个球有自己的过孔；地和大电源的过孔怎么连 | `[[bga.<ref>.plane]]`、`[[bga.<ref>.track]]` 的 `own_via`；`[share]` |
 | [5](#parts) | 背面器件 | `[[bga.<ref>.cap]]`、`[caps]` 的板子数据 |
 | [6](#groups) | 线组 | `[[group]]` |
 | [7](#pairs) | 差分对 | `board.toml [pairs]`、`[[pairs.class]]`、`[[pairs.group]]`；`fan.toml [pairs]` |
-| [8](#priority) | 高 / 低优先级 | `[bga.<ref>.low]`、`unconnected` |
+| [8](#priority) | 高 / 低优先级（存储、晶振、电源以外都低） | `[bga.<ref>.low]`、`unconnected` |
 | [9](#via-only) | 只要过孔的球、不用的球 | `[[bga.<ref>.via_only]]`、`unused` |
 | [10](#pins) | 人工指定：钉住项、通道、预留、块 | `[[pin]]`、`[[bga.<ref>.channel]]`、`[[bga.<ref>.reserve]]`、`[[bga.<ref>.block]]` |
 | [11](#reference) | 官方板对照 | `[reference.<ref>]` |
-| [12](#settings) | 设置块和权重 | `[solve]`、`[caps]`、`[cost]`、`[geometry]` |
+| [12](#settings) | 设置块和权重 | `[solve]`、`[caps]`、`[cost]` |
 | [13](#after) | 第一次运行之后：按缺什么改数据 | — |
 | [清单](#checklist) | 每项一行：定了吗 / 写在哪 / 依据 | — |
 
@@ -58,7 +58,8 @@
   - `layers` 写了非信号层：`assign` 退出 2，`layers [...] are not signal layers of board.toml (...)`。
   - 球不在同一层：退出 2，`the balls are not on one copper layer (...)`。
   - BGA 没有被规则区盖住、各区取值又不同：退出 2，`no rule area of the geometry holds the balls of <ref> ... place the part in its rule area first`。
-  - 写了 `width`、`clearance`、`via_size`（issue 130 之前的键）：退出 2，指到 `place.toml [rule_areas]`。
+  - 写了 `width`、`clearance`、`via_size`（issue 130 之前的键）：退出 2（`data.GONE`），指到 `place.toml [rule_areas]`。
+  - 写了 `via_at = "pad"`（盘中孔）：退出 2，还不支持（#259 预留）。
   - 出边给少了：产物 `left` 有球。RK3568 的颗粒只给朝 SoC 的一边时，U2 字节组 0 只从东出少 5 根、只从南出少 1 根（`OPEN.md` #56，`out/stage4c/u2try/`），所以那两个线组给两边。
 
 <a id="rules"></a>
@@ -68,7 +69,7 @@
 - **判据**：
   - 区内值（线宽范围、过孔、间距）：规格档的区内值；这块板批了例外（RUL-5，`DESIGN.md` 第 7 节）就写在 `place.toml [rule_areas] areas` 那个区的条目上（`width = [最小, 最大]`、`via = [外径, 孔径]`、`clearance`），不写的项用规格档的值（规格档 C 的“每个规则区各自的取值”）。改了必须重跑 `make_project`（构建的 `project` 一步）重写规则文件。`fan.toml` 不得写这些值。
   - 孔到铜：规格档（C：0.2 mm）；`bga_dump` 写进 `geo.json` 的 `rules.hole_clr`。
-  - 最短线段：8a7fce1 固定为 1.0 × 线宽（`data.MIN_SEG_K`）；改成 `place.toml [rule_areas] min_seg_k` 的做法在未合并的分支上（[GUIDE-keys.md](GUIDE-keys.md#key-min-seg-k)）。
+  - 最短线段：`place.toml [rule_areas] min_seg_k` × 线宽，不写 = 规格档缺省 0.7（#266，用户 2026-12-19；[GUIDE-keys.md](GUIDE-keys.md#key-min-seg-k)）。只在板子规则要求别的系数时写，改了重跑 `make_project`。
   - `fan.toml` 的几何值：`wide` 必须在区内 [最小, 最大] 之间；`bone`、`tie` 不得小于最小；`track_min` 在范围内且不大于 `wide`；`pair_width` 可以低于最小（规则文件必须放得下它，报告会提）。每个值必须有出处：官方板实测、厂商指南、决定票。
 - **依据去哪找**：规格档 `docs/rule-profiles/C-bga-065.md`（球距计算表、RK3568 一节、规则区的写法）；`DESIGN.md` 第 7 节（例外）、第 8 节（本板取值）；wiki [BGA 扇出](../../../../docs/wiki/bga-fanout.md) 的官方板：SoC 球区里的线、过孔和铜一节（线宽、间距、差分对中心距）；wiki [板厂工艺能力](../../../../docs/wiki/fab-capability.md)。
 - **谁定**：区内值和例外归用户（RUL-5：例外要批，扩大规则区要重新批）。`fan.toml` 的几何值：LLM 照官方板和厂商指南取，每行注释写出处；官方板没有对应数、要自己取数的，列给用户。
@@ -119,7 +120,7 @@
   - **地、电源网络**：`board.toml [power] ground` 是地网络；`[power] nets` 列出接到 BGA 电源球的全部供电网络（原理图）。反馈、采样一类的走线类网络不得列入（PWR-1）。列入的网络的球是平面网络球，除非 `[[track]]` 点了它的网络或球。
   - **大 / 小**：**没有成文的通用判据。** RK3568 用的两条依据（#52 结论表）：电源层只给官方板在电源层上有块的五路（wiki BGA 扇出的 L3 电源层一节：L3 在球区下分六块扇形，VCC_DDR、VDD_CPU、VDD_LOGIC、VDD_NPU、VDD_GPU 和地）；这五路也是厂商指南给了铜宽的五路（`DESIGN.md` 第 8 节“大电源铜宽”，HDG 3.2.2.5–3.2.2.9）。其余各路“球一个一个散开、互相围住，在球区内连不到板边”（#52），走线。新芯片照这两条列表给用户定；球数、电流只作参考列出，#52 没有拿它们作判据。
   - **大电源每路**：`exit` = 这路铜皮从哪几边离开球区，布局的事实（稳压器或供电从哪边来，`DESIGN.md` 第 4 节）。`neck` = 每个球经本路过孔到球区边的出路最窄宽度，验收值，缺省 0.6 mm。`gap` = 电源层上相邻领地之间的缝，缺省 0.2 mm。
-  - **小电源每个球**：`width`（档宽）= 官方板上这个球的线从过孔往外的宽度；`must = true` = 两块官方板都做到档宽的球（其余是尽量档）；`layers` = 官方板上这路走的层（可以含电源层）；`prefer` = 尽量档在分配里用的层（`must` 条目不得写）；`join` = 官方板上两个球并成一条线（`"ball"`：两个正交相邻的球共一个过孔；`"via"`：一个球的线接到另一个球的过孔）；`thin`、`exit_width`、`beside`、`settle`、`exit_from` 照官方板的细起始段、出口宽、并排间距（#188 量的，缺省值就是那次的结果）。
+  - **小电源每个球**：`width`（档宽）= 官方板上这个球的线从过孔往外的宽度；`must = true` = 两块官方板都做到档宽的球（其余是尽量档）；`layers` = 官方板上这路走的层（可以含电源层）；`prefer` = 尽量档在分配里用的层（`must` 条目不得写）；`join` = 官方板上两个球并成一条线（`"ball"`：两个正交相邻的球共一个过孔；`"via"`：一个球的线接到另一个球的过孔）；`thin`、`exit_width`、`beside`、`settle`、`exit_from` 照官方板的细起始段、出口宽、并排间距（#188 量的，缺省值就是那次的结果）；`own_via` = 这个条目的每个网络几个球要有自己的过孔（第 4 节；有 `join = "ball"` 的条目必须写）。
 - **依据去哪找**：原理图、`nets_<ref>.csv`（球 → 网络）；`DESIGN.md` 第 4 节（网络分类和电源铜皮、出边）、第 8 节（铜宽）；wiki [BGA 扇出](../../../../docs/wiki/bga-fanout.md)（L3 分块、18 路小电源线宽 0.2–0.4 mm、走的层）；wiki [RK3568 的 SoC 去耦](../../../../docs/wiki/rk3568-soc-decoupling.md)；规格档 C（缝宽）；#52、#188、#204。
 - **谁定**：
   - `[power]` 的网络：LLM 读原理图。
@@ -146,6 +147,13 @@
   layers = ["L4"]
   width = 0.4
   exit_width = 0.45
+  [[bga.U1.track]]
+  balls = ["V17", "V18"]
+  join = "ball"                      # 两球共一个过孔
+  own_via = 1                        # 必须写：2 个球、1 对并上 = 1（第 4 节）
+  must = true
+  layers = ["L4", "L3"]
+  width = 0.3
   [[bga.U1.track]]
   nets = ["VCCIO6"]
   layers = ["L4", "L3", "L6"]
@@ -181,48 +189,70 @@
     | 7 | MIPI_AVDD_0V9、MIPI_AVDD_1V8、VCCA1V8_IMAGE | 0.2 | — | L4、L3、L6 | L4、L3 | — |
     | 8 | 其余 15 个网络（按网络；前面按球点名的球除外） | 0.2 | — | L4、L3、L6 | L4 | — |
 
-    全部条目 `thin = [0.18, 0.15, 0.13]`、`exit_width = 0.45`。`layers` 加 L3、L6 是给窗口一步用的（issue 235 第 8 步），`prefer` 是分配用的层；MIPI、IMAGE 可以走 L3，照官方板（wiki BGA 扇出：LP4X 也走 L1、L6、L3，EVB1 L3 上 0.2–0.3）。逐球的档宽（0.3、0.4、0.25）wiki 里没有，只有 0.2–0.4 的范围：无出处（出处是 #188 引的板子分支 `out/stage4j/smallpwr/result.md`）。
+    全部条目 `thin = [0.18, 0.15, 0.13]`、`exit_width = 0.45`。`layers` 加 L3、L6 是给窗口一步用的（issue 235 第 8 步），`prefer` 是分配用的层；MIPI、IMAGE 可以走 L3，照官方板（wiki BGA 扇出：LP4X 也走 L1、L6、L3，EVB1 L3 上 0.2–0.3）。逐球的档宽（0.3、0.4、0.25）wiki 里没有，只有 0.2–0.4 的范围：无出处（出处是 #188 引的板子分支 `out/stage4j/smallpwr/result.md`）。条目 1、6 是 `join = "ball"`，F 没写 `own_via`；在 68d79e3 上必须写，各 1（两个球并一对；官方板 V10 + V11 共一个过孔，V17 + V18 共用两个过孔：wiki BGA 扇出，main dace47d 的 2026-12-19 重数）。
 - **常见错法**：
   - 大电源没写 `[[supply]]`、先扇出后补分区：RK3568 第一次就是这样，扇出后 L3 上大电源最宽通路只有 0.10 mm，回头补分区、改阶段顺序（#204 背景，#196）。
   - `[[supply]]` 的网络不是平面网络：`plan` 退出 2，`supply <net>: no ball of a plane net <net> (...)`。
   - `exit` 给了被别的电源挡住的边：`plan` 退出 1，列出这一路；`fan_plan.txt` 有每路按球、按过孔的出路。
   - 把反馈线列进 `[power] nets`：它变成平面网络球，只要过孔、没有线头。
   - `prefer` 写在 `must` 条目上：退出 2，`prefer belongs to a best-effort small supply's entry (...)`。`small_first` 下又写 `wide = "unit"`：退出 2。
-  - 8a7fce1 的规划工具：一条走廊的预留关掉旁边的线上孔位，有球没有孔位（K350，修复未合并）；看 `fan_plan.txt` 和 `assign` 的 `left`。
+  - `join = "ball"` 的条目没写 `own_via`：退出 2，`join = "ball" may put two of its balls on one via (…) … Write the count this entry asks for, per net: own_via = { … } with every join taken`。
+  - 68d79e3 的规划工具：一条走廊的预留关掉旁边的线上孔位，有球没有孔位（K350，修复在 `tools/261-plan-release`，未合并）；看 `fan_plan.txt` 和 `assign` 的 `left`。
 
 <a id="vias"></a>
-## 4. 地和大电源的过孔
+## 4. 每个电源、地网络的过孔
 
-- **问题**：每个平面网络在球区里要几个过孔、一个过孔最多接几个球、没有自己过孔的球怎么接、焊盘层上怎么连、最后补不补孔；两个电源球能不能共一个过孔。
-- **判据**：厂商指南的原话逐条对到键上：
-  - “每 N 个球至少 1 个过孔”是过孔数的下限。参考设置开了 `[caps] more_vias`，这时**不写 `ratio`**：不写 `ratio` 的条目不设下限，过孔数由求解和补孔定（用户 2026-12-16 定：过孔数不写死，规划时每个球接得到过孔就够，其余最后补，见 [GUIDE-keys.md 的 `fill`](GUIDE-keys.md#key-plane-fill)；K349）。下限改在结果上判：补孔后的过孔数和厂商指南的下限并列，低于下限是偏离厂商要求，必须列给用户（PROC-16）。
-  - “一个过孔最多接 K 个球”→ `per_via = K`；没有自己狗骨的球在焊盘层上一步连到有狗骨的同网络球 → `reach = 1`（要 `[bga.<ref>] tie`）。
+- **问题**：每个地、电源网络（大电源和小电源都算）有几个球必须有自己的过孔；一个过孔最多接几个球的狗骨；没有自己狗骨的球怎么接；焊盘层上怎么连；最后补不补孔；不在任何 `[[plane]]` 条目里的电源球能不能共一个过孔。
+- **判据**：
+  - “有自己的过孔”的定义，`data.OWN_TEXT` 原文：“a ball has a via of its own when it can be matched to a via that carries its assigned dog-bone and is credited to no other ball (two balls on one via count once; a part's more via and a fill via never count)”。即按网络数：带着被分配狗骨的不同过孔有几个，就有几个球有自己的过孔；两球同孔只算一个；器件的多出过孔、补的孔都不算。
+  - **每个地和电源网络都写这个数，按网络写，不写总数。** `[[plane]]` 条目（地、大电源）和 `[[track]]` 条目（小电源）都用 `own_via`：整数（条目里**每个**网络各要这么多，不得超过该网络的球数）、表 `{ 网络 = 数 }`（条目里的网络一个不漏、不多）、`"all"`（每个球，缺省）、`0`（不设下限，报告写明）。条目里各网络球数不同时写表。一个小电源网络分在几个 `[[track]]` 条目里时，各条目的数按各自的球相加。
+  - `ratio`（每个有自己过孔的球对应几个球）只在条目的每个网络都除得尽时接受；除不尽退出 2，工具不取整，报错列出每个网络的球数、该写的两个整数（能写成短小数时还有整除的 ratio）。照报错写整数的 `own_via`，不要去凑 `ratio`。`own_via` 和 `ratio` 不得同写。
+  - 数从哪来：最好的依据是厂商指南加仿真（每路的电流、压降、回流）。厂商指南写“每 N 球至少 1 孔”时换成每个网络的整数（如 ⌈209 / 1.5⌉ = 140）；只有官方板的数时照写并注明“官方板，未仿真”。**最保守的写法：只有地共用**——地按厂商的下限写数，大电源、小电源都写 `"all"`。
+  - `[[track]]` 条目有 `join = "ball"`（两个球共一个过孔）时必须写 `own_via`，否则退出 2；报错给出每一对都并上时的数（每并一对少一个）。`join = "via"`：每个球各有自己的过孔。
+  - `per_via` = 一个过孔最多接几个球的狗骨（缺省 1），同时管三件事：模型里每孔的狗骨数、几何一步 L1 网格从一个球到邻球过孔的半对角线、检查的 `per_via` 项。它**不**决定几个球有自己的过孔：一个孔不管接几个球都只算一次，所以 `own_via = "all"` 配 `per_via = 4` 是对的（每个球有自己的孔，网格仍可把邻球接到这些孔上）。
+  - 没有自己狗骨的球在焊盘层上一步连到有狗骨的同网络球 → `reach = 1`（要 `[bga.<ref>] tie`；`mesh = "lattice"` 时还要 `[cost] plane_via`）。
   - 焊盘层上同网络连成网（“井”字）→ `mesh = "lattice"`（官方板的 45° 网），`link = true`（穿空位的连线）；`thin` 列出放不下 `tie` 时试的窄线宽，大电源写 `false`（不比 `tie` 细）。
   - 最后补孔：每个平面条目写 `fill = true`（参考设置的一部分）。
-  - 两个电源球共一个过孔：厂商指南要求每球一个过孔时 `[share] mode = "never"`（`[share]` 不管 `[[plane]]` 条目里的网络）。
-- **依据去哪找**：wiki [BGA 扇出](../../../../docs/wiki/bga-fanout.md) 的电源球和地球的过孔一节（HDG p.172、p.175，HS p.23–29），官方板：SoC 球区里的线、过孔和铜一节；`DESIGN.md` 第 4 节的平面球过孔表。
-- **谁定**：LLM 照厂商指南写；补孔后低于厂商下限的，**用户**定接受还是改。
+  - `[share]` 只管不在任何 `[[plane]]` 条目里的平面网络球（它们每球一个过孔，`mode` 决定能不能两球共孔）；厂商要求每球一个时 `mode = "never"`。
+  - 在哪判：平面网络的数进摆位模型（每个自己的过孔按 0.5 计价、到要求的数为止，低于一个球的 1），主模型守住摆位模型达到的；小电源的数不进模型。分配后产物 `own_via` 每个网络给 `need`、`have`、`short`，`lacking` 列每个没有的球：`shares`（与谁同孔）、`tied`（连线接到谁）、`none`、`left`，和它在焊盘层上到最近过孔的路；`short` > 0 时 `assign` 退出 1。扇出检查的 `own_via` 项按板上的铜再判一次。
+- **依据去哪找**：wiki [BGA 扇出](../../../../docs/wiki/bga-fanout.md) 的电源球和地球的过孔一节（HDG p.172、p.175，HS p.23–29），官方板：SoC 球区里的线、过孔和铜一节（main dace47d 起有 2026-12-19 的重数：每个过孔接几个球）；wiki [RK3568 的 SoC 去耦](../../../../docs/wiki/rk3568-soc-decoupling.md)（HDG p.164–172）；`DESIGN.md` 第 4 节的平面球过孔表；仿真报告（有就附上）。
+- **谁定**：厂商指南（和仿真）给出的数，LLM 照写并在注释写出处。比厂商要求少的、拿官方板的数代替厂商要求的、地以外要共用的，**用户**定（PROC-16）；带去：每个网络的球数、厂商原话、官方板的数、有没有仿真。其余键 LLM 照厂商指南、官方板写。
 - **写成什么**：
 
   ```toml
   [[bga.U1.plane]]
   nets = ["GND"]
-  fill = true
+  own_via = 140                  # HDG p.175“每 1.5 个球至少 1 个过孔”：⌈209 / 1.5⌉ = 140
   per_via = 4
   reach = 1
   thin = [0.127, 0.1016]
   mesh = "lattice"
   link = true
-  # 不写 ratio（more_vias = true 时；下限在结果上判）
+  fill = true
+  [[bga.U1.plane]]
+  nets = ["VCC_DDR", "VDD_CPU"]
+  own_via = "all"                # HDG p.164–172 每球一个过孔（只有地共用）
+  per_via = 4
+  reach = 1
+  thin = false
+  mesh = "lattice"
+  link = true
+  fill = true
   [share]
   mode = "never"
   ```
 
 - **RK3568 上是怎么定的**：
-  - GND（209 球）：HDG p.175“每 1.5 个球至少 1 个过孔，尽量每球一个”，“井”字 10 mil（wiki）。写 `per_via = 4`、`reach = 1`、`thin = [0.127, 0.1016]`、`mesh = "lattice"`、`link = true`、`fill = true`，不写 `ratio`（版本 F 起；之前 `ratio = 1.18`）。结果：分配 136 个、补孔后 181 个，厂商下限 ⌈209 / 1.5⌉ = 140，官方 179 / 188（`review/stage4o/supply_table.md`）。“一孔至多 4 球”出自 `DESIGN.md` 第 4 节（引 HDG p.175 和官方板）；wiki 没有这句：无出处（wiki）。`thin` 的注释写“官方 0.0889–0.127”，wiki 没有：无出处。
-  - 五路大电源一个条目：`reach = 1`、`per_via = 4`、`thin = false`、`mesh = "lattice"`、`link = true`、`fill = true`，不写 `ratio`。依据：HDG p.172“VCC_DDR 球每球一个过孔”（wiki），其余四路 HDG p.164–172（`DESIGN.md` 第 4 节）；官方板“大电源每球一个过孔”（wiki，SoC实测 2c）。**结果没到每球一个**：补孔前 → 后 VCC_DDR 7 → 12（14 球）、VDD_CPU 4 → 9（10）、VDD_LOGIC 7 → 7（10）、VDD_GPU 4 → 4（5）、VDD_NPU 2 → 4（5）（`supply_table.md`）。fan.toml 的注释和 `DESIGN.md` 第 4 节仍写“每球一个过孔”；这处偏离没有记成给用户的决定（见报告的矛盾一项）。
-  - `[share] mode = "never"`（HDG p.172、p.164–172；颗粒 HS p.24–26）。
+  - 版本 F（8a7fce1，#267 之前）的两个 `[[plane]]` 条目都没写 `ratio`（GND 之前写 `ratio = 1.18`）。那时开了 `more_vias` 的条目没有过孔下限；#267 认定这是缺陷（五路大电源的每球一孔被悄悄拿掉，README issue 267）。在 68d79e3 上同一份数据等于 `"all"`。
+  - GND（209 球）：HDG p.175“每 1.5 个球至少 1 个过孔，尽量每球一个”，“井”字 10 mil（wiki）；写 `per_via = 4`、`reach = 1`、`thin = [0.127, 0.1016]`、`mesh = "lattice"`、`link = true`、`fill = true`。F 的结果：分配 136 个过孔、补孔后 181 个，厂商下限 140，官方 179 / 188（`review/stage4o/supply_table.md`）。“一孔至多 4 球”：`DESIGN.md` 第 4 节（引 HDG p.175 和官方板）；官方板的地过孔接 1 / 2 / 3 / 4 个球的 LP4X 71 / 52 / 21 / 14 个、EVB1 77 / 58 / 27 / 14 个，没有接 5 个的（wiki BGA 扇出，main dace47d 的 2026-12-19 重数）。`thin` 的注释写“官方 0.0889–0.127”，wiki 只有信号线的 0.0889：无出处。
+  - 五路大电源一个条目：`reach = 1`、`per_via = 4`、`thin = false`、`mesh = "lattice"`、`link = true`、`fill = true`。厂商：每球一个过孔（HDG p.164–172，wiki RK3568 的 SoC 去耦）。官方板（2026-12-19 重数，更正了“每球一个过孔”）：过孔数 VDD_CPU 10 球 10 孔、VDD_LOGIC 10 / 10、VDD_GPU 5 / 5、VDD_NPU 5 / 5，VCC_DDR 14 球 LP4X 17 孔、EVB1 12 孔；这些是网格过孔，每个接 2–4 个球，按“每球配一个不同过孔”VDD_CPU 两块板都只配得出 9 个。F 的结果：补孔前 → 后 VCC_DDR 7 → 12、VDD_CPU 4 → 9、VDD_LOGIC 7 → 7、VDD_GPU 4 → 4、VDD_NPU 2 → 4（`supply_table.md`）。每个网络写多少：**待用户定**（厂商写每球一个，官方板没做到，F 差得更多；没有仿真）。
+  - 小电源：官方板 41 个球 40 个过孔，4 组两球共一个过孔（wiki，同上重数）；F 的 `join = "ball"` 两个条目要写 `own_via`（第 3 节），其余 `"all"`。
+  - `[share] mode = "never"`（HDG p.172、p.164–172；颗粒 HS p.24–26）：U2、U3 没有 `[[plane]]` 条目，它们的电源、地球每球一个过孔、不共用。
 - **常见错法**：
+  - 写一个总数（例如“电源一共 40 个”）：工具只有按网络的数；整数会被当成条目里每个网络各要这么多，超过球数时退出 2，`own_via = … for <网络>: it has N balls here (at most N, or "all")`。
+  - `ratio` 除不尽：退出 2，`… ratio = … asks each net for balls / ratio balls with a via of their own; for N of its nets that is not a whole number, and the tool does not round it (issue 267): … Write the counts instead, one per net: own_via = { … }`。
+  - `own_via` 和 `ratio` 同写：退出 2，`own_via and ratio: write one of the two (own_via, a count, is the clearer)`。表漏了网络：`own_via names …; the entry also holds …: give each net of the entry a count, "all" or 0`。
+  - 以为 `per_via`、`more_vias` 或补孔能凑够自己的过孔：都不算（定义见上）。
   - `mesh = true`（正交“井”字）而不是 `"lattice"`：RK3568 上地在 L1 上碎成 26–28 块（官方 14 / 15，`OPEN.md` #65、#73）。
   - `mesh` 写了而 `[bga.<ref>] tie` 没写：退出 2，`mesh = … joins balls on the pad layer: \`tie\` (their width) is missing`；`link` 没有 `mesh`：退出 2。
   - `reach` 大于 2：退出 2，`reach = … is not supported (at most 2)`。
@@ -241,9 +271,8 @@
 - **写成什么**：
 
   ```toml
-  [caps]                           # 板子数据（参考设置的四个键另见 GUIDE.md 第 5 节）
+  [caps]                           # 板子数据（参考设置的三个键另见 GUIDE.md 第 5 节）
   angles = [0, 90]
-  solve = "count"
   part_gap = 0.30
   per_via = { rail = 2, ground = 3 }
   per_via_free = { rail = 1, ground = 3 }
@@ -260,12 +289,13 @@
   - 封装：100 nF 0201，1 µF、4.7 µF 0402，10 µF、22 µF 0603，照参考原理图；阶段 2 核过官方板背面放得下（`DESIGN.md` 第 8 节“BGA 背面去耦的封装”）。
   - `part_gap = 0.30`：issue 232 收尾（r4 在 0.280 时有两处阻焊桥）。`body_gap` 不写（0.30）；外框 = 本体 + 0.15 mm（用户 2026-12-11，`OPEN.md` #83）。`body_gap` 注释里的“官方板 0.30；嘉立创表 0.15 / 0.18、指南 0.3”wiki 没有：无出处。结果 64 / 64，DRC `courtyards_overlap`、`solder_mask_bridge` 0（`OPEN.md` #81）。
   - `per_via = { rail = 2, ground = 3 }`：注释“官方板一个地过孔最多 3 颗”，wiki 没有：无出处。`reach_supply` / `reach_ground` 不写（代码缺省 0.8 / 1.3，代码注释“官方板的短线”，wiki 没有：无出处）。
-  - `clear = 5.2`（中心区的球不走 L6）、`angles = [0, 90]`、`weight = { "0603" = 2 }`、`cands_max = 120`、`rounds = 8`、`best_effort = "ban"`：值和 issue 在 fan.toml 注释里；`clear` 为什么是 5.2 没有记录。
+  - `clear = 5.2`（中心区的球不走 L6）、`angles = [0, 90]`、`weight = { "0603" = 2 }`、`cands_max = 120`、`rounds = 8`：值和 issue 在 fan.toml 注释里；`clear` 为什么是 5.2 没有记录。F 还写了 `solve = "count"`、`best_effort = "ban"`：#259 删掉，现在是固定做法，在 68d79e3 上要删掉这两行。
 - **常见错法**：
   - 器件在 `place.toml` 里有位置：拒绝。
   - 器件没有地焊盘又不回平面网络、不在板上、没有封装：退出 2，点名那颗。
   - 另一端是信号网络又没写 `signal = true`：不摆，`capacitors.not` 里 `why` 为 `"site"`。
   - 器件接在差分对或线组的网络上：不给它多出过孔，stderr `notice: [caps] more_vias: no more via on … (a pair or a [[group]] net)`。
+  - 指望器件的多出过孔算进电源球的 `own_via`：不算（第 4 节）。
   - 间距按焊盘铜 0.15、外框可叠：DRC `courtyards_overlap` 22、`solder_mask_bridge` 14（`OPEN.md` #81，版本 F 之前）。
   - 为了某几颗没摆上的器件单独放宽规则：不得（GUIDE.md 第 6 节末段）；换到“靠近封装”或换封装是板子事实，归用户。
 
@@ -345,36 +375,39 @@
   - 一对里一个高优先级、一个低优先级：退出 2，`pair …: … is a … ball, … a … one (fan.toml [bga.<ref>.low]): a pair is both or neither`。
   - 类的层和球能走的层没有交集：退出 2，`pair … : its balls may leave on …, its class … on …: no layer in common`。
   - 在 `fan.toml` 里声明差分对（`[[bga.<ref>.pair]]`）：退出 2，指到 `board.toml`。
-  - 没有背面器件的板子写了 `plane_move`：差分对被拆开（`not one unit: room`，#263；[GUIDE-keys.md](GUIDE-keys.md#key-plane-move)）。
+  - 第 3 级挪了平面过孔后差分对拆开：差分对记录有 `moved`、`moved_count`，报告点名挪过的过孔（#263 之后挪出的过孔已不得站在高优先级单元留空的孔位上；[GUIDE-keys.md](GUIDE-keys.md#key-plane-move)）。
 
 <a id="priority"></a>
 ## 8. 高优先级和低优先级
 
-- **问题**：哪些信号球先解（高优先级，第 1 级），哪些在器件和线带定了以后才解（低优先级，第 3 级）；没有网络的球怎么办。
+- **问题**：哪些球先解（高优先级：第 1 级的信号球、第 2 级的电源），哪些在器件和线带定了以后才解（低优先级，第 3 级）；没有网络的球怎么办。
 - **判据**：
-  - 为什么分：人工扇出也是先走要求最严的（存储、晶振等），再走其余的（用户 2026-12-12，#234）；三级的顺序是高优先级信号 → 电源和器件 → 低优先级信号（#243）。
-  - 哪些球低优先级：**没有成文判据。** #234 明确不定“哪些接口算高优先级”的通用清单（“存储、晶振等，以后再议”）。按 #234 的说法能判的只有：存储总线、晶振是高优先级的例子；其余由用户定。
-  - 写法：没写的信号球都是高优先级。`[bga.<ref>.low]` 用 `nets`（网络名或通配）、`netclasses`（板子的网络类）、`balls`（球名）点名；只收信号球。
+  - **规则**（用户 2026-12-19，推荐配置）：高优先级 = 存储接口 + 晶振 + 电源（地、大电源、小电源，连同它们的去耦器件）；其余全部低优先级。用户原话：“高优先级你可以去看存储和晶振，一般只推荐这两个高优先级，一般有了这两个就能点亮”；“电源也应该算是高优先级，这样基本统一”。
+  - 在工具里：第 1、2 级合起来是“高优先级”，第 3 级是“低优先级”。电源不用写：地、大电源、小电源的球和去耦器件接到的球都在第 2 级（`data.power_level`），`low` 也不收它们。要写的只有信号球：存储接口（数据、地址、命令、控制、时钟、DQS，接器件的 ZQ、VREF 等）和晶振（时钟输入、输出）的球不列，其余每个信号球都列进 `[bga.<ref>.low]`。
+  - 例外：别的接口要先解（对端器件很近、时序或等长要求严），由用户定，报告里写明理由。
+  - 为什么分级：人工扇出也是先走要求最严的（用户 2026-12-12，#234）；三级的顺序是高优先级信号 → 电源和器件 → 低优先级信号（#243）。
+  - 写法：没写的信号球都是高优先级。`[bga.<ref>.low]` 用 `nets`（网络名或通配）、`netclasses`（板子的网络类）、`balls`（球名）点名；只收信号球。一对差分对的两个球必须同级。
   - `unconnected`：没有网络的球。`"skip"`（缺省）= 不管；`"low"` = 每个当作一个低优先级球规划出路，不画。
-- **依据去哪找**：`DESIGN.md` 第 1 节（范围：哪些接口在这块板上接了）、第 2.3 节（没用到的球）；#234、#243；`nets_<ref>.csv`。
-- **谁定**：**用户**（GUIDE.md 第 3 节：“用户确认”）。带去：按接口列表（接口、网络数、球数、板上有没有对端器件、有没有时序或等长要求），建议的高 / 低划分，和“全高优先级”时的模型规模（[拆分判断](GUIDE-keys.md#split)）。
+- **依据去哪找**：`DESIGN.md` 第 1 节（范围：哪些接口在这块板上接了）、第 2.3 节（没用到的球）；原理图（哪些是存储接口、晶振）；`nets_<ref>.csv`；#234、#243。
+- **谁定**：LLM 按上面的规则列名单；规则以外的例外归**用户**。带去：按接口的表（接口、网络数、球数、高 / 低、板上有没有对端器件、有没有时序或等长要求），和全按规则时第 1 级的模型规模（[拆分判断](GUIDE-keys.md#split)）。
 - **写成什么**：
 
   ```toml
   [bga.U1]
   unconnected = "low"
-  [bga.U1.low]
+  [bga.U1.low]                     # 存储接口、晶振以外的全部信号球（用户 2026-12-19）
   nets = ["CIF_*", "HDMI_TX_*"]
   netclasses = ["SLOW_IO"]
   balls = ["A3"]
   ```
 
-- **RK3568 上是怎么定的**：高优先级 = 没列进 `low` 的信号球，119 个：DDR 信号 71、小电源 41、只要过孔的球 5、`VDD_CPU_COM`、`DDR_VREFOUT`（按 `nets_u1.csv` 数；产物把小电源和只要过孔的球也算进高优先级）。低优先级 = 253 个网络（`[bga.U1.low] nets` 逐个列出）：没用到的接口的球，每个一个以引脚名命名的单引脚网络（用户定每个球都要引出球区，#99、#205，`DESIGN.md` 第 2.3 节）。版本 F 之前它们是线组 `u1_spare`（`spare = true`）。`unconnected = "low"`，但已没有不带网络的球（全部起了名或列进 `unused`）。名单里有 `XIN24M`、`XOUT24M`：#234 把晶振举作先走的例子，两者没有对过；晶振还没加到板上（`OPEN.md` #46），加晶振时要用户重定。
+- **RK3568 上是怎么定的**：版本 F 早于这条规则。高优先级 = 没列进 `low` 的信号球加电源：产物数的 119 个是 DDR 信号 71、小电源 41、只要过孔的球 5、`VDD_CPU_COM`、`DDR_VREFOUT`（按 `nets_u1.csv` 数；地和大电源的球不在这个数里）。低优先级 = 253 个网络（`[bga.U1.low] nets` 逐个列出）：没用到的接口的球，每个一个以引脚名命名的单引脚网络（用户定每个球都要引出球区，#99、#205，`DESIGN.md` 第 2.3 节）。`unconnected = "low"`，但已没有不带网络的球（全部起了名或列进 `unused`）。和规则不一致的两处：名单里有晶振的 `XIN24M`、`XOUT24M`（按规则应移出 `low`；晶振还没加到板上，`OPEN.md` #46）；`VDD_CPU_COM`（VDD_CPU 的反馈线，信号球）规则没有点到，F 把它放在高优先级。两处都是板子数据，下次整跑前带给用户。
 - **常见错法**：
   - `low` 里的条目一个信号球也找不到、球名不存在、网络类不存在：退出 2，`finds no signal ball: …` / `… is no ball of …` / `… is no net class of …`。
   - 点了电源、地、小电源或只要过孔的球：退出 2，`… is a … ball, not a signal ball`。
-  - 用旧写法 `unconnected = "plan"` 或线组的 `spare`：退出 2，指到新键。
-  - 一对差分对拆在两级：见第 7 节。
+  - 把晶振放进 `low`，或把存储接口以外的接口留在高优先级而没有用户的例外：违反规则。
+  - 用旧写法 `unconnected = "plan"` 或线组的 `spare`：退出 2（`data.GONE`），指到新键。
+  - 一对差分对拆在两级：退出 2，见第 7 节。
 
 <a id="via-only"></a>
 ## 9. 只要过孔的球、不用的球
@@ -464,13 +497,13 @@
 <a id="settings"></a>
 ## 12. 设置块和权重
 
-- **问题**：`[solve]`、`[caps]` 的参考键、`[geometry] fill` 写什么；`[caps]` 其余的键和 `[cost]` 的权重写什么。
-- **判据**：设置块整块照 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)抄，标 `[按板子]` 的行按 [GUIDE-keys.md 第 2 节](GUIDE-keys.md#judge)判；新板子照 [GUIDE.md 第 5.1 节](GUIDE.md#new-board)（`limit = "seconds"`，没有背面器件删 `plane_move`）。`[caps]` 的板子数据见第 5 节。`[cost]` 的权重：**没有成文的取值判据**；RK3568 的值在 [GUIDE-keys.md 第 8 节](GUIDE-keys.md#board-values)，含义在 `data.py` 开头。
+- **问题**：`[solve]`、`[caps]` 的参考键、`[[plane]] fill` 写什么；`[caps]` 其余的键和 `[cost]` 的权重写什么。
+- **判据**：设置块整块照 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)抄，标 `[按板子]` 的行按 [GUIDE-keys.md 第 2 节](GUIDE-keys.md#judge)判；新板子照 [GUIDE.md 第 5.1 节](GUIDE.md#new-board)（`limit = "seconds"`；没有大电源不写 `plan`；没有背面器件时 `plane_move` 不起作用）。#259 删掉的键不得写（[GUIDE-keys.md](GUIDE-keys.md#gone)）。`[caps]` 的板子数据见第 5 节。`[cost]` 的权重：**没有成文的取值判据**；RK3568 的值在 [GUIDE-keys.md 第 8 节](GUIDE-keys.md#board-values)，含义在 `data.py` 开头。
 - **依据去哪找**：GUIDE.md 第 5 节、GUIDE-keys.md。
 - **谁定**：LLM。新板子的 `[cost]` 照抄 RK3568 的值时在报告里写明“照 RK3568，未在本板验证”。
 - **写成什么**：见 GUIDE.md 第 5 节。
-- **RK3568 上是怎么定的**：版本 F 用 J8 的设置（只差 `limit = "nodes"`）；`[cost]` 的值 fan.toml 注释逐行写了出处（issue 167、169 的试解 K124、K126、K130；`ring_out` issue 211 第 4 轮；`cap_share` issue 229）。
-- **常见错法**：见 GUIDE.md 第 6 节；键名写错：退出 2，`[solve] unknown key(s) [...]`。
+- **RK3568 上是怎么定的**：版本 F 用 J8 的设置（只差 `limit = "nodes"`；里面 11 个键 #259 删了，在 68d79e3 上要去掉）；`[cost]` 的值 fan.toml 注释逐行写了出处（issue 167、169 的试解 K124、K126、K130；`ring_out` issue 211 第 4 轮；`cap_share` issue 229）。
+- **常见错法**：见 GUIDE.md 第 6 节；键名写错：退出 2，`[solve] unknown key(s) [...]`；写了删掉的键：退出 2，`key(s) or value(s) of an old way, gone (issue 259; take them out): …`。
 
 <a id="after"></a>
 ## 13. 第一次运行之后：按缺什么改数据
@@ -481,11 +514,11 @@
 |---|---|---|---|
 | 高优先级球没出 | `assign` 的 `  left: …`；`fan_assign.txt` | 钉住项把它钉死在出不去的层或孔位（10）；线组的 `layers` / `sides` 太少（6、1）；规划后它没有孔位（`fan_plan.txt`，K350，3） | 要多给一层或一边（层用途、出边是板子事实） |
 | 低优先级球没出 | `low-priority balls a / b (bound c, …)` | 上界没证明的先当设置问题；证明了还少：它是否该是低优先级（8）、是否该 `unused`（9） | 改名单、少引出球：都归用户 |
-| 差分对拆开 | `  pair <名> (…): …`；差分对记录的 `fail` | 类的 `layers`（7）；线组的边（6）；钉住项只钉了一根（10）；没有背面器件却写了 `plane_move`（12） | 要改类的层或线宽 |
+| 差分对拆开 | `  pair <名> (…): …`；差分对记录的 `fail`（有 `moved` 时是第 3 级挪了平面过孔） | 类的 `layers`（7）；线组的边（6）；钉住项只钉了一根（10） | 要改类的层或线宽 |
 | 器件没摆上 | `capacitors.not` 的 `why`：`"site"` / `"room"` / `"ball"` / `"time"` | `"site"`：另一端是信号网络没写 `signal`、或在差分对 / 线组的网络上（5）；`"room"`：器件太大、间距（5）；`"ball"`：给球让路，见 `plane_move`；`"time"`：设置 | 器件挪到“靠近封装”、换封装、改间距：都归用户 |
-| 小电源细段 | `fan_geom.txt` 的小电源一行；#265 合并后 `small_line.thin` 的 `class` | A 类：几何一步的问题（应为空，不改数据）；B 类：分配就细，查 `layers` / `prefer`（3）、`join`（3） | 改 `must` 名单、档宽 |
+| 小电源细段 | `fan_geom.txt` 的小电源一行；`small_line.thin` 的 `class` | A 类：几何一步的问题（应为空，不改数据）；B 类：分配就细，查 `layers` / `prefer`（3）、`join`（3） | 改 `must` 名单、档宽 |
 | 大电源出路不够 | `plan` 退出 1、`fan_plan.txt`；产物 `power[].least` 低于 `neck`；`fanout.check` 的 `neck` | `exit`（3）；别的电源的走廊、钉住项（10） | 改出边或 `neck`：都归用户 |
-| 平面网络过孔少于厂商下限 | 产物 `fill.nets`，`supply_table` 的补孔后过孔数 | `per_via`、`reach`、`fill`（4） | 接受偏离还是改：归用户（PROC-16） |
+| 有自己过孔的球不够（`assign` 退出 1） | 产物 `own_via.<网络>` 的 `short`、`lacking`；扇出检查的 `own_via` 项 | `own_via` 的数有没有出处（4）；`lacking` 的 `why`：`shares` / `tied` 多时看 `per_via`、`reach`、规划的预留（4、3） | 减少要求的数是偏离厂商：归用户（PROC-16） |
 | 几何发现、DRC 硬错误 | `fan_geom.txt`；KiCad DRC（填充后） | 几何值是否在区内范围（2） | 规则例外归用户（RUL-5） |
 
 RK3568 上的例子：颗粒的字节组只给一边时少出球，给两边（6）；M15 在 L1 上穿 11 圈，钉 L4（10）；7 颗器件没摆上时没有放宽规则，等工具（#252 的 `more_vias`、`one_more`）后 64 / 64（`OPEN.md` #81）。
@@ -509,16 +542,17 @@ RK3568 上的例子：颗粒的字节组只给一边时少出球，给两边（6
 | 小电源档宽、层、并线 | | `[[bga.<ref>.track]]` | 官方板实测 |
 | 必保的小电源 | | `[[bga.<ref>.track]] must` | 官方板（用户确认） |
 | 规划过关、用户看过 | | `fan_plan.toml`（产物） | `plan` 退出 0；#204 |
-| 平面网络的过孔 | | `[[bga.<ref>.plane]]`、`[share]` | 厂商指南（wiki） |
+| 每个电源、地网络有自己过孔的球数（按网络） | | `[[bga.<ref>.plane]]`、`[[bga.<ref>.track]]` 的 `own_via` | 厂商指南加仿真；比厂商少的用户定 |
+| 平面网络的过孔怎么连 | | `[[bga.<ref>.plane]]` 的 `per_via`、`reach`、`mesh`、`link`、`thin`、`fill`；`[share]` | 厂商指南、官方板（wiki） |
 | 背面器件清单 | | `[[bga.<ref>.cap]]` | 参考原理图；`DESIGN.md` 第 2.2 节 |
 | 器件间距、外框 | | `[caps]` 的 `part_gap`、`body_gap` | 板厂能力（用户定） |
 | 线组 | | `[[group]]` | `DESIGN.md` 第 2.3、3、5、6 节 |
 | 差分对和类 | | `board.toml [pairs]`、`[[pairs.class]]` | 名字；线宽（用户定） |
 | 差分对单独走的上限 | | `fan.toml [pairs]` | 官方板实测 |
-| 低优先级名单 | | `[bga.<ref>.low]`、`unconnected` | 用户定 |
+| 低优先级名单 | | `[bga.<ref>.low]`、`unconnected` | 存储、晶振以外的信号球（用户 2026-12-19）；例外用户定 |
 | 只要过孔的球 | | `[[bga.<ref>.via_only]]` | 原理图 |
 | 不用的球 | | `[bga.<ref>] unused` | 官方板（用户定） |
 | 钉住项（每条带理由） | | `[[pin]]` | `DESIGN.md`、厂商指南 |
 | 官方板对照 | | `[reference.<ref>]` | wiki |
-| 设置块 | | `[solve]`、`[caps]`、`[geometry]` | GUIDE.md 第 5 节 |
+| 设置块 | | `[solve]`、`[caps]`、`[[plane]] fill` | GUIDE.md 第 5 节 |
 | 权重 | | `[cost]` | RK3568 的值（无成文判据） |
