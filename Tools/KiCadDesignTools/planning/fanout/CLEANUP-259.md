@@ -683,3 +683,53 @@ Estimate: code deletion (caps.build's one-step enumeration `make` with `prune`, 
 padblock / padnear investigation, a subject check of every passing case 4–6 h; guard232 redesign 1–2 h; fanout_nodes
 check 0.5 h; runs (fanout_caps ≈ 8.5 min a run, several rounds; the final full regress ≈ 75 min) 2–3 h. **Total ≈ 10–14
 hours: more than a day.** Not started, per the main session's rule. Open question: the rk3568 stored product.
+
+### Batch 4 (2026-12-18; f48104f)
+
+- `[geometry] fill` gone (data.GONE): the [[plane]] fill and the supplies' neck item after the widening, a site judged on
+  the drawn copper only, always. Code: geometry's old-order block, check.py's `drawn` switches, fill.py's old-order
+  reasons (a reserved site, a courtyard, the plan-only sites / paths / strips, the strip room on other layers: `strips`,
+  `_crosses`, the plan-only tables).
+- Boards without `[[plane]] fill = true`: the fill finds nothing to do either way (fill.overlay returns at once, the
+  `fill` item runs only with a fill record, `fill_idx` is empty). The one ordering change that reaches them: the neck item
+  (`neck.geometry_item`, issue 196) now runs after `widen_small` (the small supplies' widening, small_first lanes) where
+  before it ran before it; the full regress shows no number of theirs moved (see below).
+- `PCB_FANOUT_PAIR_FLOW` stays (调试).
+- Addition: `assign.run` writes the worker's merged output to `fan_assign.progress.log` beside the products, on success
+  and on failure (before the exit-code check); `.gitignore` lists the name; nothing printed changes. fanout_pairs asserts
+  the file is there and not empty after its main case.
+- fanout_fill: cases 5 PLAN_ONLY and 6 PART deleted (they tested the old order's reasons `plan_only` and `part` for the
+  courtyard); case 7's two runs (the same arrays, which tested "last") renumbered 5 without the key; 8 → 6.
+
+### Batch 5 (2026-12-18)
+
+- `[cost] small_tight` gone (data.GONE, K210) with the must level's code: `_must_level`, `lane_record`, the `tight` flows
+  in `assign` / `_route_layer`, `small_keys` (unused since before). "must" stays refused, its message now in data.GONE.
+  Dead since before and left alone: `model._refill`, `check._pad_seg`, `window.model_at02`.
+- `data.GONE` is the one table of deleted keys and values (32 entries: 26 keys, 6 values), each with the present way and
+  its issue or K-item, checked by `data.gone(fan)` at load (exit 2 naming each). The older scattered refusals moved into
+  it: `[solve] small_window_layers`, `[bga.<ref>] width` / `clearance` / `via_size` (issue 130), `[[bga.<ref>.pair]]`
+  (issue 75), `unconnected = "plan"` (issue 234), `[[group]] spare` (issue 234); the value refusals `small_first =
+  "must"`, `small_window = "A" / "B"`, `order = "far"`, `diagonal_sites = "diagonal"`. fan.toml's `[pairs]` with keys other
+  than join / uncoupled stays an unknown-key error (it names board.toml).
+- Reserved `[bga.<ref>] via_at = "corner" | "pad"`: "corner" (default) today's way, "pad" refused "not supported yet (issue
+  259); not [caps] in_pad"; documented in data.py next to `via = "through"`.
+- Fixtures: fanout_caps' gone check is now table-driven over every GONE entry (32) plus via_at pad / corner.
+- README: the issue-259 paragraph (GONE, via_at, the progress log), the remaining mentions of deleted keys marked;
+  data.py docstrings; docs/tools.md: a pointer "（issue 259：…）" on each K-item that names a deleted key (14 more; K-items
+  are history, not rewritten).
+- CLEANUP-259.md stays in the branch (batch 3b pending the user's answer on 10–14 hours).
+
+## 13. Totals after batches 1a–5 (3b pending)
+
+| table | 8a7fce1 | now | gone |
+|---|---|---|---|
+| `[solve]` keys | 35 | 23 | 12: levels, level1, unit_nodes, least_at_limit, neck_by, pinch, path_fix, path_window, small_window_hold / _thin / _frozen / _lines; values: small_first "must", small_window "A" / "B" |
+| `[caps]` keys | 44 | 38 | 6: solve, backoff, first, ground_sectors, best_effort, backoff_free; values: order "far", diagonal_sites "diagonal" (3b would take prune, diagonal) |
+| `[geometry]` keys | 3 | 2 | fill |
+| `[cost]` keys | 25 | 24 | small_tight (3b would take cap_diag) |
+| `[share]` / `[pairs]` / `[[plane]]` keys | 3 / 2 / 8 | 3 / 2 / 8 | – |
+| `[bga.<ref>]` | – | + via_at (reserved) | – |
+| env variables | 10 | 10 | – (PCB_FANOUT_PAIR_FLOW kept) |
+| `planning/fanout/*.py` lines | 32 484 | 31 901 | git diff 8a7fce1: +501 / −1 084 (the additions: GONE / gone(), one_more record, pad gaps, progress log, via_at) |
+| `tests/fanout*` lines (py) | 10 867 | 10 795 | git diff 8a7fce1 (tests/fanout*): +282 / −354 |
