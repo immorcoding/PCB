@@ -1507,15 +1507,18 @@ def verify(P, prod):
                     bad += ["%s: %s" % (ref, m) for m in _check_path(B, n, b, d)]
             elif b.kind in ("signal", "low") and d["via"]:
                 say("ball %s is left but has a via" % n)
+        stray = set()                                        # issue 268: a more via of a ball the BGA does not have
         for m in D.get("more_vias") or ():                   # issue 252: a more via, joined to its ball by the half-diagonal
             n, s = m["ball"], tuple(m["site"])
             b = B.balls.get(n)
-            if b is None or b.net != m["net"] or b.kind not in ("plane", "track", "signal") or s not in b.corners() or s not in b.sites:
+            if b is None or b.net != m["net"] or not b.may_more(s):     # issue 268: the models' rule (Ball.may_more)
                 say("more via %s at %s: not a corner site its ball %s may use" % (m["net"], list(s), n))
-                continue
-            if (D["balls"][n].get("via") or {}).get("site") == list(s) or s in B.closed:
+            elif (D["balls"][n].get("via") or {}).get("site") == list(s) or s in B.closed:
                 say("more via %s at %s: the site of its ball's own via or a power channel" % (m["net"], list(s)))
-            at_site[s].append(n)
+            if b is None:                                    # (issue 268: every listed more via counted, a finding too,
+                stray.add(s)                                 # so that it is not a second "totals" finding)
+            else:
+                at_site[s].append(n)
         for s, names in at_site.items():
             nets = {B.balls[n].net for n in names}
             if len(nets) > 1:
@@ -1696,7 +1699,7 @@ def verify(P, prod):
         if sorted(D["left"]) != left:
             say("the list of balls left does not match the balls")
         T = D["totals"]
-        if T["out"] != len(movers) - len(left) or T["left"] != len(left) or T["vias"] != len(vias) or T["shared"] != len(shared):
+        if T["out"] != len(movers) - len(left) or T["left"] != len(left) or T["vias"] != len(vias | stray) or T["shared"] != len(shared):
             say("the totals do not match the balls")
         for kind in ("via", "low"):
             if kind in T and (T[kind], T[kind + "_out"]) != (sum(1 for b in B.balls.values() if b.kind == kind),

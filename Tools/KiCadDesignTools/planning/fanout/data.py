@@ -1042,6 +1042,13 @@ class Ball:
     def corners(self):
         return [(self.c + di, self.r + dj) for di, dj in CORNERS.values()]
 
+    def may_more(self, site):
+        """Issue 252 / 268, [caps] more_vias: may this ball carry a more via (a part's via joined to it on the pad layer
+        by the half-diagonal) at `site`? Every kind with a net that is drawn (not nc, low or plan_only; a via-only ball
+        too: two parts may need two corner sites of one ball), the site one of its corners and one it may use. The one
+        rule of the placing and main models (model._more_track), the product (model.more_vias_of) and its check."""
+        return self.kind not in ("nc", "low") and not self.plan_only and tuple(site) in self.corners() and tuple(site) in self.sites
+
     def corner_name(self, site):
         """NE, NW, SE, SW; an outward site (issue 161): the side it lies on, N, E, S or W; (issue 226) a corridor's
         midpoint site: "m" and the way to it (mSE: south-east of the ball, half a pitch east)."""

@@ -988,7 +988,7 @@ def _policy(M, B, balls, site_terms, u, free=False, more=None):
     mb = M.__dict__.setdefault("more_bones", {}) if more is not None else {}
     for b in balls if more is not None else ():
         for s in b.sites:
-            if (s, b.net) in more and s in b.corners():      # (a corner site: the half-diagonal)
+            if (s, b.net) in more and b.may_more(s):        # (a corner site: the half-diagonal; issue 268: the one rule)
                 mb[b.name, s] = M.var(integer=True)
                 M.con([(mb[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
                 by[s, b.net].append((mb[b.name, s], 1.0))
@@ -2031,7 +2031,7 @@ def more_vias_of(B, raw):
     for s, net in sorted(B.cap_fix["must"]):
         if (s, net) in own or len(s) != 2:
             continue
-        cand = [b for b in B.balls.values() if b.net == net and b.kind not in ("nc", "low") and not b.plan_only and s in b.sites]
+        cand = [b for b in B.balls.values() if b.net == net and b.may_more(s)]     # issue 268: the one rule
         if not cand:
             continue
         b = min(cand, key=lambda b_: (n_of[b_.name], b_.r, b_.c))
@@ -2065,15 +2065,31 @@ def _more_track(M, B, more, a, site_terms, f1=()):
     there (site_terms), never at its ball's own via site."""
     tv = {}
     for b in sorted(B.balls.values(), key=lambda b_: (b_.r, b_.c)):
-        if b.kind in ("nc", "low") or (b.kind == "plane" and b.policy is not None) or b.name in f1 or b.plan_only:
+        if (b.kind == "plane" and b.policy is not None) or b.name in f1:
             continue
         for s in b.sites:
-            if (s, b.net) in more and s in b.corners():
+            if (s, b.net) in more and b.may_more(s):        # issue 268: Ball.may_more, the product's rule too
                 tv[b.name, s] = M.var(integer=True)
                 site_terms[s].append((tv[b.name, s], 1.0))
                 if (b.name, s) in a:
                     M.con([(tv[b.name, s], 1.0), (a[b.name, s], 1.0)], -INF, 1.0)
     return tv
+
+
+MORE_TIE = 1e-3       # issue 268: [cost] units, what all more vias of a main model cost together (a tie-break)
+
+
+def _more_tie(M, tv, capacity):
+    """Issue 268, [caps] more_vias: among solutions of equal cost the main model takes the fewest more vias (the
+    plane balls' more dog-bones, M.more_bones, and the other balls' more vias, tv), so that a ball's own via stands on
+    a part's site when it can (J8 / J9: AH27's own via elsewhere and a more via on the part's site cost the same). All
+    of them together cost MORE_TIE, less than any [cost] term (the cheapest, length, is 0.1 per mm of track); not in a
+    counting solve (`capacity`: no costs there)."""
+    vs = sorted(list((getattr(M, "more_bones", None) or {}).values()) + list(tv.values()))
+    if capacity or not vs:
+        return
+    for var in vs:
+        M.gain(var, -MORE_TIE / len(vs))
 
 
 def _more_used(M, B, C, cv, tv):
@@ -2805,9 +2821,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
     for j, k in sorted(caps.conflicts(C)):                   # issue 229: the clashes outside the clique rows
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
-    for j, k in sorted(getattr(C, "nogood", None) or ()):   # issue 220 (B): two parts that cut a yielding block together
-        if j in cv and k in cv:
-            M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
+    for ks in sorted(getattr(C, "nogood", None) or ()):     # issue 220 (B): two parts that cut a yielding block together
+        if all(k in cv for k in ks):                         # (issue 268: or three, two cutters and an own pad)
+            M.con([(cv[k], 1.0) for k in ks], -INF, float(len(ks) - 1))
     return cv, held
 
 
@@ -2964,6 +2980,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         _keep_off(M, B, tx, site_terms, u)
         xd = _diagonals(M, B, tx, site_terms, u)
     _fix_caps(M, B, a, u, y, z, o, ap, t, more=None if more is None else {**(getattr(M, "more_bones", None) or {}), **tv})
+    _more_tie(M, tv, capacity)                               # issue 268: the own via on the part's site when it can
     _path_bans(M, B, z, t)                                   # issue 232 (K323): what the paths could not lay
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
