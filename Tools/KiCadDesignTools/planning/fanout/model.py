@@ -960,6 +960,32 @@ def _pair_vias(M, B, z, w, least=False):
 need_vias = data.need_vias
 
 
+def _own_terms(M, B, u, ap, net, more):
+    """Issue 267: the terms of "vias of the net that carry an assigned dog-bone" (each counted once: a via credited to
+    one ball). Without more vias every u[s, net] of a [[plane]] net is there only with a dog-bone on it (`_policy`), so
+    sum u is that number (the rows as before, byte for byte); with [caps] more_vias a via may carry only parts' more
+    dog-bones, so w[s, net] <= the dog-bones of the net's balls at s (continuous, <= 1) counts instead."""
+    if more is None:
+        return [(var, 1.0) for (s, nn), var in u.items() if nn == net]
+    by = collections.defaultdict(list)
+    for (name, s), var in ap.items():
+        if B.balls[name].net == net:
+            by[s].append(var)
+    out = []
+    for s in sorted(by, key=str):
+        w_ = M.var(ub=1.0)
+        M.con([(w_, 1.0)] + [(var, -1.0) for var in by[s]], -INF, 0.0)
+        out.append((w_, 1.0))
+    return out
+
+
+def _own_count(x, ap, B, net):
+    """Issue 267: in a solution x, the vias of the net that carry an assigned dog-bone."""
+    if x is None:
+        return 0
+    return len({s for (name, s), var in ap.items() if B.balls[name].net == net and x[var] > 0.5})
+
+
 def _policy(M, B, balls, site_terms, u, free=False, more=None):
     """The balls of the [[bga.<ref>.plane]] nets (issue 153) in a model: a[b, s] its dog-bone to site s (at most one,
     h[b] = sum_s a[b, s]); per site and net at most per_via dog-bones on a via that is there only with one; a tie
@@ -1854,10 +1880,10 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         for b in pol:
             cov[b.name] = M.var(integer=True, gain=1.0)
             M.con([(cov[b.name], 1.0)] + [(var, -k) for var, k in cover[b.name]], -INF, 0.0)
-        for net, (_, want) in need.items():
-            if want:
+        for net, (_, want) in need.items():                  # issue 267: per net, its vias that carry an assigned
+            if want:                                         # dog-bone (a part's more via never counts)
                 m[net] = M.var(ub=float(want), gain=0.5)
-                M.con([(m[net], 1.0)] + [(var, -1.0) for (s, nn), var in u.items() if nn == net], -INF, 0.0)
+                M.con([(m[net], 1.0)] + [(var, -c) for var, c in _own_terms(M, B, u, ap, net, more)], -INF, 0.0)
         _keep_off(M, B, tx, site_terms, u)
         _diagonals(M, B, tx, site_terms, u)
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
@@ -2009,7 +2035,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             got[n] = tuple(lfix["balls"][n]["site"])
     if pol:
         info["cover"] = sorted(n for n, var in cov.items() if x is not None and x[var] > 0.5)
-        info["vias"] = {net: min(want, sum(1 for (s, nn), var in u.items() if nn == net and x is not None and x[var] > 0.5))
+        info["vias"] = {net: min(want, sum(1 for (s, nn), var in u.items() if nn == net and x is not None and x[var] > 0.5)
+                                 if more is None else _own_count(x, ap, B, net))      # issue 267
                         for net, (_, want) in need.items()}
     if caps is not None:
         info["caps"] = sorted(k for k, var in cv.items() if x is not None and x[var] > 0.5)
@@ -2957,8 +2984,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.gain(var, w["share"])
             if net in nets and w.get("plane_via"):           # issue 167: per via of a [[plane]] net
                 M.gain(var, -w["plane_via"])
-        for net, want in sorted(plan["target"].items()):
-            terms = [(var, 1.0) for (s, nn), var in u.items() if nn == net]
+        for net, want in sorted(plan["target"].items()):    # issue 267: per net, its vias with an assigned dog-bone
+            terms = _own_terms(M, B, u, ap, net, more) if want else []
             if want and terms:
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)

@@ -130,12 +130,10 @@ other path through a small supply's lattice point and, from where the model turn
 it crosses with more vias than that width leaves room for (data.max_vias); a join on one via to a common corner of two
 neighbours of a join = "ball" entry. The report lists them.
 """
-import collections, functools, math
+import collections, functools, heapq, math
 
 from Tools.KiCadDesignTools.planning.fanout import data, lanes, outline
 
-HDG_RATIO = 1.5       # issue 252: the hardware design guide's ground and supply vias (one per 1.5 balls at least, HDG p.175),
-                      # shown beside the count in the report (no floor: the count is the solve's result)
 
 VERSION = 2
 ANG = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))        # N NE E SE S SW W NW, clockwise
@@ -700,6 +698,8 @@ def plane_stats(B, balls, vias, ties):
     steps = steps_of(B, {n: d["via"] for n, d in balls.items()}, ties)
     out = {}
     for net, (n_balls, want) in data.need_vias(B).items():
+        own = len({tuple(balls[n]["via"]["site"]) for n in balls if B.balls[n].net == net and B.balls[n].kind == "plane"
+                   and balls[n]["via"]})                     # issue 267: the vias with an assigned dog-bone, each once
         mine = sorted((n for n in steps if B.balls[n].net == net), key=lambda n: (B.balls[n].r, B.balls[n].c))
         pl = B.planes[B.balls[mine[0]].policy]
         on = [v for v in vias if v["net"] == net]
@@ -711,8 +711,8 @@ def plane_stats(B, balls, vias, ties):
             rings[k][1 if steps[n] == 0 else 2] += 1 if steps[n] is not None else 0
         for v in on:
             rings[min(B.ring(B.balls[n].c, B.balls[n].r) for n in v["balls"])][3] += 1
-        out[net] = {"balls": n_balls, "need": want, "vias": len(on), "short": max(0, want - len(on)),
-                    "ratio": round(n_balls / len(on), 3) if on else None, "every": pl["ratio"], "reach": pl["reach"],
+        out[net] = {"balls": n_balls, "need": want, "own": own, "short": max(0, want - own), "how": B.floors[net]["how"],
+                    "vias": len(on), "ratio": round(n_balls / len(on), 3) if on else None, "reach": pl["reach"],
                     "per_via_max": pl["per_via"],
                     "boned": sum(1 for n in mine if steps[n] == 0), "tied": [n for n in mine if steps[n]],
                     "none": [n for n in mine if steps[n] is None],
@@ -737,6 +737,90 @@ def plane_stats(B, balls, vias, ties):
             out[net].update(pieces=len(sizes), largest=max(sizes.values()) if sizes else 0,
                             diagonal=sum(1 for p, q in ties if p in parent and B.diag_site((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))))
     return out, steps
+
+
+def own_via_record(B, balls, ties, more_vias=(), fill_vias=()):
+    """Issue 267: per net of a [[plane]] or [[track]] entry, the balls with a via of their own against its requirement
+    (data.B.floors). A ball has a via of its own when it can be matched to a via that carries its assigned dog-bone and
+    is credited to no other ball: each assigned via (the balls' "via" sites; a part's more via and a fill via never) is
+    credited to the first of its balls by row and column; the others on it "share" that ball's via. Every ball without
+    one is listed with why ("shares" X's via, "tied" to X, "none": no via and no tie, "left": a small supply not out)
+    and its shortest way on the pad layer to a via of its net (the assignment's ties, pad centre to pad centre; then a
+    ball's dog-bone to its via, or the half-diagonal to a part's more via or a fill via joined to it): the via, its
+    kind, the balls passed and the length. -> {net: {"kind", "how", "balls", "need", "have", "short", "lacking"}}."""
+    out = {}
+    floors = getattr(B, "floors", None) or {}
+    if not floors:
+        return out
+    bxy = lambda n: B.xy(B.balls[n].c, B.balls[n].r)
+    nb = collections.defaultdict(list)
+    for p, q in ties:
+        L = math.hypot(*(a - b for a, b in zip(bxy(p), bxy(q))))
+        nb[p].append((q, L)), nb[q].append((p, L))
+    vias_at = collections.defaultdict(list)                  # ball -> [(via key, pos, kind)]
+    for n, d in balls.items():
+        if d["via"] and B.balls[n].kind in ("plane", "track"):
+            vias_at[n].append((("own", tuple(d["via"]["site"])), tuple(B.via_xy(tuple(d["via"]["site"]))), "own"))
+    for m in more_vias or ():
+        vias_at[m["ball"]].append((("more", tuple(m["site"])), tuple(B.via_xy(tuple(m["site"]))), "more"))
+    for v in fill_vias or ():
+        for n in v.get("balls", ()):
+            vias_at[n].append((("fill", tuple(v["site"])), tuple(B.via_xy(tuple(v["site"]))), "fill"))
+    key = lambda n: (B.balls[n].r, B.balls[n].c)
+
+    def way(n):
+        """Dijkstra from ball n over the ties and the joins to vias: (via pos, kind, [balls passed], mm) or None."""
+        dist, prev, done = {("b", n): 0.0}, {}, set()
+        heap = [(0.0, ("b", n))]
+        while heap:
+            dd, x = heapq.heappop(heap)
+            if x in done:
+                continue
+            done.add(x)
+            if x[0] == "v":
+                path, y = [], prev.get(x)
+                while y is not None and y != ("b", n):
+                    path.append(y[1])
+                    y = prev.get(y)
+                return [round(v_, 4) for v_ in x[2]], x[3], path[::-1], round(dd, 4)
+            for q, L in nb.get(x[1], ()):
+                y = ("b", q)
+                if dd + L < dist.get(y, 1e18) - 1e-12:
+                    dist[y], prev[y] = dd + L, x
+                    heapq.heappush(heap, (dd + L, y))
+            bp = bxy(x[1])
+            for k_, pos, kind in vias_at.get(x[1], ()):
+                y = ("v", k_, pos, kind)
+                L = math.hypot(bp[0] - pos[0], bp[1] - pos[1])
+                if dd + L < dist.get(y, 1e18) - 1e-12:
+                    dist[y], prev[y] = dd + L, x
+                    heapq.heappush(heap, (dd + L, y))
+        return None
+    for net, f in sorted(floors.items()):
+        mine = sorted((n for n, b in B.balls.items() if b.net == net and b.kind == f["kind"]), key=key)
+        credited = {}
+        for n in mine:
+            if balls[n]["via"]:
+                credited.setdefault(tuple(balls[n]["via"]["site"]), n)
+        lacking = []
+        for n in mine:
+            s = tuple(balls[n]["via"]["site"]) if balls[n]["via"] else None
+            if s is not None and credited[s] == n:
+                continue
+            w = way(n)
+            if s is not None:
+                why, other = "shares", credited[s]
+            elif f["kind"] == "track":
+                why, other = "left", None
+            else:
+                why = "tied" if w and w[2] else "none"
+                other = w[2][0] if w and w[2] else None
+            lacking.append({"ball": n, "why": why, "with": other, "via": w[0] if w else None, "via_kind": w[1] if w else None,
+                            "through": w[2] if w else [], "mm": w[3] if w else None})
+        have = len(credited)
+        out[net] = {"kind": f["kind"], "how": f["how"], "balls": f["balls"], "need": f["need"], "have": have,
+                    "short": max(0, f["need"] - have), "entries": list(f["entries"]), "lacking": lacking}
+    return out
 
 
 def _diag_of(B, t):
@@ -979,6 +1063,8 @@ def _build_bga(P, B, R):
                               "open": [{"net": k[0], "layer": k[1], "pinned": v} for k, v in sorted(B.block_open.items())]}
     if "more_vias" in R:                                          # issue 252: [caps] more_vias
         D["more_vias"] = [dict(m) for m in R["more_vias"]]
+    if getattr(B, "floors", None):                                # issue 267: per net, the balls with a via of their own
+        D["own_via"] = own_via_record(B, balls, ties, D.get("more_vias") or ())
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
@@ -1579,6 +1665,9 @@ def verify(P, prod):
             planes, _ = plane_stats(B, D["balls"], D["vias"], ties)
             if planes != D.get("planes"):
                 say("the plane nets' numbers do not match the vias and ties")
+        if getattr(B, "floors", None):                       # issue 267: recounted from the balls' vias, ties, fill
+            if own_via_record(B, D["balls"], ties, D.get("more_vias") or (), (D.get("fill") or {}).get("vias") or ()) != D.get("own_via"):
+                say("the balls with a via of their own (own_via) do not match the vias, ties and fill")
         for c, rec in zip(B.channels, D.get("channels", [])):
             if c.get("mode") == "avoid" and sorted(rec.get("used", [])) != sorted(list(s) for s in c["sites"] if s in at_site):
                 say("soft channel %s-%s: the list of its sites with a via does not match the vias" % (c["from"], c["to"]))
@@ -1781,6 +1870,38 @@ def _check_path(B, n, b, d):
 
 
 # ---------------------------------------------------------------------------------------------------- the report
+OWN_TEXT_CN = "有自己过孔的球：球能配到一个带着它被分配的狗骨、且不记给别的球的过孔（两球同孔只算一个；器件的多出孔和补的孔都不算）"
+WHY_CN = {"shares": "与 %s 同孔", "tied": "连线接到 %s", "none": "没有过孔也没有连线", "left": "没出去（没有过孔）"}
+KIND_CN = {"own": "过孔", "more": "器件的多出孔", "fill": "补的孔"}
+
+
+def own_rule(how, need, balls):
+    """Issue 267: the requirement in words (one sentence everywhere)."""
+    if how == "none":
+        return "不设下限（own_via = 0）"
+    if how == "all":
+        return "要求每个球都有自己的过孔（%d 个）" % balls
+    return "要求至少 %d 个球有自己的过孔（%s）" % (need, "own_via" if how == "count" else "ratio")
+
+
+def _report_own(w, D):
+    """Issue 267: per net of a [[plane]] or [[track]] entry the requirement, the balls with a via of their own, and each
+    ball without one: why, the via its shortest pad-layer way reaches, the balls passed, the length."""
+    O = D.get("own_via")
+    if not O:
+        return
+    w(OWN_TEXT_CN + "：")
+    for net, s in O.items():
+        w("  %s %s（%s）：%d 个球里 %d 个有%s" % (
+            "平面网络" if s["kind"] == "plane" else "小电源", net, own_rule(s["how"], s["need"], s["balls"]), s["balls"], s["have"],
+            "，差 %d，不满足" % s["short"] if s["short"] else "，满足" if s["how"] != "none" else ""))
+        for x in s["lacking"]:
+            w("    %s：%s；%s" % (x["ball"], WHY_CN[x["why"]] % x["with"] if "%s" in WHY_CN[x["why"]] else WHY_CN[x["why"]],
+                               "最近的%s (%.3f, %.3f)，焊盘层 %.3f mm%s" % (
+                                   KIND_CN[x["via_kind"]], x["via"][0], x["via"][1], x["mm"],
+                                   "，经过 " + " ".join(x["through"]) if x["through"] else "") if x["via"] else "焊盘层上到不了过孔"))
+
+
 def _report_more(w, P, B, D):
     """The lines of issue 153 (only for a BGA that uses any of it)."""
     T = D["totals"]
@@ -1792,9 +1913,9 @@ def _report_more(w, P, B, D):
             T["low_out"], T["low"], "，".join("%s %s" % (n, d["layer"] or "没出去") for n, d in D["balls"].items()
                                                             if d["kind"] == "low")))
     for net, s in D.get("planes", {}).items():
-        w("平面网络 %s（每 %g 球至少 1 孔，一孔至多 %d 球，“井”字连线至多 %d 步）：球 %d，要过孔 >= %d，有 %d%s，比例 %s 球 / 孔" % (
-            net, s["every"], s["per_via_max"], s["reach"], s["balls"], s["need"], s["vias"],
-            "（差 %d，做不到，列出）" % s["short"] if s["short"] else "", s["ratio"]))
+        w("平面网络 %s（%s；一孔至多 %d 球的狗骨，“井”字连线至多 %d 步）：球 %d，有自己过孔的球 %d%s；过孔 %d，比例 %s 球 / 孔" % (
+            net, own_rule(s["how"], s["need"], s["balls"]), s["per_via_max"], s["reach"], s["balls"], s["own"],
+            "（差 %d，不满足）" % s["short"] if s["short"] else "", s["vias"], s["ratio"]))
         w("  有自己狗骨的球 %d，靠连线的球 %d%s%s" % (s["boned"], len(s["tied"]), "：" + "，".join(
             "%s（%d 步）" % (n, D["balls"][n]["steps"]) for n in s["tied"]) if s["tied"] else "",
             "；既没狗骨也没连线 %d：%s" % (len(s["none"]), "，".join(s["none"])) if s["none"] else ""))
@@ -1804,12 +1925,12 @@ def _report_more(w, P, B, D):
                 s["pieces"], s["largest"], s["diagonal"], P.cost["plane_via"] or 0.0))
         w("  按圈（第 1 圈最外；过孔算在它所接最外的球那一圈）：" + "；".join(
             "第 %d 圈 球 %d、狗骨 %d、连线 %d、过孔 %d" % tuple(r) for r in s["rings"]))
-        if "more_vias" in D:                                 # issue 252: the count a result, beside the handbook's and
-            mv = sum(1 for m in D["more_vias"] if m["net"] == net)      # the official boards'
-            fl = ((D.get("fill") or {}).get("nets") or {}).get(net)
+        if "more_vias" in D:                                 # issue 252: the vias, the parts' more vias among them, the
+            mv = sum(1 for m in D["more_vias"] if m["net"] == net)      # fill and the official boards' (issue 267: no
+            fl = ((D.get("fill") or {}).get("nets") or {}).get(net)    # handbook ratio here: the requirement is the data's)
             ref_ = (((P.reference.get(B.ref) or {}).get("planes") or {}).get(net) or {}).get("vias")
-            w("  过孔数（不设下限，[caps] more_vias）：分配 %d（其中器件用的多出孔 %d）%s；手册每 %g 球 1 孔：%d%s" % (
-                s["vias"], mv, "，补孔后 %d" % fl["after"] if fl else "", HDG_RATIO, int(math.ceil(s["balls"] / HDG_RATIO - 1e-9)),
+            w("  过孔数：分配 %d（其中器件用的多出孔 %d，不算自己的过孔）%s%s" % (
+                s["vias"], mv, "，补孔后 %d（补的孔不算自己的过孔）" % fl["after"] if fl else "",
                 "；官方板 %s" % " / ".join(str(v) for v in ref_) if ref_ else ""))
     if "levels" in D:                                        # issue 243
         Lv = D["levels"]
@@ -2084,6 +2205,7 @@ def report(P, prod, problems=()):
         if D.get("fill"):                                    # issue 187
             from Tools.KiCadDesignTools.planning.fanout import fill
             fill.report(w, D)
+        _report_own(w, D)                                    # issue 267 (after the fill: its vias in the ways)
         if D.get("power"):                                   # issue 196: the supplies' widest way out
             from Tools.KiCadDesignTools.planning.fanout import neck
             neck.report(w, D["power"])
