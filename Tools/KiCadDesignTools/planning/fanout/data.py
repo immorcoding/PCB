@@ -148,8 +148,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # are kept; 2. the power level (lanes, the supply and ground vias again, the parts
                                      # and their back-off) with each level-1 ball's layer held and any of its own via
                                      # sites (model.LEVEL1_MOVE per ball on another site in the solves with the costs);
-                                     # 3. the low-priority balls. Level 2's balls: data.power_level. Not with small_first
-                                     # = "must". The product's `levels`: per level balls, out, seconds, solves.
+                                     # 3. the low-priority balls. Level 2's balls: data.power_level. (small_first = "must"
+                                     # is refused, data.GONE.) The product's `levels`: per level balls, out, seconds, solves.
                                      # The low-priority cost solve (`least`: the count fixed, the fewest low-priority
                                      # vias, then [cost] ring / layer) at its time limit with a solution: used once the
                                      # low-priority count with every low-priority ball (and moved plane via) pinned
@@ -203,12 +203,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # ring[k - 1] (rings not listed: 1); written alone it starts that solve too
     thin = 150.0                     # (issue 178) per ball of a [[track]] wide = "unit" entry that leaves as a narrow
                                      # track: below split and a capacitor, above every other cost
-    small_tight = 0.0                # (issue 188) per strip between two vias a best-effort small supply passes
-                                     # (small_first = "must"; 0: none, no flow of their own; K210)
-    lane_site = 0.0                  # (issue 202) small_first = "must": the must level weighs each via site some must
-                                     # track's class width needs free (on any layer: once) by this times the number of
-                                     # other balls with that site among their candidates (at least 1), above the thin
-                                     # starts and the length, below the class width; 0: as before
+    lane_site = 0.0                  # (issue 202; issue 211) the lanes planner's weight of each via site a lane keeps free
+                                     # (lanes.Planner, plan.Planner: 1 when absent or 0), times the balls that still use
+                                     # it (issue 259: the must level it was written for went)
     corridor = 1.0                   # (issue 226, with corridor_sites) per track of room a corridor position loses
                                      # (corridor_room: 3 for a via in one row of sites beside it or on its line, 6 for both
                                      # flank rows at 0.65 mm) per layer other than the pad layer: in the main model, the
@@ -433,6 +430,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     layers = ["L1", "L4", "L6"]      # allowed layers (default: every signal layer of board.toml)
     sides = ["N", "W"]               # allowed exit sides (default: all four); N is the board's -y
     via = "through"                  # the only kind implemented (blind / buried: the interface is open)
+    via_at = "corner"                # (issue 259, reserved) where a ball's via stands: "corner" (absent: a via site at a
+                                     # corner of the ball, joined by a dog-bone; the only way) or "pad" (the via in the
+                                     # ball's pad, plated over, POFV): refused, not supported yet. Not [caps] in_pad (that
+                                     # is the back-side parts' vias in their pads)
                                      # The in-area values (track width, clearance, via) are the BGA's rule area's:
                                      # place.toml [rule_areas] (width = [min, max], via, clearance) through the rule
                                      # file (issue 130); the keys `width`, `clearance`, `via_size` of earlier versions
@@ -791,16 +792,13 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
         "thin": 150.0,                   # issue 178: read only with a [[track]] wide = "unit" entry
         "cap_share": 0.0,                # issue 186: per capacitor pad on a via beyond [caps] per_via_free
         "cap_diag": 0.0,                 # issue 186: per capacitor turned by 45 degrees (0: as before)
-        "small_tight": 0.0,
         "pair_line": 20.0,               # issue 222: read only with board.toml [[pairs.class]] (a pair's two vias not in line
                                          # at right angles to the side nearest its balls)
         "corridor": 1.0,                 # issue 226: per track of room a corridor position loses, per layer other than the
                                          # pad layer (corridor_room; only where the BGA has corridors)
         "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
                                          # than one via each (0: joined first, as before)
-        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates             # issue 188, fourth round: per strip between two vias a best-effort small supply
-                                         # passes (small_first = "must"; 0: none, no flow of their own; on the
-                                         # RK3568 copy it zig-zagged tracks the geometry could not draw, K210)
+        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
               "prefer",                                                          # issue 235 step 8
@@ -894,36 +892,87 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "small_window": False,                                                         # issue 235 / 258 (off or "C")
          "limit": "seconds", "node_rate": None}                                         # issue 245
 # Issue 259: the keys of an old way, deleted with it: the present way each names (a fan.toml that writes one: exit 2)
-GONE = {("solve", "levels"): "the three levels (issue 243) are the only way",
-        ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\")",
-        ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\", K340)",
-        ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\")",
-        ("solve", "neck_by"): "a block's neck is judged by ball (\"ball\")",
-        ("solve", "pinch"): "a pinching pair of vias is kept apart in every model (\"hard\")",
-        ("solve", "path_fix"): "a ball the paths lost is banned in that choice (\"ban\"; K324)",
-        ("solve", "path_window"): "it belonged to path_fix = \"window\" (K324)",
-        # batch 2: the windows' variants (issue 235 / 258); [solve] small_window stays: off or "C"
-        ("solve", "small_window_hold"): "with small_window = \"C\" a line a window does not lay keeps nothing (false)",
-        ("solve", "small_window_thin"): "a window lays a line at 0.2 from its via but in issue 258's retries (false)",
-        ("solve", "small_window_frozen"): "a window's own paths, the field outside frozen (true; the relay went)",
-        ("solve", "small_window_lines"): "issue 258's lines rules come with small_window = \"C\" (true)",
-        # batch 3: the back-side parts' rejected ways (CLEANUP-259.md section 12)
-        ("caps", "solve"): "the placing model counts first, then the cost with the count held (\"count\"; issue 186)",
-        ("caps", "backoff"): "the \"local\" back-off: a lost ball's culprit banned, the parts placed again with one count "
-                             "(K196)",
-        ("caps", "first"): "the lanes and the parts are choices of one model (lanes = \"choose\", issue 247; issue 204: "
-                           "54 against 55)",
-        ("caps", "ground_sectors"): "per supply site a ground site in each 45 degree sector first (K319)",
-        ("caps", "best_effort"): "a best-effort small supply's culprits are banned at once (\"ban\"; K321, K322)",
-        ("geometry", "fill"): "the [[plane]] fill after the widening, judged on the drawn copper (\"last\"; issue 252, "
-                              "K349)",
-        ("caps", "backoff_free"): "the placed parts near the lost ball and its culprits may move in a back-off round "
-                                  "(\"near\"; K326)"}
+# Issue 259: the one table of the deleted keys and values, each with the present way and its issue or K-item. A key is
+# (table, key) or (table, key, value); the tables: "solve", "caps", "geometry", "cost" (fan.toml's tables), "bga" (a
+# [bga.<ref>] table, its keys and sub-tables), "group" (a [[group]] entry). data.load refuses a fan.toml that writes any
+# of them (exit 2) and names each with its present way (gone()).
+GONE = {
+    # [solve] (issue 259 batch 1a)
+    ("solve", "levels"): "the three levels are the only way (issue 243)",
+    ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\"; issue 243)",
+    ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\"; issue 246, K340)",
+    ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\"; "
+                                 "issue 241)",
+    ("solve", "neck_by"): "a block's neck is judged by ball (\"ball\"; issue 204)",
+    ("solve", "pinch"): "a pinching pair of vias is kept apart in every model (\"hard\"; issue 213)",
+    ("solve", "path_fix"): "a ball the paths lost is banned in that choice (\"ban\"; issue 232, K324)",
+    ("solve", "path_window"): "it belonged to path_fix = \"window\" (issue 232, K324)",
+    ("solve", "small_first", "must"): "the must level turns the signal balls into pads or via-only balls, so the three "
+                                      "levels' level 1 would not stand (use \"lanes\"; issue 243)",
+    # [solve] the windows (batch 2; [solve] small_window stays: off or "C")
+    ("solve", "small_window", "A"): "the windows' variant \"C\" (issue 235 step 7; A / B lost against it)",
+    ("solve", "small_window", "B"): "the windows' variant \"C\" (issue 235 step 7; A / B lost against it)",
+    ("solve", "small_window_hold"): "with small_window = \"C\" a line a window does not lay keeps nothing (false; issue "
+                                    "235)",
+    ("solve", "small_window_thin"): "a window lays a line at 0.2 from its via but in issue 258's retries (false; issue "
+                                    "235)",
+    ("solve", "small_window_frozen"): "a window's own paths, the field outside frozen (true; the relay went; issue 235 "
+                                      "step 8)",
+    ("solve", "small_window_lines"): "issue 258's lines rules come with small_window = \"C\" (true)",
+    ("solve", "small_window_layers"): "small_window_layers is gone: a best-effort small supply's [[bga.<ref>.track]] lists "
+                                      "every layer it may use (layers) and the one(s) the assignment uses (prefer); the "
+                                      "windows use them all (issue 235 step 8)",
+    # [caps] (batch 3; CLEANUP-259.md section 12)
+    ("caps", "solve"): "the placing model counts first, then the cost with the count held (\"count\"; issue 186)",
+    ("caps", "backoff"): "the \"local\" back-off: a lost ball's culprit banned, the parts placed again with one count "
+                         "(K196)",
+    ("caps", "first"): "the lanes and the parts are choices of one model (lanes = \"choose\", issue 247; issue 204: "
+                       "54 against 55)",
+    ("caps", "ground_sectors"): "per supply site a ground site in each 45 degree sector first (K319)",
+    ("caps", "best_effort"): "a best-effort small supply's culprits are banned at once (\"ban\"; K321, K322)",
+    ("caps", "backoff_free"): "the placed parts near the lost ball and its culprits may move in a back-off round "
+                              "(\"near\"; K326)",
+    ("caps", "order", "far"): "\"size\" or a table per package (issue 232 round 3: issue 229's order lost, K319)",
+    ("caps", "diagonal_sites", "diagonal"): "true (45 degrees wherever both pads reach) or false (none) (issue 232 round "
+                                            "3: 45 degrees only between two diagonal sites lost, K319)",
+    # [geometry] (batch 4)
+    ("geometry", "fill"): "the [[plane]] fill after the widening, judged on the drawn copper (\"last\"; issue 252, "
+                          "K349)",
+    # [cost] (batch 5)
+    ("cost", "small_tight"): "it weighed the must level's best-effort small supplies, gone with small_first = \"must\" "
+                             "(it made them zig-zag: K210)",
+    # [bga.<ref>] and [[group]] (before issue 259; their texts moved here)
+    ("bga", "width"): "the in-area values are the rule area's, given in place.toml [rule_areas] (width = [min, max], via = "
+                      "[diameter, drill], clearance) and written into the rule file by make_project (issue 130)",
+    ("bga", "clearance"): "the in-area values are the rule area's, given in place.toml [rule_areas] (issue 130)",
+    ("bga", "via_size"): "the in-area values are the rule area's, given in place.toml [rule_areas] (issue 130)",
+    ("bga", "pair"): "the pairs are declared in board.toml [[pairs.group]] (bases: the nets <base>_P / <base>_N), not in "
+                     "fan.toml (issue 75)",
+    ("bga", "unconnected", "plan"): "unconnected = \"low\" (issue 234 renamed \"plan\" to \"low\")",
+    ("group", "spare"): "the low-priority balls are named by [bga.<ref>.low] nets (issue 234)",
+}
+
+
+def gone(fan):
+    """Issue 259: the GONE entries a fan.toml (its parsed dict) writes. -> ["<where> <key>[ = value]: <present way>"]."""
+    scopes = {t: [fan.get(t)] for t in ("solve", "caps", "geometry", "cost")}
+    scopes["bga"] = [(ref, v) for ref, v in sorted((fan.get("bga") or {}).items()) if isinstance(v, dict)]
+    scopes["group"] = [(g.get("name"), g) for g in (fan.get("group") or []) if isinstance(g, dict)]
+    out = []
+    for k, why in GONE.items():
+        for item in scopes.get(k[0], []):
+            name, d = item if k[0] in ("bga", "group") else (None, item)
+            if not isinstance(d, dict) or k[1] not in d or (len(k) == 3 and d[k[1]] != k[2]):
+                continue
+            where = {"bga": "[bga.%s]" % name, "group": "[[group]] %s" % name}.get(k[0], "[%s]" % k[0])
+            out.append("%s %s%s: %s" % (where, k[1], " = %s" % json.dumps(k[2]) if len(k) == 3 else "", why))
+    return sorted(out)
+
+
 SHARE = {"mode": "auto", "balls": 2, "max": None}
 PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
 REACH_MAX = 2
 MOVERS = ("signal", "track", "via", "low")   # the kinds of ball that count as out or left
-OLD_KEYS = ("width", "clearance", "via_size")      # [bga.<ref>] keys of the in-area values before issue 130: refused
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
 
 
@@ -1656,12 +1705,9 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     P.solve = dict(SOLVE, **fan.get("solve", {}))
     P.share = dict(SHARE, **fan.get("share", {}))
     P.cost = dict(COST, **fan.get("cost", {}))
-    if "small_window_layers" in P.solve:                      # issue 235 step 8: replaced (exit 2 names the new form)
-        raise FanError("%s: [solve] small_window_layers is gone: a best-effort small supply's [[bga.<ref>.track]] lists every "
-                       "layer it may use (layers) and the one(s) the assignment uses (prefer); the windows use them all" % fan_path)
-    gone = sorted("[%s] %s: %s" % (t, k, why) for (t, k), why in GONE.items() if k in (fan.get(t) or {}))
-    if gone:                                                 # issue 259
-        raise FanError("%s: key(s) of an old way, gone (issue 259; take them out): %s" % (fan_path, "; ".join(gone)))
+    gone_ = gone(fan)                                        # issue 259: the one table of deleted keys and values
+    if gone_:
+        raise FanError("%s: key(s) or value(s) of an old way, gone (issue 259; take them out): %s" % (fan_path, "; ".join(gone_)))
     for name, d, known in (("solve", P.solve, SOLVE), ("share", P.share, SHARE), ("cost", P.cost, COST)):
         bad = sorted(set(d) - set(known))
         if bad:
@@ -1726,14 +1772,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     for k_, lo_ in (("path_rounds", 0),):
         if not isinstance(P.solve[k_], int) or isinstance(P.solve[k_], bool) or P.solve[k_] < lo_:
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
-    if P.solve["small_window"] in ("A", "B"):                # issue 259: the variants went
-        raise FanError("%s: [solve] small_window = %r is gone (issue 259: the variants \"A\" / \"B\" of issue 235 lost "
-                       "against \"C\"; write \"C\", or leave the key out for no windows)" % (fan_path, P.solve["small_window"]))
     if P.solve["small_window"] not in (False, "C"):          # issue 235 ("C" step 7, issue 258's lines with it)
         raise FanError("%s: [solve] small_window = %r (\"C\", or false / absent: no windows)" % (fan_path, P.solve["small_window"]))
-    if P.solve["small_first"] == "must":                     # issue 243 (issue 259: the three levels are the only way)
-        raise FanError("%s: [solve] small_first = \"must\": the must level turns the signal balls into pads or via-only "
-                       "balls, so the three levels' level 1 would not stand (use \"lanes\")" % fan_path)
     if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
         raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
                        "placing model's count)" % (fan_path, P.solve["engine"]))
@@ -1757,11 +1797,7 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     if rt is not None and (isinstance(rt, bool) or not isinstance(rt, (int, float)) or rt <= 0):
         raise FanError("%s: [solve] route_time = %r (seconds > 0)" % (fan_path, rt))
     if P.solve["small_first"] not in (True, False, "after_count", "guided", "must", "lanes"):      # issue 188, 211
-        raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"must\")" % (fan_path, P.solve["small_first"]))
-    st_ = P.cost["small_tight"]
-    if isinstance(st_, bool) or not isinstance(st_, (int, float)) or st_ < 0:
-        raise FanError("%s: [cost] small_tight = %r (a number >= 0)" % (fan_path, st_))
-    P.cost["small_tight"] = float(st_)
+        raise FanError("%s: [solve] small_first = %r (true, false, \"after_count\", \"guided\" or \"lanes\")" % (fan_path, P.solve["small_first"]))
     ls_ = P.cost["lane_site"]                                # issue 202
     if isinstance(ls_, bool) or not isinstance(ls_, (int, float)) or ls_ < 0:
         raise FanError("%s: [cost] lane_site = %r (a number >= 0)" % (fan_path, ls_))
@@ -1899,21 +1935,25 @@ def _reference(fan_path, ref):
 
 def _bga(P, ref, spec, geo, fan):
     where = "%s [bga.%s]" % (os.path.basename(P.fan_path), ref)
-    known = {"layers", "sides", "via", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
+    known = {"layers", "sides", "via", "via_at", "width", "clearance", "via_size", "wide", "bone", "tie", "stub", "channel", "block", "track",
              "plane", "reserve", "via_only", "unconnected", "outward", "pair_gap", "pair_width", "track_min", "cap", "unused", "empty_sites",
              "supply", "corridor_sites", "corridor_len", "low"}
-    if "pair" in spec:
-        raise FanError("%s: [[bga.%s.pair]]: the pairs are declared in board.toml [[pairs.group]] (bases: the nets "
-                       "<base>_P / <base>_N), not in fan.toml" % (where, ref))
     if set(spec) - known:
         raise FanError("%s: unknown key(s) %s" % (where, sorted(set(spec) - known)))
     pads = [p for p in geo.get("pads", []) if p.get("ref") == ref]
     if not pads:
         raise FanError("%s: the geometry has no pad of %s" % (where, ref))
+    via_at = spec.get("via_at", "corner")                     # issue 259: reserved (via-in-pad not supported yet)
+    if via_at == "pad":
+        raise FanError("%s: via_at = \"pad\" (the via in the ball's pad, no dog-bone; plated over, POFV) is not supported "
+                       "yet (issue 259); not [caps] in_pad, the back-side parts' vias" % where)
+    if via_at != "corner":
+        raise FanError("%s: via_at = %r (\"corner\": a via site at a corner of the ball; \"pad\" is reserved)" % (where, via_at))
     if spec.get("via", "through") != "through":
         raise FanError("%s: via = %r: only through vias are implemented" % (where, spec["via"]))
     B = Bga()
     B.ref = ref
+    B.via_at = via_at
     B.px, B.py, x0, y0, at = _lattice(ref, pads)
     B.ncol, B.nrow = max(c for c, _ in at) + 1, max(r for _, r in at) + 1
     B.centre = (round(x0 + (B.ncol - 1) / 2 * B.px, 4), round(y0 + (B.nrow - 1) / 2 * B.py, 4))      # in the geometry's frame
@@ -1937,11 +1977,6 @@ def _bga(P, ref, spec, geo, fan):
     if not B.sides or set(spec.get("sides", [])) - set(SIDES):
         raise FanError("%s: sides %s (some of N, E, S, W)" % (where, spec.get("sides")))
     # rule values: those of the BGA's rule area (issue 130), and the strip capacities they give
-    old = [k for k in OLD_KEYS if k in spec]
-    if old:
-        raise FanError("%s: %s: the in-area values are the rule area's, given in place.toml [rule_areas] (width = [min, "
-                       "max], via = [diameter, drill], clearance) and written into the rule file by make_project (issue "
-                       "130); take them out of fan.toml" % (where, ", ".join(old)))
     rv = geo.get("rules", {})
     centres = [tuple(p["pos"]) for p in pads]
     per = rv.get("area_values") or {}
@@ -2023,8 +2058,7 @@ def _bga(P, ref, spec, geo, fan):
     _track_entries(P, B, tracks, where)                      # issue 178: wide = "unit", exit_width, join; power layers
     B.unconnected = spec.get("unconnected", "skip")
     if B.unconnected not in ("skip", "low"):
-        raise FanError("%s: unconnected = %r (skip or low%s)" % (where, B.unconnected,
-                       "; issue 234 renamed \"plan\" to \"low\"" if B.unconnected == "plan" else ""))
+        raise FanError("%s: unconnected = %r (skip or low)" % (where, B.unconnected))
     via_only = spec.get("via_only", [])
     for v in via_only:
         if set(v) - {"nets"} or not isinstance(v.get("nets"), list):
@@ -2197,8 +2231,6 @@ def _bga(P, ref, spec, geo, fan):
         if g.get("bga") != ref:
             continue
         gw = "%s group %s" % (os.path.basename(P.fan_path), g.get("name"))
-        if "spare" in g:
-            raise FanError("%s: spare: the low-priority balls are named by [bga.%s.low] nets (issue 234)" % (gw, ref))
         bad = set(g) - {"name", "bga", "nets", "layers", "sides", "target", "order", "peer", "swap"}
         if bad:
             raise FanError("%s: unknown key(s) %s" % (gw, sorted(bad)))
@@ -3266,10 +3298,6 @@ def _caps_table(fan_path, t):
     for k in ("grounds_max", "rounds_max"):                   # issue 232
         if d[k] is not None and (not isinstance(d[k], int) or isinstance(d[k], bool) or d[k] < 1):
             raise FanError("%s: [caps] %s = %r (an integer >= 1)" % (fan_path, k, d[k]))
-    if d["diagonal_sites"] == "diagonal":                   # issue 259: round 2's rule went (K319)
-        raise FanError("%s: [caps] diagonal_sites = \"diagonal\" is gone (issue 259: 45 degrees only between two diagonal "
-                       "sites lost against round 3's; write true (45 degrees wherever both pads reach) or false (none))"
-                       % fan_path)
     if not isinstance(d["diagonal_sites"], bool):            # issue 232
         raise FanError("%s: [caps] diagonal_sites = %r (true or false)" % (fan_path, d["diagonal_sites"]))
     if isinstance(d["order"], dict):                         # issue 252: the supply reach's weight per package
@@ -3277,9 +3305,6 @@ def _caps_table(fan_path, t):
             raise FanError("%s: [caps] order = %r ({ \"<package>\" = weight > 0 }: the supply reach's weight per package, "
                            "the dearest nearest its via; keys as in angles)" % (fan_path, d["order"]))
         d["order"] = {k: float(v) for k, v in d["order"].items()}
-    elif d["order"] == "far":                                # issue 259: issue 229's order went (K319)
-        raise FanError("%s: [caps] order = \"far\" is gone (issue 259: issue 229's order lost against round 3's; write "
-                       "\"size\" or a table per package)" % fan_path)
     elif d["order"] != "size":                               # issue 232 round 3
         raise FanError("%s: [caps] order = %r (\"size\" or a table per package)" % (fan_path, d["order"]))
     if not num(d["crt_margin"]) or d["crt_margin"] < 0:

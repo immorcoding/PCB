@@ -196,17 +196,38 @@ def synthetic(root, bad):
         except data.FanError as e:
             if word not in str(e):
                 bad.append("%s: refused without naming %s: %s" % (name, word, e))
-    # issue 259: the back-side parts' rejected ways refused, each naming the present way
-    for i, line in enumerate(('solve = "count"', 'backoff = "local"', "first = true", "ground_sectors = true", 'best_effort = "ban"',
-                              'backoff_free = "near"', 'order = "far"', 'diagonal_sites = "diagonal"')):
-        d = syn.folder(root, "gone%d" % i, SMALL, fan(caps_="[caps]\n%s\n" % line), {"C1": ("0201", "VA", "GND")})
+    # issue 259: every entry of data.GONE (the one table of deleted keys and values) refused, naming the key and issue 259;
+    # [bga.<ref>] via_at = "pad" refused as not supported yet, "corner" taken
+    toml_v = lambda v: json.dumps(v) if isinstance(v, str) else "true"
+    n_gone = 0
+    for i, k in enumerate(sorted(data.GONE, key=str)):
+        line = "%s = %s" % (k[1], toml_v(k[2]) if len(k) == 3 else "true")
+        if k[0] in ("solve", "caps", "geometry", "cost"):
+            text = fan(caps_="[%s]\n%s\n" % (k[0], line)) if k[0] != "solve" else fan(solve=line + "\n")
+        elif k == ("bga", "pair"):
+            text = fan() + '[[bga.U1.pair]]\nballs = ["B2"]\n'
+        elif k[0] == "bga":
+            text = fan(bga=line + "\n")
+        else:
+            text = fan() + '[[group]]\nname = "g"\nbga = "U1"\nnets = ["VA"]\n%s\n' % line
+        d = syn.folder(root, "gone%d" % i, SMALL, text, {"C1": ("0201", "VA", "GND")})
         try:
             data.load(d)
-            bad.append("gone: [caps] %s not refused" % line)
+            bad.append("gone: %s not refused" % (k,))
         except data.FanError as e:
-            if "issue 259" not in str(e) or line.split(" = ")[0] not in str(e):
-                bad.append("gone: [caps] %s refused without naming it and issue 259: %s" % (line, e))
-    got["gone"] = 8
+            if "issue 259" not in str(e) or k[1] not in str(e):
+                bad.append("gone: %s refused without naming it and issue 259: %s" % (k, e))
+        n_gone += 1
+    for i, (v, ok) in enumerate((("pad", False), ("corner", True))):
+        d = syn.folder(root, "via_at%d" % i, SMALL, fan(bga='via_at = "%s"\n' % v), {"C1": ("0201", "VA", "GND")})
+        try:
+            data.load(d)
+            if not ok:
+                bad.append("via_at = pad accepted")
+        except data.FanError as e:
+            if ok or "not supported yet (issue 259)" not in str(e):
+                bad.append("via_at = %s: %s" % (v, e))
+    got["gone"] = n_gone
     return got
 
 
@@ -1086,7 +1107,7 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1
-    print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2 (+ %s gone, issue 259); issue 186: pkg %s, "
+    print("OK fanout_caps: base %s; pinned (%s); per_via; tight %s; diag %s; ball: %s / %s; refused 2 (+ %s gone and via_at pad, issue 259); issue 186: pkg %s, "
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; back-off: pinned (%s), "
           "pinned gone (%s), one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
