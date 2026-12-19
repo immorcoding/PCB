@@ -26,7 +26,9 @@ What it computes, per BGA:
              free and a corner of the supply's own balls cost nothing), plus LENGTH per mm and BEND per turn; no
              lattice point of another supply's ball, no site another supply's corridor keeps; the matching guard
              (lanes.Guard: every other ball that needs a via keeps a site, every [[plane]] net its vias) refuses a way,
-             its sites dearer then closed, as lanes.py does. The sites it keeps free become [[reserve]] of the net.
+             its sites dearer then closed, as lanes.py does; issue 261: the guard takes with a corridor's sites the
+             corridors' line sites (issue 226) within a pitch of them, which data.line_ok gives no other net's ball
+             once the plan is loaded (K350). The sites it keeps free become [[reserve]] of the net.
   territory  on the power layer, cells of one pitch centred on the ball positions (their edges on the via-site lines,
              so another net's via on a boundary stands in the gap; the field plus two rings beyond it, out to the
              rule area): a supply claims its balls' cells, the cells round every site its corridor keeps free and the
@@ -47,11 +49,21 @@ What it computes, per BGA:
              it nor a corner of its own balls holds another net's via (the worst case before the assignment); each
              ball's best corner reaches the field's edge through its territory at least `neck` wide; every ball has a
              corner site inside its territory; territories do not overlap (by construction).
+  release    issue 261 (K351): a reserved site s of supply V is left out of [[reserve]] when another net's via at s
+             (also where s is a corner of V's balls: once free, the ground fill, a part's via or a neighbour's ball
+             may stand there), on top of the check's worst case, lowers no supply's width by ball below its value with
+             every site reserved; singly first, then together: in the reserve order (net, then site) a site joins
+             the released set when it and those before, all taken at once, still keep every supply at that value,
+             and the check is made once more with all of them taken (the set is closed, not unique: another order
+             may give another). Only the supplies the via reaches are judged (a corner of their balls, or the via's
+             keep within their pieces' bounding boxes; every supply gives the same set on the RK3568 data). Fixed
+             behaviour, no key; the planner's own worst case, not a measurement on a finished assignment.
 
 Products (next to the fan.toml, or --out): fan_plan.toml ([bga.<ref>] block / reserve; the assignment reads it with
-[solve] plan = "file"), fan_plan.txt (per supply: balls, piles, the corridor's rows and columns, the sites kept free,
-the area, the way out by ball and by via), fan_plan.png (power layer: territories, corridors, sites kept free, balls by
-kind; with matplotlib). Exit code: 0 every supply has its way out, 1 one has not (listed), 2 data the tool cannot use.
+[solve] plan = "file"; the released sites in a comment), fan_plan.txt (per supply: balls, piles, the corridor's rows
+and columns, the sites kept free, the area, the way out by ball and by via; the released sites with each one's width
+taken alone, by ball before -> after, the sites released singly but not together), fan_plan.png (power layer:
+territories, corridors, sites kept free x, released o, balls by kind; with matplotlib). Exit code: 0 every supply has its way out, 1 one has not (listed), 2 data the tool cannot use.
 """
 import collections, heapq, math, os, sys, time
 
