@@ -648,3 +648,38 @@ down. Sources: `docs/tools.md` K-items, the issues' own text (gh), the code at t
   benchmarks' OK lines identical to the batch-2 run. Logs `PCB-issue259-work/regress_3_full.log`, `regress_3_rerun.log`.
 - Note: the tip 399df5e itself had the three reruns only (no full regress on it; the edits after the full run touched
   the one_more record, the report line and the two fixtures). The next batch's full run covers it (main session).
+
+### Batch 3b: fixture estimate (2026-12-18; not started)
+
+Probe (not committed, reverted): `part_gap` defaulted to 0.28 (what the two-step fixtures write) when absent, then
+fanout_caps, fanout_blocks, fanout_choose, fanout_levels, fanout_nodes, fanout_pairs run once
+(`PCB-issue259-work/probe3b.log`): 6 benchmarks, 2 failed (fanout_caps 11 problems, fanout_pairs guard232).
+
+| fixture / case | on the two-step model (probe) | fate |
+|---|---|---|
+| fanout_caps base, pinned, per_via, tight, sig, nosig, bound, limit, noshare, clear, clearpin, pair, pair0603, weight, weight0, yield, wayout, local1, localpin, ballok, 220b apart / cells jam / hard | pass | moves by adding `part_gap`, same subject; each checked for its subject and numbers listed |
+| fanout_caps diag (angles = [45]), pkg (per-package angles, 0201 at 45) | pass | moves: with part_gap `angles` gives the straight turns only, 45° comes from `diagonal_sites`; `angles = [45]` still means "no straight turn", so the subject holds; to confirm |
+| fanout_caps diag0 | pass | moves (45° between diagonal neighbours, no stub) |
+| fanout_caps diag1 (`[cost] cap_diag` = 100 → straight) | fail (315°) | `[cost] cap_diag` is read only by the one-step model: the case is rewritten with `weights.diag` or deleted; **`[cost] cap_diag` becomes dead with 3b** (not in the plan: one more key) |
+| fanout_caps gap (pad gap instead of courtyards) | pass | subject one-step only (the two-step model keeps courtyards apart): delete, or check what it still tests |
+| fanout_caps diag216 (45° by the per-package angles) | fail (315°) | subject one-step only: delete (diag232 covers 45° in the two-step model) |
+| fanout_caps wayout45 (`[caps] diagonal`) | fail (no record) | subject one-step only: delete with `[caps] diagonal` |
+| fanout_caps 220b touch (the one-step candidates' touch sites) | fail | subject one-step only: delete |
+| fanout_caps ballgone, localgone, localpingone ("not placed": SX's site kept) | fail: the part is placed (the two-step model finds another position) | parts placed rise, not drop; the subject (SX's site kept, SX out) needs an array where no other position exists: **redesign** (3 cases) |
+| fanout_caps nopair (pair = false: one placed) | fail: 2 placed | the two-step model places both without sharing: **redesign** the array so sharing is the only way |
+| fanout_caps pairbad (pair without gap refused) | fail: not refused | with part_gap `gap` defaults to it: rewrite to the other half of the check (per_via ground < 2) |
+| fanout_caps padblock, padnear (issue 196 pad blocks) | fail: padblock none on the block; padnear both on the block | the two-step model treats a supply pad on a block differently (`parts.BLK`): **investigate**, then redesign or rewrite |
+| fanout_caps refused, gone (data only) | – | add `part_gap` (else the new part_gap error comes first) |
+| fanout_caps rk3568 (stored one-step product, fan.toml without part_gap) | pass with part_gap | **question**: the stored product was solved by the deleted model; storing a new one needs a solve of the RK3568 U1 copy (a board-scale run, not allowed here). Keep as a stored-product check with `part_gap = 0.30` written and a note, or delete |
+| share_angles, jam220, yield220, parts229, parts232, synthetic229 / 232 | not affected (by hand, or part_gap already) | stay |
+| fanout_blocks | pass; yield cut area 1.04 → 1.02 mm2, parts 2 | moves; list the number |
+| fanout_choose, fanout_levels | pass, OK lines identical | move |
+| fanout_nodes parts | pass; 39 → 34 solves, 14 → 1 stopped by their node limit | moves; check it still tests node-limited parts classes (one stop left) |
+| fanout_pairs behind | pass | moves |
+| fanout_pairs guard232 parts / back ("C1 gives way") | fail: C1 placed without blocking, no give-way | **redesign** the hand array so the part must give way |
+
+Estimate: code deletion (caps.build's one-step enumeration `make` with `prune`, `[caps] diagonal` / `_caps_diag`,
+`[cost] cap_diag`, the data checks, docstrings, README) 2–3 h; fanout_caps: 6 deletions, 4 rewrites, 4 redesigns,
+padblock / padnear investigation, a subject check of every passing case 4–6 h; guard232 redesign 1–2 h; fanout_nodes
+check 0.5 h; runs (fanout_caps ≈ 8.5 min a run, several rounds; the final full regress ≈ 75 min) 2–3 h. **Total ≈ 10–14
+hours: more than a day.** Not started, per the main session's rule. Open question: the rk3568 stored product.
