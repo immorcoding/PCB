@@ -1,6 +1,6 @@
 # BGA 扇出求解器：键的说明
 
-本文件是 `fan.toml` 键的说明（参考设置即是、按板子判断、速率表、几何一步的新做法、三级和拆分、调试用、板子取值），改键或按排查表查到这里时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)（词表、参考设置、现象 → 键）；实测记录、拆分估算的参照点、待补项在 [GUIDE-records.md](GUIDE-records.md)。下面的用时数字都按 [GUIDE.md](GUIDE.md) 开头的说明只作量级参考。
+本文件是 `fan.toml` 键的说明（参考设置即是、按板子判断、速率表、几何一步的新做法、三级和拆分、调试用、板子取值），改键或按排查表查到这里时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)（词表、参考设置、现象 → 键）；板子数据（层、电源、器件、线组、差分对、优先级等）怎么定在 [GUIDE-data.md](GUIDE-data.md)；实测记录、拆分估算的参照点、待补项在 [GUIDE-records.md](GUIDE-records.md)。下面的用时数字都按 [GUIDE.md](GUIDE.md) 开头的说明只作量级参考。
 
 <a id="reference"></a>
 ## 1. 参考设置即是
@@ -307,7 +307,7 @@ J8（RK3568 参考设置）用到了表里 29 类中的 20 类，共 266 次求�
 <a id="board-values"></a>
 ## 8. 板子取值（不在本说明分类内的键）
 
-`[caps]` 除 `more_vias`、`large`、`one_more`、`corner_rows` 以外的键（器件间距、焊盘到孔的距离、候选裁剪、退让方式、封装尺寸等），`[cost]` 的全部权重，`[[plane]]` 除 `fill` 以外的键，`[geometry] space`、`lane_shift`，`[share]`：是板子数据和权重，含义在 `data.py` 开头，按板子已有的 `fan.toml` 写，每行注释写出处。RK3568 J4–J8 副本写的值（J4 少 `one_more`，J5 多 `corner_rows = true`，J6、J7、J8 相同；副本的 `fan.toml` 没有入库）：
+`[caps]` 除 `more_vias`、`large`、`one_more`、`corner_rows` 以外的键（器件间距、焊盘到孔的距离、候选裁剪、退让方式、封装尺寸等），`[cost]` 的全部权重，`[[plane]]` 除 `fill` 以外的键，`[geometry] space`、`lane_shift`，`[share]`：是板子数据和权重，含义在 `data.py` 开头，按板子已有的 `fan.toml` 写，每行注释写出处；怎么定见 [GUIDE-data.md 第 5 节](GUIDE-data.md#parts)（器件）、[第 4 节](GUIDE-data.md#vias)（平面网络）、[第 12 节](GUIDE-data.md#settings)（权重）。RK3568 J4–J8 副本写的值（J4 少 `one_more`，J5 多 `corner_rows = true`，J6、J7、J8 相同；副本的 `fan.toml` 没有入库）：
 
 ```toml
 [caps]

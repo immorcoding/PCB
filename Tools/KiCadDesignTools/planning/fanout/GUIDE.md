@@ -1,6 +1,6 @@
 # BGA 扇出求解器使用说明
 
-本文件每次用求解器都先读：词表、管什么、流程、准备数据、命令、参考设置、现象 → 键、怎么看结果、求解之后推荐做的事、运行注意。键的说明在 [GUIDE-keys.md](GUIDE-keys.md)（改键、排查时读）；实测记录、拆分估算的参照点、球区铜皮的试做、待补项在 [GUIDE-records.md](GUIDE-records.md)（估时间、换芯片、查历史、做第 8 节时读）。
+本文件每次用求解器都先读：词表、管什么、流程、准备数据、命令、参考设置、现象 → 键、怎么看结果、求解之后推荐做的事、运行注意。每一项板子数据**怎么定**在 [GUIDE-data.md](GUIDE-data.md)（新板子第一次准备数据时从头读一遍，第 2 节的流程在每一步指到它的小节）；键的说明在 [GUIDE-keys.md](GUIDE-keys.md)（改键、排查时读）；实测记录、拆分估算的参照点、球区铜皮的试做、待补项在 [GUIDE-records.md](GUIDE-records.md)（估时间、换芯片、查历史、做第 8 节时读）。
 
 状态：定稿草案（[#242](https://github.com/immorcoding/PCB/issues/242)）。键名、缺省值、日志原文按 8a7fce1 核对过；8a7fce1 在分支 `tools/252-more-vias` 和 `integration/fanout-tools` 上，还没合进 `main`。每个键的完整含义在 `data.py` 开头，逐项历史在 `Tools/KiCadDesignTools/README.md`，踩过的坑在 `docs/tools.md`（K 编号）。
 
@@ -52,6 +52,15 @@
 | 球区 | 一颗 BGA 的规则区（RK3568 SoC：`BGA_SOC`） |
 | 领地 | 一路大电源在一层上的 `[[bga.<ref>.block]]` 矩形的并（`fan_plan.toml`，`planning.fanout.plan` 写） |
 | 铺铜区 | KiCad 的 zone；`cu_sketch apply` 按草图写 |
+| 走廊 | 规划工具为一路大电源留空的孔位（`fan_plan.toml` 的 `[[bga.<ref>.reserve]]`），让它的铜到得了球区边 |
+| 垫块 | 背面器件那一层上一路大电源的小块铜（`fan_plan.toml` 里 `layer` 为器件层的 `[[bga.<ref>.block]]`），画成铺铜区 `fanout-pad:<网络>` |
+| 规划 | `planning.fanout.plan` 一步和它的产物 `fan_plan.toml` |
+| 出边 | 线或大电源的铜离开球区的那一边（N / E / S / W，N 是板子的 −y） |
+| 线组 | 一个 `[[group]]` 条目：同组的线同几层、同几边出 |
+| 只要过孔的球 | `[[bga.<ref>.via_only]]` 点名的信号球：一个过孔，没有线头 |
+| 不用的球 | `[bga.<ref>] unused` 列出的球：完全不管 |
+| 厂商指南 | 芯片厂的硬件设计指南（RK3568：HDG、HS、CHK，见 wiki 各页的资料表） |
+| 官方板 | 芯片厂的参考板（RK3568：LP4X 模板板、EVB1） |
 
 用词约定：**必须** = 不这样做工具报错或结果不能用；**可以** = 允许，不做也对；**不得** = 禁止。
 
@@ -63,35 +72,59 @@
 
 不管：规则区外走线、等长、大面积铺铜。不支持：错列球阵、盲埋孔。
 
-## 2. 在整块板的流程里的位置
+<a id="flow"></a>
+## 2. 流程：从原理图和摆位到球区铜皮
 
-1. 摆好主要器件，定下规则区、叠层和规则值。
-2. **规划必须连通的电源**：每路大电源从哪边出、最窄多宽。只作为求解的约束，用来定过孔、留通道，这时不画铜皮。
-3. **求解扇出**：信号、小电源、器件一起定。
-4. 画线和过孔，跑 DRC。
-5. 规则区外布线、等长。
-6. **大部分布线完成后再铺大面积铜皮**：这时才看得出剩多少空间。
+前提（前面的阶段做完、用户批过）：原理图和网表；BGA 和对端器件摆好，每颗 BGA 有规则区（`place.toml [rule_areas]`）；叠层和层用途（`board.toml [layers] roles`、`DESIGN.md` 第 3 节）；规则文件由 `make_project` 写过。命令都带前缀 `python -m Tools.KiCadDesignTools.`（第 4 节）。“怎么定”一栏指到 [GUIDE-data.md](GUIDE-data.md) 的小节：那一步要做的每个决定都在那里，按问题、判据、依据、谁定、写法、RK3568 的例子、常见错法讲。
 
-大电源的宽度分两次定：第 2 步只保底线（每路连得通，留得出手册要求的总宽），第 6 步再按剩余空间尽量铺宽，并按手册的总宽验收。底线满足后，求解不再为大电源多占孔位。
+| 步 | 做什么 | 命令 | 读 | 写出 | 怎么定 |
+|---|---|---|---|---|---|
+| 1 | 地、电源网络；差分对和它们的类 | 手写 | 原理图、`DESIGN.md` 第 4、6、8 节 | `board.toml [power]`、`[pairs]`、`[[pairs.class]]`、`[[pairs.group]]` | [GUIDE-data 3](GUIDE-data.md#power)、[7](GUIDE-data.md#pairs) |
+| 2 | 规则区的区内值 | 改了 `[rule_areas]` 才跑 `project.make_project <板>`（构建的 `project` 一步） | `place.toml [rule_areas]`、规格档 | 规则文件 | [GUIDE-data 2](GUIDE-data.md#rules) |
+| 3 | 导出几何 | `planning.bga_dump <板>`（KiCad 的 python） | 板文件、规则文件 | `out/plan/geo.json` | — |
+| 4 | 写 `fan.toml` 的板子数据 | 手写 | `geo.json`、`DESIGN.md`、wiki | `[bga.<ref>]` 和它的子表、`[[group]]`、`[[pin]]`、`[caps]` 的板子数据、`[pairs]`、`[reference.<ref>]` | [GUIDE-data 1–11](GUIDE-data.md#bga) |
+| 5 | 抄设置块 | 手写 | 第 5 节 | `[solve]`、`[caps]` 的参考键、`[geometry]` | [GUIDE-data 12](GUIDE-data.md#settings) |
+| 6 | 规划大电源 | `planning.fanout.plan <板>` | `fan.toml`、`geo.json` | `fan_plan.toml`、`.txt`、`.png`；退出 0（每路都有出路）才往下 | [GUIDE-data 3](GUIDE-data.md#power) |
+| 7 | 用户看规划 | — | `fan_plan.png`、`fan_plan.txt` | —（#204：人看过以后才开始扇出） | [GUIDE-data 3](GUIDE-data.md#power) |
+| 8 | 求解 | `planning.fanout.assign <板>` | `fan.toml`、`fan_plan.toml`、`geo.json` | `fan_assign.json`、`.txt`、`.log` | 第 7 节、第 6 节；[GUIDE-data 13](GUIDE-data.md#after) |
+| 9 | 画几何并自检 | `planning.fanout.geometry <板>` | `fan_assign.json` | `fan_geom.json`、`.txt`；几何发现 0 条 | [GUIDE-data 13](GUIDE-data.md#after) |
+| 10 | 写进板子、板上检查 | `build <板> route` | 产物 | 板文件、扇出检查报告；KiCad DRC 先重新填充（第 7 节） | [GUIDE-data 13](GUIDE-data.md#after) |
+| 11 | 球区的大电源铜皮（推荐） | 第 8 节 | 产物、`fan_plan.toml` | 副本上的铺铜区和报告 | 第 8 节 |
+| 12 | 交用户审查 | — | — | 审查清单（PROC-11） | — |
 
-第 2 步不得省：通道和孔位现在不占住，会被信号用掉，最后想铺也连不通。第 4 步铺出来的铜皮面积不作验收，只看线、孔、焊盘、间距。（用户 2026-12-16）
+第 4 步之前把 [GUIDE-data.md 末尾的清单](GUIDE-data.md#checklist)逐项填完；标“用户定”的项没有用户的答复不得开始第 6 步。
 
-已知问题：第 4 步画垫块时，相邻电源的垫块会互相挖掉铜（[#253](https://github.com/immorcoding/PCB/issues/253)），铺铜阶段修。
+在整块板里，扇出之后是规则区外布线、等长；**大部分布线完成后再铺大面积铜皮**，那时才看得出剩多少空间。
 
-## 3. 准备数据
+大电源的宽度分两次定：第 6 步只保底线（每路连得通，留得出厂商指南要求的总宽），铺大面积铜皮时再按剩余空间尽量铺宽，并按厂商指南的总宽验收。底线满足后，求解不再为大电源多占孔位。
 
-| 数据 | 写在哪 | 谁决定 |
-|---|---|---|
-| 球和网络、焊盘、规则值、器件封装和容值 | `planning.bga_dump` 从板子导出 `geo.json` | 板子 |
-| 哪些是地、哪些是电源 | `board.toml [power]` | 原理图 |
-| 差分对 | `board.toml [pairs]`、`[[pairs.class]]` | 接口要求 |
-| 可用层、出线边、线组 | `fan.toml [bga.<ref>]`、`[[group]]` | 布局（对方器件在哪边） |
-| 低优先级球 | `[bga.<ref>.low]` | 用户确认 |
-| 大电源从哪边出 | `[[bga.<ref>.supply]]` 的 `net`、`exit` | 布局（稳压器在哪边） |
-| 小电源的线宽档、是否必保 | `[[bga.<ref>.track]]` 的 `width`、`must`、`thin` | 厂商指南、官方板 |
-| 器件 | `[[bga.<ref>.cap]]` 的 `refs` | 原理图 |
-| 地和大电源的过孔 | `[[bga.<ref>.plane]]` 的 `per_via`、`reach`、`fill` | 不写 `ratio`：开了 `[caps] more_vias` 时不写 `ratio` 的条目不设过孔下限，过孔数由求解和补孔定，报告把它和手册的“每 1.5 球 1 个”、`[reference]` 的官方板数并列 |
-| 人工指定 | `[[pin]]` | 尽量少用，写明理由 |
+第 6 步不得省：走廊和孔位现在不占住，会被信号用掉，最后想铺也连不通。第 10 步画出来的铜皮面积不作验收，只看线、孔、焊盘、间距。（用户 2026-12-16）
+
+已知问题：第 10 步画垫块时，相邻电源的垫块会互相挖掉铜（[#253](https://github.com/immorcoding/PCB/issues/253)），铺铜阶段修。
+
+<a id="data"></a>
+## 3. 准备数据：写在哪
+
+每项数据写在哪、谁决定；怎么定见最后一栏（[GUIDE-data.md](GUIDE-data.md) 的小节）。
+
+| 数据 | 写在哪 | 谁决定 | 怎么定 |
+|---|---|---|---|
+| 球和网络、焊盘、规则值、器件封装和容值 | `planning.bga_dump` 从板子导出 `geo.json` | 板子 | — |
+| 规则区的区内值 | `place.toml [rule_areas]` | 规格档；例外由用户批 | [2](GUIDE-data.md#rules) |
+| 几何值（`wide`、`bone`、`tie`、`stub`、差分对线宽间隙、`[geometry] space`） | `fan.toml [bga.<ref>]`、`[geometry]` | 官方板、厂商指南 | [2](GUIDE-data.md#rules) |
+| 哪些是地、哪些是电源 | `board.toml [power]` | 原理图 | [3](GUIDE-data.md#power) |
+| 大电源还是小电源 | `[[bga.<ref>.supply]]` / `[[bga.<ref>.track]]` | 用户（官方板、厂商指南作依据） | [3](GUIDE-data.md#power) |
+| 大电源从哪边出、最窄出路、领地间的缝 | `[[bga.<ref>.supply]]` 的 `net`、`exit`、`neck`、`gap` | `exit`：布局（稳压器在哪边）；`neck`、`gap`：用户 | [3](GUIDE-data.md#power) |
+| 小电源的线宽档、是否必保 | `[[bga.<ref>.track]]` 的 `width`、`must`、`thin` 等 | 档宽：官方板；必保：用户确认 | [3](GUIDE-data.md#power) |
+| 地和大电源的过孔 | `[[bga.<ref>.plane]]` 的 `per_via`、`reach`、`mesh`、`link`、`fill`；`[share]` | 厂商指南。不写 `ratio`：开了 `[caps] more_vias` 时不写 `ratio` 的条目不设过孔下限，过孔数由求解和补孔定，报告把它和厂商指南的“每 1.5 球 1 个”、`[reference]` 的官方板数并列 | [4](GUIDE-data.md#vias) |
+| 器件 | `[[bga.<ref>.cap]]` 的 `refs`、`signal`；`[caps]` 的板子数据 | 原理图、参考设计；间距由用户定 | [5](GUIDE-data.md#parts) |
+| 可用层、出边、线组 | `fan.toml [bga.<ref>]`、`[[group]]` | 层用途；布局（对方器件在哪边） | [1](GUIDE-data.md#bga)、[6](GUIDE-data.md#groups) |
+| 差分对 | `board.toml [pairs]`、`[[pairs.class]]`；`fan.toml [pairs]` | 接口要求；线宽间隙由用户定 | [7](GUIDE-data.md#pairs) |
+| 低优先级球 | `[bga.<ref>.low]`、`unconnected` | 用户确认 | [8](GUIDE-data.md#priority) |
+| 只要过孔的球、不用的球 | `[[bga.<ref>.via_only]]`、`[bga.<ref>] unused` | 原理图；不用的球由用户定 | [9](GUIDE-data.md#via-only) |
+| 人工指定 | `[[pin]]` | 尽量少用，写明理由 | [10](GUIDE-data.md#pins) |
+| 官方板对照 | `[reference.<ref>]` | wiki 里的官方板数 | [11](GUIDE-data.md#reference) |
+| 设置块和权重 | `[solve]`、`[caps]`、`[cost]`、`[geometry]` | 第 5 节；`[cost]` 照 RK3568 | [12](GUIDE-data.md#settings) |
 
 `fan_plan.toml`、`fan_assign.json`、`fan_geom.json` 都是产物，不得手改；要干预就改 `fan.toml` 再重跑（已知例外：验证过的整跑用的 `fan_plan.toml` 是手改过的，见第 5 节的已验证范围）。官方板的坐标不得抄进来，只用它的规则和统计数对照。
 
@@ -168,7 +201,7 @@ fill = "last"
 
 “新板子”= RK3568 副本以外的任何板子。都在副本上做。
 
-1. 准备数据（第 3 节），跑 `planning.fanout.plan`。8a7fce1 的规划工具有一个已知缺陷：一条走廊的预留可能关掉旁边的线上孔位，读回后有球没有孔位（K350；修复在分支 `tools/261-plan-release`，未合并）。
+1. 准备数据（第 2 节的第 1–7 步，逐项按 [GUIDE-data.md](GUIDE-data.md)），跑 `planning.fanout.plan`。8a7fce1 的规划工具有一个已知缺陷：一条走廊的预留可能关掉旁边的线上孔位，读回后有球没有孔位（K350；修复在分支 `tools/261-plan-release`，未合并）。
 2. 把上面的块抄进 `fan.toml`：`limit = "seconds"`，不写 `node_rate`；没有背面器件就删掉 `plane_move` 一行。
 3. 大板子先做计时试跑（[拆分判断](GUIDE-keys.md#split)）。
 4. 跑 `assign`、`geometry`，按第 7 节的顺序看结果。另外读这几处，判断结果是否可能随机器负载变：
@@ -249,7 +282,7 @@ fill = "last"
 
 **形状从哪来**：产物只有领地的数（`bga.<ref>.outlines` 每个（网络、层）只有 `area`、`pieces`、`holes`、`closed`），没有多边形。多边形必须从 `fan_plan.toml` 重建：取该层每个 `[[bga.<ref>.block]]` 的 `rects`，每个网络用 `planning.fanout.outline.pieces(本网络的 rects, 别的网络的 rects)` 求并（与 `planning.fanout.neck` 的调用相同）；重建的面积必须等于产物的 `area`（试做时到小数点后 4 位相同）。坐标：产物和规划文件是以 BGA 中心为原点的 mm；草图是板子局部 mm，草图写 `origin`（= `board.toml [board] origin`，板坐标 = 草图坐标 + origin）；规划坐标 = 局部坐标 − BGA 中心的局部坐标，BGA 中心从板子读。旋转不为 0 的 BGA：未试过。
 
-**相邻领地之间的间隙**：规划工具的 `gap`（`[[bga.<ref>.block]]` 的 `gap`，RK3568 0.2 mm）只在它的模型里起作用：共用一条边的两块领地各让一半（`neck.py` 的 `Region`），领地本身是贴着的；画成铜皮必须把间隙画出来。试做的做法：每块领地从别的网络的领地退半个间隙（方形膨胀，边保持 0 / 90°）；T 字和角上只剩 0.1 / 0.141 mm，再由后一个网络切掉角上的小方块（顺序 VCC_DDR、VDD_CPU、VDD_LOGIC、VDD_GPU、VDD_NPU；4 处，各 0.1 × 0.1 mm）。切角是产物以外的改动，必须逐个列出。**球区内这个间隙取多少还没有规则定：待用户定。**规格档 C、`DESIGN.md` 本板取值、PWR-8 是 0.5 mm，规划工具按 0.2 mm 规划；试做用 0.2 mm 只是沿用产物，不是规则。按 0.5 mm 时每块领地在每条共用边上少 0.25 mm。
+**相邻领地之间的间隙**：规划工具的 `gap`（`[[bga.<ref>.block]]` 的 `gap`，RK3568 0.2 mm）只在它的模型里起作用：共用一条边的两块领地各让一半（`neck.py` 的 `Region`），领地本身是贴着的；画成铜皮必须把间隙画出来。试做的做法：每块领地从别的网络的领地退半个间隙（方形膨胀，边保持 0 / 90°）；T 字和角上只剩 0.1 / 0.141 mm，再由后一个网络切掉角上的小方块（顺序 VCC_DDR、VDD_CPU、VDD_LOGIC、VDD_GPU、VDD_NPU；4 处，各 0.1 × 0.1 mm）。切角是产物以外的改动，必须逐个列出。**球区内取 0.2 mm**：规格档 C“电源层块间的缝”一行（球区外 0.5 mm，BGA 球区内 0.2 mm，用户 2026-12-18，main 069f414）。RK3568 的 `DESIGN.md` 本板取值仍写 0.5 mm、没有分球区内外（未改）。
 
 **草图参数**（和工具缺省不同的，都写理由）：`gap` = 上面的间隙；`minedge 0.1`（缺省 0.2：退半个间隙后，规划工具 0.325 mm 的矩形台阶上留下 0.100 / 0.125 mm 的边，`check` 报 6 个 `[short-edge]`；不磨平，磨平就改了形状）；`area <规则区> minwidth=<本板取值> layers=<层>`（RK3568：`area BGA_SOC minwidth=0.1 layers=L3`，`DESIGN.md` 本板取值 0.10 mm）；`planes` 必须与 `board.toml [layers]` 的角色一致，所以草图必须放在板子目录里；`plane_clearance` 留缺省 0.127。
 
@@ -265,7 +298,7 @@ fill = "last"
 
 哪个数从哪来：填充面积、块数、最窄连接 = `cu_sketch measure`；DRC = `kicad-cli`；本网络过孔连上几个、球连上几个，工具里没有，试做用自己的脚本（板子分支 `copper_trial/scripts/conn_l3.py`，KiCad 的 python）。这一步不用 `copper.supply_check`（它量每个球到**板边**的最窄截面，要 `board.toml [supply_check]`；停在球区的铜皮到不了板边，每个球都读 0）和 `copper.copper_table`（要 `board.toml [copper.table] nets`，还读 `<out>/measure.json`、`<out>/drc.json`；没有时拒绝：`<板子目录>\board.toml: copper.table.nets is missing`）。
 
-**报告**，每路大电源一行：领地 / 铺铜区 / 填充面积（mm²），填充后块数，本网络过孔连上 / 总数，球连上 / 总数，最窄连接（mm，位置）；DRC 按类前后、未连接前后、有没有新类型和硬错误类型；切角、参数改动、两个别的网络过孔之间没填上铜的通道逐条列出。面积不作验收（第 2 节）；最窄连接和手册的球附近铜宽不是同一个量，只并列。
+**报告**，每路大电源一行：领地 / 铺铜区 / 填充面积（mm²），填充后块数，本网络过孔连上 / 总数，球连上 / 总数，最窄连接（mm，位置）；DRC 按类前后、未连接前后、有没有新类型和硬错误类型；切角、参数改动、两个别的网络过孔之间没填上铜的通道逐条列出。面积不作验收（第 2 节）；最窄连接和厂商指南的球附近铜宽不是同一个量，只并列。
 
 ## 9. 运行注意
 

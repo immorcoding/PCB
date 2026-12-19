@@ -153,7 +153,7 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 已知偏差：
 
 - **铺铜间距模型不同**：规划工具的出路按间距 0.09 mm / 孔间距 0.2 mm 算，两个相距 0.65 mm 的别的网络过孔之间留 0.10 mm 铜。KiCad 填充用 PWR 网络类的 0.127 mm（规则文件 `BGA_SOC` 里 0.09 mm 的 `bga_clearance` 不管铺铜区），实测只有 **0.094–0.096 mm**（`probe_passage.py`，1 µm 步长），比铺铜区的最小宽度 0.1 mm 和 `DESIGN.md` 的 0.10 mm 都窄；KiCad 保留了它们，DRC 不报。4 个这样的通道填空了（VCC_DDR 1 个、VDD_CPU 3 个，坐标在 `result.csv` 的 `empty_at`），本板上没有因此切断什么。
-- **最窄连接和手册的球附近铜宽**（`DESIGN.md` 的大电源铜宽，出自瑞芯微的硬件设计指南）：VCC_DDR 1.030 对 3.05，VDD_CPU 2.098 对 2.29，VDD_LOGIC 0.746 对 1.52，VDD_GPU 0.906 对 1.27，VDD_NPU 1.483 对 1.27（mm）。**不是同一个量**：`measure` 量的是把本网络过孔连在一起的最窄一条，手册的是这路电源在球附近的宽度。只并列，不判；宽度在铺铜阶段验收。
+- **最窄连接和厂商指南的球附近铜宽**（`DESIGN.md` 的大电源铜宽，出自瑞芯微的硬件设计指南）：VCC_DDR 1.030 对 3.05，VDD_CPU 2.098 对 2.29，VDD_LOGIC 0.746 对 1.52，VDD_GPU 0.906 对 1.27，VDD_NPU 1.483 对 1.27（mm）。**不是同一个量**：`measure` 量的是把本网络过孔连在一起的最窄一条，手册的是这路电源在球附近的宽度。只并列，不判；宽度在铺铜阶段验收。
 - 球到过孔在 L1 上走扇出线，不走铺铜区；那段最窄的是产物画的线宽（VCC_DDR 0.1234 mm，其余 0.254 mm）。没有工具跨层给出“球到铺铜区”的一个数。
 
 <a id="redraws"></a>
@@ -189,7 +189,7 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] #264、#265、#266 合并，之后整跑一次（[第 4 节](#redraws)是副本上的重画）
 - [ ] 三路 PMU 电源那一处：走廊正中的过孔上挪约 0.1 mm，下半边就能放两根 0.2 mm 的线；过孔位置的格点太粗，要动分配；不急（用户，#265 的评论）
 - [ ] [#260](https://github.com/immorcoding/PCB/issues/260)（已开、搁置）：重任务的并发数、核数、优先级做成可设置
-- [ ] 球区铜皮：相邻领地之间的间隙在球区内取多少（规格档 C、PWR-8 的 0.5 mm 对规划工具的 0.2 mm）：待用户定
+- [x] 球区铜皮：相邻领地之间的间隙在球区内取多少：0.2 mm（规格档 C“电源层块间的缝”一行，用户 2026-12-18，main 069f414）；RK3568 的 `DESIGN.md` 本板取值仍写 0.5 mm（未改）
 - [ ] 球区铜皮：L6 上画的一步写的垫块铺铜区（`fanout-pad:`）这一步重画还是保留（`cu_sketch apply` 不动它们，`cu_sketch read` 没试过）
 - [ ] 球区铜皮：铜皮停在规则区，还是照规划工具的“到球场边平面继续”往外走（RK3568 上领地停在 ±10.4 mm，没碰到）
 - [ ] 球区铜皮：构建入口没有这一步；没有工具给“本网络过孔 / 球连上几个”（试做用自己的脚本）
@@ -201,4 +201,6 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 一个既出产物又保存进度行的命令（现在 `assign` 成功时丢掉 worker 的 stderr；#259 第 4 批让 `assign` 把它写进 `fan_assign.progress.log`，未合并）
 - [ ] `one_more` 的记录进产物（现在只在进度行和 `capacitors.not` 里看得到）
 - [ ] 大电源预留：按孔位留还是按宽度留，等测量结果
-- [ ] 一份从空板子到扇出完成的最小例子
+- [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
+- [ ] 哪些接口算高优先级的通用清单：#234 留到以后（[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
+- [ ] RK3568 五路大电源补孔后的过孔数低于每球一个（VCC_DDR 12 / 14 等），fan.toml 注释和 `DESIGN.md` 第 4 节仍写每球一个：待用户定（[GUIDE-data.md 第 4 节](GUIDE-data.md#vias)）
