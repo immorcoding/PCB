@@ -86,7 +86,8 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
    list, a soft channel used once and not at all, a reserved rectangle that gets its net's via, a via-only ball out
    with its via, a low-priority ball counted (plan) or not (skip). Must fail: a tie the assignment chose next to another
    net's via (tests/fanout_geom's 5 x 5 assignment) is a `tie` finding of the geometry step. The RK3568 package with
-   GND under ratio 1.5, per_via 4, reach 1 and every other supply one via per ball (fan_plane.toml, stored product
+   GND under own_via 139 (issue 267: was ratio 1.5, 208 / 1.5 = 138.67 no whole number; 139 the old ceil), per_via 4,
+   reach 1 and every other supply one via per ball (fan_plane.toml, stored product
    expect_plane.json, solved with the costs, 300 s per solve; --full solves it again, --full --store rewrites it): all
    342 signal balls out, at least 140 GND vias (the issue's ceil(209 / 1.5); this fixture has 208 GND balls, its TVSS
    ball is a signal here, so the tool asks for 139), every GND ball without a dog-bone one tie from one with; the
@@ -638,7 +639,7 @@ def issue153(root, bad, full, store):
     gcode, gprod, _ = geometry.run(d, quiet=True)
     found = [(p["kind"], p["balls"]) for p in gprod["bga"]["U1"]["problems"]]
     need("tie not clear", (gcode, found) == (1, [("tie", ["B4", "C4"])]), "geometry exit %d, findings %r" % (gcode, found))
-    # the 636-ball package with GND under ratio 1.5, per_via 4, reach 1
+    # the 636-ball package with GND under own_via 139 (was ratio 1.5), per_via 4, reach 1
     folder_, fan, exp = PLANE_CASE[0], os.path.join(PLANE_CASE[0], PLANE_CASE[1]), os.path.join(PLANE_CASE[0], PLANE_CASE[2])
     P = data.load(folder_, fan)
     secs = None
@@ -660,14 +661,14 @@ def issue153(root, bad, full, store):
     ok = (not problems and D["totals"]["out"] == 342 and D["totals"]["left"] == 0 and Gd["balls"] == 208 and Gd["need"] == 139
           and Gd["vias"] >= 140 and not Gd["none"] and all(k == 1 for k in steps) and not others and not D["no_via"])
     if not ok:
-        bad.append("RK3568 GND ratio 1.5: problems %r, out %d, left %d, GND %r, other supplies without a via %r" % (
+        bad.append("RK3568 GND own_via 139: problems %r, out %d, left %d, GND %r, other supplies without a via %r" % (
             problems[:3], D["totals"]["out"], D["totals"]["left"], {k: Gd[k] for k in ("balls", "need", "vias", "boned", "none")}, others[:5]))
-    lines = ["  RK3568, GND ratio 1.5 / per_via 4 / reach 1 (%s): %d / 342 out, GND %d vias (>= %d), %d balls with a dog-bone, %d on "
+    lines = ["  RK3568, GND own_via 139 / per_via 4 / reach 1 (%s): %d / 342 out, GND %d vias (>= %d), %d balls with a dog-bone, %d on "
              "ties, other supplies a via each; per ring:" % ("solved in %.0f s" % secs if secs else "stored product checked",
                                                             D["totals"]["out"], Gd["vias"], Gd["need"], Gd["boned"], len(Gd["tied"]))]
     lines += rings_table(Gd)
     return "small arrays: solver = enumeration in %d cases (%s); a chosen tie that is not clear fails the geometry step; " \
-           "RK3568 GND by ratio: %d / 342 out, %d GND vias, %d on ties" % (len(planes.CASES), ", ".join(said), D["totals"]["out"],
+           "RK3568 GND by own_via: %d / 342 out, %d GND vias, %d on ties" % (len(planes.CASES), ", ".join(said), D["totals"]["out"],
                                                                             Gd["vias"], len(Gd["tied"])), lines
 
 
