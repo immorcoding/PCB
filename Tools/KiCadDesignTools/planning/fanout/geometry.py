@@ -3692,9 +3692,10 @@ def _bend_bones(K):
       midpoint: the half-diagonal to the ball's corner site on the via's row (column), then the straight half pitch to
         the via.
     A corner site is taken when it holds no via of another net (none drawn, none the assignment's fill puts there
-    later, no plan-only ball's planned via), in this order: the ball's own dog-bone to it (its more via, issue 252: only
-    the second piece is new), an empty site, a filled via of the net, another via of the net within the [[plane]]
-    entry's per_via (the ball then in the via's "mesh" list, as a dog-bone to it); two of one kind north (west) first.
+    later, no plan-only ball's planned via), in this order: a track of the net from the ball through it already (its
+    more via's dog-bone, issue 252, or a diagonal tie the assignment chose: only the second piece is new; "own"), an
+    empty site, a filled via of the net, another via of the net within the [[plane]] entry's per_via (the ball then in
+    the via's "mesh" list, as a dog-bone to it); two of one kind north (west) first.
     Each new piece at `bone` where it is clear of the other nets' copper (the drawn copper, pads, vias, the vias the
     fill puts in later, the plan-only balls' plan) and not shorter than the shortest segment, at the narrow width only
     where the straight dog-bone was narrowed too (never narrower than before). Else the straight dog-bone stays and is
@@ -3740,8 +3741,8 @@ def _bend_bones(K):
         for S in corners:
             q = site_of(S)
             v, fn = via_at.get(q), fill_at.get(q)
-            own = next((y for y in segs if y.role == "bone" and y.ball == x.ball and y.layer == pad_layer and y is not x
-                        and {y.a, y.b} == {x.a, S}), None)
+            own = next((y for y in segs if y.net == x.net and y.layer == pad_layer and y is not x
+                        and _pt_seg(x.a, y.a, y.b) <= 1 and _pt_seg(S, y.a, y.b) <= 1), None)    # (a tie through S too)
             if q in K.held:
                 why.append("%s: a plan-only ball's planned via" % at(S))
                 continue
