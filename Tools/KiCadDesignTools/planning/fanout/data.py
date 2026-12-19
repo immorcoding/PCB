@@ -71,9 +71,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # a part is taken away only for a ball that stays in with that freedom. Level 3
                                      # starts with the plane vias that count moved (the fewest, a second solve with
                                      # the count held) and takes every plane via free only when it falls short of the
-                                     # count's number, then with the fewest moved too (two solves; said in the trace).
-                                     # Issue 263: no back-off (no parts, or no all-out count), no via moved: level 3
-                                     # as without the key. Absent: as before
+                                     # count's number (said in the trace). Issue 263: a via the key frees takes no
+                                     # site the high-priority level's pair units keep free (model._unit_ban); without
+                                     # the back-off's list level 3 moves none (model.PLANE_NEED_LIST). Absent: as before
     lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
                                      # assignment (every ball it gets out, every best-effort lane released; the
                                      # back-off's strict count when the high-priority result and parts are the same,

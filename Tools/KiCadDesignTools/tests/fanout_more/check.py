@@ -168,30 +168,28 @@ def main():
         except Exception:
             mv = None
         mv = mv or {}
-        fewest = len(mv.get("moved") or [])
-        # issue 263: no list -> no plane via moves in level 3; a list that falls short -> every plane via free with the
-        # fewest moved (two solves: the batch, then its number held and the moves counted), the move set those only
-        fb = lambda k: ((mv.get(k) or {}).get("out") == ["C3"] and (mv.get(k) or {}).get("full")
-                        and 0 < len(mv[k]["moved"]) <= fewest and mv[k]["move"] == len(mv[k]["moved"])
-                        and (mv[k].get("fewest") or {}).get("why") == {"fallback": "floor", "short": "short"}[k]
-                        and (mv[k].get("fewest") or {}).get("solves") == 2 and mv[k]["list"] == mv[k]["moved"])
         if (mv.get("off") != [] or mv.get("all") != ["C3"] or not mv.get("moved") or len(mv["moved"]) > 2
                 or (mv.get("narrow") or {}).get("out") != ["C3"] or (mv.get("narrow") or {}).get("full")
-                or (mv.get("none") or {}).get("out") != [] or (mv.get("none") or {}).get("full") or (mv.get("none") or {}).get("moved")
-                or not fb("fallback") or not fb("short")
+                or (mv.get("fallback") or {}).get("out") != ["C3"] or not (mv.get("fallback") or {}).get("full")
                 or (mv.get("floor") or {}).get("out") != ["C3"] or ((mv.get("floor") or {}).get("floor") or {}).get("out") != 1
                 or (mv.get("stuck") or {}).get("out") != ["C3"] or (mv.get("stuck") or {}).get("taken") != "count"):
             bad.append("plane_move: %s" % (mv if mv else txt[-800:]))
+        # issue 263, the constraint: the sites the free moves took, marked as a pair unit's way: no via moves onto one
+        fr, bn = mv.get("free") or {}, mv.get("ban") or {}
+        if fr.get("out") != ["C3"] or not fr.get("banned") or len(bn.get("ban") or []) != len(fr["banned"]) or \
+                {tuple(x) for x in bn.get("banned") or []} & {tuple(x) for x in fr["banned"]} or \
+                {tuple(x) for x in bn.get("to", {}).values()} & {tuple(x) for x in fr["banned"]}:
+            bad.append("plane_move constraint: free %s, ban %s" % (fr, bn))
         say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
-                       "fewest moves %s (%s); level 3 with them %s (full set: %s), with no list %s (moved %s)") % (
+                       "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
             mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
-            (mv.get("narrow") or {}).get("full"), (mv.get("none") or {}).get("out"), (mv.get("none") or {}).get("moved")) + "".join(
-            "; %s: %s out, every via free with the fewest moved: %s (%s solves, %s s in the level)" % (
-                k, (mv.get(k) or {}).get("out"), (mv.get(k) or {}).get("moved"), ((mv.get(k) or {}).get("fewest") or {}).get("solves"),
-                (mv.get(k) or {}).get("seconds")) for k in ("fallback", "short")) + (
+            (mv.get("narrow") or {}).get("full"), (mv.get("fallback") or {}).get("out"), (mv.get("fallback") or {}).get("full")) + (
             "; batch 1 with the count's number held %s (%s); stopped with nothing: %s (taken: %s)" % (
                 (mv.get("floor") or {}).get("out"), (mv.get("floor") or {}).get("floor"), (mv.get("stuck") or {}).get("out"),
-                (mv.get("stuck") or {}).get("taken")))
+                (mv.get("stuck") or {}).get("taken"))) + (
+            "; every plane via free (no list): out %s, moved %s; those sites a pair unit's: out %s, moved %s" % (
+                (mv.get("free") or {}).get("out"), (mv.get("free") or {}).get("to"), (mv.get("ban") or {}).get("out"),
+                (mv.get("ban") or {}).get("to")))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:
