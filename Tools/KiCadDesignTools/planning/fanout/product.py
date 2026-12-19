@@ -823,9 +823,20 @@ def own_via_record(B, balls, ties, more_vias=(), fill_vias=()):
                 why, other = "shares", credited[s]
             elif f["kind"] == "track":
                 why, other = "left", None
-            else:
-                why = "tied" if w and w[2] else "none"
-                other = w[2][0] if w and w[2] else None
+            else:                                            # on ties to a ball with an assigned via (breadth first:
+                other, seen, todo = None, {n}, [(q, q) for q, _ in sorted(nb.get(n, ()))]     # the first step's ball)
+                while todo and other is None:
+                    nxt = []
+                    for q, first in todo:
+                        if q in seen:
+                            continue
+                        seen.add(q)
+                        if balls[q]["via"]:
+                            other = first
+                            break
+                        nxt += [(r_, first) for r_, _ in sorted(nb.get(q, ()))]
+                    todo = nxt
+                why = "tied" if other else "none"
             lacking.append({"ball": n, "why": why, "with": other, "via": w[0] if w else None, "via_kind": w[1] if w else None,
                             "through": w[2] if w else [], "mm": w[3] if w else None})
         have = len(credited)
