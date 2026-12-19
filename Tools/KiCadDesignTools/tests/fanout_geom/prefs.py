@@ -44,7 +44,7 @@ PAIR = ["S1 . S3", "S4 . S6", "CK_P CK_N S9"]
 WIDTH = ["S1 . . . S5", ". . VT . .", "S11 S12 S13 S14 S15"]
 
 
-def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), P=P, pad=0.30, w_max=0.1016):
+def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), P=P, pad=0.30, w_max=0.1016, min_seg_k=1.0):
     d = os.path.join(root, name)
     os.makedirs(d)
     cells = [r.split() for r in rows]
@@ -56,7 +56,10 @@ def folder(root, name, rows, top="", bga="", balls=None, board=BOARD, pairs=(), 
             for r, row in enumerate(cells) for c, net in enumerate(row) if net != "."]
     hx, hy = ((ncol - 1) / 2 + 2) * P, ((nrow - 1) / 2 + 2) * P
     geo = {"pads": pads, "rules": {"area_values": {"BGA_MCU": {"w": 0.09, "w_max": w_max, "clr": 0.09, "via": [0.30, 0.15]}},
-                                   "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+                                   "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1,
+                                   # issue 266: the cases here were worked out at min_seg_k 1.0 (issue 228's); written
+                                   # so that the profile's default (0.7 since issue 266) does not move them; None: the default
+                                   **({"min_seg_k": min_seg_k} if min_seg_k is not None else {})},
            "areas": {"BGA_MCU": {"rect": [round(20 - hx, 4), round(20 - hy, 4), round(20 + hx, 4), round(20 + hy, 4)]}}}
     json.dump(geo, open(os.path.join(d, "geo.json"), "w", encoding="utf-8"))
     open(os.path.join(d, "board.toml"), "w", encoding="utf-8").write(board)

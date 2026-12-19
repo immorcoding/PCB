@@ -25,7 +25,8 @@ with that side free), no outward vias, every small supply leaving east:
             stays thin up to the last step, the group is listed as short with the ground balls that held it, the
             product lists it under the required tracks not at their width (the assignment's exit code 1), every ball out.
    same     the stack case in a second folder: fan_assign.json byte for byte the same (the times aside).
-   plain    the stack case with small_first = "must": no "lanes" in the product.
+(Before issue 259 the case "plain" ran the stack case with small_first = "must": no "lanes" in the product; "must" is
+refused with the three levels, the only way since issue 259.)
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -52,7 +53,7 @@ GUARD_ROWS = "\nA VA GND GND GND GND GND GND\nB - - - - - - -\nC - - - - - - -\n
 GUARD = (ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
          '[[pin]]\nbga = "U1"\nballs = ["A1"]\nsite = "NE"\n')
 JOIN_ROWS = STACK_ROWS.replace("C VB", "C VA")
-JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\n'
+JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\nown_via = 1\n'
         '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
         '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\n')
 DEG_ROWS = "\nA VA GND GND GND GND GND\nB GND GND GND GND GND GND\n"
@@ -70,7 +71,9 @@ def run(root, name, rows, text, bad, geom=True, fail=False):
         G = gp["bga"]["U1"]
         if gc != 0 or G["problems"]:
             bad.append("%s: geometry exit %d %s" % (name, gc, [p["text"] for p in G["problems"]][:3]))
-    text = re.sub(r'"seconds": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
+    # the run-twice comparison (`same`): only the wall-clock fields "seconds" and (issue 259, the `levels` record)
+    # "solve_seconds" are stripped; every other byte must be the same
+    text = re.sub(r'"(seconds|solve_seconds)": [0-9.]+', "", open(os.path.join(d, "fan_assign.json"), encoding="utf-8").read())
     return prod["bga"]["U1"], G, code, text
 
 
@@ -121,10 +124,6 @@ def main(argv):
         _, _, _, text2 = run(root, "same", STACK_ROWS, fan("lanes", STACK), bad, geom=False)
         if text1 != text2:
             bad.append("same: fan_assign.json differs between two runs of the same data")
-        # plain
-        Up, _, _, _ = run(root, "plain", STACK_ROWS, fan("must", STACK), bad, geom=False)
-        if record(Up):
-            bad.append("plain: a lanes record without small_first = \"lanes\"")
         # guard
         U, G, _, _ = run(root, "guard", GUARD_ROWS, fan("lanes", GUARD, "[cost]\nlane_site = 0.01\n"), bad)
         R = record(U)

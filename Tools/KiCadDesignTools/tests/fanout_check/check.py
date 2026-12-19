@@ -46,7 +46,7 @@ Five negatives, each a copy with one change and one failure of its own kind (and
   hole_track  S7's L4 track at x = 0.025, 0.30 from B3's via: 0.30 - 0.075 - 0.045 = 0.18 < 0.2
                                                                           -> hole_track GND via at (20.325, 19.025)
 Issue 153 (issue153() below has them by hand): ties within reach 0 / 1 / 2 on the board (a ball two ties from a
-via fails reach 1), ratio, per_via, a reserved rectangle with another net's via, via-only balls with and without a
+via fails reach 1), own_via (issue 267), per_via, a reserved rectangle with another net's via, via-only balls with and without a
 via, plan-only balls of a hand-written assignment against the board (a strip over its room, a via on the planned site;
 issue 158: a plan-only ball walking north counted on the strips it crosses).
 Issue 161 (issue161() below, by hand): the numbers set beside a reference board on the positive, and the rows of a
@@ -228,7 +228,9 @@ def issue153(root, bad, expect):
                with reach 1 it passes (D4 one step from C4, whose own copper reaches the shared via); with reach 0
                no_via D4 (one step, none allowed). The shared via of B4 + C4 left out too and a tie B4-C4 drawn:
                B4 is two steps from D4's via: reach 1 fails it (no_via B4, 2 steps), reach 2 passes.
-      ratio    VA (3 balls, 2 vias) with ratio 1: 3 vias asked, ratio VA 2 / 3.
+      own_via  (issue 267) VA (3 balls, B4 + C4 on one via, per_via 2) with ratio 1: every ball with a via of its own
+               asked, 2 have one (a via credited to one ball): own_via VA 2 / 3, C4 lacking (shares B4's via); with
+               own_via = 2 it passes.
       per_via  VA with per_via 1: the shared via of B4 + C4 fails.
       reserve  a rectangle round site (3, 1), where B3's GND via stands, reserved for VA: reserve; for GND: passes.
       via_only S7 (its via and an L4 track) passes; S12 (an L1 track, no via) fails via_only D3.
@@ -258,7 +260,11 @@ def issue153(root, bad, expect):
         rc, D, _ = run(write(os.path.join(root, "two%d" % reach), two, fan=PLANE % ("GND", 5, 2, reach)))
         expect("issue 153 two steps, reach %d" % reach, (rc, fails(D)), (1 if want else 0, want))
     for name, fan, want in (
-            ("ratio", PLANE % ("VA", 1, 2, 0), {"ratio": [{"net": "VA", "balls": 3, "vias": 2, "need": 3}]}),
+            # issue 267: a via credited to one ball: B4 + C4 on one via (per_via 2) count once, so 2 of VA's 3 balls
+            # have a via of their own: "all" (ratio 1) fails (C4 shares B4's via; the copper alone, no fan_assign.json)
+            ("own_via", PLANE % ("VA", 1, 2, 0), {"own_via": [{"net": "VA", "balls": 3, "need": 3, "have": 2, "reading": "copper",
+                                                               "lacking": ["C4"]}]}),
+            ("own_via_2", PLANE.replace("ratio = %s", "own_via = %s") % ("VA", 2, 2, 0), {}),
             ("per_via", PLANE % ("VA", 1.5, 1, 0), {"per_via": [{"via": [20.975, 19.675], "net": "VA", "balls": ["B4", "C4"], "per_via": 1}]}),
             ("reserve", '[bga.U1]\n[[bga.U1.reserve]]\nnet = "VA"\nrect = [0.3, -1.0, 0.35, -0.95]\n',
              {"reserve": [{"net": "VA", "rect": [20.3, 19.0, 20.35, 19.05], "via": [20.325, 19.025], "via_net": "GND"}]}),
@@ -292,7 +298,7 @@ def issue153(root, bad, expect):
     rc, D, _ = run(write(os.path.join(root, "plan_north"), pair, fan='[bga.U1]\nunconnected = "low"\n',
                          assignment={"tool": "planning.fanout.assign", "bga": {"U1": {"balls": {"D3": south, "E2": north}}}}))
     expect("issue 158 plan-only balls north and south through one cell", (rc, fails(D), D["balls_by_kind"].get("low")), (0, {}, 2))
-    return "issue 153: ties within reach 0 / 1 / 2, ratio, per_via, reserve, via_only, plan-only balls against the board; " \
+    return "issue 153: ties within reach 0 / 1 / 2, own_via, per_via, reserve, via_only, plan-only balls against the board; " \
            "issue 158: a plan-only ball's step north counted on the strip it crosses"
 
 

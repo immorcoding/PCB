@@ -125,8 +125,8 @@ def build(f, cfg, board):
         f.trk("N70", (12, 14), (16, 14), over, "L3")
         # issue 228 round 4: inside the areas the shortest segment is min_seg_k x the width (bga_min_segment, after the
         # general min_segment so that it wins there)
-        from Tools.KiCadDesignTools.routing.busroute.profile import Profile
-        kk = Profile.min_seg_k
+        from Tools.KiCadDesignTools.routing.busroute.profile import min_seg_k_of
+        kk = min_seg_k_of(cfg)                                # issue 266: the board's (place.toml [rule_areas] min_seg_k)
         for cid, y, wd, ln, exp in (("s02", 17.0, a.w, round(kk * a.w + 0.005, 4), set()),
                                     ("s03", 17.5, a.w, 0.05, {("track_segment_length", R("bga_min_segment", first))}),
                                     ("s04", 18.0, 0.3, round(kk * a.w_max - 0.01, 4), {("track_segment_length", R("bga_min_segment_wide", first))})):
@@ -183,8 +183,8 @@ def build(f, cfg, board):
         f.case("q08" + q, "%s / %s 在规则区 %s 内：孔小于 %s" % (g(d2), g(h2 - SMALLER), name, g(h2)), {(H, R("bga_via", name))})
         f.via("Q08" + n, x1 + 6, y1 + 10, d2, round(h2 - SMALLER, 4))
         # issue 228 round 4: its group's two shortest-segment rules (rows y1 + 6, y1 + 7)
-        from Tools.KiCadDesignTools.routing.busroute.profile import Profile
-        kk = Profile.min_seg_k
+        from Tools.KiCadDesignTools.routing.busroute.profile import min_seg_k_of
+        kk = min_seg_k_of(cfg)                                # issue 266: the board's (place.toml [rule_areas] min_seg_k)
         for cid, y, wd, ln, rule in (("s03", y1 + 6, b.w, 0.05, "bga_min_segment"), ("s04", y1 + 7, 0.3, round(kk * b.w_max - 0.01, 4), "bga_min_segment_wide")):
             f.case(cid + q, "%s 的线在规则区 %s 内，一段 %s：太短" % (g(wd), name, g(ln)), {("track_segment_length", R(rule, name))})
             n_ = f.class_net("PWR") if wd == 0.3 else "S" + cid.upper() + n

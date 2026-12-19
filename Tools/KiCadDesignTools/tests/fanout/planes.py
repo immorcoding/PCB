@@ -275,6 +275,11 @@ def plane(net, ratio, per_via, reach):
     return '[[bga.U1.plane]]\nnets = ["%s"]\nratio = %s\nper_via = %d\nreach = %d\n' % (net, ratio, per_via, reach)
 
 
+def plane_own(net, own, per_via, reach):
+    """Issue 267: the entry with own_via (a count) instead of ratio."""
+    return '[[bga.U1.plane]]\nnets = ["%s"]\nown_via = %d\nper_via = %d\nreach = %d\n' % (net, own, per_via, reach)
+
+
 def reserve(net, rect):
     return '[[bga.U1.reserve]]\nnet = "%s"\nrect = %s\n' % (net, json.dumps(rect))
 
@@ -438,7 +443,11 @@ def least(root, bad):
 MESH_ROWS = ["S1 S2 S3 S4 S5 S6", "S7 GND GND GND GND S8", "S9 GND GND GND GND S10", "S11 GND GND GND GND S12",
              "S13 GND GND GND GND S14", "S15 S16 S17 S18 S19 S20"]
 # by hand / measured: plane_via -> (GND vias, balls on ties, of them on a diagonal, the assignment's pieces of GND on L1)
-MESH_WANT = {"0": (16, 0, 0, 16), "30": (4, 12, 5, 4)}
+# Issue 259 (the three levels the only way): plane_via 30 gives 2 diagonal ties, not the two-level run's 5. Both are
+# proven optima of the same cost solve, objective 1999960 either way (8a7fce1 two levels / 478eb84 three levels, no
+# level-1 ball moved, so no LEVEL1_MOVE term): an equal optimum the three-level way reaches; the vias, the balls on
+# ties and the pieces are unchanged.
+MESH_WANT = {"0": (16, 0, 0, 16), "30": (4, 12, 2, 4)}
 
 
 def mesh(root, bad):
@@ -479,7 +488,8 @@ def tie_gain(root, bad):
     said, got = [], {}
     for (name, tg), want in GAIN_WANT.items():
         rows = MESH_ROWS if name == "mesh" else GAIN_ROWS
-        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
+        # issue 267: own_via = 4, as ratio 4 asked (16 / 4; GAIN_ROWS' 15 GND balls: ceil(15 / 4) = 4, no whole number)
+        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane_own("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
                    layers=("L1", "L4"), top="[cost]\nplane_via = 30\ntie_gain = %s\n" % tg)
         code, prod, problems = assign.run(d, quiet=True)
         D = prod["bga"]["U1"]

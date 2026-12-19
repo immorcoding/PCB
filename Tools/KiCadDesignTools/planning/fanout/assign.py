@@ -29,7 +29,9 @@ whose two paths would part round a corner of the array is given a flow of its ow
 line groups that cross change tails where both groups may leave by the other's side; what is left is listed
 (`crossings`) and not drawn by the geometry step. Product: fan_assign.json (format: product.py; coordinates
 relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
-intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit.
+intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit, nor
+is fan_assign.progress.log (issue 259: the worker's progress lines as it printed them, written on success and on failure;
+in .gitignore).
 
 Since issue 153 the plane nets may follow Rockchip's guide instead of one via per ball (`[[bga.<ref>.plane]]`:
 ratio, balls per via, ties within reach), a power channel may be soft (`mode = "avoid"`), sites may be reserved for
@@ -56,7 +58,8 @@ the fill (planning.fanout.neck; listed here, judged by the geometry step and the
 "one_side" keeps one of its two rows of sites free of other nets' vias (the solver picks which; record "free").
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
-(a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
+(a ball, a supply ball without a via, a [[plane]] or [[track]] net with fewer balls with a via of their own than its
+own_via / ratio asks, judged against the full number, issue 267; the product is written); 2 data the tool
 cannot work with; 3 the product failed its own check (a defect of the tool).
 """
 import json, os, shutil, subprocess, sys, tempfile
@@ -84,8 +87,12 @@ def solver_python():
     raise data.FanError("no Python with scipy for the solver (set PCB_SOLVER_PY)")
 
 
+PROGRESS = "fan_assign.progress.log"   # issue 259: the worker's merged stdout / stderr (times, solver lines; .gitignore)
+
+
 def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
-    """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out`."""
+    """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out` (and
+    fan_assign.progress.log, also when the worker fails)."""
     P = data.load(board_dir, fan)
     if not quiet:                                            # issue 222: the pairs found, with their classes
         for ref, B in P.bgas.items():
@@ -102,17 +109,24 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     argv += ["--time", str(limit)] if time is not None else []
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
+    # issue 245, [solve] limit = "nodes": the same data give the same product: the worker's string hashing fixed too (set
+    # iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
+    nodes = P.solve.get("limit") == "nodes"
+    env = {"PYTHONHASHSEED": os.environ.get("PYTHONHASHSEED", "0")} if nodes else None
+    stretch = data.NODE_SAFETY if nodes else 1.0
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
-        r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                      timeout=len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
+        r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                      timeout=stretch * (len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
                       + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
                       + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the low-priority second solve
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))
-                      # issue 241: least_at_limit = "use" runs every low-priority level's cost solve (and its check)
-                      + (8 * (limit + 60.0 + 120.0) if P.solve["least_at_limit"] == "use" else 0.0)
-                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values())))
+                      # issue 241: every low-priority level's cost solve runs (and its check)
+                      + 8 * (limit + 60.0 + 120.0)
+                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
+        with open(os.path.join(out, PROGRESS), "w", encoding="utf-8", newline="\n") as f:     # issue 259: the progress
+            f.write(said.replace("\r\n", "\n"))           # lines kept, on success and on failure (not for commit)
         if r.returncode != 0:
             if r.returncode == 2:
                 raise data.FanError(said.strip().replace("fan.toml: ", "", 1))
@@ -135,7 +149,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                              **({"low": R["low"]} if "low" in R else {}))
                    for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
-    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values())
+    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("own_via", {}).values())     # issue 267
                + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
                for D in prod["bga"].values())
     pfail = sum(1 for D in prod["bga"].values() for r in D.get("pairs", []) if r.get("fail"))    # issue 222
@@ -154,8 +168,13 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                     Rr["out"], Rr["of"], Rr["bound"], Ph["out"], Ph["of"], Ph["bound"], "proven" if Ph["proven"] else "not proven",
                     Ph["status"], Ph["seconds"]))
             for net, s in D.get("planes", {}).items():
-                print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
-                    net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))
+                print("  %s: %d balls, %d with a via of their own (at least %d%s), %d vias, %d with a dog-bone, %d on ties" % (
+                    net, s["balls"], s["own"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["vias"], s["boned"], len(s["tied"])))
+            for net, s in D.get("own_via", {}).items():      # issue 267: the small supplies too
+                if s["kind"] == "track" and s["short"]:
+                    print("  %s: %d balls, %d with a via of their own, at least %d: %d short (%s)" % (
+                        net, s["balls"], s["have"], s["need"], s["short"], ", ".join("%s %s%s" % (
+                            x["ball"], x["why"], " " + x["with"] if x["with"] else "") for x in s["lacking"])))
             for net, s in (D.get("fill") or {}).get("nets", {}).items():      # issue 187
                 print("  fill %s: %d vias added (%d -> %d), 2 x 2 block centres with a via %d -> %d of %d; not filled %s" % (
                     net, s["added"], s["before"], s["after"], s["blocks_before"], s["blocks_after"], s["blocks"],

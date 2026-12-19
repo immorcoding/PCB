@@ -21,6 +21,12 @@ each through core.heavy, one at a time.
 2. A yielding pad block (tests/fanout_caps' PADMAP, VA on L4, the capacitors' layer) written once as one rectangle
    [-1.2, -0.55, -0.1, 0.55] and once as two overlapping ones: one piece both times (product "pad_blocks" "pieces",
    totals "block_pieces"), the same area, the same yield report (area, after, joined, width), two parts placed.
+   Issue 252 (own_pad.py): the block's own part keeps its own pad joined to the block's vias in the placing side's
+   checks: an own part whose other-net pad walls its own pad off is refused alone (caps._yield_cut), two other-net
+   pads that do it together are refused as a pair (YieldBlock.joined with the own pad).
+   Issue 268 (own_three.py): J9's VDD_NPU block, C46 and C101 each pass alone and together on the vias but leave C45's
+   own pad (bites nothing) behind a 0.28 mm neck: caps._yield_pairs writes one row over the three (also with C45
+   appended after the two were judged), none with C46 at its J8 position; the yield report's judgement agrees.
 3. On a board (pcbnew, four copper layers): the blocks of part 1 (VA as an older product's rectangles, the others as
    pieces) and one cut rule area drawn by draw._pad_zones: zones per net VA 1, VB 2, VC 1 with one hole, VD 1, VE 1;
    KiCad's DRC with the zones refilled and saved: no zones_intersect; a second draw on the filled board (issue 215:
@@ -125,7 +131,7 @@ D S13 S14 S15 S16 S17 S18
 
 def yielding(root, bad):
     """Part 2: one rectangle against two overlapping ones (the same union)."""
-    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    cp = '[caps]\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
     res = {}
     for name, rects in (("one", "rect = [-1.2, -0.55, -0.1, 0.55]"), ("two", "rects = [[-1.2, -0.55, -0.5, 0.55], [-0.8, -0.55, -0.1, 0.55]]")):
         blk = 'layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\n%s\nmargin = 0.05\nvias = 1\nyield = true\n' % rects
@@ -144,7 +150,35 @@ def yielding(root, bad):
             or res["one"][7] != {"L4 VA": 1}:
         bad.append("yield: one rectangle %s, two %s (want equal: 1 piece, 1.21 mm2, joined, 2 placed, block_pieces L4 VA 1)" % (
             res["one"], res["two"]))
-    return "%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed" % (
+    # issue 252: the block's own part keeps its own pad joined (own_pad.py in the solver's Python)
+    import subprocess
+    from Tools.KiCadDesignTools.core import heavy, paths
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_blocks.own_pad", os.path.join(root, "y_one")],
+                  cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    txt = heavy.decode(r.stdout or b"")
+    try:
+        op = json.loads(txt.strip().splitlines()[-1])
+    except Exception:
+        op = None
+    want = {"single": {"vias": True, "own": False, "yield_cut": "VA"}, "free": True,
+            "pair": {"alone": [True, True], "meet": True, "vias": True, "own": False}}
+    if op != want:
+        bad.append("own pad: %s (want %s)" % (op if op else txt[-600:], want))
+    # issue 268: a third part's own pad behind two cutters' neck (J9's VDD_NPU block; own_three.py, the solver's Python)
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_blocks.own_three"],
+                  cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    txt = heavy.decode(r.stdout or b"")
+    try:
+        o3 = json.loads(txt.strip().splitlines()[-1])
+    except Exception:
+        o3 = None
+    row = [["C46", "C101", "C45"]]
+    want3 = {"j9": {"rows": row, "counts": {"pairs": 0, "sites": 0, "triples": 1}, "alone": {"C46": True, "C101": True}},
+             "later": row, "j8": [], "report": {"j9": False, "j8": True}}
+    if o3 != want3:
+        bad.append("own pad behind a neck (issue 268): %s (want %s)" % (o3 if o3 else txt[-600:], want3))
+    return ("%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed; own pad (issue 252): cut off alone refused, a pair "
+            "refused; J9's C46 + C101 + C45 (issue 268): one row of three (appended later too), none with J8's C46") % (
         res["two"][0], res["two"][1], res["two"][2], res["two"][3], res["two"][5], res["two"][6])
 
 

@@ -22,6 +22,8 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    exit     VS alone at A1 (the row case's pins): 0.2 -> 0.45, the widening starting within exit_from pitches of the
             field's edge: within 3 with the default, within 1 with exit_from = 1 (not further in than with 3).
    join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
+            Issue 267: own_via = 1 written; VS 1 of 2 with a via of its own (B1 shares A1's: one via counts once); the
+            entry without own_via refused (the message names A1 + B1 and VS = 1).
    balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
    low      VS at A1, VT at B1, a ball without a net at A2 (unconnected = "low"), only L4 to leave on: without
             small_first all leave (the low-priority ball 1 / 1); with it VS and VT take the two rows of lattice points, the low-priority ball
@@ -29,6 +31,8 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    after    (second round, A) three rows, VS at A1, VT at B1, a low-priority ball at A2, small_first = "after_count": the count
             with the low-priority ball is 3; the small level keeps it (VS, VT on two rows of lattice points, A2 the third),
             the low-priority ball 1 / 1, both small supplies at class width.
+   (must, tight, lane and empty run with small_first = "must", refused since issue 259 batch 1a: skipped, to be
+   rewritten or dropped with small_first in batch 2)
    must     (fourth round) VS must = true at A1, VT best effort at B1, small_first = "must": VS alone in its level and
             fixed at 0.2, VT not fixed, both out (the count with VS fixed still 2), VT as wide as the geometry step gets it
             (fifth round: widen_small takes it to 0.2 where clear).
@@ -163,13 +167,25 @@ def synthetic(root, bad):
         bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3; widths %s / %s" % (e1, exit3, t1 and t1["w"], t3 and t3["w"]))
     got["exit"] = "0.2 -> 0.45 from %s / %s pitches inside (exit_from 3 / 1)" % (exit3, e1)
     # join on one via
-    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), bad)
+    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\nown_via = 1\n')]), bad)
     j = D["small_first"]["joined"]
     via = [v for v in G["vias"] if v["net"] == "VS"]
     bones = [t for t in G["tracks"] if t["role"] == "bone" and t["net"] == "VS"]
     if j != [["A1", "B1", "ball"]] or len(via) != 1 or len(bones) != 2 or D["left"] or G["left"]:
         bad.append("join: joined %s, VS vias %d, bones %d, left %s / %s" % (j, len(via), len(bones), D["left"], G["left"]))
-    got["join"] = "%s <- %s on one via" % tuple(j[0][:2]) if j else "-"
+    # issue 267: the pair on one via counts once: VS 1 of 2 with a via of its own (B1 shares A1's), own_via = 1 met;
+    # without own_via the entry is refused (the default "all" could never hold with the join taken)
+    ov = (D.get("own_via") or {}).get("VS") or {}
+    if (ov.get("need"), ov.get("have"), ov.get("short"), [(x["ball"], x["why"], x["with"]) for x in ov.get("lacking", [])]) != \
+            (1, 1, 0, [("B1", "shares", "A1")]):
+        bad.append("join: own_via %s" % ov)
+    try:
+        data.load(syn.folder(root, "join_no_own", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), {}))
+        bad.append("join without own_via accepted")
+    except data.FanError as e:
+        if "A1 + B1" not in str(e) or "VS = 1" not in str(e):
+            bad.append("join without own_via: %s" % e)
+    got["join"] = ("%s <- %s on one via" % tuple(j[0][:2]) if j else "-") + ", own_via VS %s of 2" % ov.get("have")
     # balls before nets
     D, G, _ = run(root, "balls", TWO % ("VS", "VS"), fan([('balls = ["A1"]', "width = 0.3\nexit_width = 0.45\n"), ('nets = ["VS"]', KEYS)]), bad)
     ca, cb = D["balls"]["A1"].get("small", {}).get("width"), D["balls"]["B1"].get("small", {}).get("width")
@@ -211,35 +227,9 @@ def synthetic(root, bad):
         bad.append("guided: low-priority balls %s, steps %s, at class width %s" % (gg, gd, at_g))
     got["guided"] = "N 3, F %s sites, vias in F %s -> %s, low-priority ball %d / 1, %s at class width" % (
         gd.get("F"), (gd.get("in_F") or {}).get("before"), (gd.get("in_F") or {}).get("after"), gg, at_g)
-    # must (fourth round): VS must = true alone in its level and fixed, VT best effort widened by the geometry step
-    textm = fan([('nets = ["VS"]', KEYS + "must = true\n"), ('nets = ["VT"]', KEYS)], group=("VS", "VT"), more=ROWPINS).replace(
-        "small_first = true\n", "small_first = \"must\"\n")
-    D, G, _ = run(root, "must", TWO % ("VS", "VT"), textm, bad)
-    sa, sb = D["balls"]["A1"].get("small") or {}, D["balls"]["B1"].get("small") or {}
-    lv = (D.get("small_first") or {}).get("level") or {}
-    wa, wb = runs((lead(G, "A1") or {}).get("w", [])), runs((lead(G, "B1") or {}).get("w", []))
-    if not sa.get("fixed") or sb.get("fixed") or lv.get("must") != 1 or 0.2 not in wa or 0.2 not in wb or (lv.get("count") or {}).get("after") != 2 or (D["small_first"].get("must") or {}).get("short"):
-        bad.append("must: VS fixed %s, VT fixed %s, level %s, widths %s / %s" % (sa.get("fixed"), sb.get("fixed"), lv, wa, wb))
-    got["must"] = "VS must (fixed, %s), VT best effort (%s)" % (fmt(wa), fmt(wb))
-    # small_tight (fourth round): a best-effort supply whose straight way passes between two vias goes round
-    # (column 3's three strips: two between two vias, the one on row C one step round)
-    tight_pins = pin("B1", "NE") + pin("A3", "NE") + pin("B3", "NE") + pin("C3", "NE") + pin("B4", "NE") + pin("C4", "SE")
-    twos = []
-    for st in (0, 200):
-        textt = fan([('nets = ["VS"]', KEYS)], more=tight_pins).replace("small_first = true\n", "small_first = \"must\"\n")
-        textt += "[cost]\nsmall_tight = %d\n" % st
-        D, G, _ = run(root, "tight%d" % st, THREE % "VS", textt, bad)
-        vias = {tuple(v["site"]) for v in D["vias"]}
-        nd = [tuple(q) for q in D["balls"]["B1"]["nodes"] or []]
-        two = 0
-        for a_, c_ in zip(nd, nd[1:]):
-            a_, c_ = min(a_, c_), max(a_, c_)
-            fl = [(a_[0] + 1, a_[1]), (a_[0] + 1, a_[1] + 1)] if c_[0] != a_[0] else [(a_[0], a_[1] + 1), (a_[0] + 1, a_[1] + 1)]
-            two += all(q in vias for q in fl)
-        twos.append(two)
-    if twos[1] != 0 or twos[0] < 1:
-        bad.append("small_tight: strips between two vias on VS's way %s (0 / 200)" % twos)
-    got["tight"] = "strips between two vias on the way %d -> %d" % tuple(twos)
+    # must, small_tight (fourth round): small_first = "must" is refused since issue 259 batch 1a (the three levels are the
+    # only way); these cases are rewritten or dropped with small_first in batch 2
+    got["must"] = got["tight"] = "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"
     # low_net (D): a signal ball of [bga.U1.low] (with a net): planned as a low-priority ball, drawn as a signal
     textd = fan([('nets = ["VS"]', KEYS)], group=("VS",)) + '[[group]]\nname = "sp"\nbga = "U1"\nnets = ["SP*"]\nsides = ["E"]\n[bga.U1.low]\nnets = ["SP*"]\n'
     D, G, _ = run(root, "low_net", "\nA VS SP1 GND GND GND GND GND\nB GND GND GND GND GND GND GND\n", textd.replace(
@@ -278,6 +268,7 @@ def lane(root, bad):
     without a net (not planned: nobody's). Without [cost] lane_site both run straight along row C (the shortest), between
     the site rows the signals want; with it both go down to row E, a little longer, the sites beside them nobody's, the
     two on top of each other (the sites past their starts shared). lane_site = 0 gives the same product as no key (times aside)."""
+    return "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"   # (issue 259 batch 1a: a "must" supply; batch 2)
     rows = ("\nA - - - - - - - -\nB VA S1 S2 S3 S4 S5 S6 S7\nC VB T1 T2 T3 T4 T5 T6 T7\nD - - - - - - - -\n"
             "E - - - - - - - -\n")
     ent = lambda net, L: '[[bga.U1.track]]\nnets = ["%s"]\nlayers = ["%s"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\n' % (net, L)
@@ -345,6 +336,7 @@ def empty(root, bad):
     B / C sites (outward = false) and VA stays thin most of the way; with it the ground beside row C puts its vias on the empty positions, VA runs
     0.4 along row B with the B / C sites free (off VB's vias towards row C), every ball out, the geometry clean.
     empty_sites = false gives the same product as no key (times aside)."""
+    return "skipped: small_first = \"must\" refused since issue 259 batch 1a (the three levels); rewritten or dropped with small_first in batch 2"   # (issue 259 batch 1a: a "must" supply; batch 2)
     rows = "\nA VB VB VB VB VB VB VB VB\nB VA GND GND GND GND GND GND GND\nC . . . . . . . .\nD GND GND GND GND GND GND GND GND\n"
     pins = "".join(pin("A%d" % k, "SW") for k in range(1, 9))
     # (issue 226: row C is a corridor, whose line sites are on by default; this case is issue 206's empty_sites alone)

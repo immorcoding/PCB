@@ -40,3 +40,6 @@ templates/demo_board/sym-lib-table
 templates/demo_board/*.busroute.json
 templates/demo_board/*.finish.json
 templates/demo_board/*.pdf
+
+# The fan-out assignment's progress lines (issue 259: times and solver lines, written beside the products)
+fan_assign.progress.log

@@ -72,7 +72,8 @@ unconnected = "low"                 # the 268 balls without a net keep a way out
 
 [[bga.U1.plane]]
 nets = ["GND"]
-ratio = 1.18                         # with [cost] plane_via the vias go down towards this bound (ceil(209 / 1.18) = 178;
+own_via = 178                        # issue 267: was ratio = 1.18 (209 / 1.18 = 177.1, the old ceil 178). With [cost]
+                                     # plane_via the vias go down towards this bound (ceil(209 / 1.18) = 178;
                                      # official 179 / 188); HDG p.175 asks 1.5 at least. 1.15 left one low-priority ball in
                                      # the t167 trial (267 / 268), 1.18 none (K124)
 per_via = 4

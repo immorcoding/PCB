@@ -29,6 +29,10 @@ AREA_C with track exactly 0.1016, via 0.40 / 0.20, clearance 0.127.
      the fixture crashed on such a board, its `with open(...) as f` rebinding the fixture f): D passes on it; the
      fixture's own length_groups.json is cfg.length_groups() (the block's group carried over) and its report has
      len_rules' line "core_window: 没有生成" (no rule: the group's reference net is on no fixture board).
+  K  Issue 266, min_seg_k from one source: without a key the profile's 0.7 is what bga_dump writes (Profile.from_project)
+     and what the rule file's bga_min_segment / bga_min_segment_wide hold for each area (0.7 x 0.09 / 0.09, 0.09 /
+     0.1016, 0.1016 / 0.1016); with place.toml [rule_areas] min_seg_k = 1.0 and the project step, 1.0 in both; the key
+     changed and the rule file not written again: ConfigError naming make_project; min_seg_k = 0 refused.
 Prints `OK ...` (then the measured table) or `FAIL ...`; exit code 0 = pass.
 """
 import contextlib, io, json, os, re, shutil, sys
@@ -157,6 +161,48 @@ def reading(d, fails):
     return pr
 
 
+def seg_k(d, fails):
+    """Issue 266: the shortest-segment factor from one source. Without a key, the profile's 0.7: what bga_dump writes
+    into geo.json (rules.min_seg_k = Profile.from_project(board).min_seg_k) and the rule file's bga_min_segment /
+    bga_min_segment_wide of each area (k x its narrowest / widest width, as Profile reads them back) agree; with
+    place.toml [rule_areas] min_seg_k = 1.0 and the project step again, both 1.0; the key changed and the rule file not
+    written again: ConfigError naming make_project; min_seg_k = 0: refused."""
+    want = lambda ok, text: ok or fails.append(text)
+    said = []
+    keep = open(os.path.join(d, "place.toml"), encoding="utf-8").read()
+    try:
+        for key, k in ((None, 0.7), (1.0, 1.0)):
+            text = keep if key is None else keep.replace("[rule_areas]\n", "[rule_areas]\nmin_seg_k = %s\n" % key, 1)
+            open(os.path.join(d, "place.toml"), "w", encoding="utf-8", newline="\n").write(text)
+            make(d)
+            cfg = config.load(d)
+            pr = Profile.from_project(cfg.pcb)                  # bga_dump's
+            cfg.rules()                                         # (the rule file written for this key: no ConfigError)
+            segs = {a: pr.area_seg.get(a) for a in AREAS}
+            ok = abs(pr.min_seg_k - k) < 1e-9 and all(
+                abs(segs[a]["seg"] - round(k * WANT[a].w, 6)) < 1e-9 and abs(segs[a]["seg_wide"] - round(k * WANT[a].w_max, 6)) < 1e-9 for a in AREAS)
+            want(ok, "K min_seg_k %s: geo %s, the rule file %r" % (key, pr.min_seg_k, segs))
+            said.append("%g: %s" % (k, ", ".join("%s %g / %g" % (a, segs[a]["seg"], segs[a]["seg_wide"]) for a in AREAS)))
+        open(os.path.join(d, "place.toml"), "w", encoding="utf-8", newline="\n").write(
+            keep.replace("[rule_areas]\n", "[rule_areas]\nmin_seg_k = 0.8\n", 1))
+        try:
+            config.load(d).rules()
+            want(False, "K min_seg_k changed, the rule file not written again: read without a word")
+        except config.ConfigError as e:
+            want("make_project" in str(e) and "min_seg_k" in str(e), "K stale shortest segment: %s" % e)
+        open(os.path.join(d, "place.toml"), "w", encoding="utf-8", newline="\n").write(
+            keep.replace("[rule_areas]\n", "[rule_areas]\nmin_seg_k = 0\n", 1))
+        try:
+            config.load(d).min_seg_k()
+            want(False, "K min_seg_k = 0 accepted")
+        except config.ConfigError as e:
+            want("above 0" in str(e), "K min_seg_k = 0: %s" % e)
+    finally:
+        open(os.path.join(d, "place.toml"), "w", encoding="utf-8", newline="\n").write(keep)
+        make(d)
+    return "; ".join(said)
+
+
 def busroute(pr, fails):
     want = lambda ok, text: ok or fails.append(text)
     areas = {"AREA_A": (10, 10, 22, 22), "AREA_C": (30, 10, 40, 25)}
@@ -224,10 +270,11 @@ def main():
     d = os.path.join(parent, FIXTURE)
     shutil.copytree(os.path.join(HERE, FIXTURE), d, ignore=shutil.ignore_patterns("__pycache__"))
     tpl = open(os.path.join(paths.TEMPLATES, "C-bga-065", "C-bga-065.kicad_dru"), encoding="utf-8").read()
-    rows, n = [], None
+    rows, n, ks = [], None, ""
     try:
         generation(d, tpl, fails)
         pr = reading(d, fails)
+        ks = seg_k(d, fails)
         busroute(pr, fails)
         out = os.path.join(d, "out", "rules")
         rows, n, _ = fixture(d, out, fails)
@@ -235,8 +282,9 @@ def main():
     except Exception as e:                       # noqa: reported as a failure with its type
         import traceback
         fails.append("exception %s: %s\n%s" % (type(e).__name__, e, traceback.format_exc()))
-    head = "%s area_values: three rule areas in three groups (%s), %s fixture cases on a board with a core block" % (
-        "FAIL" if fails else "OK", "; ".join("%s %g-%g / %g / %g %g" % (a, v.w, v.w_max, v.clr, *v.via) for a, v in WANT.items()), n)
+    head = "%s area_values: three rule areas in three groups (%s), %s fixture cases on a board with a core block; min_seg_k " \
+           "(geo = the rule file's shortest segments) %s" % (
+        "FAIL" if fails else "OK", "; ".join("%s %g-%g / %g / %g %g" % (a, v.w, v.w_max, v.clr, *v.via) for a, v in WANT.items()), n, ks)
     print(head)
     print("  case                  | AREA_A | AREA_B | AREA_C")
     for r in rows:
