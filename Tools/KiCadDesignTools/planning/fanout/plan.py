@@ -106,6 +106,8 @@ class Planner:
         self.ball_at = {(b.c, b.r): b for b in B.balls.values()}
         self.lows = sorted(n for n, b in B.balls.items() if b.kind == "low")
         self.G = lanes.Guard(B, set(), lows=self.lows)
+        self.lines = sorted(getattr(B, "line_sites", ()) or (), key=lambda k: (len(k), k))     # issue 226's line sites
+        self.pitch = min(B.px, B.py)
         self.coef = float(P.cost.get("lane_site") or 0.0) or 1.0
         self.nodes = set(B.nodes(self.L))
         self.freed = {}                                      # site -> net that keeps it free
@@ -185,6 +187,18 @@ class Planner:
         keep_ = {s for s in path if s not in own}
         return {"nodes": path, "sites": keep_, "all": set(path), "cost": best[goal], "side": side(goal[0])}
 
+    def _lines_near(self, sites):
+        """Issue 261: the corridors' line sites (issue 226) within a pitch of the sites -> {line site: [those sites]}.
+        Once the plan is loaded, data.line_ok gives no other net's ball such a line site (a via there would stand in
+        the corridor kept free), so the matching guard takes them together with the corridor's sites."""
+        B, out = self.B, {}
+        for k in self.lines:
+            kx, ky = B.via_xy(k)
+            near = [s for s in sites if math.hypot(B.site_xy(*s)[0] - kx, B.site_xy(*s)[1] - ky) < self.pitch - 1e-9]
+            if near:
+                out[k] = near
+        return out
+
     def corridor(self, net, pile, goal_sites=None):
         bump, hard, held = {}, set(), []
         for attempt in range(RETRIES + HARD_TRIES):
@@ -192,7 +206,10 @@ class Planner:
             if r is None:
                 return None, held
             new = sorted((s for s in r["sites"] if s not in self.freed), key=lambda s: (len(s), s))
-            ok, why = self.G.take(new)
+            lines = self._lines_near(new)
+            ok, why = self.G.take(new + sorted(lines, key=lambda s: (len(s), s)))
+            if not ok:                                       # a line site's clash is the corridor sites beside it
+                why["sites"] = sorted({t for s in why["sites"] for t in (lines.get(s) or [s])}, key=lambda s: (len(s), s))
             if ok:
                 # every site of the way is kept for the net (its own corners too: another net's via there would cut
                 # the corridor, r2: VCCA_1V8 N10 on VCC_DDR's, 0.369), but a corner another supply's ball shares
@@ -516,12 +533,67 @@ class Planner:
                 except outline.OutlineError as e:
                     raise data.FanError("planning.fanout.plan: %s on %s: %s" % (b["net"], b["layer"], e))
         reserve = sorted(((s, net) for s, net in self.freed.items()), key=lambda t: (t[1], t[0]))
-        checks = self.check(blocks, reserve)
+        base = self.check(blocks, reserve)
+        rel = self.release(blocks, reserve, base)            # issue 261: the reserved sites nobody's width needs
+        gone = {s for s, _ in rel["released"]}
+        reserve = [t for t in reserve if t[0] not in gone]
+        checks = self.check(blocks, reserve, taken=gone) if gone else base
+        rel["after"] = {net: checks[net]["ball_least"] for net in self.nets}
         return {"corridors": self.corr, "short": short, "territory": territory, "blocks": blocks, "pads": pads,
-                "reserve": reserve, "checks": checks, "seconds": round(time.time() - t0, 2)}
+                "reserve": reserve, "checks": checks, "release": rel, "seconds": round(time.time() - t0, 2)}
 
-    def check(self, blocks, reserve):
-        """Per supply, by ball and by via, with every other site of the field holding another net's via."""
+    # ---- issue 261: the reserved sites whose occupation lowers no supply's width
+    def _reaches(self, blocks, s):
+        """The supplies a via at site s may change: s is a corner of their balls (their own via there in the worst
+        case), or the via's keep reaches their territory's pieces (their bounding boxes)."""
+        B = self.B
+        x, y = B.site_xy(*s)
+        r = neck.keep_of(B) + 1e-6
+        out = set()
+        for b in blocks:
+            for pc in b["pieces"]:
+                xs = [p[0] for p in pc["outline"]]
+                ys = [p[1] for p in pc["outline"]]
+                if min(xs) - r <= x <= max(xs) + r and min(ys) - r <= y <= max(ys) + r:
+                    out.add(b["net"])
+        return out | {net for net in self.nets if s in self.own[net]}
+
+    def release(self, blocks, reserve, base, naive=False):
+        """Issue 261. A reserved site s of supply V is released when another net's via at s (also where s is a corner
+        of V's balls: once free, the ground fill, a part's via or a neighbour's ball may stand there), on top of the
+        worst case of check(), lowers no supply's width by ball below its value with every site reserved (`base`);
+        tried singly, then together: in the reserve order (net, then site) a site joins the released set R when R and
+        it, all taken at once, still keep every supply at its base (the set is closed; another order may give another
+        closed set: it is not unique). Only the supplies the via reaches are judged (_reaches; `naive`: every supply,
+        the same set on the RK3568 data, issue 261 round 2). -> {"order", "base", "single": [{site, net, width (V's
+        ball_least with s alone taken), drops {net: ball_least below its base}}], "released": [(site, net)],
+        "single_only": [(site, net)] (singly yes, not together)}."""
+        bl = {net: (base[net] or {}).get("ball_least") for net in self.nets}
+        has = {b["net"] for b in blocks}
+        low = lambda got: {n: w for n, w in got.items() if bl[n] is None or w is None or w < bl[n] - 1e-9}
+        single, ok1 = [], []
+        for s, net in reserve:
+            if net not in has or bl[net] is None:
+                single.append({"site": s, "net": net, "width": None, "drops": {}, "skip": "no territory"})
+                continue
+            nets = self.nets if naive else sorted(self._reaches(blocks, s) & has)
+            got = {n: c["ball_least"] for n, c in self.check(blocks, reserve, taken={s}, nets=nets).items()}
+            d = low(got)
+            single.append({"site": s, "net": net, "width": got.get(net), "drops": d})
+            if not d:
+                ok1.append((s, net))
+        rel, only = [], []
+        for s, net in ok1:
+            taken = {t for t, _ in rel} | {s}
+            nets = self.nets if naive else sorted(self._reaches(blocks, s) & has)
+            got = {n: c["ball_least"] for n, c in self.check(blocks, reserve, taken=taken, nets=nets).items()}
+            (only if low(got) else rel).append((s, net))
+        return {"order": "reserve order (net, then site)", "base": bl, "single": single, "released": rel, "single_only": only}
+
+    def check(self, blocks, reserve, taken=(), nets=None):
+        """Per supply, by ball and by via, with every other site of the field holding another net's via; the sites in
+        `taken` (issue 261) hold another net's via whatever they are (reserved, a corner of the supply's balls);
+        `nets`: only these supplies."""
         B, P = self.B, self.P
         rect = neck.field_rect(B)
         polys = {b["net"]: b["pieces"] for b in blocks}                  # issue 223: the pieces as written
@@ -530,7 +602,7 @@ class Planner:
         hole = neck.keep_of(B)
         rpad = B.rules["via"] / 2
         out = {}
-        for net in self.nets:
+        for net in (self.nets if nets is None else nets):
             if net not in polys:
                 out[net] = {"least": None, "ball_least": None, "inside": [], "outside": sorted(n for n, b in B.balls.items() if b.net == net and b.kind == "plane")}
                 continue
@@ -541,7 +613,9 @@ class Planner:
                 for j in range(B.nrow + 1):
                     s = (i, j)
                     pos = B.site_xy(i, j)
-                    if s in self.own[net]:
+                    if s in taken:
+                        vias.append((pos, "other", hole, "other %d,%d" % (i, j)))
+                    elif s in self.own[net]:
                         vias.append((pos, net, hole, "%s %d,%d" % (net, i, j)))
                     elif res.get(s) == net:
                         continue
@@ -578,6 +652,13 @@ def toml_text(plans):
             for pc in b["pieces"]:
                 lines += ["[[bga.%s.block]]" % ref, 'net = "%s"' % b["net"], 'layer = "%s"' % b["layer"]] + _outline_lines(pc) + [
                           "margin = %s" % _f(b["margin"]), "vias = %d" % b["vias"], "yield = true", ""]
+        rel = (R.get("release") or {}).get("released") or []
+        if rel:                                              # issue 261: not data, a record (fan_plan.txt has the widths)
+            lines += ["# issue 261: %d reserved sites released (another net's via there, singly and all together, lowers no" % len(rel),
+                      "# supply's width by ball in the planner's worst case; tried in the reserve order, the set is not unique):"]
+            for net in sorted({n for _, n in rel}):
+                lines.append("#   %s %s" % (net, " ".join("(%s, %s)" % tuple(_f(v) for v in R["_B"].site_xy(*s)) for s, n in rel if n == net)))
+            lines.append("")
         for s, net in R["reserve"]:
             x, y = R["_B"].site_xy(*s)
             lines += ["[[bga.%s.reserve]]" % ref, 'net = "%s"' % net, "rect = [%s, %s, %s, %s]" % (_f(x), _f(y), _f(x), _f(y)), ""]
@@ -605,7 +686,12 @@ def report(plans):
     out = ["BGA 扇出：大电源的规划（planning.fanout.plan，issue 204）", ""]
     for ref in sorted(plans):
         R, B = plans[ref], plans[ref]["_B"]
-        out.append("== %s：%d 路大电源，%d 条走廊，留空的孔位 %d 个" % (ref, len(B.supplies), len(R["corridors"]), len(R["reserve"])))
+        rel = R.get("release") or {"released": [], "single_only": [], "single": [], "base": {}, "after": {}}
+        out.append("== %s：%d 路大电源，%d 条走廊，留空的孔位 %d 个（放开 %d 个，issue 261）" % (
+            ref, len(B.supplies), len(R["corridors"]), len(R["reserve"]), len(rel["released"])))
+        out.append("  放开预留孔位：一个预留孔位被别的网络的过孔占掉（自家球的角孔位也算），在规划的最坏情况下任何一路电源按球的宽度"
+                   "都不低于全部预留时的值，才放开；按预留的次序（网络、孔位）逐个试，和已放开的合在一起再判一次，集合闭合但不唯一"
+                   "（换个次序可能不同）")
         for net in sorted({s["net"] for s in B.supplies}):
             sup = next(s for s in B.supplies if s["net"] == net)
             pls = piles(B, net)
@@ -616,6 +702,13 @@ def report(plans):
                 C["ball_least"], C["least"], _f(sup["neck"]),
                 "；最窄的球 %s 在 %s（%s）" % (C["ball"], C["ball_at"], "、".join(C["ball_between"])) if C.get("ball_at") else "",
                 "；没有角孔位在分区里的球：%s" % " ".join(C["outside"]) if C["outside"] else ""))
+            width = {(tuple(d["site"]), d["net"]): d["width"] for d in rel["single"]}
+            mine = [s for s, n in rel["released"] if n == net]
+            only = [s for s, n in rel["single_only"] if n == net]
+            out.append("    放开的预留孔位 %d 个%s；按球 %s → %s%s" % (
+                len(mine), "：" + " ".join("%d,%d（单独 %s）" % (s[0], s[1], _w(width.get((s, net)))) for s in mine) if mine else "",
+                _w(rel["base"].get(net)), _w(rel["after"].get(net)),
+                "；单独可放、合在一起不行（留着）：%s" % " ".join("%d,%d（单独 %s）" % (s[0], s[1], _w(width.get((s, net)))) for s in only) if only else ""))
             for b in [b for b in R["blocks"] + R["pads"] if b["net"] == net]:       # issue 223: the outlines
                 out.append("    %s 层的块：%d 块（外形 %s 个顶点%s），面积 %.2f mm²%s" % (
                     b["layer"], len(b["pieces"]), " / ".join(str(len(pc["outline"])) for pc in b["pieces"]),
@@ -643,6 +736,10 @@ def note_text(n):
     """Issue 223: one closing of planning.fanout.outline as text."""
     return "%s（%s，%+.4f mm²，在 %s, %s）" % (NOTE_KIND.get(n["kind"], n["kind"]), {"out": "向外", "in": "向内"}.get(n["way"], "未改"),
                                          n["area"], _f(n["at"][0]), _f(n["at"][1]))
+
+
+def _w(v):
+    return "-" if v is None else _f(v)
 
 
 def _span(v):
@@ -674,6 +771,9 @@ def picture(plans, path):
         for s, net in R["reserve"]:
             x, y = B.site_xy(*s)
             ax.plot([x], [y], "x", color=col[net], ms=6)
+        for s, net in (R.get("release") or {}).get("released", []):          # issue 261: released, an open circle
+            x, y = B.site_xy(*s)
+            ax.plot([x], [y], "o", mfc="none", mec=col[net], ms=7, mew=1.2)
         for b in B.balls.values():
             x, y = B.xy(b.c, b.r)
             if b.net in col and b.kind == "plane":
@@ -690,7 +790,7 @@ def picture(plans, path):
             ax.text(x0, y0 - 0.6 - 0.45 * k, n, color=col[n], fontsize=9)
         ax.set_aspect("equal")
         ax.invert_yaxis()
-        ax.set_title("%s: power-layer plan (territories, corridors, sites kept free x)" % ref)
+        ax.set_title("%s: power-layer plan (territories, corridors, sites kept free x, released o)" % ref)
     fig.savefig(path, dpi=110, metadata={"Software": None})
     plt.close(fig)
     return True
