@@ -27,11 +27,12 @@ its north flank only; steps 3 .. 6 have none. The small level's record: thin sta
    (the rule area's edge 3.575 + the stub 0.3). The thin start ends at the jog: 0.09 from (-1.625, 0) to (-0.3957, 0),
    1.2293 mm. VS's first piece, from its via (-1.95, -0.325) to (-1.625, 0), 0.2 as before. The product lists the move
    (small_line.moved: VS, L4, 5 strips, 0.1415) and the thin pieces of the thin start as class B (steps 0 and 1).
-2. GRID (VS class 0.4, the level's record thin all the way: steps 0 .. 6 not laid wide, so nothing moves). The first
+2. GRID (VS class 0.4, the level's record: every step laid wide. No lane moves: 0.4 fits in no strip beside a via,
+   2 x 0.275 + 0.4 > 0.65 and 0.275 + 0.4 + 0.045 > 0.65, and steps 3 .. 6 hold it on the line). The first
    piece from the via to (-1.625, 0) at 45 degrees: A2's and C2's vias (-1.3, -+0.325) are 0.4596 from its end (-1.625, 0),
    its nearest point to them: at most 2 x (0.45962 - 0.275 - 0.00001) = 0.3692 wide. Before: widen_small's steps (thin
    0.18 / 0.15 / 0.13 and the class 0.4): 0.18. Now a segment widen_small leaves at one width throughout takes the
-   widest on a 0.01 mm grid that is clear: 0.36. Everything else as before (widths 0.36, 0.09, 0.18, 0.09, 0.18, 0.09,
+   widest on a 0.01 mm grid that is clear, where the level laid its step (step 0) at the class width: 0.36. Everything else as before (widths 0.36, 0.09, 0.18, 0.09, 0.18, 0.09,
    0.4: the straight cut where the pinned vias leave 0.18 between them, as widen_small cuts it).
 3. MARGIN (geometry.widen_small alone, segments laid by hand): two small supplies of two nets 0.3 apart centre to
    centre, P at 0.2 and Q at 0.09, both class 0.2, `beside` 0.1: Q fits 0.2 exactly (0.3 = 0.1 + 0.1 + 0.1). Before,
@@ -50,7 +51,7 @@ PINS = {"A2": {"via": {"site": [2, 1]}}, "A3": {"via": {"site": [3, 1]}}, "A4": 
         "C2": {"via": {"site": [2, 2]}}, "C3": {"via": {"site": [3, 2]}}}
 PATH = [[1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1], [8, 1]]
 CASES = {"one": ("0.2", {"width": 0.2, "fixed": True, "thin": 2, "wide": [False, False, True, True, True, True, True]}),
-         "grid": ("0.4", {"width": 0.4, "fixed": True, "thin": 7, "wide": [False] * 7})}
+         "grid": ("0.4", {"width": 0.4, "fixed": True, "thin": 0, "wide": [True] * 7})}
 # VS's lead on L4 by hand: (points, widths)
 WANT = {"one": ([[-1.95, -0.325], [-1.625, 0.0], [-0.3957, 0.0], [-0.2542, 0.1415], [3.875, 0.1415]], [0.2, 0.09, 0.2, 0.2]),
         "grid": ([[-1.95, -0.325], [-1.625, 0.0], [-1.1336, 0.0], [-0.8164, 0.0], [-0.4836, 0.0], [-0.1664, 0.0], [0.6467, 0.0], [3.875, 0.0]],
