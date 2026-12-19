@@ -646,3 +646,5 @@ down. Sources: `docs/tools.md` K-items, the issues' own text (gh), the code at t
 - Full regress: 59 benchmarks, 2 failed (fanout_caps `ballgone` as above; fanout_more: my own new record assertion,
   `gained` counted refs; now the net count). Fixed, the two plus fanout_choose run again: **3 / 3 OK**; the other 57
   benchmarks' OK lines identical to the batch-2 run. Logs `PCB-issue259-work/regress_3_full.log`, `regress_3_rerun.log`.
+- Note: the tip 399df5e itself had the three reruns only (no full regress on it; the edits after the full run touched
+  the one_more record, the report line and the two fixtures). The next batch's full run covers it (main session).
