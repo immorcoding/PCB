@@ -609,7 +609,10 @@ def on_board(root, name, folder, fan, assignment, geo):
 # 447.9 / 734.1, 581.4 / 643.8 mm. Now 263 to 276 strips moved, at most 0.9 um
 # issue 228 round 4 (the shortest segment min_seg_k x the width; a signal's short wide piece moves its one change out):
 # before it 82 / 66 / 65 / 46 changes, 534.0 / 636.2, 565.8 / 615.5, 576.6 / 605.5, 786.5 / 438.8 mm
-RK177 = {1: (90, 534.7, 635.5), 2: (72, 568.2, 613.1), 3: (73, 579.3, 602.7), 4: (54, 787.1, 438.0)}
+# issue 266 (min_seg_k 0.7, the profile's default: the stored cases' geometry files have no key; a wide piece may be
+# 0.7 x its width long, so fewer signals change width at a short piece): at 1.0 they were 90 / 72 / 73 / 54 changes,
+# 534.7 / 635.5, 568.2 / 613.1, 579.3 / 602.7, 787.1 / 438.0 mm
+RK177 = {1: (82, 533.8, 636.3), 2: (66, 567.6, 613.6), 3: (65, 578.3, 603.6), 4: (46, 786.1, 438.9)}
 # issue 181: case 4's 49 pairs keep the narrow width all the way (before 52 changes, 757.4 / 467.9 mm)
 
 
@@ -774,7 +777,8 @@ def cell_geo():
         pads.append({"ref": "U1", "num": name, "net": net or "unconnected-(U1-x-Pad%s)" % name, "layers": ["L1"], "r": 0.19,
                      "pos": [round(20 + (c - 1.5) * 0.8, 4), round(20 + (r - 3) * 0.8, 4)]})
     return {"pads": pads, "rules": {"area_values": {"BGA_SDRAM": {"w": 0.1016, "w_max": 0.1016, "clr": 0.127, "via": [0.4, 0.2]}},
-                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1},
+                                    "hole_clr": 0.2, "extend": 0.3, "min_seg": 0.1,
+                                    "min_seg_k": 1.0},     # issue 266: the case was worked out at 1.0 (the default is 0.7)
             "areas": {"BGA_SDRAM": {"rect": [18.0, 16.8, 22.0, 23.2]}}}
 
 
