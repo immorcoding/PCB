@@ -21,7 +21,8 @@ The array (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 0.09, v
 Expected: the 5 pairs found (names A, DC, UD, W, RC), each on one layer of its class and by one side, none on L4; the
 ring-1 / 2 pairs on L1 without vias, units, the pitch reached inside the field's edge, the ring-1 lead started off its
 pad; the W pair's two vias on adjacent sites on L6; nothing between any two; class a drawn at 0.104, b at 0.1146.
-`behind` (issue 228, its own array): see behind(). `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
+`behind` (issue 228, its own array): see behind(). `move263` (issue 263): the same array with plane_move = "all", no
+parts: the key-off product, RC a unit; the split pair's sentence with moved vias named. `noclass`: the same with class "a" not matching W*: the assignment refuses it and names the pair W. `names`: detection
 on a list of names (_P / _N, P / N, DP / DM, P_IN / N_IN, nets that only look like halves).
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
@@ -169,6 +170,53 @@ def behind(root, bad, info):
         bad.append("behind: geometry exit %d %s" % (gc, [p_["text"] for p_ in gp["bga"]["U1"]["problems"]][:3]))
 
 
+def _plain(v):
+    """A product less its timings (seconds, the solves' tallies), for comparing two runs."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items() if k not in ("seconds", "nominal", "solve_seconds")}
+    return [_plain(x) for x in v] if isinstance(v, list) else v
+
+
+def move263(root, U0, bad, info):
+    """Issue 263: the main array with [solve] plane_move = "all". There are no parts, so no back-off and no list of
+    plane vias to move (model.B._plane_moved): level 3 moves none (before: all 35 GND vias free at no cost; on
+    tools/259-cleanup 24 moved and RC split, on 8a7fce1 27 moved and W split for "room"; exit 1 either way).
+    Expected: exit 0, RC one unit, the product the same as without the key (timings aside: every pair as there). Then
+    the report sentence of a pair split after level 3 moved plane vias (product.pair_moved / pair_split_text on the
+    product's own records, a moved via made up): not "几何上不可能", the moved via named."""
+    import json
+    from Tools.KiCadDesignTools.planning.fanout import product
+    d = syn.folder(root, "pairs_move", ROWS, FAN.replace("[solve]\n", '[solve]\nplane_move = "all"\n', 1), {},
+                   BOARD % '["A*", "DC*", "W*"]')
+    code, prod, problems = assign.run(d, quiet=True)
+    U = prod["bga"]["U1"]
+    pr = {r["pair"]: r for r in U["pairs"]}
+    rc = pr.get("RC", {})
+    same = json.dumps(_plain(U), sort_keys=True, default=str) == json.dumps(_plain(U0), sort_keys=True, default=str)
+    info.append("move263: exit %d, RC unit %s (%s), low %s, same product as without the key %s" % (
+        code, rc.get("unit"), rc.get("why"), (U["solve"].get("low") or {}).get("out"), same))
+    if code != 0 or problems or not rc.get("unit"):
+        bad.append("move263: exit %d %s, RC %s" % (code, problems[:3], {k: rc.get(k) for k in ("unit", "why", "fail")}))
+    if not same:
+        a, b = _plain(U0), _plain(U)
+        diff = sorted(k for k in set(a) | set(b) if json.dumps(a.get(k), sort_keys=True, default=str) != json.dumps(b.get(k), sort_keys=True, default=str))
+        bad.append("move263: the product differs from the key-off one in %s" % diff)
+    # the sentence: RC's record as if split for "room" after level 3 moved D7's via next to it
+    P = data.load(d)
+    B = P.bgas["U1"]
+    r_ = dict(rc, unit=False, why="room", meet=None)
+    product.pair_moved(B, [r_], {"D7": [[7, 4], [6, 3]], "A1": [[0, 0], [0, 0]], "K10": [[9, 9], [10, 10]]})
+    txt = product.pair_split_text(r_)
+    info.append("move263: sentence %s" % txt)
+    if "几何上不可能" in txt or "D7" not in txt or "A1" in txt or r_.get("moved_count") != 2 or \
+            [m[0] for m in r_.get("moved") or []] != ["D7", "K10"]:
+        bad.append("move263 sentence: %s %s" % (txt, r_.get("moved")))
+    r0 = dict(rc, unit=False, why="room", meet=None)
+    product.pair_moved(B, [r0], {})
+    if "几何上不可能" not in product.pair_split_text(r0) or "moved" in r0:
+        bad.append("move263 sentence without moves: %s" % product.pair_split_text(r0))
+
+
 def guard232(bad, info):
     """Issue 232 (K323): guard232.py (the paths' rounds and the guard after the parts by hand; in the solver's Python
     through core.heavy). Expected: once: the pair out on other sites than the first, a kept path round, no guard;
@@ -314,6 +362,7 @@ def main():
                 widths.setdefault(t["ball"], set()).update(t["w"])
         if widths.get("A3") != {0.104} or widths.get("B3") != {0.104} or widths.get("A9") != {0.1146} or widths.get("B9") != {0.1146}:
             bad.append("widths %s" % {k: sorted(v_) for k, v_ in widths.items()})
+        move263(root, U, bad, info)                          # issue 263
         behind(root, bad, info)                              # issue 228
         guard232(bad, info)                                  # issue 232 (K323)
         nodes246(bad, info)                                  # issue 246 (K340)

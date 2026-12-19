@@ -3,7 +3,9 @@
 A 5 x 5 array, GND all round a low-priority ball LX (C3) that may leave on L1 only; the high-priority result (by
 hand) puts the GND vias on the eight lattice points round LX's four corners, none of them a corner of LX: no plane via
 is in the count's present move set. Prints one JSON line: LX out of the low-priority count without the key and with
-plane_move = "all"."""
+plane_move = "all"; level 3's batch (low_batch) with the count's list, with no list (issue 263: no via moves, LX in),
+with a list that falls short (issue 263: every plane via free with the fewest moved, the floor's fall-back and the
+short one's), batch 1 with the count's number held and stuck at its limit."""
 import json, sys
 
 from Tools.KiCadDesignTools.planning.fanout import data, model
@@ -31,19 +33,29 @@ def main():
     out["moved_stat"] = (B._low_stats[-1] or {}).get("moved")
     rec = {"share": 1, "ties": [], "assign": {"coupled": []}}
     kept = {"placed": set(SITES), "plan": None}
-    for name, narrow in (("narrow", None), ("fallback", set())):
-        if narrow is not None:
-            B._plane_moved = narrow
+    # issue 263: "none": no list (no back-off): level 3 moves no plane via, LX stays in; "fallback": a list that is not
+    # enough (empty) with the count's number held (low_floor): every plane via free with the fewest moved; "short": the
+    # same without the floor (no count on this result), batch 1 short of the count's number: the second fall-back
+    ref0, cnt0 = B._count_ref, B._plane_count_out
+    for name, narrow in (("narrow", "count"), ("none", None), ("fallback", set()), ("short", set())):
+        B._plane_moved = set(out["moved"]) if narrow == "count" else narrow
         B._plane_full = False
+        B._count_ref, B._plane_count_out = (None, 1) if name == "short" else (ref0, cnt0)
         for n in lows:
             B.balls[n].kind = "low"
+        i0, t0 = len(model.SOLVES), sum(s["seconds"] for s in model.SOLVES)
         try:
             _, ctx = model.low_batch(P, B, raw, rec, kept, 60.0, finish=False)
         finally:
             for n in lows:
                 B.balls[n].kind = "nc"
-        out[name] = {"out": sorted(n for n in lows if ((ctx["raw2"] or {}).get(n) or {}).get("layer")),
-                     "full": bool(B._plane_full), "move": len(ctx["fixed"].get("move") or ())}
+        r2 = ctx["raw2"] or {}
+        out[name] = {"out": sorted(n for n in lows if (r2.get(n) or {}).get("layer")),
+                     "full": bool(B._plane_full), "move": len(ctx["fixed"].get("move") or ()),
+                     "moved": sorted(n for n in SITES if (r2.get(n) or {}).get("site") and r2[n]["site"] != SITES[n]),
+                     "fewest": (ctx["info"] or {}).get("plane_fewest"), "list": sorted(B._plane_moved or []),
+                     "solves": len(model.SOLVES) - i0, "seconds": round(sum(s["seconds"] for s in model.SOLVES) - t0, 1)}
+    B._count_ref, B._plane_count_out = ref0, cnt0
     # issue 252, batch 1 holds the count's number: a row (low_floor) on the same high-priority result; and when batch 1
     # stops at its limit with nothing, the count's own assignment is taken
     B._plane_moved, B._plane_full = set(out["moved"]), False

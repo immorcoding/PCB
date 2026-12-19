@@ -317,7 +317,13 @@ moved; with the key 0 removals, level 3 253 / 253 proven). Level 3 does not take
 in level 3): the back-off's count, once proven with every low-priority ball out, is solved once more with the count held
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
 (`B._plane_moved`) beside their own room; a batch short of the count's number is solved again with every plane via free
-(said in the trace, `B._plane_full`). The low-priority counts are strict (the unit rows as level 3 has them) except the one before the parts
+(said in the trace, `B._plane_full`, once per BGA) and, issue 263, with the fewest moved: that number held and the
+moved plane vias counted (`_plane_fewest`: two solves, the second at most `MOVE_TIME`, the lanes' mm a tie-break below
+one via), the move set and the list then those it moved only. Issue 263 ("no back-off, no via moved"): without the
+list (no parts, or no all-out back-off count) level 3 adds no plane via, its own strict count (lanes_back) neither:
+the key does nothing there (fanout_pairs `move263`: RC split by 24 free moves before, the product now the key-off
+one). A pair split for "room", "join" or "far" after level 3 moved plane vias is not called impossible in the report:
+the moved vias nearest it are named (`product.pair_moved`, record `moved` / `moved_count`). The low-priority counts are strict (the unit rows as level 3 has them) except the one before the parts
 (`_pad_crossers`); level 3's bound comes only from such a count on its own high-priority result (an optimal batch
 otherwise), never from batch 1's mixed dual bound. `[solve] lanes_back = "count"`: level 3 starts from the strict count's
 own assignment (every ball it gets out, every best-effort lane released; counted once more on level 3's own result
