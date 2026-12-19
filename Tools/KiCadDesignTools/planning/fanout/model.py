@@ -26,7 +26,8 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
               and keeps vias of other nets off the two sites at its sides (when the tie's width would come too near
               them); feeds f[b <- b'] <= x, <= "b' reached within one step fewer" (h[b'] for the first step), and not
               for a ball with its own dog-bone: h[b] + sum f >= 1 within `reach` steps; a tie only where it feeds;
-              each net sum_s u >= ceil(balls / ratio). A via-only ball: one site of its own or none (out when it has
+              each net at least its own_via (issue 267: its vias that carry an assigned dog-bone, each once; a part's
+              more via never; data.need_vias). A via-only ball: one site of its own or none (out when it has
               one). A low-priority ball (fan.toml [bga.<ref>.low], or a ball without a net under unconnected = "low"): a signal ball. A soft channel's
               site costs [cost] channel when it holds a via.
   objective   balls out (weight OUT), then, far below it: shared vias, signal vias, the distance of each stub to
@@ -39,9 +40,11 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
 
 Supply vias come first: a small model places them alone (which balls can have a via at all); those are then fixed
 as "has a via" in the main model, the others are listed. The balls of a [[bga.<ref>.plane]] net take part in that
-small model by "has a dog-bone or a tie within reach" (each one 1) and by their net's vias up to the number asked
-for (each 0.5): the balls it reaches must be reached in the main model too, the others are listed, and each net
-must have the vias it reached there (min(asked, had); the shortfall is listed, not refused). With [share] mode =
+small model by "has a dog-bone or a tie within reach" (each one 1) and by their net's vias with an assigned dog-bone
+up to the number its own_via asks for (each 0.5; issue 267, per net): the balls it reaches must be reached in the main
+model too, the others are listed, and each net must have the vias it reached there (min(asked, had): the main model
+stays solvable; the product judges the full number, lists the balls without a via of their own and the assignment
+exits 1). With [share] mode =
 "auto" the second pass with shared vias is run only when there are plane balls of no [[plane]] entry (those nets do
 not share by [share]). The main model is solved twice unless --capacity asks for
 the count alone: first for the count (balls out only), then with the costs; when the solve with the costs ends with
@@ -98,7 +101,7 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               so x_d + v[s] <= 1 and at most one diagonal per site (_diagonals), and it closes s on the pad layer as a via
               does (the flows' terms at s; route: the four strips at s); it feeds like an orthogonal tie (reach). Each
               u[s, net] of such a net costs plane_via: with plane_via above [cost] tied the vias go down to the entry's
-              ratio (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
+              own_via (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
               gives the assignment's pieces, the geometry step's mesh pass joins what it still can. Written as 0 the
               diagonals are offered without a cost per via (K123: that alone moves equal-cost choices).
   [cost] layer  the low-priority level, once its count is proven: the same model with the count fixed (a constraint)
@@ -958,6 +961,32 @@ def _pair_vias(M, B, z, w, least=False):
 
 # ---------------------------------------------------------------------------------------------------- plane nets
 need_vias = data.need_vias
+
+
+def _own_terms(M, B, u, ap, net, more):
+    """Issue 267: the terms of "vias of the net that carry an assigned dog-bone" (each counted once: a via credited to
+    one ball). Without more vias every u[s, net] of a [[plane]] net is there only with a dog-bone on it (`_policy`), so
+    sum u is that number (the rows as before, byte for byte); with [caps] more_vias a via may carry only parts' more
+    dog-bones, so w[s, net] <= the dog-bones of the net's balls at s (continuous, <= 1) counts instead."""
+    if more is None:
+        return [(var, 1.0) for (s, nn), var in u.items() if nn == net]
+    by = collections.defaultdict(list)
+    for (name, s), var in ap.items():
+        if B.balls[name].net == net:
+            by[s].append(var)
+    out = []
+    for s in sorted(by, key=str):
+        w_ = M.var(ub=1.0)
+        M.con([(w_, 1.0)] + [(var, -1.0) for var in by[s]], -INF, 0.0)
+        out.append((w_, 1.0))
+    return out
+
+
+def _own_count(x, ap, B, net):
+    """Issue 267: in a solution x, the vias of the net that carry an assigned dog-bone."""
+    if x is None:
+        return 0
+    return len({s for (name, s), var in ap.items() if B.balls[name].net == net and x[var] > 0.5})
 
 
 def _policy(M, B, balls, site_terms, u, free=False, more=None):
@@ -1854,10 +1883,10 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         for b in pol:
             cov[b.name] = M.var(integer=True, gain=1.0)
             M.con([(cov[b.name], 1.0)] + [(var, -k) for var, k in cover[b.name]], -INF, 0.0)
-        for net, (_, want) in need.items():
-            if want:
+        for net, (_, want) in need.items():                  # issue 267: per net, its vias that carry an assigned
+            if want:                                         # dog-bone (a part's more via never counts)
                 m[net] = M.var(ub=float(want), gain=0.5)
-                M.con([(m[net], 1.0)] + [(var, -1.0) for (s, nn), var in u.items() if nn == net], -INF, 0.0)
+                M.con([(m[net], 1.0)] + [(var, -c) for var, c in _own_terms(M, B, u, ap, net, more)], -INF, 0.0)
         _keep_off(M, B, tx, site_terms, u)
         _diagonals(M, B, tx, site_terms, u)
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
@@ -2009,7 +2038,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             got[n] = tuple(lfix["balls"][n]["site"])
     if pol:
         info["cover"] = sorted(n for n, var in cov.items() if x is not None and x[var] > 0.5)
-        info["vias"] = {net: min(want, sum(1 for (s, nn), var in u.items() if nn == net and x is not None and x[var] > 0.5))
+        info["vias"] = {net: min(want, sum(1 for (s, nn), var in u.items() if nn == net and x is not None and x[var] > 0.5)
+                                 if more is None else _own_count(x, ap, B, net))      # issue 267
                         for net, (_, want) in need.items()}
     if caps is not None:
         info["caps"] = sorted(k for k, var in cv.items() if x is not None and x[var] > 0.5)
@@ -2973,8 +3003,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.gain(var, w["share"])
             if net in nets and w.get("plane_via"):           # issue 167: per via of a [[plane]] net
                 M.gain(var, -w["plane_via"])
-        for net, want in sorted(plan["target"].items()):
-            terms = [(var, 1.0) for (s, nn), var in u.items() if nn == net]
+        for net, want in sorted(plan["target"].items()):    # issue 267: per net, its vias with an assigned dog-bone
+            terms = _own_terms(M, B, u, ap, net, more) if want else []
             if want and terms:
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)

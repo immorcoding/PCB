@@ -58,7 +58,8 @@ the fill (planning.fanout.neck; listed here, judged by the geometry step and the
 "one_side" keeps one of its two rows of sites free of other nets' vias (the solver picks which; record "free").
 
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
-(a ball, a supply ball without a via, a [[plane]] net short of its vias; the product is written); 2 data the tool
+(a ball, a supply ball without a via, a [[plane]] or [[track]] net with fewer balls with a via of their own than its
+own_via / ratio asks, judged against the full number, issue 267; the product is written); 2 data the tool
 cannot work with; 3 the product failed its own check (a defect of the tool).
 """
 import json, os, shutil, subprocess, sys, tempfile
@@ -148,7 +149,7 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                              **({"low": R["low"]} if "low" in R else {}))
                    for ref, R in raw["bga"].items()}, f, indent=1)
         f.write("\n")
-    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("planes", {}).values())
+    left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("own_via", {}).values())     # issue 267
                + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
                for D in prod["bga"].values())
     pfail = sum(1 for D in prod["bga"].values() for r in D.get("pairs", []) if r.get("fail"))    # issue 222
@@ -167,8 +168,13 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                     Rr["out"], Rr["of"], Rr["bound"], Ph["out"], Ph["of"], Ph["bound"], "proven" if Ph["proven"] else "not proven",
                     Ph["status"], Ph["seconds"]))
             for net, s in D.get("planes", {}).items():
-                print("  %s: %d balls, %d vias (at least %d%s), %d with a dog-bone, %d on ties" % (
-                    net, s["balls"], s["vias"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["boned"], len(s["tied"])))
+                print("  %s: %d balls, %d with a via of their own (at least %d%s), %d vias, %d with a dog-bone, %d on ties" % (
+                    net, s["balls"], s["own"], s["need"], ", %d short" % s["short"] if s["short"] else "", s["vias"], s["boned"], len(s["tied"])))
+            for net, s in D.get("own_via", {}).items():      # issue 267: the small supplies too
+                if s["kind"] == "track" and s["short"]:
+                    print("  %s: %d balls, %d with a via of their own, at least %d: %d short (%s)" % (
+                        net, s["balls"], s["have"], s["need"], s["short"], ", ".join("%s %s%s" % (
+                            x["ball"], x["why"], " " + x["with"] if x["with"] else "") for x in s["lacking"])))
             for net, s in (D.get("fill") or {}).get("nets", {}).items():      # issue 187
                 print("  fill %s: %d vias added (%d -> %d), 2 x 2 block centres with a via %d -> %d of %d; not filled %s" % (
                     net, s["added"], s["before"], s["after"], s["blocks_before"], s["blocks_after"], s["blocks"],

@@ -20,6 +20,7 @@ tie = 0.254
 
 [[bga.U1.plane]]
 nets = ["GND"]
-ratio = 1.5
+own_via = 139                        # issue 267: was ratio = 1.5 (208 / 1.5 = 138.67, the old ceil 139): at least 139 of
+                                     # the 208 GND balls with a via of their own (a via credited to one ball)
 per_via = 4
 reach = 1

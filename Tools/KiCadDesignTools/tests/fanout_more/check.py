@@ -1,4 +1,4 @@
-"""Regression benchmark for issue 252, more vias (`[caps] more_vias`, `[caps] large`, no via count without `ratio`,
+"""Regression benchmark for issue 252, more vias (`[caps] more_vias`, `[caps] large`,
 `[solve] engine = "highspy"`): a part's via beyond the balls' own, joined to a ball of its net by the half-diagonal
 (model._policy's more dog-bones, model._more_track, model.more_vias_of, product / geometry / fill "more_vias").
 
@@ -6,10 +6,12 @@
 
 A synthetic array (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4 the parts' side), two 0201 parts on one ball
 of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in two steps (part_gap):
-   plane     VB a [[plane]] net (one ball, no `ratio`): key off one part (one via per ball, and a via asked for per
-             ball); more_vias = true: both parts, the second on a more via at another corner of B3 (product
-             "more_vias", the plane net's vias 2, asked for 0), the geometry draws its half-diagonal as a dog-bone
-             (role "bone") with no problem, the product's own check clean
+   plane     VB a [[plane]] net (one ball): key off one part (one via per ball, and a via asked for per ball);
+             more_vias = true with own_via = 0 (issue 267: written; before it more_vias took an entry's floor away when
+             it had no ratio): both parts, the second on a more via at another corner of B3 (product "more_vias", the
+             plane net's vias 2, asked for 0), the geometry draws its half-diagonal as a dog-bone (role "bone") with no
+             problem, the product's own check clean; issue 267, the default own_via ("all") with more_vias: vias 2,
+             asked 1, VB's own_via 1 of 1 (the part's more via is no second via of B3's own), exit 0
    track     VA a required small supply on B3 (small_first = "lanes"): key off one part (its lane's via), on: both,
              the second on the one more via of VA
    via       VX a via-only ball on B3 (issue 268, J9's NPOR_U on AH27: the check refused a more via on a "via" ball
@@ -41,7 +43,7 @@ D S12 S13 S14 S15 S16 S17 S18
 BOARD = syn.BOARD
 
 
-def fan(net, solve="", caps_="", extra="", refs=("C1", "C2")):
+def fan(net, solve="", caps_="", extra="", refs=("C1", "C2"), own=""):
     track = net == "VA"
     return ('[solve]\ntime = 60\n%s%s[caps]\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
@@ -50,7 +52,7 @@ def fan(net, solve="", caps_="", extra="", refs=("C1", "C2")):
         'small_first = "lanes"\n' if track else "", solve, caps_,
         '[[bga.U1.track]]\nballs = ["B3"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\n' if track else
         '[[bga.U1.via_only]]\nnets = ["VX"]\n' if net == "VX" else      # issue 268: a via-only ball
-        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n', json.dumps(list(refs)), extra)
+        '[[bga.U1.plane]]\nnets = ["VB"]\nper_via = 2\n' + own, json.dumps(list(refs)), extra)
 
 
 def parts(net, value=None, refs=("C1", "C2")):
@@ -104,13 +106,23 @@ def main():
         off = run(root, "plane_off", "VB", fan("VB"), geom=False)
         if off["code"] != 0 or off["parts"] != 1 or off["more"] is not None or off["planes"].get("VB") != (1, 1):
             bad.append("plane off: %s" % {k: off[k] for k in ("code", "problems", "parts", "more", "planes")})
-        on = run(root, "plane_on", "VB", fan("VB", caps_="more_vias = true\n"))
+        # issue 267: own_via = 0 written (before it, more_vias took the floor of an entry without ratio away)
+        on = run(root, "plane_on", "VB", fan("VB", caps_="more_vias = true\n", own="own_via = 0\n"))
         mv = on["more"] or []
         if on["code"] != 0 or on["problems"] or on["parts"] != 2 or len(mv) != 1 or mv[0]["ball"] != "B3" or mv[0]["site"] == on["via"] \
                 or on["planes"].get("VB") != (2, 0) or on.get("geom", (1,))[0] != 0 or on["geom"][1] or on.get("bones") != 2:
             bad.append("plane on: %s" % {k: on.get(k) for k in ("code", "problems", "parts", "more", "via", "planes", "geom", "bones")})
-        say["plane"] = "off %s part, VB vias / asked %s; on %s parts, more %s, VB %s, B3's dog-bones drawn %s" % (
-            off["parts"], off["planes"].get("VB"), on["parts"], [(m["ball"], m["site"]) for m in mv], on["planes"].get("VB"), on.get("bones"))
+        # issue 267: the default own_via ("all") with more_vias: the part's more via is no second via of B3's own (VB:
+        # 1 ball, 2 vias, 1 with a via of its own, met)
+        fl = run(root, "plane_floor", "VB", fan("VB", caps_="more_vias = true\n"), geom=False)
+        ov = ((fl["prod"] or {}).get("bga", {}).get("U1", {}).get("own_via") or {}).get("VB")
+        if fl["code"] != 0 or fl["problems"] or fl["parts"] != 2 or fl["planes"].get("VB") != (2, 1) or not ov \
+                or (ov["balls"], ov["need"], ov["have"], ov["short"], ov["lacking"]) != (1, 1, 1, 0, []):
+            bad.append("plane floor: %s, own_via %s" % ({k: fl.get(k) for k in ("code", "problems", "parts", "more", "planes")}, ov))
+        say["plane"] = "off %s part, VB vias / asked %s; on (own_via = 0) %s parts, more %s, VB %s, B3's dog-bones drawn %s; " \
+            "default floor: VB vias / asked %s, with a via of its own %s" % (
+                off["parts"], off["planes"].get("VB"), on["parts"], [(m["ball"], m["site"]) for m in mv], on["planes"].get("VB"),
+                on.get("bones"), fl["planes"].get("VB"), ov and ov["have"])
         # one more (issue 252, [caps] one_more): one_more.py in the solver's Python, the model patched from there: the
         # placing's result one part short, the local question finds it again; the count after it losing a ball: the
         # state before stays

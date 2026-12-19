@@ -386,10 +386,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # none on a net of a pair or a [[group]] (named on stderr when a part is on one) (the
                                      # placing model; the main model keeps the parts' vias so; model.more_vias_of names
                                      # them, product "more_vias", the geometry draws each half-diagonal as a dog-bone of
-                                     # its ball); a [[plane]] entry without ratio then asks for no via count (the count
-                                     # is the solve's; the report shows it beside the handbook's 1 per 1.5 balls and
-                                     # [reference] planes vias; `fill` puts vias back last, at the balls without a via
-                                     # of their own first). Absent / false: as before
+                                     # its ball); a more via is never a via of a ball's own (issue 267: own_via counts
+                                     # it for no one, and more_vias no longer changes any entry's own_via; the report
+                                     # shows the vias beside [reference] planes vias; `fill` puts vias back last, at
+                                     # the balls without a via of their own first). Absent / false: as before
     large = { from = "4.7u", reach = 1.5 }   # (issue 252, with more_vias) a part of this capacitance and up (its
                                      # footprint's value, planning.bga_dump) is a type of its own; on a net with more vias its
                                      # supply pad may stand up to `reach` mm from a more via of its net (candidates past
@@ -529,10 +529,30 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     [[bga.U1.plane]]                 # (issue 153) the vias of plane nets, per net: the first entry whose patterns
     nets = ["GND"]                   # match a plane ball's net holds for it; the plane balls of no entry keep one
                                      # via each ([share] as before)
-    ratio = 1.5                      # vias of each such net on this BGA >= ceil(balls / ratio) (default 1); where no
-                                     # assignment reaches it, the shortfall is listed, not refused
+    own_via = 140                    # (issue 267) per net, at least this many of its balls on this BGA have a via of
+                                     # their own: a ball has a via of its own when it can be matched to a via that
+                                     # carries its assigned dog-bone and is credited to no other ball (two balls on one
+                                     # via count once: the number is the net's distinct vias with an assigned dog-bone;
+                                     # a part's more via and a fill via never count). A whole number (the same for each
+                                     # net of the entry, at most its balls), a table { GND = 140, ... } (every net of
+                                     # the entry named, no other), "all" (every ball; the default, also with [caps]
+                                     # more_vias) or 0 (no floor, said so in the report). The count is the recommended
+                                     # form: write the number the source asks for and the source beside it (HDG p.175
+                                     # "at least one via per 1.5 balls": 209 / 1.5 = 139.3 -> 140)
+    ratio = 1.25                     # (issue 267) instead of own_via: balls / ratio of each net, accepted only where
+                                     # that is a whole number for every net of the entry (never rounded: the message
+                                     # names each net, its balls, the value and the counts to write). Per net in the
+                                     # models (data.need_vias): the placing model weighs each such via up to the number
+                                     # (below a ball's cover), the main model holds what the placing model reached; the
+                                     # product, the assignment's exit code (1) and the fan-out check (own_via) judge the
+                                     # full number and list every ball without a via of its own (why, and its way on the
+                                     # pad layer to the nearest via: product "own_via")
     per_via = 4                      # at most this many balls' dog-bones on one via (default 1); [share] does not
-                                     # apply to these nets
+                                     # apply to these nets. One number for three things (issue 267: not split): the
+                                     # model's dog-bones per via, the lattice's half-diagonals from a ball to a
+                                     # neighbour's via (geometry) and the check's per_via fault. own_via counts a via
+                                     # once whatever per_via allows, so "all" means a via per ball while per_via = 4
+                                     # still lets the lattice join the neighbours' vias
     reach = 1                        # a ball without a dog-bone of its own is joined on the pad layer by ties
                                      # (orthogonal neighbours of its net, pad to pad) to one with a dog-bone within
                                      # this many steps: 0 = every ball its own dog-bone (default), 1 or 2 (more is
@@ -659,7 +679,7 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # its parts' pads on it (product "pad_blocks" "yield": area, after, width, joined,
                                      # cuts; the geometry step's finding pad_block when not joined); the draw step keeps
                                      # the pour out of the cuts (rule areas fanout-pad:cut:<net>)
-    [[bga.U1.track]]                # supplies that leave as tracks: a via per ball (never shared) and a track on
+    [[bga.U1.track]]                # supplies that leave as tracks: a via per ball (but a join = "ball") and a track on
     nets = ["VCCIO*"]                # that layer, counted in the layer's strips like a signal's
     layers = ["L4"]                  # issue 178, with wide = "unit": a layer of board.toml role "power" may be named too
                                      # (["L4", "L3"]): on it only the nets of this entry have tracks (no other ball's
@@ -706,6 +726,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # track to the lead's via one pitch away (neighbours, or across one empty position:
                                      # R9 / U9), one track from there; false: none
                                      # exit_width as issue 178's, without wide = "unit"
+    own_via = { VCC_3V3 = 1 }        # (issue 267, any [[track]] entry) as a [[plane]] entry's own_via / ratio, per net
+                                     # over this entry's balls (a net in several entries: their numbers summed); default
+                                     # "all". A join = "ball" pair on one via counts once (the via is credited to one
+                                     # ball, the other "shares" it); join = "via" / true: each ball its own via. An entry
+                                     # whose join = "ball" pairs exist must write it (refused otherwise, naming the
+                                     # pairs and the number with every join taken). Not a row of the models (every
+                                     # small supply out has a via; a ball left stays a failure as before): the product,
+                                     # the assignment's exit code and the fan-out check judge it
     prefer = "L4"                    # (issue 235 step 8, a best-effort entry: not must) the layer (or a list of layers) the
                                      # assignment uses, of its layers: the planner, the counts, the solves with the costs,
                                      # the parts' placing, the back-off rounds and the paths see only these (the same
@@ -805,7 +833,8 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
               "prefer",                                                          # issue 235 step 8
-              "weight")                                                          # issue 247
+              "weight",                                                          # issue 247
+              "own_via", "ratio")                                                # issue 267
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
 # issue 228 round 4 (user, 2026-12-11): a track's shortest segment is MIN_SEG_K x its width (the rule values'
@@ -975,7 +1004,8 @@ def gone(fan):
 
 
 SHARE = {"mode": "auto", "balls": 2, "max": None}
-PLANE = {"ratio": 1.0, "per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153)
+PLANE = {"per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153; issue 267: own_via "all")
+OWN_ALL = "all"       # issue 267: own_via's default, every ball of the net with a via of its own
 REACH_MAX = 2
 MOVERS = ("signal", "track", "via", "low")   # the kinds of ball that count as out or left
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
@@ -1025,7 +1055,8 @@ class Ball:
         self.exit_w = None          # ... its entry's exit_width, join, and the entry's index
         self.join = False
         self.entry = None
-        self.small = False          # issue 188, a [[track]] ball with width under [solve] small_first: the small supplies'
+        self.entry_k = None         # issue 267, a [[track]] ball: its entry's index (any entry; `entry` only some)
+        self.small = False         # issue 188, a [[track]] ball with width under [solve] small_first: the small supplies'
         self.thin = None            # level; its thin start widths (widest first, the area's narrowest last), settle,
         self.settle = None          # exit_from (pitches), beside (mm); join is then "ball", "via" or False
         self.exit_from = None
@@ -1204,15 +1235,128 @@ def power_level(B):
 
 
 def need_vias(B):
-    """{net: (balls of the net on this BGA, the vias its [[bga.<ref>.plane]] entry asks for: ceil(balls / ratio))}.
-    Issue 252 (more vias): an entry without `ratio` asks for none (B.no_floor: its index)."""
-    n, pol = {}, {}
-    for b in B.balls.values():
-        if b.kind == "plane" and b.policy is not None:
-            n[b.net] = n.get(b.net, 0) + 1
-            pol[b.net] = B.planes[b.policy]
-    free = getattr(B, "no_floor", ()) or ()
-    return {net: (k, 0 if pol[net]["index"] in free else int(math.ceil(k / pol[net]["ratio"] - 1e-9))) for net, k in sorted(n.items())}
+    """{net: (balls of the net on this BGA, the number of them that must have a via of their own)} for the nets of the
+    [[bga.<ref>.plane]] entries (issue 267: own_via / ratio, per net; B.floors). A ball has a via of its own when it can
+    be matched to a via that carries its assigned dog-bone and is credited to no other ball: the number counted per net
+    is the number of distinct vias of the net's assigned dog-bones (a part's more via and a fill via never count)."""
+    return {net: (f["balls"], f["need"]) for net, f in sorted((getattr(B, "floors", None) or {}).items()) if f["kind"] == "plane"}
+
+
+# ---------------------------------------------------------------------------------------------------- issue 267
+OWN_TEXT = ("a ball has a via of its own when it can be matched to a via that carries its assigned dog-bone and is "
+            "credited to no other ball (two balls on one via count once; a part's more via and a fill via never count)")
+
+
+def _short_ratio(x):
+    """A ratio written with at most 4 decimals that equals x exactly, else None."""
+    r = round(x, 4)
+    return r if abs(r - x) < 1e-9 else None
+
+
+def floor_of(label, spec, counts):
+    """Issue 267: one entry's requirement per net. label: "<file> [[bga.U1.plane]] entry <k> (nets = [...])"; spec: the
+    entry as written (own_via, ratio); counts: {net: the entry's balls of that net on this BGA}. -> {net: (need, how)},
+    how "all" | "count" | "ratio" | "none". Refused (FanError, per net) when a value gives no whole number of balls."""
+    own, ratio = spec.get("own_via"), spec.get("ratio")
+    if own is not None and ratio is not None:
+        raise FanError("%s: own_via and ratio: write one of the two (own_via, a count, is the clearer)" % label)
+    out = {}
+    if ratio is not None:
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or ratio < 1.0:
+            raise FanError("%s: ratio = %r: balls per ball with a via of its own, a number >= 1 (no floor: own_via = 0)" % (label, ratio))
+        bad = []
+        for net, k in sorted(counts.items()):
+            x = k / float(ratio)
+            if abs(x - round(x)) > 1e-9:
+                lo, hi = int(math.floor(x)), int(math.ceil(x))
+                alt = ["ratio = %g gives %d" % (_short_ratio(k / float(n)), n) for n in (lo, hi) if n > 0 and _short_ratio(k / float(n)) is not None]
+                bad.append((net, k, x, lo, hi, alt))
+            else:
+                out[net] = (int(round(x)), "ratio")
+        if bad:
+            lines = ["  %s, %d balls: %d / %g = %.3f, not a whole number; write %d or %d%s" % (
+                net, k, k, ratio, x, lo, hi, " (or %s)" % ", ".join(alt) if alt else "") for net, k, x, lo, hi, alt in bad]
+            table = ", ".join("%s = %s" % (net, out[net][0] if net in out else "%d|%d" % (b[3], b[4]))
+                              for net in sorted(counts) for b in [next((y for y in bad if y[0] == net), None)])
+            raise FanError("%s: ratio = %g asks each net for balls / ratio balls with a via of their own; for %d of its nets "
+                           "that is not a whole number, and the tool does not round it (issue 267):\n%s\n"
+                           "Write the counts instead, one per net: own_via = { %s } (pick one of each a|b; %s)" % (
+                               label, ratio, len(bad), "\n".join(lines), table, OWN_TEXT))
+        return out
+    own = OWN_ALL if own is None else own
+    vals = own if isinstance(own, dict) else {net: own for net in counts}
+    if isinstance(own, dict):
+        miss = sorted(set(counts) - set(own))
+        if miss:
+            raise FanError("%s: own_via names %s; the entry also holds %s: give each net of the entry a count, \"all\" or 0" % (
+                label, ", ".join(sorted(own)) or "no net", ", ".join("%s (%d balls)" % (n, counts[n]) for n in miss)))
+        extra = sorted(set(own) - set(counts))
+        if extra:
+            raise FanError("%s: own_via names %s, which no ball of this entry carries (its nets here: %s)" % (
+                label, ", ".join(extra), ", ".join("%s (%d balls)" % (n, counts[n]) for n in sorted(counts)) or "none"))
+    for net, k in sorted(counts.items()):
+        v = vals[net]
+        if v == OWN_ALL:
+            out[net] = (k, "all")
+        elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= k:
+            out[net] = (v, "none" if v == 0 else "count")
+        elif isinstance(v, int) and not isinstance(v, bool) and v > k:
+            raise FanError("%s: own_via = %d for %s: it has %d balls here (at most %d, or \"all\")" % (label, v, net, k, k))
+        else:
+            raise FanError("%s: own_via = %r%s: a whole number of balls (0 = no floor, \"all\" = every ball), or a table "
+                           "{ NET = n }; for a share of the balls write ratio (balls per ball with a via of its own; %s)" % (
+                               label, v, " for %s" % net if isinstance(own, dict) else "", OWN_TEXT))
+    return out
+
+
+def _floors(B, spec, fan):
+    """Issue 267: B.floors {net: {"kind": "plane" | "track", "balls", "need", "how", "entries": [index]}} for every net of
+    a [[plane]] entry and of a [[track]] entry; a track net in several entries sums its entries' requirements (each for
+    its own balls). A [[track]] entry whose join = "ball" pairs may put two balls on one via must state its count.
+    fan: the fan.toml's file name (for the messages)."""
+    B.floors = {}
+    for kind, entries in (("plane", spec.get("plane", [])), ("track", spec.get("track", []))):
+        for k, e in enumerate(entries):
+            if kind == "plane":
+                mine = [b for b in B.balls.values() if b.kind == "plane" and b.policy == k]
+            else:
+                mine = [b for b in B.balls.values() if b.kind == "track" and b.entry_k == k]
+            counts = collections.Counter(b.net for b in mine)
+            label = "%s [[bga.%s.%s]] entry %d (%s)" % (fan, B.ref, kind, k + 1, "nets = %s" % json.dumps(e.get("nets")) if e.get("nets")
+                                                         else "balls = %s" % json.dumps(e.get("balls")))
+            got = floor_of(label, e, dict(counts))
+            if kind == "track":
+                pairs = [(p, q) for p, q, _ in B.ball_joins if B.balls[p].entry_k == k]
+                if pairs and "own_via" not in e and "ratio" not in e:
+                    nets = collections.Counter(B.balls[p].net for p, _ in {(p, q) for p, q in pairs})
+                    raise FanError("%s: join = \"ball\" may put two of its balls on one via (%s), and two balls on one via "
+                                   "count as one via of their own (issue 267: %s); the default own_via = \"all\" could then never "
+                                   "hold. Write the count this entry asks for, per net: own_via = { %s } with every join "
+                                   "taken (or more, up to the balls; or drop join = \"ball\" for a via per ball)" % (
+                                       label, ", ".join("%s + %s" % pq for pq in sorted(set(pairs))), OWN_TEXT,
+                                       ", ".join("%s = %d" % (n, counts[n] - _max_joins(B, pairs, n)) for n in sorted(counts))))
+            for net, (need, how) in got.items():
+                f = B.floors.setdefault(net, {"kind": kind, "balls": 0, "need": 0, "how": [], "entries": []})
+                f["balls"] += counts[net]
+                f["need"] += need
+                f["how"].append(how)
+                f["entries"].append(k + 1)
+    for f in B.floors.values():
+        hs = set(f["how"])
+        f["how"] = hs.pop() if len(hs) == 1 else "count"
+
+
+def _max_joins(B, pairs, net):
+    """The most join = "ball" pairs of the net that can be taken together (no ball in two): a small matching by hand."""
+    ps = sorted({(p, q) for p, q in pairs if B.balls[p].net == net})
+    best = 0
+    for m in range(1, len(ps) + 1):
+        for combo in itertools.combinations(ps, m):
+            used = [n for pq in combo for n in pq]
+            if len(used) == len(set(used)):
+                best = m
+                break
+    return best
 
 
 def farads(v):
@@ -2107,7 +2251,7 @@ def _bga(P, ref, spec, geo, fan):
             k_tr = next((k for k, t in enumerate(tracks) if _match(t.get("nets", []), b.net)), None)
         tr = tracks[k_tr] if k_tr is not None else None
         if tr is not None:
-            b.kind = "track"
+            b.kind, b.entry_k = "track", k_tr
             if "width" in tr:
                 b.width = float(tr["width"])
                 if b.width <= 0:
@@ -2143,13 +2287,15 @@ def _bga(P, ref, spec, geo, fan):
     # plane nets' vias per net (issue 153): the first entry that names a plane ball's net holds for it
     B.planes = []
     for k, pl in enumerate(spec.get("plane", [])):
-        bad = set(pl) - {"nets", "ratio", "per_via", "reach", "mesh", "link", "thin", "fill"}
+        bad = set(pl) - {"nets", "own_via", "ratio", "per_via", "reach", "mesh", "link", "thin", "fill"}
         if bad or not isinstance(pl.get("nets"), list):
-            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], ratio, per_via, reach, mesh, link, thin, fill (%s)" % (where, ref, sorted(set(pl))))
-        d = dict(PLANE, **{x: pl[x] for x in ("ratio", "per_via", "reach") if x in pl})
-        d["ratio"], d["per_via"], d["reach"] = float(d["ratio"]), int(d["per_via"]), int(d["reach"])
-        if d["ratio"] < 1.0 or d["per_via"] < 1 or d["reach"] < 0:
-            raise FanError("%s: plane %s: ratio %g (>= 1), per_via %d (>= 1), reach %d (>= 0)" % (where, pl["nets"], d["ratio"], d["per_via"], d["reach"]))
+            raise FanError("%s: a [[bga.%s.plane]] takes nets = [patterns], own_via, ratio, per_via, reach, mesh, link, thin, fill (%s)" % (
+                where, ref, sorted(set(pl))))
+        d = dict(PLANE, **{x: pl[x] for x in ("per_via", "reach") if x in pl})
+        d["per_via"], d["reach"] = int(d["per_via"]), int(d["reach"])
+        if d["per_via"] < 1 or d["reach"] < 0:
+            raise FanError("%s: plane %s: per_via %d (>= 1), reach %d (>= 0)" % (where, pl["nets"], d["per_via"], d["reach"]))
+        d["own_via"], d["ratio"] = pl.get("own_via"), pl.get("ratio")     # issue 267: per net in B.floors (_floors)
         if d["reach"] > REACH_MAX:
             raise FanError("%s: plane %s: reach = %d is not supported (at most %d)" % (where, pl["nets"], d["reach"], REACH_MAX))
         mesh = pl.get("mesh", False)
@@ -2564,8 +2710,7 @@ def _bga(P, ref, spec, geo, fan):
     B.ext_empty = P.solve["small_first"] == "lanes"         # issue 211 (ext_side)
     B.ball_joins = ball_joins(B)
     B.tie_joins = tie_joins(B) if P.solve.get("join_tie") else []     # issue 252
-    if P.caps.get("more_vias"):                              # issue 252 (more vias): the plane entries without ratio ask
-        B.no_floor = {k for k, pl in enumerate(spec.get("plane", [])) if "ratio" not in pl}     # for no via count
+    _floors(B, spec, os.path.basename(P.fan_path))           # issue 267: per net, the balls with a via of their own
     B.supplies = _supplies(B, spec.get("supply", []), where)    # issue 204 part two (planning.fanout.plan)
     line_effects(B)                                          # issue 226: the midpoint sites in the strips
     return B

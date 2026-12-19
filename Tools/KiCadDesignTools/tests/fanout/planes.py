@@ -275,6 +275,11 @@ def plane(net, ratio, per_via, reach):
     return '[[bga.U1.plane]]\nnets = ["%s"]\nratio = %s\nper_via = %d\nreach = %d\n' % (net, ratio, per_via, reach)
 
 
+def plane_own(net, own, per_via, reach):
+    """Issue 267: the entry with own_via (a count) instead of ratio."""
+    return '[[bga.U1.plane]]\nnets = ["%s"]\nown_via = %d\nper_via = %d\nreach = %d\n' % (net, own, per_via, reach)
+
+
 def reserve(net, rect):
     return '[[bga.U1.reserve]]\nnet = "%s"\nrect = %s\n' % (net, json.dumps(rect))
 
@@ -483,7 +488,8 @@ def tie_gain(root, bad):
     said, got = [], {}
     for (name, tg), want in GAIN_WANT.items():
         rows = MESH_ROWS if name == "mesh" else GAIN_ROWS
-        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
+        # issue 267: own_via = 4, as ratio 4 asked (16 / 4; GAIN_ROWS' 15 GND balls: ceil(15 / 4) = 4, no whole number)
+        d = folder(root, "gain169_%s_%s" % (name, tg), rows, plane_own("GND", 4, 1, 1) + "mesh = true\n", sides=("N", "E", "S", "W"),
                    layers=("L1", "L4"), top="[cost]\nplane_via = 30\ntie_gain = %s\n" % tg)
         code, prod, problems = assign.run(d, quiet=True)
         D = prod["bga"]["U1"]

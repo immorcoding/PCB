@@ -22,6 +22,8 @@ Synthetic arrays (tests/fanout_caps/syn.py: pitch 0.65, pads 0.30, rules 0.09 / 
    exit     VS alone at A1 (the row case's pins): 0.2 -> 0.45, the widening starting within exit_from pitches of the
             field's edge: within 3 with the default, within 1 with exit_from = 1 (not further in than with 3).
    join     VS at A1 and B1, join = "ball": one via at a corner of both, both dog-bones on it, one track; B1 counts out.
+            Issue 267: own_via = 1 written; VS 1 of 2 with a via of its own (B1 shares A1's: one via counts once); the
+            entry without own_via refused (the message names A1 + B1 and VS = 1).
    balls    an entry with balls = ["A1"] width 0.3 before one with nets = ["VS"] width 0.2: A1 runs 0.3, B1 0.2.
    low      VS at A1, VT at B1, a ball without a net at A2 (unconnected = "low"), only L4 to leave on: without
             small_first all leave (the low-priority ball 1 / 1); with it VS and VT take the two rows of lattice points, the low-priority ball
@@ -165,13 +167,25 @@ def synthetic(root, bad):
         bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3; widths %s / %s" % (e1, exit3, t1 and t1["w"], t3 and t3["w"]))
     got["exit"] = "0.2 -> 0.45 from %s / %s pitches inside (exit_from 3 / 1)" % (exit3, e1)
     # join on one via
-    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), bad)
+    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\nown_via = 1\n')]), bad)
     j = D["small_first"]["joined"]
     via = [v for v in G["vias"] if v["net"] == "VS"]
     bones = [t for t in G["tracks"] if t["role"] == "bone" and t["net"] == "VS"]
     if j != [["A1", "B1", "ball"]] or len(via) != 1 or len(bones) != 2 or D["left"] or G["left"]:
         bad.append("join: joined %s, VS vias %d, bones %d, left %s / %s" % (j, len(via), len(bones), D["left"], G["left"]))
-    got["join"] = "%s <- %s on one via" % tuple(j[0][:2]) if j else "-"
+    # issue 267: the pair on one via counts once: VS 1 of 2 with a via of its own (B1 shares A1's), own_via = 1 met;
+    # without own_via the entry is refused (the default "all" could never hold with the join taken)
+    ov = (D.get("own_via") or {}).get("VS") or {}
+    if (ov.get("need"), ov.get("have"), ov.get("short"), [(x["ball"], x["why"], x["with"]) for x in ov.get("lacking", [])]) != \
+            (1, 1, 0, [("B1", "shares", "A1")]):
+        bad.append("join: own_via %s" % ov)
+    try:
+        data.load(syn.folder(root, "join_no_own", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), {}))
+        bad.append("join without own_via accepted")
+    except data.FanError as e:
+        if "A1 + B1" not in str(e) or "VS = 1" not in str(e):
+            bad.append("join without own_via: %s" % e)
+    got["join"] = ("%s <- %s on one via" % tuple(j[0][:2]) if j else "-") + ", own_via VS %s of 2" % ov.get("have")
     # balls before nets
     D, G, _ = run(root, "balls", TWO % ("VS", "VS"), fan([('balls = ["A1"]', "width = 0.3\nexit_width = 0.45\n"), ('nets = ["VS"]', KEYS)]), bad)
     ca, cb = D["balls"]["A1"].get("small", {}).get("width"), D["balls"]["B1"].get("small", {}).get("width")

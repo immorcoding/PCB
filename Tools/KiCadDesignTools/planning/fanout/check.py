@@ -65,7 +65,14 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
   no_via      a ball of a [[bga.<ref>.plane]] net counts when its own copper reaches a via, or reaches the pad of
               another ball of its net (a tie, either way round) that does so within the entry's `reach` steps; listed
               with the steps it needs (none: no way at all)
-  ratio       such a net with fewer vias (reached by its balls' own copper) than ceil(balls / ratio)
+  own_via     (issue 267, for the nets of [[plane]] and [[track]] entries) a net with fewer balls with a via of their own
+              than its own_via / ratio asks. A ball has a via of its own when it can be matched to a via that carries
+              its assigned dog-bone and is credited to no other ball (two balls on one via count once; a part's more
+              via and a fill via never count). With the assignment (fan_assign.json): the via at the ball's assigned
+              site that its own copper reaches, each credited to the first of its balls; without it, the copper alone
+              (the vias its own copper reaches, one via to one ball, the most balls; fill and part vias not told apart),
+              the report saying which. Each ball without one: why, its shortest way on the pad layer to a via of the
+              net (through pads too), the balls passed, the length ("own_via" in the --json)
   per_via     a via of such a net that more balls' own copper reaches than per_via
   via_only    a ball of [[bga.<ref>.via_only]] whose own copper reaches no via
   reserve     a via of another net that meets a [[bga.<ref>.reserve]] rectangle (its diameter plus the clearance)
@@ -161,7 +168,7 @@ not read: copper that connects only through a pour does not count.
 Exit code: 0 the fan-out holds, 1 failures, 2 data the check cannot work with (no fan.toml, no rule area round a BGA,
 a [[pairs.group]] pattern that finds one net of a pair).
 """
-import argparse, collections, json, math, os, sys, tomllib
+import argparse, collections, heapq, json, math, os, sys, tomllib
 
 from Tools.KiCadDesignTools.core import config
 from Tools.KiCadDesignTools.planning.fanout import data
@@ -172,12 +179,12 @@ TOUCH = 1e-3          # mm: a track end on another track
 CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
-MORE = ("ratio", "per_via", "via_only", "reserve", "plan_only", "plan", "lattice", "caps", "fill", "neck", "pad_block",
+MORE = ("own_via", "per_via", "via_only", "reserve", "plan_only", "plan", "lattice", "caps", "fill", "neck", "pad_block",
         "courtyard")     # issue 153: only for a BGA that uses them (issue 229: courtyard, with [caps] part_gap)
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
-         "ratio": "平面网络的过孔数不够", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
+         "own_via": "有自己过孔的球不够（球能配到一个带着它被分配的狗骨、且不记给别的球的过孔；两球同孔只算一个，器件的多出孔和补的孔不算）", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
          "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "plan_only": "只规划的球和板上的铜冲突",
          "plan": "只规划的球的计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
@@ -717,7 +724,9 @@ def used_more(B):
     """The failure kinds of issue 153 a BGA's fan.toml calls for."""
     kinds = set()
     if B.planes:
-        kinds |= {"ratio", "per_via"}
+        kinds.add("per_via")
+    if getattr(B, "floors", None):
+        kinds.add("own_via")                                # issue 267 (the [[plane]] and [[track]] nets)
     if any(x.kind == "via" for x in B.balls.values()):
         kinds.add("via_only")
     if B.reserves:
@@ -986,6 +995,147 @@ def pair_totals(B, info):
             "reached_inside": sum(1 for e in cls if e.get("reach") is not None and e["reach"] > 0)}
 
 
+def _l1_graph(cu, net, layer):
+    """Issue 267: the net's copper on one layer as a graph with lengths (l1_way)."""
+    P_ = lambda q: (round(q[0], 4), round(q[1], 4))
+    E = collections.defaultdict(list)
+
+    def edge(x, y, L):
+        E[x].append((y, L)), E[y].append((x, L))
+    g = Grid()
+    segs = [k for k in cu.by_net[net]["s"] if cu.segs[k][1] == layer]
+    for k in segs:
+        g.add(("s", k), _box(cu.segs[k][2], cu.segs[k][3], TOUCH))
+    for k in cu.by_net[net]["p"]:
+        if cu.pads[k].layers is None or layer in cu.pads[k].layers:
+            g.add(("p", k), cu.pads[k].box)
+    for k in cu.by_net[net]["v"]:
+        _, p, d, _ = cu.vias[k]
+        g.add(("v", k), _box(p, p, d / 2))
+    for k in segs:
+        _, _, a, c, _ = cu.segs[k]
+        edge(("q", P_(a)), ("q", P_(c)), math.hypot(c[0] - a[0], c[1] - a[1]))
+        for e in (a, c):
+            for o in g.near(_box(e, e, TOUCH)):
+                if o == ("s", k):
+                    continue
+                if o[0] == "s":
+                    _, _, a2, c2, _ = cu.segs[o[1]]
+                    if seg_dist(e, a2, c2) <= TOUCH:
+                        edge(("q", P_(e)), ("q", P_(a2)), math.hypot(e[0] - a2[0], e[1] - a2[1]))
+                        edge(("q", P_(e)), ("q", P_(c2)), math.hypot(e[0] - c2[0], e[1] - c2[1]))
+                elif o[0] == "p":
+                    pd = cu.pads[o[1]]
+                    if in_pad(e, pd):
+                        edge(("q", P_(e)), o, math.hypot(e[0] - pd.pos[0], e[1] - pd.pos[1]))
+                else:
+                    _, p, d, _ = cu.vias[o[1]]
+                    if math.hypot(e[0] - p[0], e[1] - p[1]) <= d / 2 + EPS:
+                        edge(("q", P_(e)), o, math.hypot(e[0] - p[0], e[1] - p[1]))
+    for kv in cu.by_net[net]["v"]:
+        p = cu.vias[kv][1]
+        for o in g.near(_box(p, p, EPS)):
+            if o[0] == "p" and in_pad(p, cu.pads[o[1]]):
+                edge(("v", kv), o, math.hypot(p[0] - cu.pads[o[1]].pos[0], p[1] - cu.pads[o[1]].pos[1]))
+    return E
+
+
+def l1_way(cu, net, layer, start):
+    """Issue 267: the shortest way on `layer` along the net's copper from pad item `start` to a via of the net (tracks
+    end to end, a track end on another track's length, a track end in a pad (to its centre) or a via (to its centre), a
+    via centre in a pad). -> (via index, [pad items passed], mm) or None."""
+    cache = cu.__dict__.setdefault("_l1", {})
+    if (net, layer) not in cache:
+        cache[net, layer] = _l1_graph(cu, net, layer)
+    E = cache[net, layer]
+    dist, prev, heap, done = {start: 0.0}, {}, [(0.0, 0, start)], set()
+    tick = 0
+    while heap:
+        dd, _, x = heapq.heappop(heap)
+        if x in done:
+            continue
+        done.add(x)
+        if x[0] == "v":
+            path, y = [], prev.get(x)
+            while y is not None and y != start:
+                if y[0] == "p":
+                    path.append(y)
+                y = prev.get(y)
+            return x[1], path[::-1], dd
+        for y, L in E.get(x, ()):
+            if dd + L < dist.get(y, 1e18) - 1e-12:
+                dist[y], prev[y] = dd + L, x
+                tick += 1
+                heapq.heappush(heap, (dd + L, tick, y))
+    return None
+
+
+def own_via_item(B, cu, balls, own_vias, pad_item, pad_ball, plan, at, fail):
+    """Issue 267, the item own_via: per net of a [[plane]] or [[track]] entry (data B.floors) the balls with a via of
+    their own on the board against its requirement. A ball has a via of its own when it can be matched to a via that
+    carries its assigned dog-bone and is credited to no other ball (two balls on one via count once; a part's more via
+    and a fill via never count). With the assignment (fan_assign.json): the via of the net on the board at the ball's
+    assigned site that its own copper reaches, each such via credited to the first of its balls by row and column.
+    Without it (the copper alone): the vias its own copper reaches, matched one via to one ball (the most balls; a fill
+    or a part's via is not told apart then). Each ball without one: why ("shares" X's via, "tied" (its copper reaches
+    no via), "left"), its shortest way on the pad layer to a via of the net, the balls passed, the length. A net short of
+    its number fails. -> {"reading": "assignment" | "copper", "nets": {net: {...}}}."""
+    reading = "assignment" if plan and plan.get("balls") else "copper"
+    own_of = collections.defaultdict(set)                       # ball -> via indices its own copper reaches
+    for k, names in own_vias.items():
+        for n in names:
+            own_of[n].add(k)
+    key = lambda n: (B.balls[n].r, B.balls[n].c)
+    out = {}
+    for net, f in sorted(B.floors.items()):
+        mine = sorted((n for n, x in B.balls.items() if x.net == net and x.kind == f["kind"] and not x.plan_only), key=key)
+        credit = {}                                              # via index -> ball
+        if reading == "assignment":
+            for n in mine:
+                s_ = ((plan["balls"].get(n) or {}).get("via") or {}).get("site")
+                if not s_:
+                    continue
+                q = at(B.via_xy(tuple(s_)))
+                hit = [k for k in own_of[n] if math.hypot(cu.vias[k][1][0] - q[0], cu.vias[k][1][1] - q[1]) <= 1e-3]
+                if hit and hit[0] not in credit:
+                    credit[hit[0]] = n
+        else:                                                    # a matching, ball by ball (augmenting paths)
+            match = {}
+
+            def aug(n, seen):
+                for k in sorted(own_of[n]):
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    if k not in match or aug(match[k], seen):
+                        match[k] = n
+                        return True
+                return False
+            for n in mine:
+                aug(n, set())
+            credit = match
+        got = set(credit.values())
+        lacking = []
+        for n in mine:
+            if n in got:
+                continue
+            w_ = l1_way(cu, net, B.pad_layer, pad_item[n])
+            sharer = next((credit[k] for k in sorted(own_of[n]) if k in credit), None)
+            why = "shares" if sharer else "left" if f["kind"] == "track" and not own_of[n] else "tied" if w_ and w_[1] else \
+                "no via" if not w_ else "not credited"
+            lacking.append({"ball": n, "why": why, "with": sharer, "pos": balls[n]["pos"],
+                            "via": pt(cu.vias[w_[0]][1]) if w_ else None,
+                            "through": [pad_ball[p] for p in w_[1] if p in pad_ball] if w_ else [],
+                            "mm": r4(w_[2]) if w_ else None})
+        rec = {"kind": f["kind"], "how": f["how"], "balls": f["balls"], "need": f["need"], "have": len(credit),
+               "short": max(0, f["need"] - len(credit)), "lacking": lacking}
+        out[net] = rec
+        if rec["short"]:
+            fail["own_via"].append({"net": net, "balls": f["balls"], "need": f["need"], "have": len(credit),
+                                    "reading": reading, "lacking": [x["ball"] for x in lacking]})
+    return {"reading": reading, "nets": out}
+
+
 def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     """plan: the assignment's BGA (fan_assign.json), read only for the plan-only balls (unconnected = "low")."""
     area, rect = rule_area(b, pr, B)
@@ -1075,16 +1225,13 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             balls[n]["steps"] = steps.get(n)
             if steps.get(n) is None or steps[n] > reach:
                 fail["no_via"].append({"ball": n, "net": B.balls[n].net, "pos": balls[n]["pos"], "steps": steps.get(n), "reach": reach})
-        for net, (n_balls, want) in data.need_vias(B).items():
-            have = sorted({k for k, names in own_vias.items() if any(B.balls[n].net == net for n in names)})
-            if len(have) < want:
-                fail["ratio"].append({"net": net, "balls": n_balls, "vias": len(have), "need": want})
         for k, names in sorted(own_vias.items()):
             x = B.balls[names[0]]
             if k in fill_idx:                                    # issue 187: a filled via is no fault of per_via
                 continue
             if x.kind == "plane" and x.policy is not None and len(names) > B.planes[x.policy]["per_via"]:
                 fail["per_via"].append({"via": pt(cu.vias[k][1]), "net": x.net, "balls": sorted(names), "per_via": B.planes[x.policy]["per_via"]})
+    own_rec = own_via_item(B, cu, balls, own_vias, pad_item, pad_ball, plan, at, fail) if getattr(B, "floors", None) else None
     # a rectangle reserved for a back-side pad: no via of another net meets it (its diameter plus the clearance)
     for r in B.reserves:
         x0, y0, x1, y1 = r["rect"]
@@ -1415,6 +1562,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
            "shared_grouped": len(grouped), "shared_ungrouped": ungrouped,
            "pairs": pairs, "pair_ends": pair_info, "strips_used": dict(used), "strips_full": full,
            **({"pairs_222": pair_totals(B, pair_info)} if B.pair_cls else {}),
+           **({"own_via": own_rec} if own_rec is not None else {}),                   # issue 267
            "fail": fail, "failures": sum(len(v) for v in fail.values()), "balls": balls}
     for k in ("via", "low"):                                 # issue 153: only where there are any (here "low": plan-only)
         if kinds.get(k):
@@ -2021,10 +2169,12 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
         except FileNotFoundError:
             raise data.FanError("no %s: the check holds the board against the plan-only balls and the filled vias of the "
                                 "assignment (unconnected = \"low\", [[plane]] fill; --assign FILE names another)" % path)
-    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) or lattice_of(B) for B in P.bgas.values()) and os.path.isfile(path):
+    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) or lattice_of(B) or getattr(B, "floors", None)
+             for B in P.bgas.values()) and os.path.isfile(path):
         plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
                                                                        # (issue 178: and which wide tracks narrow;
-                                                                       # issue 264: which lattice balls' vias are off the corner sites)
+                                                                       # issue 264: which lattice balls' vias are off the corner sites;
+                                                                       # issue 267: the balls' assigned vias, own_via)
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
@@ -2092,8 +2242,23 @@ def report(res):
             w("垫块的铜皮（板上 %s*）：%s" % ("fanout-pad:", "，".join("%s %d 块（过孔 %d 组）%.2f mm²" % (k, v["pieces"], v["groups"], v["area"])
                                                                for k, v in D["pad_zones"].items())))
         for net, s in D.get("planes", {}).items():
-            w("平面网络 %s：球 %d，过孔 %d（要 >= %d），有自己狗骨 %d，经连线到过孔 %d%s" % (
-                net, s["balls"], s["vias"], s["need"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))
+            w("平面网络 %s：球 %d，过孔 %d，有自己狗骨 %d，经连线到过孔 %d%s" % (
+                net, s["balls"], s["vias"], s["boned"], len(s["tied"]), "：" + "，".join(s["tied"]) if s["tied"] else ""))
+        if D.get("own_via"):                                 # issue 267: per net, the balls with a via of their own
+            from Tools.KiCadDesignTools.planning.fanout.product import OWN_TEXT_CN, own_rule
+            O = D["own_via"]
+            w(OWN_TEXT_CN + "（按%s）：" % ("分配（fan_assign.json）的过孔位" if O["reading"] == "assignment" else
+                                          "板上的铜（没有 fan_assign.json：补的孔和器件的孔分不出来）"))
+            why = {"shares": "与 %s 同孔", "tied": "自己的铜到不了过孔，经别的球", "left": "没出去（没有过孔）",
+                   "no via": "焊盘层上到不了过孔", "not credited": "到得了过孔，但那个孔已记给别的球"}
+            for net, s in O["nets"].items():
+                w("  %s %s（%s）：%d 个球里 %d 个有%s" % ("平面网络" if s["kind"] == "plane" else "小电源", net,
+                                                     own_rule(s["how"], s["need"], s["balls"]), s["balls"], s["have"],
+                                                     "，差 %d，不通过" % s["short"] if s["short"] else ""))
+                for x in s["lacking"]:
+                    w("    %s：%s%s" % (x["ball"], why[x["why"]] % x["with"] if "%s" in why[x["why"]] else why[x["why"]],
+                                      "；最近的过孔 (%.4f, %.4f)，焊盘层 %.3f mm%s" % (x["via"][0], x["via"][1], x["mm"],
+                                      "，经过 " + " ".join(x["through"]) if x["through"] else "") if x["via"] else ""))
         X = D.get("practice")
         if X:                                                # issue 161: listed, not judged
             w("最外一排过孔位上的过孔 %d 个%s；第 1 圈的缝 %d 条，正前方有过孔 %d 条" % (
@@ -2168,8 +2333,10 @@ def report(res):
                         "(%.3f, %.3f)" % tuple(f["at"]) if f["at"] else ""))
                     if f.get("tracks"):                      # issue 196 follow-up
                         w("    块里有别的网络的线 %d 根：%s" % (len(f["tracks"]), "，".join(f["tracks"][:12])))
-                elif k == "ratio":
-                    w("  %s：%d 个球，过孔 %d 个，要 %d 个（差 %d）" % (f["net"], f["balls"], f["vias"], f["need"], f["need"] - f["vias"]))
+                elif k == "own_via":                         # issue 267
+                    w("  %s：%d 个球，有自己过孔的 %d 个，要 %d 个（差 %d；按%s）：没有的 %s" % (
+                        f["net"], f["balls"], f["have"], f["need"], f["need"] - f["have"],
+                        "分配" if f["reading"] == "assignment" else "板上的铜", " ".join(f["lacking"])))
                 elif k == "per_via":
                     w("  %s 过孔（%.4f, %.4f）接 %d 个球（%s），至多 %d" % (f["net"], f["via"][0], f["via"][1], len(f["balls"]),
                                                                " + ".join(f["balls"]), f["per_via"]))

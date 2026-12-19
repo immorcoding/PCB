@@ -398,6 +398,11 @@ def apply(P, prod):
         rec = got["fill_pick"]
         rec["seconds"] = round(time.time() - t0, 1)
         prod["bga"][ref]["fill"] = rec
+        Dp = prod["bga"][ref]
+        if "own_via" in Dp:                                  # issue 267: the lacking balls' nearest via may be a fill via
+            from Tools.KiCadDesignTools.planning.fanout import product
+            Dp["own_via"] = product.own_via_record(B, Dp["balls"], [t["balls"] for t in Dp.get("ties", [])],
+                                                   Dp.get("more_vias") or (), rec.get("vias") or ())
     return prod
 
 
