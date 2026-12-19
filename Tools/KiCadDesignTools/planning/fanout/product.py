@@ -44,12 +44,23 @@ may be "via" (via-only: out when it has its via, no layer) or "low" (issue 234: 
 with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or "low"; a soft channel has
 "mode": "avoid" and "used" (its sites with a via); and
 
-    "planes": {net: {"balls", "need" (ceil(balls / ratio)), "vias", "short" (need - vias when positive: listed, exit 1),
-                     "ratio" (balls per via), "every" / "per_via_max" / "reach" (the entry), "boned", "tied" [balls],
+    "planes": {net: {"balls", "need" (issue 267: the balls that must have a via of their own, own_via / ratio), "own"
+                     (the balls that have one: the net's distinct vias with an assigned dog-bone), "short" (need - own
+                     when positive: listed, exit 1), "how" ("all" | "count" | "ratio" | "none"), "vias" (all its vias,
+                     the parts' more vias too), "ratio" (balls per via), "per_via_max" / "reach" (the entry), "boned",
+                     "tied" [balls],
                      "none" [balls], "per_via": {"1": vias with one ball, ...},
                      "rings": [[ring, balls, boned, tied, vias]] (1 = outermost; a via in the ring of the outermost
                               ball on it)}},
     "ties": [{"balls", "net"}] the ties the assignment chose (the geometry step must draw them),
+    "own_via" (issue 267, for every net of a [[plane]] or [[track]] entry): {net: {"kind" ("plane" | "track"), "how",
+    "balls", "need", "have", "short", "entries", "lacking": [{"ball", "why" ("shares": its via is credited to "with";
+    "tied": on ties to "with"; "none": no via, no tie; "left": a small supply not out), "via" (the nearest via its
+    shortest way on the pad layer reaches: ties pad to pad, then a dog-bone or the half-diagonal to a more or fill via),
+    "via_kind" ("own" | "more" | "fill"), "through" [balls passed], "mm"}]}}. A ball has a via of its own when it can
+    be matched to a via that carries its assigned dog-bone and is credited to no other ball (each via credited to the
+    first of its balls by row and column; two balls on one via count once; a part's more via and a fill via never
+    count). Recomputed after the fill (fill.apply); the product check recounts it; short > 0 is exit 1,
     "reserves": [{"net", "rect", "sites", "vias"}] each reserved rectangle, its sites and those holding its net's via,
     "outlines" (issue 223, with a [[block]] of issue 196): [{"net", "layer", "pieces", "area", "holes", "closed"}] each
     net's blocks on a layer as polygons, one per connected piece (planning.fanout.outline; "closed" the corners bridged

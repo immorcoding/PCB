@@ -65,7 +65,14 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
   no_via      a ball of a [[bga.<ref>.plane]] net counts when its own copper reaches a via, or reaches the pad of
               another ball of its net (a tie, either way round) that does so within the entry's `reach` steps; listed
               with the steps it needs (none: no way at all)
-  ratio       such a net with fewer vias (reached by its balls' own copper) than ceil(balls / ratio)
+  own_via     (issue 267, for the nets of [[plane]] and [[track]] entries) a net with fewer balls with a via of their own
+              than its own_via / ratio asks. A ball has a via of its own when it can be matched to a via that carries
+              its assigned dog-bone and is credited to no other ball (two balls on one via count once; a part's more
+              via and a fill via never count). With the assignment (fan_assign.json): the via at the ball's assigned
+              site that its own copper reaches, each credited to the first of its balls; without it, the copper alone
+              (the vias its own copper reaches, one via to one ball, the most balls; fill and part vias not told apart),
+              the report saying which. Each ball without one: why, its shortest way on the pad layer to a via of the
+              net (through pads too), the balls passed, the length ("own_via" in the --json)
   per_via     a via of such a net that more balls' own copper reaches than per_via
   via_only    a ball of [[bga.<ref>.via_only]] whose own copper reaches no via
   reserve     a via of another net that meets a [[bga.<ref>.reserve]] rectangle (its diameter plus the clearance)

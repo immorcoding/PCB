@@ -26,7 +26,8 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
               and keeps vias of other nets off the two sites at its sides (when the tie's width would come too near
               them); feeds f[b <- b'] <= x, <= "b' reached within one step fewer" (h[b'] for the first step), and not
               for a ball with its own dog-bone: h[b] + sum f >= 1 within `reach` steps; a tie only where it feeds;
-              each net sum_s u >= ceil(balls / ratio). A via-only ball: one site of its own or none (out when it has
+              each net at least its own_via (issue 267: its vias that carry an assigned dog-bone, each once; a part's
+              more via never; data.need_vias). A via-only ball: one site of its own or none (out when it has
               one). A low-priority ball (fan.toml [bga.<ref>.low], or a ball without a net under unconnected = "low"): a signal ball. A soft channel's
               site costs [cost] channel when it holds a via.
   objective   balls out (weight OUT), then, far below it: shared vias, signal vias, the distance of each stub to
@@ -39,9 +40,11 @@ The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools,
 
 Supply vias come first: a small model places them alone (which balls can have a via at all); those are then fixed
 as "has a via" in the main model, the others are listed. The balls of a [[bga.<ref>.plane]] net take part in that
-small model by "has a dog-bone or a tie within reach" (each one 1) and by their net's vias up to the number asked
-for (each 0.5): the balls it reaches must be reached in the main model too, the others are listed, and each net
-must have the vias it reached there (min(asked, had); the shortfall is listed, not refused). With [share] mode =
+small model by "has a dog-bone or a tie within reach" (each one 1) and by their net's vias with an assigned dog-bone
+up to the number its own_via asks for (each 0.5; issue 267, per net): the balls it reaches must be reached in the main
+model too, the others are listed, and each net must have the vias it reached there (min(asked, had): the main model
+stays solvable; the product judges the full number, lists the balls without a via of their own and the assignment
+exits 1). With [share] mode =
 "auto" the second pass with shared vias is run only when there are plane balls of no [[plane]] entry (those nets do
 not share by [share]). The main model is solved twice unless --capacity asks for
 the count alone: first for the count (balls out only), then with the costs; when the solve with the costs ends with
@@ -98,7 +101,7 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               so x_d + v[s] <= 1 and at most one diagonal per site (_diagonals), and it closes s on the pad layer as a via
               does (the flows' terms at s; route: the four strips at s); it feeds like an orthogonal tie (reach). Each
               u[s, net] of such a net costs plane_via: with plane_via above [cost] tied the vias go down to the entry's
-              ratio (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
+              own_via (the floor plan["target"]) and the other balls hang on ties. No piece count in the model; the product
               gives the assignment's pieces, the geometry step's mesh pass joins what it still can. Written as 0 the
               diagonals are offered without a cost per via (K123: that alone moves equal-cost choices).
   [cost] layer  the low-priority level, once its count is proven: the same model with the count fixed (a constraint)
