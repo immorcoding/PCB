@@ -1230,9 +1230,13 @@ def _draw_bga(P, B, D, pick=False):
                         S = strips[member[name, i][0]]
                         g0, g1 = gate(name, i - 1), gate(name, i)
                         delta = (g0[1] - g1[1]) if S["ew"] else (g0[0] - g1[0])
-                        if 0 < abs(delta) < ms_w(lane_w(name)) / SQ2 and S["lo"] <= S["mid"] + delta <= S["hi"]:
+                        # issue 266: at least a 45 degree piece as long as the track is wide, whatever min_seg_k: a jog
+                        # that min_seg_k < 1 would allow is a new kink in a line that was straight (P10, H17 of the
+                        # RK3568 core board at 0.7: a 0.125 mm jog, and their neighbours lost the exit width)
+                        keep_ = max(ms_w(lane_w(name)), lane_w(name)) / SQ2
+                        if 0 < abs(delta) < keep_ and S["lo"] <= S["mid"] + delta <= S["hi"]:
                             S["mid"] += delta
-                        elif 0 < abs(delta) < ms_w(lane_w(name)) / SQ2 and (name in wide_lane or name in small_lane):
+                        elif 0 < abs(delta) < keep_ and (name in wide_lane or name in small_lane):
                             S0 = strips[member[name, i - 1][0]]      # issue 178: else the first strip, the other way,
                             d0 = (nodes[i][0] - nodes[i - 1][0], nodes[i][1] - nodes[i - 1][1])
                             ahead = [member[name, j][0] for j in range(i, len(nodes) - 1)
