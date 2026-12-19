@@ -7018,7 +7018,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the low-priority balls)
     if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
         return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
-    return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=True)
+    return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
 
 
 CULPRIT_LIST = 6        # issue 186, back-off "path": the placed capacitors tried as a lost ball's culprit

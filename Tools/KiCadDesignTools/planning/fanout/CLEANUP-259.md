@@ -45,6 +45,21 @@ Base `origin/integration/fanout-tools` 8a7fce1, branch `tools/259-cleanup`. No c
   numbers change for any reason other than "it tested the deleted way": stop and report, never re-baseline silently.
   Batch 1b (`limit`) is the foreseen exception: list every fixture whose numbers change, old and new.
 
+## Decisions 2026-12-18, after the re-sort (main session, on section 12)
+
+- The sharper criterion: a way goes only if it lost against the present way in the same situation; a way that serves
+  another board situation stays as 判断 with that situation written down.
+- Section 12 accepted with these rulings: `spacing` "courtyard" **kept** (判断; situation: an assembler that checks the
+  footprints' courtyards); `rings` "ban", `large`, `diagonal_sites` false, `PCB_FANOUT_PAIR_FLOW` kept as proposed.
+- **Default flips: none.** A default changes only where the old default itself lost in the same situation (today only
+  `best_effort`, by its deletion: "cost" → "ban"). `unknown`, `one_more`, `more_vias`, `pair`, `rounds`, `angles`, `time`,
+  `cap_time`, `route_time` keep their defaults; a board's fan.toml writes its values (J8 already does). **This departs
+  from the ticket's default-flip addition and withdraws Q6's "one_more default true"** (a decision of the main session,
+  reported to the user by it).
+- The pair split with `plane_move` is issue 263 (not fixed in this ticket).
+- Batch 3 as re-sorted, with the two additions (a) `capacitors.one_more` and (b) `pad_gap_min` over the pad pairs
+  `part_gap` applies to, `shared_pad_gap_min` for the exempt ones (reporting only).
+
 ## 1. `[solve]` (35 keys; also the refused `small_window_layers`)
 
 | key | allowed values | default now | J8 | class | new default | functions that read it | fixtures | est. lines | note / doubt |
