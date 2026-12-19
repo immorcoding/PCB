@@ -81,7 +81,7 @@ PAIR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "
 PAIR_BOARD = syn.BOARD + '[[pairs.group]]\nname = "x"\nbases = ["X"]\n'
 SHARED_ROWS = "\nA - - - - - - -\nB VA . . . . . .\nC VM VM - - - - -\nD - - - - - - -\nE - - - - - - -\n"
 SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
-              '[[bga.U1.track]]\nnets = ["VM"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\njoin = "ball"\n'
+              '[[bga.U1.track]]\nnets = ["VM"]\nmust = true\nlayers = ["L4"]\nwidth = 0.2\njoin = "ball"\nown_via = 1\n'
               '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
               '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
 SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')

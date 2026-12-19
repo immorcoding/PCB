@@ -165,7 +165,7 @@ def synthetic(root, bad):
         bad.append("exit: widening %s pitches inside with exit_from 1, %s with 3; widths %s / %s" % (e1, exit3, t1 and t1["w"], t3 and t3["w"]))
     got["exit"] = "0.2 -> 0.45 from %s / %s pitches inside (exit_from 3 / 1)" % (exit3, e1)
     # join on one via
-    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\n')]), bad)
+    D, G, _ = run(root, "join", TWO % ("VS", "VS"), fan([('nets = ["VS"]', KEYS + 'join = "ball"\nown_via = 1\n')]), bad)
     j = D["small_first"]["joined"]
     via = [v for v in G["vias"] if v["net"] == "VS"]
     bones = [t for t in G["tracks"] if t["role"] == "bone" and t["net"] == "VS"]

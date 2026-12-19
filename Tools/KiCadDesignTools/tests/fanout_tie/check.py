@@ -34,7 +34,7 @@ BOARD = syn.BOARD
 def fan(solve="", caps=""):
     return ('[solve]\ntime = 60\nsmall_first = "lanes"\n%s[caps]\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
-            '[[bga.U1.track]]\nballs = ["B3", "B4"]\nmust = true\nlayers = ["L3"]\nwidth = 0.2\njoin = "ball"\n'
+            '[[bga.U1.track]]\nballs = ["B3", "B4"]\nmust = true\nlayers = ["L3"]\nwidth = 0.2\njoin = "ball"\nown_via = 1\n'
             '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
             '[[bga.U1.cap]]\nrefs = %s\n') % (solve, caps, json.dumps(sorted(PARTS)))

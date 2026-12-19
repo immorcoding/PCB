@@ -53,7 +53,7 @@ GUARD_ROWS = "\nA VA GND GND GND GND GND GND\nB - - - - - - -\nC - - - - - - -\n
 GUARD = (ent("VA", "L4") + '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
          '[[pin]]\nbga = "U1"\nballs = ["A1"]\nsite = "NE"\n')
 JOIN_ROWS = STACK_ROWS.replace("C VB", "C VA")
-JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\n'
+JOIN = ('[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L3", "L4"]\nwidth = 0.4\nexit_width = 0.45\nmust = true\njoin = "ball"\nown_via = 1\n'
         '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA"]\nsides = ["E"]\n'
         '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*", "T*"]\nsides = ["N", "E", "S"]\n')
 DEG_ROWS = "\nA VA GND GND GND GND GND\nB GND GND GND GND GND GND\n"
