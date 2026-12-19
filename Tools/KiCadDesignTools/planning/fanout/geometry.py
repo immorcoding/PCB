@@ -633,7 +633,7 @@ def draw_bga(P, B, D, pick=False):
         b.kind = "signal"
     try:
         out = _draw_bga(P, B, D, pick)
-        if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+        if (getattr(P, "solve", None) or {}).get("small_window") == "C":
             # issue 252: a width change on a straight that still leaves a piece shorter than min_seg (the jog is set by
             # the lanes' offset, not by where on the straight it stands): that straight thin from bend to bend, the
             # line drawn again; every other straight as K348's rule draws it
@@ -1051,11 +1051,11 @@ def _draw_bga(P, B, D, pick=False):
                 fl_ = B.flank(L, *k_)[0]
                 return any(fl_.index(s_) == (1 if at_ else 0) for s_, _par in data.ext_side(B, L, k_[0], k_[1], B.balls[nm_].width))
 
-            # issue 258 ([solve] small_window_lines): a small supply's thin stretch runs on to the end of its straight run
+            # issue 258 (with the windows, small_window = "C"): a small supply's thin stretch runs on to the end of its straight run
             # (to the next bend): a width change on a straight line moves its lane off the via there, a 45 degree jog of
             # about 0.07 mm, shorter than a piece at the class width may be; at a bend the corner takes the change
             thin_run = set()
-            if (getattr(P, "solve", None) or {}).get("small_window_lines"):
+            if (getattr(P, "solve", None) or {}).get("small_window") == "C":
                 for nm_ in small_lane:
                     nd_ = paths[nm_]
                     dir_ = lambda j, nd_=nd_: (nd_[j + 1][0] - nd_[j][0], nd_[j + 1][1] - nd_[j][1])
@@ -2081,21 +2081,7 @@ def _draw_bga(P, B, D, pick=False):
             for kind_, text_, pos_, balls_ in lattice_faults(B, net, [x for x in segs if x.net == net and x.layer == pad_layer],
                                                              [v["pos"] for v in via_at.values() if v["net"] == net], h, rpad):
                 problem("lattice", "%s %s: %s" % (pad_layer, net, text_), pad_layer, pos_, balls_)
-    fill_last = (getattr(P, "geometry", None) or {}).get("fill") == "last"     # issue 252: the fill after the widening
-    if not fill_last:
-        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
-        # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
-        from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
-        import types
-        fill_geo, fill_pick = fill_mod.overlay(types.SimpleNamespace(
-            B=B, D=D, pick=pick, segs=segs, via_at=via_at, via_list=via_list, via_balls=via_balls, plan_via=plan_via,
-            plan_lines=plan_lines, respect=respect, clear=clear, planned=planned, copper=copper, problem=problem, s=s,
-            rvia=rvia, rhole=rhole, h2c=h2c, rpad=rpad, w=w, wn=wn, tie=tie, bone=bone, h=h, ball_xy=ball_xy, site_xy=site_xy,
-            lattice_nets=lattice_nets, mesh=mesh, signal_layers=P.signal_layers))
-    if not fill_last:
-        # ---- issue 196: the supplies' widest way out through their blocks (item `neck`; planning.fanout.neck)
-        from Tools.KiCadDesignTools.planning.fanout import neck as neck_mod
-        power_geo = neck_mod.geometry_item(B, via_at, plan_via, G, problem, segs=segs, plan_lines=plan_lines if respect else ())
+    fill_last = True                                         # issue 252 / 259: the fill after the widening, always
     # ---- issue 188, fifth round: with small_first = "must" the small supplies' pieces below their class width as
     # wide as the copper drawn around them allows (widen_small: the must balls first, then the others, each by name;
     # not on the capacitors' layer, whose pads are placed after this)
@@ -2113,8 +2099,8 @@ def _draw_bga(P, B, D, pick=False):
                  grid_ok=lambda x_: _laid_wide(B, D, x_, ball_xy, site_xy, pad_layer),
                  skip={(D.get("capacitors") or {}).get("layer")} - {None}, joins=lanes_,
                  gap=lambda p_, q_: gi(max(B.balls[p_].beside, B.balls[q_].beside)) if p_ in small_ and q_ in small_ else s))
-    if fill_last:                                            # (the fill lowest: nothing drawn yields to it)
-        # ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
+    if fill_last:                                            # (the fill lowest: nothing drawn yields to it; issue 259:
+        # the old order, the fill and the neck item before the widening, went) ---- issue 187: the vias filled in last (planning.fanout.fill): picked here for the assignment step (pick), else
         # the assignment's D["fill"] drawn again; nothing without a `fill` entry or record
         from Tools.KiCadDesignTools.planning.fanout import fill as fill_mod
         import types

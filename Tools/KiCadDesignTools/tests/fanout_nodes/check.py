@@ -5,7 +5,7 @@ code give the same product, run after run, whatever the machine's speed; absent 
 
 The worker is tests/fanout_nodes/case.py (planning.fanout.model, each solve's stopping limit logged). Synthetic array
 (tests/fanout_caps/syn.py, pitch 0.65; L1 the pads, L4): fanout_least's 13 x 13 (ground on every fourth diagonal, every
-other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10], least_at_limit = "use"):
+other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10]):
    absent    [solve] limit not written
    seconds   limit = "seconds": fan_assign.json byte for byte the product of absent (the seconds aside)
    nodes 1/2 limit = "nodes", node_rate = { other = RATE }: run twice, fan_assign.json and fan_assign.txt the same
@@ -38,13 +38,15 @@ ROWS = "\n" + "\n".join(LETTERS[r] + " " + " ".join("GND" if (r + c) % 4 == 0 el
 
 
 def fan(solve=""):
-    return ('[solve]\ntime = 60\nleast_at_limit = "use"\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
+    return ('[solve]\ntime = 60\n%s[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\n[bga.U1.low]\nnets = ["S*"]\n'
             '[cost]\nlayer = { L4 = 1 }\nring = [10, 10]\n') % solve
 
 
 def strip(text):
-    return re.sub(r'"(seconds|s|build_s|pair_seconds)": [0-9.]+', "", re.sub(r"[0-9.]+ s\b", "", text))
+    """The run-twice comparison: only the wall-clock fields ("seconds", "s", "build_s", "pair_seconds" and, issue 259, the
+    `levels` record's "solve_seconds") and the report's "<n> s" are stripped; every other byte must be the same."""
+    return re.sub(r'"(seconds|s|build_s|pair_seconds|solve_seconds)": [0-9.]+', "", re.sub(r"[0-9.]+ s\b", "", text))
 
 
 def main():
@@ -55,7 +57,7 @@ def main():
         assign.WORKER = "Tools.KiCadDesignTools.tests.fanout_nodes.case"
         nodes = 'limit = "nodes"\nnode_rate = { other = %s }\n' % RATE
         prate = 'limit = "nodes"\nnode_rate = { %s, other = %s }\n' % (", ".join('"%s" = %s' % (c, PART_RATE) for c in PART_CLASSES), RATE)
-        pfan = ('[solve]\ntime = 60\ncap_time = 5\n%s[caps]\nsolve = "count"\n[bga.U1]\n\n[[bga.U1.cap]]\nrefs = ["C*"]\n') % prate
+        pfan = ('[solve]\ntime = 60\ncap_time = 5\n%s[caps]\n[bga.U1]\n\n[[bga.U1.cap]]\nrefs = ["C*"]\n') % prate
         cparts = {"C%d" % i: ("0201", "VA", "GND") for i in range(1, 21)}
         for name, solve in (("absent", ""), ("seconds", 'limit = "seconds"\n'), ("nodes1", nodes), ("nodes2", nodes),
                             ("rate0", 'limit = "nodes"\nnode_rate = { least = 0 }\n'), ("parts1", None), ("parts2", None)):

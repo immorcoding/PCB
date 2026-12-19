@@ -128,7 +128,7 @@ D S13 S14 S15 S16 S17 S18
 
 def yielding(root, bad):
     """Part 2: one rectangle against two overlapping ones (the same union)."""
-    cp = '[caps]\nsolve = "count"\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
+    cp = '[caps]\ngap = 0.15\nangles = [0, 90]\nper_via = { rail = 1, ground = 1 }\n'
     res = {}
     for name, rects in (("one", "rect = [-1.2, -0.55, -0.1, 0.55]"), ("two", "rects = [[-1.2, -0.55, -0.5, 0.55], [-0.8, -0.55, -0.1, 0.55]]")):
         blk = 'layers = ["L4"]\n[[bga.U1.block]]\nnet = "VA"\nlayer = "L4"\n%s\nmargin = 0.05\nvias = 1\nyield = true\n' % rects

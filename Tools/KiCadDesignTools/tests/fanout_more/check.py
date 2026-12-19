@@ -40,7 +40,7 @@ BOARD = syn.BOARD
 
 def fan(net, solve="", caps_="", extra=""):
     track = net == "VA"
-    return ('[solve]\ntime = 60\n%s%s[caps]\nsolve = "count"\npart_gap = 0.28\nangles = [0, 90]\n%s'
+    return ('[solve]\ntime = 60\n%s%s[caps]\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
             '[[group]]\nname = "sig"\nbga = "U1"\nnets = ["S*"]\nsides = ["N", "E", "S", "W"]\n'
             '[[bga.U1.cap]]\nrefs = ["C1", "C2"]\n%s') % (
@@ -120,6 +120,11 @@ def main():
                 {k: om["lose"].get(k) for k in ("before", "after")} != {"before": 1, "after": 1} or \
                 {k: om["lose_once"].get(k) for k in ("before", "after")} != {"before": 1, "after": 2} or om["lose_once"]["tries"] < 2:
             bad.append("one more: %s" % (om if om else txt[-800:]))
+        elif ({k: om["drop"]["record"][k] for k in ("kept", "gained")} != {"kept": 1, "gained": 1} or om["drop"]["record"]["why"][-1:] != ["kept"]
+              or om["lose"]["record"]["kept"] != 0 or "left" not in om["lose"]["record"]["why"]
+              or om["lose_once"]["record"]["kept"] != 1 or om["lose_once"]["record"]["why"][:1] != ["left"]
+              or any(om[m]["record"]["rounds"] != om[m]["tries"] for m in om)):     # issue 259: capacitors.one_more's form
+            bad.append("one more record: %s" % {m: om[m]["record"] for m in om})
         say["one_more"] = ("one part taken out: %s -> %s parts; as if every extra part cost a ball: %s -> %s (the state "
                            "before); as if the first one did: %s -> %s in %s tries") % (
             (om or {}).get("drop", {}).get("before"), (om or {}).get("drop", {}).get("after"),

@@ -105,10 +105,9 @@ Issue 167, only with the new keys (without them the model is as before, byte for
               and an objective of its own, each low-priority via 1 + (the largest layer cost x low-priority balls), each
               low-priority ball on a layer of [cost] layer that cost: the fewest vias first, then the fewest on costly layers.
               At the time limit (or without a proven count) the counted assignment stays; `least` in the result says
-              which and the before / after numbers. Issue 241, [solve] least_at_limit = "use": a solution found by the
-              time limit is used once _least_check (the low-priority count with every low-priority ball and moved
-              plane via pinned there) has the same number out, and no later call is skipped after a time limit
-              (B._least_dead is not set); every call's record (status, the objective of the count solution and of
+              which and the before / after numbers. Issue 241 (issue 259: always): a solution found by the time
+              limit is used once _least_check (the low-priority count with every low-priority ball and moved plane via
+              pinned there) has the same number out, and no later call is skipped after a time limit; every call's record (status, the objective of the count solution and of
               the one kept, _least_value) goes to the result's low "least_log". [solve] least_nodes: HiGHS's node
               limit for this solve (benchmarks).
 
@@ -152,13 +151,12 @@ forced wide (why_thin): "room", "ball" (the balls it would cost, low-priority ba
 Issue 186, only with its keys (without them the model is as issue 76 had it, byte for byte): [caps] angles per package
 and [cost] cap_diag (caps.py), [caps] prune (caps.py, how many candidates are kept), [solve] cap_time (the placing
 model's seconds), a [[cap]] entry's signal = true (caps.py offers the via sites of its net's signal balls; `_place_caps`
-asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and [caps] solve
-= "count": the placing model's count first and its bound (`_place_count`), the next round started from the last one's
-capacitors, a part that would give way tries other positions first (`_move_cap`), each type with parts left over is
-placed alone (`_alone`) and every part not placed gets its blockers (`_blockers`). [caps] backoff = "path" (second
-round, `_caps_path`): one lost ball a round (the high-priority count first, then the low-priority level on it: `_low_count`),
+asks no dog-bone there; cap_fix's "signal" makes that ball leave by that site or be left: `_fix_caps`), and (issue 186) the placing model's
+count first and its bound (`_place_count`), each type with parts left over placed alone (`_alone`) and every part not
+placed with its blockers (`_blockers`). The back-off (second round, `_caps_path`, "local"): one lost ball a round (the high-priority count first, then the low-priority level on it: `_low_count`),
 its culprit by taking placed parts away one at a time, then in pairs (`_culprit`), only that candidate banned and the
-placing model solved again with every other part held; balls pinned to the capacitors' layer keep their exit from the
+placing model solved again with one count, the parts near the ball free to move, the others held (issue 259: issue 76's
+one objective and its "overlap" back-off, and the "path" back-off with the whole placing model each round, went); balls pinned to the capacitors' layer keep their exit from the
 start (`_pinned_exits`); the product's rounds name the ball, the culprit, the candidate banned and the parts placed after.
 
 Issue 196, only with a channel of mode = "one_side" (without one the model is as before, byte for byte): each such
@@ -218,13 +216,11 @@ lattice point (_pair_units `centres`). The placing model's supply step is solved
 that says infeasible (K285); its neighbourhoods widen once when stuck (LNS_WIDE); the "local" back-off's budget counts
 from the end of the first placing model; a least solve that ended at its time limit unkept is not repeated in the cells
 rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
-Issue 243, [solve] levels = "three" (absent: as before, byte for byte): the high-priority balls in two levels before the
-low-priority one. Level 1 (`_level_one`): `_high` without parts, lanes or small level (the power vias in it, mandatory
+Issue 243 (issue 259: the only way; [solve] levels / level1 are refused): the high-priority balls in two levels before
+the low-priority one. Level 1 (`_level_one`): `_high` without parts, lanes or small level (the power vias in it, mandatory
 as there); of it only the signal balls' (not data.power_level's) via sites and layers become B._fix1. Level 2: `_high`
-as before (lanes, placing model, parts and back-off, counts, costs) with B._fix1 standing. [solve] level1 = "pin":
-`place` puts a fixed variable at each level-1 via's site (nothing else there; the one-sided channels, necks and parts'
-closed sites see it), `assign` bounds every other choice of a level-1 ball to 0 (it leaves as in level 1 or is left:
-never infeasible), the lanes' guard takes its sites. "site": the layer held, any of its own sites (`place` and the
+as before (lanes, placing model, parts and back-off, counts, costs) with B._fix1 standing: a level-1 ball keeps its
+layer and takes any of its own sites (round 2's "site"; "pin", its site held too, went with issue 259) (`place` and the
 guard: one site of its own; `assign`: LEVEL1_MOVE per ball on another site in the solves with the costs, cost_bound
 counts it). B._fix1 is cleared before level 3, which holds every high-priority ball by `fixed` as before. The
 product's `levels` per level: balls, out, seconds, solves (SOLVES), those at their limit, the largest model.
@@ -454,19 +450,6 @@ def _milp_child(args, q):
     q.put(_milp(*args))
 
 
-def backoff_action(P, ball, high_lost, keys, seen):
-    """Issue 232 round 3: what the back-off does with the culprits of a lost ball: "penalty" (BEST_EFFORT_PEN of a part
-    in the count) for a best-effort small supply's way out the first time each (ball, culprit type) comes up, with
-    [caps] best_effort = "cost" (the default); "ban" otherwise (a required ball, a low-priority ball, a pair, a culprit type
-    already penalised for that ball, or best_effort = "ban": round 2's back-off)."""
-    if P.caps.get("best_effort", "cost") != "cost" or not high_lost:
-        return "ban"
-    if ball.kind != "track" or not getattr(ball, "small", False) or getattr(ball, "must", False):
-        return "ban"
-    return "ban" if any(seen[k] for k in keys) else "penalty"
-
-
-BEST_EFFORT_PEN = 0.75  # issue 232 round 3: the part of a part's count a culprit of a best-effort track's way out pays
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
@@ -531,12 +514,12 @@ def cost_bound(P, B):
         total += sum(P.cost["thin"] + (k - 1) * P.cost["length"] * span for k in units_)    # path's length k times
     total += corridor_bound(P, B, P.cost.get("corridor", 0.0))      # issue 226
     F1 = getattr(B, "_fix1", None) or {}
-    if F1.get("mode") == "site":                             # issue 243 (round 2, B): a level-1 ball on another site
+    if F1:                                                   # issue 243 (round 2, B): a level-1 ball on another site
         total += LEVEL1_MOVE * len(F1["balls"])
     return total
 
 
-LEVEL1_MOVE = 100.0   # issue 243 ([solve] level1 = "site"): [cost] units per level-1 ball on another via site in level 2
+LEVEL1_MOVE = 100.0   # issue 243 (level 1's balls, round 2 "site"): [cost] units per level-1 ball on another via site in level 2
                       # (above via, tied, plane_via, share; below split, thin, edge_site and a ball out)
 
 
@@ -609,7 +592,7 @@ def weights(P, B, capacity):
     if capacity:
         return 1.0, {"share": 0.0, "via": 0.0, "target": 0.0, "length": 0.0, "tied": 0.0, "channel": 0.0, "split": 0.0, "edge_site": 0.0,
                      "plane_via": None if P.cost["plane_via"] is None else 0.0, "layer": None, "tie_gain": 0.0, "ring": None, "thin": 0.0,
-                     "small_tight": 0.0, "lane_site": 0.0, "corridor": 0.0}
+                     "lane_site": 0.0, "corridor": 0.0}
     out = 1e4
     while out < 4 * cost_bound(P, B):
         out *= 10
@@ -633,7 +616,6 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     arrive = collections.defaultdict(list)
     weight, use = weight or {}, use or {}
     shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
-    win = (getattr(B, "_int_win", None) or {}).get(layer, ())           # issue 232 (K324): whole tracks there
     for a, b in edges:
         cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
@@ -642,10 +624,9 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
             continue
         ln = math.hypot((b[0] - a[0]) * B.px, (b[1] - a[1]) * B.py)
         both = []
-        whole = bool(win) and (a in win or b in win)
         for k in classes:
             wt = float(weight.get(k, 1))
-            ik = whole or k in integer
+            ik = k in integer
             f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik)
             f[k][a, b] = (f1, f2)
             both += [(f1, wt), (f2, wt)]
@@ -883,7 +864,7 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
 
 
 def _unit_nodes(M, B, L, U, f, src):
-    """Issue 246 (K340, [solve] unit_nodes = "hard"): the paths step's rule for a pair unit in a level's model. A pair
+    """Issue 246 (K340; issue 259: always): the paths step's rule for a pair unit in a level's model. A pair
     track's lone way (its start node to the node where the unit forms: U["ap"]) is crossed by any other track that
     arrives at one of its lattice points; the paths step learns that only when laid out (route: unit_faults, `block`,
     K288). Here, per ball b of a unit and node n on any of its ways: the arrivals at n of everything but its own unit's
@@ -1132,18 +1113,13 @@ def _one_side(M, B, site_terms, *owned):
                     M.con(other + [(z, -1.0 if k == 0 else 1.0)], -INF, 0.0 if k == 0 else 1.0)
 
 
-def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
+def _neck_pairs(M, B, site_terms, u, *owned):
     """Issue 213: a supply's via at s and another net's via at t that would pinch its way out below the block's neck
     (neck.pinches) are kept apart: u[s, net] + other(t) <= 1 (u: the model's "a via of net at s"; owned as for
     _one_side, the terms at t that are the net's own); a site the model has no variable for takes no row. What the
     guard found (B.neck_extra: [(net, s, [t...])]) is banned as issue 213 asks: the site s for the net's vias, each t
-    for every other net's (a low-priority ball's too).
-    Issue 213, second round (A): a capacitor's own ground via does not count: parts {(net, s, t): [candidate vars]} in
-    the placing model (the row is own + other <= 1 + the parts with their supply via at s and ground via at t), and
-    in the models after it B.cap_fix["pairs"] (the placed parts' (net, s, t)) drop the row.
-    Second round (B): soft (the placing model with the capacitors): each row a cost instead, `soft` per pinch (below
-    one capacitor's gain: a part is never given up for a pair); in the models after it a pair that involves a placed
-    part's via (its supply via at s, or any of its vias at t: B.cap_fix["must"]) takes no row."""
+    for every other net's (a low-priority ball's too). Every model keeps such pairs apart (issue 213's "hard"; the
+    second round's soft rows and its exemption of a part's own ground via, [solve] pinch = "cost", went with issue 259)."""
     from Tools.KiCadDesignTools.planning.fanout import neck
     pairs = neck.pinches(B)
     extra = getattr(B, "neck_extra", None) or []
@@ -1157,9 +1133,6 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
             else:
                 mine[key].add(var)
     own = lambda s, net: [(u[s, net], 1.0)] if (s, net) in u else []
-    cost = getattr(B, "_pinch", "hard") == "cost"              # [solve] pinch
-    fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set()) if cost else set()
-    must = {tuple(q) for q, _ in (getattr(B, "cap_fix", None) or {}).get("must", set())} if cost else set()
     other = lambda t, net: [(v, c) for v, c in site_terms.get(t, []) if v not in mine[t, net]]
     for (net, s), ts in sorted(pairs.items()):
         o = own(s, net)
@@ -1167,13 +1140,9 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
             continue
         for t in ts:
             ot = other(t, net)
-            if not ot or (net, s, t) in fixed or s in must or t in must:
+            if not ot:
                 continue
-            row = o + ot + [(v, -1.0) for v in (parts or {}).get((net, s, t), [])]
-            if soft:                                         # (B): a cost, not a rule
-                pv = M.var(ub=1.0, gain=-soft)
-                row.append((pv, -1.0))
-            M.con(row, -INF, 1.0)
+            M.con(o + ot, -INF, 1.0)
     for net, s, ts in extra:
         o = own(tuple(s), net)
         if o:
@@ -1398,12 +1367,6 @@ SMALL_BIG = 16.0                # a node's most tracks of the other flows (four 
 LANE_W = (0.01, 1e-4, 1e-3)     # issue 202, with [cost] lane_site: per unit of lane_site times a site's candidates (a
                                 # few hundred units stay below one strip of thin start, 3.25), per mm of track (below one
                                 # unit), the level's absolute gap; the thin start stays above the sites (K222)
-
-
-def small_keys(b):
-    """Issue 188: the flow keys of a small supply's track on the small level: its thin start and its class width (one
-    integral flow each per class and width)."""
-    return ("sthin", b.cls, b.width), ("swide", b.cls, b.width)
 
 
 def small_name(n):
@@ -1744,7 +1707,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     a, u = {}, {}
     wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
-    f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls (levels = "three")
+    f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
     LA = getattr(B, "_lane_alts", None) if caps is not None and (not quick or quick == "refill") and lfix is not None else None    # issue 229
@@ -1823,22 +1786,15 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed or b.name in corner_need else -INF, 1.0)
-    f1v = set()                                              # issue 243: level 1's vias stand (a variable fixed at 1 in
-    f1_site = (getattr(B, "_fix1", None) or {}).get("mode") == "site"     # wv: the one-sided channels, the necks and
-    for n in sorted(f1, key=lambda n: (len(n), n)):                        # the parts' closed sites see their net)
-        r = f1[n] or {}
-        if r.get("site") is not None and f1_site:            # round 2 (B): a via at one of its sites, any
+    for n in sorted(f1, key=lambda n: (len(n), n)):          # issue 243: level 1's vias (in wv: the one-sided channels,
+        r = f1[n] or {}                                      # the necks and the parts' closed sites see their net)
+        if r.get("site") is not None:                        # round 2 (B): a via at one of its sites, any
             row = []
             for s in B.balls[n].sites:
                 wv[n, s] = M.var(integer=True)
                 row.append((wv[n, s], 1.0))
                 site_terms[s].append((wv[n, s], 1.0))
             M.con(row, 1.0, 1.0)
-        elif r.get("site") is not None:
-            s = tuple(r["site"])
-            wv[n, s] = M.var(lb=1.0, ub=1.0, integer=True)
-            site_terms[s].append((wv[n, s], 1.0))
-            f1v.add(wv[n, s])
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             continue
@@ -1906,9 +1862,6 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _diagonals(M, B, tx, site_terms, u)
     lmid = lane_mids(B, lfix) if lfix is not None else set()     # issue 226
     for s, terms in site_terms.items():
-        if f1v and any(v_ in f1v for v_, _ in terms):       # issue 243: a level-1 via there: nothing else
-            M.con([(v_, k_) for v_, k_ in terms if v_ not in f1v], -INF, 0.0)
-            continue
         M.con(terms, -INF, 0.0 if lfix is not None and (s in lfix["free"] or s in lmid) else 1.0)
     if LA is not None:                                       # issue 229: a layout's free sites only when it is chosen
         for (gid, i), y in sorted(ysel.items()):
@@ -1929,7 +1882,6 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             M.con([(ysel[k1], 1.0), (ysel[k2], 1.0)], -INF, 1.0)
         M.lane_rows = {"layouts": len(bsel), "cliques": len(cl_), "pairs": len(pr_)}
     _one_side(M, B, site_terms, u, a, wv, tv)                # issue 196 (issue 252: tv, the small supplies' more vias)
-    B._pinch = P.solve["pinch"]
     if caps is None:
         _neck_pairs(M, B, site_terms, u, u, a, wv)           # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
@@ -1986,21 +1938,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _corridor_cost(M, B, lambda s_: site_terms.get(s_, []), P.cost["corridor"])     # issue 226: with the parts' cost
         M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(wlow)
-        if P.caps["solve"] != "count":                       # (the one objective: above every capacitor's gain)
-            for var, g in hold:
-                M.gain(var, g * P.cost["cap"])
         gap = CAP_GAP
-        own_g = collections.defaultdict(list)               # issue 213 (A): a part's own ground via is no pinch
-        for k, var in cv.items():
-            r = caps.cands[k]
-            if r["rail"]["site"] is not None:
-                own_g[caps.types[r["type"]]["rail"], tuple(r["rail"]["site"]), tuple(r["gnd"]["site"])].append(var)
-        B._pinch = P.solve["pinch"]
-        if P.solve["pinch"] == "cost":                       # [solve] pinch = "cost" (B)
-            _neck_pairs(M, B, site_terms, u, u, a, wv, tv, parts=own_g, soft=NECK_SOFT * P.cost["cap"])
-        else:
-            _neck_pairs(M, B, site_terms, u, u, a, wv, tv)
-    if caps is not None and P.caps["solve"] == "count":       # issue 186: the count first, then the cost
+        _neck_pairs(M, B, site_terms, u, u, a, wv, tv)     # issue 213
+    if caps is not None:                                     # issue 186: the count first, then the cost
         if one_more is not None:                             # issue 252: the "one more" question (_one_more)
             M.one_more = one_more
             quick = "one_more"
@@ -2258,7 +2198,6 @@ WAYOUT_GAIN = 100.0     # issue 220: a required low-priority ball's via site in 
 LANE_ALT_COST = 2.0     # issue 229: a lane layout other than the plan's first ([cost] units, a part is [cost] cap)
 CAP_GAP = 1.0           # issue 76: the placing model's gap with capacitors ([cost] units: a capacitor is 250)
 WARM_TIME = 30.0        # issue 186: at most this long for the warm start (the last round's capacitors fixed)
-KEEP_BONUS = 0.5        # issue 204, [caps] first: what a part placed where it stood before the lanes earns more in the count
 
 
 LNS_TIME = 30.0         # issue 186: seconds of one neighbourhood solve
@@ -2273,7 +2212,6 @@ POLISH_BUDGET = 120.0   # issue 186: seconds of all cost windows together
 CULPRIT_BUDGET = 180.0  # issue 186: seconds of one lost ball's culprit search
 CULPRIT_LIMIT = 60.0    # issue 186: seconds of one counting solve in the culprit search
 ROUND_TIME = 60.0       # issue 186: seconds of each solve of a round's placing model (the other parts held)
-BACKOFF_BUDGET = 2400.0  # issue 186: seconds of the "path" back-off's rounds; past it the nearest parts give way
 LOCAL_BUDGET = 8.0      # issue 186: the "local" back-off (placing included) in [solve] cap_time units
 LOW_TIME = 2.0        # issue 186: a low-priority count in the "local" back-off, in cap_time units
 POLISH_WINDOW = 3.0     # issue 186: mm, the squares the cost is solved in when the whole cost solve found nothing
@@ -2389,14 +2327,6 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     cost_obj = list(M.obj)
     keys = sorted(cv)
     wk = {k: (C.types[C.cands[k]["type"]].get("weight", 1.0) if C is not None else 1.0) for k in keys}   # issue 216
-    kept = getattr(C, "_keep", None) or ()                   # issue 204, [caps] first: a part where it stood before the
-    for k in keys:                                           # lanes earns KEEP_BONUS more (it stays unless that costs a part)
-        if k in kept:
-            wk[k] += KEEP_BONUS
-    pen = getattr(C, "_pen", None) or {}                     # issue 232 round 3: a best-effort track's culprits
-    for k in keys:
-        if k in pen:
-            wk[k] *= 1.0 - pen[k]
     stay = getattr(C, "_stay", None) or {}                   # issue 232 neighbours: a freed part where it stood (a tie-break)
     for k in keys:
         if k in stay:
@@ -2779,7 +2709,7 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
-            var = M.var(integer=True, gain=P.cost["cap"] * (1.0 - (getattr(C, "_pen", None) or {}).get(k, 0.0)) - r["cost"])
+            var = M.var(integer=True, gain=P.cost["cap"] - r["cost"])
             cv[k] = var
             mine.append((var, 1.0))
             if rt:
@@ -2911,7 +2841,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
            else "room" if ph_room else "low" if fixed is not None else "guided" if fmin is not None
            else "count" if capacity else "cost")             # issue 245: the solve classes (data.NODE_RATE)
     smode = "solve" if small is not None else None           # issue 188
-    tight_on = P.solve["small_first"] == "must" and P.cost["small_tight"] > 0 and smode is None
     sfix = getattr(B, "_small", None) if smode is None else None
     defer = {n for lead, joiner, _ in B.ball_joins for n in (lead, joiner)} if smode == "solve" else set()
     pad = B.pad_layer
@@ -3103,7 +3032,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if leave or mm_:
                 M.con(mm_ + leave, 0.0, 0.0)
 
-    nodes_on = P.solve.get("unit_nodes") == "hard" and not (fixed or {}).get("pre")      # issue 246 (K340)
+    nodes_on = not (fixed or {}).get("pre")                  # issue 246 (K340; issue 259: always)
 
     def unit_keys(U):
         keys = sorted({k for k, _ in U["src"]}) if U else []
@@ -3188,7 +3117,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if L == pad:
             continue
         zl = collections.defaultdict(list)
-        tz = collections.defaultdict(list)                   # issue 188, fourth round: the best-effort small supplies
         U = units.get(L)
         nz, wz, jstrips, done = _wide_feeds(B, L, z, zt, jn) if (zt or jn) else ({}, {}, {}, set())     # issue 178
         # issue 188: the small supplies' tracks are the small level's flows (smode) or fixed (sfix: their nodes closed)
@@ -3204,9 +3132,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     if (s, L) == (s_i, L_i):
                         zl[B.balls[n].cls, s].append((LI[gid_][2], 1.0))
                     continue
-                if tight_on and B.balls[n].small and not B.balls[n].must:      # issue 188: a flow of their own
-                    tz[("tight", B.balls[n].cls), s].append((var, 1.0))
-                    continue
                 zl[B.balls[n].cls, s].append((var, 1.0))
                 if U:                                        # a pair's track that meets the other one (issue 160)
                     zl[B.balls[n].cls, s] += [(v_, -1.0) for v_, _ in U["ap"].get((n, s), [])]
@@ -3214,8 +3139,6 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             zl[key] += terms
         classes = sorted({k for k, _ in zl})
         wkeys = sorted({k for k, _ in wz})
-        tkeys = sorted({k for k, _ in tz})                    # issue 188, fourth round ([cost] small_tight)
-        tspec = {k: B.classes[k[1]] for k in tkeys}
         sstart = []                                          # issue 188: [(ball, site, var, tier)] the small tracks' starts
         if smode == "solve":
             off = collections.defaultdict(list)
@@ -3229,18 +3152,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 if LL == L:
                     sstart.append((lead, s, [(var, 1.0)], B.balls[lead].width))
         skeys = sorted({(kind, B.balls[n].cls, T) for n, _, _, T in sstart for kind in ("sthin", "swide")})
-        if not classes and not wkeys and not skeys and not tkeys:
+        if not classes and not wkeys and not skeys:
             continue
         src = collections.defaultdict(list)
         feedx = collections.defaultdict(list)
-        win_L = (getattr(B, "_int_win", None) or {}).get(L, set())     # issue 232 (K324): whole tracks there
-        for (k, s), terms in list(zl.items()) + list(wz.items()) + list(tz.items()):
+        for (k, s), terms in list(zl.items()) + list(wz.items()):
             row = []
             for q in B.feed(L, s):
                 if blk and q in blk:                                 # issue 188: a small supply's node
                     continue
-                x = M.var(integer=True) if k in wkeys or q in win_L else M.var()   # issue 178: a wide unit starts whole
-                                                                                    # at one node (232, K324: any in a window)
+                x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
                 for gid in ind_node.get(L, {}).get(q, ()) if LI else ():      # issue 251: a lane's point, released only
@@ -3313,7 +3234,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for key, terms in U["src"].items():
                 src[key] += terms
             wspec = {k: B.classes[k[1]] for k in wkeys}                    # issue 178: the wide flows, k tracks a unit
-            f, _, _ = _flows(M, B, L, classes + keys + wkeys + tkeys, src, in_cap, w, specs={**specs, **wspec, **tspec},
+            f, _, _ = _flows(M, B, L, classes + keys + wkeys, src, in_cap, w, specs={**specs, **wspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
                              use=U["use"], rows=rows)
             if nodes_on:                                      # issue 246 (K340)
@@ -3335,18 +3256,11 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     if (q_[0], q_[1], 0) in v and (q_[0], q_[1], 0) in B.empty_sites:
                         M.con([(v[q_[0], q_[1], 0], 1.0), (v_, 1.0)], -INF, 1.0)
         else:
-            f, _, _ = _flows(M, B, L, classes + tkeys, src, in_cap, w, specs=tspec or None, rows=rows)
+            f, _, _ = _flows(M, B, L, classes, src, in_cap, w, specs=None, rows=rows)
         _cell_rows(M, B, L, f, src, dict(wts) if U else {}, wkeys)    # issue 220 (round 3)
         for e_, (c0_, gs_) in sorted(lane_cap.items()):     # issue 251: no track through a strip of a lane kept
             for g in gs_ if rows.get(e_) else ():              # (one row per lane: a strip between two lanes' points)
                 M.con(rows[e_] + [(LI[g][0], c0_), (LI[g][1], c0_)], -INF, c0_)
-        if tkeys and w.get("small_tight"):                               # issue 188: a best-effort small supply
-            for k in tkeys:                                                # between two vias pays small_tight
-                for (a_, b_), (f1, f2) in f[k].items():
-                    vq = [v[q] for q in B.flank(L, a_, b_)[0] if q in v]
-                    if len(vq) == 2:
-                        y_ = M.var(ub=INF, gain=-w["small_tight"])
-                        M.con([(f1, 1.0), (f2, 1.0)] + [(x_, 1.0) for x_ in vq] + [(y_, -1.0)], -INF, 2.0)
         for p, q, piece in extra:                                          # the second line of a concave capacity
             caps = B.caps(L, B.flank(L, p, q)[1])
             rhs = caps[1] + (caps[1] - caps[2])
@@ -3414,11 +3328,10 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if F1:                                                   # issue 243: a level-1 ball leaves as level 1 left it or not
         site1 = lambda n: tuple(F1[n]["site"]) if F1.get(n) and F1[n].get("site") is not None else None    # at all (a
         layer1 = lambda n: F1[n].get("layer") if F1.get(n) else None        # loss shows in the count; never infeasible)
-        moves = B._fix1.get("mode") == "site"                # round 2 (B): another site of its own, the layer held, at
-        mv = 0.0 if capacity else LEVEL1_MOVE                # LEVEL1_MOVE in the solves with the costs
-        for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):
-            if n in F1 and site1(n) != s:
-                if moves and site1(n) is not None:
+        mv = 0.0 if capacity else LEVEL1_MOVE                # round 2 (B): another site of its own, the layer held,
+        for (n, s), var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()):     # at LEVEL1_MOVE in
+            if n in F1 and site1(n) != s:                    # the solves with the costs
+                if site1(n) is not None:
                     M.gain(var, -mv)
                 else:
                     M.ub[var] = 0.0
@@ -3427,7 +3340,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.ub[var] = 0.0
         for (n, s, L), var in z.items():
             if n in F1 and not (site1(n) == s and layer1(n) == L):
-                if moves and layer1(n) == L and site1(n) is not None:
+                if layer1(n) == L and site1(n) is not None:
                     M.gain(var, -mv)
                 else:
                     M.ub[var] = 0.0
@@ -3571,7 +3484,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         gap = 0.5 if all(float(c).is_integer() for c in list(lay.values()) + list(least.get("ring") or [])) else 1e-6
         if P.solve.get("least_nodes") and least.get("fix") is None:     # issue 241: a node limit (benchmarks: a limit
             M.node_limit = P.solve["least_nodes"]                         # that does not depend on the machine's speed)
-        if P.solve.get("least_gap") and P.solve.get("least_at_limit") == "use" and least.get("fix") is None:   # 241: stop within it
+        if P.solve.get("least_gap") and least.get("fix") is None:   # 241: stop within it
             M.rel_gap = P.solve["least_gap"]
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap, step=step)
         if getattr(M, "unit_rows", None) is not None:        # issue 246
@@ -4026,12 +3939,6 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         k = "pair:%s:%s" % (p, q)
         key_of[p] = key_of[q] = k
         specs[k] = B.classes[B.balls[p].cls]
-    if P.solve["small_first"] == "must" and P.cost["small_tight"] > 0:      # issue 188: the best-effort small supplies'
-        for n in movers:                                                      # flows of their own (small_tight)
-            b = B.balls[n]
-            if b.small and not b.must and n not in key_of:
-                key_of[n] = "tight:%d" % b.cls
-                specs[key_of[n]] = B.classes[b.cls]
     classes = sorted({B.balls[n].cls for n in movers if n not in key_of}) + sorted(specs)
     src = collections.defaultdict(list)
     entry, slack = {}, {}
@@ -4143,11 +4050,6 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     else:
         ukeys = []
         f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
-    for k_, edges in f.items():                              # issue 188: small_tight between two vias
-        if str(k_).startswith("tight:") and L != B.pad_layer:
-            for (a_, b_), (f1, f2) in edges.items():
-                if all(q in vias for q in B.flank(L, a_, b_)[0]):
-                    M.gain(f1, -P.cost["small_tight"]), M.gain(f2, -P.cost["small_tight"])
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     tracks_of = lambda k_: float(unit_tracks(B, k_)) if k_ in ukeys else float(k_[2]) if k_ in wwt else 1.0
@@ -4266,42 +4168,24 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
 # ---------------------------------------------------------------------------------------------------- one BGA
 NECK_ROUNDS = 3       # issue 213: the guard's rounds at most
 CELL_ROUNDS = 2       # issue 220 (round 3): the low-priority level and the paths again with the cells that did not draw
-NECK_SOFT = 0.25      # issue 213 (B): a pinch in the placing model with the capacitors costs this part of [cost] cap
 PATH_ROUNDS = 2       # issue 232 (K323): the default of [solve] path_rounds (data.SOLVE)
-
-
-def _window(B, n, R):
-    """Issue 232 (K324): the lattice points of each layer ball n may use within R pitches of its ball (Chebyshev, in
-    mm): {layer: {node}}."""
-    b = B.balls[n]
-    bx, by = B.xy(b.c, b.r)
-    reach = R * max(B.px, B.py) + 1e-9
-    out = {}
-    for L in b.layers or B.layers:
-        out[L] = {q for q in B.nodes(L) if max(abs(B.node_xy(L, q)[0] - bx), abs(B.node_xy(L, q)[1] - by)) <= reach}
-    return out
 
 
 def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
     """Issue 232 (K323, K324): the low-priority level counts in strips and lets its class flows be fractional; the
     paths lay whole tracks and pair units, so an assignment the level counts out (r4: three low-priority pairs and a ground
     via south of MIPI_DSI_TX1_D1 on L6) can lose a pair or a low-priority ball in the paths ("as a unit, room") although
-    another optimum of the same level keeps it. For a low-priority ball the paths lost while the level had it out, [solve]
-    path_fix = "window" (K324) makes every flow of the level integral within [solve] path_window pitches of its ball
-    on each layer it may use (B._int_win, _flows; the windows add up over the rounds), so the level either lays it in
-    whole tracks or counts it out honestly; a ball lost again inside its window, and every one with path_fix = "ban"
-    (K323), is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
+    another optimum of the same level keeps it. A low-priority ball the paths lost while the level had it out (K323)
+    is banned in that choice (a strict pair: its two via sites together; else its site and layer: B._path_ban,
     _path_bans). The level and the paths are solved again, at most [solve] path_rounds times; a round is kept when it
     loses fewer high-priority balls in the paths, then leaves fewer strict pairs, then fewer low-priority balls, then fewer cells
-    (else the best one stands and its paths are laid again). best: _solve_bga's (raw, level2, ties, got, cell limits,
+    (else the best one stands and its paths are laid again). (K324's alternative, the level's flows made integral round
+    the lost ball, [solve] path_fix = "window", did not help and went with issue 259; the record keeps its "windows"
+    / "window_nodes" fields, empty.) best: _solve_bga's (raw, level2, ties, got, cell limits,
     score, stuck, jams). -> best, the rounds' record ([] when there was nothing to do)."""
     if not has_lows:
         return best, []
     n_rounds = int(P.solve.get("path_rounds", PATH_ROUNDS))
-    mode, R = P.solve.get("path_fix", "ban"), int(P.solve.get("path_window", 3))
-    B._int_win = getattr(B, "_int_win", None) or {}
-    won = getattr(B, "_win_balls", None) or set()
-    B._win_balls = won
     mate = {x: (p, q) for p, q in B.pairs if pair_strict(B, p, q) for x in (p, q)}
     lows = [n for n, b in B.balls.items() if b.kind == "low"]
 
@@ -4341,13 +4225,7 @@ def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
             m = q if n == p else p
             grp = [p, q] if m is not None and (raw_c.get(m) or {}).get("layer") == raw_c[n]["layer"] else [n]
             seen |= set(grp)
-            if mode == "window" and not set(grp) <= won:     # K324: whole tracks round it, the first time
-                for x in grp:
-                    for L, nodes in _window(B, x, R).items():
-                        B._int_win.setdefault(L, set()).update(nodes)
-                won |= set(grp)
-                wins.append(grp)
-            elif len(grp) == 2:
+            if len(grp) == 2:
                 new.append(("pair", p, site_of(p), q, site_of(q), raw_c[n]["layer"]))
             else:
                 new.append(("ball", n, site_of(n), raw_c[n]["layer"]))
@@ -4373,7 +4251,7 @@ def _path_rounds(P, B, best, low_level, rec, coupled, nf, has_lows, kept=None):
         got_n = route(P, B, raw_n, ties_n, coupled)
         sc = score(raw_n, got_n[3])
         row = {"round": pr, "banned": [list(x) for x in new], "windows": wins, "parts_gave": gave or None,
-               "window_nodes": sum(len(v) for v in B._int_win.values()), "low_out": level2_n["out"],
+               "window_nodes": 0, "low_out": level2_n["out"],
                "level": {k: level2_n.get(k) for k in ("vars", "cons", "seconds", "status", "bound")},
                "lost": sorted(got_n[3]), "score": list(sc), "seconds": round(time.time() - t_r, 1)}
         rounds.append(row)
@@ -4531,8 +4409,7 @@ def solve_bga(P, B, share_mode, limit, capacity):
         best = (out, low)
         key = lambda net, s_, ts: (net, tuple(s_), tuple(tuple(t) for t in ts))
         had = {key(*e) for e in B.neck_extra}
-        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had
-               and not (x.get("part") and P.solve["pinch"] == "cost")]   # "cost": a part's own ground via is not banned
+        new = [x for x in low if key(x["net"], x["site"], x["pinch"]) not in had]
         if not new or len(rounds) > P.solve.get("neck_rounds", NECK_ROUNDS):     # round 0 is the solve itself
             break
         B.neck_extra += [(x["net"], tuple(x["site"]), [tuple(t) for t in x["pinch"]]) for x in new]
@@ -4576,7 +4453,7 @@ def _neck_low(B, raw):
     """Issue 213: the blocks whose widest way out is below neck with the vias of raw (each a via of the rule area's
     size): [{"net", "least", "site": the own via's site, "pinch": the other nets' sites beside the narrowest step,
     "ball": the balls on that via ([]: a capacitor's own), "part": the pinching sites that are the ground via of a
-    capacitor placed on that via (second round, A: listed, not banned)}]."""
+    capacitor placed on that via (second round, A: listed)}]."""
     from Tools.KiCadDesignTools.planning.fanout import neck
     R = neck.keep_of(B)
     fixed = (getattr(B, "cap_fix", None) or {}).get("pairs", set())
@@ -4586,15 +4463,12 @@ def _neck_low(B, raw):
             at.setdefault(tuple(r["site"]), B.balls[n].net)
     vias = [(B.via_xy(s), net, R, ",".join(str(x) for x in s)) for s, net in sorted(at.items())]
     out = []
-    by_ball = getattr(B, "neck_by", "via") == "ball"         # issue 204: a ball low only when every via it reaches is
-    groups = neck.ball_groups(B, at, {n: tuple(r["site"]) for n, r in raw.items() if r.get("site")}) if by_ball else None
+    # issue 204: judged by ball (a ball is low only when every via it reaches is)
+    groups = neck.ball_groups(B, at, {n: tuple(r["site"]) for n, r in raw.items() if r.get("site")})
     for r in neck.judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, groups=groups):
-        if by_ball:                                          # the worst ball's best via and its narrowest step
-            if not r.get("ball_below") or not r.get("ball_via"):
-                continue
-            r = dict(r, via=r["ball_via"], between=r["ball_between"], least=r["ball_least"])
-        elif not r["below"] or not r["via"]:
+        if not r.get("ball_below") or not r.get("ball_via"):     # the worst ball's best via and its narrowest step
             continue
+        r = dict(r, via=r["ball_via"], between=r["ball_between"], least=r["ball_least"])
         site = [int(v) for v in r["via"].split(",")]
         pinch = [[int(v) for v in lab.split(",")] for lab in r["between"] if lab != "the block's edge"]
         rec = {"net": r["net"], "least": r["least"], "site": site, "pinch": pinch,
@@ -4638,63 +4512,58 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     were none (they are pads, nothing more: the same model, the same assignment as with unconnected = "skip"), then
     the low-priority balls alone with every high-priority ball's via site, layer and ties fixed (`low_batch`)."""
     B.cap_fix, B.cap_cands = None, None
-    B._parts_first = None                                         # issue 204: [caps] first, set by _lanes_first
     B._small = None                                               # issue 188: the small level's result
     B._cell_lim = {}                                              # issue 220 (round 3): set after the first paths
-    B._least_dead = False                                         # issue 228: see low_batch()
-    B._least_log = []                                             # issue 241: every cost solve of low_batch (least_at_limit = "use")
+    B._least_log = []                                             # issue 241: every cost solve of low_batch
     B._via_need = set()                                           # issue 228: see _pad_crossers
     B._path_ban = []                                              # issue 232 (K323): see the path rounds below
+    B._one_more = None                                            # issue 252 / 259: [caps] one_more's rows (_one_more)
     B._small_window = None                                        # issue 235: set by window.run_all
-    B._int_win, B._win_balls = {}, set()                          # ... (K324): their windows of whole tracks
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
         t0 = time.time()
         B.cap_cands = caps.build(P, B)
         B.cap_cands.seconds = round(time.time() - t0, 1)
-    B._fix1 = None                                                # issue 243: level 1's balls (levels = "three")
+    B._fix1 = None                                                # issue 243: level 1's balls
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
-    three = P.solve.get("levels", "two") == "three"
-    levels = None
-    if three:
-        two = data.power_level(B)
-        one = sorted((n for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low" and n not in two),
-                     key=lambda n: (len(n), n))
-        is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
-                                                                     and B.balls[n].kind in ("via", "plane")))
+    two = data.power_level(B)                                # issue 243: the three levels (issue 259: the only way)
+    one = sorted((n for n, b in B.balls.items() if b.kind in data.MOVERS and b.kind != "low" and n not in two),
+                 key=lambda n: (len(n), n))
+    is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
+                                                                 and B.balls[n].kind in ("via", "plane")))
     for b in lows:
         b.kind = "nc"
     try:
-        if three:                                            # issue 243: level 1, then level 2 with it fixed
-            t1, i1 = time.time(), len(SOLVES)
-            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
-            B._fix1 = {"balls": {n: raw1.get(n) for n in one}, "mode": P.solve.get("level1", "pin")}
-            levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
-                                 "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
-                                 "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
-                                **_tally(i1))}
-            _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
-            t2, i2 = time.time(), len(SOLVES)
+        t1, i1 = time.time(), len(SOLVES)                    # issue 243: level 1, then level 2 with it fixed
+        raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
+        B._fix1 = {"balls": {n: raw1.get(n) for n in one}, "mode": "site"}      # (issue 259: level1 = "site" only)
+        levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
+                             "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
+                             "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
+                            **_tally(i1))}
+        # issue 259: level 1 stopped at its limit with balls of its own left: the run's status says so (product.py)
+        B._level1_limit = (rec1.get("assign") or {}).get("status") == 1 and levels["1"]["out"] < levels["1"]["balls"]
+        _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
+        t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
-        if three:
-            lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
-            levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
-                                "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
-                                "level1_moved": sorted((n for n in one if is_out(raw, n) and (raw1.get(n) or {}).get("site")
-                                                        != (raw.get(n) or {}).get("site")), key=lambda n: (len(n), n)),
-                                "kept": rec.get("kept"), "seconds": round(time.time() - t2, 1)}, **_tally(i2))
-            R_ = getattr(B, "_lane_record", None)
-            if P.solve.get("lanes") == "choose" and R_ is not None:      # issue 247: the best-effort lanes taken
-                bg = [g for g in R_["groups"] if "choice" in g]
-                levels["2"]["lanes"] = {"groups": len(bg), "laid": sum(1 for g in bg if g["choice"] is not None),
-                                        "given_up": sorted(("+".join(g["balls"]) for g in bg if g["choice"] is not None and g.get("released")),
-                                                           key=lambda x: (len(x), x)),
-                                        "wide_mm": round(sum(g.get("wide_mm", 0.0) for g in bg if g["choice"] is not None and not g.get("released")), 3),
-                                        "candidates": sum(g["candidates"] for g in bg)}
-            _say("level 2: %d / %d out, level 1 %d out (%d lost), %.0f s" % (
-                levels["2"]["out"], len(two), levels["2"]["level1_out"], len(lost1), levels["2"]["seconds"]))
+        lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
+        levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
+                            "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
+                            "level1_moved": sorted((n for n in one if is_out(raw, n) and (raw1.get(n) or {}).get("site")
+                                                    != (raw.get(n) or {}).get("site")), key=lambda n: (len(n), n)),
+                            "kept": rec.get("kept"), "seconds": round(time.time() - t2, 1)}, **_tally(i2))
+        R_ = getattr(B, "_lane_record", None)
+        if P.solve.get("lanes") == "choose" and R_ is not None:      # issue 247: the best-effort lanes taken
+            bg = [g for g in R_["groups"] if "choice" in g]
+            levels["2"]["lanes"] = {"groups": len(bg), "laid": sum(1 for g in bg if g["choice"] is not None),
+                                    "given_up": sorted(("+".join(g["balls"]) for g in bg if g["choice"] is not None and g.get("released")),
+                                                       key=lambda x: (len(x), x)),
+                                    "wide_mm": round(sum(g.get("wide_mm", 0.0) for g in bg if g["choice"] is not None and not g.get("released")), 3),
+                                    "candidates": sum(g["candidates"] for g in bg)}
+        _say("level 2: %d / %d out, level 1 %d out (%d lost), %.0f s" % (
+            levels["2"]["out"], len(two), levels["2"]["level1_out"], len(lost1), levels["2"]["seconds"]))
     finally:
         B._fix1 = None                                       # (level 3 holds every high-priority ball by `fixed`)
         for b in lows:
@@ -4708,20 +4577,17 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t3, i3 = time.time(), len(SOLVES)
         _dump(B, "low", raw_high=raw_high, rec=rec, kept=kept, limit=limit)   # issue 246: the level's inputs, for replays
         raw, level2 = low_level()
-        if levels is not None:                               # issue 243: level 3 (its first solve, before the paths)
-            levels["3"] = dict({"balls": level2["of"], "out": level2["out"], "seconds": round(time.time() - t3, 1)}, **_tally(i3))
+        levels["3"] = dict({"balls": level2["of"], "out": level2["out"], "seconds": round(time.time() - t3, 1)}, **_tally(i3))
         if P.solve.get("lanes") == "choose" and getattr(B, "_refill_ctx", None):     # issue 251: the refill once after it
             level2["refill"] = _refill3(P, B, raw, rec, kept, limit, level2.get("ties", rec.get("ties", [])))
             _refill_to_high(B, raw, raw_high)
-    if levels is not None:
-        i4 = len(SOLVES)
+    i4 = len(SOLVES)
     ties = rec.get("ties", [])
     if level2 is not None and "ties" in level2:              # issue 169: the ties as the low-priority level left them
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
-    return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf,
-                        i4 if levels is not None else None)
+    return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4)
 
 
 def _refill_to_high(B, raw, raw_high):
@@ -4830,6 +4696,8 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
     if levels is not None:                                   # issue 243: the three levels, then what came after them
         levels["after"] = _tally(i4)
         out["levels"] = levels
+    if getattr(B, "_level1_limit", False):                   # issue 259 (raw only: product.py's solve.status)
+        out["level1_limit"] = True
     if getattr(B, "cap_cands", None) is not None:            # issue 76
         out["caps"] = cap_result(P, B, B.cap_cands, rec.get("caps"), raw)
     if B.small_first:                                        # issue 188: the small level and what it fixed
@@ -5361,6 +5229,8 @@ def cap_result(P, B, C, rec, raw):
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
+    if rec.get("one_more") is not None:                      # issue 259: [caps] one_more's questions
+        out["one_more"] = rec["one_more"]
     if rec.get("backoff") in ("path", "local"):              # issue 186, second round (issue 232: its real value)
         out["backoff"] = rec["backoff"]
         out["keep_exit"] = len(rec.get("keep_exit", {}))
@@ -5887,21 +5757,18 @@ def _low_tail(P, B, raw, rec, kept, limit, lows, fixed, move, starved, raw2, inf
                               if P.cost["ring"] is not None else {})}
         least = {"before": tally(out), "kept": "count"}
         after = P.solve["small_first"] in ("after_count", "guided")     # issue 188 (C): the layers' solve at the time limit too
-        use = P.solve.get("least_at_limit", "discard") == "use"         # issue 241
         out0 = dict(out)                                     # (the count solution, for the objective's gain)
         largs = dict({"count": got, "layer": P.cost["layer"] or {}, "ring": P.cost["ring"]},
                      **({"dear_pad": sorted(starved)} if starved else {}))
-        if getattr(B, "_least_dead", False) and not use:  # issue 228: an earlier one of this BGA ran out of time unkept
-            least["status"] = "skipped: the first one ended at its time limit and was not kept"
-        elif raw2 is not None and (info["status"] == 0 or after):
+        if raw2 is not None and (info["status"] == 0 or after):
             raw3, info3 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed, least=largs)
             least.update(status="optimal" if info3["status"] == 0 else "time limit" if info3["status"] == 1 else info3["message"],
                          seconds=info3["seconds"])
             n3 = sum(1 for n in lows if n in (raw3 or {}))
-            gapped = (use and info3["status"] == 0 and P.solve.get("least_gap") and "bound" in info3 and "objective" in info3
+            gapped = (info3["status"] == 0 and P.solve.get("least_gap") and "bound" in info3 and "objective" in info3
                       and (-info3["objective"]) - (-info3["bound"]) > 0.5)     # issue 241: stopped within least_gap, not proven
             take = raw3 is not None and (info3["status"] == 0 or after) and n3 >= got and not gapped
-            if use and not take and raw3 is not None and info3["status"] in (0, 1):    # issue 241: the solution at the limit
+            if not take and raw3 is not None and info3["status"] in (0, 1):    # issue 241: the solution at the limit
                 ok_, why_, chk = _least_check(P, B, rec, kept, fixed, raw3, lows, n3, limit)    # (or within the gap), once
                 least["check"] = chk                                                         # the count's rules hold
                 if gapped:
@@ -5913,7 +5780,7 @@ def _low_tail(P, B, raw, rec, kept, limit, lows, fixed, move, starved, raw2, inf
                     least["status"] += ", used"
                 else:
                     least["discarded"] = why_
-            if use and raw3 is None and info3["status"] == 1:  # issue 241: nothing found in its time: neighbourhoods of the
+            if raw3 is None and info3["status"] == 1:          # issue 241: nothing found in its time: neighbourhoods of the
                 raw3, nb = _least_windows(P, B, rec, kept, fixed, out0, raw2, move, lows, got, largs, limit)    # count solution
                 least["windows"] = nb
                 if raw3 is not None:
@@ -5941,21 +5808,17 @@ def _low_tail(P, B, raw, rec, kept, limit, lows, fixed, move, starved, raw2, inf
                     least["ties_seconds"] = info4["seconds"]
                     if raw4 is not None:
                         res["ties"] = info4.get("ties", res["ties"])
-            if least["kept"] == "count" and info3["status"] == 1 and not after and not use:
-                B._least_dead = True                         # (the cells rounds' low-priority levels skip it)
-            if use:                                          # issue 241: the objective, the count solution's and this one's
-                least["objective"] = {"count": round(_least_value(B, out0, largs, lows), 3),
-                                      "kept": round(_least_value(B, out, largs, lows), 3),
-                                      "solver": None if "objective" not in info3 else round(-info3["objective"], 3),
-                                      "bound": None if "bound" not in info3 else round(-info3["bound"], 3)}
-                least["objective"]["gain"] = round(least["objective"]["count"] - least["objective"]["kept"], 3)
+            least["objective"] = {"count": round(_least_value(B, out0, largs, lows), 3),     # issue 241: the objective, the
+                                  "kept": round(_least_value(B, out, largs, lows), 3),       # count solution's and this one's
+                                  "solver": None if "objective" not in info3 else round(-info3["objective"], 3),
+                                  "bound": None if "bound" not in info3 else round(-info3["bound"], 3)}
+            least["objective"]["gain"] = round(least["objective"]["count"] - least["objective"]["kept"], 3)
         else:
             least["status"] = "count not proven"
         least["after"] = tally(out)
         res["least"] = least
-        if P.solve.get("least_at_limit", "discard") == "use":    # issue 241: every cost solve of this BGA
-            B.__dict__.setdefault("_least_log", []).append(
-                {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows") if k in least})
+        B.__dict__.setdefault("_least_log", []).append(         # issue 241: every cost solve of this BGA
+            {k: least[k] for k in ("status", "kept", "seconds", "discarded", "objective", "check", "windows") if k in least})
     if move:                                                 # where each moved via ended
         res["room"]["at"] = {n: [list(raw[n]["site"]), list(out[n]["site"])] for n in sorted(move, key=lanes._key)}
     if raw2 is not None:                                     # issue 226: the corridors' room among the low-priority balls
@@ -6239,24 +6102,6 @@ def _low_room(P, B, raw, lows):
     return move, starved
 
 
-def lane_record(B, info, lane):
-    """Issue 202: the must level's sites held free (info["small"]["lane"]) per must track: its layer, the side it leaves
-    by, the held sites beside its strips at its class width, their cost (a site two tracks share counted with each)."""
-    held = {tuple(s) for s in info["small"]["lane"]["sites"]}
-    tracks = {}
-    for n, p in sorted(info["small"]["paths"].items()):
-        if not B.balls[n].must or not p.get("nodes"):
-            continue
-        nd = [tuple(q) for q in p["nodes"]]
-        start = p["thin"] if p.get("thin") is not None else len(nd)
-        mine = set()
-        for a, b in zip(nd[start:], nd[start + 1:]):
-            mine |= {s for s in B.flank(p["layer"], min(a, b), max(a, b))[0] if s in held}
-        tracks[n] = {"layer": p["layer"], "side": B.rim_sides(p["layer"], nd[-1]) or None, "sites": sorted(list(s) for s in mine),
-                     "cost": round(sum(max(1, lane["w"].get(s, 0)) for s in mine) * lane["coef"], 3)}
-    return dict(info["small"]["lane"], held=len(held), tracks=tracks)
-
-
 def want_free(B, fx, vias):
     """Issue 188 "guided": the via sites the small supplies' class-width tracks of fx (small_fix) want free: each strip of
     a path past its thin start whose sides would hold more vias than its width leaves room for (data.max_vias) wants its
@@ -6282,66 +6127,6 @@ def want_free(B, fx, vias):
             for k in keep:
                 F[k] = max(F.get(k, 0.0), f_)
     return F
-
-
-def _must_level(P, B, share, placed, limit, plan, counted, raw_c, lows_, out):
-    """Issue 188, [solve] small_first = "must" (fourth round): the small level with the must = true supplies alone (every
-    other ball out of the model), fixed like the first round's (B._small); before it the high-priority balls and the low-priority balls
-    counted together without it (N, to hold the result against), after it the high-priority balls' count again with it fixed.
-    -> the record, the count's raw and info with the must supplies fixed (None, None without a solution)."""
-    rec = {}
-    must = {n for n, b in B.balls.items() if b.small and b.must}
-    if lows_:
-        for g in lows_:
-            B.balls[g].kind = "low"
-        try:
-            raw_t, info_t = assign(P, B, share, set(placed), limit, True, plan, floor={"high": counted["out"]})
-        finally:
-            for g in lows_:
-                B.balls[g].kind = "nc"
-        rec["total"] = {"count": sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"])),
-                        "low": sum(1 for g in lows_ if (raw_t or {}).get(g, {}).get("layer")), "status": info_t["status"],
-                        "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-    # every other high-priority ball that needs a via (a track ball, a via-only ball, a signal that may not leave on the pad layer)
-    # takes part as a via-only ball: it keeps a corner site of its own, which the must tracks' sides then do not take
-    # (without them the count with the must tracks fixed had no solution at all on the RK3568 copy: K209)
-    lane = None
-    if P.cost.get("lane_site"):                              # issue 202: the sites' weights before the kinds change
-        lane = {"coef": P.cost["lane_site"], "w": lane_weights(B, must, set(lows_ or ()))}
-    saved, vianeed = {}, []
-    for n, b in B.balls.items():
-        if n in must or b.kind == "plane":
-            continue
-        if b.kind in ("track", "via") or (b.kind == "signal" and B.pad_layer not in b.layers and b.sites):
-            saved[n], b.kind = b.kind, "via"
-            vianeed.append(n)
-        elif b.kind in ("signal", "low"):
-            saved[n], b.kind = b.kind, "nc"
-    B._lane = lane
-    try:
-        raw_m, info_m = assign(P, B, share, {n for n in placed if n in must or B.balls[n].kind == "plane"}, limit, False, plan,
-                               small={"count": len(must & set(placed)) + len(vianeed)})
-    finally:
-        B._lane = None
-        for n, k in saved.items():
-            B.balls[n].kind = k
-    rec.update({k: info_m[k] for k in ("status", "message", "seconds", "vars", "cons")}, must=len(must))
-    if raw_m is None:
-        return rec, None, None
-    B._small = small_fix(B, {n: r for n, r in raw_m.items() if n in must}, info_m)      # the must supplies alone are kept
-    rec.update({k: info_m["small"][k] for k in ("thin", "thin_mm", "mm", "count")}, out=len([n for n in must if (raw_m.get(n) or {}).get("layer")]),
-               kept=len(B._small["balls"]))
-    if lane is not None:
-        rec["lane"] = lane_record(B, info_m, lane)
-    raw_c2, c2 = assign(P, B, share, set(placed), limit, True, plan)
-    c2["out"] = out(raw_c2)
-    rec["count"] = {"before": counted["out"], "after": c2["out"], "seconds": c2["seconds"], "status": c2["status"],
-                    "short": sorted(n for n, r in (raw_c or {}).items() if r.get("layer") and not (raw_c2 or {}).get(n, {}).get("layer"))}
-    if raw_c2 is None:                                       # no count at all with them fixed: not kept (said so)
-        B._small = None
-        rec["kept"] = 0
-        return rec, None, None
-    return rec, raw_c2, c2
 
 
 LANE_ROUNDS = 6               # issue 211: counts with groups released before the plan is dropped
@@ -6807,14 +6592,12 @@ def _lanes_first(P, B, share, limit, out):
     # the back-side parts placed once without lanes: the via sites that placement uses are dear to a lane (it goes round
     # them or passes them thin), a small supply's via where its part's stands
     C, demand, parts0 = getattr(B, "cap_cands", None), {}, None
-    if C is not None and (P.solve["lanes"] == "all" or P.caps.get("first")):   # ("must": the few required lanes are laid
-        t_d = time.time()                                    # without it; issue 204, [caps] first: with it, and kept)
+    if C is not None and P.solve["lanes"] == "all":         # ("must": the few required lanes are laid without it)
+        t_d = time.time()
         _, pinfo_d = place(P, B, share, data.cap_time(P, limit), C, set(), keep=(placed0, dict(pinfo0)))
         chosen_d = pinfo_d.get("caps", [])
         demand = {tuple(s_): net for s_, net in sorted(cap_fix(C, chosen_d)["must"], key=str)}
         parts0 = {"placed": len(chosen_d), "sites": len(demand), "seconds": round(time.time() - t_d, 1)}
-        if P.caps.get("first"):
-            B._parts_first = list(chosen_d)
     demand_c = {}                                            # issue 247, lanes = "choose": the same placement (its count alone)
     if C is not None and P.solve["lanes"] == "choose":       # prices the best-effort layouts' sites in one more search
         t_d = time.time()                                    # (the required lanes are planned as with "must")
@@ -7033,14 +6816,9 @@ def _high(P, B, share_mode, limit, capacity):
                 n_t = sum(1 for n, r in (raw_t or {}).items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
                 total = {"count": n_t, "low": sum(1 for g in lows_ if (raw_t or {}).get(g, {}).get("layer")),
                          "status": info_t["status"], "seconds": info_t["seconds"], "bound": info_t.get("bound_out")}
-            if B.small_first and counted is not None and mode_ == "must":
-                # issue 188, fourth round: the must = true supplies alone, fixed; the count again with them fixed
-                small_rec, raw_c2, counted2 = _must_level(P, B, share, placed, limit, plan, counted, raw_c, lows_, out)
-                if counted2 is not None:
-                    raw_c, counted = raw_c2, counted2
             if mode_ == "lanes":                             # issue 211: laid before everything (_lanes_first)
                 small_rec = lane_rec
-            if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ not in ("must", "lanes"):
+            if B.small_first and counted is not None and not (after and mode_ == "guided") and mode_ != "lanes":
                 # issue 188: the small supplies' level: after the count, before the costs; what it decides stays (B._small)
                 raw_s, info_s = assign(P, B, share, set(placed), limit, False, plan,
                                        small={"count": counted["out"], "total": total["count"] if total else None})
@@ -7113,123 +6891,20 @@ def _high(P, B, share_mode, limit, capacity):
 
 
 def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
-    """Issue 76: the back-side capacitors placed with the supply vias, the signals after them. The count without
-    capacitors (once); then up to [caps] rounds of: the placing model with the capacitors, the count with them fixed;
-    while it has fewer balls out, the candidates of the capacitors within two pitches of a ball that no longer gets out
-    (and every candidate whose squares meet theirs) are banned and both are solved again. Still short at the end: the
-    capacitors nearest to such balls are taken away one by one (the count solved again each time) until the count
-    is back ("ball": given way to that ball). -> placed, pinfo, plan, the count's raw and info, the record for the
-    product (JSON)."""
+    """Issue 76 / 186: the back-side capacitors placed with the supply vias, the signals after them. The count without
+    capacitors (once); then the placing model (the count first, then the cost with the count held) and the "local"
+    back-off (_caps_path; issue 220: _caps_diag with [caps] diagonal). (Issue 259: issue 76's one objective, [caps] solve =
+    "one", and its "overlap" back-off, the "path" back-off went.) -> placed, pinfo, plan, the count's raw and info, the
+    record for the product (JSON)."""
     t0 = now(P)                                              # issue 245: the back-off's budget ("nodes": nominal seconds)
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     B.cap_fix = None
     base_raw, base_info = _count_proven(P, B, share, placed0, limit, plan0, None, "the high-priority count before the parts")
     base = {n for n in want if is_out(base_raw, n)}
     B._wayout = wayout(B, base, base_raw, {})                # issue 220 (the "path" back-off adds the low-priority balls)
-    if P.caps["backoff"] in ("path", "local"):               # issue 186, second round; "local" the default with "count"
-        if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
-            return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
-        return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0,
-                          local=P.caps["backoff"] == "local")
-    banned, rounds, given = set(), [], {}
-    pitch = min(B.px, B.py)
-    cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
-    by_cell = collections.defaultdict(set)
-    for k, cs in cells_of.items():
-        for c in cs:
-            by_cell[c].add(k)
-
-    def overlapping(k):
-        """The candidates whose courtyard overlaps k's (exactly where both are rectangles, else by the squares)."""
-        a = C.cands[k].get("court_box")
-        near = {j for c in cells_of[k] for j in by_cell[c]}
-        return {j for j in near if a is None or C.cands[j].get("court_box") is None or a.meets(C.cands[j]["court_box"])}
-    ban_for = {}                                             # candidate -> the ball it was banned for
-    count_mode = P.caps["solve"] == "count"                  # issue 186
-    t_cap = data.cap_time(P, limit)
-    warm, tried = (), {}
-    widened = []
-    for rnd in range(P.caps["rounds"] + 1):
-        placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=warm)
-        if count_mode and rnd == 0 and "objective" in pinfo and not P.caps["gap"]:    # issue 186: the short types, unpruned
-            placed, pinfo, widened = _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo)
-            if widened:
-                cells_of = {k: set(r["cells"]) for k, r in enumerate(C.cands)}
-                by_cell.clear()
-                for k, cs in cells_of.items():
-                    for c in cs:
-                        by_cell[c].add(k)
-        chosen = pinfo.pop("caps")
-        held = pinfo.pop("_held")
-        if "objective" not in pinfo:                         # no solution in time: the supply vias as before, no capacitor
-            placed, chosen, held = placed0, [], set()
-            pinfo = dict(pinfo0, caps_status=pinfo["message"], **{k: pinfo[k] for k in ("caps_bound", "caps_proven", "caps_steps") if k in pinfo})
-        plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
-        B.cap_fix = cap_fix(C, chosen)
-        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
-        got = {n for n in want if is_out(raw_c, n)}
-        lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
-        rounds.append({"round": rnd, "placed": len(chosen), "out": len(got), "of": len(base), "lost": lost,
-                       "place": {k: pinfo[k] for k in ("status", "seconds", "vars", "cons")}, "count": {k: counted[k] for k in ("status", "seconds")}})
-        if count_mode:                                       # issue 186: the bound of this round's placing model
-            rounds[-1]["place"].update({k: pinfo[k] for k in ("caps_bound", "caps_proven", "caps_steps") if k in pinfo})
-        if len(got) >= len(base) or rnd == P.caps["rounds"]:
-            break
-        new = set()
-        for n in lost:
-            bx, by = B.xy(B.balls[n].c, B.balls[n].r)
-            for k in chosen:
-                cx, cy = C.cands[k]["centre"]
-                if math.hypot(cx - bx, cy - by) <= 2 * pitch + 1e-9:
-                    for j in {k} | overlapping(k):
-                        if j not in banned:
-                            new.add(j)
-                            ban_for.setdefault(j, n)
-        if not new:
-            break
-        banned |= new
-        if count_mode:
-            warm = [k for k in chosen if k not in banned]   # issue 186: this round's choice less the banned, to start from
-    while len(got) < len(base) and chosen:                   # still short: give way, nearest capacitor first
-        lost = sorted(base - got, key=lambda n: (B.balls[n].r, B.balls[n].c))
-        best = None
-        for k in chosen:
-            cx, cy = C.cands[k]["centre"]
-            for n in lost:
-                bx, by = B.xy(B.balls[n].c, B.balls[n].r)
-                d = math.hypot(cx - bx, cy - by)
-                if best is None or (cap_weight(C, k), d, k) < (cap_weight(C, best[1]),) + best[:2]:   # issue 216: lightest first
-                    best = (d, k, n)
-        if count_mode:                                       # issue 186: first another position of that part
-            mv = _move_cap(P, B, share, limit, t_cap, C, best[1], best[2], chosen, banned, placed0, pinfo0, want, base, lost, is_out)
-            tried[best[1]] = mv["tried"]
-            if mv["ok"]:
-                placed, pinfo, plan, chosen, held, raw_c, counted = (mv[k] for k in ("placed", "pinfo", "plan", "chosen", "held", "raw", "counted"))
-                got = {n for n in want if is_out(raw_c, n)}
-                rounds.append({"round": "move", "placed": len(chosen), "out": len(got), "of": len(base), "for": best[2],
-                               "tried": mv["tried"]})
-                continue
-        chosen = [k for k in chosen if k != best[1]]
-        given[best[1]] = best[2]
-        B.cap_fix = cap_fix(C, chosen)
-        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
-        got = {n for n in want if is_out(raw_c, n)}
-        rounds.append({"round": "give", "placed": len(chosen), "out": len(got), "of": len(base), "gave": best[2]})
-        if count_mode:
-            rounds[-1]["tried"] = tried[best[1]]
-    rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
-           "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
-           "ban_for": {str(k): n for k, n in sorted(ban_for.items())},
-           "held": sorted([list(s), net] for s, net in held), "seconds": round(now(P) - t0, 1)}
-    if count_mode:                                           # issue 186: the bound, the tries, each short type alone
-        last = next((r["place"] for r in reversed(rounds) if isinstance(r["round"], int)), {})
-        rec["bound"] = {"count": last.get("caps_bound"), "proven": bool(last.get("caps_proven"))}
-        rec["tried"] = {str(k): n for k, n in sorted(tried.items())}
-        rec["alone"] = _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0)
-        rec["widened"] = widened
-        rec["seconds"] = round(now(P) - t0, 1)
-        B.cap_fix = cap_fix(C, chosen)
-    return placed, pinfo, plan, raw_c, counted, rec
+    if P.caps.get("diagonal") and any(r.get("diag") for r in C.cands):
+        return _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
+    return _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0)
 
 
 CULPRIT_LIST = 6        # issue 186, back-off "path": the placed capacitors tried as a lost ball's culprit
@@ -7620,37 +7295,15 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, low, ties
     return [], tests, cand
 
 
-def _first_fix(B, C, ks):
-    """Issue 204, [caps] first: of the parts placed before the lanes (ks, candidates), those the lanes leave room for:
-    neither of their vias on a site a lane keeps free, none of the sites they close to other nets a lane's own via.
-    None without [caps] first."""
-    if ks is None:
-        return None
-    fx = getattr(B, "_small", None) or {}
-    free = {tuple(s) for s in (fx.get("free") or ())}
-    lane_v = {tuple(r["site"]): B.balls[n].net for n, r in sorted((fx.get("balls") or {}).items()) if r and r.get("site")}
-    keep = []
-    for k in ks:
-        r = C.cands[k]
-        sites = [tuple(r["gnd"]["site"])] + ([tuple(r["rail"]["site"])] if r["rail"]["site"] is not None else [])
-        if any(s in free for s in sites) or any(q in lane_v and lane_v[q] not in al for q, al in r["forbid"].items()):
-            continue
-        keep.append(k)
-    return keep
-
-
 BACKOFF_RADIUS = 2.5    # issue 232 neighbours: [caps] backoff_radius when not written, in ball pitches
 STAY_GAIN = 0.02        # issue 232 neighbours: what a freed part earns in the count for staying where it stood (a tie-break) ...
-STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a penalised part's 0.25: never a part)
+STAY_TOTAL = 0.2        # ... all the freed parts together at most this (below a part)
 
 
 def backoff_hold(P, B, C, others, X, culprit):
-    """Issue 232 (neighbours), [caps] backoff_free: which of the placed parts `others` a back-off round's placing model holds. "none":
-    all of them (as before: the banned part only gets a position its held neighbours leave); "near": those farther than
-    backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move. ->
-    (held, free), both candidate lists in the order of `others`."""
-    if P.caps.get("backoff_free", "none") != "near":
-        return list(others), []
+    """Issue 232 (neighbours): which of the placed parts `others` a back-off round's placing model holds: those farther than
+    backoff_radius ball pitches from the lost ball X and from every culprit's centre, the nearer ones free to move (issue 259: holding
+    them all, [caps] backoff_free = "none", went: K326). -> (held, free), both candidate lists in the order of `others`."""
     reach = P.caps.get("backoff_radius", BACKOFF_RADIUS) * min(B.px, B.py) + 1e-9
     b = B.balls[X]
     at = [B.xy(b.c, b.r)] + [tuple(C.cands[k]["centre"]) for k in culprit]
@@ -7658,9 +7311,9 @@ def backoff_hold(P, B, C, others, X, culprit):
     return [k for k in others if not near(k)], [k for k in others if near(k)]
 
 
-def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local):
-    """Issue 232 (neighbours): a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban or the penalty. With
-    [caps] backoff_free = "near" the parts backoff_hold frees may move (each earns STAY_GAIN for staying, all together
+def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit):
+    """Issue 232 (neighbours): a back-off round's placing model (min(t_cap, ROUND_TIME)) after the ban: the parts backoff_hold
+    frees may move (each earns STAY_GAIN for staying, all together
     at most STAY_TOTAL: the count decides, the tie keeps them); a solve that is not proven or places fewer than the parts
     held is followed by the one with every other part held (as before), the better kept (parts first, then the
     candidates' cost). -> placed, pinfo, None (nothing freed: the solve as before) or {"free", "held", "placed",
@@ -7668,12 +7321,12 @@ def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culp
     lim = min(t_cap, ROUND_TIME)
     hold, free = backoff_hold(P, B, C, others, X, culprit)
     if not free:
-        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=True)
         return placed2, pinfo2, None
     t_ = time.time()
     C._stay = {k: min(STAY_GAIN, STAY_TOTAL / len(free)) for k in free}
     try:
-        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=hold, quick=local)
+        placed2, pinfo2 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=hold, quick=True)
     finally:
         C._stay = None
     got = lambda pi: list(pi.get("caps", [])) if "objective" in pi else None
@@ -7682,7 +7335,7 @@ def _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culp
     rec = {"free": len(free), "held": len(hold), "placed": key(n2)[0], "status": pinfo2.get("status")}
     kept = "near" if n2 is not None else None
     if n2 is None or pinfo2.get("status") != 0 or len(n2) < len(others):
-        placed1, pinfo1 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=local)
+        placed1, pinfo1 = place(P, B, share, lim, C, banned, keep=(placed0, pinfo0), fix=others, quick=True)
         n1 = got(pinfo1)
         rec["all_held"] = key(n1)[0]
         if n1 is not None and key(n1) > key(n2):
@@ -7722,9 +7375,8 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     the required low-priority balls out (counted on each one's high-priority balls) and the parts are each no fewer. -> as _caps_path,
     its record with "diagonal": {"kept": "straight" | "diagonal", "straight", "diagonal": {"high", "low",
     "parts", "seconds"}, "refs": the diagonal result's parts turned by 45 degrees}."""
-    local = P.caps["backoff"] == "local"
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
-    glim = min(limit, LOW_TIME * data.cap_time(P, limit)) if local else limit
+    glim = min(limit, LOW_TIME * data.cap_time(P, limit))
     runs = []
     for straight in (True, False):
         t_ = now(P)
@@ -7735,7 +7387,7 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             C.diag_only = {t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"])}
             if not C.diag_only:                              # every part placed straight: nothing to turn
                 break
-        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, local=local, warm=warm)
+        res = _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t_ if runs else t0, warm=warm)
         placed, pinfo, plan, raw_c, counted, rec = res
         B.cap_fix = cap_fix(C, rec["chosen"])
         g = _low_count(P, B, share, glim, placed, plan, raw_c or {}, (counted or {}).get("ties", [])) if getattr(B, "_lows", None) else set()
@@ -7758,8 +7410,8 @@ def _caps_diag(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     return res
 
 
-def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local=False, warm=()):
-    """Issue 186, [caps] backoff = "path": as _caps, but each round takes the first ball that the count with the
+def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, warm=()):
+    """Issue 186, the "local" back-off: each round takes the first ball that the count with the
     capacitors leaves (then, the high-priority balls all out, the first low-priority ball the low-priority level leaves), finds its
     culprit (_culprit), bans only that candidate (or those few) and solves the placing model again with every other
     placed capacitor held (a part whose candidates are all banned is not placed: "ball", the positions banned listed).
@@ -7770,7 +7422,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     base = {n for n in want if is_out(base_raw, n)}
     lows = list(getattr(B, "_lows", []))
     plan0 = {"cover": set(pinfo0["cover"]), "target": dict(pinfo0["vias"])} if "cover" in pinfo0 else None
-    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
+    glim = min(limit, LOW_TIME * t_cap)                      # issue 186: the low-priority counts
     gsite, graw = {}, {}
     B._low_stats = []                                      # issue 232 round 3: the count before the parts gets the full
     gbase = _low_count(P, B, share, limit, placed0, plan0, base_raw, base_info.get("ties", []), gsite, graw, stage="before") if lows else set()
@@ -7802,18 +7454,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     B._pre_parts = {"high": set(base), "low": set(gbase)}  # issue 232 (K323): what the parts may not cost (_pair_guard)
     keep_exit = _pinned_exits(B, C, base_raw)
     banned = set(keep_exit)
-    first = _first_fix(B, C, getattr(B, "_parts_first", None))      # issue 204: [caps] first, the parts placed before
-    C._keep = set(first or ())                                      # the lanes: each earns KEEP_BONUS more in the count
     _dump(B, "place", share=share, t_cap=t_cap, banned=banned, placed0=placed0, pinfo0=pinfo0, warm=warm, base_raw=base_raw,
-          want=list(want), base_info=base_info, limit=limit, local=local, lows=lows, gbase=gbase, gstat0=gstat0,
-          via_need=via_need, keep_exit=keep_exit, first=first)
+          want=list(want), base_info=base_info, limit=limit, lows=lows, gbase=gbase, gstat0=gstat0,
+          via_need=via_need, keep_exit=keep_exit)
     lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
     placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
-    if first is not None:
-        ch_ = set(pinfo.get("caps", []))
-        B._parts_kept = {"first": len(B._parts_first), "room": len(first), "kept": len(ch_ & set(first)), "now": len(ch_)}
-        _say("parts first: %s" % B._parts_kept)
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
     if "objective" in pinfo and not P.caps["gap"]:
@@ -7824,7 +7470,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         (placed, pinfo, plan, chosen, held), B._one_more = _one_more(
             P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held), lane_pre)
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
-    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, local=local, base=base, lows=lows,
+    st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
     _dump(B, "rounds", share=share, limit=limit, placed0=placed0, pinfo0=pinfo0, cands=len(C.cands), **st)     # replays
@@ -7858,6 +7504,36 @@ def _lane_put(B, snap, keep=None):
             old_.clear()
             old_.update(new_)
             setattr(B, attr_, old_)
+
+
+def one_more_record(rows):
+    """Issue 259: _one_more's rows (B._one_more) for the product's capacitors.one_more: {"radii": the radii asked (ball
+    pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
+    questions gained (added less removed), "added": the refs they added, "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
+    kept, why ("kept", "no solution", "not proven", "left": balls it lost), added, removed, high_left, low_left,
+    seconds}]}."""
+    asked, radii, gained, added = [], [], 0, []
+    for r in rows or ():
+        if r["R"] not in radii:
+            radii.append(r["R"])
+        if r.get("parts") is None or "proven" not in r:
+            why = "no solution"
+        elif not r["proven"]:
+            why = "not proven"
+        elif r.get("high_left") or r.get("low_left"):
+            why = "left"
+        else:
+            why = "kept"
+        a = {"R": r["R"], "round": r["round"], "free": r["free"], "parts": r.get("parts"), "status": r.get("status"),
+             "kept": why == "kept", "why": why, "seconds": r.get("seconds")}
+        for k in ("added", "removed", "high_left", "low_left"):
+            if k in r:
+                a[k] = list(r[k])
+        if why == "kept":
+            gained += len(r.get("added") or ()) - len(r.get("removed") or ())
+            added += list(r.get("added") or ())
+        asked.append(a)
+    return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "added": added, "asked": asked}
 
 
 def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
@@ -8011,21 +7687,21 @@ def _take(placed_, pinfo_, fallback):
 def _lane_give_seconds(P, B):
     """Issue 249 (fix 1): with lanes = "choose" the seconds (nominal with limit = "nodes") the lanes' give-way counts have
     spent so far: they have their own budgets (LANE_GIVE_HIGH, LANE_GIVE_LOW) and the parts' back-off rounds leave them
-    out of theirs (LOCAL_BUDGET / BACKOFF_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
+    out of theirs (LOCAL_BUDGET; on a full run's dump four low-priority balls at about 225 s each used
     that up and no parts round ran). Otherwise 0 (as before)."""
     if P.solve.get("lanes") != "choose":
         return 0.0
     return sum(B.__dict__.get(k_, {}).get("seconds", 0.0) for k_ in ("_lane_gave", "_lane_gave_low"))
 
 
-def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, local, base, lows, gbase, gstat0,
+def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info, t0, base, lows, gbase, gstat0,
                via_need, keep_exit, placed, pinfo, plan, chosen, held, first, pre, pre_steps, widened):
     """_caps_path's back-off rounds, the parts that give way and the record, from the first placing model's result on
     (split off where the dump "rounds" stands, issue 232 neighbours: a replay starts here with C built again and the
     widened types widened again). -> as _caps_path."""
     is_out = lambda r, n: bool((r or {}).get(n, {}).get("layer") or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
     t_cap = data.cap_time(P, limit)
-    glim = min(limit, LOW_TIME * t_cap) if local else limit      # issue 186: the low-priority counts
+    glim = min(limit, LOW_TIME * t_cap)                      # issue 186: the low-priority counts
     take = _take
     banned, ban_for, given, rounds = set(keep_exit), {}, {}, []
     seen, blame = collections.Counter(), {}                  # (ball, type) culprits so far; ball -> the last culprit type
@@ -8034,7 +7710,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     dropped = {}                                             # issue 220: type -> the balls a part of it was banned for
     # issue 228: the "local" back-off's budget is its own rounds' time, from here: counted from t0 it included the first
     # placing model (240 s of 360 on the RK3568 copy, issue 226 r2), and a lost ball's part then gave way untried
-    t_b = now(P) if local else t0                            # (issue 245: now(), t0 from _caps: nominal with "nodes")
+    t_b = now(P)                                         # (issue 245: now(), t0 from _caps: nominal with "nodes")
     l_b = _lane_give_seconds(P, B)                           # issue 249 (fix 1)
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
@@ -8069,7 +7745,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         # released, and the low-priority level chooses them)
         X = lost[0] if lost else (glost[0] if glost else None)
         spent = now(P) - t_b - (_lane_give_seconds(P, B) - l_b)
-        if X is None or rnd == P.caps["rounds"] or spent >= (LOCAL_BUDGET * t_cap if local else BACKOFF_BUDGET):
+        if X is None or rnd == P.caps["rounds"] or spent >= LOCAL_BUDGET * t_cap:
             if X is not None and rnd < P.caps["rounds"]:
                 row["budget"] = True                         # out of time: the nearest parts give way below
                 _trace("clock back-off: %.0f s spent at round %d" % (spent, rnd))
@@ -8089,31 +7765,6 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             row["nearest"] = True
         row.update(culprit=[refs.get(k) for k in culprit], banned=sorted(culprit))
         ban = set(culprit)
-        bx_ = B.balls[X]
-        if backoff_action(P, bx_, bool(lost), [(X, C.cands[k]["type"]) for k in culprit], seen) == "penalty":
-            # issue 232 round 3: a best-effort small supply's way out: its culprits pay BEST_EFFORT_PEN of a part in the
-            # count the first time (a required ball, a low-priority ball or a pair still bans); the same culprit type for the
-            # same ball again: the ban below (r4: eight rounds of penalties on the same three candidates, K321)
-            for k in culprit:
-                seen[X, C.cands[k]["type"]] += 1
-            pen = C.__dict__.setdefault("_pen", {})
-            r_ = base_raw.get(X) or {}
-            usable, closes = _usable(B, C, X, [k for k in chosen if k not in ban], r_.get("layer") == C.layer)
-            for k in culprit:                                # (r3: one candidate penalised, the part moved next to it and
-                for j in C.types[C.cands[k]["type"]]["cands"]:     # closed the ball again three rounds running): every
-                    if usable and all(closes(j, q) for q in usable):     # one of its type that closes all the sites
-                        ban.add(j)                           # the ball can still use
-            for k in ban:
-                pen[k] = BEST_EFFORT_PEN
-            row.update(banned=[], penalised=sorted(ban))
-            others = [k for k in chosen if k not in ban]
-            placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit, local)
-            placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, chosen, held))
-            if near is not None:                             # issue 232 neighbours: the parts near the ball were free to move
-                row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
-            row["after"] = len(chosen)
-            row["seconds"] = round(time.time() - t_r, 1)
-            continue
         r_ = base_raw.get(X) or {}
         rest = [k for k in chosen if k not in ban]
         usable, closes = _usable(B, C, X, rest, r_.get("layer") == C.layer)
@@ -8132,8 +7783,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
             ban_for.setdefault(k, X)
         others = [k for k in chosen if k not in ban]
         n_was = collections.Counter(C.cands[k]["type"] for k in chosen)
-        placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit,
-                                             local)          # "local": one count with the others held, nothing more
+        placed2, pinfo2, near = _round_place(P, B, share, t_cap, C, banned, placed0, pinfo0, others, X, culprit)
+        # ("local": one count with the others held, nothing more)
         placed, pinfo, plan, chosen, held = take(placed2, pinfo2, (placed, pinfo, plan, others, held))
         if near is not None:                                 # issue 232 neighbours: the parts near the ball were free to move
             row.update(near=near, moved=_moved(C, others, chosen) if near["kept"] else [])
@@ -8177,7 +7828,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     rec = {"baseline": {"out": len(base), "status": base_info["status"], "seconds": base_info["seconds"]}, "rounds": rounds,
            "chosen": sorted(chosen), "given": {str(k): n for k, n in sorted(given.items())}, "banned": len(banned),
            "ban_for": {str(k): n for k, n in sorted(ban_for.items())}, "held": sorted([list(s), net] for s, net in held),
-           "backoff": P.caps["backoff"], "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
+           "backoff": "local", "keep_exit": {str(k): n for k, n in sorted(keep_exit.items())},
            "dropped": {str(t): ns for t, ns in sorted(dropped.items()) if ns},
            "tried_type": {str(t): n for t, n in sorted(by_type.items())}}
     if lows:
@@ -8188,6 +7839,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         rec["low"] = {"unknown": True, "at": list(getattr(B, "_low_unknown_at", None) or [])}     # issue 251: where
     rec["bound"] = {"count": first.get("caps_bound", pre["count"]), "proven": bool(first.get("caps_proven")), "before_widening": pre}
     rec["tried"] = {}
+    if getattr(B, "_one_more", None) is not None:           # issue 259: [caps] one_more's questions, for the product
+        rec["one_more"] = one_more_record(B._one_more)
     rec["first_steps"] = pre_steps                           # issue 228 (the log only)
     if via_need is not None:
         rec["via_need"] = via_need
@@ -8250,41 +7903,6 @@ def _widen(P, B, share, t_cap, C, placed0, pinfo0, placed, pinfo, banned=frozens
 
 ALONE_BUDGET = 180.0    # issue 186: seconds of all the "alone" counts together
 MOVE_TRIES = 3          # issue 186: the other positions a part tries before it gives way to a ball
-
-
-def _move_cap(P, B, share, limit, t_cap, C, k, ball, chosen, banned, placed0, pinfo0, want, base, lost, is_out):
-    """Issue 186: before candidate k gives way to `ball`: the placing model again with every other chosen capacitor
-    fixed, k and its type's candidates within two pitches of the ball banned (and each position tried that did not
-    bring the ball back), up to MOVE_TRIES times; a try that has fewer balls short (none newly short) is kept. ->
-    {"ok", "tried", and with ok "placed", "pinfo", "plan", "chosen", "held", "raw", "counted"}."""
-    t_i = C.cands[k]["type"]
-    pitch = min(B.px, B.py)
-    bx, by = B.xy(B.balls[ball].c, B.balls[ball].r)
-    ban = set(banned) | {k} | {j for j in C.types[t_i]["cands"]
-                               if math.hypot(C.cands[j]["centre"][0] - bx, C.cands[j]["centre"][1] - by) <= 2 * pitch + 1e-9}
-    others = [j for j in chosen if j != k]
-    n_type = sum(1 for j in others if C.cands[j]["type"] == t_i)
-    tried = 0
-    for _ in range(MOVE_TRIES):
-        placed, pinfo = place(P, B, share, t_cap, C, ban, keep=(placed0, pinfo0), fix=others)
-        ch = pinfo.pop("caps")
-        held = pinfo.pop("_held")
-        if "objective" not in pinfo:
-            break
-        mine = [j for j in ch if C.cands[j]["type"] == t_i and j not in others]
-        if len(mine) + n_type <= n_type:                     # no other position of that type is left
-            break
-        tried += 1
-        plan = {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None
-        B.cap_fix = cap_fix(C, ch)
-        raw, counted = assign(P, B, share, set(placed), limit, True, plan)
-        short = base - {n for n in want if is_out(raw, n)}
-        if len(short) < len(lost) and short <= set(lost):
-            return {"ok": True, "tried": tried, "placed": placed, "pinfo": pinfo, "plan": plan, "chosen": ch, "held": held,
-                    "raw": raw, "counted": counted}
-        ban |= set(mine)
-    B.cap_fix = cap_fix(C, chosen)
-    return {"ok": False, "tried": tried}
 
 
 def _alone(P, B, share, t_cap, C, chosen, banned, placed0, pinfo0):

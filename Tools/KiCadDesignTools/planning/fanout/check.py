@@ -1276,18 +1276,17 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
                                                     "net": cu.vias[site_via[q][0]][0]})
     plan_notes = []
     if "plan" in more:
-        drawn_ = (getattr(P, "geometry", None) or {}).get("fill") == "last"
-        fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c, fill_idx=fill_idx if drawn_ else None)
-        if drawn_:                                           # issue 252: fill copper there is a note, not a failure
-            plan_notes = [x for x in fail["plan"] if x.get("fill")]
-            fail["plan"] = [x for x in fail["plan"] if not x.get("fill")]
+        fail["plan"] = plan_item(B, cu, plan, at, site_via, w, s, h2c, fill_idx=fill_idx)
+        # issue 252: fill copper there is a note, not a failure
+        plan_notes = [x for x in fail["plan"] if x.get("fill")]
+        fail["plan"] = [x for x in fail["plan"] if not x.get("fill")]
     fill_res = None
     if "fill" in more:                                           # issue 187
         if plan is None:
             raise data.FanError("%s: fill: the check holds the board against the vias the assignment filled in "
                                 "(fan_assign.json, or --assign FILE)" % B.ref)
         fail["fill"], fill_res = fill_item(B, b, cu, plan, at, site_via, fill_at, fill_idx, rect,
-                                           drawn=(getattr(P, "geometry", None) or {}).get("fill") == "last")
+                                           drawn=True)    # (issue 259: [geometry] fill = "last" always)
     power_res = None
     if "neck" in more:                                           # issue 196: the supplies' widest way out
         from Tools.KiCadDesignTools.planning.fanout import neck

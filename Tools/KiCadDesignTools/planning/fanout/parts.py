@@ -177,8 +177,9 @@ def options(P):
             "nudge": cp.get("nudge"), "cands_max": cp.get("cands_max") or CANDS_MAX,
             "grounds_max": cp.get("grounds_max") or GROUNDS_MAX, "rounds_max": cp.get("rounds_max") or ROUNDS_MAX, "weights": w,
             "diagonal_sites": cp.get("diagonal_sites") is not False, "_pareto": cp.get("_pareto", 2),
-            "ground_sectors": cp.get("ground_sectors") is not False,
-            "diag_any": cp.get("diagonal_sites") != "diagonal"}       # round 3: 45 degrees wherever both pads reach
+            # issue 259: the round-2 ways went (round 3 always: the ground sites per 45 degree sector, 45 degrees wherever
+            # both pads reach); the two fields stay constant in the product's capacitors.two_step.options
+            "ground_sectors": True, "diag_any": True}
 
 
 def _vreach(cx, cy, box0, s, via_r):
@@ -231,7 +232,6 @@ def enumerate_type(ctx):
 
     for theta in sorted(ctx["shapes"]):
         rp0, gp0, _ = ctx["shapes"][theta]
-        is_diag = theta % 90 != 0
         span = lambda b, R: max(abs(b.u[0]) * b.hu + abs(b.v[0]) * b.hv, abs(b.u[1]) * b.hu + abs(b.v[1]) * b.hv) + R + via_r
         ext = span(rp0, R_s)
         n = int(math.ceil(ext / c)) + 1
@@ -265,10 +265,6 @@ def enumerate_type(ctx):
                 if S2 not in gxy or S2 == S:
                     continue
                 g = gxy[S2]
-                if is_diag and not ctx["opts"]["diag_any"]:  # 45 degrees only for two sites diagonal to each other
-                    ax, ay = abs(g[0] - s[0]), abs(g[1] - s[1])
-                    if ax < 1e-6 or abs(ax - ay) > 1e-6:
-                        continue
                 dgr, glu, glv = _vreach(ox, oy, gp0, g, via_r)
                 dg = np.maximum(dgr - via_r, 0.0)
                 okg = dg <= R_g + 1e-9
@@ -337,7 +333,7 @@ def enumerate_type(ctx):
             best[r[4]] = min(best.get(r[4], 1e18), r[0])
         order_g = sorted(best, key=lambda g: (best[g], g))
         keep_g = set()
-        if S in site_xy and ctx["opts"].get("ground_sectors", True):     # issue 232 round 3: per direction sector (8)
+        if S in site_xy:                                     # issue 232 round 3: per direction sector (8)
             s = site_xy[S]                                   # round the supply site its cheapest ground site first
             seen = set()
             for g in order_g:

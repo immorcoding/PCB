@@ -29,7 +29,9 @@ whose two paths would part round a corner of the array is given a flow of its ow
 line groups that cross change tails where both groups may leave by the other's side; what is left is listed
 (`crossings`) and not drawn by the geometry step. Product: fan_assign.json (format: product.py; coordinates
 relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
-intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit.
+intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit, nor
+is fan_assign.progress.log (issue 259: the worker's progress lines as it printed them, written on success and on failure;
+in .gitignore).
 
 Since issue 153 the plane nets may follow Rockchip's guide instead of one via per ball (`[[bga.<ref>.plane]]`:
 ratio, balls per via, ties within reach), a power channel may be soft (`mode = "avoid"`), sites may be reserved for
@@ -84,8 +86,12 @@ def solver_python():
     raise data.FanError("no Python with scipy for the solver (set PCB_SOLVER_PY)")
 
 
+PROGRESS = "fan_assign.progress.log"   # issue 259: the worker's merged stdout / stderr (times, solver lines; .gitignore)
+
+
 def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
-    """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out`."""
+    """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out` (and
+    fan_assign.progress.log, also when the worker fails)."""
     P = data.load(board_dir, fan)
     if not quiet:                                            # issue 222: the pairs found, with their classes
         for ref, B in P.bgas.items():
@@ -114,10 +120,12 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                       + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
                       + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the low-priority second solve
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))
-                      # issue 241: least_at_limit = "use" runs every low-priority level's cost solve (and its check)
-                      + (8 * (limit + 60.0 + 120.0) if P.solve["least_at_limit"] == "use" else 0.0)
+                      # issue 241: every low-priority level's cost solve runs (and its check)
+                      + 8 * (limit + 60.0 + 120.0)
                       * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
+        with open(os.path.join(out, PROGRESS), "w", encoding="utf-8", newline="\n") as f:     # issue 259: the progress
+            f.write(said.replace("\r\n", "\n"))           # lines kept, on success and on failure (not for commit)
         if r.returncode != 0:
             if r.returncode == 2:
                 raise data.FanError(said.strip().replace("fan.toml: ", "", 1))

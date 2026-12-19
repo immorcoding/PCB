@@ -191,7 +191,6 @@ def blocks(P, B, entries, where):
     the net inside it (model.py), no other net's track on that layer through it."""
     from Tools.KiCadDesignTools.planning.fanout import data, outline
     out, new, pads = [], [], []
-    B.neck_by = P.solve.get("neck_by", "via")               # issue 204
     cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     for bl in entries:
         net = data._need(bl, "net", where + " block")
@@ -811,15 +810,15 @@ def pinches(B):
                 for s in judged:
                     if s != t and F.via_value(B.via_xy(s), rpad, best_t)[0] < nk - 1e-9:
                         out.setdefault((net, s), []).append(t)
-    if getattr(B, "neck_by", "via") == "ball":               # issue 204: kept apart only where a ball has nothing else
-        out = {key: [t for t in ts if not _rescued(B, key[0], key[1], t)] for key, ts in out.items()}
-        out = {key: ts for key, ts in out.items() if ts}
+    # issue 204 (by ball; issue 259: the only way): kept apart only where a ball has nothing else
+    out = {key: [t for t in ts if not _rescued(B, key[0], key[1], t)] for key, ts in out.items()}
+    out = {key: ts for key, ts in out.items() if ts}
     B._pinches = out
     return out
 
 
 def _rescued(B, net, s, t):
-    """Issue 204, neck_by = "ball": every ball of `net` that may take site s shares another corner site (neither s nor t)
+    """Issue 204 (judged by ball): every ball of `net` that may take site s shares another corner site (neither s nor t)
     with a ball of its net, through which the pad layer joins it to that ball's via (the guard judges the rest)."""
     mine = [b for b in B.balls.values() if b.net == net]
     users = [b for b in mine if tuple(s) in {tuple(q) for q in b.sites}]
@@ -856,10 +855,9 @@ def apply(P, prod):
                     at.setdefault(tuple(d["via"]["site"]), []).append(n)
             vias = [(B.via_xy(s), B.balls[ns[0]].net, R, "%s %s" % (B.balls[ns[0]].net, "+".join(ns))) for s, ns in sorted(at.items())]
         vias += [(tuple(v["pos"]), v["net"], R, "%s fill %s" % (v["net"], v["site"])) for v in (D.get("fill") or {}).get("vias", [])]
-        groups = None
-        if getattr(B, "neck_by", "via") == "ball":           # issue 204: the count per ball too
-            vsn = {tuple(v["site"]): v["net"] for v in list(D.get("vias", [])) + list((D.get("fill") or {}).get("vias", []))}
-            groups = ball_groups(B, vsn, {n: tuple(d["via"]["site"]) for n, d in D["balls"].items() if d.get("via")})
+        # issue 204: the count per ball too
+        vsn = {tuple(v["site"]): v["net"] for v in list(D.get("vias", [])) + list((D.get("fill") or {}).get("vias", []))}
+        groups = ball_groups(B, vsn, {n: tuple(d["via"]["site"]) for n, d in D["balls"].items() if d.get("via")})
         D["power"] = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=product_tracks(B, D), groups=groups)
     return prod
 
@@ -898,22 +896,16 @@ def geometry_item(B, via_at, plan_via, G, problem, segs=(), plan_lines=()):
     vias = [((v["pos"][0] / G, v["pos"][1] / G), v["net"], R, "%s %s" % (v["net"], "+".join(v["balls"]) or list(q)))
             for q, v in sorted(via_at.items())]
     vias += [((pos[0] / G, pos[1] / G), None, R, "plan-only ball %s" % g) for q, (pos, g) in sorted(plan_via.items()) if q not in via_at]
-    groups = None
-    if getattr(B, "neck_by", "via") == "ball":               # issue 204: judged per ball
-        vsn = {q: None for q in plan_via}
-        vsn.update({q: v["net"] for q, v in via_at.items()})
-        groups = ball_groups(B, vsn, {n: q for q, v in via_at.items() for n in v["balls"]})
+    vsn = {q: None for q in plan_via}                        # issue 204: judged per ball
+    vsn.update({q: v["net"] for q, v in via_at.items()})
+    groups = ball_groups(B, vsn, {n: q for q, v in via_at.items() for n in v["balls"]})
     recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks, groups=groups)
     for r in recs:
-        if groups is not None and r.get("ball_below"):     # issue 204
+        if r.get("ball_below"):                              # issue 204
             problem("neck", "%s %s: %d of its balls have no way out of %g mm through any via they reach; least %s at %s "
                             "(%s), between %s" % (r["layer"], r["net"], len(r["ball_below"]), r["neck"], r["ball_least"], r["ball"],
                                                   r["ball_at"], " / ".join(r["ball_between"])),
                     r["layer"], None if r["ball_at"] is None else (r["ball_at"][0] * G, r["ball_at"][1] * G), [])
-        elif groups is None and r["below"]:
-            problem("neck", "%s %s: %d of %d vias have no way out of %g mm; least %s at %s (%s), between %s" % (
-                r["layer"], r["net"], len(r["below"]), r["vias"], r["neck"], r["least"], r["via"], r["at"], " / ".join(r["between"])),
-                r["layer"], None if r["at"] is None else (r["at"][0] * G, r["at"][1] * G), [])
         if r["tracks"]:                                      # issue 196 follow-up
             problem("neck", "%s %s: other nets' tracks in the block: %s" % (r["layer"], r["net"], ", ".join(r["tracks"])),
                     r["layer"], None, [])
@@ -947,7 +939,7 @@ def check_item(B, cu, C, plan, s, h2c):
     tracks = [track((a[0] - C[0], a[1] - C[1]), (e[0] - C[0], e[1] - C[1]), n, lay, w, s, "track of %s (%.4f, %.4f)" % (n, a[0], a[1]))
               for n, lay, a, e, w in cu.segs if tuple(a) != tuple(e)]
     groups = None
-    if getattr(B, "neck_by", "via") == "ball" and plan is not None:     # issue 204: judged per ball (the assignment's sites)
+    if plan is not None:                                     # issue 204: judged per ball (the assignment's sites)
         vsn = {tuple(v["site"]): v["net"] for v in plan.get("vias", [])}
         groups = ball_groups(B, vsn, {n: tuple(d["via"]["site"]) for n, d in plan.get("balls", {}).items() if d.get("via")})
     recs = judge(B, B.regions, B.necks, vias, B.rules["via"] / 2, tracks=tracks, groups=groups)

@@ -118,7 +118,6 @@ gap = 0.12
 FAN_BEHIND = """[solve]
 time = 60
 [caps]
-solve = "count"
 [bga.U1]
 layers = ["L1", "L4"]
 outward = false
@@ -191,7 +190,7 @@ def guard232(bad, info):
         return
     pair = ["B2", "B3"]
     o, a, f = y["once"], y["always"], y["off"]
-    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; ban %s; parts %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["ban"], y["parts"]))
+    info.append("guard232: once %s; always %s; stop %s; off %s; single %s; parts %s" % (o, a, (y["stop"] or "")[:80], f, y["single"], y["parts"]))
     same = bool(o["seen"]) and [list(s or []) for s in o["sites"]] == [list(s) for s in o["seen"][0][:2]]
     if set(pair) & set(o["lost"]) or o["guard"] or not any(r_.get("kept") for r_ in o["rounds"]) or not o["seen"] or same:
         bad.append("guard232 once: %s (want the pair out on other sites, a kept path round, no guard)" % o)
@@ -201,14 +200,11 @@ def guard232(bad, info):
         bad.append("guard232 stop: %s (want the assign step stopped naming the pair and K323)" % y["stop"])
     if not set(pair) <= set(f["lost"]) or not f["guard"] or f["rounds"]:
         bad.append("guard232 off: %s (want the pair lost, listed, no path round)" % f)
-    s_, b_ = y["single"], y["ban"]
+    s_ = y["single"]
     first = lambda r_: [list(x) if isinstance(x, list) else x for x in r_["seen"][0]] if r_["seen"] else None
     now = lambda r_: [list(x) if x else None for x in r_["sites"]] + [r_["layers"][0]]
-    if "D3" in s_["lost"] or not any(r_.get("windows") for r_ in s_["rounds"]) or not any(r_.get("banned") for r_ in s_["rounds"]) \
-            or now(s_) == first(s_):
-        bad.append("guard232 single: %s (want SX out on another choice after a window round and a ban round)" % s_)
-    if set(pair) & set(b_["lost"]) or not any(r_.get("kept") and r_.get("banned") for r_ in b_["rounds"]):
-        bad.append("guard232 ban: %s (want the pair out after a ban round)" % b_)
+    if "D3" in s_["lost"] or not any(r_.get("banned") for r_ in s_["rounds"]) or now(s_) == first(s_):
+        bad.append("guard232 single: %s (want SX out on another choice after a ban round)" % s_)
     g_ = y["parts"]
     gave = [r_.get("parts_gave") for r_ in g_["rounds"] if r_.get("parts_gave")]
     if "D3" in g_["lost"] or g_["guard"] or not gave or "C1" not in str(gave) or (g_["layers"] or [None])[0] in (None, "L1") \
@@ -242,20 +238,15 @@ def _solver_json(mod, bad, name):
 
 
 def nodes246(bad, info):
-    """Issue 246 (K340): nodes246.py, [solve] unit_nodes on the array of `behind` without its part. Expected: off (key
-    absent, no path rounds): SX (D6) lost by the paths after a `block` although the level had it out; rounds (key
-    absent): the same loss in the first paths, a path round, SX out; hard: SX out by a via, seven units, the first paths
-    lose nothing, nothing lost after a `block`, no path round."""
+    """Issue 246 (K340): nodes246.py, the levels' rule for a pair unit's lone way (always since issue 259) on the array
+    of `behind` without its part. Expected: SX out by a via, seven units, the first paths lose nothing, nothing lost
+    after a `block`, no path round."""
     y = _solver_json("Tools.KiCadDesignTools.tests.fanout_pairs.nodes246", bad, "nodes246")
     if y is None:
         return
-    o, r, h = y["off"], y["rounds"], y["hard"]
-    info.append("nodes246: off %s; rounds %s; hard %s" % (o, r, h))
+    h = y["hard"]
+    info.append("nodes246: hard %s" % h)
     after = lambda x: sorted({n for c in x["first"][1:] for n in c["lost"]})
-    if "D6" not in o["lost"] or "D6" not in after(o) or o["rounds"]:
-        bad.append("nodes246 off: %s (want D6 lost by the paths after a block)" % o)
-    if "D6" in r["lost"] or "D6" not in after(r) or not r["rounds"]:
-        bad.append("nodes246 rounds: %s (want D6 lost after a block in the first paths, out after a path round)" % r)
     if h["lost"] or (h["first"] and h["first"][0]["lost"]) or after(h) or h["rounds"] or h["units"] != 7 \
             or not h["sx"]["site"] or h["sx"]["layer"] != "L4":
         bad.append("nodes246 hard: %s (want D6 out by a via at once, 7 units, nothing lost in the paths)" % h)
@@ -275,6 +266,9 @@ def main():
         G = gp["bga"]["U1"]
         if code != 0 or problems:
             bad.append("assign exit %d %s" % (code, problems[:3]))
+        prog = os.path.join(d, "fan_assign.progress.log")       # issue 259: the worker's progress lines kept
+        if not os.path.isfile(prog) or not open(prog, encoding="utf-8").read().strip():
+            bad.append("no fan_assign.progress.log beside the products")
         if gc != 0 or G["problems"]:
             bad.append("geometry exit %d %s" % (gc, [p["text"] for p in G["problems"]][:4]))
         pr = {r["pair"]: r for r in U["pairs"]}
