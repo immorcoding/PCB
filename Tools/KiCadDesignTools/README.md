@@ -334,6 +334,20 @@ but those near the short types' candidates (4, 7, 10 pitches), one part more, co
 the strict count; kept only when no ball is lost (`_one_more`). J3: 63 -> 64 with no ball lost (without the corner
 rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
+Issue 268 (two defects of run J9; K360). More vias: one rule, `data.Ball.may_more(site)` (a drawn ball with a net,
+not nc, low or plan_only; the site one of its corners and one it may use), read by the models (`model._more_track`,
+`_policy`'s more dog-bones), by `model.more_vias_of` and by the product's check, so a via-only ball (J9: NPOR_U's AH27,
+two parts on two of its corners) may carry a more via; the check counts every listed more via, one it reports too
+(no second "totals" finding). The main model takes the fewest more vias among solutions of equal cost
+(`model._more_tie`: all of them together `MORE_TIE` = 1e-3 [cost] units, not in a counting solve), so a ball's own via
+stands on a part's site when it can. A yielding pad block's own pads are need points in the placing side's joint
+check (`caps._yield_pairs`): a candidate of the block's net whose pad stands on the block and bites nothing
+(`C._yown`; joined on the uncut block) is judged with every single cutter of that block and with every pair of
+cutters that passes but leaves a neck under YIELD_WIDTH (`YieldBlock.neck`: a component of the uncut core now in two;
+`C._yneck`), and where its pad is cut off a no-good row over the two or three candidates (`C.nogood` holds triples
+too, at most two of them placed; `capacitors.yield_pairs` "own" and "triples"). J9's dump (placing model built, not
+solved): 21 rows of two and 34 of three more (622 + 55 in the model), caps.build 92 -> 90 s, the model 15.0 -> 14.7 s,
+J9's C46 + C101 + C45 now a row. Benchmarks fanout_more (`via`), fanout_blocks (`own_three.py`).
 Issue 241 (since issue 259 always, `[solve] least_at_limit` refused): the low-priority level's cost solve
 (`least`: the count fixed, the fewest low-priority vias, then `[cost] ring` / `layer`) takes effect on a board where it
 never ends proven. A solution found by its time limit, or within `[solve] least_gap` (a relative gap), is used once the

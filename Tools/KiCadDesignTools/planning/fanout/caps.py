@@ -774,6 +774,8 @@ def build(P, B):
     C.nogood = set()                                         # issue 220 (B): pairs of candidates that cut a yielding block
     C._ygone = {}                                            # together: (j, k); net -> {candidate: (gone, grown)}
     C._ysite = {}                                            # net -> {site: (gone, grown)} of another net's via there
+    C._yown, C._yneck = {}, {}                               # issue 268: net -> {own pad's candidate: [Box]}, [(j, k)];
+                                                             # C.nogood then holds triples (j, k, own) too
     C.yield_pairs = {"pairs": 0, "sites": 0, "seconds": 0.0}
     for net, yb in sorted(C.yields.items()):
         C._ygone[net] = {}
@@ -1514,9 +1516,44 @@ class YieldBlock:
     def joined(self, gone, own=()):
         """Issue 220: the block's vias (`need`) still one piece at YIELD_WIDTH with the core cells `gone` taken (issue
         252: and the own pads `own` [Box] on it, as yield_report joins them)."""
-        from scipy import ndimage
-        lab, _ = ndimage.label(self.core & ~gone)
+        lab, _ = self.label(gone)
         return self._all_joined(lab, self._groups(self.need, own))     # issue 229: piece by piece
+
+    def label(self, gone):
+        """Issue 268: the core with the cells `gone` taken, labelled: (lab, number of components)."""
+        from scipy import ndimage
+        return ndimage.label(self.core & ~gone)
+
+    def neck(self, lab, n):
+        """Issue 268: does the cut core (label's result) leave a neck under YIELD_WIDTH anywhere, that is, is one of the
+        uncut core's components now in two or more (more components than the uncut ones it still meets)?"""
+        import numpy as np
+        if not hasattr(self, "_clab"):
+            from scipy import ndimage
+            self._clab = ndimage.label(self.core)[0]
+        m = lab > 0
+        return bool(m.any()) and n > len(np.unique(self._clab[m]))
+
+    def common(self, lab, boxes=()):
+        """Issue 268: per piece of the block the components of `lab` that its `need` vias and the pads `boxes` [Box]
+        all touch (an empty set: they are not joined there)."""
+        out = {}
+        for pc, its in self._groups(self.need, boxes).items():
+            comps = [self._touch(lab, p, r) for p, r in its]
+            out[pc] = set.intersection(*comps) if comps and all(comps) else set()
+        return out
+
+    def pads_joined(self, lab, base, boxes):
+        """Issue 268: the pads `boxes` [Box] joined to what `base` (common) joins in their piece, as _all_joined would
+        judge them all together."""
+        acc = {}
+        for b in boxes:
+            pc = self.piece(b.c)
+            t = self._touch(lab, b.c, max(b.hu, b.hv))
+            acc[pc] = (acc[pc] if pc in acc else base[pc] if pc in base else t) & t
+            if not acc[pc]:
+                return False
+        return True
 
     def judge(self, shapes, own=(), items=None):
         """The block cut back round the copper shapes (of other nets) by the clearance: (all of `items` (default: the
@@ -1600,31 +1637,73 @@ def _yield_pairs(C, n0, keep):
     piece at YIELD_WIDTH together become a no-good pair (C.nogood, a row of the placing model); with a via site, that
     site is closed for every net but the block's in the candidate's forbid (the placing model and the main model keep
     them apart as for any closed site). Two bites that do not meet can cut only a block whose core has a hole: not
-    looked for (the product's yield report still judges everything together)."""
+    looked for (the product's yield report still judges everything together).
+    Issue 268 (J9: C46's ground pad and C101's VDDA_0V9 pad left VDD_NPU's block a 0.28 mm neck with C45's own pad behind
+    it): the pads of the block's own parts are need points too. Each candidate of the block's net whose pad stands on
+    it and that bites nothing (`C._yown`; one whose pad is not joined on the uncut block is left out) is judged with
+    every single cutter of that block and with every pair of them that passes but leaves a neck under YIELD_WIDTH
+    somewhere (YieldBlock.neck; `C._yneck`, kept for own pads appended later): where its pad is no longer joined, a
+    no-good row over the two or three candidates (C.nogood holds pairs and triples; at most len - 1 of them placed)."""
     t0 = time.time()
     for net, yb in sorted(C.yields.items()):
         mine = C._ygone[net]
-        new = []
+        owns = C._yown.setdefault(net, {})                  # issue 268: own pads that bite nothing -> [Box]
+        necks = C._yneck.setdefault(net, [])                # ... the pairs that pass with a neck
+        new, new_own = [], []
         for k in range(n0, len(C.cands)):
             r = C.cands[k]
             g = yb.gone(_shapes(r, net) + _own_vias(C, r, net, keep))
             if g is not None:
                 mine[k] = g
                 new.append(k)
-        fresh = set(new)
-        cells = {k: frozenset(C.cands[k]["cells"]) for k in mine}
+                continue
+            op = _own_pad(C, r, net)
+            if op and yb.judge([], op)[0]:
+                owns[k] = op
+                new_own.append(k)
+        fresh, fresh_own = set(new), set(new_own)
+        cells = {k: frozenset(C.cands[k]["cells"]) for k in list(mine) + list(owns)}
         gsite = lambda k: tuple(C.cands[k]["gnd"]["site"])
+        clash = lambda j, k: bool(cells[j] & cells[k]) and gsite(j) != gsite(k)
+
+        def own_rows(lab, ks, pads, only):
+            """issue 268: the own pads `only` judged with the cutters ks (cut core `lab`, the cutters' own pads)"""
+            base = yb.common(lab, pads)
+            for o in sorted(only):
+                if any(clash(o, k) for k in ks) or any((min(k, o), max(k, o)) in C.nogood for k in ks):
+                    continue                                 # never together, or a row of two holds them already
+                if not yb.pads_joined(lab, base, owns[o]):
+                    C.nogood.add(tuple(sorted(tuple(ks) + (o,))))
+                    C.yield_pairs["own" if len(ks) == 1 else "triples"] = \
+                        C.yield_pairs.get("own" if len(ks) == 1 else "triples", 0) + 1
+        if owns:                                             # issue 268: each single cutter with the own pads
+            for k in sorted(mine):
+                only = owns if k in fresh else fresh_own
+                if only:
+                    own_rows(yb.label(mine[k][0])[0], (k,), _own_pad(C, C.cands[k], net), only)
+            for j, k in list(necks):                         # the pairs with a neck kept before: the new own pads
+                if fresh_own:
+                    own_rows(yb.label(mine[j][0] | mine[k][0])[0], (j, k),
+                             _own_pad(C, C.cands[j], net) + _own_pad(C, C.cands[k], net), fresh_own)
         for k in new:
             gk, wk = mine[k]
             for j in sorted(mine):
                 if j == k or (j in fresh and j > k):         # each pair once
                     continue
-                if cells[j] & cells[k] and gsite(j) != gsite(k):
+                if clash(j, k):
                     continue                                 # never placed together anyway (their squares meet)
                 gj = mine[j][0]
-                if (wk & gj).any() and not yb.joined(gk | gj, _own_pad(C, C.cands[k], net) + _own_pad(C, C.cands[j], net)):
+                if not (wk & gj).any():
+                    continue
+                pads = _own_pad(C, C.cands[k], net) + _own_pad(C, C.cands[j], net)
+                lab, n_ = yb.label(gk | gj)
+                if not yb._all_joined(lab, yb._groups(yb.need, pads)):
                     C.nogood.add((min(j, k), max(j, k)))
                     C.yield_pairs["pairs"] += 1
+                elif yb.neck(lab, n_):                       # issue 268: passes, but with a neck: the own pads
+                    necks.append((min(j, k), max(j, k)))
+                    if owns:
+                        own_rows(lab, (min(j, k), max(j, k)), pads, owns)
             r = C.cands[k]
             for q, (gq, wq) in sorted(C._ysite[net].items()):
                 al = r["forbid"].get(q)

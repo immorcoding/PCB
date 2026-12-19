@@ -24,6 +24,9 @@ each through core.heavy, one at a time.
    Issue 252 (own_pad.py): the block's own part keeps its own pad joined to the block's vias in the placing side's
    checks: an own part whose other-net pad walls its own pad off is refused alone (caps._yield_cut), two other-net
    pads that do it together are refused as a pair (YieldBlock.joined with the own pad).
+   Issue 268 (own_three.py): J9's VDD_NPU block, C46 and C101 each pass alone and together on the vias but leave C45's
+   own pad (bites nothing) behind a 0.28 mm neck: caps._yield_pairs writes one row over the three (also with C45
+   appended after the two were judged), none with C46 at its J8 position; the yield report's judgement agrees.
 3. On a board (pcbnew, four copper layers): the blocks of part 1 (VA as an older product's rectangles, the others as
    pieces) and one cut rule area drawn by draw._pad_zones: zones per net VA 1, VB 2, VC 1 with one hole, VD 1, VE 1;
    KiCad's DRC with the zones refilled and saved: no zones_intersect; a second draw on the filled board (issue 215:
@@ -161,7 +164,21 @@ def yielding(root, bad):
             "pair": {"alone": [True, True], "meet": True, "vias": True, "own": False}}
     if op != want:
         bad.append("own pad: %s (want %s)" % (op if op else txt[-600:], want))
-    return "%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed; own pad (issue 252): cut off alone refused, a pair refused" % (
+    # issue 268: a third part's own pad behind two cutters' neck (J9's VDD_NPU block; own_three.py, the solver's Python)
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_blocks.own_three"],
+                  cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    txt = heavy.decode(r.stdout or b"")
+    try:
+        o3 = json.loads(txt.strip().splitlines()[-1])
+    except Exception:
+        o3 = None
+    row = [["C46", "C101", "C45"]]
+    want3 = {"j9": {"rows": row, "counts": {"pairs": 0, "sites": 0, "triples": 1}, "alone": {"C46": True, "C101": True}},
+             "later": row, "j8": [], "report": {"j9": False, "j8": True}}
+    if o3 != want3:
+        bad.append("own pad behind a neck (issue 268): %s (want %s)" % (o3 if o3 else txt[-600:], want3))
+    return ("%d piece, %.2f mm2, yield %.2f -> %.2f joined at %.2f, %d placed; own pad (issue 252): cut off alone refused, a pair "
+            "refused; J9's C46 + C101 + C45 (issue 268): one row of three (appended later too), none with J8's C46") % (
         res["two"][0], res["two"][1], res["two"][2], res["two"][3], res["two"][5], res["two"][6])
 
 
