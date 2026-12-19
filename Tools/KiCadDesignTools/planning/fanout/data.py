@@ -864,8 +864,10 @@ TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a 
 EXIT_STEP = 0.05      # issue 178: mm, exit_width falls back by this much at a time down to width
 REF_SMALL = ("in_field", "exit", "share", "edge04")    # issue 178: [reference.<ref>] small = {...} (issue 188: the last two)
 # issue 228 round 4 (user, 2026-12-11): a track's shortest segment is MIN_SEG_K x its width (the rule values'
-# min_seg_k, routing.busroute.profile; this where a geometry file predates the key)
-MIN_SEG_K = 1.0
+# min_seg_k, routing.busroute.profile; this where a geometry file predates the key). Issue 266: the profile's default
+# (0.7), not a number of its own: a board's own is its place.toml [rule_areas] min_seg_k, which bga_dump writes
+from Tools.KiCadDesignTools.routing.busroute.profile import Profile as _Profile
+MIN_SEG_K = _Profile.min_seg_k
 SMALL = {"thin": [0.18, 0.15, 0.13], "settle": 0.3, "exit_from": 3.0, "beside": 0.1}   # issue 188: a [[track]] entry's defaults
                                     # with small_first (the official boards'; thin below the area's narrowest and beside below
                                     # its clearance are left out / raised to it when not written)

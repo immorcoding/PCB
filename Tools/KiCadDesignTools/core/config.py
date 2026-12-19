@@ -279,6 +279,24 @@ class Board:
         self._placement = out
         return out
 
+    def min_seg_k(self):
+        """Issue 266: place.toml [rule_areas] min_seg_k (the board's place.toml or, for a core block's areas, its
+        core/place.toml; both and different is an error): inside the rule areas a track's shortest segment is this x
+        its width. None when neither gives it (the profile's default, routing.busroute.profile.Profile.min_seg_k)."""
+        vals = []
+        for where, d in (("place.toml", self.datafile("place.toml")),) + (((os.path.join(CORE, "place.toml"), self.core.datafile("place.toml")),) if self.core is not None else ()):
+            k = (d.get("rule_areas") or {}).get("min_seg_k")
+            if k is None:
+                continue
+            if isinstance(k, bool) or not isinstance(k, (int, float)) or not k > 0:
+                raise ConfigError("%s: %s [rule_areas] min_seg_k = %r: a number above 0 (the shortest segment inside the rule "
+                                  "areas, k x the track's width; issue 266)" % (self.dir, where, k))
+            vals.append((where, float(k)))
+        if len({v for _, v in vals}) > 1:
+            raise ConfigError("%s: [rule_areas] min_seg_k given twice and different (%s): one of them" % (
+                self.dir, ", ".join("%s %g" % kv for kv in vals)))
+        return vals[0][1] if vals else None
+
     def rule_area_decls(self):
         """The rule areas' declarations ([rule_areas] areas of cfg.placement(): name, ref, label, no_pour, the in-area
         values), the core block's first."""
@@ -369,6 +387,11 @@ class Board:
                 if name in own:
                     bad.append("%s: no in-area rule of the rule file names it" % name)
                 continue
+            seg = pr.area_seg.get(name) or {}              # issue 266: bga_min_segment = min_seg_k x the widths
+            for k_, x_ in (("seg", pr.min_seg_k * v.w), ("seg_wide", pr.min_seg_k * v.w_max)):
+                if k_ in seg and abs(seg[k_] - round(x_, 6)) > 1e-6:
+                    bad.append("%s: shortest segment %s (%s) in the rule file, %g x %g = %s from min_seg_k" % (
+                        name, seg[k_], k_, pr.min_seg_k, v.w if k_ == "seg" else v.w_max, round(x_, 6)))
             for k, x in (("w", v.w), ("w_max", v.w_max), ("clr", v.clr), ("via", v.via)):
                 have, need = (tuple(got[k]), tuple(x)) if k == "via" else ((got[k],), (x,)) if k in got else ((), ())
                 if any(abs(p - q) > 1e-6 for p, q in zip(have, need)):

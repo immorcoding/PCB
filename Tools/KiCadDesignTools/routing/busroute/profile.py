@@ -69,6 +69,15 @@ def _config_error(text):
     return ConfigError(text)
 
 
+def min_seg_k_of(cfg):
+    """Issue 266: the board's shortest-segment factor inside its rule areas: place.toml [rule_areas] min_seg_k (the
+    board's, or its core block's core/place.toml; cfg.min_seg_k), else the profile's default Profile.min_seg_k. The one
+    source: Profile.from_project (bga_dump's geo.json rules.min_seg_k, the fan-out steps), make_project's
+    bga_min_segment rules and the rule fixture's cases."""
+    k = cfg.min_seg_k() if cfg is not None else None
+    return Profile.min_seg_k if k is None else k
+
+
 def area_rects(pcb_text):
     """{name: (x0, y0, x1, y1)} board-file mm of the named rule areas in a board file's text that allow tracks and
     vias (KiCad 10: `(zone ... (name "X") ... (keepout (tracks allowed) (vias allowed) ...) ... (polygon (pts ...)))`
@@ -94,8 +103,11 @@ class Profile:
     pth_hole_hole = 0.254     # plated pad hole edge to hole edge (the rule file's Through-hole rule, else hole_hole)
     edge_clr = 0.254          # copper to board edge
     min_seg = 0.1             # DRC: shortest track segment (outside the rule areas)
-    min_seg_k = 1.0           # issue 228 round 4 (user 2026-12-11): inside the rule areas a track's shortest segment is
-                              # this x its width (the fan-out geometry; make_project's bga_min_segment rules)
+    min_seg_k = 0.7           # issue 228 round 4 (user 2026-12-11): inside the rule areas a track's shortest segment is
+                              # this x its width (the fan-out geometry; make_project's bga_min_segment rules). Issue
+                              # 266 (user 2026-12-19): 0.7, the profile's default (1.0 before: a 0.2 track could not
+                              # move by 0.1 mm in its channel); a board's own: place.toml [rule_areas] min_seg_k
+                              # (min_seg_k_of, read by from_project for the board folder of the board file)
     lane_min_seg = 0.15       # shortest piece a generator may draw
     chamfer = 0.35            # `sharp`: two corners the same way closer than this read as a right angle
     plane_clr = 0.2           # a plane's clearance round a via of another net (antipad = via + 2 x this); job.profile_of
@@ -110,6 +122,7 @@ class Profile:
     def __init__(self):
         self.floor = AreaValues(0.09, 0.09, 0.09, (0.30, 0.15))     # a value no area rule gives: the .kicad_pro floors
         self.area_values = {}                               # name -> {"w", "w_max", "clr", "via"}: what the rules say
+        self.area_seg = {}                                  # issue 266: name -> {"seg", "seg_wide"}: the areas' shortest segment rules
         self.rects = None                                   # name -> rectangle for area_at(); None: from the board file
         self.origin = (0.0, 0.0)                            # subtracted from the board file's coordinates (area_at)
         self.pcb = None
@@ -255,6 +268,16 @@ class Profile:
         if os.path.isfile(stem + ".kicad_dru"):
             p._read_dru(open(stem + ".kicad_dru", encoding="utf-8").read())
             p.sources["kicad_dru"] = os.path.basename(stem + ".kicad_dru")
+        cfg = None                                          # issue 266: the board's min_seg_k (place.toml [rule_areas])
+        try:
+            from Tools.KiCadDesignTools.core import config
+            cfg = config.find(pcb_path)
+        except Exception:
+            cfg = None
+        if cfg is not None:
+            p.min_seg_k = min_seg_k_of(cfg)
+            if cfg.min_seg_k() is not None:
+                p.sources["min_seg_k"] = "place.toml [rule_areas]"
         for k, v in (override or {}).items():
             if k in SCALARS or k in ("floor", "area_values"):
                 raise ValueError("PROFILE: %r comes from the rule file (place.toml [rule_areas] and make_project, issue "
@@ -300,6 +323,10 @@ class Profile:
                     self.area_values.setdefault(n, {}).update(put)
             if "min" in cons.get("track_segment_length", {}) and sc.kind != "in":     # 228: not the areas' k x width
                 self.min_seg = cons["track_segment_length"]["min"]
+            elif "min" in cons.get("track_segment_length", {}) and touch:   # issue 266: bga_min_segment(_wide), k x the
+                key_ = "seg_wide" if "a.width" in condition.required_props(cond) or "A.Width" in cond else "seg"     # widths
+                for n in condition.area_names(cond):
+                    self.area_seg.setdefault(n, {})[key_] = cons["track_segment_length"]["min"]
             th = condition.requires(cond, "A.Pad_Type", "Through-hole")
             if th and "min" in cons.get("hole_clearance", {}):
                 self.pth_hole_clr = cons["hole_clearance"]["min"]
@@ -328,7 +355,7 @@ class Profile:
                           for n, v in ((n, self.area(n)) for n in sorted(self.area_values))},
                 "extend": self.extend,
                 "hole_clr": self.hole_clr, "pth_hole_clr": self.pth_hole_clr, "hole_hole": self.hole_hole, "edge_clr": self.edge_clr,
-                "min_seg": self.min_seg, "lane_min_seg": self.lane_min_seg, "chamfer": self.chamfer, "plane_clr": self.plane_clr,
+                "min_seg": self.min_seg, "min_seg_k": self.min_seg_k, "lane_min_seg": self.lane_min_seg, "chamfer": self.chamfer, "plane_clr": self.plane_clr,
                 "plane_web": self.plane_web, "slot_max": self.slot_max, "tracks_per_channel": self.tracks_per_channel,
                 "area_free_classes": list(self.area_free_classes),
                 "area_names": self.area_names, "limits": self.limits,

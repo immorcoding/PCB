@@ -261,7 +261,7 @@ def _set(text, constraint, field, value):
     return text[:m.start()] + seg2 + text[m.end():]
 
 
-def _with_values(rule_text, role, v):
+def _with_values(rule_text, role, v, k=None):
     if role == "width_in":
         for f, x in (("min", v.w), ("opt", v.w), ("max", v.w_max)):
             rule_text = _set(rule_text, "track_width", f, x)
@@ -277,7 +277,7 @@ def _with_values(rule_text, role, v):
     elif role in ("seg", "seg_wide"):                       # issue 228 round 4: min_seg_k x the area's narrowest
         from Tools.KiCadDesignTools.routing.busroute.profile import Profile        # (widest) width
         W = v.w if role == "seg" else v.w_max
-        rule_text = _set(rule_text, "track_segment_length", "min", Profile.min_seg_k * W)
+        rule_text = _set(rule_text, "track_segment_length", "min", (Profile.min_seg_k if k is None else k) * W)     # 266: the board's
         if role == "seg_wide":
             rule_text = re.sub(r"A\.Width > [\d.]+mm", "A.Width > %smm" % _num(W), rule_text)
     return rule_text
@@ -355,12 +355,14 @@ def _describe(v):
     return "track %s-%s, clearance %s, via %s / %s" % (_num(v.w), _num(v.w_max), _num(v.clr), _num(v.via[0]), _num(v.via[1]))
 
 
-def area_block(tpl, areas, groups=None):
+def area_block(tpl, areas, groups=None, seg_k=None):
     """The template's rule-area block written for the rule areas `areas` (names, in order): every slot
     {A.f} becomes (A.f('<area 1>') || A.f('<area 2>') ...); no rule at all when there are no areas. None when the
     template has no block. groups: area_groups() (issue 130); each rule of the template is written once per group,
     in group order, the first group's under the template's name and the others' with the suffix _g2, _g3 ...,
-    each naming its group's areas with its values (the template's for every value the areas leave out). Without
+    each naming its group's areas with its values (the template's for every value the areas leave out). seg_k: the
+    shortest-segment factor of the bga_min_segment rules (issue 266: the board's, profile.min_seg_k_of; None: the
+    profile's default). Without
     groups, or with one group of the template's values, the block is the one written before issue 130, byte for byte."""
     bp = _block_parts(tpl)
     if bp is None:
@@ -383,7 +385,7 @@ def area_block(tpl, areas, groups=None):
             t = _fill(text, names)
             if sfx:
                 t = re.sub(r'^\(rule "([^"]+)"', lambda m: '(rule "%s%s"' % (m.group(1), sfx), t, count=1)
-            out.append(_with_values(t, role, v))
+            out.append(_with_values(t, role, v, seg_k))
     lines = ["%s" % head, "# Rule areas (place.toml [rule_areas]): %s" % ", ".join(areas)]
     if len(groups) > 1 or _key(groups[0][2]) != _key(base):
         lines.append("# In-area values by group (place.toml [rule_areas] width / via / clearance, the template's where an "
@@ -405,7 +407,8 @@ def rule_file(cfg, path):
         return "none", [], []
     tpl = open(src, encoding="utf-8").read()
     areas = cfg.rule_areas()
-    block = area_block(tpl, areas, area_groups(cfg, tpl))
+    from Tools.KiCadDesignTools.routing.busroute.profile import min_seg_k_of
+    block = area_block(tpl, areas, area_groups(cfg, tpl), min_seg_k_of(cfg))     # issue 266: the board's min_seg_k
     want = tpl if block is None else AREA_BLOCK.sub(lambda m: block, tpl, count=1)
     notes = []
     if block is not None and not areas:
