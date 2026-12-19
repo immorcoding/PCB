@@ -21,7 +21,8 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
             every VA - GND capacitor of the row needs (VA's (2,2) to GND's (4,2) is 1.3 mm: a 0201 with a 0.3 stub).
             With a second ground ball G2 at B1 the capacitor can stand west of VA instead (in ring 1: [caps]
             signal_rings = 1 makes it dearer, so the row is tried first): SX out, the capacitor west of VA from the
-            start (ballok); without G2 the capacitor is not placed, `room` naming SX's via (ballgone). Both: SX out,
+            start (ballok); without G2 the capacitor is not placed, `site` naming C3, the pinned ball whose exit it
+            would close (ballgone; issue 259: `room` naming SX's via under the one objective and "overlap"). Both: SX out,
             as many balls out as without capacitors, no round of the back-off (issue 220: the placing model keeps
             SX's site; before, the capacitor was placed on it and moved back).
    refused  a capacitor whose pads are on VA and VB (no ground): exit 2 naming it; a pattern that finds no part: exit 2.
@@ -179,9 +180,11 @@ def synthetic(root, bad):
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], base))
         if want == "placed" and (K["totals"]["placed"] != 1 or len(K["rounds"]) != 1):
             bad.append("%s: placed %d after %d rounds (want 1 in the first round, issue 220)" % (name, K["totals"]["placed"], len(K["rounds"])))
-        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "room" or "SX" not in K["not"][0].get("text", "")
+        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "site" or "C3" not in K["not"][0].get("text", "")
                                or len(K["rounds"]) != 1):
-            bad.append("%s: %s (want not placed, room naming SX's via, one round)" % (name, K["not"]))
+            # (issue 259: under issue 76's one objective and "overlap" back-off the reason was `room` naming SX's via; the
+            # "local" back-off keeps the pinned ball's exit from the start (_pinned_exits), so `site` naming C3, as localpingone)
+            bad.append("%s: %s (want not placed, site naming C3, one round)" % (name, K["not"]))
         got[name] = "%d rounds, %s" % (len(K["rounds"]), K["not"][0]["why"] if K["not"] else "placed %s" % K["placed"][0]["rail_pad"]["site"])
     # refused
     for name, parts, entry, word in (("noground", {"C1": ("0201", "VA", "VB")}, 'refs = ["C1"]', "C1"),

@@ -1901,7 +1901,7 @@ def _report_caps(w, P, B, D):
         Q = K["one_more"]
         w("  再摆一颗（[caps] one_more）：问了 %d 次（半径 %s 球距），保留 %d 次%s" % (
             Q["rounds"], " / ".join("%g" % r for r in Q["radii"]), Q["kept"],
-            "，多摆 %s" % " ".join(Q["gained"]) if Q["gained"] else ""))
+            "，多摆 %d 颗（加 %s）" % (Q["gained"], " ".join(Q["added"])) if Q["kept"] else ""))
         why_ = {"kept": "保留", "no solution": "无解", "not proven": "计数未证明", "left": "丢球"}
         for a in Q["asked"]:
             w("    R %g 第 %d 轮：%s%s%s" % (a["R"], a["round"], why_.get(a["why"], a["why"]),

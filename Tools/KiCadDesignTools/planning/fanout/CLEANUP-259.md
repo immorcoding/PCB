@@ -607,3 +607,42 @@ down. Sources: `docs/tools.md` K-items, the issues' own text (gh), the code at t
 | `[cost]` keys | 25 | 23 | 24 | `small_tight` only; `thin` stays (ruling 3) |
 | env variables | 10 | 9 | 10 | `PCB_FANOUT_PAIR_FLOW` kept |
 | `planning/fanout/*.py` lines removed | – | ≈ 1 570 (+ ≈ 750) | ≈ 200 (1a) + ≈ 150 (batch 2 narrowed) done; ≈ 290 (3) + ≈ 400 (3b) + ≈ 40 (4) + ≈ 120 (5) to come | estimates |
+
+### Batch 3 (2026-12-18; 3fc2a93 and the next)
+
+- **Gone through `data.GONE`** (exit 2 naming the present way): `[caps] solve` (count first, then cost), `backoff` ("local"),
+  `first`, `ground_sectors` (per 45° sector), `best_effort` ("ban"), `backoff_free` ("near"). **Values refused**, naming
+  the present way: `order = "far"` ("size" or a table stays), `diagonal_sites = "diagonal"` (true / false stay).
+- **Code deleted**: `_caps`' "overlap" back-off (issue 76) and `_move_cap`; the "path" flag (`local`) through `_caps_path`,
+  `_caps_diag`, `_caps_loop`, `_round_place` (always "local"; `BACKOFF_BUDGET` gone); the one objective's gains in `place`;
+  `backoff_action`, `BEST_EFFORT_PEN` and the penalty branch / `_pen` reads; `first`'s `_first_fix`, `KEEP_BONUS`,
+  `B._parts_first`, `C._keep`; `backoff_hold`'s "none"; parts.py's round-2 branches (the fields `ground_sectors` /
+  `diag_any` stay constant true in `capacitors.two_step.options`); `caps.py`'s "far" order branch; the unreachable `elif
+  C.exact:` with `cap_cands` and `caps.CANDS_MAX`. Product field `capacitors.backoff` stays (constant "local").
+- **Additions**: (a) `model.one_more_record` → `capacitors.one_more` = {radii, rounds, kept, gained (parts, added less
+  removed), added (refs), asked: [{R, round, free, parts, status, kept, why ("kept" / "no solution" / "not proven" /
+  "left"), added, removed, high_left, low_left, seconds}]}, and the report's lines; `B._one_more` reset per BGA.
+  (b) `capacitors.totals.pad_gap_min` over the pad pairs `part_gap` applies to, `shared_pad_gap_min` for two pads of one
+  net on one via site (parts.py's exemption); reporting only. On J8's baseline product, computed from its records (no
+  solver run): **0.300** (C40 / C57) and **0.175** (C94 / C95; 7 such pairs); before, one number 0.175.
+- Lines: `planning/fanout/*.py` +174 / −414 (net −240, incl. the record and GONE);
+  fixtures +78 / −74. README updated.
+- **Fixtures**:
+  - every `[caps] solve = "count"` taken out (24 places in 9 fixtures; the present way, no number moved by it);
+  - fanout_caps `synthetic186b`: `path1`, `pathgone` deleted (the "path" back-off; local1 / localgone are the same cases
+    on "local"); `pathpin`, `pathpingone` rewritten to "local" as `localpin`, `localpingone` (same results);
+  - fanout_caps `parts232`: case `backoff` (best_effort "cost"'s penalty) deleted; `neighbours`' "none" deleted;
+  - fanout_caps: a refusal case per gone key / value (8);
+  - fanout_more `one_more`: asserts the new record (drop: kept 1, gained 1; lose: kept 0, every question "left";
+    lose_once: "left" then "kept"; rounds = the questions asked);
+  - **numbers that moved** (all in fanout_caps' issue-76 cases, which ran on the deleted one objective and "overlap"
+    back-off by default; counts unchanged): `tight` both parts placed, courtyards apart, their supply sites
+    [1, 2] [1, 1] → [1, 1] [1, 3] (the count-then-cost optimum, not the one objective's); `ballgone` the part still not
+    placed and SX still out, reason `room` naming SX's via → `site` naming C3 (the pinned ball's exit kept from the start,
+    as `localpingone`): expectation rewritten. Nothing got worse.
+- **`best_effort` default "cost" → "ban"**: fixtures that ran on the old default with best-effort small supplies and parts
+  (fanout_choose, fanout_levels, fanout_tie, fanout_more, fanout_window, fanout_pairs `behind`): every OK line identical
+  to the run before (no back-off round of theirs hit a best-effort ball's culprit). No numbers changed.
+- Full regress: 59 benchmarks, 2 failed (fanout_caps `ballgone` as above; fanout_more: my own new record assertion,
+  `gained` counted refs; now the net count). Fixed, the two plus fanout_choose run again: **3 / 3 OK**; the other 57
+  benchmarks' OK lines identical to the batch-2 run. Logs `PCB-issue259-work/regress_3_full.log`, `regress_3_rerun.log`.

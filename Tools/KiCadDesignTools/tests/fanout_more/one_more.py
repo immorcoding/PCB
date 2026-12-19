@@ -56,7 +56,7 @@ def main():
             model._one_more, model._caps_loop, model.assign = o_om, o_loop, o_assign
         rc = box.get("record") or {}
         out[mode] = {"before": box.get("before"), "after": box.get("after"), "tries": len(box.get("rec") or []),
-                     "record": {"rounds": rc.get("rounds"), "kept": rc.get("kept"), "gained": len(rc.get("gained") or []),
+                     "record": {"rounds": rc.get("rounds"), "kept": rc.get("kept"), "gained": rc.get("gained"),
                                 "why": [a["why"] for a in rc.get("asked") or []]}}
     print(json.dumps(out))
 

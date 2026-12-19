@@ -7623,10 +7623,10 @@ def _lane_put(B, snap, keep=None):
 def one_more_record(rows):
     """Issue 259: _one_more's rows (B._one_more) for the product's capacitors.one_more: {"radii": the radii asked (ball
     pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
-    questions added (refs), "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
+    questions gained (added less removed), "added": the refs they added, "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
     kept, why ("kept", "no solution", "not proven", "left": balls it lost), added, removed, high_left, low_left,
     seconds}]}."""
-    asked, radii, gained = [], [], []
+    asked, radii, gained, added = [], [], 0, []
     for r in rows or ():
         if r["R"] not in radii:
             radii.append(r["R"])
@@ -7644,9 +7644,10 @@ def one_more_record(rows):
             if k in r:
                 a[k] = list(r[k])
         if why == "kept":
-            gained += list(r.get("added") or ())
+            gained += len(r.get("added") or ()) - len(r.get("removed") or ())
+            added += list(r.get("added") or ())
         asked.append(a)
-    return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "asked": asked}
+    return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "added": added, "asked": asked}
 
 
 def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
