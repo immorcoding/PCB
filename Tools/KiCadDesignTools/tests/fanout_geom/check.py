@@ -161,6 +161,13 @@ the repository. Two small solves (system Python, scipy) and two DRCs, each throu
    making them clean): with the shift as issue 177 had it (geometry.LANES_TIGHT off) 12 strips move 0.1 um, the width
    step widens DQ30 inside cell [1, 2] and the repair can no longer move its bend: 2 cell and 13 clearance findings;
    without the shift none; now the strips at the sides of the two cells stay (7 move), no finding.
+17. Issue 264 (mesh264.py has the array and the end points by hand): a lattice net's dog-bone to a via off the corner
+   sites bends at a corner site: to a via on an empty position by two half-diagonals through the shared corner that is
+   free (the other holds another net's via), to a corridor midpoint by a half-diagonal to the corner on the via's row
+   and a short straight; both corners taken: the straight dog-bone kept and listed (`bent` "kept"); the bend of a link
+   (geometry._link_bend) on hand-made paths. On the board (mesh264): the three balls reach their own vias in the
+   fan-out check, no `corner`, `exception`, `lattice` or `hole_track` item; DRC without clearance, hole, short,
+   crossing, short-segment or angle findings.
 
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass.
 """
@@ -1059,10 +1066,37 @@ def lattice179(root, bad):
     return "; ".join(said)
 
 
+def mesh264(root, bad):
+    """Issue 264: mesh264.py's array (the product), then drawn onto a board: the fan-out check finds that B2, D4 and E2
+    each reach their own via (B2's and D4's dog-bones bend at a corner site, a node of the lattice where the check's
+    own copper of a lattice net would otherwise end), no `corner`, `exception` (D4's short piece ends on its midpoint
+    via, a corridor line site), `lattice` or `hole_track` item; the DRC with the profile's rule file has no clearance,
+    hole clearance, short, crossing, short-segment or track_angle finding (the bends are in GND's lattice group)."""
+    from Tools.KiCadDesignTools.tests.fanout_geom import mesh264 as m264
+    said = [m264.run(root, bad)]
+    d = m264.folder(root, "mesh264_board")
+    geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
+    code, D, crc, C, board = on_board(root, "mesh264_board_b", d, None, None, geo)
+    if C is None:
+        bad.append("mesh264 board: not drawn: %s" % crc)
+        return said[0]
+    own = {n: C["balls"][n]["vias"] for n in ("B2", "D4", "E2")}
+    items = {k: len(C["fail"].get(k) or []) for k in ("corner", "exception", "lattice", "hole_track")}
+    want = ({"B2": [[20.0, 19.025]], "D4": [[20.0, 20.0]], "E2": [[20.0, 20.975]]}, {"corner": 0, "exception": 0, "lattice": 0, "hole_track": 0})
+    if (code, D["problems"], own, items) != (0, []) + want:
+        bad.append("mesh264 board: geometry, findings, the three balls' own vias, the items %r, by hand %r" % ((code, D["problems"], own, items), (0, []) + want))
+    by = collections.Counter(v["type"] for v in drc_probe.run_drc(board)["violations"])
+    hit = {t_: by[t_] for t_ in ("clearance", "hole_clearance", "shorting_items", "tracks_crossing", "track_segment_length", "track_angle") if by[t_]}
+    if hit:
+        bad.append("mesh264 board DRC: %r" % hit)
+    said.append("on the board B2, D4, E2 reach their vias, no corner / exception / lattice item, DRC clean")
+    return "; ".join(said)
+
+
 def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_geom_")
     bad, said = [], []
-    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181)
+    parts = (synthetic, rk3568, memory, h743, cell08, pairs160, prefs161, links171, space175, steps177, lattice179, pairs181, mesh264)
     if argv and argv[0] == "--only":                         # one or more parts by name (while working on one)
         parts = [globals()[n] for n in argv[1:]]
     try:
