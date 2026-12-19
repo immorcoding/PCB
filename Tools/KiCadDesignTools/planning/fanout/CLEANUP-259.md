@@ -464,3 +464,131 @@ parts; the tool keeps working for the fixtures' other situations.
    refused with the three levels, as since 1a). Class 判断, situation: with / without `[[cap]]` entries.
 3. `[[track]] wide = "unit"` and issue 161's plain width meaning stay; `[cost] thin` with them.
 4. Batch 2 is narrowed to the window variants (below).
+
+### Batch 2, narrowed (2026-12-18; 5fd60df)
+
+- Deleted: `small_window = "A"` / `"B"` (refused through `data.GONE`-style check: "is gone (issue 259 ...); write \"C\",
+  or leave the key out"), the "relay" (whole field laid again after each window), `window.solve`'s `variant` parameter,
+  `THIN_START`, `HOLD_RELEASED`; keys `small_window_hold` / `_thin` / `_frozen` / `_lines` (in `data.GONE`, each naming
+  its fixed value: hold false, thin false, frozen true, lines true). `small_window` stays: absent / false (no windows) or
+  "C". The geometry step's issue-258 rule (a thin stretch runs to the end of its straight) now comes with
+  `small_window = "C"` (it read `small_window_lines`, which needed "C"). Kept as ruled: `small_first`, `lanes`,
+  `lanes_back`, `plane_move`, `[[track]] wide = "unit"`, `[cost] thin`.
+- fanout_window: deleted (their subject was the variants): `current` (the state breaks no row in B / A; under "C" this
+  hand-made state breaks 18 `cross` rows of issue 258's lines), `B` (plane vias free in the window), `A` (fixed), and
+  `leave_return`'s rule-off case (the hand-over failing as in the RK3568 R3 window). Rebuilt for "C": `more` (with the
+  key the more via (3, 1) is held as a pin, without none; VA at 0.2 either way — under B the flank (3, 2) was emptied,
+  under "C" VA takes row 2, so the flank assertion went), `layers` (VA at 0.2 on a layer of its entry; "C" keeps L4 where
+  A's fixed plane vias forced L3). Unchanged and passing: frozen, pairs, shared, one_ball, cross, retry, leave_return
+  (kept / grown), jog, rim, jog control, short straights, product layers.
+- Full regress: **59 benchmarks, 0 failed** (fanout_wide back; every other benchmark's expectations as after 1a).
+
+### Pair finding (2026-12-18): finding, not fixed
+
+fanout_pairs with `lanes_back` / `plane_move` on, fixture-sized solves only (`PCB-issue259-work/pairprobe.py`, products in
+`PCB-issue259-work/pp/`):
+
+| main case (5 pairs, no parts) | assign | RC | | `behind` case (1 part) | via_need | SX | low | units |
+|---|---|---|---|---|---|---|---|---|
+| neither | 0 | unit | | (regress) | D6 by via | L4 E | 15 / 15 | 7 |
+| `lanes_back` only | 0 | unit | | `lanes_back` only | D6 by via | L4 E | 15 / 15 | 7 |
+| `plane_move` only | **1** | **split, room** | | `plane_move` only | None | L4 E | 15 / 15 | 7 |
+| both | **1** | **split, room** | | both | None | L4 E | 15 / 15 | 7 |
+
+- **The key**: `plane_move = "all"` alone; `lanes_back` plays no part.
+- **The step**: level 3 (`model._low_level` → `_plane_move(..., level3=True)`). In this fixture there is no back-off
+  (no parts), so `B._plane_moved` (the narrow set of the back-off's last count) is None and level 3 frees *every* plane
+  via: all 35 GND vias (`low.room.move` in fan_assign.log). Level 3 has two low-priority balls (DCP / DCN), its count is
+  2 / 2 either way and its cost objective is 0, so nothing holds the vias where levels 1 / 2 put them: 24 of 35 move, among
+  them D7 (7, 4) → (6, 3) and C6 (5, 3) → (5, 2) on RC's north side (RC: E5 / E6, vias (5, 4) / (6, 4), L6, leaving
+  north). The level-3 model keeps the first levels' units as units (`fixed["coupled"]`) but has no row for a pair's room
+  to its rim, which the paths step needs; the paths step (`model.route`) then finds no unit way: `split_why` E5 "room".
+  Not proven which of the moved vias closes the way (that needs a hand-held via; not done within the hour), but RC is
+  a unit with the vias where levels 1 / 2 left them and split with them moved, nothing else differing.
+- **The tool's own checks**: yes, it is reported: assign exits 1; the product's pair record `fail: ["not one unit: room"]`;
+  `fan_assign.log` `split_why`. But the report's sentence is wrong about the cause: "这些过孔位下没有成对出到规则区边的路
+  （几何上不可能）" — it is possible with the plane vias as levels 1 / 2 left them. Nothing names the moved plane vias as
+  the cause.
+- **The lost via need (`behind`) is not a defect**: with plane vias free, the count before the parts already brings SX out
+  (L4, east), so the pad-crosser mechanism (`via_need`) never arises; the outcome (15 / 15, 7 units, the part placed) is
+  the same. The fixture asserts the mechanism, which this situation does not reach.
+- Possible fixes (not in this ticket): a moved plane via pays a cost in level 3 (the fewest moved, as `MOVE_TIME`'s second
+  solve does in the back-off's count); or level 3 frees only the vias near a low-priority ball when there was no back-off;
+  or the pairs' room rows in level 3. The RK3568 runs with both keys on and has a back-off, so it takes the narrow set
+  first; whether its split pairs (if any) come from this is not measured.
+
+## 12. Re-sort of batches 3, 3b, 4 and 5 under the sharper criterion (2026-12-18)
+
+Criterion (main session, 2026-12-18): a way goes only if it is a rejected alternative *for the same situation* (tried
+against the present way and lost); a way that serves another board situation stays as 判断 with that situation written
+down. Sources: `docs/tools.md` K-items, the issues' own text (gh), the code at this branch. "Lost" cites the measurement;
+"serves" names the situation. Rows marked **changed** differ from section 8's plan.
+
+### Batch 3 (back-side parts, `[caps]`; only boards with `[[cap]]` entries run any of it)
+
+| key / value | proposal | the other value: lost (where) or serves (situation) |
+|---|---|---|
+| `solve` "one" | delete; "count" fixed, key goes | lost: issue 186 "为什么" — the one objective (count and cost together, issue 76) placed 50 / 59 on the RK3568 copy; "count first, then cost with the count held" is issue 186's fix for the same board |
+| `backoff` "overlap" | delete | lost: K176 (its bans ate what the placing model gained, 54 → 50 parts, placeholders 268 → 266), K196 (741 of 839 s re-solving the whole placing model) |
+| `backoff` "path" | delete; "local" fixed, key goes | lost on time for the same rule: K196 — "local" is "path"'s culprit search (K181 kept) with one count instead of the whole placing model (384 s against the whole model per round); `culprits` stays (local reads it) |
+| `rings` "ban" | **changed: keep** (判断) | no measurement where it lost; serves a board whose outer-ring signals leave on the parts' layer and must not share it with any part (ban) rather than at `[cost] cap_ring` |
+| `first` true | delete; key goes | lost: issue 204 part one (PR #218, comment of 2026-12-08): "器件先定" brought the parts to 54 / 63 against 55 without it; K266 (held hard: 0 parts). The same situation's present way is `lanes = "choose"` (issue 247: lanes and parts in one model) |
+| `spacing` "courtyard" | delete; "body" fixed, key goes (**doubt** noted) | lost for the same situation: issue 232 round 2 F5 (the official boards violate our courtyards: EVB1 5, LP4X 7 overlapping pairs) and the user's decision 2026-12-11 (round 3 (4): body + `body_gap`). Doubt: a board whose assembler checks the footprints' courtyards; a package not named in `body` already keeps its courtyard, which may be enough for that board |
+| `diagonal_sites` "diagonal" | **changed: delete the value only** | lost: K319 (45° wherever both pads reach: 61; only for two diagonal sites, round 2's rule: 60) |
+| `diagonal_sites` false | **changed: keep** (判断), key stays with true / false | serves a board that wants every part straight: in the two-step model it is the *only* way to say "no 45°" (`caps._make_two` takes only `angles`' multiples of 90; 45 / 135 come from `diagonal_sites`); the user's rule of issue 186 ("横平竖直", no 0402 or larger at 45°) is such a board |
+| `ground_sectors` false | delete; key goes | lost: K319 (ground sites per 45° sector: 59 against round 2's 56 on the same dump; issue 232 F4: the cheapest grounds all lay in one direction) |
+| `best_effort` "cost" | delete; "ban" fixed, key goes (the default changes: say so in the batch) | lost: K321 (the penalty never moved a part, 62 → 57), K322 (r5: 52 / 64, the rounds used up on penalties); "ban" (round 2) lost 2 of that kind |
+| `backoff_free` "none" | delete; "near" fixed, key goes | lost: K326 (the other parts held: C59, C95 not placed; near: 59 → 61 / 64) |
+| `large` | **changed: keep** (判断) | not tried and lost: K349 — built, its fixture passes, the R3 numbers "do not depend on it". Serves a board whose large parts (≥ `from`) fit only on a more via beyond the normal reach |
+| `order` "far" | delete the value; "size" and the table stay | lost: K319 (round 3's size order — larger package on the via, 0201s on the stubs — 60 against issue 229's far order 59 on the same dump) |
+| `one_more` | keep the switch (Q6, unchanged) | its default flip is a batch-5 question (below) |
+| dead `elif C.exact:` / `cap_cands` | delete (unreachable code, no key) | – |
+| `prune_by` / `per_part` / `cands_max` / `grounds_max` / `culprits` | keep (调试, Q3, unchanged) | – |
+
+### Batch 3b (the one-step parts model: `[[cap]]` without `part_gap`)
+
+**Rejected alternative, not another situation.** What the code and the K-items show:
+- Without `part_gap`, `caps.build` runs issue 76's squares (each part a set of small grid squares grown by `gap`, issue
+  186 / 216) and issue 220's 45° (`[caps] diagonal`, `_caps_diag`); `prune` is read only there. With `part_gap` it runs
+  issue 232's two steps (`parts.py`). The exact one-step variant of issue 229 (part_gap without two steps) is already
+  unreachable (`two_step` is set whenever `exact`).
+- It lost on the same situation (back-side parts under the RK3568's BGA, the only situation where either runs): issue
+  229's table (measured on the board copy): least pad gap 0.21, 24 gaps under 0.3, **22 courtyard overlaps**, no part off
+  a via, no shared supply via; K260: the squares do not tell the nets apart, so two parts never shared a ground via
+  although `per_via` allowed it (the official boards: 9–14 shared). data.py's own note on `gap`: "the parts' courtyards
+  still overlap in KiCad's DRC". Issue 232's two steps: courtyard overlaps 0 (round 2), 61 / 64 (round 3), 64 / 64 (J8).
+- No other situation found: the two-step model needs the same inputs (the footprints' pads and courtyards from the
+  board), and it runs on small synthetic arrays (fanout_caps parts229 / parts232, more, tie, choose). The fixtures that
+  run on the one-step model do so because they were written before issue 229 (issues 76 / 186 / 216 / 220), not because
+  a small array needs it. Size is no argument for it either: K313 (two steps 15.2 k rows against issue 229's 570 k).
+- With it go: `prune`, `[caps] diagonal` (issue 220; the two-step model's 45° is `diagonal_sites`), the square-only parts
+  of `gap` (the key stays: with `part_gap` it defaults to it and is read by the pairs and the check). Not deleted, noted:
+  `angles`' 45 / 135 entries do nothing in the two-step model (only multiples of 90 are taken).
+- Decision Q1 stands (an error naming `part_gap` when `[[cap]]` entries are written without it).
+
+### Batch 4
+
+| key / value | proposal | the other value: lost (where) or serves (situation) |
+|---|---|---|
+| `[geometry] fill` absent (issue 187's order) | delete; "last" fixed, key goes | lost on the same board (only `[[plane]] fill` entries run either): K349's J1 notes — fill after the widening on the drawn copper: GND 166 → 206 vias, VCC_DDR + 4, VDD_CPU + 3; the user 2026-12-17 (data.py: "issue 252, the user 2026-12-17") |
+| `PCB_FANOUT_PAIR_FLOW` "class" | **changed: keep** (调试, env variable) | not lost: K116 — one flow per pair and one per class give the same pairs (38 / 49 and 11 / 11 on the copy); "class" is kept for a measurement (issue 164); a tie, not a rejected alternative |
+| progress lines (addition b) | as planned | – |
+
+### Batch 5
+
+| item | proposal | note |
+|---|---|---|
+| `GONE` table, refusal cases, docstring, README, via_at reserved | as planned | no key decision |
+| `[cost] small_tight` and the unreachable "must" code of `small_first` (`_must_level`, `tight_on`, ≈ 120 lines) | **new: delete** (dead since 1a: "must" is refused with three levels, and three levels is the only way) | lost anyway: K210 (small_tight made the best-effort small supplies zigzag, the geometry could not draw them); `small_first`'s other values stay (ruling 2) |
+| default flips (Q2's method switches): `unknown` stop → go, `one_more` → true, `more_vias` → true, `pair` → true, `rounds` 3 → 8, `angles` → [0, 90], `time` 300 → 360, `cap_time` → 90, `route_time` → 300 | **question** | none of these deletes a way, but each sets the reference board's value as every board's default. Under the sharper criterion I would flip only where the old default is itself a rejected alternative (none of these is), keep the other defaults and have the board's fan.toml write its values (J8 already writes them). `pair` needs `gap` and `per_via` ground ≥ 2 (a check), `more_vias` / `one_more` act only with `[[cap]]`; `time` / `cap_time` / `route_time` / `rounds` are numbers (one board's budgets). Main session decides |
+
+### Totals after the re-sort (against section 11)
+
+| | now | section 11 | after the re-sort | difference |
+|---|---|---|---|---|
+| `[solve]` keys | 35 | 18 + 1 reserved | 23 now (after 1a and batch 2), 23 + 1 reserved at the end | batch 2 kept `small_first`, `lanes`, `lanes_back`, `plane_move`, `small_window` (5 more than planned); `limit` / `node_rate` kept (1b) |
+| `[caps]` keys | 44 | 33 (31 with Q1) | 37 after batch 3, 35 after 3b | kept against the plan: `rings`, `large`, `diagonal_sites` (values true / false); `solve`, `backoff`, `first`, `spacing`, `ground_sectors`, `best_effort`, `backoff_free` go (7), `prune`, `diagonal` with 3b (2); values dropped from kept keys: `order` "far", `diagonal_sites` "diagonal" |
+| `[geometry]` keys | 3 | 2 | 2 | `fill` |
+| `[cost]` keys | 25 | 23 | 24 | `small_tight` only; `thin` stays (ruling 3) |
+| env variables | 10 | 9 | 10 | `PCB_FANOUT_PAIR_FLOW` kept |
+| `planning/fanout/*.py` lines removed | – | ≈ 1 570 (+ ≈ 750) | ≈ 200 (1a) + ≈ 150 (batch 2 narrowed) done; ≈ 290 (3) + ≈ 400 (3b) + ≈ 40 (4) + ≈ 120 (5) to come | estimates |
