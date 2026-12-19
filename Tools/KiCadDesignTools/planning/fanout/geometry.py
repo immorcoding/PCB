@@ -1931,9 +1931,19 @@ def _draw_bga(P, B, D, pick=False):
                          "ties": sum(1 for x in segs if x.role == "tie" and x.net == net), "to_via": onvia[net],
                          "apart": dict(sorted(collections.Counter(k for n in apart for k in (set(why[n]) or {"walled"})).items())),
                          **({"links": links[net]} if net in links else {})}
+    # ---- issue 264: a lattice net's dog-bone to a via off the corner sites bends at a corner site (before the lattice,
+    # which takes the bent pieces as its edges; after the ties, which the assignment chose)
+    bent, bent_end = None, {}
+    if lattice_nets:
+        import types
+        bent, bent_end = _bend_bones(types.SimpleNamespace(
+            B=B, D=D, segs=segs, via_at=via_at, held=held, plan_only=plan_only, lattice_nets=lattice_nets, clear=clear,
+            planned=planned, copper=copper, ball_xy=ball_xy, site_xy=site_xy, vpos=vpos, h=h, pad_layer=pad_layer, bone=bone,
+            wn=wn, shortest=shortest, narrowed=narrowed, rvia=rvia, rhole=rhole, s=s, h2c=h2c))
+        bent.update(links=[], links_kept=[])
     # ---- issue 179: the nets of a [[plane]] entry with mesh = "lattice": the 45 degree lattice after everything else
     if lattice_nets:
-        mesh.update(_lattice(B, lattice_nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pad_layer, rpad))
+        mesh.update(_lattice(B, lattice_nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pad_layer, rpad, bent))
         # the item `lattice`: no orthogonal ball-to-ball track, no loose end of the lattice
         for net in lattice_nets:
             for kind_, text_, pos_, balls_ in lattice_faults(B, net, [x for x in segs if x.net == net and x.layer == pad_layer],
@@ -2293,7 +2303,7 @@ def _draw_bga(P, B, D, pick=False):
     order = {"bone": 0, "lead": 1, "tie": 2, "mesh": 3, "link": 4, "lattice": 5, "join": 6, "fill": 7}     # issue 187: fill
     chains = collections.OrderedDict()
     for x in segs:                                           # (issue 252: a ball's more dog-bones each a track of its own)
-        chains.setdefault((x.role, x.ball, x.layer) + ((x.b,) if x.role == "bone" and D.get("more_vias") else ()), []).append(x)
+        chains.setdefault((x.role, x.ball, x.layer) + ((bent_end.get(id(x), x.b),) if x.role == "bone" and D.get("more_vias") else ()), []).append(x)    # 264: a bent one ends on its via
     for (role, ball, L, *_), items in sorted(chains.items(), key=lambda kv: (order[kv[0][0]], _ball_key(B, kv[0][1]), kv[0][2])):
         pts, ws = [items[0].a], []
         for x in items:
@@ -2306,6 +2316,8 @@ def _draw_bga(P, B, D, pick=False):
         extra_keys["capacitors"] = cap_rec
     if fill_geo is not None:                                 # issue 187
         extra_keys["fill"] = fill_geo
+    if bent is not None:                                     # issue 264
+        extra_keys["bent"] = bent
     if repaired:                                             # issue 228 round 4: the local repairs
         extra_keys["repair"] = repaired
     if fit_short:                                            # issue 228 round 4: pieces narrowed to their length
@@ -3222,7 +3234,7 @@ def plane_stats(B, net, items, tie, h, vias, rpad):
             "pieces": len(sizes), "largest": max(sizes.values()) if sizes else 0, "field_mm": round(tot / G, 3)}
 
 
-def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pad_layer, rpad):
+def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pad_layer, rpad, bent=None):
     """Issue 179, the official boards' pad-layer ground and big supplies inside the ball field: a regular 45 degree
     diamond lattice. Nodes are the ball positions and the via sites ("doubled" coordinates: a position (c, r) is
     (2c, 2r), a site (i, j) is (2i - 1, 2j - 1)); an edge is the half-diagonal from a position to one of its four corner
@@ -3481,7 +3493,7 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
             continue
         anchor_net[0] = anchor[net]
         ws = widths[net][1:] if len(widths[net]) > 1 else widths[net]
-        got = _thin_lines(B, net, segs, via_at, clear, planned, copper, held, ws, h, pad_layer, anchor[net], ball_at, pol[net], name)
+        got = _thin_lines(B, net, segs, via_at, clear, planned, copper, held, ws, h, pad_layer, anchor[net], ball_at, pol[net], name, bent)
         links[net], unjoined[net] = got
     # numbers per net
     out = {}
@@ -3496,7 +3508,7 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
     return out
 
 
-def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, pad_layer, anchors, ball_at, pol, name):
+def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, pad_layer, anchors, ball_at, pol, name, bent=None):
     """Issue 179, R7: thin straight lines that join what the lattice left apart from the net's largest piece (see
     _lattice, 4.). -> (lines drawn, [balls still apart from the largest piece])."""
     ncol, nrow = B.ncol, B.nrow
@@ -3620,8 +3632,42 @@ def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, p
                 continue
             owners[via_end[0]] += 1
         W = next((W for W in widths if all(ok(p, q, W) for p, q in zip(path, path[1:]))), Wn)
-        pts = _clean([xy(q) for q in path])
         nm = name(a, z)
+        if bent is not None and any((p[0] == q[0]) != (p[1] == q[1]) for p, q in zip(path, path[1:])):
+            # issue 264, rule 3: an orthogonal run bent into two 45 degree pieces through nodes, clear of the other
+            # nets' copper and crossing none of the net's own between nodes; at the widest width of the line's that
+            # is clear, not narrower than the straight one's (else it stays as it is, listed)
+            def label(q):
+                return "(%g, %g)" % (mm(xy(q)[0]), mm(xy(q)[1]))
+
+            def taken(q):
+                s_ = ((q[0] + 1) // 2, (q[1] + 1) // 2)
+                return "outside the field" if not in_field(q) else "ball %s of %s" % (ball_at[q], B.balls[ball_at[q]].net) \
+                    if q in ball_at else "%s's copper already" % net if q in cover or q in anchors else \
+                    "the via of %s" % via_at[s_]["net"] if not is_pos(q) and s_ in via_at else \
+                    "a plan-only ball's planned via" if not is_pos(q) and s_ in held else "taken"
+
+            def step(p, q, W_):
+                P_, Q_ = xy(p), xy(q)
+                sg = Seg(net, pad_layer, P_, Q_, W_, "link", "x")
+                bad = clear(sg, W_, ix, net) or planned(sg, W_)
+                if bad is None and any(o[0] == "seg" and o[1].net == net and o[1].layer == pad_layer and _seg_seg(P_, Q_, o[1].a, o[1].b) < 1
+                                       and _pt_seg(P_, o[1].a, o[1].b) > 1 and _pt_seg(Q_, o[1].a, o[1].b) > 1
+                                       for o in ix.near(_box(P_, Q_, 1))):
+                    bad = "crosses a track of %s" % net
+                return bad
+            got, why = None, None
+            for W_ in [x_ for x_ in widths if x_ >= W]:
+                got, why_ = _link_bend(path, free, lambda p, q, W_=W_: step(p, q, W_), label, taken)
+                why = why or why_
+                if got:
+                    path, W = got, W_
+                    break
+            if got:
+                bent["links"].append({"link": nm, "net": net, "w": mm(W)})
+            else:
+                bent["links_kept"].append({"link": nm, "net": net, "why": why})
+        pts = _clean([xy(q) for q in path])
         for p, q in zip(pts, pts[1:]):
             segs.append(Seg(net, pad_layer, p, q, W, "link", nm))
         drawn += 1
@@ -3635,6 +3681,184 @@ def _thin_lines(B, net, segs, via_at, clear, planned, copper, held, widths, h, p
 
 def _plen(path):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
+
+
+# ---------------------------------------------------------------------------------------------------- issue 264
+def _bend_bones(K):
+    """Issue 264 (the user, 2026-12-18: the lattice joins its nodes only; a via off them joins it by a short piece of
+    its own): the dog-bone of a lattice net's ball to its via on an empty position (c, r, 0) one pitch from it, or on a
+    corridor midpoint (c, r, 1 | 2), bends at a corner site of the ball, a node of the lattice:
+      empty position: two half-diagonals through one of the two corner sites the ball and the position share;
+      midpoint: the half-diagonal to the ball's corner site on the via's row (column), then the straight half pitch to
+        the via.
+    A corner site is taken when it holds no via of another net (none drawn, none the assignment's fill puts there
+    later, no plan-only ball's planned via), in this order: the ball's own dog-bone to it (its more via, issue 252: only
+    the second piece is new), an empty site, a filled via of the net, another via of the net within the [[plane]]
+    entry's per_via (the ball then in the via's "mesh" list, as a dog-bone to it); two of one kind north (west) first.
+    Each new piece at `bone` where it is clear of the other nets' copper (the drawn copper, pads, vias, the vias the
+    fill puts in later, the plan-only balls' plan) and not shorter than the shortest segment, at the narrow width only
+    where the straight dog-bone was narrowed too (never narrower than before). Else the straight dog-bone stays and is
+    listed with the reason at each corner. A via outside the field (issue 161's outward sites) is left as it is.
+    K: the step's state (types.SimpleNamespace). -> ({"bones": [...], "kept": [...]}, {id(piece): the via's point} for
+    the new pieces: one product track per dog-bone)."""
+    B, D, segs, via_at, h, pad_layer = K.B, K.D, K.segs, K.via_at, K.h, K.pad_layer
+    fill_at = {tuple(v["site"]): v["net"] for v in ((D.get("fill") or {}).get("vias") or ())}
+    site_of = lambda p: ((p[0] // h + B.ncol) // 2, (p[1] // h + B.nrow) // 2)
+    sgn = lambda v: (v > 0) - (v < 0)
+    at = lambda p: "(%g, %g)" % (mm(p[0]), mm(p[1]))
+
+    def filled(a, c, W, net):
+        """A via the fill puts in later (another net's) too near the piece a-c at width W."""
+        for q, n_ in sorted(fill_at.items()):
+            if n_ == net:
+                continue
+            dist = _pt_seg(K.site_xy(*q), a, c) - W / 2.0
+            if dist - K.rvia < K.s - 0.5 or dist - K.rhole < K.h2c - 0.5:
+                return "the filled via of %s" % n_
+        return None
+    done, kept, end_of = [], [], {}
+    ix = K.copper()
+    for x in [x for x in segs if x.role == "bone" and x.layer == pad_layer and x.net in K.lattice_nets]:
+        b, d = B.balls[x.ball], D["balls"][x.ball]
+        site = tuple(d["via"]["site"]) if d.get("via") else ()
+        if b.kind != "plane" or x.ball in K.plan_only or len(site) != 3 or not (0 <= site[0] < B.ncol and 0 <= site[1] < B.nrow) \
+                or x.a != K.ball_xy(b.c, b.r) or x.b != K.vpos(site):
+            continue                                         # (a more via's dog-bone ends on a corner site already)
+        dx, dy = x.b[0] - x.a[0], x.b[1] - x.a[1]
+        kind = "midpoint" if site[2] else "position"
+        rec = {"ball": x.ball, "net": x.net, "site": list(site), "kind": kind}
+        if not site[2] and dx == 0 and abs(dy) == 2 * h:
+            corners = [(x.a[0] - h, x.a[1] + sgn(dy) * h), (x.a[0] + h, x.a[1] + sgn(dy) * h)]
+        elif not site[2] and dy == 0 and abs(dx) == 2 * h:
+            corners = [(x.a[0] + sgn(dx) * h, x.a[1] - h), (x.a[0] + sgn(dx) * h, x.a[1] + h)]
+        elif site[2] and sorted((abs(dx), abs(dy))) == [h, 2 * h]:
+            corners = [(x.a[0] + sgn(dx) * h, x.a[1] + sgn(dy) * h)]
+        else:
+            kept.append(dict(rec, why="the via is not beside the ball (one pitch away, or a pitch and a half to a midpoint)"))
+            continue
+        why, tries = [], []
+        for S in corners:
+            q = site_of(S)
+            v, fn = via_at.get(q), fill_at.get(q)
+            own = next((y for y in segs if y.role == "bone" and y.ball == x.ball and y.layer == pad_layer and y is not x
+                        and {y.a, y.b} == {x.a, S}), None)
+            if q in K.held:
+                why.append("%s: a plan-only ball's planned via" % at(S))
+                continue
+            if v is not None and v["net"] != x.net:
+                why.append("%s: the via of %s" % (at(S), v["net"]))
+                continue
+            if fn is not None and fn != x.net:
+                why.append("%s: the filled via of %s" % (at(S), fn))
+                continue
+            if own is not None:
+                cls = 0
+            elif v is not None:
+                pv = B.planes[b.policy]["per_via"] if b.policy is not None else 1
+                if len(v["balls"]) + len(v.get("mesh", [])) + 1 > pv:
+                    why.append("%s: the via of %s has per_via %d balls" % (at(S), ", ".join(v["balls"]), pv))
+                    continue
+                cls = 3
+            else:
+                cls = 2 if fn is not None else 1
+            tries.append((cls, S[1], S[0], S, own, v))
+        got = None
+        for cls, _, _, S, own, v in sorted(tries, key=lambda t: t[:3]):
+            pieces = ([] if own is not None else [(x.a, S)]) + [(S, x.b)]
+            first = None                                     # the reason at `bone`
+            for W in [K.bone] + ([K.wn] if x.w < K.bone else []):
+                bad = None
+                for a, c in pieces:
+                    sg = Seg(x.net, pad_layer, a, c, W, "bone", x.ball)
+                    bad = ("shorter than %g mm" % mm(K.shortest(sg)) if math.hypot(c[0] - a[0], c[1] - a[1]) < K.shortest(sg) - 0.5 else None) \
+                        or K.clear(sg, W, ix, x.net) or K.planned(sg, W) or filled(a, c, W, x.net)
+                    if bad:
+                        break
+                first = first or bad
+                if bad is None:
+                    got = (cls, S, own, v, pieces, W, first)
+                    break
+            if got:
+                break
+            why.append("%s: %s" % (at(S), bad))
+        if got is None:
+            kept.append(dict(rec, why="; ".join(why)))
+            continue
+        cls, S, own, v, pieces, W, first = got
+        segs[:] = [y for y in segs if y is not x]
+        for a, c in pieces:
+            y = Seg(x.net, pad_layer, a, c, W, "bone", x.ball)
+            segs.append(y)
+            end_of[id(y)] = x.b
+        if cls == 3:
+            v.setdefault("mesh", []).append(x.ball)
+        if x.w < K.bone:                                     # the straight one was narrowed: as the bent one is, or not
+            hit = next((r for r in K.narrowed if r["ball"] == x.ball and r["net"] == x.net), None)
+            if hit is not None and W >= K.bone:
+                K.narrowed.remove(hit)
+            elif hit is not None and first:
+                hit["why"] = first
+        done.append(dict(rec, corner=[mm(S[0]), mm(S[1])], w=mm(W), at=("own", "empty", "fill", "via")[cls]))
+        ix = K.copper()                                      # the straight one gone, the bent one there
+    return {"bones": done, "kept": kept}, end_of
+
+
+def _link_bend(path, free, clear, label=str, taken=lambda q: "taken"):
+    """Issue 264, rule 3: each orthogonal run of a thin straight line (R7) bent into two 45 degree pieces along the
+    lattice's lines: from the run's start k half-diagonals to a corner k pitches to the side of the run's middle, then
+    k back to the run's end (k: the run's length in pitches), so that every piece passes and ends on nodes. path: the
+    line's nodes in doubled coordinates (a step of 2 along a row or column is one pitch, a diagonal step of 1 half a
+    pitch); free(q): a node the bent line may pass (its new nodes, the corner included); clear(p, q): None where the
+    half-diagonal p-q may be drawn, else the reason. The side that carries a 45 degree piece before (after) the run on
+    in one straight line first, else the run direction's left-hand normal in the field's axes (y down: south of an
+    eastward run) first. label(q), taken(q): a node's name and what holds it, for the reasons. -> (the bent path, None),
+    or (None, the reason at each side) when a run cannot bend (the line then stays as it is)."""
+    steps = [(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1]) for k in range(len(path) - 1)]
+    diag = lambda e: e[0] != 0 and e[1] != 0
+    unit = lambda e: ((e[0] > 0) - (e[0] < 0), (e[1] > 0) - (e[1] < 0))
+    out, k = [path[0]], 0
+    while k < len(steps):
+        e = steps[k]
+        if diag(e):
+            out.append(path[k + 1])
+            k += 1
+            continue
+        u = unit(e)
+        j = k
+        while j < len(steps) and not diag(steps[j]) and unit(steps[j]) == u:
+            j += 1
+        A, Z = path[k], path[j]
+        n_ = (abs(Z[0] - A[0]) + abs(Z[1] - A[1])) // 2      # the run's length in pitches
+        nrm = (-u[1], u[0])
+        sides = [1, -1]
+        if k > 0 and diag(steps[k - 1]):
+            pref = steps[k - 1][0] * nrm[0] + steps[k - 1][1] * nrm[1]
+        elif j < len(steps) and diag(steps[j]):
+            pref = -(steps[j][0] * nrm[0] + steps[j][1] * nrm[1])
+        else:
+            pref = 1
+        if pref < 0:
+            sides = [-1, 1]
+        why, got = [], None
+        for sd in sides:
+            nodes = [(A[0] + t * (u[0] + sd * nrm[0]), A[1] + t * (u[1] + sd * nrm[1])) for t in range(1, n_ + 1)]
+            apex = nodes[-1]
+            nodes += [(apex[0] + t * (u[0] - sd * nrm[0]), apex[1] + t * (u[1] - sd * nrm[1])) for t in range(1, n_ + 1)]
+            bad = next(("%s%s" % ("" if q == apex else label(q) + " ", taken(q)) for q in nodes[:-1] if not free(q)), None)
+            if bad is None:
+                for p, q in zip([A] + nodes, nodes):
+                    bad = clear(p, q)
+                    if bad:
+                        break
+            if bad is None:
+                got = nodes
+                break
+            why.append("corner %s: %s" % (label(apex), bad))
+        if got is None:
+            return None, "; ".join(why)
+        out += got
+        k = j
+    return out, None
 
 
 def _respread(n, cells, member, strips, solve, track, inner, bad_at, K):
@@ -4243,6 +4467,15 @@ def report(P, prod):
                 continue
             w("焊盘层连成网（mesh）%s：%d 个球连成 %d 块，最大一块 %d 球；连线 %d 条（其中斜穿空孔位 %d 条）" % (
                 net, m["balls"], m["pieces"], m["largest"], m["ties"], m["diagonals"]))
+        if D.get("bent") is not None:                        # issue 264
+            bt = D["bent"]
+            w("格网外的过孔（空球位、走廊中点）的狗骨在角位拐弯：%d 条（空球位 %d、中点 %d），保留直线 %d 条；细直线改两段 45° %d 条，"
+              "保留 %d 条" % (len(bt["bones"]), sum(1 for x in bt["bones"] if x["kind"] == "position"),
+                           sum(1 for x in bt["bones"] if x["kind"] == "midpoint"), len(bt["kept"]), len(bt["links"]), len(bt["links_kept"])))
+            for x in bt["kept"]:
+                w("  保留直线 %s %s %s：%s" % (x["ball"], x["net"], x["site"], x["why"]))
+            for x in bt["links_kept"]:
+                w("  保留细直线 %s %s：%s" % (x["link"], x["net"], x["why"]))
         if D["left"]:
             w("没有线头的球（%d）：%s" % (len(D["left"]), "，".join(D["left"])))
         if D["not_drawn"]:

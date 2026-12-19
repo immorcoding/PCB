@@ -36,9 +36,10 @@ Every other GND track on the pad layer is a lattice edge at 45 degrees; the only
 short piece and E2's kept dog-bone. The two bent dog-bones are one track each (role "bone", three points).
 
 4. The bend of a link (rule 3; geometry._link_bend on node paths in doubled coordinates: a position (c, r) is (2c, 2r),
-   a site (i, j) is (2i - 1, 2j - 1)). In the lattice the two half-diagonals of a link's bend are lattice edges the
-   lattice pass itself draws wherever they are clear and lead somewhere, so a whole-step case cannot hold one; the
-   function is held on hand-made paths:
+   a site (i, j) is (2i - 1, 2j - 1)). The two half-diagonals of a link's bend are lattice edges, which the lattice
+   pass itself draws wherever they are clear and are no loose end when it runs; so a link that can bend is rare in a
+   whole step (lattice.py's RK3568 case 4 has one, -J17#443, which the lattice had left: its numbers there changed) and
+   no small array is built for it here: the function is held on hand-made paths:
    a. site (1, 1) to site (2, 1): (1, 1) -> (3, 1), one pitch east; the bend's corner is a position either side, south
       (2, 2) first (the left-hand normal of east in the field's y-down axes is +y): (1, 1) -> (2, 2) -> (3, 1);
    b. the same with (2, 2) taken: (1, 1) -> (2, 0) -> (3, 1);
@@ -62,8 +63,8 @@ BOARD = prefs.BOARD.replace('nets = ["VA"]', 'nets = ["VA", "VB"]')
 BONES = {"B2": ([[-0.65, -0.975], [-0.325, -0.65], [0.0, -0.975]], [0.254, 0.254]),
          "D4": ([[0.65, 0.325], [0.325, 0.0], [0.0, 0.0]], [0.254, 0.254]),
          "E2": ([[-0.65, 0.975], [0.0, 0.975]], [0.09])}
-BENT = [{"ball": "B2", "net": "GND", "site": [2, 1, 0], "kind": "position", "corner": [-0.325, -0.65], "w": 0.254, "reused": False},
-        {"ball": "D4", "net": "GND", "site": [2, 2, 2], "kind": "midpoint", "corner": [0.325, 0.0], "w": 0.254, "reused": False}]
+BENT = [{"ball": "B2", "net": "GND", "site": [2, 1, 0], "kind": "position", "corner": [-0.325, -0.65], "w": 0.254, "at": "empty"},
+        {"ball": "D4", "net": "GND", "site": [2, 2, 2], "kind": "midpoint", "corner": [0.325, 0.0], "w": 0.254, "at": "empty"}]
 KEPT = [{"ball": "E2", "net": "GND", "site": [2, 4, 0], "kind": "position",
          "why": "(-0.325, 0.65): the via of VB; (-0.325, 1.3): the via of VB"}]
 # the 0 / 90 degree GND pieces on the pad layer: (from, to)

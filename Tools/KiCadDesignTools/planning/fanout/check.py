@@ -84,7 +84,9 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               area from the pad of a ball of the net to the pad of its orthogonal neighbour of the net (straight, one
               pitch), or a track end of it on no pad and no via of the net that meets no other track of it (a loose
               end). For such a net a ball's own copper also ends where two of its tracks meet outside the pads and vias
-              (the lattice's nodes: what lies beyond is the lattice's, no ball's dog-bone), and `corner` leaves out the
+              (the lattice's nodes: what lies beyond is the lattice's, no ball's dog-bone; issue 264: but a ball whose
+              via the assignment (fan_assign.json, read for a lattice net) put on an empty position or a corridor
+              midpoint goes on at its corner site along the track from there to that via: its bent dog-bone), and `corner` leaves out the
               lattice's nodes (its crossings and turns at the sites and positions; DRC's corner_angle still reports them)
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries:
   caps        a capacitor of the entries standing on the side opposite the balls inside the rule area: a pad not
@@ -339,12 +341,15 @@ class Copper:
         self._adj[net] = A
         return A
 
-    def own(self, net, start, lattice=False):
+    def own(self, net, start, lattice=False, bend=None):
         """A pad's own copper: from the pad along tracks to the first via or pad. Another pad of the net ends the way,
         also where the track that arrives there (a tie between two balls) meets the next track or a via inside that
         pad: what lies beyond is the other pad's copper. Issue 179, lattice: a net of a [[plane]] entry with mesh =
         "lattice", whose tracks meet at the empty sites and positions of the ball field: two tracks meeting anywhere end
-        the way too (what lies beyond is the lattice's, no pad's own copper)."""
+        the way too (what lies beyond is the lattice's, no pad's own copper). Issue 264: bend = (the ball's corner
+        sites, its via) for a ball whose via the assignment put off the corner sites (an empty position, a corridor
+        midpoint): its dog-bone bends at one of those corners, and the way goes on there along the track that runs
+        from that corner to the via (only that one)."""
         A = self.adj(net)
         J = self._joint.get(net, {})
         others = [self.pads[k] for k in self.by_net[net]["p"] if ("p", k) != start]
@@ -367,11 +372,20 @@ class Copper:
                 if at is not None and any(in_pad(at, q) for q in others if abs(q.pos[0] - at[0]) <= q.r + 1 and abs(q.pos[1] - at[1]) <= q.r + 1
                                           and (q.layers is None or lay is None or lay in q.layers)):
                     continue
-                if at is not None and x[0] == "s" and y[0] == "s" and (lattice or on_via(at)):
+                if at is not None and x[0] == "s" and y[0] == "s" and (lattice or on_via(at)) and not (bend and self._bent(at, y, bend)):
                     continue
                 seen.add(y)
                 todo.append(y)
         return seen
+
+    def _bent(self, at, y, bend):
+        """Issue 264: `at` is one of the ball's corner sites and track y runs from there to the ball's via."""
+        corners, via = bend
+        if not any(math.hypot(at[0] - c[0], at[1] - c[1]) <= TOUCH for c in corners):
+            return False
+        a, c = self.segs[y[1]][2], self.segs[y[1]][3]
+        far = c if math.hypot(a[0] - at[0], a[1] - at[1]) <= math.hypot(c[0] - at[0], c[1] - at[1]) else a
+        return math.hypot(far[0] - via[0], far[1] - via[1]) <= TOUCH
 
     def reach(self, net, start, through):
         """The items reached from `start`; `through(item)` says whether the way goes on past an item (the start
@@ -989,6 +1003,13 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
     fill_at = {tuple(v["site"]): v["net"] for v in ((plan or {}).get("fill") or {}).get("vias", [])} if "fill" in more else {}
     fill_idx = {k for q, net in fill_at.items() for k in cu.by_net[net]["v"]
                 if math.hypot(cu.vias[k][1][0] - at(B.site_xy(*q))[0], cu.vias[k][1][1] - at(B.site_xy(*q))[1]) <= 1e-3}
+    # issue 264: a lattice net's ball whose via the assignment put on an empty position or a corridor midpoint inside
+    # the field: its dog-bone bends at one of its corner sites (geometry._bend_bones); its corners and its via
+    bend_at = {}
+    for name, x in B.balls.items():
+        s_ = tuple(((((plan or {}).get("balls") or {}).get(name) or {}).get("via") or {}).get("site") or ())
+        if x.net in lattice_nets and x.kind == "plane" and len(s_) == 3 and 0 <= s_[0] < B.ncol and 0 <= s_[1] < B.nrow:
+            bend_at[name] = ([at(B.site_xy(*q)) for q in x.corners()], at(B.via_xy(s_)))
     own_vias = collections.defaultdict(list)                     # via index -> balls whose own copper reaches it
     tied = {}                                                    # a [[plane]] ball without a via: the balls its copper reaches
     # each ball: its exits (signals) or its own vias (every ball with a net)
@@ -998,7 +1019,7 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
         if x.kind == "nc" or x.plan_only:
             continue
         start = pad_item[name]
-        first = cu.own(x.net, start, x.net in lattice_nets)         # along tracks to the first via or pad
+        first = cu.own(x.net, start, x.net in lattice_nets, bend_at.get(name))     # along tracks to the first via or pad
         vias = sorted(k for t, k in first if t == "v")
         rec["vias"] = [pt(cu.vias[k][1]) for k in vias]
         for k in vias:
@@ -2001,9 +2022,10 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
         except FileNotFoundError:
             raise data.FanError("no %s: the check holds the board against the plan-only balls and the filled vias of the "
                                 "assignment (unconnected = \"low\", [[plane]] fill; --assign FILE names another)" % path)
-    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) for B in P.bgas.values()) and os.path.isfile(path):
+    elif any(B.pairs or any(x.kind == "track" and x.unit for x in B.balls.values()) or lattice_of(B) for B in P.bgas.values()) and os.path.isfile(path):
         plan = json.load(open(path, encoding="utf-8"))["bga"]          # issue 160: which pairs it left as two tracks
-                                                                       # (issue 178: and which wide tracks narrow)
+                                                                       # (issue 178: and which wide tracks narrow;
+                                                                       # issue 264: which lattice balls' vias are off the corner sites)
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
