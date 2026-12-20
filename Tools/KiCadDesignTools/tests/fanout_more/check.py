@@ -222,6 +222,13 @@ def main():
                 or ex.get("level 3 count") != {"exempt": ["B3"], "B3 banned": False, "coupled": [["X1", "X2"]], "B3 free": True} \
                 or ex.get("back-off count") != {"exempt": [], "B3 banned": True, "coupled": [], "B3 free": True}:
             bad.append("plane_move exemption: %s" % ex)
+        # issue 275: the fewest-moved solve in the back-off's all-out count only, none in level 3's own strict count
+        mm = mv.get("min_move") or {}
+        l3_, bo_ = mm.get("level 3") or {}, mm.get("back-off") or {}
+        if (l3_.get("asked") != 0 or l3_.get("solved") is not False or l3_.get("out") != ["C3"] or l3_.get("list") != l3_.get("count")
+                or bo_.get("asked") != 1 or bo_.get("solved") is not True or bo_.get("out") != ["C3"]
+                or bo_.get("list") is None or bo_.get("count") is None or bo_["list"] > bo_["count"]):
+            bad.append("plane_move fewest-moved solve: %s" % mm)
         say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
                        "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
             mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
@@ -235,7 +242,10 @@ def main():
             "; a via on LX's corner: exempt in level 3's count %s (units held %s), banned in the back-off's %s" % (
                 ((mv.get("exempt") or {}).get("level 3 count") or {}).get("exempt"),
                 ((mv.get("exempt") or {}).get("level 3 count") or {}).get("coupled"),
-                ((mv.get("exempt") or {}).get("back-off count") or {}).get("B3 banned")))
+                ((mv.get("exempt") or {}).get("back-off count") or {}).get("B3 banned"))) + (
+            "; the fewest-moved solve: back-off %s, level 3 %s" % (
+                ((mv.get("min_move") or {}).get("back-off") or {}).get("asked"),
+                ((mv.get("min_move") or {}).get("level 3") or {}).get("asked")))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:

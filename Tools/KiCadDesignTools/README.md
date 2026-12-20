@@ -337,7 +337,8 @@ with level 3's own freedom (R3: the back-off removed 2 parts for R24 / R25 and M
 moved; with the key 0 removals, level 3 253 / 253 proven). Level 3 does not take every plane via free (J2: hours
 in level 3): the back-off's count, once proven with every low-priority ball out, is solved once more with the count held
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
-(`B._plane_moved`) beside their own room; a batch short of the count's number is solved again with every plane via free
+(`B._plane_moved`) beside their own room (issue 275: level 3's own strict count asks no such solve, its own moved vias are
+the list: there the solve's root never ended within the time safety, 361-376 s each in J8, J10, J12, nothing found); a batch short of the count's number is solved again with every plane via free
 (said in the trace, `B._plane_full`). Issue 263, the constraint: a plane via the key frees (not those of the narrow
 room: `_low_room`, `_pair_room`, `_need_room`, `_low_more`) takes no site the high-priority level's pair units keep
 free: `assign` records with the key what each pair it leaves as a unit takes (`_unit_keep`, info `unit_keep`: its

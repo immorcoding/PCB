@@ -467,7 +467,8 @@ RESTORE_PASS = 600.0    # ... and the whole pass's (nominal s, now(P)); tries af
 BACK_R = (3.0, 5.0)     # issue 252 (lanes_back): a lane's question frees what lies within this many pitches of it (then the second)
 BACK_PASS = 3600.0      # issue 252 ([solve] lanes_back = "count"): the lanes put back: all its rounds (nominal s)
 BACK_GROUP = 5          # ... lanes whose regions are apart asked together, at most this many
-MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move)
+MOVE_TIME = 60.0        # issue 252: seconds of the count's second solve, the fewest plane vias moved (plane_move);
+                        # issue 275: the back-off's counts only, not level 3's own strict count
 PLANE_NEED_LIST = True  # issue 263 (way a): without the back-off's list (B._plane_moved) level 3 and its own strict
                         # count move no plane via under plane_move = "all"; False (way b): every plane via free there
                         # (as issue 252 had it). Both measured for the user's choice
@@ -7252,9 +7253,17 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
                             "strict": not pre, "coupled": [list(pq) for pq in fixed.get("coupled") or []]}
         if key and stat["proven"] and n_out(raw2) == len(lows):
             # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
-            # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
-            fixed_m = dict(fixed, low_floor=n_out(raw2), min_move=True)
-            raw_m, i_m = assign(P, B, share, set(placed), min(float(limit), MOVE_TIME), True, plan, fixed_m)
+            # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved).
+            # Issue 275: not in level 3's own strict count (stage "level 3"): there (every plane via free, its corner
+            # freedom, about 303000 variables on the RK3568 copy) its root never ended within the time safety (J8 2x,
+            # J10, J12 2x: 361-376 s each, nothing found), so the count's own assignment was always the one used;
+            # J10's level 3 replayed without it: the same count, list and lanes put back (8 questions), 390 s less.
+            # The back-off's stays: it finds its answer in the root (1-4 vias for 84-150), and without it level 3's
+            # questions get more plane vias free (J12: 107 -> 125) and ran slower (1044 -> 1293 s, first 6)
+            raw_m, i_m = None, None
+            if stage != "level 3":
+                fixed_m = dict(fixed, low_floor=n_out(raw2), min_move=True)
+                raw_m, i_m = assign(P, B, share, set(placed), min(float(limit), MOVE_TIME), True, plan, fixed_m)
             use_ = raw_m if raw_m is not None and n_out(raw_m) >= n_out(raw2) else raw2
             moved_ = lambda r_: {n for n in fixed.get("move", ()) if B.balls[n].kind == "plane" and (r_.get(n) or {}).get("site")
                                  and tuple(r_[n]["site"]) != tuple((raw_high.get(n) or {}).get("site") or ())}
@@ -7263,7 +7272,8 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
                 B._count_ref["raw"] = {n: raw_m.get(n) for n in set(lows) | set(mv or ())}
             B._plane_count_out = n_out(raw2)
             stat["moved"] = {"count": len(moved_(raw2)), "fewest": len(B._plane_moved),
-                             "status": (i_m or {}).get("status") if raw_m is not None else None}
+                             "status": (i_m or {}).get("status") if raw_m is not None else None,
+                             "solved": i_m is not None}                 # issue 275: False in level 3 (not asked)
         B.__dict__.setdefault("_low_stats", []).append(stat)
     finally:
         for n in lows:
