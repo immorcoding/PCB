@@ -13,11 +13,20 @@ box around pads and body):
              (-0.875, -0.425) .. (0.875, 0.425); Fab +-0.5, +-0.25
   C_0201_RK  pad 0.25 x 0.30, pitch 0.55: pads at -+0.275; box x +-0.40, y +-0.15 (body 0.6 x 0.3) -> courtyard
              (-0.55, -0.30) .. (0.55, 0.30); Fab +-0.3, +-0.15
+  C_0402_RK_BODY  issue 285: C_0402_RK's numbers with courtyard = { from = "body", margin = 0.15 }: body +-0.5,
+             +-0.25 -> courtyard (-0.65, -0.40) .. (0.65, 0.40) (the pads reach 0.725, beyond it); reference at
+             y -(0.40 + 0.7) = -1.1, value at 1.1; silk "sides" at 0.1: lines at y -+(0.25 + 0.11) = -+0.36 to
+             x -+0.115016 (the RK3568 board's RK_0402, as committed on probe/rk3568-tools)
   every chip pad smd roundrect (ratio 0.25) on F.Cu, F.Mask, F.Paste; gaps 0.60 / 0.35 / 0.30, all above 0.09
   BGA-636    28 x 28 at 0.65, pad 0.30, the 148 empty positions of the data: the hand-drawn footprint in ref/ pad by
              pad (name, position, size; 636 each); courtyard +-10 (body 19 + 0.5)
   BGA-96     9 x 16 at 0.8 without columns 4-6, pad 0.38: KiCad's FBGA-96_8x14mm_Layout9x16_P0.8mm ball by ball (name,
              position; 96 each); A1 at (-3.2, -6); courtyard (-4.5, -7.5) .. (4.5, 7.5)
+  courtyard  issue 285: the 636 with { from = "body", margin = 0.5 } (the body holds every ball: +-10 as the number
+             gives), the 96 with { from = "pads_body", margin = 0.5 } (the number written out); in the process: the
+             number 0.15 and { from = "pads_body", margin = 0.15 } give the same bytes (C_0603_RK's numbers); a grid
+             whose body is smaller than its balls (pad 0.3, pitch 0.5, rows AB, 3 columns, body 0.8 x 0.4, margin
+             0.1): from body (-0.5, -0.3) .. (0.5, 0.3), from pads_body (-0.75, -0.5) .. (0.75, 0.5)
 
 Checked: the files read by pcbnew (FootprintLoad): pads, sizes, layers, courtyard rectangle and origin as above; each
 saved back by pcbnew and the copy read again: pads (name, type, shape, position, size, layers, ratio, mask margin),
@@ -35,9 +44,10 @@ properties and its own generator, docs/tools.md); make_project a second time: ev
   must fail make_project exit 2, naming the fault, nothing written: no source; pads overlapping (pitch 0.5, pad 0.6);
             an unsupported kind (the message lists chip2, grid); a hand-made file of the name in the library (left
             as it was); a derived footprint of the name; a grid gap of 0.05 below the minimum clearance 0.09; a name
-            made twice; silk = "sides" without silk_clearance. A body that does not reach the pads: a note, exit 0
+            made twice; silk = "sides" without silk_clearance; a courtyard table with from = "pads" (the two
+            supported named), one without margin (issue 285). A body that does not reach the pads: a note, exit 0
   fp_view   the five pictures, the chips against KiCad's stock C_0603_1608Metric, C_0402_1005Metric,
-            C_0201_0603Metric, the 636 against ref/, the 96 against the stock FBGA-96, and the two placed on scratch
+            C_0201_0603Metric (and C_0402_RK_BODY against C_0402_1005Metric), the 636 against ref/, the 96 against the stock FBGA-96, and the two placed on scratch
             boards (--placed chips, --placed grids: KiCad's rendering, two kicad-cli exports and two Edge shots), into
             out/regress/footprint/ of the repository (git-ignored; kept for review)
 
@@ -58,6 +68,7 @@ CHIPS = {  # name: (pad x, pad y, pad w, pad h, courtyard x0 y0 x1 y1, fab half 
     "C_0603_RK": (0.70, 0.80, 0.90, (-1.25, -0.60, 1.25, 0.60), (0.8, 0.4), "Capacitor_SMD:C_0603_1608Metric"),
     "C_0402_RK": (0.45, 0.55, 0.55, (-0.875, -0.425, 0.875, 0.425), (0.5, 0.25), "Capacitor_SMD:C_0402_1005Metric"),
     "C_0201_RK": (0.275, 0.25, 0.30, (-0.55, -0.30, 0.55, 0.30), (0.3, 0.15), "Capacitor_SMD:C_0201_0603Metric"),
+    "C_0402_RK_BODY": (0.45, 0.55, 0.55, (-0.65, -0.40, 0.65, 0.40), (0.5, 0.25), "Capacitor_SMD:C_0402_1005Metric"),
 }
 G636, G96 = "BGA-636_19x19mm_Layout28x28_P0.65mm", "BGA-96_8x14_P0.8"
 STOCK96 = "Package_BGA:FBGA-96_8x14mm_Layout9x16_P0.8mm"
@@ -128,6 +139,14 @@ def silk_check(lib, out, fails):
     for name in ("C_0402_RK", "C_0201_RK"):
         if silk(name):
             fails.append("%s: silk %s, expected none" % (name, silk(name)))
+    want = [("line", [(-0.115016, -0.36), (0.115016, -0.36)], 0.12), ("line", [(-0.115016, 0.36), (0.115016, 0.36)], 0.12)]
+    if silk("C_0402_RK_BODY") != want:
+        fails.append("C_0402_RK_BODY silk sides: %s, expected %s" % (silk("C_0402_RK_BODY"), want))
+    texts = sorted((t[0], t[1], round(t[3], 6), round(t[4], 6)) for t in footprint.read(
+        os.path.join(lib, "C_0402_RK_BODY.kicad_mod")).texts if t[0] == "property")
+    want = [("property", "Reference", 0.0, -1.1), ("property", "Value", 0.0, 1.1)]
+    if texts != want:
+        fails.append("C_0402_RK_BODY reference and value: %s, expected %s (0.7 beyond the courtyard)" % (texts, want))
     note = 'note: C_0402_RK: silk = "sides" left out: with silk_clearance 0.2 the lines between the pads would be shorter than 0.2 mm'
     if note not in out:
         fails.append("no note for C_0402_RK's short silk lines in\n%s" % out)
@@ -146,6 +165,22 @@ def silk_check(lib, out, fails):
         ex, ey = ref[0].pts[1]
         if got is None or abs(got[0] - abs(ex)) > 1e-5 or abs(got[1] - abs(ey)) > 1e-5:
             fails.append("silk sides for %s's numbers at %s: %s, the stock file has (%s, %s)" % (stock, clr, got, ex, ey))
+
+
+def courtyard_forms(fails):
+    """Issue 285, in the process: the number and its written-out table give the same bytes; a grid's courtyard from
+    its body alone when the body is smaller than its balls."""
+    chip = dict(name="x", kind="chip2", pad=[0.80, 0.90], pitch=1.40, body=[1.6, 0.8], courtyard=0.15, source="bench")
+    a = footprint.make(chip)[0]
+    b = footprint.make(dict(chip, courtyard={"from": "pads_body", "margin": 0.15}))[0]
+    if a != b:
+        fails.append("courtyard 0.15 and { from = \"pads_body\", margin = 0.15 } differ")
+    grid = dict(name="g", kind="grid", pad=0.3, pitch=[0.5, 0.5], rows="AB", cols=3, body=[0.8, 0.4], source="bench")
+    for frm, want in (("body", (-0.5, -0.3, 0.5, 0.3)), ("pads_body", (-0.75, -0.5, 0.75, 0.5))):
+        text, _ = footprint.make(dict(grid, courtyard={"from": frm, "margin": 0.1}))
+        got = footprint.parse(text).outline("F.CrtYd")
+        if not near(got, want):
+            fails.append("grid courtyard from %s: %s, expected %s" % (frm, got, want))
 
 
 def same(fa, fb):
@@ -206,6 +241,10 @@ def must_fail(fails):
         ("gap below the minimum clearance", None, None, "below the board's minimum clearance 0.09"),
         ("name made twice", chip + "\n[[footprints.made]]" + chip, None, "name made twice"),
         ("silk sides without its clearance", re.sub(r"silk_clearance = [\d.]+\n", "", chip), None, "needs silk_clearance"),
+        ("courtyard from unknown", chip.replace("courtyard = 0.15", 'courtyard = { from = "pads", margin = 0.15 }'), None,
+         "courtyard from = 'pads': one of pads_body, body"),
+        ("courtyard without margin", chip.replace("courtyard = 0.15", 'courtyard = { from = "body" }'), None,
+         "courtyard: missing margin"),
     ]
     for what, table, file, says in cases:
         tmp = tempfile.mkdtemp(prefix="fp_fail_")
@@ -248,8 +287,9 @@ def main(argv):
             return 1
         first = {f: open(os.path.join(lib, f), "rb").read() for f in os.listdir(lib)}
         silk_check(lib, out, fails)
-        if len(first) != 5:
-            fails.append("%d files in %s.pretty, 5 expected: %s" % (len(first), LIB, sorted(first)))
+        if len(first) != 6:
+            fails.append("%d files in %s.pretty, 6 expected: %s" % (len(first), LIB, sorted(first)))
+        courtyard_forms(fails)
         pcb_check(lib, fails)
         round_trip(lib, tmp, fails)
         n636 = by_name(footprint.read(os.path.join(lib, G636 + ".kicad_mod")), footprint.read(REF636), "636 against ref/", fails)
@@ -274,14 +314,15 @@ def main(argv):
         # pictures
         shutil.rmtree(PICS, ignore_errors=True)
         refs = [CHIPS[n][5] for n in CHIPS] + [REF636, STOCK96]
+        nc = len(CHIPS)
         args = [board] + list(CHIPS) + [G636, G96, "--out", PICS] + [a for r in refs for a in ("--against", r)]
         code, out3 = call(fp_view.main, *args)
-        for what, names, rr in (("chips", list(CHIPS), refs[:3]), ("grids", [G636, G96], refs[3:])):
+        for what, names, rr in (("chips", list(CHIPS), refs[:nc]), ("grids", [G636, G96], refs[nc:])):
             args = [board] + names + ["--out", PICS, "--placed", what] + [a for r in rr for a in ("--against", r)]
             c2, o2 = call(fp_view.main, *args)
             code, out3 = code or c2, out3 + o2
         pngs = sorted(f for f in os.listdir(PICS) if f.endswith(".png")) if os.path.isdir(PICS) else []
-        if code != 0 or len(pngs) != 7:
+        if code != 0 or len(pngs) != nc + 4:
             fails.append("fp_view: exit %s, %s\n%s" % (code, pngs, out3))
     finally:
         if "--keep" in argv:
@@ -291,10 +332,12 @@ def main(argv):
     if fails:
         print("FAIL footprint: " + "\n".join(fails))
         return 1
-    print("OK footprint: 3 chips and 2 grids made from data as calculated by hand and as pcbnew reads them, unchanged by "
+    print("OK footprint: 4 chips and 2 grids made from data as calculated by hand and as pcbnew reads them, unchanged by "
           "pcbnew's save; the 636-ball grid = the hand-drawn one pad by pad (%d), the 96-ball = KiCad's FBGA-96 (%d); "
-          "same bytes twice; fp_find (no match for Rockchip's 0603, nearest C_0603_1608Metric; the stock numbers found); "
-          "silk sides by hand and as the stock chips; 8 must-fail cases and a note; 7 pictures in out/regress/footprint" % (n636, n96))
+          "same bytes twice; the courtyard's two forms (from body: the RK3568 board's decided 0402; the number = from "
+          "pads_body; a grid's body alone); fp_find (no match for Rockchip's 0603, nearest C_0603_1608Metric; the stock "
+          "numbers found); silk sides by hand and as the stock chips; 10 must-fail cases and a note; 8 pictures in "
+          "out/regress/footprint" % (n636, n96))
     return 0
 
 

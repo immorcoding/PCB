@@ -46,6 +46,7 @@ name = "skeleton"
 # skip = { cols = [], rows = [], balls = [] }   # grid, optional: empty columns, rows, single balls
 # body = [<x>, <y>]              # the body on Fab, mm
 # courtyard = <mm>               # beyond the box around pads and body, each side
+#                                # or { from = "body", margin = <mm> }: beyond the body alone
 # silk = "sides"                 # chip2, optional: "none" (default) or "sides" (two lines between the pads)
 # silk_clearance = 0.2           # with silk = "sides": the lines' clearance to the pads (KiCad's stock chips: 0.2)
 # mask_margin = <mm>             # optional: each pad's own mask margin (left out: the board's setting)
