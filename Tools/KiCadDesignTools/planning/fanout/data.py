@@ -595,7 +595,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # site, path node or strip room, no back-side part's courtyard holds it (except on
                                      # a pad of its own net), it is not on the outermost row of via sites and not
                                      # beside a power channel (issue 196: on the free side of a one_side channel), it
-                                     # takes no supply's via below its block's neck, and the net's copper reaches it (mesh = "lattice": the
+                                     # takes no supply's via below its block's neck, no [[reserve]] of another net
+                                     # holds it (issue 278), and the net's copper reaches it (mesh = "lattice": the
                                      # half-diagonals to the net's balls and to the lattice's positions as the lattice
                                      # draws them; else a dog-bone to one neighbouring ball of the net). Order: the
                                      # centres of 2 x 2 blocks of the net's balls, then more of its balls at the four
