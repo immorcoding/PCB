@@ -279,6 +279,59 @@ def required_props(cond):
     return {p for p, _ in _forced_eq(tree, False)} if cond and cond.strip() else set()
 
 
+def evaluate(cond, props, areas, classes=()):
+    """Issue 279: the truth of a condition for one object, three-valued: True, False or None (cannot tell from what is
+    known). props: {"a.type": "track", "a.netclass": "XTAL", "a.netname": "HSE_IN", ...} (object.prop, lower case;
+    values compared without regard to case, a string on the right of == / != may hold the wildcards * and ?, as
+    profile.py reads KiCad's net names); areas: {area name: (enclosed, touches)} for the object (an area not named:
+    neither); classes: the net classes of A.hasNetclass('X'). A property not in props, B.*, numbers, comparisons
+    other than == / != and a level that mixes && and || without parentheses are not known (None). An empty condition
+    holds; one that does not parse is None."""
+    import fnmatch
+    if not cond or not cond.strip():
+        return True
+    try:
+        tree = parse(cond)
+    except ConditionError:
+        return None
+    low = {k.lower(): (v.lower() if isinstance(v, str) else v) for k, v in props.items()}
+    cls = {c.lower() for c in classes}
+    ar = {n.lower(): v for n, v in areas.items()}
+
+    def ev(node):
+        t = node[0]
+        if t in ("and", "or"):
+            vals = [ev(x) for x in node[1]]
+            stop = t == "or"                                  # or: one True decides; and: one False
+            if any(v is stop for v in vals):
+                return stop
+            return None if any(v is None for v in vals) else (not stop)
+        if t == "not":
+            v = ev(node[1])
+            return None if v is None else not v
+        if t == "cmp" and node[1] in ("==", "!="):
+            a, b = node[2], node[3]
+            if a[0] == "str":
+                a, b = b, a
+            if a[0] != "ref" or b[0] != "str":
+                return None
+            key = ("%s.%s" % (a[1], a[2])).lower()
+            if key not in low or low[key] is None:
+                return None
+            eq = fnmatch.fnmatchcase(low[key], b[1].lower())
+            return eq if node[1] == "==" else not eq
+        if t == "call" and node[1].upper() == "A" and node[3] and node[3][0][0] == "str":
+            f, arg = node[2].lower(), node[3][0][1].lower()
+            if f in AREA_ENCLOSED:
+                return bool(ar.get(arg, (False, False))[0])
+            if f in AREA_TOUCH:
+                return bool(ar.get(arg, (False, False))[1])
+            if f == "hasnetclass":
+                return arg in cls
+        return None
+    return ev(tree)
+
+
 def area_names(cond):
     """The rule areas the condition names: the first argument of each area call (`A.enclosedByArea('X')` -> "X"),
     quoted strings only, in order, each once (issue 130: the reader groups in-area values by these names). [] when

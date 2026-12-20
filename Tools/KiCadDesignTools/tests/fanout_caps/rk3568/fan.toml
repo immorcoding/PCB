@@ -91,6 +91,7 @@ link = true                          # links (issue 169, K129, K130: the pieces 
 # then wherever room is left (mesh) and through the empty positions (link)
 [[bga.U1.plane]]
 nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
+own_via = "all"                      # issue 280: written (it was the default): a via of its own per ball
 reach = 1
 mesh = true
 link = true                          # as the ground's (issue 171, OPEN.md #70)

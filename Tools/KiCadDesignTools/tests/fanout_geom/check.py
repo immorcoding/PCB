@@ -858,7 +858,7 @@ def links171(root, bad):
     said = []
     for name, rows in prefs.LINK_ROWS.items():
         balls = {n: {"via": {"site": list(s)}} for n, s in prefs.LINK_VIAS[name].items()}
-        d = prefs.folder(root, "link171_" + name, rows, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nlink = true\n', balls=balls)
+        d = prefs.folder(root, "link171_" + name, rows, bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\nlink = true\n', balls=balls)
         geo = json.load(open(os.path.join(d, "geo.json"), encoding="utf-8"))
         code, D, crc, C, board = on_board(root, "link171_%s_board" % name, d, None, None, geo)
         if C is None:

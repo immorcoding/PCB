@@ -13,12 +13,12 @@ nets = ["VA"], per_via 1, reach 1 (orthogonal ties), tie 0.254; [cost] plane_via
 that without a floor the vias go down: a via of its own costs 10 more than a ball on a tie. Every VA ball has two
 inner corner sites (j = 1, 2). A ball on a tie to a neighbour with a via: tie 0.65 (pad centre to pad centre) + the
 neighbour's dog-bone, the half-diagonal 0.65 x sqrt(2) / 2 = 0.4596: 1.1096 mm on the pad layer. By hand:
-   all       own_via absent ("all"): 5 vias, 5 of 5 with a via of their own, none lacking, exit 0 (the costs would cut
-             the vias: the floor holds)
+   all       own_via = "all" (issue 280: written): 5 vias, 5 of 5 with a via of their own, none lacking, exit 0 (the
+             costs would cut the vias: the floor holds)
    ratio     ratio = 1.25 (5 / 1.25 = 4): 4 vias, 4 of 5, one ball on a tie (1.1096 mm through one neighbour), exit 0
    none      own_via = 0 (no floor): the fewest vias that reach every ball within one tie: 2 ({B2, B4}, {B2, B5} or
              {B1, B4}: three ties either way), 2 of 5, three balls lacking, each 1.1096 mm through one neighbour, exit 0
-   short     own_via absent, B3's four corner sites reserved for VB (a rectangle 0.3 round B3's centre; the sites at
+   short     own_via = "all", B3's four corner sites reserved for VB (a rectangle 0.3 round B3's centre; the sites at
              (+-0.325, +-0.325) lie 0.035 from it, under the via's 0.15 + 0.09): at most 4 vias: 4 of 5, short 1 (judged
              against the full 5, exit 1), B3 lacking on a tie (1.1096 mm)
    more      the product's count alone (no solve): VA at B1 and B2 (a 3 x 3 array), B1 with its own via and a part's more
@@ -26,7 +26,8 @@ neighbour's dog-bone, the half-diagonal 0.65 x sqrt(2) / 2 = 0.4596: 1.1096 mm o
              ball's second via counts for no one
    data      refused, each message naming the file, the entry, the net and the numbers: own_via = 4.5, own_via = 6 (5
              balls), ratio = 1.5 (5 / 1.5 = 3.333: write 3 or 4, ratio = 1.25 gives 4), own_via and ratio together, a
-             table naming a net the entry does not hold
+             table naming a net the entry does not hold; issue 280: neither own_via nor ratio (no default: the message
+             names the entry, VA with its 5 balls and every form that may be written)
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
 import shutil, sys, tempfile
@@ -36,6 +37,7 @@ from Tools.KiCadDesignTools.tests.fanout import planes
 
 ROWS = ["- - - - -", "VA VA VA VA VA", "- - - - -"]
 TOP = "[cost]\nplane_via = 30\n"
+OWN_ALL = 'own_via = "all"\n'   # issue 280: written, no longer the default
 TIED = 1.1096          # mm: a tie (0.65) and the neighbour's half-diagonal dog-bone (0.4596)
 
 
@@ -55,10 +57,10 @@ def main():
     bad, said = [], []
     try:
         # want: (exit, vias, have, need, short, lacking, through counts)
-        for name, extra, want in (("all", "", (0, 5, 5, 5, 0, 0)),
+        for name, extra, want in (("all", OWN_ALL, (0, 5, 5, 5, 0, 0)),
                                   ("ratio", "ratio = 1.25\n", (0, 4, 4, 4, 0, 1)),
                                   ("none", "own_via = 0\n", (0, 2, 2, 0, 0, 3)),
-                                  ("short", planes.reserve("VB", [-0.3, -0.3, 0.3, 0.3]), (1, 4, 4, 5, 1, 1))):
+                                  ("short", OWN_ALL + planes.reserve("VB", [-0.3, -0.3, 0.3, 0.3]), (1, 4, 4, 5, 1, 1))):
             code, problems, S, O = run(root, name, extra)
             got = (code, S["vias"], O["have"], O["need"], O["short"], len(O["lacking"]))
             ways = [(x["why"], len(x["through"]), x["mm"], x["via_kind"]) for x in O["lacking"]]
@@ -69,7 +71,7 @@ def main():
                 bad.append("short: lacking %r, by hand B3" % O["lacking"])
             said.append("%s %d of %d (%d vias%s)" % (name, O["have"], O["balls"], S["vias"], ", short %d, exit %d" % (O["short"], code) if O["short"] else ""))
         # more: the product's count alone
-        d = planes.folder(root, "more", ["- - -", "VA VA -", "- - -"], entry())
+        d = planes.folder(root, "more", ["- - -", "VA VA -", "- - -"], entry(OWN_ALL))
         B = data.load(d).bgas["U1"]
         balls = {n: {"via": None} for n in B.balls}
         balls["B1"]["via"] = {"site": [1, 1]}
@@ -85,7 +87,10 @@ def main():
                                    ("ratio 1.5", "ratio = 1.5\n", ["VA, 5 balls: 5 / 1.5 = 3.333", "write 3 or 4", "ratio = 1.25 gives 4",
                                                                    "own_via = { VA = 3|4 }"]),
                                    ("both", "own_via = 4\nratio = 1.25\n", ["own_via and ratio"]),
-                                   ("table", "own_via = { VA = 5, VB = 1 }\n", ["own_via names VB", "VA (5 balls)"])):
+                                   ("table", "own_via = { VA = 5, VB = 1 }\n", ["own_via names VB", "VA (5 balls)"]),
+                                   ("neither", "", ["writes neither own_via nor ratio", "issue 280", "Its nets on U1: VA (5 balls)",
+                                                    "own_via = n", "own_via = { VA = n }", 'own_via = "all"', "own_via = 0",
+                                                    "ratio = r", "the vendor's", "free via sites", "user's review"])):
             d = planes.folder(root, "e_" + name.replace(" ", "_").replace(".", "_"), ROWS, entry(extra), top=TOP)
             try:
                 data.load(d)
@@ -94,7 +99,7 @@ def main():
                 msg = str(e)
                 if not all(w_ in msg for w_ in words + ["fan.toml [[bga.U1.plane]] entry 1"]):
                     bad.append("data %s: %s" % (name, msg))
-        said.append("5 data errors")
+        said.append("6 data errors")
     finally:
         shutil.rmtree(root, ignore_errors=True)
     if bad:

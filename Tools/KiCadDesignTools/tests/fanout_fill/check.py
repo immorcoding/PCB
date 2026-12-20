@@ -27,6 +27,10 @@ between columns i - 1, i and rows j - 1, j; a 4 x 4 array has 25 sites, 16 of th
    (3, 2), (2, 3), (3, 3): no site left for the courtyard. (Issue 259: the old order's cases, the plan-only sites
    `plan_only` and the courtyard `part`, went with it.)
 6. the fan-out check's `plan` item: fill copper on a plan-only ball's planned way a note, a track there a failure.
+7. RESERVE (issue 278: ALL with two [[bga.U1.reserve]] rectangles of zero size, one on site (2, 2) for VA, one on
+   site (1, 1) for GND; a via there meets only that site's rectangle, the next site is a pitch away): (2, 2), a free
+   GND candidate the plan reserved for another net, is not filled, reason `reserve` (last in ORDER; the report's "not
+   filled" names it); (1, 1), reserved for GND itself, is filled; the other 7 inside sites filled as in ALL.
 And without `fill` the fill does nothing: the assignment keeps no "fill" and the geometry product of ALL is the one
 of issue 179 (no via of role fill, no key "fill").
 
@@ -42,7 +46,7 @@ ALL = ["GND GND GND GND"] * 4
 TRACK = ["GND GND GND GND", "GND SX GND GND", "GND GND GND GND", "GND GND GND GND"]
 PLAN_ONLY = ["GND GND GND GND", "GND ~ GND GND", "GND GND ~ GND", "GND GND GND GND"]
 PART = ["GND GND GND GND", "GND GND GND GND", "GND GND VA GND", "GND GND GND GND"]
-PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\n%s'
+PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\n%s'
 INSIDE = sorted((i, j) for i in range(1, 4) for j in range(1, 4))
 
 
@@ -141,6 +145,18 @@ def main():
             need("check plan: %s" % label, (bool(got), bool(fills), all(x.get("fill") for x in got)),
                  (True, fill_on, fill_on))
         said.append("check `plan`: fill copper on a planned way a note, a track there a failure")
+        # 7. RESERVE (issue 278)
+        reserve = '[[bga.U1.reserve]]\nnet = "VA"\nrect = [0, 0, 0, 0]\n[[bga.U1.reserve]]\nnet = "GND"\nrect = [-0.65, -0.65, -0.65, -0.65]\n'
+        F, G, code = pick(tmp, "reserve", ALL, lattice % "true", extra=reserve)
+        S = F["nets"]["GND"]
+        lines = []
+        fill.report(lines.append, {"fill": F})
+        need("reserve", (sites(F), why(F).get((2, 2)), (1, 1) in sites(F), S["not"], S["blocks_after"]),
+             ([q for q in INSIDE if q != (2, 2)], "reserve", True, {"edge": 16, "reserve": 1}, 8))
+        need("reserve: text", [x["text"] for x in F["not"] if tuple(x["site"]) == (2, 2)], ["reserved for VA ([[reserve]])"])
+        need("reserve: report", "留给别的网络的位 1" in lines[0], True)
+        need("reserve: geometry", (code, G["problems"], geo_fill(G)), (0, [], [q for q in INSIDE if q != (2, 2)]))
+        said.append("reserve: (2, 2) reserved for VA not filled (reserve), (1, 1) reserved for GND filled")
         # without fill: nothing
         F, G, code = pick(tmp, "none", ALL, 'mesh = "lattice"\n')
         need("no fill", (F, code, geo_fill(G), "fill" in G), (None, 0, [], False))

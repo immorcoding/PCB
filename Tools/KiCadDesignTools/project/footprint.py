@@ -16,8 +16,10 @@ mark, the shortest silk line), named below, the same for every part.
     pad = [0.80, 0.90]             # pad: along the part, across (mm)
     pitch = 1.40                   # centre to centre of the two pads
     body = [1.6, 0.8]              # the body (Fab)
-    courtyard = 0.15               # courtyard beyond the box around pads and body, each side
-    mask_margin = 0.0              # optional: each pad's own solder-mask margin (left out: the board setting)
+    courtyard = 0.15               # courtyard beyond the box around pads and body, each side; or (issue 285) a table
+                                   #   { from = "body", margin = 0.15 }: beyond the body alone (pads may reach out
+                                   #   of it); from = "pads_body" is the number form written out; any other refused
+    mask_margin = 0.0             # optional: each pad's own solder-mask margin (left out: the board setting)
     paste = true                   # optional (default true): the pads on the paste layer
     silk = "sides"                 # optional, chip2 only: "none" (default) or "sides": two lines along the body's
     silk_clearance = 0.2           #   long edges between the pads, ending silk_clearance from the pads (needed with
@@ -40,8 +42,9 @@ mark, the shortest silk line), named below, the same for every part.
 What is written (KiCad 10's footprint file format, as its stock chip and BGA footprints are written): the pads on
 F.Cu, F.Mask and F.Paste (without paste when paste = false; chip2: rounded rectangles with KiCad's ratio 0.25, pads
 "1" at -x and "2" at +x; grid: circles marked as BGA pads, named <row><col>, row A at the top, column 1 on the left,
-in row order), the body on F.Fab with its pin-1 / A1 corner chamfered, the courtyard (a rectangle on F.CrtYd), the
-reference on F.SilkS above the courtyard and the value on F.Fab below it, ${REFERENCE} on F.Fab in the middle, the
+in row order), the body on F.Fab with its pin-1 / A1 corner chamfered, the courtyard (a rectangle on F.CrtYd: the
+margin around the box of pads and body, or with from = "body" around the body alone), the
+reference on F.SilkS above the courtyard and the value on F.Fab below it (TEXT_OFFSET beyond the courtyard), ${REFERENCE} on F.Fab in the middle, the
 3D model, and on F.SilkS (never a silk outline): grid: the A1 mark alone (a filled triangle outside that corner);
 chip2: nothing (silk = "none"), or with silk = "sides" the two lines KiCad's stock chips have (at y = -+(body / 2 +
 0.11), the lines' centre outside the Fab line; each end where the line's edge is silk_clearance from the rounded pad:
@@ -51,7 +54,8 @@ same data give the same bytes. The file's generator is GENERATOR: a file in the 
 generator was not written by this module (drawn by hand, or edited and saved in KiCad) and is never overwritten.
 
 Checks (FootprintError, every fault of a table named): unknown kind (the supported ones listed), unknown or missing
-keys, `source` missing or empty, silk = "sides" without silk_clearance, numbers that are not positive, row names twice, a skipped row / column / ball the
+keys, `source` missing or empty, silk = "sides" without silk_clearance, a courtyard table with an unknown or missing
+key or an unknown `from` (COURTYARD_FROM), numbers that are not positive, row names twice, a skipped row / column / ball the
 grid does not have, two pads overlapping, two pads closer than the board's minimum clearance (`min_clearance`, from
 the board's .kicad_pro). A note, not an error: a body that does not reach every pad (chip2: shorter than the gap
 between the pads; grid: smaller than the span of the ball centres).
@@ -71,6 +75,7 @@ KEYS = {"chip2": {"name", "kind", "pad", "pitch", "body", "courtyard", "mask_mar
 REQUIRED = {"chip2": ("name", "kind", "pad", "pitch", "body", "courtyard", "source"),
             "grid": ("name", "kind", "pad", "pitch", "rows", "cols", "body", "courtyard", "source")}
 SKIP_KEYS = ("cols", "rows", "balls")
+COURTYARD_FROM = ("pads_body", "body")       # issue 285: what the courtyard's margin is taken around
 
 # drawing conventions of KiCad's stock footprints (kicad-footprint-generator, KLC F5), the same for every part
 FAB_W, CRTYD_W, SILK_W = 0.1, 0.05, 0.12     # line widths
@@ -120,7 +125,8 @@ class PadSpec:
 
 class Made:
     """One [[footprints.made]] table, checked: .name, .kind, .pads [PadSpec], .size (w, h of a pad), .body (w, h),
-    .courtyard (x0, y0, x1, y1), .box (x0, y0, x1, y1 around pads and body), and the optional keys."""
+    .courtyard (x0, y0, x1, y1; from .courtyard_from "pads_body" or "body" and .courtyard_margin), .box (x0, y0,
+    x1, y1 around pads and body), and the optional keys."""
 
     def __init__(self, entry, where="[[footprints.made]]"):
         if not isinstance(entry, dict):
@@ -167,9 +173,7 @@ class Made:
             errs.append("model = %r: a path" % (self.model,))
         self.source = entry["source"].strip()
         self.body = self._pair(entry["body"], "body", errs)
-        cy = entry["courtyard"]
-        if not (_num(cy) and cy >= 0):
-            errs.append("courtyard = %r: a number >= 0 (mm each side)" % (cy,))
+        self.courtyard_from, self.courtyard_margin = self._courtyard(entry["courtyard"], errs)
         if kind == "chip2":
             self.size = self._pair(entry["pad"], "pad", errs)
             p = entry["pitch"]
@@ -236,8 +240,36 @@ class Made:
         xs = [p.x - w / 2 for p in self.pads] + [p.x + w / 2 for p in self.pads] + [-bw / 2, bw / 2]
         ys = [p.y - h / 2 for p in self.pads] + [p.y + h / 2 for p in self.pads] + [-bh / 2, bh / 2]
         self.box = (min(xs), min(ys), max(xs), max(ys))
-        c = float(entry["courtyard"])
-        self.courtyard = (self.box[0] - c, self.box[1] - c, self.box[2] + c, self.box[3] + c)
+        c = self.courtyard_margin
+        x0, y0, x1, y1 = self.box if self.courtyard_from == "pads_body" else (-bw / 2, -bh / 2, bw / 2, bh / 2)
+        self.courtyard = (x0 - c, y0 - c, x1 + c, y1 + c)
+
+    def _courtyard(self, cy, errs):
+        """Issue 285: (from, margin) of the key courtyard: a number (the margin around the box of pads and body) or a
+        table { from = "body" | "pads_body", margin = <mm> }."""
+        if _num(cy):
+            if cy < 0:
+                errs.append("courtyard = %r: a number >= 0 (mm each side)" % (cy,))
+            return "pads_body", float(cy)
+        if not isinstance(cy, dict):
+            errs.append('courtyard = %r: a number >= 0 (mm beyond the box around pads and body, each side) or a table '
+                        '{ from = "body", margin = <mm> } (%s)' % (cy, ", ".join(COURTYARD_FROM)))
+            return "pads_body", 0.0
+        bad = sorted(set(cy) - {"from", "margin"})
+        if bad:
+            errs.append("courtyard: unknown key(s) %s (from, margin)" % ", ".join(bad))
+        miss = [k for k in ("from", "margin") if k not in cy]
+        if miss:
+            errs.append("courtyard: missing %s" % ", ".join(miss))
+        frm, mg = cy.get("from", "pads_body"), cy.get("margin", 0.0)
+        if "from" in cy and frm not in COURTYARD_FROM:
+            errs.append("courtyard from = %r: one of %s (body: around the body alone; pads_body: around the box of "
+                        "pads and body)" % (frm, ", ".join(COURTYARD_FROM)))
+            frm = "pads_body"
+        if "margin" in cy and not (_num(mg) and mg >= 0):
+            errs.append("courtyard margin = %r: a number >= 0 (mm each side)" % (mg,))
+            mg = 0.0
+        return frm, float(mg)
 
     def _pair(self, v, key, errs):
         if not (isinstance(v, list) and len(v) == 2 and all(_num(x) and x > 0 for x in v)):

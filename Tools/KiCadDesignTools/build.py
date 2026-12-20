@@ -908,8 +908,10 @@ FAN_VERDICT = {"dump": (0,), "plan": (0, 1), "assign": (0, 1, 3), "geometry": (0
                "check": (0, 1)}
 FAN_NEEDS = {"plan": ("dump",), "assign": ("dump", "plan"), "geometry": ("assign",), "draw": ("geometry",),
              "drc": ("draw",), "check": ("draw",)}
-# DRC types that are not hard errors at the fan-out stage (issue 276); unconnected items are listed apart
-DRC_SOFT = ("silk_over_copper", "silk_overlap", "skew_out_of_range", "track_dangling", "via_dangling")
+# DRC types that are not hard errors at the fan-out stage (issue 276); unconnected items are listed apart. The length
+# rules (skew_out_of_range, issue 280 length_out_of_range) judge lines not routed yet
+DRC_SOFT = ("length_out_of_range", "silk_over_copper", "silk_overlap", "skew_out_of_range", "track_dangling",
+            "via_dangling")
 FAN_STATE = "state.json"      # out/fanout/: the record of each sub-step's last run (not a product, not for commit)
 
 

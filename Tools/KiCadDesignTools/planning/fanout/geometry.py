@@ -757,7 +757,8 @@ def _draw_bga(P, B, D, pick=False):
     kept = collections.defaultdict(set)                      # layer -> the pair units at their pitch (frozensets)
     # issue 177: a lane that misses the width it wants (`wide`, a [[track]] width) at a pad or via by at most
     # [geometry] lane_shift moves away from it where the other side has the room (model.cell_jams: "shift" False)
-    want_w = {n: gi(b.width) for n, b in B.balls.items() if b.kind == "track" and b.width}
+    want_w = {n: gi(b.width) for n, b in B.balls.items() if b.kind in ("track", "signal", "low") and b.width}   # (279: a
+                                                             # signal's [[width]])
     shift_max = gi(B.lane_shift) if LANES and D.get("shift", True) and (wide or want_w) else 0
     lane_moved = {}                                          # layer -> [(strips, tracks, move)] as last drawn
     small_moved = {}                                         # issue 265: layer -> [(strips, {strip: move})] as last drawn
@@ -1640,13 +1641,20 @@ def _draw_bga(P, B, D, pick=False):
                     a, after = cut, True
             raw[L].append((B.balls[name].net, a, b2, "pair:" + name if after else name))
     for sg in bones:
-        if sg.role == "bone" and B.balls[sg.ball].kind in ("signal", "via"):
+        if sg.role == "bone" and (B.balls[sg.ball].kind in ("signal", "via") or (B.balls[sg.ball].kind == "low" and B.balls[sg.ball].width)):
+            # (issue 279: a low-priority ball's dog-bone too when it has a width of its own)
             raw[sg.layer].append((sg.net, sg.a, sg.b, "bone:" + sg.ball))
     cellsize = 2 * pitch
     # issue 161: a supply that leaves as a track with a [[track]] width: that width where it is clear (decided first,
     # against the other leads at the widest they may take), else the rule area's track
     prefw = {n: gi(B.balls[n].width) for n in leads if B.balls[n].kind == "track" and B.balls[n].width}
-    units_drawn = {n for n in leads if B.balls[n].kind == "track" and B.balls[n].unit and D["balls"][n].get("wide")}    # issue 178
+    # issue 279: a signal's own width ([[width]]) as a [[track]] width: its lead, and its dog-bone where it has one, at
+    # that width where clear (a must signal's lanes are laid at it too: wide_lane), narrowed like a wide lead elsewhere
+    own_w = {n: gi(B.balls[n].width) for n in B.balls if B.balls[n].kind in ("signal", "low") and B.balls[n].width}
+    prefw.update({n: W_ for n, W_ in own_w.items() if n in leads})
+    prefw.update({"bone:" + n: W_ for n, W_ in own_w.items() if D["balls"][n].get("via") and n not in plan_only})
+    units_drawn = {n for n in leads if ((B.balls[n].kind == "track" and B.balls[n].unit) or data.sig_unit(B.balls[n]))
+                   and D["balls"][n].get("wide")}            # issue 178 (279)
     small_set = {n for n in leads if B.balls[n].small}      # issue 188: the small level's
     small_cut = {}                                           # issue 188: ball -> (thin width, where it turns to its class width)
     decided = collections.defaultdict(list)
@@ -2452,6 +2460,8 @@ def _draw_bga(P, B, D, pick=False):
         extra_keys["fill_pick"] = fill_pick
     if B.space:                                              # issue 161: how much of the leads fell back to the clearance
         extra_keys["spacing"] = spacing(segs, s, gi(B.space), cellsize, [-B.ncol * h, -B.nrow * h, B.ncol * h, B.nrow * h])
+    if own_w:                                                # issue 279: the [[width]] balls as drawn
+        extra_keys["widths"] = own_widths(B, D, segs, own_w, rect, problem)
     if wide or prefw:                                        # issue 173: where the leads are narrower than wanted
         extra_keys["narrow"] = narrow_stats(segs, leads, exits, prefw, wide, rect,     # issue 181: a pair at its one width
                                             in_pair if one else {n for n in pair_cut} if pwid else set(), pw if one else pwid)
@@ -4331,6 +4341,40 @@ def spacing(segs, s, space, cell, field=None):
     return out
 
 
+def own_widths(B, D, segs, own_w, rect, problem):
+    """Issue 279: each ball of a [[bga.<ref>.width]] entry as drawn: {ball: {"net", "width", "must", "layer", "lead_mm"
+    (its lead in all), "at_width_mm", "below_mm" (narrower than its width), "narrowest", "field_below_mm" (of that, inside
+    the rule area), "bone": {"mm", "below_mm"} (its dog-bone, when it has a via), "rule"}}; a ball without a lead has
+    "left". A must ball's lead or dog-bone narrower than its width anywhere is a finding ("width")."""
+    out = {}
+    inside = lambda x: rect[0] <= min(x.a[0], x.b[0]) and max(x.a[0], x.b[0]) <= rect[2] and \
+        rect[1] <= min(x.a[1], x.b[1]) and max(x.a[1], x.b[1]) <= rect[3]
+    for n in sorted(own_w, key=lambda n_: _ball_key(B, n_)):
+        b, W = B.balls[n], own_w[n]
+        mine = [x for x in segs if x.ball == n and x.role in ("lead", "bone")]
+        lead = [x for x in mine if x.role == "lead"]
+        bone = [x for x in mine if x.role == "bone"]
+        ln = lambda xs: sum(math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1]) for x in xs)
+        below = [x for x in lead if x.w < W]
+        r = {"net": b.net, "width": b.width, "must": b.width_must, "layer": lead[0].layer if lead else None,
+             "lead_mm": round(ln(lead) / G, 4), "at_width_mm": round(ln([x for x in lead if x.w >= W]) / G, 4),
+             "below_mm": round(ln(below) / G, 4), "field_below_mm": round(ln([x for x in below if inside(x)]) / G, 4),
+             "narrowest": mm(min(x.w for x in lead)) if lead else None}
+        if b.width_rule:
+            r["rule"] = b.width_rule
+        if bone:
+            r["bone"] = {"mm": round(ln(bone) / G, 4), "below_mm": round(ln([x for x in bone if x.w < W]) / G, 4)}
+        if not lead:
+            r["left"] = True
+        out[n] = r
+        if b.width_must and lead and (r["below_mm"] > 0 or (bone and r["bone"]["below_mm"] > 0)):
+            x0 = (below or [x for x in bone if x.w < W])[0]
+            problem("width", "%s %s (ball %s): its width %g is required (must) but %.4f mm of its lead%s %s narrower (down to %g)" % (
+                x0.layer, b.net, n, b.width, r["below_mm"], " and %.4f mm of its dog-bone" % r["bone"]["below_mm"] if bone and r["bone"]["below_mm"] else "",
+                "is" if not (bone and r["bone"]["below_mm"]) else "are", mm(min(x.w for x in mine))), x0.layer, x0.a, [n])
+    return out
+
+
 def narrow_stats(segs, leads, exits, prefw, wide, rect, pairs, pwid):
     """Issue 173: per layer, how much of the leads' length is narrower than the width wanted there (a [[track]] width,
     else `wide`; a pair unit's pieces at pair_width are not counted), and where each lead's last narrow piece ends:
@@ -4616,7 +4660,7 @@ KIND = {"clearance": "间距不足", "hole": "孔到线不足", "short": "线段
         "pair": "差分对不同层或不同出", "exit": "线头", "tie": "选中的连线画不下", "corner": "同网络的线交叉或成 90° 以内的角",
         "pair_gap": "差分对的间隙不对", "plan": "挡住只规划的球的计划", "lattice": "格网有正交球到球线或断头",
         "steps": "差分对的线变了线宽", "caps": "背面电容的焊盘、短线或外框碰到别的铜", "fill": "补的过孔放不下",
-        "neck": "电源块里有过孔到球区边的最宽通路不到 neck"}
+        "neck": "电源块里有过孔到球区边的最宽通路不到 neck", "width": "必须的自定线宽（[[width]] must）没画到"}
 
 
 def report(P, prod):
@@ -4662,6 +4706,13 @@ def report(P, prod):
                 "%s 占出线长度 %.1f%%，%d 根有窄段，窄段结束点到区边中位 %s mm" % (
                     L, 100 * q["share"], q["leads_narrow"], "%g" % q["end_to_edge"] if q["end_to_edge"] is not None else "-")
                 for L, q in D["narrow"].items()))
+        if D.get("widths"):                                  # issue 279
+            w("自定线宽（[[width]]）：" + "；".join(
+                "%s %s %g%s：%s" % (n, r["net"], r["width"], "（必须）" if r["must"] else "", "没有线头" if r.get("left") else
+                                   "出线 %.3f mm，达到线宽 %.3f mm，窄于线宽 %.3f mm（规则区内 %.3f），最窄 %g%s" % (
+                                       r["lead_mm"], r["at_width_mm"], r["below_mm"], r["field_below_mm"], r["narrowest"],
+                                       "；狗骨 %.3f mm，窄于线宽 %.3f mm" % (r["bone"]["mm"], r["bone"]["below_mm"]) if r.get("bone") else ""))
+                for n, r in D["widths"].items()))
         if D.get("steps"):                                   # issue 177
             K_ = {"signal": "单根信号", "pair": "差分对", "track": "[[track]]"}
             w("线宽变化（每层每类：线数，变化点，一根最多，变化的线上最短的一段 mm）：" + "；".join(
