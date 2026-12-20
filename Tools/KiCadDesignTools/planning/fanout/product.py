@@ -444,6 +444,12 @@ def wide_room(B, L, own, names, vias, closed=()):
         return None, None
 
     def room(a, b):
+        if L == B.pad_layer:                                 # issue 279: a must signal's unit on the pad layer: the
+            if a in vias or b in vias or (a, b) in closed:   # strip between two ball positions, its pads (as verify)
+                return 0
+            fl, width = B.flank(L, a, b)
+            st_ = data.stand_at(B, L, (a, b), vias)
+            return B.caps(L, width)[min(2, sum(1 for i, q in enumerate(fl) if q in B.at or st_[i]))]
         if (a, b) in closed or (a[0], a[1], 0) in vias or (b[0], b[1], 0) in vias:
             return 0
         fl, width = B.flank(L, a, b)
@@ -956,6 +962,15 @@ def _build_bga(P, B, R):
                 d["thin"] = r["thin"]
             if r.get("join"):
                 d["join"] = r["join"]
+        if b.width is not None and b.kind in ("signal", "low"):     # issue 279: a width of its own ([[width]])
+            d["width"] = {"width": b.width, "must": b.width_must}
+            if b.width_rule:
+                d["width"]["rule"] = b.width_rule
+            if data.sig_unit(b):                             # a unit of k tracks: out at its width, or left and why
+                d["wide"] = True if r.get("layer") else None
+                d["width"]["k"] = b.unit
+                if not r.get("layer"):
+                    d["width"]["left"] = {k: v for k, v in (r.get("thin") or {"why": "assign"}).items() if k != "left"}
         if b.small:                                          # issue 188: its class width, the model's thin start, its join
             fx = (R.get("small_first") or {}).get("balls", {}).get(name)
             d["small"] = {"width": b.width, "fixed": fx is not None, "thin": fx["thin"] if fx else None}
@@ -1124,6 +1139,8 @@ def _build_bga(P, B, R):
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
         D["small"] = small_record(B, balls)
+    if getattr(B, "width_entries", None):                    # issue 279: the [[width]] entries
+        D["widths"] = widths_record(B, balls)
     if B.small_first:                                        # issue 188: the small supplies' level
         D["small_first"] = small_first_record(B, balls, R.get("small_first") or {}, R.get("low"))
     return dict(D, **{
@@ -1144,6 +1161,22 @@ def outlines_record(B):
     return [{"net": k[0], "layer": k[1], "pieces": len(v["pieces"]), "area": round(sum(outline.area(pc) for pc in v["pieces"]), 4),
              "holes": sum(len(pc["holes"]) for pc in v["pieces"]), "closed": v["notes"]}
             for k, v in sorted(B.block_outlines.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
+
+
+def widths_record(B, balls):
+    """Issue 279: per [[bga.<ref>.width]] entry {"nets", "width", "must", "k" (must: the narrow tracks its unit takes),
+    "rule" (the rule file's rules that let it be wider than the area's signal width), "balls", "out", "left": [{"ball",
+    "net", "why" (must: "assign": the assignment found no room for the unit with the others out; from the paths:
+    "room", "ball" + "balls", "time", "cell", "cross", "budget"), ...}]}."""
+    out = []
+    for e in B.width_entries:
+        mine = e["balls"]
+        left = [n for n in mine if not balls[n]["layer"]]
+        out.append({"nets": e["nets"], "width": e["width"], "must": e["must"], "k": e["k"], "rule": e["rule"], "balls": mine,
+                    "out": [n for n in mine if balls[n]["layer"]],
+                    "left": [dict({"ball": n, "net": B.balls[n].net}, **(balls[n]["width"].get("left") or {"why": "assign"} if e["must"] else {}))
+                             for n in left]})
+    return out
 
 
 def small_record(B, balls):
@@ -1793,6 +1826,9 @@ def verify(P, prod):
                 say("%s strip %s-%s: %d track(s) through the strip of a join" % (L, a, b2, k))
             elif k > cap:
                 say("%s strip %s-%s: %d tracks, room for %d" % (L, a, b2, k, cap))
+        for n, d in sorted(D["balls"].items()):              # issue 279: a must signal out is a unit of its k tracks
+            if data.sig_unit(B.balls[n]) and d["layer"] and d.get("wide") is not True:
+                say("ball %s (%s): its width %g is required (must) but its track is not a unit" % (n, B.balls[n].net, B.balls[n].width))
         if B.small_first:                                    # issue 188: a small supply's nodes are its own, its strips
             for m in verify_small(B, D, vias):              # after the thin start leave its class width its room
                 say(m)
@@ -2269,6 +2305,13 @@ def report(P, prod, problems=()):
             neck.report(w, D["power"])
         if D.get("capacitors"):                              # issue 76
             _report_caps(w, P, B, D)
+        for e in D.get("widths") or ():                      # issue 279
+            w("自定线宽（[[width]] %s）：%g%s，%d 球，出去 %d%s%s" % (
+                " ".join(e["nets"]) or "balls", e["width"], "，必须（按 %d 根细线的位置算）" % e["k"] if e["must"] else "，尽量（几何步能宽就宽）",
+                len(e["balls"]), len(e["out"]), "；规则文件放行：%s" % "、".join(e["rule"]) if e["rule"] else "",
+                "；没出去：" + "，".join("%s %s（%s%s）" % (x["ball"], x["net"], THIN_WHY.get(x.get("why"), x.get("why", "-")) if x.get("why") != "assign" else
+                                                     "分配没给它按宽度的位置", "：" + "、".join(x["balls"]) if x.get("balls") else "") for x in e["left"])
+                if e["left"] else ""))
         if D.get("small"):                                   # issue 178
             Q = D["small"]
             w("宽线出的小电源（[[track]] wide = \"unit\"）：%d 球，出去 %d，宽线 %d，并线 %d，按细线出 %d（每个付 [cost] thin %g）；"

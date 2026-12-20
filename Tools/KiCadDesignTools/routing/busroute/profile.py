@@ -132,6 +132,8 @@ class Profile:
         self.limits = {}                                    # class -> {"length_max": mm, "via_max": n} (rules on one class)
         self.net_rules = []                                 # (rule name, [("class" | "name", value)], {key: limit}) in file order
         self.area_rules = []                                # (rule name, "none" | "in" | "out" | "unclear"), rules.condition
+        self.width_rules = []                               # issue 279: (rule name, condition, {"min", "max"}) of every
+                                                            # rule with a track_width constraint, in file order
         self.sources = {}
         self._cls = {}
 
@@ -190,6 +192,24 @@ class Profile:
         hit = [((r[2] - r[0]) * (r[3] - r[1]), n) for n, r in self.area_rects().items()
                if r[0] + margin - 1e-9 <= x <= r[2] - margin + 1e-9 and r[1] + margin - 1e-9 <= y <= r[3] - margin + 1e-9]
         return min(hit)[1] if hit else None
+
+    def track_width_rule(self, net, area):
+        """Issue 279: the rule file's track_width for a track of `net` that lies wholly inside the rule area `area`
+        (KiCad: the last rule whose condition holds wins): (rule name, min, max), min / max None where the rule gives
+        none; (None, None, None) when no rule sets a track width for it. The condition is read for an object of type
+        Track, the net's class and name, enclosed by and touching `area` and no other rule area (rules.condition
+        evaluate); a rule after the winner that cannot be decided so (a layer, a width, B.*) raises ConfigError naming
+        it, never guessed."""
+        cls = self.net_class(net)
+        props = {"A.Type": "Track", "A.NetClass": cls, "A.NetName": net or ""}
+        for name, cond, tw in reversed(self.width_rules):
+            v = condition.evaluate(cond, props, {area: (True, True)} if area else {}, [cls])
+            if v is None:
+                raise _config_error("rule %r: cannot tell whether it holds a track of %s (net class %s) inside rule area "
+                                    "%s: %s" % (name, net, cls, area, cond))
+            if v:
+                return name, tw.get("min"), tw.get("max")
+        return None, None, None
 
     def _uniform(self, what):
         vals = {n: self.area(n) for n in self.area_values}
@@ -312,6 +332,8 @@ class Profile:
             # the values of the areas the rule names (issue 130); a later rule overrides an earlier one for its areas
             put = {}
             tw = cons.get("track_width", {})
+            if "track_width" in cons:                         # issue 279: track_width_rule()
+                self.width_rules.append((m.group(1), cond, dict(tw)))
             if inside and "min" in tw and "max" in tw and not ({"a.netclass", "a.netname"} & condition.required_props(cond)):
                 put.update(w=tw["min"], w_max=tw["max"])
             if touch and "min" in cons.get("clearance", {}):
