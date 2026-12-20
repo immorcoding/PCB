@@ -3,6 +3,9 @@
 # empty positions are those of the hand-drawn footprint in ref/ (a copy of the RK3568 board branch's
 # rk3568_ddr3_core.pretty/BGA-636_19x19mm_Layout28x28_P0.65mm.kicad_mod, branch probe/rk3568-tools, read only), and a
 # 96-ball 0.8 mm memory grid (KiCad's FBGA-96_8x14mm_Layout9x16_P0.8mm with 0.38 mm pads).
+# Issue 285: the courtyard's two forms: C_0402_RK_BODY (the RK3568 board's RK_0402 with the courtyard the user decided
+# on 2026-12-11, body + 0.15 each side) and the 636 take { from = "body" }, the 96 the number form written out
+# (from = "pads_body"); the chips above keep the number.
 
 [board]
 name = "fpbench"
@@ -48,6 +51,18 @@ model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0201_0603Metric.step"
 source = "LP4X template .brd and EVB1 board, measured (issue 97, 2026-12-03)"
 
 [[footprints.made]]
+name = "C_0402_RK_BODY"
+kind = "chip2"
+pad = [0.55, 0.55]
+pitch = 0.90
+body = [1.0, 0.5]
+courtyard = { from = "body", margin = 0.15 }   # around the body alone: the pads reach 0.075 beyond it at each end
+silk = "sides"
+silk_clearance = 0.1
+model = "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_0402_1005Metric.step"
+source = "LP4X template .brd and EVB1 board, measured (issue 97, 2026-12-03); courtyard: the user, 2026-12-11"
+
+[[footprints.made]]
 name = "BGA-636_19x19mm_Layout28x28_P0.65mm"
 kind = "grid"
 pad = 0.30
@@ -56,7 +71,7 @@ rows = ["A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "R
         "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH"]
 cols = 28
 body = [19.0, 19.0]
-courtyard = 0.5
+courtyard = { from = "body", margin = 0.5 }    # the body holds every ball: the same as the number 0.5
 source = "the hand-drawn footprint in ref/ (RK3568 FCBGA636L, 0.30 mm NSMD land); empty positions read from it"
 
 [footprints.made.skip]
@@ -90,6 +105,6 @@ rows = "ABCDEFGHJKLMNPRT"
 cols = 9
 skip = { cols = [4, 5, 6] }
 body = [8.0, 14.0]
-courtyard = 0.5
+courtyard = { from = "pads_body", margin = 0.5 }   # = courtyard = 0.5
 model = "${KICAD10_3DMODEL_DIR}/Package_BGA.3dshapes/FBGA-96_8x14mm_Layout9x16_P0.8mm.step"
 source = "Micron DDR3L data sheet, FBGA-96 package drawing (KiCad's FBGA-96_8x14mm_Layout9x16_P0.8mm); 0.38 mm pads"
