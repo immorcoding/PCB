@@ -4586,6 +4586,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         B.cap_cands.seconds = round(time.time() - t0, 1)
     B._fix1 = None                                                # issue 243: level 1's balls
     B._unit_keep = None                                           # issue 263: the pair units' sites (_unit_keep)
+    B._unit_coupled = []                                          # issue 270: and their pairs (_unit_hold)
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
@@ -4601,6 +4602,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
         B._fix1 = {"balls": {n: raw1.get(n) for n in one}, "mode": "site"}      # (issue 259: level1 = "site" only)
         B._unit_keep = (rec1.get("assign") or {}).get("unit_keep")     # issue 263: level 1's units for the back-off
+        B._unit_coupled = (rec1.get("assign") or {}).get("coupled") or []     # issue 270: and their pairs
         levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "mode": B._fix1["mode"], "kept": rec1.get("kept"), "seconds": round(time.time() - t1, 1)},
@@ -5661,9 +5663,11 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
         fixed["move"] = set(move)
     if P.solve.get("plane_move") == "all":                   # issue 263: the high-priority level's pair units keep their
         B._unit_keep = (rec.get("assign") or {}).get("unit_keep")      # sites free of the plane vias the key frees (its
-        ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)  # own strict count below too)
+        B._unit_coupled = (rec.get("assign") or {}).get("coupled") or []     # own strict count below too)
+        ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)
         if ban_:
             fixed["unit_ban"] = ban_
+            _unit_hold(B, fixed, ban_)                       # issue 270 (batch 1 holds them already)
     # issue 251 (lanes = "choose"): the best-effort lanes are choices of this count (full, thin, released)
     ind = None
     fix0 = getattr(B, "_small", None)
@@ -5716,6 +5720,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
             ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)     # issue 263: under the constraint
             if ban_:
                 fixed["unit_ban"] = ban_
+                _unit_hold(B, fixed, ban_)                   # issue 270
             raw2, info = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
         if floor is not None and raw2 is None:
             fixed.pop("low_floor"), fixed.pop("lanes_only", None)
@@ -5772,6 +5777,7 @@ def low_batch(P, B, raw, rec, kept, limit, more=(), finish=True):
             ban_ = _unit_ban(P, B, B._unit_keep, raw, set(move) - narrow_)     # issue 263: under the constraint
             if ban_:
                 fixed["unit_ban"] = ban_
+                _unit_hold(B, fixed, ban_)                   # issue 270
             raw4, info4 = assign(P, B, rec["share"], set(kept["placed"]), limit, True, kept["plan"], fixed)
             if raw4 is not None and (raw2 is None or n_out(raw4) >= n_out(raw2)):
                 raw2, info = raw4, info4
@@ -6132,17 +6138,39 @@ def _unit_keep(B, units, uflow, x, coupled):
             "pad_nodes": sorted(list(n_) for n_ in pn)}
 
 
-def _unit_ban(P, B, keep, raw, balls):
+def _unit_ban(P, B, keep, raw, balls, corner_free=True):
     """Issue 263: the constraint of plane_move = "all": a plane via the key frees (balls: not those the narrow room of
     _low_room, _pair_room, _need_room, _low_more frees, as before the key) takes no site the earlier level's pairs left
     as units keep free (keep: that level's assign info "unit_keep"; the sites that held a via in raw, the result the
     moves start from, are not kept free and stay open). None without the key, the record or such a ball. -> {"balls",
-    "sites": {site: P ball}, "pad_edges", "pad_nodes"} for assign's fixed["unit_ban"]."""
+    "sites": {site: P ball}, "pad_edges", "pad_nodes"} for assign's fixed["unit_ban"]. Issue 270: a plane via that stands
+    in raw on a corner site of a low-priority ball is narrow room too (level 3's corner freedom and _low_more's vias:
+    the strict count adds them after the key's set, batch 1 has them only in batch 2) and is exempt ("exempt"); the
+    caller then holds the earlier level's coupled units as hard units in that solve (_unit_hold). corner_free False
+    (the back-off's counts: their high-priority result is not the record's, its units may not fit there): no exemption."""
     if P.solve.get("plane_move") != "all" or not keep or not balls:
         return None
+    lows = set(getattr(B, "_lows", ()) or ()) | {n for n, b in B.balls.items() if b.kind == "low"}
+    corner = {tuple(s_) for n in lows if n in B.balls for s_ in B.balls[n].corners()}
+    exempt = {n for n in balls if corner_free and n in B.balls and B.balls[n].kind == "plane" and (raw.get(n) or {}).get("site")
+              and tuple(raw[n]["site"]) in corner}
     held = {tuple(r["site"]) for r in raw.values() if r and r.get("site")}
-    return {"balls": set(balls), "sites": {tuple(s_): p for s_, p in keep["sites"] if tuple(s_) not in held},
+    return {"balls": set(balls) - exempt, "exempt": exempt,
+            "sites": {tuple(s_): p for s_, p in keep["sites"] if tuple(s_) not in held},
             "pad_edges": {(tuple(e[0]), tuple(e[1])) for e in keep["pad_edges"]}, "pad_nodes": {tuple(n_) for n_ in keep["pad_nodes"]}}
+
+
+def _unit_hold(B, fixed, ban):
+    """Issue 270: where _unit_ban lifts the ban for a low-priority ball's corner via, the earlier level's coupled pair
+    units (B._unit_coupled, from the record unit_keep came from) are hard units of that solve, as batch 1 holds them
+    (fixed["coupled"], merged). -> the pairs added."""
+    if not ban or not ban.get("exempt"):
+        return []
+    have = {tuple(sorted(pq)) for pq in fixed.get("coupled") or []}
+    add = [list(pq) for pq in getattr(B, "_unit_coupled", None) or [] if tuple(sorted(pq)) not in have]
+    if add:
+        fixed["coupled"] = [list(pq) for pq in fixed.get("coupled") or []] + add
+    return add
 
 
 def _unit_banned(B, ban, n, s):
@@ -7185,9 +7213,11 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
         if key:
             narrow_ = set(mv)
             mv = _plane_move(P, B, raw_high, mv)
-            ban_ = _unit_ban(P, B, getattr(B, "_unit_keep", None), raw_high, set(mv) - narrow_)    # issue 263: the
+            ban_ = _unit_ban(P, B, getattr(B, "_unit_keep", None), raw_high, set(mv) - narrow_,     # issue 263: the
+                             corner_free=stage == "level 3")
             if ban_:                                                  # earlier level's pair units' sites (B._unit_keep)
                 fixed["unit_ban"] = ban_
+                _unit_hold(B, fixed, ban_)                            # issue 270: the exempt corner vias' units hard
         if stage == "level 3":                               # issue 252 (lanes_back): level 3's own freedom too, the
             at_ = {}                                         # plane vias on any low-priority ball's corners (its second
             for n, r in raw_high.items():                    # batch, _low_more, and the restore pass have them)
@@ -7219,7 +7249,7 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
         if stat["proven"]:                                   # issue 252: level 3's batch 1 holds this number (a row) on the
             B._count_ref = {"out": n_out(raw2), "raw": {n: raw2.get(n) for n in set(lows) | set(mv or ())},   # same high result
                             "high": _high_key(B, raw_high), "placed": set(placed), "move": dict(mv or {}),
-                            "strict": not pre, "coupled": []}
+                            "strict": not pre, "coupled": [list(pq) for pq in fixed.get("coupled") or []]}
         if key and stat["proven"] and n_out(raw2) == len(lows):
             # issue 252: every low-priority ball out: the same count once more, the fewest plane vias moved (a short
             # solve, the best found kept); level 3 starts with that freedom (_plane_move, B._plane_moved)
