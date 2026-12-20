@@ -216,6 +216,12 @@ def main():
                 {tuple(x) for x in bn.get("banned") or []} & {tuple(x) for x in fr["banned"]} or \
                 {tuple(x) for x in bn.get("to", {}).values()} & {tuple(x) for x in fr["banned"]}:
             bad.append("plane_move constraint: free %s, ban %s" % (fr, bn))
+        # issue 270, the exemption: a via on a low-priority ball's corner, exempt in level 3 (its units held), not in the back-off
+        ex = mv.get("exempt") or {}
+        if ex.get("level 3") != {"exempt": ["B3"], "banned": ["B2"]} or ex.get("back-off") != {"exempt": [], "banned": ["B2", "B3"]} \
+                or ex.get("level 3 count") != {"exempt": ["B3"], "B3 banned": False, "coupled": [["X1", "X2"]], "B3 free": True} \
+                or ex.get("back-off count") != {"exempt": [], "B3 banned": True, "coupled": [], "B3 free": True}:
+            bad.append("plane_move exemption: %s" % ex)
         say["move"] = ("LX (C3) behind GND vias off its corners: out %s without the key, %s with plane_move = \"all\"; the count's "
                        "fewest moves %s (%s); level 3 with them %s (full set: %s), with none of them %s (falls back: %s)") % (
             mv.get("off"), mv.get("all"), mv.get("moved"), mv.get("moved_stat"), (mv.get("narrow") or {}).get("out"),
@@ -225,7 +231,11 @@ def main():
                 (mv.get("stuck") or {}).get("taken"))) + (
             "; every plane via free (no list): out %s, moved %s; those sites a pair unit's: out %s, moved %s" % (
                 (mv.get("free") or {}).get("out"), (mv.get("free") or {}).get("to"), (mv.get("ban") or {}).get("out"),
-                (mv.get("ban") or {}).get("to")))
+                (mv.get("ban") or {}).get("to"))) + (
+            "; a via on LX's corner: exempt in level 3's count %s (units held %s), banned in the back-off's %s" % (
+                ((mv.get("exempt") or {}).get("level 3 count") or {}).get("exempt"),
+                ((mv.get("exempt") or {}).get("level 3 count") or {}).get("coupled"),
+                ((mv.get("exempt") or {}).get("back-off count") or {}).get("B3 banned")))
         # engine
         env = os.environ.get("PCB_HIGHSPY_PY")
         try:
