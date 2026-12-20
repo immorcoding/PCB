@@ -24,9 +24,10 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
   gain    G_02 per mm at 0.2 less LEN per mm of a line (G_02 < LEN: no detour or cycle pays by the gain alone), BEND
           per turn, LOW_LEN per mm of a low-priority flow, MOVE per via moved.
   kept    run_all lays the paths again with the window's result and measures both states with the geometry step on
-          that BGA (measure()): kept only when the window's lines and the field have more 0.2, no ball, pair or
-          low-priority ball is lost, the findings do not grow and none stands where none of its kind stood before
-          (NEW_FINDING), no undrawn track is added; else B._small and the state are as
+          that BGA (measure()): kept by keep_why (issue 272): the small supplies' thin length in the field (below
+          0.2) does not rise, equal in it the share at 0.2 or wider rises, no ball, pair or low-priority ball is lost,
+          the findings do not grow and none stands where none of its kind stood before (NEW_FINDING), no undrawn track
+          is added, the must lanes' share at class width does not fall; else B._small and the state are as
           before. B._small_window: the record (the product's `small_window`).
   frozen  step 8: no whole-field re-lay. The window's flows
           are integral and used as solved inside its box (frozen_got); outside it every path stays as it was: a ball
@@ -44,12 +45,11 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           every track that leaves it and comes back (grow_box, GROW points a side at most), a stretch still outside kept
           as it was (its way out and back pinned: solve's gaps, frozen_got); a laid lane laid again never shorter; a
           best-effort line of the field that is not a window line is released as it is (its own flow at REL_LEN per mm,
-          its via and layer kept); a window kept only when the field's 0.2 length rises by more than the thin stretches
-          (< THIN_W) of all lines grow and no line it lays gets a longer thin stretch without more 0.2; every line not
+          its via and layer kept); a window kept by keep_why (above; issue 258's rule, the field's 0.2 length rising
+          by more than the thin stretches grow, went with issue 272: a shorter way lowers both); every line not
           laid tried again (forced laid) alone in a widened box, then with the lines that hold it (blockers(),
           retry_trial()), then the same with a thin start (RETRY_THIN) when no try at 0.2 all the way had a solution;
-          in a retry a released line's thin stretch grows THIN_GROW at most (in that window and against the state before
-          the windows) unless its own 0.2 grows as much, else the window once more with that line's length held;
+          (LINE_GUARDS, off: issue 258's guards per line, line_guards());
           [solve] small_window_budget (issue 272; WINDOW_BUDGET without it) nominal seconds for all windows; the lines
           still not laid listed with what blocks them (small_window.unlaid), the thin stretches per line (small_window.thin).
 """
@@ -83,7 +83,10 @@ RETRY_THIN = True   # a line tried again also with a thin start from its via (af
                     # a line whose thin stretch grows is kept only when its own 0.2 length grows too
 REL_LEN = 0.25      # per mm of a best-effort line the window releases as it is (not a window line): below the 0.2's
                     # value (G_02), above the tie-breaks (MOVE, LOW_LEN), so that it takes no detour for the others
-THIN_W = 0.12       # a stretch narrower than this is "thin" in the keep rules
+THIN_TOL = 0.01     # issue 272, keep_why: mm the field's thin length (below 0.2) may differ and still count as equal
+LINE_GUARDS = False # issue 272: issue 258's guards per line on top of keep_why (a laid line's thin stretch not longer
+                    # without more 0.2 on it; in a retry a released line's THIN_GROW, then the window once more with
+                    # that line's length held); off: the field's thin length decides alone (a trial switch)
 THIN_GROW = 1.0     # mm: a released line's thin stretch may grow so much per window (and in all, against the state
                     # before the windows) unless its own 0.2 length grows as much
 OBSTACLE = 100.0    # blockers(): the price of passing one obstacle (above any detour inside a field)
@@ -1911,6 +1914,69 @@ def measure(P2, ref, R, caps=None):
             "lost": sorted(R.get("lost", []))}
 
 
+def line_thin(m, n):
+    """Issue 272: line n's length below 0.2 in the field (mm), by measure m (its "thin": the geometry's stretches below
+    0.2, the "< 0.2" the reports count)."""
+    return sum(((m.get("thin") or {}).get(n) or {}).values())
+
+
+def field_thin(m):
+    """Issue 272: the small supplies' length below 0.2 in the field (mm), all lines, by measure m."""
+    return sum(sum(t.values()) for t in (m.get("thin") or {}).values())
+
+
+def field_share(m):
+    """Issue 272: the share of the small supplies' field length at 0.2 or wider, by measure m."""
+    f = sum((m.get("field") or {}).values())
+    return sum(m["at02"].values()) / f if f > 0 else 0.0
+
+
+def line_guards(m1, m2, first, laid, retry):
+    """Issue 258's guards per line (issue 272: with LINE_GUARDS only, after keep_why): no line the window lays (laid)
+    gets a longer thin stretch without more 0.2 on it; in a retry no released line's thin stretch grows more than
+    THIN_GROW (in the window, and against the state before the windows: first) unless its 0.2 grows as much.
+    -> (why or None, the released lines that grew)."""
+    a2 = lambda m, n: m["at02"].get(n, 0.0)
+    grew = sorted(n for n in laid if n in m2["at02"] and line_thin(m2, n) > line_thin(m1, n) + 0.05 and a2(m2, n) <= a2(m1, n) + 1e-6)
+    if grew:
+        return "a thin stretch grew without more 0.2 on its line (%s)" % ", ".join(grew), []
+    rel_ = []
+    for n in sorted(set(m2["at02"]) - set(laid)) if retry else ():
+        d1, g1 = line_thin(m2, n) - line_thin(m1, n), a2(m2, n) - a2(m1, n)
+        d0, g0 = line_thin(m2, n) - line_thin(first, n), a2(m2, n) - a2(first, n)
+        if d1 > 0.05 and ((d1 > THIN_GROW + 1e-6 and g1 < d1 - 1e-6) or (d0 > THIN_GROW + 1e-6 and g0 < d0 - 1e-6)):
+            rel_.append(n)
+    if rel_:
+        return "a released line's thin stretch grew more than %.1f mm (%s)" % (THIN_GROW, ", ".join(rel_)), rel_
+    return None, []
+
+
+def keep_why(m1, m2, new_f=()):
+    """Issue 272, the keep rule: why a window's result (measure m2) is not kept against the state as it stands (m1);
+    None: kept. The small supplies' thin length in the field (field_thin, below 0.2) must not rise (THIN_TOL); a
+    result equal in it is kept only with a larger share at 0.2 or wider (field_share; a shorter way lowers the length
+    at 0.2 and the thin length together, so the length at 0.2 itself is no condition). Then nothing the rule guards
+    gets worse: no ball, pair or low-priority ball lost, no geometry finding more or new (new_f: the findings of m2
+    that m1 has none of its kind within NEW_FINDING of), no more not drawn, the must lanes' share at class width not
+    lower."""
+    t1, t2 = field_thin(m1), field_thin(m2)
+    s1, s2 = field_share(m1), field_share(m2)
+    if t2 > t1 + THIN_TOL:
+        return "the field's thin length rose (%.2f -> %.2f mm)" % (t1, t2)
+    if t2 >= t1 - THIN_TOL and s2 <= s1 + 1e-6:
+        return "the field's thin length did not fall (%.2f -> %.2f mm) nor its share at 0.2 rise (%.4f -> %.4f)" % (
+            t1, t2, s1, s2)
+    if len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
+        return "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
+    if new_f or m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:     # more, or one of a kind where
+        # the state before had none of it (the paths laid again move the old ones' numbers and track pairs)
+        return "geometry findings grew (%d -> %d, %d new, not drawn %d -> %d)" % (m1["findings"], m2["findings"], len(new_f),
+                                                                                m1["not_drawn"], m2["not_drawn"])
+    if m2.get("must_share", 1.0) < m1.get("must_share", 1.0) - 1e-6:     # step 7: the must lanes at class width
+        return "must lanes' share at class width dropped (%.3f -> %.3f)" % (m1.get("must_share"), m2.get("must_share"))
+    return None
+
+
 def budget(P):
     """Issue 272: the nominal seconds all the windows share: [solve] small_window_budget, WINDOW_BUDGET without it."""
     b = (getattr(P, "solve", None) or {}).get("small_window_budget")
@@ -1921,12 +1987,11 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     """[solve] small_window (issue 235): every window of the field (windows()), one after another, each on the state the
     ones before left. Per window: the model (solve(), variant [solve] small_window), its lines laid (apply), the paths
     laid again (model.route) and both states measured by the geometry step (measure()); the window's result is kept
-    only when its lines' length at 0.2 or wider grew, no ball, pair or low-priority ball is lost and the findings do
-    not grow; else B._small and the state are as before it. got: the paths of raw as laid. -> (raw, got) of the last
+    by keep_why (issue 272: the field's thin length does not rise, equal in it the share at 0.2 rises; nothing lost,
+    no finding more); else B._small and the state are as before it. got: the paths of raw as laid. -> (raw, got) of the last
     state kept; B._small_window: [per window its record].
     Issue 258 ([solve] small_window_lines = true, with "C" frozen): each box grown round the tracks that leave it and
-    come back (grow_box); a window kept only when the field's 0.2 length (all small supplies) rises, the hard rules as
-    before; then every line not laid tried again (most missing first, by name): alone in its own box, then with the
+    come back (grow_box); then every line not laid tried again (most missing first, by name): alone in its own box, then with the
     lines that hold it (blockers(): a line a kept window laid is a line of that window again, a lane stays a lane and is
     laid again never shorter), within budget(P) nominal seconds, until a round keeps nothing; the lines still not
     laid listed with what is in their way (B._small_window["unlaid"])."""
@@ -2070,56 +2135,26 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         m1 = cur["m"]
         before, after = sum(m1["at02"].get(n, 0.0) for n in w["balls"]), sum(m2["at02"].get(n, 0.0) for n in w["balls"])
         worse = sorted(n for n in m2["at02"] if m2["at02"][n] < m1["at02"].get(n, 0.0) - 0.3)
-        why = None
         f1_, f2_ = sum(m1["at02"].values()), sum(m2["at02"].values())
         near = lambda p_, q_: p_[0] == q_[0] and (p_[2] is None or q_[2] is None or
                                                   math.hypot(p_[2][0] - q_[2][0], p_[2][1] - q_[2][1]) <= NEW_FINDING)
         new_f = [p_ for p_ in m2["problems"] if not any(near(p_, q_) for q_ in m1["problems"])]
-        if lines_on:                                         # issue 258: the field's total decides; no line the window
-            tl = lambda m, n: sum(v for w_, v in ((m.get("thin") or {}).get(n) or {}).items() if float(w_) < THIN_W - 1e-9)
-            a2 = lambda m, n: m["at02"].get(n, 0.0)          # laid gets a longer thin stretch without its 0.2 growing;
-            laid_ = [n for n, e_ in entries.items() if not e_.get("must")]     # a retry: a released line's thin stretch
-            grew = sorted(n for n in laid_ if n in m2["at02"]                 # grows THIN_GROW at most (in the window and
-                          and tl(m2, n) > tl(m1, n) + 0.05 and a2(m2, n) <= a2(m1, n) + 1e-6)     # against the state
-            rel_ = []                                                          # before the windows) unless its 0.2 grows
-            if kind:                                                           # as much
-                for n in sorted(set(m2["at02"]) - set(laid_)):
-                    d1, g1 = tl(m2, n) - tl(m1, n), a2(m2, n) - a2(m1, n)
-                    d0, g0 = tl(m2, n) - tl(first, n), a2(m2, n) - a2(first, n)
-                    if d1 > 0.05 and ((d1 > THIN_GROW + 1e-6 and g1 < d1 - 1e-6) or (d0 > THIN_GROW + 1e-6 and g0 < d0 - 1e-6)):
-                        rel_.append(n)
-            thin_up = sum(max(0.0, tl(m2, n) - tl(m1, n)) for n in m2["at02"])
-            r_["thin_grew"] = {n: [round(tl(m1, n), 3), round(tl(m2, n), 3)] for n in m2["at02"] if tl(m2, n) > tl(m1, n) + 0.05}
-            if f2_ <= f1_ + 1e-6:
-                why = "the field's 0.2 length did not rise (%.2f -> %.2f mm)" % (f1_, f2_)
-            elif f2_ - f1_ <= thin_up + 1e-6:
-                why = "the field's 0.2 gain %.2f mm not above the thin growth %.2f mm" % (f2_ - f1_, thin_up)
-            elif grew:
-                why = "a thin stretch grew without more 0.2 on its line (%s)" % ", ".join(grew)
-            elif rel_:
-                why = "a released line's thin stretch grew more than %.1f mm (%s)" % (THIN_GROW, ", ".join(rel_))
+        why = keep_why(m1, m2, new_f)                        # issue 272: the field's thin length decides
+        if not why and LINE_GUARDS:                          # (issue 258's guards per line, off: a trial only)
+            why, rel_ = line_guards(m1, m2, first, [n for n, e_ in entries.items() if not e_.get("must")], bool(kind))
+            if rel_:
                 r_["released_grew"] = rel_
-        elif after <= before + 1e-9:
-            why = "0.2 length did not grow (%.2f -> %.2f mm)" % (before, after)
-        elif f2_ < f1_ - 1e-9:                               # the paths laid again elsewhere cost more than it gained
-            why = "the field's 0.2 length dropped (%.2f -> %.2f mm)" % (f1_, f2_)
-        if why:
-            pass
-        elif len(m2["lost"]) > len(m1["lost"]) or (m2["pairs"] or 0) < (m1["pairs"] or 0) or (m2["low_out"] or 0) < (m1["low_out"] or 0):
-            why = "a ball or pair lost (lost %s -> %s, pairs %s -> %s)" % (m1["lost"], m2["lost"], m1["pairs"], m2["pairs"])
-        elif new_f or m2["findings"] > m1["findings"] or m2["not_drawn"] > m1["not_drawn"]:   # more, or one of a kind
-            # where the state before had none of it (the paths laid again move the old ones' numbers and track pairs)
-            why = "geometry findings grew (%d -> %d, %d new, not drawn %d -> %d)" % (m1["findings"], m2["findings"], len(new_f),
-                                                                                    m1["not_drawn"], m2["not_drawn"])
+        r_["thin_grew"] = {n: [round(line_thin(m1, n), 3), round(line_thin(m2, n), 3)] for n in m2["at02"]
+                           if line_thin(m2, n) > line_thin(m1, n) + 0.05}
+        if why and why.startswith("geometry"):
             r_["new_findings"] = new_f[:10]
         r_.update(at02_before=round(before, 3), at02_after=round(after, 3), worse=worse,
                   field_at02=[round(f1_, 3), round(f2_, 3)], worse_mm={n: [m1["at02"].get(n, 0.0), m2["at02"][n]] for n in worse},
+                  field_thin=[round(field_thin(m1), 3), round(field_thin(m2), 3)],
+                  share=[round(field_share(m1), 4), round(field_share(m2), 4)],
                   per_line={n: [m1["at02"].get(n, 0.0), m2["at02"].get(n, 0.0)] for n in w["balls"]},
                   findings=[m1["findings"], m2["findings"]], s=round(time.time() - t0, 1))
         del model.ROUTE_INFO[n0:], model.FAULTS[nf:]
-        if variant == "C" and not why:                       # step 7: the must lanes' share at class width not lower
-            if m2.get("must_share", 1.0) < m1.get("must_share", 1.0) - 1e-6:
-                why = "must lanes' share at class width dropped (%.3f -> %.3f)" % (m1.get("must_share"), m2.get("must_share"))
         kinds = lambda m: dict(collections.Counter(p_[0] for p_ in m["problems"]))
         r_.update(hp=[m1.get("hp"), m2.get("hp")], must_share=[m1.get("must_share"), m2.get("must_share")],
                   findings_kinds=[kinds(m1), kinds(m2)])
@@ -2134,8 +2169,9 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
             wlaid.difference_update(unlay)
             wlaid.update(n for n, e in entries.items() if not e.get("must"))
         recs.append(r_)
-        say("window %d %s %s: laid %s, 0.2 %.2f -> %.2f mm, kept %s %s (%.1f s)" % (
-            i, w["side"], w["balls"], r_.get("laid"), before, after, r_["kept"], why or "", r_["s"]))
+        say("window %d %s %s: laid %s, 0.2 %.2f -> %.2f mm, field thin %.2f -> %.2f mm, kept %s %s (%.1f s)" % (
+            i, w["side"], w["balls"], r_.get("laid"), before, after, r_["field_thin"][0], r_["field_thin"][1], r_["kept"],
+            why or "", r_["s"]))
         return r_
     balls0 = product._build_bga(P2, P2.bgas[B.ref], R)["balls"]
     for i, w in enumerate(windows(B, balls0)):
