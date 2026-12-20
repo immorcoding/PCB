@@ -142,9 +142,9 @@ def silk_check(lib, out, fails):
     want = [("line", [(-0.115016, -0.36), (0.115016, -0.36)], 0.12), ("line", [(-0.115016, 0.36), (0.115016, 0.36)], 0.12)]
     if silk("C_0402_RK_BODY") != want:
         fails.append("C_0402_RK_BODY silk sides: %s, expected %s" % (silk("C_0402_RK_BODY"), want))
-    texts = sorted((t[0], t[1], round(t[3], 6), round(t[4], 6)) for t in footprint.read(
-        os.path.join(lib, "C_0402_RK_BODY.kicad_mod")).texts if t[0] == "property")
-    want = [("property", "Reference", 0.0, -1.1), ("property", "Value", 0.0, 1.1)]
+    texts = sorted((t[0], round(t[3], 6), round(t[4], 6)) for t in footprint.read(
+        os.path.join(lib, "C_0402_RK_BODY.kicad_mod")).texts if t[0] in ("Reference", "Value"))
+    want = [("Reference", 0.0, -1.1), ("Value", 0.0, 1.1)]
     if texts != want:
         fails.append("C_0402_RK_BODY reference and value: %s, expected %s (0.7 beyond the courtyard)" % (texts, want))
     note = 'note: C_0402_RK: silk = "sides" left out: with silk_clearance 0.2 the lines between the pads would be shorter than 0.2 mm'
