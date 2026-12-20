@@ -1,6 +1,7 @@
 """Build driver: one board folder, one step; the board's data is <board dir>/board.toml.
 
     python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--stage N] [--no-render] [--dry-run] [--no-wait]
+    python -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force] [--dry-run] [--no-wait]
     python -m Tools.KiCadDesignTools.build <board dir> compare <out A> <out B>
     python -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR] [--dry-run]
 
@@ -23,6 +24,24 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
               measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
               sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
+  fanout      the BGA fan-out stage on a board that has no [[route.group]] yet (issue 276; PROC-22: before the layout of
+              the other parts), its sub-steps in order, each only when it is out of date: dump (planning.bga_dump,
+              KiCad's python: geo.json where fan.toml `geo` names it), plan (planning.fanout.plan, only with a
+              [[bga.<ref>.supply]]), assign, geometry (the solver's Python: PCB_SOLVER_PY, else this one with scipy,
+              else python on PATH), draw (zone fills dropped, the fan-out's own copper stripped, planning.fanout.draw
+              --check, which places the back-side parts first: what the route step does for the fan-out, nothing of
+              the groups), drc (refill, save, DRC, the project file again), check (planning.fanout.check). Out of date:
+              no product, its last run did not run through, or an input newer than its product and with other content
+              than it read (FanStage, out/fanout/state.json); the step's own writes never make an earlier sub-step out
+              of date; a skipped one says "up to date" and why. --only SUB / --from SUB [--upto SUB]: those run
+              whether out of date or not; --upto SUB alone ends the range; --force: every one in the range. A sub-step
+              exiting with its verdict (assign 1 / 3, geometry 1, plan 1, check 1, drc 1 = a hard DRC type) lets the
+              later ones run; one that does not run through stops those that need its product. Products where they
+              are (beside fan.toml); logs, drc.json, fanout_check.txt / .json, summary.json under out/fanout/. Its
+              lines end with one per BGA and one for the DRC and the check; exit 0 only when every sub-step of the
+              range holds, else the first failing one's code. Pre-flight: fan.toml, place.toml [rule_areas] and a
+              rule file in step with it (else: run the project step); no [[route.group]] needed. It does not stop on
+              another kicad-cli running (it queues like core.heavy)
   copper      placement, pours, the power groups ([[copper.group]], optional) on the board and on the line-order
               sketch copy ([layout] sketch, needed with power groups), refill, measures, plane slots (on the sketch
               copy, else the board), pictures, table (its general part on every board, the power-group part with
@@ -63,7 +82,7 @@ previous heavy command, PCB_HEAVY_GAP), so that only one KiCad process runs at a
 instead of running them. When another run holds the heavy lock the step queues: it waits up to heavy.WAIT seconds
 (PCB_HEAVY_WAIT), saying who holds it, and runs when the lock is free; at the limit, or at once with --no-wait, it
 exits 75 (heavy.BUSY: nothing ran), its last line "no heavy lock after ...". A kicad-cli running while the step holds
-the lock (one outside the lock) stops it with exit 2.
+the lock (one outside the lock) stops it with exit 2 (not the fanout step: issue 276).
 
 Every step calls Tools modules only, with the board folder as their first argument where they read board data
 (stage 3 of the consolidation); the commands and their order are those of stm32h743_sdram/build.sh, except that the
@@ -80,8 +99,8 @@ import json, os, re, shutil, sys, time, collections
 
 from Tools.KiCadDesignTools.core import config, heavy, paths
 
-STEPS = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "finish", "checks", "publish", "all",
-         "compare", "init")
+STEPS = ("project", "rules", "sch", "pcb-update", "layout", "fanout", "copper", "route", "finish", "checks", "publish",
+         "all", "compare", "init")
 # `all` on a board without [build] all: a new board from its data files, init to the finished board
 ALL = ("project", "rules", "sch", "pcb-update", "layout", "copper", "route", "finish")
 PROJECT = "Tools.KiCadDesignTools.project.make_project"      # the project file, after every SaveBoard too
@@ -128,6 +147,8 @@ NEEDS = {
                "silk.toml:place.pad_silk", "silk.toml:place.silk_gap", "silk.toml:place.body_in", "silk.toml:place.edge",
                "silk.toml:place.item_gap", "silk.toml:place.reach", "silk.toml:mask.fine", "silk.toml:a1.parts",
                "silk.toml:labels.texts", "silk.toml:labels.icons", "silk.toml:title"),
+    # issue 276: fan.toml (the board folder's or its core block's) is checked in missing(), with the rule file
+    "fanout": ("place.toml:rule_areas.areas",),
     "checks": (),
     "publish": ("publish.work", "publish.out", "publish.view", "publish.px", "publish.close_px", "publish.titles"),
 }
@@ -144,9 +165,10 @@ WHEN = {
     # the two lists of issue 205, each optional: when given, its file must be there
     "sch": (("schematic.single_pin_nets", "schematic.single_pin_nets"), ("schematic.erc_expected", "schematic.erc_expected")),
 }
-NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes"}
+NONEMPTY = {"schematic.pages", "schematic.footprints", "route.group", "place.toml:parts", "silk.toml:sizes",
+            "place.toml:rule_areas.areas"}
 FILE_KEYS = {"copper.sketch", "layout.sketch.routes", "schematic.single_pin_nets", "schematic.erc_expected"}
-BOARD_FILE = {"layout", "copper", "route", "finish", "checks", "publish"}    # steps that work on the board file
+BOARD_FILE = {"layout", "fanout", "copper", "route", "finish", "checks", "publish"}    # steps that work on the board file
 # what init leaves out of the template: the steps' outputs and KiCad's own files (fnmatch patterns on names)
 GENERATED = ("out", "__pycache__", "publish", "*-backups", "*.kicad_pcb", "*.kicad_pro", "*.kicad_prl", "*.kicad_sch",
              "*.kicad_sym", "*.pretty", "fp-lib-table", "sym-lib-table", "*.busroute.json", "*.finish.json", "*.pdf",
@@ -297,9 +319,11 @@ def echo(lines):
 
 # ---------------------------------------------------------------------------------------------------- the steps
 class Build:
-    def __init__(self, cfg, out_root, dry=False, skip_match=False, upto=None, render=True, stage=None):
+    def __init__(self, cfg, out_root, dry=False, skip_match=False, upto=None, render=True, stage=None, only=None,
+                 start=None, force=False):
         self.cfg, self.dry, self.skip_match, self.upto, self.render = cfg, dry, skip_match, upto, render
         self.stage = stage                           # --stage: spec_check checks the board as done up to this stage
+        self.only, self.start, self.force = only, start, force      # the fanout step's --only, --from, --force
         self.r = Runner(dry)
         self.D = fw(cfg.dir)
         self.N = cfg.name
@@ -857,11 +881,463 @@ class Build:
         print("publish step: %d s" % (time.time() - T0))
         return rc
 
+    def step_fanout(self):
+        """The fan-out stage (issue 276): FanStage below."""
+        return FanStage(self).run()
+
     def step_all(self):
         code = 0
         for s in all_steps(self.cfg):
             print("==== %s" % s)
             code = getattr(self, "step_" + s.replace("-", "_"))() or code
+        return code
+
+
+# ---------------------------------------------------------------------------------------------------- the fan-out stage
+# Issue 276: the fan-out stage's seven commands as one step, on a board that has no [[route.group]] yet (PROC-22: on a
+# board with a BGA the fan-out comes before the layout of the other parts).
+FAN_SUBS = ("dump", "plan", "assign", "geometry", "draw", "drc", "check")
+BGA_DUMP = "Tools.KiCadDesignTools.planning.bga_dump"
+FANOUT_PLAN = "Tools.KiCadDesignTools.planning.fanout.plan"
+FANOUT_ASSIGN = "Tools.KiCadDesignTools.planning.fanout.assign"
+FANOUT_GEOMETRY = "Tools.KiCadDesignTools.planning.fanout.geometry"
+# A sub-step's exit codes that are its verdict: it ran through, its product is written, it is recorded as done and the
+# later sub-steps go on. Any other code: it did not run through (it runs again next time), and the sub-steps that need
+# its product (FAN_NEEDS) do not run in this pass. drc's 1 is the step's own verdict: a hard DRC type.
+FAN_VERDICT = {"dump": (0,), "plan": (0, 1), "assign": (0, 1, 3), "geometry": (0, 1), "draw": (0,), "drc": (0, 1),
+               "check": (0, 1)}
+FAN_NEEDS = {"plan": ("dump",), "assign": ("dump", "plan"), "geometry": ("assign",), "draw": ("geometry",),
+             "drc": ("draw",), "check": ("draw",)}
+# DRC types that are not hard errors at the fan-out stage (issue 276); unconnected items are listed apart
+DRC_SOFT = ("silk_over_copper", "silk_overlap", "skew_out_of_range", "track_dangling", "via_dangling")
+FAN_STATE = "state.json"      # out/fanout/: the record of each sub-step's last run (not a product, not for commit)
+
+
+def fanout_missing(cfg, lacking):
+    """The fanout step's pre-flight beyond NEEDS: fan.toml (the board folder's or its core block's) and, when the rest
+    is there, the project's rule file in step with place.toml [rule_areas] (issue 130's in-area values and issue 266's
+    shortest segment, config's check that asks for the project step; every rule area named by the rule file)."""
+    try:
+        fan = cfg.data_path("fan.toml")
+    except config.ConfigError as e:
+        return [str(e)]
+    if fan is None:
+        return ["the file fan.toml (in the board folder or its core block core/)"]
+    if lacking:
+        return []
+    for f in (cfg.pro, cfg.dru):
+        if not os.path.isfile(f):
+            return ["the project file %s (run the project step)" % os.path.basename(f)]
+    try:
+        pr = cfg.rules()
+    except config.ConfigError as e:
+        return ["a rule file in step with place.toml [rule_areas]: %s" % e]
+    gone = [n for n in cfg.rule_areas() if n not in pr.area_values]
+    if gone:
+        return ["a rule file in step with place.toml [rule_areas]: %s has no rule for the rule areas %s (run the "
+                "project step)" % (os.path.basename(cfg.dru), ", ".join(gone))]
+    return []
+
+
+def file_sha(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _json(path):
+    try:
+        return json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+class FanStage:
+    """The fanout step of one board: its sub-steps FAN_SUBS in order, each run when it is out of date.
+
+    A sub-step is out of date when it has no product, when its last run did not run through, or when one of its
+    inputs (self.inputs) is newer than its product (draw, whose product is the board itself: than its last run) and
+    its content is not the content recorded when the sub-step last ran (out/fanout/state.json: a file rewritten with
+    the same bytes, e.g. the project file by make_project, does not count). The step's own writes (the board by draw
+    and by drc's refill and save, the project file by make_project after it) are recorded for that sub-step and the
+    ones before it, so that they never make an earlier one (the solve) out of date; the sub-steps after see the file
+    changed. A run broken off while it wrote (state.json `writing`) has what is there taken as its own the same way."""
+
+    def __init__(self, b):
+        import tomllib
+        self.b, self.cfg, self.r = b, b.cfg, b.r
+        cfg = self.cfg
+        self.fan = cfg.data_path("fan.toml")
+        try:
+            with open(self.fan, "rb") as f:
+                fan = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise config.ConfigError("%s: %s" % (self.fan, e))
+        home = os.path.dirname(self.fan)
+        # where planning.fanout.data reads the geometry (fan.toml `geo`, relative to the board folder)
+        self.geo = os.path.normpath(cfg.path(fan.get("geo", os.path.join("out", "plan", "geo.json"))))
+        self.plan_toml, self.assign, self.geom = (os.path.join(home, n) for n in ("fan_plan.toml", "fan_assign.json",
+                                                                                  "fan_geom.json"))
+        bga = fan.get("bga") if isinstance(fan.get("bga"), dict) else {}
+        self.supplies = sorted(r for r, t in bga.items() if isinstance(t, dict) and t.get("supply"))
+        self.uses_plan = isinstance(fan.get("solve"), dict) and fan["solve"].get("plan") == "file"
+        self.O = b.out("fanout")
+        pcb, pro, dru, toml = cfg.pcb, cfg.pro, cfg.dru, cfg.toml
+        place = [cfg.path("place.toml")] + ([cfg.core.path("place.toml")] if cfg.core is not None else [])
+        plan = [self.plan_toml] if self.uses_plan else []
+        # the sch step's netlist (what pcb-update put on the board), when there is one
+        net = os.path.join(b.out_root, cfg.get("build.out.sch", "sch"), cfg.name + ".net")
+        # the inputs of each sub-step: the board's data files it reads and the earlier sub-steps' products it reads.
+        # The dump's are the data the board's state before the fan-out comes from (placement, nets, rule areas and
+        # rule values), not the board file itself: after a draw the board holds the fan-out's own copper and parts, and
+        # a dump of it would differ from the one the solve was made from (a hand edit of the board: --from dump)
+        self.inputs = {
+            "dump": [toml] + place + [pro, dru, net],
+            "plan": [self.fan, toml, self.geo],
+            "assign": [self.fan, toml, pro, self.geo] + plan,                # .kicad_pro: [bga.<ref>.low] netclasses
+            "geometry": [self.fan, toml, pro, self.geo, self.assign] + plan,
+            "draw": [self.fan, toml, self.geo, self.assign, self.geom, pcb],  # --check draws the geometry again
+            "drc": [pcb, pro, dru],
+            "check": [self.fan, toml, pro, dru, pcb] + place + plan,
+        }
+        self.products = {"dump": [self.geo], "plan": [self.plan_toml], "assign": [self.assign], "geometry": [self.geom],
+                         "draw": [], "drc": [self.O + "/drc.json"], "check": [self.O + "/fanout_check.json"]}
+        self.own = {"draw": [pcb], "drc": [pcb, pro]}       # what the step itself writes besides its products
+        self._solver = None
+
+    # files and the record -------------------------------------------------------------------------------------------
+    def rel(self, p):
+        return os.path.relpath(os.path.abspath(p), self.cfg.dir).replace("\\", "/")
+
+    def state_path(self):
+        return os.path.join(self.O, FAN_STATE)
+
+    def load_state(self):
+        st = _json(self.state_path()) or {}
+        if not isinstance(st.get("subs"), dict):
+            st = {"subs": {}}
+        w = st.get("writing")
+        if w in self.own:
+            # broken off while it wrote the board: the board as it stands is this step's own (half-done) write
+            self.note_own(st, w)
+            if w in st["subs"]:
+                st["subs"][w]["done"] = False
+            print("== the last run was broken off in %s: the board as it stands is the step's own write; %s runs again"
+                  % (w, w))
+        st["writing"] = None
+        return st
+
+    def save_state(self, st):
+        if self.b.dry:
+            return
+        tmp = self.state_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(st, f, indent=1, sort_keys=True)
+        os.replace(tmp, self.state_path())
+
+    def note_own(self, st, sub):
+        """`sub`'s own writes (self.own) recorded for it and the sub-steps before it."""
+        k = FAN_SUBS.index(sub)
+        for f in self.own.get(sub, ()):
+            if not os.path.isfile(f):
+                continue
+            key, h = self.rel(f), file_sha(f)
+            for s in FAN_SUBS[:k + 1]:
+                rec = st["subs"].get(s)
+                if rec and key in rec.get("inputs", {}):
+                    rec["inputs"][key] = h
+
+    def stale(self, st, sub):
+        """-> (why it runs, None) or (None, why it is up to date)."""
+        rec = st["subs"].get(sub)
+        if rec is not None and not rec.get("done"):
+            return "its last run did not run through (exit %s)" % rec.get("exit"), None
+        prods = self.products[sub]
+        for p in prods:
+            if not os.path.isfile(p):
+                return "no %s" % self.rel(p), None
+        if prods:
+            t, what = min(os.path.getmtime(p) for p in prods), self.rel(prods[0])
+        elif rec is not None:
+            t, what = float(rec["at"]), "its last run"
+        else:
+            return "no record of its last run (%s)" % self.rel(self.state_path()), None
+        same = []
+        for f in self.inputs[sub]:
+            if not os.path.isfile(f) or os.path.getmtime(f) <= t:
+                continue
+            if rec is not None and rec.get("inputs", {}).get(self.rel(f)) == file_sha(f):
+                same.append(self.rel(f))
+                continue
+            return "%s is newer than %s" % (self.rel(f), what), None
+        note = "%s is newer than its inputs" % what if not same else (
+            "%s is newer than its inputs; %s newer but with the content it read" % (what, ", ".join(same)))
+        if rec is None:
+            note += "; no record of its exit code (%s)" % self.rel(self.state_path())
+        return None, note
+
+    # options ---------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def selection(b):
+        """-> (the sub-steps of this run in order, those that run whether out of date or not) of Build `b`'s options."""
+        for opt, v in (("--only", b.only), ("--from", b.start), ("--upto", b.upto)):
+            if v is not None and v not in FAN_SUBS:
+                raise config.ConfigError("%s %s: no such sub-step (%s)" % (opt, v, ", ".join(FAN_SUBS)))
+        if b.only and (b.start or b.upto):
+            raise config.ConfigError("--only names one sub-step: no --from / --upto with it")
+        if b.only:
+            sel = [b.only]
+        else:
+            i = FAN_SUBS.index(b.start) if b.start else 0
+            j = FAN_SUBS.index(b.upto) + 1 if b.upto else len(FAN_SUBS)
+            if i >= j:
+                raise config.ConfigError("--from %s comes after --upto %s (%s)" % (b.start, b.upto, ", ".join(FAN_SUBS)))
+            sel = list(FAN_SUBS[i:j])
+        # a sub-step named (--only, --from and the ones after it) runs as asked; --upto alone only ends the range
+        forced = set(sel) if (b.force or b.only or b.start) else set()
+        return sel, forced
+
+    def solver(self):
+        """The Python of plan, assign and geometry: the solver's (numpy, scipy; matplotlib for fan_plan.png):
+        planning.fanout.assign's choice (PCB_SOLVER_PY, else this interpreter with scipy, else python on PATH)."""
+        if self._solver is None:
+            from Tools.KiCadDesignTools.planning.fanout import assign, data
+            try:
+                self._solver = assign.solver_python()
+            except data.FanError as e:
+                raise config.ConfigError(str(e))
+        return self._solver
+
+    # the run ---------------------------------------------------------------------------------------------------------
+    def run(self):
+        T0 = time.time()
+        sel, forced = self.selection(self.b)
+        st = self.load_state()
+        res, would, said = {}, set(), False
+        for sub in sel:
+            if sub == "plan" and not self.supplies:
+                print("== plan: not needed (fan.toml has no [[bga.<ref>.supply]])")
+                res[sub] = {"ran": False, "exit": 0, "done": True, "why": "not needed"}
+                continue
+            failed = [d for d in FAN_NEEDS.get(sub, ()) if res.get(d, {}).get("ran") and not res[d]["done"]]
+            failed += [d for d in FAN_NEEDS.get(sub, ()) if res.get(d, {}).get("blocked")]
+            if failed:
+                why = "%s did not run through" % failed[0]
+                print("== %s: not run: %s" % (sub, why))
+                res[sub] = {"ran": False, "exit": None, "done": False, "blocked": True, "why": why}
+                continue
+            why, note = ("asked for (%s)" % ("--force" if self.b.force else "--only" if self.b.only else "--from"),
+                         None) if sub in forced else self.stale(st, sub)
+            if why is None:
+                rec = st["subs"].get(sub) or {}
+                after = [d for d in FAN_NEEDS.get(sub, ()) if d in would]
+                if after:                                  # a dry run: what an earlier sub-step writes is not known
+                    print("== %s: up to date now (%s); runs when %s writes a product with other content" % (
+                        sub, note, " / ".join(after)))
+                    would.add(sub)
+                else:
+                    print("== %s: up to date (%s)" % (sub, note))
+                res[sub] = {"ran": False, "exit": rec.get("exit"), "done": True, "why": "up to date: " + note,
+                            "seconds": rec.get("seconds")}
+                continue
+            bad = [(s, x["exit"]) for s, x in res.items() if x.get("done") and x.get("exit")]
+            print("== %s: runs (%s)%s" % (sub, why, "; it runs although %s exited %s: the later sub-steps still run where "
+                                          "they can" % bad[0] if bad and not said else ""))
+            said = said or bool(bad)
+            res[sub] = self.do(st, sub)
+            if self.b.dry:
+                would.add(sub)
+        return self.finish(res, sel, T0)
+
+    def do(self, st, sub):
+        t0 = time.time()
+        rec = None
+        if not self.b.dry:
+            rec = {"at": t0, "inputs": {self.rel(f): file_sha(f) for f in self.inputs[sub] if os.path.isfile(f)}}
+            if sub in self.own:
+                st["writing"] = sub
+                self.save_state(st)
+        try:
+            code = getattr(self, "sub_" + sub)()
+        except Stop as s:
+            print("%s did not run through: %s" % (sub, s))
+            code = s.code
+        done = code in FAN_VERDICT[sub]
+        secs = round(time.time() - t0, 1)
+        if rec is not None:
+            rec.update(done=done, exit=code, seconds=secs)
+            st["subs"][sub] = rec
+            if sub in self.own:
+                self.note_own(st, sub)
+                st["writing"] = None
+            self.save_state(st)
+        return {"ran": True, "exit": code, "done": done, "seconds": secs}
+
+    # the sub-steps ---------------------------------------------------------------------------------------------------
+    def _made(self, rc, product):
+        """A sub-step that exited 0 must have written its product."""
+        if rc == 0 and not self.b.dry and not os.path.isfile(product):
+            print("no %s written" % self.rel(product))
+            return MISSING
+        return rc
+
+    def sub_dump(self):
+        """planning.bga_dump (KiCad's python, pcbnew): the board as geo.json, where fan.toml `geo` names it."""
+        rc, data = self.r.py(BGA_DUMP, self.b.D, self.b.BRD, "--out", fw(self.geo), filt=quiet, out=self.O + "/dump.log",
+                             ok=KEEP)
+        echo(text(data).splitlines()[-3:])
+        return self._made(rc, self.geo)
+
+    def _offline(self, module, log, show):
+        """plan / assign / geometry: pure Python on the board folder, in the solver's Python (through core.heavy as
+        every child; assign's worker takes the same slot)."""
+        rc, data = self.r.run([self.solver(), "-m", module, self.b.D], out=self.O + "/" + log, filt=quiet, ok=KEEP)
+        echo(show(text(data).splitlines()))
+        return rc
+
+    def sub_plan(self):
+        rc = self._offline(FANOUT_PLAN, "plan.log", lambda ls: ls[-12:])
+        return self._made(rc, self.plan_toml)
+
+    def sub_assign(self):
+        # the assign's own progress log stays beside its product (fan_assign.progress.log)
+        rc = self._offline(FANOUT_ASSIGN, "assign.log", lambda ls: [l for l in ls if not l.startswith("wrote ")])
+        return self._made(rc, self.assign)
+
+    def sub_geometry(self):
+        rc = self._offline(FANOUT_GEOMETRY, "geometry.log", lambda ls: ls[-8:])
+        return self._made(rc, self.geom)
+
+    def sub_draw(self):
+        """What the route step does for the fan-out, nothing of the route groups: the zone fills dropped, the
+        fan-out's own copper stripped, then planning.fanout.draw with --check (it places the back-side parts the
+        fan-out placed first, issue 76; a product the geometry does not give again stops it, exit 3)."""
+        B, D, O = self.b.BRD, self.b.D, self.O
+        self.r.py(BOARDTEXT, D, "unfill", B, filt=quiet, out=O + "/draw.log")
+        self.r.py(BOARDTEXT, D, "strip", B, FANOUT_GROUP, filt=quiet, out=O + "/draw.log", append=True)
+        rc, data = self.r.py(FANOUT_DRAW, D, B, "--check", O + "/redraw", filt=quiet, out=O + "/draw.log", append=True,
+                             ok=KEEP)
+        echo(text(data).splitlines()[-6:])
+        return rc
+
+    def sub_drc(self):
+        """Refill, save, DRC (the route step's command), then the project file again (KiCad rewrites it on a save).
+        Exit 1 when the DRC has a hard type (any type but DRC_SOFT)."""
+        js = self.O + "/drc.json"
+        self.r.cli("pcb", "drc", "--refill-zones", "--save-board", "--severity-all", "--units", "mm", "--format", "json",
+                   "-o", js, self.b.BRD, outputs=[js])
+        self.b.project_quiet()
+        if self.b.dry:
+            return 0
+        d = self.drc_counts()
+        print(self.drc_line(d))
+        return 1 if d["hard"] else 0
+
+    def sub_check(self):
+        rc, data = self.r.py(FANOUT_CHECK, self.b.D, self.b.BRD, "--json", self.O + "/fanout_check.json", filt=quiet,
+                             out=self.O + "/fanout_check.txt", ok=KEEP)
+        echo(grep(data, r"^== |^出到规则区外|^过孔|^\[\w+\] .*处$|^结论|^fanout check"))
+        return self._made(rc, self.O + "/fanout_check.json") if rc in (0, 1) else rc
+
+    # the summary -----------------------------------------------------------------------------------------------------
+    def drc_counts(self):
+        d = _json(self.O + "/drc.json")
+        if d is None:
+            return None
+        c = collections.Counter(v["type"] for v in d.get("violations", []))
+        return {"hard": dict(sorted((k, n) for k, n in c.items() if k not in DRC_SOFT)),
+                "soft": dict(sorted((k, n) for k, n in c.items() if k in DRC_SOFT)),
+                "unconnected": len(d.get("unconnected_items", []))}
+
+    @staticmethod
+    def drc_line(d):
+        f = lambda m: ", ".join("%s %d" % kv for kv in m.items()) or "none"
+        return "DRC: hard types %s; others %s; unconnected %d (apart)" % (f(d["hard"]), f(d["soft"]), d["unconnected"])
+
+    def bga_lines(self):
+        """One line per BGA from the assignment and the geometry; -> (lines, records)."""
+        A, G = _json(self.assign), _json(self.geom)
+        lines, recs = [], {}
+        for ref, D in sorted(((A or {}).get("bga") or {}).items()):
+            T, sv = D.get("totals", {}), D.get("solve", {})
+            hi, lo = sv.get("high"), sv.get("low")
+            pairs = D.get("pairs") or []
+            caps = (D.get("capacitors") or {}).get("totals") or {}
+            own = D.get("own_via") or {}
+            gb = ((G or {}).get("bga") or {}).get(ref)
+            rec = {"out": T.get("out"), "of": (T.get("out") or 0) + (T.get("left") or 0),
+                   "high": [hi["out"], hi["of"]] if hi else None, "low": [lo["out"], lo["of"]] if lo else None,
+                   "pairs": [sum(1 for p in pairs if not p.get("fail")), len(pairs)],
+                   "parts": [caps.get("placed", 0), caps.get("wanted", 0)] if caps else None,
+                   "own_via": {n: {"have": s.get("have"), "need": s.get("need"), "short": s.get("short", 0)}
+                               for n, s in sorted(own.items())},
+                   "geometry_findings": len(gb.get("problems") or []) if gb is not None else None}
+            recs[ref] = rec
+            lv = [("high %d / %d" % tuple(rec["high"])) if rec["high"] else None,
+                  ("low %d / %d" % tuple(rec["low"])) if rec["low"] else None]
+            lv = [x for x in lv if x]
+            ov = ", ".join("%s %s / %s%s" % (n, s["have"], s["need"], " (%d short)" % s["short"] if s["short"] else " met")
+                           for n, s in rec["own_via"].items()) or "none"
+            lines.append("%s: balls %s / %s out%s, pairs %d / %d, back-side parts %s, own_via %s, geometry findings %s" % (
+                ref, rec["out"], rec["of"], " (%s)" % ", ".join(lv) if lv else "", rec["pairs"][0], rec["pairs"][1],
+                "%d / %d placed" % tuple(rec["parts"]) if rec["parts"] else "none listed", ov,
+                "-" if rec["geometry_findings"] is None else rec["geometry_findings"]))
+        return lines, recs
+
+    def check_part(self):
+        k = _json(self.O + "/fanout_check.json")
+        if k is None:
+            return None, "fan-out check: no report"
+        kinds = collections.Counter()
+        for B in (k.get("bga") or {}).values():
+            for kind, n in (B.get("fail") or {}).items():
+                kinds[kind] += n if isinstance(n, int) else len(n)
+        kinds = {kk: n for kk, n in sorted(kinds.items()) if n}
+        n = k.get("failures", 0)
+        return {"failures": n, "kinds": kinds}, ("fan-out check: holds" if not n else "fan-out check: %d failures (%s)" % (
+            n, ", ".join("%s %d" % kv for kv in kinds.items())))
+
+    def finish(self, res, sel, T0):
+        first = None
+        for sub in sel:
+            x = res.get(sub, {})
+            if x.get("blocked") or x.get("exit") in (None, 0):
+                continue
+            first = (sub, x["exit"])
+            break
+        code = first[1] if first else 0
+        parts = []
+        for sub in sel:
+            x = res[sub]
+            if x.get("ran"):
+                parts.append("%s runs" % sub if self.b.dry else "%s %s s exit %s" % (sub, x["seconds"], x["exit"]))
+            elif x.get("blocked"):
+                parts.append("%s not run" % sub)
+            elif x.get("why") == "not needed":
+                parts.append("%s not needed" % sub)
+            else:
+                parts.append("%s up to date (exit %s)" % (sub, "not recorded" if x.get("exit") is None else x["exit"]))
+        print("fanout step: %d s; %s; exit %d%s" % (time.time() - T0, ", ".join(parts), code,
+                                                   " (%s, the first sub-step that failed)" % first[0] if first else ""))
+        if self.b.dry:
+            return 0
+        # the numbers from the products, unless the sub-step that writes them did not run through or was not run (its
+        # product would be an older one); a sub-step outside the range: its product as it is
+        ok = lambda s: res.get(s, {"done": True}).get("done")
+        lines, recs = self.bga_lines() if ok("assign") else (["assign %s: no numbers" % (
+            "not run" if res["assign"].get("blocked") else "did not run through")], {})
+        d = self.drc_counts() if ok("drc") else None
+        chk, cline = self.check_part() if ok("check") else (None, "fan-out check: not run" if res["check"].get("blocked")
+                                                              else "fan-out check: did not run through")
+        echo(lines)
+        print("%s; %s" % (self.drc_line(d) if d else "DRC: no report", cline))
+        summary = {"exit": code, "first_failing": first[0] if first else None, "seconds": round(time.time() - T0, 1),
+                   "subs": res, "bga": recs, "drc": d, "check": chk}
+        with open(self.O + "/summary.json", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(summary, f, indent=1, sort_keys=True)
         return code
 
 
@@ -903,6 +1379,8 @@ def missing(cfg, step):
                 out.append("board.toml [schematic] pages: name, number and title of every page (%r)" % (p,))
             elif not os.path.isfile(cfg.path(os.path.join("sch", p["name"] + ".py"))):
                 out.append("the page module sch/%s.py" % p["name"])
+    if step == "fanout":
+        out += fanout_missing(cfg, bool(out))
     if step in ("project", "rules", "pcb-update"):
         t, s = cfg.get("board.template"), cfg.get("board.stackup")
         if t and not os.path.isfile(os.path.join(paths.TEMPLATES, t, t + ".kicad_pro")):
@@ -1045,15 +1523,15 @@ def init(name, src=None, parent=None, dry=False):
 
 
 def main(argv):
-    flags = {"--dry-run": False, "--skip-match": False, "--no-render": False, "--no-wait": False}
-    out = upto = src = parent = stage = None
+    flags = {"--dry-run": False, "--skip-match": False, "--no-render": False, "--no-wait": False, "--force": False}
+    out = upto = src = parent = stage = only = None
     args = []
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in flags:
             flags[a] = True
-        elif a in ("--out", "--upto", "--from", "--parent", "--stage"):
+        elif a in ("--out", "--upto", "--from", "--parent", "--stage", "--only"):
             if i + 1 >= len(argv):
                 print("%s needs a value" % a)
                 return 2
@@ -1065,7 +1543,9 @@ def main(argv):
             elif a == "--stage":
                 stage = v                            # passed on to spec_check as it is (spec_check checks it)
             elif a == "--from":
-                src = v
+                src = v                              # init: the template folder; fanout: the first sub-step
+            elif a == "--only":
+                only = v
             else:
                 parent = v
             i += 1
@@ -1084,11 +1564,18 @@ def main(argv):
             print(__doc__)
             return 2
         return init(args[1], src, parent, dry=flags["--dry-run"])
-    if src or parent:
-        print("--from / --parent belong to init")
-        return 2
     if len(args) < 2 or args[1] not in STEPS:
         print(__doc__)
+        return 2
+    fan = args[1] == "fanout"
+    if parent or (src and not fan):
+        print("--from / --parent belong to init (--from also to fanout: its first sub-step)")
+        return 2
+    if (only or flags["--force"]) and not fan:
+        print("--only / --force belong to the fanout step")
+        return 2
+    if upto and args[1] not in ("route", "fanout", "all"):
+        print("--upto belongs to the route step (a group) and the fanout step (a sub-step)")
         return 2
     try:
         cfg = config.load(args[0])
@@ -1116,7 +1603,13 @@ def main(argv):
               % (step, os.path.basename(cfg.pcb)))
         return 2
     b = Build(cfg, out or os.path.join(cfg.dir, "out"), dry=flags["--dry-run"], skip_match=flags["--skip-match"], upto=upto,
-              render=not flags["--no-render"], stage=stage)
+              render=not flags["--no-render"], stage=stage, only=only, start=src, force=flags["--force"])
+    if fan:
+        try:
+            FanStage.selection(b)                    # the options named before anything waits or runs
+        except config.ConfigError as e:
+            print("step fanout: %s" % e)
+            return 2
     if flags["--dry-run"]:
         print("# dry run: %s %s (out %s)" % (cfg.name, step, b.out_root))
         try:
@@ -1131,7 +1624,9 @@ def main(argv):
     print("# %s" % heavy.low_priority())
     # another run holding the lock: queue (heavy.WAIT, PCB_HEAVY_WAIT; --no-wait: give up), exit heavy.BUSY at the limit
     with heavy.HeavyLock("Tools.KiCadDesignTools.build %s %s" % (cfg.name, step), wait=0 if flags["--no-wait"] else None):
-        others = heavy.running(("kicad-cli.exe",))     # with the lock had: a kicad-cli outside the lock (a stray one)
+        # with the lock had: a kicad-cli outside the lock (a stray one). Not for fanout (issue 276): it queues like
+        # core.heavy and nothing more (issue 260's conflict stays as it is for the other steps)
+        others = [] if fan else heavy.running(("kicad-cli.exe",))
         if others:
             print("a KiCad process is running already (%s): one at a time" % ", ".join(others))
             return 2

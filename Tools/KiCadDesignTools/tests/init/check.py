@@ -48,7 +48,7 @@ SCHEME = [(r'^# profile = .*$', 'profile = "C"'), (r'^# template = .*$', 'templa
           (r'^# roles = .*$', 'roles = ["signal", "ground", "signal", "signal", "power", "signal"]')]
 # a key of each step that must be named when the scheme alone is filled in
 NAMED = {"sch": "[schematic] pages", "layout": "[layout] decap_limit", "copper": "[copper] sketch",
-         "route": "[route] group", "finish": "silk.toml [sizes]", "publish": "[publish] work"}
+         "route": "[route] group", "finish": "silk.toml [sizes]", "publish": "[publish] work", "fanout": "fan.toml"}
 
 
 def files(d):
