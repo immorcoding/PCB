@@ -8,7 +8,7 @@
 Inputs of E: the board data of issues 222 / 226 / 229 / 232 as in the confirmation copy `i232/r6` (`ff53ef5`),
 `[caps] best_effort = "ban"`, `min_segment` above the rule-area block; pre-draw board `5d41e82`, then `sch` +
 `pcb-update` (R3 now `RK_0201`), `make_project`, and the courtyards set to body + 0.15 mm by `scripts/patch_crt.py`
-on the library and the placed parts (no generator option for it: OPEN #83) (`d72e924`). One heavy job at a time,
+on the library and the placed parts (no generator option for it then: OPEN #83, closed by issue 285) (`d72e924`). One heavy job at a time,
 all KiCad work through `core.heavy` (`hpy.py`, `hrun.py`, `drc.py`) or the build entry.
 
 ## Commands
@@ -16,7 +16,8 @@ all KiCad work through `core.heavy` (`hpy.py`, `hrun.py`, `drc.py`) or the build
 `T` = job temp `C:\Users\22137\.claude\jobs\bf26d5cb\tmp\stage4n` (scripts copied to `scripts/`), `B` = the board folder.
 
 1. `build rk3568_ddr3_core sch` (netlist with R3 0201; regenerated pages differed only in pin order, restored), `build
-   rk3568_ddr3_core pcb-update`, `python scripts/patch_crt.py B`.
+   rk3568_ddr3_core pcb-update` (version E then ran `scripts/patch_crt.py B` for the courtyards; since issue 285
+   `make_project` writes them from `board.toml`, `courtyard = { from = "body", margin = 0.15 }`: not run any more).
 2. `python hpy.py Tools.KiCadDesignTools.planning.bga_dump B` (fresh `out/plan/geo.json`; see "first run" below).
 3. `sh scripts/runE.sh <log>`: assign (solver worker through `core.heavy`), geometry, then `acc.py`; `sh scripts/postE.sh
    <log>`: draw, refill + DRC (`drc.py --refill`), fan-out check. Geometry exits 1 on its one finding (the known
