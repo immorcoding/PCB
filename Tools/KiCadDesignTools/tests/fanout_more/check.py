@@ -10,8 +10,8 @@ of their supply, one pad on a supply via ([caps] per_via rail 1), the parts in t
              more_vias = true with own_via = 0 (issue 267: written; before it more_vias took an entry's floor away when
              it had no ratio): both parts, the second on a more via at another corner of B3 (product "more_vias", the
              plane net's vias 2, asked for 0), the geometry draws its half-diagonal as a dog-bone (role "bone") with no
-             problem, the product's own check clean; issue 267, the default own_via ("all") with more_vias: vias 2,
-             asked 1, VB's own_via 1 of 1 (the part's more via is no second via of B3's own), exit 0
+             problem, the product's own check clean; issue 267, own_via = "all" (written, issue 280) with more_vias:
+             vias 2, asked 1, VB's own_via 1 of 1 (the part's more via is no second via of B3's own), exit 0
    track     VA a required small supply on B3 (small_first = "lanes"): key off one part (its lane's via), on: both,
              the second on the one more via of VA
    via       VX a via-only ball on B3 (issue 268, J9's NPOR_U on AH27: the check refused a more via on a "via" ball
@@ -43,7 +43,7 @@ D S12 S13 S14 S15 S16 S17 S18
 BOARD = syn.BOARD
 
 
-def fan(net, solve="", caps_="", extra="", refs=("C1", "C2"), own=""):
+def fan(net, solve="", caps_="", extra="", refs=("C1", "C2"), own='own_via = "all"\n'):    # issue 280: own_via written
     track = net == "VA"
     return ('[solve]\ntime = 60\n%s%s[caps]\npart_gap = 0.28\nangles = [0, 90]\n%s'
             '[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n%s'
@@ -112,8 +112,8 @@ def main():
         if on["code"] != 0 or on["problems"] or on["parts"] != 2 or len(mv) != 1 or mv[0]["ball"] != "B3" or mv[0]["site"] == on["via"] \
                 or on["planes"].get("VB") != (2, 0) or on.get("geom", (1,))[0] != 0 or on["geom"][1] or on.get("bones") != 2:
             bad.append("plane on: %s" % {k: on.get(k) for k in ("code", "problems", "parts", "more", "via", "planes", "geom", "bones")})
-        # issue 267: the default own_via ("all") with more_vias: the part's more via is no second via of B3's own (VB:
-        # 1 ball, 2 vias, 1 with a via of its own, met)
+        # issue 267: own_via = "all" (fan()'s, issue 280) with more_vias: the part's more via is no second via of B3's
+        # own (VB: 1 ball, 2 vias, 1 with a via of its own, met)
         fl = run(root, "plane_floor", "VB", fan("VB", caps_="more_vias = true\n"), geom=False)
         ov = ((fl["prod"] or {}).get("bga", {}).get("U1", {}).get("own_via") or {}).get("VB")
         if fl["code"] != 0 or fl["problems"] or fl["parts"] != 2 or fl["planes"].get("VB") != (2, 1) or not ov \

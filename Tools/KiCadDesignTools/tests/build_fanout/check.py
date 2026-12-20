@@ -29,9 +29,11 @@ not changed.
      verdict code, the products and the logs under out/fanout/ written, one line per BGA and the DRC / check line last,
      the exit code the first failing sub-step's (summary.json), the fan-out check's `reserve` item without a
      failure (issue 278: the fill puts no other net's via on a site the plan reserved; before it 3 in the guide's dry
-     run, 1 in K362's pass); run again: all seven up to date, no solve, the same
-     exit; the board changed by another hand (zone fills dropped): draw and drc run, the dump, plan, assign and
-     geometry not, the check only when the refilled board is not byte for byte the one it read last time.
+     run, 1 in K362's pass), length_out_of_range among the DRC's other types, not the hard ones (issue 280: the
+     length rules judge lines not routed yet; before it 5 hard in K362's pass); run again: all seven up to date,
+     no solve, the same exit; the board changed by another hand (zone fills dropped): draw and drc run, the dump,
+     plan, assign and geometry not, the check only when the refilled board is not byte for byte the one it read
+     last time.
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass.
 """
@@ -344,6 +346,8 @@ def real(want, times):
     kinds = (S.get("check") or {}).get("kinds") or {}
     want(not kinds.get("reserve"), "R first: the fan-out check's reserve item fails %s time(s) (issue 278), check %s" % (
         kinds.get("reserve"), kinds))
+    drc = S.get("drc") or {}
+    want("length_out_of_range" not in (drc.get("hard") or {}), "R first: length_out_of_range a hard DRC type (issue 280): %s" % drc)
     times["numbers"] = {"subs": {s: subs[s].get("seconds") for s in SUBS}, "exit": code, "tail": tail}
     code2, out2, S2 = fan("second")
     got = says(out2)

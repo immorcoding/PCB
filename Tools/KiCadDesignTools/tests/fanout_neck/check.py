@@ -228,7 +228,7 @@ def filled(root, bad, said):
     probe = folder(root, "fill_probe", rows)
     B = data.load(probe).bgas["U1"]
     y1, y3, x3 = B.site_xy(0, 1)[1], B.site_xy(0, 3)[1], B.site_xy(3, 0)[0]
-    fan = ('[[bga.U1.plane]]\nnets = ["GND"]\nfill = true\n'
+    fan = ('[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nfill = true\n'
            '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, %g, %g, %g]\nneck = 0.6\n'
            '[[bga.U1.channel]]\nfrom = "D2"\nto = "D5"\nmode = "one_side"\nnet = "VA"\n') % (y1, x3, y3)
     chans = [{"from": "D2", "to": "D5", "mode": "one_side", "net": "VA", "free": "S"}]
@@ -291,7 +291,7 @@ def byball(root, bad, said):
     grid = [r.split() for r in ["GND " * 8] * 7]
     grid[1][5] = grid[2][5] = "VA"
     rows = [" ".join(r) for r in grid]
-    fan = ('[[bga.U1.plane]]\nnets = ["VA"]\nmesh = "lattice"\n'
+    fan = ('[[bga.U1.plane]]\nnets = ["VA"]\nown_via = "all"\nmesh = "lattice"\n'
            '[[bga.U1.block]]\nnet = "VA"\nrect = [-9, -9, 9, 9]\nneck = 0.6\n')
     d = folder(root, "byball", rows)
     open(os.path.join(d, "fan.toml"), "w", encoding="utf-8").write('geo = "geo.json"\n' + fan + '[bga.U1]\nbone = 0.254\ntie = 0.254\nstub = 0.3\n')

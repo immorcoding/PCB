@@ -542,10 +542,14 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # via count once: the number is the net's distinct vias with an assigned dog-bone;
                                      # a part's more via and a fill via never count). A whole number (the same for each
                                      # net of the entry, at most its balls), a table { GND = 140, ... } (every net of
-                                     # the entry named, no other), "all" (every ball; the default, also with [caps]
-                                     # more_vias) or 0 (no floor, said so in the report). The count is the recommended
+                                     # the entry named, no other), "all" (every ball, also with [caps] more_vias) or 0
+                                     # (no floor, said so in the report). The count is the recommended
                                      # form: write the number the source asks for and the source beside it (HDG p.175
-                                     # "at least one via per 1.5 balls": 209 / 1.5 = 139.3 -> 140)
+                                     # "at least one via per 1.5 balls": 209 / 1.5 = 139.3 -> 140). Issue 280: own_via
+                                     # or ratio must be written; an entry with neither is refused (exit 2; no default:
+                                     # the message names each net with its balls and what may be written). Without a
+                                     # vendor number, judge one from the ball array and the net (balls, free via sites,
+                                     # how dense the net is), its reason in a comment, listed for the user's review
     ratio = 1.25                     # (issue 267) instead of own_via: balls / ratio of each net, accepted only where
                                      # that is a whole number for every net of the entry (never rounded: the message
                                      # names each net, its balls, the value and the counts to write). Per net in the
@@ -1013,8 +1017,8 @@ def gone(fan):
 
 
 SHARE = {"mode": "auto", "balls": 2, "max": None}
-PLANE = {"per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153; issue 267: own_via "all")
-OWN_ALL = "all"       # issue 267: own_via's default, every ball of the net with a via of its own
+PLANE = {"per_via": 1, "reach": 0}     # a [[bga.<ref>.plane]] entry's defaults (issue 153; issue 280: own_via / ratio none)
+OWN_ALL = "all"       # issue 267: every ball of the net with a via of its own ([[track]]'s default; issue 280: [[plane]] writes it)
 REACH_MAX = 2
 MOVERS = ("signal", "track", "via", "low")   # the kinds of ball that count as out or left
 _NAME = re.compile(r"^([A-Za-z]+)(\d+)$")
@@ -1318,11 +1322,28 @@ def floor_of(label, spec, counts):
     return out
 
 
+def own_missing(label, ref, counts):
+    """Issue 280: the message for a [[plane]] entry that writes neither own_via nor ratio (refused: one via per ball is no
+    silent default). counts: {net: the entry's balls of that net on this BGA}. The message is the filler's guide."""
+    nets = ", ".join("%s (%d balls)" % (n, counts[n]) for n in sorted(counts)) or "none (no plane ball of %s matches its nets)" % ref
+    return ("%s writes neither own_via nor ratio: how many balls of each net must have a via of their own is not "
+            "implied (issue 280; \"all\" is no longer the default). Its nets on %s: %s.\n"
+            "Write one of: own_via = n (a count, the same for each net of the entry, at most its balls); "
+            "own_via = { %s } (a count per net, every net of the entry named); own_via = \"all\" (every ball a via of its "
+            "own); own_via = 0 (no floor, the report says so); or ratio = r (balls / r per net, only where that is a "
+            "whole number for every net).\n"
+            "Which number: the vendor's where it gives one (the source beside it in a comment); else one judged from "
+            "the ball array and the net (how many balls, how many free via sites, how dense the net is), its reason in "
+            "a comment, listed for the user's review. (%s)" % (
+                label, ref, nets, ", ".join("%s = n" % n for n in sorted(counts)) or "NET = n", OWN_TEXT))
+
+
 def _floors(B, spec, fan):
     """Issue 267: B.floors {net: {"kind": "plane" | "track", "balls", "need", "how", "entries": [index]}} for every net of
     a [[plane]] entry and of a [[track]] entry; a track net in several entries sums its entries' requirements (each for
     its own balls). A [[track]] entry whose join = "ball" pairs may put two balls on one via must state its count.
-    fan: the fan.toml's file name (for the messages)."""
+    Issue 280: a [[plane]] entry that writes neither own_via nor ratio is refused (own_missing); a [[track]] entry keeps
+    the default "all". fan: the fan.toml's file name (for the messages)."""
     B.floors = {}
     for kind, entries in (("plane", spec.get("plane", [])), ("track", spec.get("track", []))):
         for k, e in enumerate(entries):
@@ -1333,6 +1354,8 @@ def _floors(B, spec, fan):
             counts = collections.Counter(b.net for b in mine)
             label = "%s [[bga.%s.%s]] entry %d (%s)" % (fan, B.ref, kind, k + 1, "nets = %s" % json.dumps(e.get("nets")) if e.get("nets")
                                                          else "balls = %s" % json.dumps(e.get("balls")))
+            if kind == "plane" and "own_via" not in e and "ratio" not in e:
+                raise FanError(own_missing(label, B.ref, dict(counts)))       # issue 280: no number unless written
             got = floor_of(label, e, dict(counts))
             if kind == "track":
                 pairs = [(p, q) for p, q, _ in B.ball_joins if B.balls[p].entry_k == k]
