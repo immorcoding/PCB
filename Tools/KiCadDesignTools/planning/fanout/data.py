@@ -745,6 +745,25 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # parts' placing model and lost parts there: K332)
     weight = 1.0                     # (issue 247, a best-effort entry, with [solve] lanes = "choose") what each mm of its
                                      # lanes at class width weighs in the placing model (absent: 1)
+    [[bga.U1.width]]                 # (issue 279) a width of its own for signal and low-priority balls inside the rule
+    nets = ["HSE_*"]                 # area (every other signal lead is `wide`, narrowed to track_min): nets (patterns)
+    balls = ["G1"]                   # and / or balls (names; a ball named here takes this entry before any entry whose
+                                     # nets match it, else the first whose nets match). Not a pair's ball (pairs keep
+                                     # pair_width), not a plane, [[track]] or via-only ball (refused)
+    width = 0.254                    # mm. Outside the rule area's signal width range only when the rule file lets the
+                                     # net's class have it there: the last track_width rule whose condition holds for a
+                                     # track of the net wholly inside the area (profile.track_width_rule) must allow it;
+                                     # refused naming that rule (or the range, without a rule file). The product and the
+                                     # geometry record the rule that allows it
+    must = true                      # true: the width required. The ball's track is a unit of k narrow tracks in every
+                                     # strip it crosses, in every solve (k = ceil((width + space) / (track + clearance)),
+                                     # as [[track]] wide = "unit"; no narrow way out): it leaves at its width or it is
+                                     # left (product `widths`, with the reason); the geometry lays its lanes at the
+                                     # width. Absent / false (best effort): the model as before (one narrow track); the
+                                     # geometry draws the lead at width wherever it is clear and narrows it as a wide
+                                     # lead elsewhere, the lead's length at width and below listed (fan_geom `widths`).
+                                     # The ball's dog-bone, when it has a via, at the width where clear in both modes.
+                                     # Via sizes per net: not supported (the rule area's via)
     [[group]]                       # a line group; a ball belongs to the first group that names its net
     name = "byte0"
     bga = "U1"
@@ -1000,6 +1019,8 @@ def gone(fan):
             name, d = item if k[0] in ("bga", "group") else (None, item)
             if not isinstance(d, dict) or k[1] not in d or (len(k) == 3 and d[k[1]] != k[2]):
                 continue
+            if k == ("bga", "width") and isinstance(d["width"], list) and d["width"] and all(isinstance(x, dict) for x in d["width"]):
+                continue                                     # issue 279: [[bga.<ref>.width]], a signal net's own width
             where = {"bga": "[bga.%s]" % name, "group": "[[group]] %s" % name}.get(k[0], "[%s]" % k[0])
             out.append("%s %s%s: %s" % (where, k[1], " = %s" % json.dumps(k[2]) if len(k) == 3 else "", why))
     return sorted(out)
@@ -1067,6 +1088,9 @@ class Ball:
         self.prefer = None          # issue 235 step 8: its entry's prefer (the layers the assignment uses: self.layers)
         self.win_layers = None      # ... and every layer of the entry (the small supplies' windows, window.py)
         self.lane_weight = 1.0      # issue 247: its entry's weight (lanes = "choose")
+        self.width_must = False     # issue 279, a signal or low-priority ball of a [[bga.<ref>.width]] entry (width is
+        self.width_rule = None      # then its own width; with must, unit its k narrow tracks: sig_unit): must, and the
+                                    # rule of the rule file that lets it be wider than the area's signal width (or None)
         self.plan_only = False      # issue 234: a ball without a net under unconnected = "low": planned (layer, via site,
                                     # path), never drawn; the geometry step and the check hold the copper against its
                                     # plan. A low-priority ball with a net (kind "low", not plan_only) is drawn and
@@ -2005,6 +2029,7 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     P.pair_bases = pair_bases(P.pair_decls, {p.get("net") for p in geo.get("pads", []) if p.get("net")}, cfg.toml)
     P.cfg_toml = cfg.toml
     P.pro = cfg.pro                                          # issue 234: [bga.<ref>.low] netclasses (its netclass_patterns)
+    P.pcb, P.dru = cfg.pcb, cfg.dru                          # issue 279: [[bga.<ref>.width]] (the rule file's widths)
     P.pair_cfg = _pair_cfg(cfg, P)                           # issue 222: detection, explicit pairs, classes
     if not fan.get("bga"):
         raise FanError("%s: no [bga.<ref>] table" % fan_path)
@@ -2207,6 +2232,7 @@ def _bga(P, ref, spec, geo, fan):
     # issue 161: the BGA's rule area relative to its centre (the geometry step's choice: the smallest named area that
     # holds every ball), for the outward via sites
     ra = rule_area(P.areas, centres)
+    B.area_name = ra[0] if ra else None                      # issue 279 (the [[width]] entries' rule check)
     B.area_rect = None if ra is None else (ra[1][0] - B.centre[0], ra[1][1] - B.centre[1], ra[1][2] - B.centre[0], ra[1][3] - B.centre[1])
     keep = max(via / 2 + s, hole / 2 + h2c)
     B.top_caps = {"x": strip_caps(B.px, B.track, s, pad / 2 + s), "y": strip_caps(B.py, B.track, s, pad / 2 + s)}
@@ -2662,7 +2688,8 @@ def _bga(P, ref, spec, geo, fan):
         if p and n and len(p) == 1 and len(n) == 1:
             B.pairs.append((p[0], n[0]))
             B.pair_base[p[0]] = B.pair_base[n[0]] = base
-    no_w = {n for n, b in B.balls.items() if b.kind == "track" and b.unit}
+    _widths(P, B, spec.get("width", []), where)              # issue 279: a signal net's own width (after the pairs)
+    no_w = {n for n, b in B.balls.items() if (b.kind == "track" and b.unit) or sig_unit(b)}
     no_e = {n for pq in B.pairs for n in pq} | no_w
     for D_ in (B.empty_sites, B.mid_sites):                  # issue 206: no empty position for a pair or a wide unit;
         for k_ in sorted(D_):                                # issue 226: a corridor's line site for a pair too
@@ -2783,6 +2810,130 @@ def join_cands(B):
                     if len(s1) == 2 and len(s2) == 2 and abs(s1[0] - s2[0]) + abs(s1[1] - s2[1]) == 1:
                         out.append((name, o.name, tuple(s1), tuple(s2)))
     return out
+
+
+WIDTH_KEYS = ("nets", "balls", "width", "must")       # issue 279: a [[bga.<ref>.width]] entry
+
+
+def sig_unit(b):
+    """Issue 279: a signal or low-priority ball whose own width is required (a [[width]] entry with must): its track is
+    a unit of b.unit narrow tracks in every strip, in every solve, or the ball stays in."""
+    return bool(b.width_must and b.unit and b.kind in ("signal", "low"))
+
+
+def _widths(P, B, entries, where):
+    """Issue 279: the [[bga.<ref>.width]] entries: a width of its own for signal and low-priority balls (nets: patterns,
+    balls: names; a ball named in `balls` takes that entry before any entry whose nets match it, else the first whose
+    nets match). Without must: b.width, the geometry's wish (drawn at it where clear, narrowed like a wide lead where
+    not); with must: also b.width_must and b.unit = k = ceil((width + space) / (track + clearance)) (space: [geometry]
+    space, else the clearance; track: track_min, else the area's narrowest), as [[track]] wide = "unit" counts a small
+    supply. A width outside the rule area's signal width range only when the rule file lets the net's class have it
+    there (profile.track_width_rule; the rule named when it refuses, b.width_rule when it allows). Not for a pair's
+    balls (pairs keep pair_width), nor for plane, track or via-only balls. B.width_entries: per entry its balls."""
+    B.width_entries = []
+    if not entries:
+        return
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise FanError("%s: [[bga.%s.width]] is a list of tables (nets / balls, width, must)" % (where, B.ref))
+    in_pair = {n for pq in B.pairs for n in pq}
+    s = B.rules["clearance"]
+    sp = B.space if B.space else s
+    w_lo, w_hi = B.rules["track"], B.rules["track_max"]
+    area = B.rules.get("area") or B.area_name            # the area of the in-area values, else the smallest round the balls
+    prof, rules_ok = [None], {}
+
+    def profile_():
+        if prof[0] is None:
+            from Tools.KiCadDesignTools.routing.busroute import profile
+            if not os.path.isfile(P.dru):
+                prof[0] = False
+            else:
+                try:
+                    prof[0] = profile.Profile.from_project(P.pcb)
+                except (ValueError, OSError) as e:
+                    raise FanError("%s: [[bga.%s.width]]: the rule file %s cannot be read (%s)" % (where, B.ref, os.path.basename(P.dru), e))
+        return prof[0]
+
+    def allowed(net, width, ew):
+        """None when `width` may be drawn for `net` inside the area, else the reason; and the rule that allows it."""
+        pr = profile_()
+        if pr is False:
+            if w_lo - 1e-9 <= width <= w_hi + 1e-9:
+                return None, None
+            return ("outside the rule area's signal width %g to %g, and there is no rule file (%s) to let it be" % (
+                w_lo, w_hi, os.path.basename(P.dru))), None
+        try:
+            rule, lo, hi = pr.track_width_rule(net, area)
+        except ValueError as e:
+            raise FanError("%s: %s" % (ew, e))
+        cls = pr.net_class(net)
+        if rule is None:
+            if w_lo - 1e-9 <= width <= w_hi + 1e-9:
+                return None, None
+            return "no rule of %s sets a track width for net class %s inside rule area %s, and %g is outside the area's " \
+                   "signal width %g to %g" % (os.path.basename(P.dru), cls, area, width, w_lo, w_hi), None
+        if (lo is not None and width < lo - 1e-9) or (hi is not None and width > hi + 1e-9):
+            return "rule %r of %s holds a track of net class %s inside rule area %s to %s .. %s" % (
+                rule, os.path.basename(P.dru), cls, area, "%g" % lo if lo is not None else "-", "%g" % hi if hi is not None else "-"), None
+        return None, (None if w_lo - 1e-9 <= width <= w_hi + 1e-9 else rule)
+
+    sig = {n for n, b in B.balls.items() if b.kind in ("signal", "low") and not b.plan_only}
+    named, of = {}, {}
+    parsed = []
+    for k, e in enumerate(entries):
+        ew = "%s: [[bga.%s.width]] %s" % (where, B.ref, e.get("nets") or e.get("balls") or k + 1)
+        bad = sorted(set(e) - set(WIDTH_KEYS))
+        if bad:
+            raise FanError("%s: unknown key(s) %s (it takes %s)" % (ew, bad, ", ".join(WIDTH_KEYS)))
+        for key in ("nets", "balls"):
+            if key in e and (not isinstance(e[key], list) or not e[key] or not all(isinstance(x, str) and x for x in e[key])):
+                raise FanError("%s: %s = %r (a list of %s)" % (ew, key, e[key], "patterns" if key == "nets" else "ball names"))
+        if not e.get("nets") and not e.get("balls"):
+            raise FanError("%s: neither nets nor balls" % ew)
+        wd = e.get("width")
+        if isinstance(wd, bool) or not isinstance(wd, (int, float)) or wd <= 0:
+            raise FanError("%s: width = %r (mm > 0)" % (ew, wd))
+        must = e.get("must", False)
+        if not isinstance(must, bool):
+            raise FanError("%s: must = %r (true: the width required, the track counted as a unit; absent / false: as "
+                           "wide as it gets)" % (ew, must))
+        for n in e.get("balls", []):
+            if n not in B.balls:
+                raise FanError("%s: balls: %s is no ball of %s" % (ew, n, B.ref))
+            if n not in sig:
+                raise FanError("%s: balls: %s is a %s ball, not a signal or low-priority ball" % (ew, n, B.balls[n].kind))
+            if n in named:
+                raise FanError("%s: ball %s is named twice" % (ew, n))
+            named[n] = k
+        for pat in e.get("nets", []):
+            if not any(fnmatch.fnmatchcase(B.balls[n].net or "", pat) for n in sig):
+                raise FanError("%s: nets %s finds no signal or low-priority ball of %s" % (ew, pat, B.ref))
+        parsed.append((float(wd), must, ew))
+    for n in sorted(sig, key=_ref_key):
+        b = B.balls[n]
+        k = named.get(n)
+        if k is None:
+            k = next((i for i, e in enumerate(entries) if _match(e.get("nets", []), b.net)), None)
+        if k is None:
+            continue
+        wd, must, ew = parsed[k]
+        if n in in_pair:
+            raise FanError("%s: ball %s (%s) is a ball of pair %s: a pair keeps pair_width (or its class's width)" % (
+                ew, n, b.net, B.pair_base.get(n)))
+        if (b.net, wd) not in rules_ok:
+            rules_ok[b.net, wd] = allowed(b.net, wd, ew)
+        why, rule = rules_ok[b.net, wd]
+        if why:
+            raise FanError("%s: width = %g for %s (ball %s): %s" % (ew, wd, b.net, n, why))
+        b.width, b.width_rule, b.width_must = wd, rule, must
+        if must:
+            b.unit = max(1, int(math.ceil((wd + sp) / (B.track + s) - 1e-9)))
+        of.setdefault(k, []).append(n)
+    for k, (wd, must, ew) in enumerate(parsed):
+        mine = of.get(k, [])
+        B.width_entries.append({"nets": list(entries[k].get("nets", [])), "balls": mine, "width": wd, "must": must,
+                                "k": B.balls[mine[0]].unit if must and mine else None,
+                                "rule": sorted({B.balls[n].width_rule for n in mine if B.balls[n].width_rule})})
 
 
 def _track_entries(P, B, tracks, where):
