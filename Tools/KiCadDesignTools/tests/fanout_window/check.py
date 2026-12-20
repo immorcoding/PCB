@@ -62,10 +62,11 @@ Issue 258 (its lines rule since issue 259 always with small_window = "C"):
                  degree jog (`short`, even narrow); with small_window = "C" the thin stretch runs on to the end of the
                  straight (no finding)
 Issue 272:
-   keep rule     window.keep_why on hand-made measures: a window whose way is shorter and less thin (the field's
-                 length at 0.2 falls, its thin length falls: J12's window 12, refused by issue 258's rule) is kept;
-                 more thin, the thin length equal without more 0.2, a ball lost, a finding of a new kind or a lower
-                 must share is not; the thin length equal with more 0.2 is kept
+   keep rule     window.keep_why (issue 258's keep rule as one function) on hand-made measures: more 0.2 with less
+                 thin is kept; the field's 0.2 falling (a shorter, less thin way: J12's replay found a rule on the
+                 field's thin length no better), a gain not above the thin growth, a laid line thinner without more
+                 0.2, a released line 1.5 mm thinner in a retry (named, to be held; outside a retry kept), a ball lost,
+                 a finding of a new kind or a lower must share is refused
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
@@ -123,33 +124,38 @@ def product_layers(root):
 
 
 def keep_rule():
-    """Issue 272: window.keep_why on hand-made measures (no array, no solver). The state: W19 4.10 of 9.0 mm at 0.2,
-    4.9 mm thin; U22 and X at 0.2 all the way. "shorter": the window's way for W19 is shorter (4.3 mm in the field,
-    3.31 at 0.2, 1.0 thin): the field's length at 0.2 falls (24.10 -> 23.31 mm), its thin length falls (4.9 -> 1.0),
-    kept (issue 258's rule refused it: J12's window 12, 181.75 -> 181.24 mm). "thicker": W19 more 0.2 and more thin;
-    "equal up": the thin length as it was, more 0.2; "equal": nothing changes; "lost", "finding", "must": the shorter
-    way with a ball lost, a finding of a new kind, the must lanes' share lower. -> {case: why or None}."""
+    """Issue 272: window.keep_why (issue 258's keep rule, one function) on hand-made measures (no array, no solver).
+    The state: W19 4.10 of 9.0 mm at 0.2, 4.9 mm thin (0.09); U22 and X at 0.2 all the way. "better": W19 0.9 mm
+    more 0.2, 0.9 mm less thin: kept. "shorter": W19's way shorter (4.3 mm in the field, 3.31 at 0.2, 1.0 thin): the
+    field's 0.2 falls, refused (J12's replay with the more vias: a rule on the field's thin length kept no better
+    result). "gain small": X 0.3 mm more 0.2, U22 0.5 mm thin: refused; "grew": X 2 mm more 0.2, W19 (laid) 0.5 mm
+    more thin with no more 0.2: refused; "released" / "released, no retry": X 2 mm more 0.2, U22 (not laid) 1.5 mm
+    thin: refused in a retry with U22 to hold, kept outside one; "lost", "finding", "must": the better result with a
+    ball lost, a finding of a new kind, the must lanes' share lower. -> {case: [why or None, released lines]}."""
     from Tools.KiCadDesignTools.planning.fanout import window as w_
     m1 = {"at02": {"W19": 4.10, "U22": 6.0, "X": 14.0}, "field": {"W19": 9.0, "U22": 6.0, "X": 14.0},
           "thin": {"W19": {"0.09": 4.9}, "U22": {}, "X": {}}, "lost": [], "pairs": 5, "low_out": 10, "findings": 1,
           "not_drawn": 0, "problems": [["short", "a segment", [1.0, 1.0]]], "must_share": 1.0}
 
-    def m(**kw):
+    def m(at02=None, field=None, thin=None, **kw):
         m2 = json.loads(json.dumps(m1))
-        for k, v in kw.items():
-            if k in ("W19", "W19_field", "W19_thin"):
-                key = {"W19": "at02", "W19_field": "field", "W19_thin": "thin"}[k]
-                m2[key]["W19"] = {"0.09": v} if key == "thin" else v
-            else:
-                m2[k] = v
+        m2["at02"].update(at02 or {})
+        m2["field"].update(field or {})
+        m2["thin"].update({n: {"0.09": v} for n, v in (thin or {}).items()})
+        m2.update(kw)
         return m2
-    short = dict(W19=3.31, W19_field=4.3, W19_thin=1.0)
-    cases = {"shorter": (m(**short), []), "thicker": (m(W19=5.0, W19_thin=5.5), []), "equal up": (m(W19=4.5), []),
-             "equal": (m(), []), "lost": (m(lost=["V12"], **short), []),
-             "finding": (m(findings=2, problems=m1["problems"] + [["cross", "two tracks", [3.0, 3.0]]], **short),
-                         [["cross", "two tracks", [3.0, 3.0]]]),
-             "must": (m(must_share=0.98, **short), [])}
-    return {k: w_.keep_why(m1, m2, new_f) for k, (m2, new_f) in cases.items()}
+    better = dict(at02={"W19": 5.0}, thin={"W19": 4.0})
+    cases = {"better": (m(**better), ["W19"], False, []),
+             "shorter": (m(at02={"W19": 3.31}, field={"W19": 4.3}, thin={"W19": 1.0}), ["W19"], False, []),
+             "gain small": (m(at02={"X": 14.3}, thin={"U22": 0.5}), ["X"], False, []),
+             "grew": (m(at02={"X": 16.0}, thin={"W19": 5.4}), ["W19", "X"], False, []),
+             "released": (m(at02={"X": 16.0}, thin={"U22": 1.5}), ["X"], True, []),
+             "released, no retry": (m(at02={"X": 16.0}, thin={"U22": 1.5}), ["X"], False, []),
+             "lost": (m(lost=["V12"], **better), ["W19"], False, []),
+             "finding": (m(findings=2, problems=m1["problems"] + [["cross", "two tracks", [3.0, 3.0]]], **better), ["W19"],
+                         False, [["cross", "two tracks", [3.0, 3.0]]]),
+             "must": (m(must_share=0.98, **better), ["W19"], False, [])}
+    return {k: list(w_.keep_why(m1, m2, m1, laid, retry, new_f)) for k, (m2, laid, retry, new_f) in cases.items()}
 
 
 def short_straights():
@@ -261,6 +267,7 @@ def main():
             bad.append("rim: %s" % rm)
         on_, off_ = mo["on"], mo["off"]                      # with the key the more via at (3, 1) is held (a pin), without
         if (off_["more"] or on_["more"] != [[3, 1]] or on_["status"] != 0 or off_["status"] != 0     # it no pin; VA laid at
+                or on_.get("record_more") != [[[3, 1], "GND"]] or off_.get("record_more")      # (issue 272: the record)
                 or not all(on_["wide"] or [False]) or not all(off_["wide"] or [False])):    # 0.2 either way (issue 259:
             bad.append("more: %s" % mo)                       # under "C" VA takes row 2: the flank (3, 2) of variant B is gone)
         if (cr["cross"] != {"rows": 1, "objective": 2.0} or cr["apart"] != {"rows": 0, "objective": 4.0}
@@ -285,12 +292,11 @@ def main():
         if jb["on"][0] != 0 or jb["on"][1] or jb["on"][3] or jg["on"][3]:     # no finding, nothing drawn again
             bad.append("jog control: %s; forward on: %s" % (jb, jg["on"]))
         kr = keep_rule()                                     # issue 272
-        if (kr["shorter"] is not None or kr["equal up"] is not None
-                or not (kr["thicker"] or "").startswith("the field's thin length rose")
-                or not (kr["equal"] or "").startswith("the field's thin length did not fall")
-                or not (kr["lost"] or "").startswith("a ball or pair lost")
-                or not (kr["finding"] or "").startswith("geometry findings grew")
-                or not (kr["must"] or "").startswith("must lanes' share")):
+        starts = {"shorter": "the field's 0.2 length did not rise", "gain small": "the field's 0.2 gain",
+                  "grew": "a thin stretch grew", "released": "a released line's thin stretch grew", "lost": "a ball or pair lost",
+                  "finding": "geometry findings grew", "must": "must lanes' share"}
+        if (kr["better"] != [None, []] or kr["released, no retry"] != [None, []] or kr["released"][1] != ["U22"]
+                or any(not (kr[k][0] or "").startswith(v) for k, v in starts.items())):
             bad.append("keep rule: %s" % kr)
         ss = short_straights()
         if ss !={"jog": [[[1, 0], [2, 0]], [[2, 0], [3, 0]], [[3, 0], [4, 0]]], "no finding": [], "not small": []}:
@@ -354,9 +360,11 @@ def main():
               "; jog control (issue 252: the thin start covers it): key off %s, on no finding, nothing drawn again" % (
                   (jb["off"][1] or ["no finding"])[0]) +
               "; short straights: a short jog on (2.6, 0) gives the straight (1, 0)-(4, 0), none without a finding or off a small supply" +
-              "; more (issue 252): a part's more via at (3, 1) held as a pin with the key, none without; VA at 0.2 either way" +
-              "; keep rule (issue 272): a shorter, less thin way kept though the field's 0.2 falls; more thin, nothing "
-              "better, a ball lost, a new finding, a lower must share refused")
+              "; more (issue 252): a part's more via at (3, 1) held as a pin with the key, none without; VA at 0.2 either way"
+              " (issue 272: the windows' record has it with the key)" +
+              "; keep rule (issue 272, keep_why): more 0.2 and less thin kept; 0.2 falling (a shorter way), a gain below "
+              "the thin growth, a laid line thinner, a released line thinner in a retry (held), a ball lost, a new finding, "
+              "a lower must share refused")
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)

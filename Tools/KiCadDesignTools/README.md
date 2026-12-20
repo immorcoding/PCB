@@ -150,27 +150,30 @@ tracks of different flows cross at one lattice point (rows in the window model, 
 of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
 stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane
 laid before the windows may be laid again in a window, never shorter; a best-effort line that is not a line of the
-window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window was kept only
-when the 0.2 length of the whole field rose by more than the thin stretches (below 0.12) of all lines grew, and no line
-it laid got a longer thin stretch without its own 0.2 growing (issue 272 replaced this rule, below).
+window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window is kept only
+when the 0.2 length of the whole field rises (all small supplies, not its lines alone) by more than the thin stretches
+(below `THIN_W` = 0.12) of all lines grow, and no line it lays gets a longer thin stretch without its own 0.2 growing
+(`window.keep_why`, one function since issue 272).
 After the first pass every line not laid is tried again (forced laid), most missing first: alone in a widened box, then
 with the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays
 a lane), then, only when no try at 0.2 all the way had a solution, the same two with a thin start from the via
-(`RETRY_THIN`); (before issue 272: in a retry a released line's thin stretch might grow `THIN_GROW` = 1 mm at most, in
-that window and against the state before the windows, unless its own 0.2 grew as much, else the window was solved once
-more with that line's length in the box held: now behind `window.LINE_GUARDS`, off); with the key the geometry step lets a small supply's thin stretch run on to the end of its
+(`RETRY_THIN`); in a retry a released line's thin stretch may grow `THIN_GROW` = 1 mm at most (in that window and against
+the state before the windows) unless its own 0.2 grows as much, else the window is solved once more with that line's
+length in the box held; with the key the geometry step lets a small supply's thin stretch run on to the end of its
 straight run (a width change on a straight moved the 0.2 lane off the via there, a 45 degree jog of about 0.07 mm,
 shorter than any piece may be: `short`; at a bend the corner takes the change); all windows share
 `[solve] small_window_budget` nominal seconds (issue 272; absent: `window.WINDOW_BUDGET` = 900; the virtual clock with
 `limit = "nodes"` plus `MEASURE_S` per measure; the window under way when it runs out finishes). The product's
 `small_window.unlaid` lists each line still not laid with what is in its way (ball, via and the part that keeps it, part
 body, lane, must lane), `small_window.thin` the stretches below 0.2 per line before and after; the report prints both.
-Issue 272, the keep rule (`window.keep_why`): a window's result is kept when the small supplies' thin length in the field
-(every line's stretches below 0.2 by the window's geometry measure, `field_thin`) does not rise (`THIN_TOL` = 0.01 mm);
-a result equal in it is kept only with a larger share of the field's length at 0.2 or wider (`field_share`); the length
-at 0.2 itself is no condition (a shorter way lowers it and the thin length together). Then, as before: no ball, pair or
-low-priority ball lost, no geometry finding more or new, no more not drawn, the must lanes' share at class width not
-lower. Each window's record has `field_thin` and `share` (before, after). Benchmark `tests/fanout_window` (keep rule); the J12 replay and its numbers: `docs/tools.md` K362.
+Issue 272: the windows judge (`window.measure`) the record as `_solve_bga` writes it, with the parts' more vias
+(`window.record` adds `model.more_vias_of` under `[caps] more_vias`): without them the geometry drew no more via beside
+the lines and J12's windows were judged on 15.63 mm thin where the product drew 20.11 mm. What else the written product
+has and the record has not is no matter for the lines' widths: the fill (on J12 with and without it every line's thin length the same), the neck
+record, the groups' orders and the report-only records (levels, path rounds, guard, cells). The keep rule stays issue
+258's: a rule on the field's thin length (not rising, equal: a larger share at 0.2) was replayed on J12 with the more
+vias and kept no better result (`docs/tools.md` K362). Benchmark `tests/fanout_window` (keep rule; more: the record's
+more via).
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
@@ -225,7 +228,7 @@ feed, then the nearest), each thinned near the ball, then another of its layouts
 the trail in the lanes record's `yield`. After the parts' back-off the groups without a lane are chosen once more
 (`_refill`: the placing model with every part as it stands, no other part, the lanes in place; kept when the high- and
 low-priority counts lose no ball; the lanes record's `refill`, product `small_first.level.lanes.refill`). The windows lay level 2's best-effort
-lanes again like a must lane (kept by the windows' keep rule, issue 272); the
+lanes again like a must lane (kept by the windows' keep rule, `window.keep_why`); the
 must lanes stay. A dump folder (`PCB_FANOUT_DUMP`) gets `rounds` before the back-off as before; it now holds the
 layouts (`B._lane_layouts`). Round 2: every best-effort group takes exactly one layout, class width or a thin
 witness (`lanes.choices(witnesses=True)`: per layer and corner the track's own width, no free site asked; its points

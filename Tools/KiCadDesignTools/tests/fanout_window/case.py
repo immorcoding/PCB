@@ -199,8 +199,9 @@ def more(P, B):
     """Issue 252: a part's more via (B.cap_fix "must" GND at (3, 1), VA's northern flank, A3's own via taken off it:
     model.more_vias_of) in the hand-made state's window ("C"; before issue 259 variant B): with [caps]
     more_vias the window holds it, so VA laid at 0.2 through the strip it flanks needs the southern flank (3, 2) empty;
-    without the key the site is empty to the window and (3, 2) may keep its via. -> per case VA's steps, the vias at
-    (3, 1) / (3, 2) in the solution and the pins."""
+    without the key the site is empty to the window and (3, 2) may keep its via. Issue 272: the record the windows
+    measure (window.record) has the more via with the key, none without. -> per case VA's steps, the vias at
+    (3, 1) / (3, 2) in the solution, the pins and the record's more vias."""
     out = {}
     for key in (False, True):
         P.caps["more_vias"] = key
@@ -212,7 +213,10 @@ def more(P, B):
         win = {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}
         raw2, entries, info = window.solve(P, B, raw, [], balls, win, limit=60.0, diag=False)
         e = entries.get("B1") or {}
+        rec = {"share": {}, "no_via": [], "assign": {"status": 0, "message": ""}}     # issue 272: what the windows judge
+        R = window.record(P, B, {n: dict(r) for n, r in raw.items()}, got_of(B, balls), [], [], rec, {"passes": [rec]}, None)
         out["on" if key else "off"] = {"status": info.get("status"), "wide": e.get("wide"), "nodes": e.get("nodes"),
+                                        "record_more": [[list(m_["site"]), m_["net"]] for m_ in R.get("more_vias") or []],
                                         "more": [list(s) for s in sorted(info.get("more_pins") or [])],
                                         "north": any(r_.get("site") == [3, 1] for r_ in (raw2 or {}).values()),
                                         "south": any(r_.get("site") == [3, 2] for r_ in (raw2 or {}).values())}
