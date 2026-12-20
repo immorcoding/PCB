@@ -1641,7 +1641,8 @@ def _draw_bga(P, B, D, pick=False):
                     a, after = cut, True
             raw[L].append((B.balls[name].net, a, b2, "pair:" + name if after else name))
     for sg in bones:
-        if sg.role == "bone" and B.balls[sg.ball].kind in ("signal", "via"):
+        if sg.role == "bone" and (B.balls[sg.ball].kind in ("signal", "via") or (B.balls[sg.ball].kind == "low" and B.balls[sg.ball].width)):
+            # (issue 279: a low-priority ball's dog-bone too when it has a width of its own)
             raw[sg.layer].append((sg.net, sg.a, sg.b, "bone:" + sg.ball))
     cellsize = 2 * pitch
     # issue 161: a supply that leaves as a track with a [[track]] width: that width where it is clear (decided first,
