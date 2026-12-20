@@ -6,11 +6,19 @@
 #
 # Strategy (user 2026-12-04, tool ticket #153): Rockchip's handbook rules solved by our own model; the official
 # boards' via coordinates are not pinned (comparison only). Supply and ground vias:
-#   GND on U1: at least one via per 1.5 balls, up to four balls on one via, a ball without a dog-bone of its own tied
-#     on L1 to a neighbour that has one (HDG p.175: "every 1.5 balls at least one via, one per ball where possible",
-#     the "井" ties); the model still gives every ball its own via wherever a site is free (K97);
-#   VCC_DDR and the other supplies on U1: one via per ball, never shared (HDG p.172 VCC_DDR; p.164-172 "each power
-#     ball requires a via");
+#   GND on U1: the handbook asks at least one via per 1.5 balls, one per ball where possible, with the "井" ties on
+#     L1 (HDG p.175); up to four balls on one via, a ball without a dog-bone of its own tied on L1 to a neighbour that
+#     has one. Version F writes no lower bound (no ratio, issue 252 K349): 136 vias from the assignment, 181 after the
+#     fill (the handbook's 140, the official 179 / 188; review/stage4o/supply_table.md);
+#   VCC_DDR and the other four large supplies on U1: the handbook asks one via per ball (HDG p.172 VCC_DDR; p.164-172
+#     "each power ball requires a via"). Version F did not have it: its entry writes no ratio, and with [caps]
+#     more_vias that was no lower bound (issue 267 found that a defect); after the fill, part vias included, VCC_DDR
+#     12 vias for 14 balls, VDD_CPU 9 / 10, VDD_LOGIC 7 / 10, VDD_GPU 4 / 5, VDD_NPU 4 / 5 (supply_table.md). The
+#     official boards do not give every ball a via of its own either: lattice vias shared by 2-4 balls, VDD_CPU 9 of
+#     10 balls matched to distinct vias on both, VCC_DDR 17 (LP4X) / 12 (EVB1) vias for 14 balls (docs/wiki/
+#     bga-fanout.md, recount 2026-12-19). The count per net is the user's to decide;
+#   the 18 small supplies: a via per ball, two neighbours may share one (the [[track]] entries' join; the official
+#     boards 40 vias for 41 balls, 4 shared pairs, same recount);
 #   the DRAMs: one via per supply pad and per ground pad (HS p.24-26).
 # Corridors (#52, issue 226): the empty rows K, N, T, W and columns 10, 13, 16, 19 are found from the footprint (no
 # [[channel]] entry); vias may stand on their line (corridor_sites, default) and each position's lost room costs.
@@ -19,7 +27,7 @@
 # on L6); balls of rings 1, 2 leave on L1 from the pad, balls of ring 3 and in go down to L6 inside the ball field
 # (bytes 0, 3: DQ7, DM0, DQ30, DM3 come back to L1 outside the rule area, #53); address, command, control and CK:
 # trunk on L1 (rings 1, 2) or L6 (rings 3 to 6), branches on L4 into the DRAMs (#59); the 18 small supplies leave on
-# L4 from a via (#52).
+# L4 from a via (#52; since issue 235 some may take L3 / L6: the [[bga.U1.track]] entries' layers).
 geo = "out/plan/geo.json"            # planning.bga_dump of the placed board (board folder relative)
 
 [solve]
@@ -72,11 +80,13 @@ join = 1.0                           # board.toml [[pairs.group]] ddr3_pair
 uncoupled = 1.67                     # the official boards by the check's own method (geometry.lone, 1.1 pitches, tracks
                                      # cut at our track ends +-11.0; probes/stage4/official_lone.py, DESIGN 3): LP4X
                                      # 0.75 - 1.665 per pair, EVB1 0.73 - 2.62 (its DQS3 carries a skew bump in the
-                                     # field); ours 1.179. One value for all three BGAs (the DRAMs' pairs 0.36 - 0.99)
+                                     # field); ours 1.179 (stage 4i); version F (fan_geom.txt): U1 at most 0.940
+                                     # (its DDR pairs 0.675), the DRAMs' pairs 0.987 - 1.089. One value for all three BGAs
 
 [share]
-mode = "never"                       # no two supply balls on one via (HDG p.172, p.164-172; DRAM side HS p.24-26);
-                                     # ground on U1 follows its [[bga.U1.plane]] entry instead
+mode = "never"                       # no two balls of a plane net on one via where no [[plane]] entry holds the net:
+                                     # here the DRAMs' supply and ground pads (HS p.24-26); U1's ground and five large
+                                     # supplies follow their [[bga.U1.plane]] entries instead ([share] does not apply)
 
 # ---------------------------------------------------------------------------------------------------- the SoC
 [bga.U1]
@@ -88,7 +98,8 @@ stub = 0.5                           # track ends 0.5 mm outside the rule area (
                                      # extend is 0.3, so the value stays written)
 pair_width = 0.0965                  # a pair keeps this one width from ball to track end (issue 181; official 0.0965)
 pair_gap = 0.15                      # the pairs' gap inside the field: official 0.152 inside and outside the fields (cmp_soc,
-                                     # cmp_dram; OPEN.md #60): pitch 0.1016 + 0.15 = 0.2516 (official 0.0965 + 0.152 = 0.249)
+                                     # cmp_dram; OPEN.md #60): pitch 0.0965 + 0.15 = 0.2465 with pair_width (issue 181;
+                                     # 0.1016 + 0.15 = 0.2516 before it; official 0.0965 + 0.152 = 0.249)
 unconnected = "low"                  # issue 234 (was "plan"): a ball without a net would be a low-priority, plan-only ball
                                      # (#60 decision 3; since #99 / #205 every such SoC ball has a net of its own and is
                                      # named in [bga.U1.low] below, so none is left); not drawn
@@ -98,7 +109,8 @@ unused = ["M4", "M5", "M7", "P1", "P2", "P4", "P5", "P7", "R4", "R5", "R7"]   # 
 nets = ["GND"]
 fill = true                          # issue 187: the empty via sites take a ground via wherever it fits, after everything
                                      # else. Version F (J8, issue 252 K349): no `ratio` (was 1.18, K124): no lower bound on
-                                     # the vias, the report lists them beside the handbook's 140 and the official 179 / 188
+                                     # the vias; F's report listed them beside the handbook's 140 (issue 267 took that line
+                                     # out) and the official 179 / 188
 per_via = 4
 reach = 1
 thin = [0.127, 0.1016]               # issue 179: the widths tried where 0.254 is not clear (official 0.0889-0.127)
@@ -111,15 +123,17 @@ link = true                          # links (issue 169, K129, K130: the pieces 
                                      # more than 90 degrees to the net's tracks there, a ball-to-via link counts in per_via;
                                      # OPEN.md #70)
 
-# The five large supplies: one via per ball, never shared (as without an entry, HDG p.172, p.164-172), joined on L1
-# by ties (reach 1: a tie may join two balls that both have their via; with tie_gain they are worth keeping room for),
-# then wherever room is left (mesh) and through the empty positions (link)
+# The five large supplies: the handbook asks one via per ball (HDG p.172, p.164-172); this entry writes no ratio, so
+# version F had no lower bound (header: 12 / 14, 9 / 10, 7 / 10, 4 / 5, 4 / 5 after the fill; the count per net is the
+# user's to decide). Joined on L1 by ties (reach 1: a tie may join two balls that both have their via; with tie_gain
+# they are worth keeping room for), then by the lattice (mesh) and through the empty positions (link)
 [[bga.U1.plane]]
 nets = ["VCC_DDR", "VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU"]
 fill = true                          # issue 187: as the ground's
 reach = 1
-per_via = 4                          # K146: only the geometry and the check (a half-diagonal to a neighbour's via counts
-                                     # as a dog-bone); the model keeps one via per ball (ratio 1)
+per_via = 4                          # K146: a half-diagonal to a neighbour's via counts as a dog-bone; one number for the
+                                     # model's dog-bones per via, the lattice and the check's per_via fault, no via count
+                                     # (version F had none for this entry: see above)
 thin = false                         # the official supplies are never thinner than 0.254
 mesh = "lattice"
 link = true                          # as the ground's (issue 171, OPEN.md #70)
@@ -139,7 +153,7 @@ nets = ["DDR_RZQ"]
 # field on L4
 # as the official boards run them (issue 178): wide (0.2) in the rows with room, 0.45 past the last row of vias; the MIPI
 # and IMAGE rails may take L3 (the power layer, as on both official boards); neighbours of VDDA0V9_IMAGE, VCC_3V3 and
-# VDDA_0V9 may join (one track for two balls, as on the official boards)
+# VDDA_0V9 may join (one track for two balls, as on the official boards), and VCCIO6's two (R9 to U9's via)
 [[bga.U1.track]]
 balls = ["V17", "V18"]               # VDDA0V9_IMAGE 0.3; V17 + V18 on one via (issue 202 trial: the only join kept)
 must = true
@@ -265,8 +279,9 @@ layers = ["L1", "L6"]
 sides = ["N", "W"]
 
 # Rings 1, 2 of every DDR ball leave on L1 from the pad; ring 3 and in go down to L6 (#53, #59; HDG p.152-153).
-# DDR_VREFOUT (P8, ring 8: C25 / C26 on the back and the track to the DRAMs' VREFDQ) is in the second pin; DDR_RZQ is
-# via-only above (no DDR ball of rings 1, 2 is either).
+# DDR_VREFOUT (P8, ring 8: C25 / C26 on the back and the track to the DRAMs' VREFDQ) is in neither: it is pinned to L4
+# at the end of this file (C26 stands on its via, DESIGN 8); DDR_RZQ is via-only above (no DDR ball of rings 1, 2 is
+# either).
 [[pin]]
 bga = "U1"
 nets = ["DDR_DQ*", "DDR_DM*", "DDR_A*", "DDR_BA*", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
@@ -402,8 +417,9 @@ pieces = [14, 15]
 largest = [194, 193]
 
 # issue 76 (K154-K160): decided together with the supply and ground vias
-# The back-side capacitors of the SoC (lib/soc_decap_official.csv, 57 parts) and R3 (DDR_RZQ) and C26 (DDR_VREFOUT);
-# C25 (DDR_VREFOUT - VCC_DDR) has no pad on ground: refused by the tool (issue 76), left out here.
+# The back-side capacitors of the SoC (lib/soc_decap_official.csv, 57 parts), R3 (DDR_RZQ), R8 R9 C104 C105 (the
+# via-only balls, #99) and C26 / C25 (DDR_VREFOUT): 64 parts. C25 (DDR_VREFOUT - VCC_DDR) has no pad on ground: refused
+# by the tool (issue 76) until issue 229 let it return on VCC_DDR (the second [[bga.U1.cap]] below).
 [caps]
 best_effort = "ban"                  # r6 (coordinator): the plain ban (r5: penalty-then-ban cost 10 parts, round 2 ban 2)
 angles = [0, 90]
@@ -448,8 +464,8 @@ net = "VDD_GPU"
 exit = ["S"]
 
 # at the end of the file (top-level [[pin]] tables):
-# issue 196 follow-up, run F: U19 on its SE corner (19, 17) (its L4 way east, as without corridors; on L6 the back-side
-# capacitors close its way), U20 / U21 (VDDA_0V9) on their SE corners (20, 17) / (21, 17), away from (19, 17)
+# (issue 196 follow-up, run F, pinned U19 and U20 / U21 (VDDA_0V9) to their SE corners here; those pins went with the
+# computed plan, version C, cfb4ff4.) DDR_VREFOUT (P8) on L4: C26 stands on P8's via (DESIGN 8, back-side parts)
 
 [[pin]]
 bga = "U1"
