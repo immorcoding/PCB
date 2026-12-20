@@ -348,7 +348,13 @@ and the back-off's counts (with level 1's record, `levels = "three"`) close thos
 fixed `unit_ban`; a site that held a via in the result the moves start from stays open). Why: the level's model counts
 a unit on strips with a hard row, but a way that turns back within a cell or crosses a track is found only by the
 paths afterwards (`product.unit_faults`, `block` / `ban`); a moved via could leave the unit only such a way (fanout_pairs
-`move263`: B4's via onto W's way north, W split for "room"). `PLANE_NEED_LIST` (model constant, True): without the
+`move263`: B4's via onto W's way north, W split for "room"). Issue 270: a plane via that stands on a corner site of a low-priority ball is narrow room
+too (level 3's corner freedom, `_low_more`'s vias) and is exempt from the ban in level 3's strict count, its batches
+and both fall-backs (`_unit_ban` "exempt"; the back-off's counts keep the ban: their high-priority result is not the
+record's); where the ban is lifted the record's coupled units are hard units of that solve (`_unit_hold`,
+`B._unit_coupled`; batch 1 and the fall-backs hold them already). J11: B5's GND via on C5's corner had to move onto
+DDR_CK's kept pad node [4, 1]; with the exemption the strict count proves 251 / 251 and the paths lay DDR_CK as a unit
+(K361). `PLANE_NEED_LIST` (model constant, True): without the
 back-off's list (no parts, or no all-out count) level 3 and its own strict count move no plane via; False: every plane
 via free there (both measured, issue 263). A pair split for "room", "join" or "far" after level 3 moved plane vias is
 not called impossible in the report: the moved vias nearest it are named (`product.pair_moved`, record `moved` /

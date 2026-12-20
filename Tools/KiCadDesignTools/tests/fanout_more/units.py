@@ -88,6 +88,41 @@ def main():
         to = {n: r2[n]["site"] for n in SITES if (r2.get(n) or {}).get("site") and r2[n]["site"] != SITES[n]}
         out[name] = {"out": sorted(n for n in lows if (r2.get(n) or {}).get("layer")), "to": to,
                      "banned": sorted({tuple(s) for s in to.values()} - held), "ban": sorted((ctx["fixed"].get("unit_ban") or {}).get("sites", {}))}
+    # issue 270, the exemption: B3's GND via put on LX's corner (2, 2), its other sites marked as a pair unit's way. In
+    # level 3's strict count (stage "level 3") B3 is exempt from the ban and the record's coupled units are held hard;
+    # in a back-off count (stage "back-off") it is banned as before. No solve: the count's model is caught at assign
+    rawc = {n: dict(r) for n, r in raw.items()}
+    rawc["B3"]["site"] = [2, 2]
+    keep = {"sites": [[list(s), "P"] for s in B.balls["B3"].sites if tuple(s) != (2, 2)], "pad_edges": [], "pad_nodes": []}
+    for n in lows:
+        B.balls[n].kind = "low"
+    out["exempt"] = {}
+    for mode in (True, False):
+        b_ = model._unit_ban(P, B, keep, rawc, {"B3", "B2"}, corner_free=mode)
+        out["exempt"]["level 3" if mode else "back-off"] = {"exempt": sorted(b_["exempt"]), "banned": sorted(b_["balls"])}
+    for n in lows:
+        B.balls[n].kind = "nc"
+    B._unit_keep, B._unit_coupled, B._plane_moved = keep, [["X1", "X2"]], set()
+    o_assign, unk, seen = model.assign, P.solve.get("unknown", "stop"), {}
+
+    def catch(*a, **k):                                      # the count's model as built, not solved
+        fx = a[7] if len(a) > 7 else k.get("fixed")
+        seen.setdefault("fixed", fx)
+        return None, {"status": 1, "message": "caught (test)", "seconds": 0.0}
+    P.solve["unknown"] = "go"
+    for stage in ("level 3", "back-off"):
+        seen.clear()
+        model.assign = catch
+        try:
+            model._low_count(P, B, 1, 60.0, set(SITES), None, rawc, [], stage=stage, retry=False)
+        finally:
+            model.assign = o_assign
+        fx = seen.get("fixed") or {}
+        ub = fx.get("unit_ban") or {}
+        out["exempt"][stage + " count"] = {"exempt": sorted(ub.get("exempt") or []), "B3 banned": "B3" in (ub.get("balls") or ()),
+                                           "coupled": fx.get("coupled"), "B3 free": "B3" in (fx.get("move") or ())}
+    P.solve["unknown"] = unk
+    B._unit_keep, B._unit_coupled = None, []
     model.PLANE_NEED_LIST = True
     print(json.dumps(out, default=str))
 
