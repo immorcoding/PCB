@@ -75,7 +75,9 @@ Issue 153, only for a BGA whose fan.toml uses it (the kinds below and their repo
               net (through pads too), the balls passed, the length ("own_via" in the --json)
   per_via     a via of such a net that more balls' own copper reaches than per_via
   via_only    a ball of [[bga.<ref>.via_only]] whose own copper reaches no via
-  reserve     a via of another net that meets a [[bga.<ref>.reserve]] rectangle (its diameter plus the clearance)
+  reserve     another net's via on a site the plan reserved: a via of another net that meets a [[bga.<ref>.reserve]]
+              rectangle (its diameter plus the clearance; the plan's corridor sites for a supply's way out, issue 204,
+              or a rectangle written by hand; issue 278: the fill refuses such a site, reason `reserve`)
   plan_only   unconnected = "low" (issue 234: the plan-only balls, no net, never drawn): the board against the
               plan-only balls of the assignment (fan_assign.json next to
               the products, or --assign FILE; nothing of them is on the board): a via of the board on a plan-only ball's
@@ -185,7 +187,7 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
          "own_via": "有自己过孔的球不够（球能配到一个带着它被分配的狗骨、且不记给别的球的过孔；两球同孔只算一个，器件的多出孔和补的孔不算）", "per_via": "一个过孔接的球超过 per_via", "via_only": "只要过孔的球没接过孔",
-         "reserve": "留给背面焊盘的矩形里有别的网络的过孔", "plan_only": "只规划的球和板上的铜冲突",
+         "reserve": "规划留给某网络的位（[[reserve]] 矩形）上有别的网络的过孔", "plan_only": "只规划的球和板上的铜冲突",
          "plan": "只规划的球的计划的过孔位或路径旁有别的网络的铜（按规则间距）",
          "lattice": "格网（mesh = \"lattice\"）的网络有正交的球到球线或断头",
          "caps": "背面电容：焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近或外框相交",
@@ -1232,7 +1234,8 @@ def check_bga(cfg, P, B, b, pr, bases, cu, plan=None):
             if x.kind == "plane" and x.policy is not None and len(names) > B.planes[x.policy]["per_via"]:
                 fail["per_via"].append({"via": pt(cu.vias[k][1]), "net": x.net, "balls": sorted(names), "per_via": B.planes[x.policy]["per_via"]})
     own_rec = own_via_item(B, cu, balls, own_vias, pad_item, pad_ball, plan, at, fail) if getattr(B, "floors", None) else None
-    # a rectangle reserved for a back-side pad: no via of another net meets it (its diameter plus the clearance)
+    # a site the plan reserved ([[reserve]] rectangle: a supply's way out, issue 204, or by hand): no via of another
+    # net meets it (its diameter plus the clearance)
     for r in B.reserves:
         x0, y0, x1, y1 = r["rect"]
         bx = (C[0] + x0, C[1] + y0, C[0] + x1, C[1] + y1)

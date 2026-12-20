@@ -11,7 +11,8 @@ before moves. A fan.toml without `fill` gives the products as before.
 
 How a site is judged (the copper as the geometry step draws the assignment, after every line is drawn and widened:
 the same function, geometry.draw_bga, in the assignment step with `pick`, so the two never disagree; issue 252, the
-only way since issue 259: the drawn copper only, no reserved site, courtyard, plan-only margin or strip room). Candidates: every via site of the field without a via
+only way since issue 259: the drawn copper only, no courtyard, plan-only margin or strip room; the plan's reserved
+sites are no copper and are tested on their own, `reserve`, issue 278). Candidates: every via site of the field without a via
 (any net) with at least one ball of the net at its four corners. Each is judged, first failing reason named:
   edge         the outermost row of via sites (the assignment's edge_site rule; data.Bga.is_edge)
   channel      a site beside a power channel (closed or "avoid": the sites kept for the supply copper, #52); issue
@@ -23,6 +24,10 @@ only way since issue 259: the drawn copper only, no reserved site, courtyard, pl
                hole): tracks, track ends, joins, ties, the lattice, pads, vias; and a site the net's copper cannot reach (no half-diagonal or dog-bone of the net clear)
   neck         (issue 196, a [[block]] with `neck`) the via would take a supply's via below its block's neck, and below
                what it had (planning.fanout.neck: every via so far, the plan-only balls' planned ones, each filled one)
+  reserve      (issue 278) a site reserved for another net ([[bga.<ref>.reserve]], B.reserved: the plan's corridor
+               sites, issue 204, are left reserved exactly where another net's via would lower a supply's width by
+               ball, issue 261; the neck guard allows a drop down to `neck`); the net's own reserved site is no reason.
+               Last, so that a site refused before keeps its reason (the RK3568 products J8 - J12 unchanged)
 Order (where `fill = N` stops at N vias of the net on the BGA): the centres of 2 x 2 blocks of the net's balls first,
 then by the number of the net's balls at the four corners (more first), then nearer the field's centre, then by row
 and column. Each via taken is copper for the next ones. Issue 252 ([caps] more_vias, the product's "more_vias"): the
@@ -46,8 +51,8 @@ import collections, json, math, os, sys, time
 from Tools.KiCadDesignTools.planning.fanout import data
 
 WHY = {"edge": "外排", "channel": "电源通道旁", "part": "器件", "block": "铜皮块外", "plan_only": "只规划的球", "track": "线",
-       "neck": "电源块通路"}
-ORDER = ("edge", "channel", "part", "block", "plan_only", "track", "neck")
+       "neck": "电源块通路", "reserve": "留给别的网络的位"}
+ORDER = ("edge", "channel", "part", "block", "plan_only", "track", "neck", "reserve")
 CHANNELS = True       # the sites beside a power channel stay empty (a trial switches it off to measure what they cost)
 
 
@@ -93,7 +98,7 @@ def overlay(K):
     pt_seg, seg_seg = g_._pt_seg, g_._seg_seg
     s_, rvia, rhole, h2c, rpad, w, wn = K.s, K.rvia, K.rhole, K.h2c, K.rpad, K.w, K.wn
     # issue 252 ([geometry] fill = "last"; issue 259: the only way): the drawn copper only, no planned via, no plan-only
-    # margins, no reserved site, no courtyard, no strip room
+    # margins, no courtyard, no strip room (the reserved sites: judge_take, `reserve`, issue 278)
     planned_ = lambda *a_: None
     pad_layer = B.pad_layer
     vpos = lambda q: K.site_xy(*q)
@@ -292,6 +297,8 @@ def overlay(K):
         bad = placed_ok(q, net, p)
         if not bad and guard is not None:                    # issue 196: no supply's via below its neck
             bad = guard.judge((p[0] / G, p[1] / G), net, keep_n)
+        if not bad and B.reserved.get(q, {net}) - {net}:     # issue 278: the plan's reserves are not copper
+            bad = "reserve", "reserved for %s ([[reserve]])" % " ".join(sorted(B.reserved[q] - {net}))
         if bad:
             return bad
         got = joins(q, net, p, k0)
