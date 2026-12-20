@@ -1,6 +1,7 @@
 """Build driver: one board folder, one step; the board's data is <board dir>/board.toml.
 
     python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--stage N] [--no-render] [--dry-run] [--no-wait]
+    python -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force] [--dry-run] [--no-wait]
     python -m Tools.KiCadDesignTools.build <board dir> compare <out A> <out B>
     python -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR] [--dry-run]
 
@@ -23,6 +24,24 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               place.toml), the line-order sketch on a copy ([layout] sketch), placement / escape / copper-sketch checks,
               measured trials (placement.layout_probe, [probe]); required: [layout] decap_limit, [power] ground; the
               sketch (escape runs then on the placed board), the copper sketch ([copper] sketch) and [probe] optional
+  fanout      the BGA fan-out stage on a board that has no [[route.group]] yet (issue 276; PROC-22: before the layout of
+              the other parts), its sub-steps in order, each only when it is out of date: dump (planning.bga_dump,
+              KiCad's python: geo.json where fan.toml `geo` names it), plan (planning.fanout.plan, only with a
+              [[bga.<ref>.supply]]), assign, geometry (the solver's Python: PCB_SOLVER_PY, else this one with scipy,
+              else python on PATH), draw (zone fills dropped, the fan-out's own copper stripped, planning.fanout.draw
+              --check, which places the back-side parts first: what the route step does for the fan-out, nothing of
+              the groups), drc (refill, save, DRC, the project file again), check (planning.fanout.check). Out of date:
+              no product, its last run did not run through, or an input newer than its product and with other content
+              than it read (FanStage, out/fanout/state.json); the step's own writes never make an earlier sub-step out
+              of date; a skipped one says "up to date" and why. --only SUB / --from SUB [--upto SUB]: those run
+              whether out of date or not; --upto SUB alone ends the range; --force: every one in the range. A sub-step
+              exiting with its verdict (assign 1 / 3, geometry 1, plan 1, check 1, drc 1 = a hard DRC type) lets the
+              later ones run; one that does not run through stops those that need its product. Products where they
+              are (beside fan.toml); logs, drc.json, fanout_check.txt / .json, summary.json under out/fanout/. Its
+              lines end with one per BGA and one for the DRC and the check; exit 0 only when every sub-step of the
+              range holds, else the first failing one's code. Pre-flight: fan.toml, place.toml [rule_areas] and a
+              rule file in step with it (else: run the project step); no [[route.group]] needed. It does not stop on
+              another kicad-cli running (it queues like core.heavy)
   copper      placement, pours, the power groups ([[copper.group]], optional) on the board and on the line-order
               sketch copy ([layout] sketch, needed with power groups), refill, measures, plane slots (on the sketch
               copy, else the board), pictures, table (its general part on every board, the power-group part with
@@ -63,7 +82,7 @@ previous heavy command, PCB_HEAVY_GAP), so that only one KiCad process runs at a
 instead of running them. When another run holds the heavy lock the step queues: it waits up to heavy.WAIT seconds
 (PCB_HEAVY_WAIT), saying who holds it, and runs when the lock is free; at the limit, or at once with --no-wait, it
 exits 75 (heavy.BUSY: nothing ran), its last line "no heavy lock after ...". A kicad-cli running while the step holds
-the lock (one outside the lock) stops it with exit 2.
+the lock (one outside the lock) stops it with exit 2 (not the fanout step: issue 276).
 
 Every step calls Tools modules only, with the board folder as their first argument where they read board data
 (stage 3 of the consolidation); the commands and their order are those of stm32h743_sdram/build.sh, except that the
@@ -1055,7 +1074,7 @@ class FanStage:
                 continue
             return "%s is newer than %s" % (self.rel(f), what), None
         note = "%s is newer than its inputs" % what if not same else (
-            "%s is newer than its inputs but %s, whose content is the one it read" % (what, ", ".join(same)))
+            "%s is newer than its inputs; %s newer but with the content it read" % (what, ", ".join(same)))
         if rec is None:
             note += "; no record of its exit code (%s)" % self.rel(self.state_path())
         return None, note
@@ -1305,10 +1324,14 @@ class FanStage:
                                                    " (%s, the first sub-step that failed)" % first[0] if first else ""))
         if self.b.dry:
             return 0
-        lines, recs = self.bga_lines() if res.get("assign", {"done": True}).get("done") else (
-            ["assign did not run through: no numbers"], {})
-        d = self.drc_counts() if res.get("drc", {"done": True}).get("done") else None
-        chk, cline = self.check_part() if res.get("check", {"done": True}).get("done") else (None, "fan-out check: not run")
+        # the numbers from the products, unless the sub-step that writes them did not run through or was not run (its
+        # product would be an older one); a sub-step outside the range: its product as it is
+        ok = lambda s: res.get(s, {"done": True}).get("done")
+        lines, recs = self.bga_lines() if ok("assign") else (["assign %s: no numbers" % (
+            "not run" if res["assign"].get("blocked") else "did not run through")], {})
+        d = self.drc_counts() if ok("drc") else None
+        chk, cline = self.check_part() if ok("check") else (None, "fan-out check: not run" if res["check"].get("blocked")
+                                                              else "fan-out check: did not run through")
         echo(lines)
         print("%s; %s" % (self.drc_line(d) if d else "DRC: no report", cline))
         summary = {"exit": code, "first_failing": first[0] if first else None, "seconds": round(time.time() - T0, 1),

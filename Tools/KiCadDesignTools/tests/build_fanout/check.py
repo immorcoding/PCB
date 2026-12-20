@@ -6,7 +6,7 @@ assign, geometry, draw, drc, check) as one step on a board without route groups.
 Works in out/bench_build_fanout/ of the repository (git-ignored; board folders are imported as packages, so they must
 be inside it), deleted afterwards unless a check fails. Two copies of templates/demo_board (build init --from), each
 with this folder's fan.toml (U1 of the demo board, from the guide's dry run), board.toml without its [[route.group]]
-tables and place.toml without the back-side parts the fan-out places (C3 C4 C5 C6 C10 C11); the template itself is
+tables and with [power] nets (the guide's supply nets +3V3, VCAP1, VCAP2), place.toml without the back-side parts the fan-out places (C3 C4 C5 C6 C10 C11); the template itself is
 not changed.
 
   S  the command sequence (--dry-run, in-process build.main, on the copy with only its project files): every
@@ -28,8 +28,8 @@ not changed.
      by their tools on the second copy, then `build <copy> fanout` (a child process): every sub-step ran with a
      verdict code, the products and the logs under out/fanout/ written, one line per BGA and the DRC / check line last,
      the exit code the first failing sub-step's (summary.json); run again: all seven up to date, no solve, the same
-     exit; the board changed by another hand (zone fills dropped): draw, drc and check run, the dump, plan, assign and
-     geometry not.
+     exit; the board changed by another hand (zone fills dropped): draw and drc run, the dump, plan, assign and
+     geometry not, the check only when the refilled board is not byte for byte the one it read last time.
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass.
 """
@@ -67,6 +67,9 @@ def copy_board(name):
     s = open(bt, encoding="utf-8").read()
     s = re.sub(r"^\[\[route\.group\]\]\n(?:(?!\[).*\n)*", "", s, flags=re.M)        # every [[route.group]] table
     assert "[[route.group]]" not in s
+    # the fan-out's supply nets (the guide's dry run, GUIDE-data 3): every supply net on U1's power balls
+    s, k = re.subn(r'^(\[power\]\nground = .*\n)', r'\1nets = ["+3V3", "VCAP1", "VCAP2"]\n', s, flags=re.M)
+    assert k == 1
     open(bt, "w", encoding="utf-8", newline="\n").write(s)
     pt = os.path.join(d, "place.toml")
     s = open(pt, encoding="utf-8").read()
@@ -207,7 +210,7 @@ def outdated(rel, d, want):
     now = time.time()
     os.utime(fs.fan, (now, now))
     code, got, out = dry(rel)
-    want(got == {s: "up to date" for s in SUBS} and "fan.toml, whose content is the one it read" in out,
+    want(got == {s: "up to date" for s in SUBS} and "fan.toml newer but with the content it read" in out,
          "O fan.toml touched: %s\n%s" % (got, out[-1500:]))
     # fan.toml changed
     keep = open(fs.fan, encoding="utf-8").read()
@@ -341,11 +344,16 @@ def real(want, times):
     got = says(out2)
     want(got == {s: "up to date" for s in SUBS} and code2 == code and not any(x.get("ran") for x in S2.get("subs", {}).values()),
          "R second: exit %s, %s\n%s" % (code2, got, out2[-1500:]))
-    boardtext.unfill(cfg.pcb)                       # another hand: the zone fills dropped
+    with contextlib.redirect_stdout(io.StringIO()):
+        boardtext.unfill(cfg.pcb)                   # another hand: the zone fills dropped
     code3, out3, S3 = fan("third")
     got = says(out3)
+    # the check runs again unless the refill gave back the board byte for byte as the check read it last time
+    rec = json.load(open(os.path.join(O, "state.json"), encoding="utf-8"))["subs"]["check"]["inputs"]
+    same = rec.get(os.path.basename(cfg.pcb)) == build.file_sha(cfg.pcb)
+    times["same_board"] = same
     want(got == {"dump": "up to date", "plan": "up to date", "assign": "up to date", "geometry": "up to date",
-                 "draw": "runs", "drc": "runs", "check": "runs"} and code3 == code,
+                 "draw": "runs", "drc": "runs", "check": "up to date" if same else "runs"} and code3 == code,
          "R board changed: exit %s, %s\n%s" % (code3, got, out3[-1500:]))
 
 
@@ -378,8 +386,8 @@ def main(argv):
     n = times.get("numbers", {})
     print("OK build_fanout: sequence, pre-flight and out-of-date cases%s; %.0f s%s" % (
         "" if quick else "; real pass %.0f s (prep %.0f s), again %.0f s, after another hand %.0f s, exit %s, "
-        "sub-steps %s; %s" % (times["first"], times["prep"], times["second"], times["third"], n.get("exit"),
-                             n.get("subs"), " | ".join(n.get("tail", []))), took, " (--quick)" if quick else ""))
+        "sub-steps %s; the check after the refill: %s; %s" % (times["first"], times["prep"], times["second"], times["third"], n.get("exit"),
+                             n.get("subs"), "same board, up to date" if times.get("same_board") else "ran", " | ".join(n.get("tail", []))), took, " (--quick)" if quick else ""))
     return 0
 
 
