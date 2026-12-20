@@ -1,0 +1,109 @@
+# BGA fan-out data of the demo board's U1 (guide dry run 2026-12-20, written from GUIDE*.md only): the benchmark of the
+# driver's fanout step (tests/build_fanout/check.py, issue 276) copies it into a copy of templates/demo_board without
+# its route groups. Not validated as a design; the values are the guide's reference settings.
+geo = "out/plan/geo.json"
+
+# ---------------------------------------------------------------- GUIDE-data 1, 2: U1, layers, geometry values
+[bga.U1]
+layers = ["L1", "L3", "L4"]      # DESIGN 3: signal layers for the BGA's lines (L6 only for back decoupling)
+# sides not written: four sides; per-group sides in [[group]]
+wide = 0.09                      # BGA_MCU in-area width range [0.09, 0.09] (geo.json rules.area_values; DESIGN 7)
+bone = 0.2                       # board.toml [power.bga] bone_widths first value (no vendor / official-board source)
+# stub, track_min, pair_width, pair_gap: not written (no pairs; stub = the rules' extend 0.3)
+# unconnected: default "skip" (DESIGN 2.2: the other IO balls are no-connect)
+
+# ---------------------------------------------------------------- GUIDE-data 8: low priority
+[bga.U1.low]                     # everything but the memory interface, the crystal and the supplies
+nets = ["USART1_TX", "USART1_RX", "NRST"]
+
+# ---------------------------------------------------------------- GUIDE-data 3: big supply
+[[bga.U1.supply]]
+net = "+3V3"                     # DESIGN 4: L5 block (copper class); the only supply with a plane
+exit = ["W", "E"]                # J1 (supply entry) west of U1, U2 (also on the block) east; user to confirm
+# neck = 0.6, gap = 0.2 defaults (user to confirm)
+
+# ---------------------------------------------------------------- GUIDE-data 4: vias of the plane nets
+[[bga.U1.plane]]
+nets = ["GND"]
+own_via = "all"                  # no vendor lower bound known; most conservative: every ball its own via
+fill = true
+
+[[bga.U1.plane]]
+nets = ["+3V3"]
+own_via = "all"                  # most conservative (GUIDE-data 4)
+fill = true
+
+[share]
+mode = "never"                   # VCAP1 / VCAP2 (no [[plane]] entry): one via per ball, never shared
+
+# ---------------------------------------------------------------- GUIDE-data 5: back-side parts
+[[bga.U1.cap]]
+refs = ["C3", "C4", "C5", "C6", "C10", "C11"]   # DESIGN 2.2: 4 x 100 nF under U1, C10 / C11 VCAP on U1's back
+
+# ---------------------------------------------------------------- GUIDE-data 6: groups
+[[group]]
+name = "u1_data"
+bga = "U1"
+nets = ["FMC_D[0-7]", "FMC_NBL0"]
+layers = ["L1", "L3"]            # DESIGN 6: D0-D7 down to L3 beside the ball; NBL0 L1 (pinned below)
+sides = ["N", "E", "S"]          # U2 east (DESIGN 5); the data balls sit on the north-east, east and south
+
+[[group]]
+name = "u1_addr"
+bga = "U1"
+nets = ["FMC_A[0-3]", "FMC_BA0", "FMC_SDCLK"]
+layers = ["L1", "L4"]            # DESIGN 6: A0-A3 down to L4 on the west; BA0, SDCLK L1 (pinned below)
+sides = ["W", "E"]
+
+[[group]]
+name = "u1_hse"
+bga = "U1"
+nets = ["HSE_IN", "HSE_OUT"]
+layers = ["L1"]                  # DESIGN 6: L1 only, no via
+sides = ["W"]                    # Y1 west of G1 / H1 (DESIGN 5)
+
+# ---------------------------------------------------------------- GUIDE-data 10: pins
+[[pin]]                          # DESIGN 6: NBL0, BA0 and the clock stay on L1 all the way
+bga = "U1"
+nets = ["FMC_NBL0", "FMC_BA0", "FMC_SDCLK"]
+layer = "L1"
+
+# ---------------------------------------------------------------- GUIDE.md 5: reference settings
+[solve]
+plan = "file"
+small_first = "lanes"
+lanes = "choose"
+limit = "seconds"
+unknown = "go"
+plane_move = "all"
+lanes_back = "count"
+small_window = "C"
+time = 360
+cap_time = 90
+route_time = 300
+
+[caps]
+more_vias = true
+one_more = true
+corner_rows = false
+# board data copied from RK3568 J4-J8 (GUIDE-keys 8), not validated on this board; clear left out (RK3568's L6 rule)
+angles = [0, 90]
+part_gap = 0.30
+per_via = { rail = 2, ground = 3 }
+per_via_free = { rail = 1, ground = 3 }
+pair = true
+weight = { "0603" = 2 }
+far = { "0201" = 3, "0402" = 2, "0603" = 1 }
+cands_max = 120
+rounds = 8
+
+[cost]                           # RK3568's values (GUIDE-data 12: no written criterion), not validated on this board
+cap_share = 100.0
+ring_out = 0.5
+plane_via = 30
+tie_gain = 0.2
+layer = { L4 = 1 }
+ring = [10, 10]
+
+[geometry]
+space = 0.1016                   # RK3568's value (GUIDE-keys 8)

@@ -5,6 +5,7 @@ The workspace's own schematic and board tools. Everything runs from the reposito
 
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.<category>.<tool> <args>
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> <step> [--dry-run]
+    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force]   (the BGA fan-out stage: dump, plan, assign, geometry, draw, drc, check, each when out of date; issue 276)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR]   (a new board folder: the skeleton; --from a board folder copies it whole)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress            (every benchmark, PROC-15; queues for the heavy lock, --no-wait gives up at once)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
@@ -523,6 +524,42 @@ reserved key `[bga.<ref>] via_at = "corner" | "pad"`: "corner" (the default) is 
 dog-bone; "pad" (the via in the ball's pad, plated over) is refused as not supported yet; it is not `[caps] in_pad` (the
 back-side parts' vias). The assignment keeps the worker's progress lines as `fan_assign.progress.log` beside its products,
 on success and on failure (not for commit: `.gitignore`).
+
+Since 2026-12-20 (issue 276) the fan-out stage is one step of the driver, for a board that has no `[[route.group]]` yet
+(PROC-22: on a board with a BGA the fan-out comes before the layout of the other parts; the route step still refuses
+such a board): `build <board dir> fanout` runs its seven sub-steps in order, each only when it is out of date: `dump`
+(`planning.bga_dump`, KiCad's python, to where `fan.toml geo` names geo.json), `plan` (`planning.fanout.plan`, only when
+fan.toml has a `[[bga.<ref>.supply]]`), `assign`, `geometry` (these three in the solver's Python: `PCB_SOLVER_PY`, else
+the driver's own interpreter when it has scipy, else `python` on PATH, `fanout.assign.solver_python`), `draw` (the zone
+fills dropped, the fan-out's own copper stripped, `planning.fanout.draw --check`, which places the back-side parts the
+fan-out placed: what the route step does for the fan-out, nothing of the groups), `drc` (refill, save, DRC with the route
+step's arguments, `make_project` again) and `check` (`planning.fanout.check`). The caller starts one command with any
+Python that imports the package; every child goes through `core.heavy` (the step holds one slot, the solver's worker
+re-enters it); it queues like `core.heavy` and, unlike the other steps, does not stop when another kicad-cli runs (issue
+260's conflict stays for them). Options: `--only SUB`, `--from SUB` (with `--upto SUB`): the sub-steps named run whether
+out of date or not; `--upto SUB` alone ends the range (`--upto plan` to look at the plan before the solve, #204);
+`--force`: every sub-step in the range; `--dry-run` prints each decision and the commands. Out of date: no product, its
+last run did not run through, or one of its inputs newer than its product and with other content than it read (the
+record `out/fanout/state.json`; without it the times alone). Inputs: dump `board.toml`, `place.toml` (and the core
+block's), the project and rule files, the sch step's netlist, not the board file (after a draw it holds the fan-out's
+own copper: a hand edit of the board needs `--from dump`); plan `fan.toml`, `board.toml`, geo.json; assign and geometry
+those, the project file, `fan_plan.toml` with `[solve] plan = "file"`, geometry also `fan_assign.json`; draw `fan.toml`,
+`board.toml`, geo.json, both products, the board; drc the board, the project and rule files; check `fan.toml`,
+`board.toml`, `place.toml`, the project and rule files, the board, `fan_plan.toml`. The step's own writes (the board by
+draw and drc, the project file by drc's `make_project`) are recorded for that sub-step and the ones before it, so a
+second run redoes nothing and never the solve; a run broken off while it wrote (`writing` in the record) has that write
+taken as its own. A verdict (plan 1, assign 1 / 3, geometry 1, check 1, drc 1 = a hard DRC type) lets the later
+sub-steps run, saying so; a sub-step that does not run through stops those that need its product. Products where they
+were (beside `fan.toml`, `core/` too; the assign's progress log stays there); logs (`dump.log`, `plan.log`,
+`assign.log`, `geometry.log`, `draw.log`), `drc.json`, `fanout_check.txt` / `.json`, `summary.json`, `state.json` under
+`out/fanout/`. The last lines: one per BGA (`U1: balls 20 / 20 out (high 17 / 17, low 3 / 3), pairs 0 / 0, back-side
+parts 6 / 6 placed, own_via +3V3 18 / 18 met, GND 40 / 40 met, geometry findings 0`), then `DRC: hard types ...;
+others ...; unconnected N (apart); fan-out check: holds | N failures (kind n, ...)`; hard = every type but
+silk_over_copper, silk_overlap, skew_out_of_range, track_dangling, via_dangling. Exit 0 only when every sub-step of the
+range holds (assign and geometry 0, no hard DRC type, the check holds), else the first failing sub-step's code.
+Pre-flight: `fan.toml`, `place.toml [rule_areas] areas`, the project's rule file in step with them (config's check of
+issues 130 / 266, every area named: else "run the project step"); no `[[route.group]]`. Benchmark `tests/build_fanout`
+(the demo board's U1 with the guide's `fan.toml`, about 2 minutes, in `regress`).
 Still to come from that spec: placement and `busroute` generalised, the block comparison check (#60 7), the pair
 generator (#82), via arrays, ground guard, `tee_plan`, lengths by path, the
 high-speed checks. Known limit: `views.publish` handles at most 6 copper layers (a colour table by layer name). Left as it is on purpose
@@ -540,6 +577,7 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 | Category | Tool | Command | When | Rules | Benchmark | Pitfalls |
 |---|---|---|---|---|---|---|
 | (driver) | `regress` | `-m ...regress [--no-wait] [name ...]`; `--board demo [--keep]` | after a change to any tool or to a rule file (RUL-2); queues while another run holds the heavy lock (exit 75 at the limit or with `--no-wait`; the driver `build` the same) | PROC-15, RUL-2 | (it runs them); `tests/lock_wait` | K30, K72 |
+| (driver) | `build ... fanout` | `-m ...build <board dir> fanout [--only SUB \| --from SUB] [--upto SUB] [--force] [--dry-run] [--no-wait]` (any Python >= 3.11) | the BGA fan-out stage on a board without route groups (issue 276, PROC-22): `bga_dump`, `fanout.plan` (with a `[[bga.<ref>.supply]]`), `fanout.assign`, `fanout.geometry`, `fanout.draw --check` (after the fills dropped and the `fanout` copper stripped), refill + save + DRC, `fanout.check`, each only when out of date (inputs newer and changed, `out/fanout/state.json`; "up to date" and why); one line per BGA and a DRC / check line last; exit 0 only when every sub-step holds; queues, no stop on another kicad-cli (text above "Since 2026-12-20") | PROC-22, RTE-13 | `tests/build_fanout` | K362 |
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules; the core block (issue 71): `[core] origin` checked (translation only), `cfg.core`, `data_path`, `frame`, `placement`, `rule_area_decls`, `length_groups` | | `tests/core_block` | K27, K79 |
 | core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant; another holder: queue up to `WAIT` s, `PCB_HEAVY_WAIT`, saying who holds it, then exit `BUSY` = 75), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy`, `tests/lock_wait` | K2, K30, K72 |
@@ -664,7 +702,11 @@ built by pcbnew in a temp folder with the profile-C rule files, its answer by ha
 five negatives each failing on its own item alone, a pair split by sides, the hole-to-copper read from the rule file, issue 153's ties within reach, ratio, per_via, reserve, via_only and low-priority balls on the board (issue 158: one walking north, counted on the strips it crosses), issue 160: the positive's CK side by side (ends 0.18 apart), CK_N straight west with a piece of S9 between failing the pair item on three counts, issue 167: two GND tracks crossing and two meeting at 45 degrees outside the pads and vias, each one `corner`,
 no rule area exits 2, escape_check's note, the route step's call; a few seconds), `init` (the skeleton and `init --from`, the driver's pre-flight on every
 step, rule areas from `place.toml` into the rule file's block and the rule fixture with three areas of its own names;
-about 2 minutes, `--full` or `INIT_FULL=1` adds the fixture without rule areas); `area_values` (each rule area's own
+about 2 minutes, `--full` or `INIT_FULL=1` adds the fixture without rule areas); `build_fanout` (the driver's fanout step,
+issue 276: two copies of the demo board without route groups, with the guide's `fan.toml` for U1 and `[power] nets`; the
+command sequence of `--dry-run`, `--only`, `--from` / `--upto`, the pre-flight, the out-of-date logic on stand-in
+products (no solver); one real pass, again (all up to date, no solve), after another hand changed the board (draw, drc
+run, the solve not); about 2 minutes, `--quick` leaves the real pass out); `area_values` (each rule area's own
 in-area values, issue 130: fixture `three_areas_6layer/`, three areas in three groups (the template's; track 0.09 to
 0.1016; track 0.1016, via 0.4 / 0.2, clearance 0.127); make_project's groups and the bytes without values, the
 reader's per-area values, a stale rule file, busroute's per-area widths / vias / clearances, the rule fixture with the
