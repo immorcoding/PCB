@@ -50,8 +50,8 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           retry_trial()), then the same with a thin start (RETRY_THIN) when no try at 0.2 all the way had a solution;
           in a retry a released line's thin stretch grows THIN_GROW at most (in that window and against the state before
           the windows) unless its own 0.2 grows as much, else the window once more with that line's length held;
-          WINDOW_BUDGET nominal seconds for all windows; the lines still not laid listed with what blocks them
-          (small_window.unlaid), the thin stretches per line (small_window.thin).
+          [solve] small_window_budget (issue 272; WINDOW_BUDGET without it) nominal seconds for all windows; the lines
+          still not laid listed with what blocks them (small_window.unlaid), the thin stretches per line (small_window.thin).
 """
 import collections, copy, json, math, sys, time
 
@@ -76,7 +76,8 @@ INF = float("inf")
 # issue 258 ([solve] small_window_lines = true, with "C" frozen): see lines_doc below
 GROW = 3            # lattice points a window's box may grow on each side to hold a track that leaves it and comes back
 WINDOW_BUDGET = 900.0   # nominal seconds for all the windows (the first pass and the lines tried again): the solves'
-                        # nominal seconds (the virtual clock with limit = "nodes", else the wall clock) and MEASURE_S
+                        # nominal seconds (the virtual clock with limit = "nodes", else the wall clock) and MEASURE_S;
+                        # issue 272: [solve] small_window_budget, this without it (budget())
 MEASURE_S = 25.0    # nominal seconds per trial's geometry measure and cell check (about what one takes on RK3568)
 RETRY_THIN = True   # a line tried again also with a thin start from its via (after the tries at 0.2 all the way);
                     # a line whose thin stretch grows is kept only when its own 0.2 length grows too
@@ -1910,6 +1911,12 @@ def measure(P2, ref, R, caps=None):
             "lost": sorted(R.get("lost", []))}
 
 
+def budget(P):
+    """Issue 272: the nominal seconds all the windows share: [solve] small_window_budget, WINDOW_BUDGET without it."""
+    b = (getattr(P, "solve", None) or {}).get("small_window_budget")
+    return float(b) if b is not None else WINDOW_BUDGET
+
+
 def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, caps=None, log=None):
     """[solve] small_window (issue 235): every window of the field (windows()), one after another, each on the state the
     ones before left. Per window: the model (solve(), variant [solve] small_window), its lines laid (apply), the paths
@@ -1921,7 +1928,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     come back (grow_box); a window kept only when the field's 0.2 length (all small supplies) rises, the hard rules as
     before; then every line not laid tried again (most missing first, by name): alone in its own box, then with the
     lines that hold it (blockers(): a line a kept window laid is a line of that window again, a lane stays a lane and is
-    laid again never shorter), within WINDOW_BUDGET nominal seconds, until a round keeps nothing; the lines still not
+    laid again never shorter), within budget(P) nominal seconds, until a round keeps nothing; the lines still not
     laid listed with what is in their way (B._small_window["unlaid"])."""
     from Tools.KiCadDesignTools.planning.fanout import model, product
     if P2 is None:
@@ -1933,6 +1940,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     t_all = time.time()
     vt0, nmeas = model.now(P), [0]
     spent = lambda: (model.now(P) - vt0 + MEASURE_S * nmeas[0]) if model.nodes_mode(P) else time.time() - t_all
+    spent.budget = budget(P)                                 # issue 272: [solve] small_window_budget
     R = jsonable(record(P, B, copy.deepcopy(raw), got, ties, coupled, rec, kept, level2))
     cur = {"raw": raw, "got": got, "R": R, "m": measure(P2, B.ref, R, caps)}
     first = cur["m"]
@@ -2131,9 +2139,9 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         return r_
     balls0 = product._build_bga(P2, P2.bgas[B.ref], R)["balls"]
     for i, w in enumerate(windows(B, balls0)):
-        if lines_on and spent() > WINDOW_BUDGET:            # issue 258: the budget for all windows
+        if lines_on and spent() > spent.budget:             # issue 258: the budget for all windows
             recs.append({"window": i, "side": w["side"], "box": w["box"], "lines": w["balls"], "kept": False,
-                         "why": "budget (%.0f of %.0f nominal s)" % (spent(), WINDOW_BUDGET)})
+                         "why": "budget (%.0f of %.0f nominal s)" % (spent(), spent.budget)})
             continue
         attempt(i, w)
     unlaid = {}
@@ -2157,7 +2165,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
                                 "field_mm": [round(sum(first["field"].values()), 3), round(sum(cur["m"]["field"].values()), 3)]})
     if lines_on:                                             # issue 258: per line its stretches below 0.2 (mm per
         thin_ = lambda m: {n: t for n, t in sorted((m.get("thin") or {}).items()) if t}      # width), before and after
-        B._small_window.update(jsonable({"unlaid": unlaid, "nominal_s": round(spent(), 1), "budget_s": WINDOW_BUDGET,
+        B._small_window.update(jsonable({"unlaid": unlaid, "nominal_s": round(spent(), 1), "budget_s": spent.budget,
                                          "thin": [thin_(first), thin_(cur["m"])]}))
     for n, r in cur["raw"].items():                          # step 8: the last state kept is the result as it stands
         if r.get("site"):
@@ -2226,8 +2234,8 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
             for kind in ("alone", "holders") + (("alone thin", "holders thin") if RETRY_THIN else ()):
                 if kind.endswith("thin") and fits:
                     break
-                if spent() > WINDOW_BUDGET:
-                    say("windows: budget spent (%.0f of %.0f nominal s)" % (spent(), WINDOW_BUDGET))
+                if spent() > spent.budget:
+                    say("windows: budget spent (%.0f of %.0f nominal s)" % (spent(), spent.budget))
                     return
                 cur = cur_of()
                 bl_ = product._build_bga(P2, P2.bgas[B.ref], cur["R"])["balls"]
@@ -2248,7 +2256,7 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
                 r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind,
                              thin=True if kind.endswith("thin") else None, force=(n,))     # (the line tried is laid)
                 fits = fits or r_.get("why") not in ("no solution", "no line left")
-                if r_.get("released_grew") and spent() <= WINDOW_BUDGET:   # once more, those lines' length held
+                if r_.get("released_grew") and spent() <= spent.budget:   # once more, those lines' length held
                     cap = {m: THIN_GROW for m in r_["released_grew"]}
                     r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind + " held",
                                  thin=True if kind.endswith("thin") else None, force=(n,), cap=cap)

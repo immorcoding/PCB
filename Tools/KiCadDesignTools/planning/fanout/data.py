@@ -79,11 +79,15 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # back, a laid lane laid again never shorter, another best-effort line released as it
                                      # is at a length cost, a window kept only when the field's 0.2 length rises by more
                                      # than the thin stretches grow, every line not laid tried again alone, with the lines
-                                     # holding it, then with a thin start, within window.WINDOW_BUDGET; the lines still not
+                                     # holding it, then with a thin start, within small_window_budget; the lines still not
                                      # laid listed (small_window.unlaid), the thin stretches (small_window.thin); the
                                      # geometry step's thin stretch runs on to the end of its straight. Absent / false: no
                                      # windows (a board that wants no widening step). (Issue 259: the variants "A" / "B",
                                      # the "relay" and small_window_hold / _thin / _frozen / _lines went.)
+    small_window_budget = 900        # (issue 272, with small_window) the nominal seconds all the windows share (the first
+                                     # pass and the lines tried again): the solves' nominal seconds (the virtual clock with
+                                     # limit = "nodes", else the wall clock) plus window.MEASURE_S per measure; the window
+                                     # under way when it runs out finishes. Absent: window.WINDOW_BUDGET (900, as before)
     unknown = "stop"                 # (issue 228) a solve the later steps hang on (the low-priority count before the
                                      # parts) that finds nothing in its time and in model.RETRY times it: "stop" the
                                      # assign step (exit 2, naming the solve), or "go" on without it (the product's
@@ -926,6 +930,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "plane_move": None,                                                            # issue 252 (back-off)
          "lanes_back": None,                                                            # issue 252 (level 3)
          "small_window": False,                                                         # issue 235 / 258 (off or "C")
+         "small_window_budget": None,                                                   # issue 272 (window.WINDOW_BUDGET)
          "limit": "seconds", "node_rate": None}                                         # issue 245
 # Issue 259: the keys of an old way, deleted with it: the present way each names (a fan.toml that writes one: exit 2)
 # Issue 259: the one table of the deleted keys and values, each with the present way and its issue or K-item. A key is
@@ -1932,6 +1937,10 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
             raise FanError("%s: [solve] %s = %r (a whole number >= %d)" % (fan_path, k_, P.solve[k_], lo_))
     if P.solve["small_window"] not in (False, "C"):          # issue 235 ("C" step 7, issue 258's lines with it)
         raise FanError("%s: [solve] small_window = %r (\"C\", or false / absent: no windows)" % (fan_path, P.solve["small_window"]))
+    wb_ = P.solve["small_window_budget"]                     # issue 272
+    if wb_ is not None and (isinstance(wb_, bool) or not isinstance(wb_, (int, float)) or wb_ <= 0):
+        raise FanError("%s: [solve] small_window_budget = %r (nominal seconds > 0 for all the windows; absent: %g)"
+                       % (fan_path, wb_, 900.0))
     if P.solve["engine"] not in ("scipy", "highspy"):          # issue 252 (more vias)
         raise FanError("%s: [solve] engine = %r (\"scipy\": scipy's HiGHS, or \"highspy\": the highspy package for the "
                        "placing model's count)" % (fan_path, P.solve["engine"]))
