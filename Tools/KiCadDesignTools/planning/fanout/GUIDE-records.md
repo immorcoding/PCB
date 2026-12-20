@@ -449,5 +449,5 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
 - [x] 哪些接口算高优先级：存储、晶振、电源（用户 2026-12-19，[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
 - [ ] 扇出阶段（还没有走线组）的板子，`build <板> route` 的预检不过（要 `[[route.group]]` 至少一条），只能用 GUIDE.md 第 4 节的三条命令画、填充、查；要不要让 route 一步在没有走线组时只画扇出：待定
-- [ ] 硬错误类的清单没有成文（GUIDE.md 第 7 节写的是 RK3568 评审的做法）：待用户确认
+- [x] 硬错误类的口径：GUIDE.md 第 7 节（用户 2026-12-20 确认）
 - [ ] `reserve` 项在演示板试跑里不过（+3V3 的两个矩形里各一个 GND 过孔）：原因没有查

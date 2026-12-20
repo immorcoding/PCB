@@ -332,7 +332,7 @@ corner_rows = false
 7. 写进板子（`build <板> route`，它会重新填充并存盘再跑 DRC，报告在 `out/route/drc.json`），硬错误为 0，扇出检查成立（第 6 节检查项表）。每次阶段合并前都做。
 
 <a id="hard-errors"></a>
-**硬错误**：项目里没有成文的清单（`docs/shape` 没有，这一条要用户确认）。RK3568 的扇出评审（板子分支 `review/stage4o/counts.md`）的做法：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range`（还没走线的等长组）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。
+**硬错误**（用户 2026-12-20 确认的口径，来自 RK3568 的扇出评审，板子分支 `review/stage4o/counts.md`）：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range`（还没走线的等长组）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。
 
 注意：
 - KiCad 每类最多列 199 条，看到 199 要当成“至少 199”。
