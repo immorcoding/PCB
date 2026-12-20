@@ -7,11 +7,11 @@
 读者是从零开始的 agent。照第 5 节的参考设置起步（新板子按第 5.1 节），按 [GUIDE-keys.md](GUIDE-keys.md#judge) 判断要改的键，出了问题查第 6 节。
 
 <a id="premise"></a>
-**前提**（用户 2026-12-20）：BGA 扇出是新板子最早的几步之一，在任何走线之前、在 BGA 周围的器件最终摆定之前做；之后布局去迁就扇出，不是扇出迁就布局。所以：
+**前提**：BGA 扇出是新板子最早的几步之一，在任何走线之前、在 BGA 周围的器件最终摆定之前做；之后布局去迁就扇出，不是扇出迁就布局。所以：
 - 扇出之前要知道的只有高优先级接口往哪个方向出：它们的对端器件（存储、晶振）将来站在 BGA 的哪一边，不要确切位置。这就是 `[[group]]` 的 `sides` 和 `peer` 写的东西。不需要：别的器件的摆位；低优先级球的对端去哪里（它们往有空的地方出）。
 - 板上还没有走线组，线头的位置（规则区边外 `stub`）上也没有东西；工具不看规则区外的器件和铜，也不打算看。
 - 扇出的线头是后面各走线组的起点；其余布局在扇出之后做，跟着线头走。
-- 已经有走线的板子（例如演示板）不是这个工具服务的情形：在那样的板子上试，规则区外的冲突（线头落在器件上、和已有的线交叉）是那块板的布局问题，不是扇出的。
+- 数据已经是后面阶段的板子（有 `[[route.group]]`、`place.toml` 摆了全部器件，例如演示板 `templates/demo_board`）不是这个工具服务的情形：在那样的板子上跑，规则区外的冲突（线头落在器件的焊盘上、和别的组的线交叉）是那块板的布局问题，不是扇出的。演示板复制出来（`build init <名字> --from templates/demo_board`）时板上没有铜，让它成为后面阶段的板子的是它的数据。
 
 **仅供参考**：本指南的用时、内存数字都在一台电脑上测得（Ryzen 7 8745H、8 核，睿频关闭，重任务低优先级、每个 4 个逻辑核），换机器会变；只作量级参考，不作承诺或阈值。球数、器件数、过孔数、占比是结果，不是性能数字。整跑的数字都在 [实测记录](GUIDE-records.md#runs)。
 
@@ -79,10 +79,15 @@
 ## 2. 流程：从空板到球区铜皮
 
 **前提**（前面的阶段做完、用户批过）：
-- 新板子用构建入口建到能导出几何（`python -m Tools.KiCadDesignTools.build <板> <步>`；项目 CLAUDE.md）：`build init <名字>`（骨架 `templates/skeleton/`）→ `project`（项目文件、规则文件）→ `rules`（规则生效的检查，可以晚做）→ `sch`（原理图、网表）→ `pcb-update`（网表进板）→ `layout`（按 `place.toml` 摆件）。BGA 必须摆在它的规则区里（`place.toml [rule_areas]`）。
-- 扇出之前要定的布局只有高优先级对端的方向（存储、晶振在 BGA 的哪一边，写进 `[[group]] sides`、`peer`），不要别的器件的位置（第 0 节前提）。
-- `[[bga.<ref>.cap]]` 点名的器件由扇出摆（`fanout` 一步的 `draw` 子步）：不得在 `place.toml [parts]` 里给它们位置，否则摆件一步拒绝：`place.toml: [parts] gives C3 a position, but fan.toml [[bga.<ref>.cap]] has the fan-out place it (issue 76): take it out of [parts]`。
-- 叠层和层用途（`board.toml [layers] roles`、`DESIGN.md` 第 3 节）；规则文件由 `make_project` 写过。
+- 新板子从骨架起：`build init <名字>`（`templates/skeleton/`，只有格式和必填项），不从演示板起。再用构建入口跑到能导出几何（`python -m Tools.KiCadDesignTools.build <板> <步>`）：`project`（项目文件、规则文件）→ `rules`（规则生效的检查，可以晚做）→ `sch`（原理图、网表）→ `pcb-update`（网表进板）→ `layout`（按 `place.toml` 摆件）。
+- 扇出阶段的 `place.toml [parts]` **只有 BGA**（摆在它的规则区里，`place.toml [rule_areas]`）。高优先级对端（存储、晶振）要的是方向，不是位置：方向写进 `[[group]] sides`、`peer`（第 0 节前提），对端器件不进 `place.toml`。`layout` 一步把 `place.toml` 里没有的器件摆到板框下面一排排停着（`placement.place` 的 park），所以线头那里没有东西。
+- `[[bga.<ref>.cap]]` 点名的器件由扇出摆（`fanout` 的 `draw` 子步）：不得在 `place.toml [parts]` 里给它们位置，否则摆件一步拒绝：`place.toml: [parts] gives C3 a position, but fan.toml [[bga.<ref>.cap]] has the fan-out place it (issue 76): take it out of [parts]`。
+- `board.toml` 里没有 `[[route.group]]`（走线组在扇出之后才写）。`fanout` 的预检不查这一条（写着也不拒绝），由准备数据的人保证。
+- `board.toml [power] nets` 写好（GUIDE-data 3）：不写，电源球都成了信号球。
+- 叠层和层用途（`board.toml [layers] roles`、`DESIGN.md` 第 3 节）；规则文件由 `make_project` 写过。`project` 一步若报 `warning: <板>.kicad_dru has no rule corner_shared_via, corner_lattice of the template's rule file (templates/…)`：板子的规则文件少了模板里这两条例外。少了它们，扇出画的共用过孔的狗骨（90°）和 `mesh = "lattice"` 的格网（45°）在 DRC 里报 `track_angle`；板上有共用过孔或格网时就要照模板补上（规则文件的改动按规则阶段的做法由用户批），没有就无所谓。
+
+<a id="back-to-fanout"></a>
+**从后面阶段的板子数据退回扇出阶段**（例如拿演示板的数据试）：`place.toml [parts]` 只留 BGA，其余器件删掉（或注释掉），`[[cap]]` 点名的器件一定去掉；`board.toml` 的每个 `[[route.group]]` 删掉（或注释掉）；`[power] nets` 列全电源网络；然后 `layout`、`fanout`。
 
 整个扇出阶段用构建入口的一步跑：`python -m Tools.KiCadDesignTools.build <板> fanout`（第 4 节）。它按次序跑七个子步 `dump`、`plan`、`assign`、`geometry`、`draw`、`drc`、`check`，每个只在过期时跑；下表第 3、6、8–12 步就是这些子步。“怎么定”一栏指到 [GUIDE-data.md](GUIDE-data.md) 的小节：那一步要做的每个决定都在那里，按问题、判据、依据、谁定、写法、RK3568 的例子、常见错法讲。
 
@@ -125,7 +130,9 @@
 8. 小电源 0.2 占比（没有小电源时写“不适用”）。
 9. 和官方板对照的数（`[reference]`，只并列）。
 10. 产物以外的改动（手写的钉住项、规划的例外）和要用户定的事。
-图：每层一张（`views.layer_view`），垫块层一张填充图（`views.copper_view`）。
+<a id="pictures"></a>图（都是 KiCad 的 python，要 pcbnew，经 `core.heavy`；从仓库根目录）：
+- 每层一张：`python -c "from Tools.KiCadDesignTools.core import heavy; heavy.kicad_py('Tools.KiCadDesignTools.views.layer_view', '<板文件>', '<输出.png>', '<层>', '<x0>', '<y0>', '<x1>', '<y1>', '<比例>')"`。参数按位置读（`sys.argv`，没有选项解析，所以 `--help` 会被当成板文件、因参数不够而报错退出，不是工具坏了）：板文件、输出的 png、KiCad 的层名（`F.Cu`、`In1.Cu` … `B.Cu`）、窗口的局部坐标（板坐标 − `[board] origin`，mm）、比例（像素 / mm，缺省 60）。只画这一层的线、焊盘和全部过孔，不画铺铜的填充。
+- 填充图：`python -c "from Tools.KiCadDesignTools.core import heavy; heavy.kicad_py('Tools.KiCadDesignTools.views.copper_view', '<板子目录>', '<板文件>', '<输出目录>', 'L1', 'L6', '--window', '<x0>', '<y0>', '<x1>', '<y1>', '--name', 'u1', '--scale', '40')"`。层按叠层顺序叫 `L1`、`L2` …（不写就用 `board.toml [copper_view] layers`；`[copper_view]` 这一节必须有），`--window` 局部坐标 mm，`--name` 加在文件名后，`--scale` 像素 / mm（缺省 14），另有 `--via-labels`；输出 `<输出目录>/<层><_name>.png`。画的是 KiCad 存下的填充，所以先跑过 `drc` 子步（它填充并存盘）。
 
 <a id="data"></a>
 ## 3. 准备数据：写在哪
@@ -193,11 +200,11 @@ U1: balls a / b out (high …, low …), pairs x / y, back-side parts p / q plac
 DRC: hard types …; others …; unconnected N (apart); fan-out check: holds | N failures (<项> n, …)
 ```
 
-同样的数在 `out/fanout/summary.json`。退出码是**第一个不过的子步的码**（全过才是 0；up to date 的子步按它上次记下的码算）。子步以裁决退出（`plan` 1、`assign` 1 / 3、`geometry` 1、`drc` 1 = 有硬错误类、`check` 1）时产物照写，后面的子步照跑；没跑完的子步（别的码）挡住需要它产物的后面的子步（`== <子步>: not run: … did not run through`），下次重跑。`drc` 的硬错误类按第 7 节的口径：`silk_over_copper`、`silk_overlap`、`skew_out_of_range`、`track_dangling`、`via_dangling` 以外的每一类（`build.py` 的 `DRC_SOFT`），未连接另列。
+同样的数在 `out/fanout/summary.json`。退出码是**第一个不过的子步的码**（全过才是 0；up to date 的子步按它上次记下的码算）。子步以裁决退出（`plan` 1、`assign` 1 / 3、`geometry` 1、`drc` 1 = 有硬错误类、`check` 1）时产物照写，后面的子步照跑；没跑完的子步（别的码，或报错的 traceback）挡住需要它产物的后面的子步（`== <子步>: not run: … did not run through`），下次重跑。`draw` 以 0 以外的码或 traceback 结束（试跑见过一次 pcbnew 的 `GetEnabledLayers` 报错，没有复现）：再跑同一条命令，它接着做；又出现就带着 `out/fanout/draw.log` 报告。只跑一段（`--upto plan`、`--only`）时，总结里范围外的子步那几行数（U1 一行、`DRC:` 一行）读的是以前留下的产物，不是这一次的。`drc` 的硬错误类按 `build.py` 的 `DRC_SOFT`：`silk_over_copper`、`silk_overlap`、`skew_out_of_range`、`track_dangling`、`via_dangling` 以外的每一类，未连接另列；第 7 节的口径还把 `length_out_of_range` 算预期内，工具的表还没跟上，所以只有它时 `drc` 也退出 1。
 
-预检：要有 `fan.toml`（板子目录或核心块 `core/` 里）、`place.toml [rule_areas]`、和它一致的规则文件（不一致就先跑 `project`）；不要 `[[route.group]]`。
+预检：要有 `fan.toml`（板子目录或核心块 `core/` 里）、`place.toml [rule_areas]`、和它一致的规则文件（不一致就先跑 `project`）；它不要、也不查 `[[route.group]]`。
 
-例（演示板，K362，2026-12-20）：一遍 86 s；U1 20 / 20 球、背面器件 6 / 6、`own_via` 都满足；第二遍全部 up to date，2 s。退出 1，第一个不过的是 `drc`：硬错误类 `clearance`、`solder_mask_bridge`、`track_width`、`length_out_of_range`，扇出检查不过 `pad_block`、`reserve`。演示板是一块已经走过线的板子的数据，不是这个工具服务的情形（[前提](#premise)）：碰到这样的板子，总结就是这个样子。
+例（演示板，K362，2026-12-20）：一遍 86 s；U1 20 / 20 球、背面器件 6 / 6、`own_via` 都满足；第二遍全部 up to date，2 s。退出 1，第一个不过的是 `drc`：硬错误类 `clearance`、`solder_mask_bridge`、`track_width`、`length_out_of_range`，扇出检查不过 `pad_block`、`reserve`。演示板的数据是后面阶段的板子（有走线组、`place.toml` 摆了全部器件），不是这个工具服务的情形（[前提](#premise)）：线头落到了摆好的器件上（例：NRST 的线头落在晶振 Y1 的焊盘上，`clearance`、`solder_mask_bridge`）。碰到这样的数据，总结就是这个样子；按 [退回扇出阶段](#back-to-fanout) 改数据。
 
 子步也可以单独调它的工具（`python -m Tools.KiCadDesignTools.planning.fanout.<…>`，README 的工具表列着），只在排查时用。
 
@@ -209,7 +216,7 @@ DRC: hard types …; others …; unconnected N (apart); fan-out check: holds | N
 - `assign`：0 全部出来；1 有东西没做到（有球没出来、电源球没过孔、某个网络有自己过孔的球少于 `own_via` / `ratio` 要的数、必保小电源没到档宽、差分对不成对；产物照写）；2 数据有问题；3 产物自查不过（`  CHECK …` 行）。
 - `geometry`：0 干净；1 有漏画或有问题；2 数据有问题。
 - `plan`：0 每路都有出路；1 有一路没有（列出）；2 数据有问题。
-- `draw`：0 写了；2 数据（没有产物、板上不是这颗件、KiCad 开着）；3 `--check` 时产物不是几何一步给的。
+- `draw`：0 写了；2 数据（没有产物、板上不是这颗件、KiCad 开着）；3 `--check` 时产物不是几何一步给的；别的码或 traceback：再跑同一条命令（`fanout` 接着做），又出现就带着 `out/fanout/draw.log` 报告。
 - `fanout.check`：0 成立；1 有不过项；2 数据有问题。
 - 器件没摆上**不影响** `assign` 的退出码，要看产物 `capacitors.not`。
 
@@ -238,7 +245,7 @@ unknown = "go"
 plane_move = "all"     # [按板子] 只在有背面器件（[[bga.<ref>.cap]]）时起作用；没有时写不写产物相同
 lanes_back = "count"
 small_window = "C"
-# [按板子] 下面三行是 RK3568 副本的值（名义秒，limit = "nodes"）；"seconds" 时是墙钟秒；新板子的值：无数据
+# [按板子] 新板子先用这三个值起步（RK3568 副本的值，那里是名义秒；"seconds" 时是墙钟秒），按第 5.1 节的读法再调
 time = 360
 cap_time = 90
 route_time = 300
@@ -304,7 +311,7 @@ corner_rows = false
 | 第 3 级用退让的平面过孔集不够 | 进度行 `low-priority level: N out with the back-off count's moved plane vias (M), the count had K: every plane via free` | 正常回退，不改键；这一批会变慢 | K349 |
 | 退让前的计数没有结果 | `  CHECK <ref>: the low-priority count before the parts found nothing in its time ([solve] unknown = "go"): …` | [`cap_time`](GUIDE-keys.md#key-cap-time)、[`time`](GUIDE-keys.md#key-time) | issue 228 |
 | 差分对不同出 | `  pair <名> (…): …` | `[pairs] join`、`uncoupled`（板子数据） | issue 222 |
-| 层用得和层计划不一样 | `fan_geom.txt` 按层的数；`DESIGN.md` 第 3 节 | 线组的 `layers` 只是允许，不是安排：要哪组走哪层用 [`[[pin]]`](GUIDE-data.md#pins) 钉 | [GUIDE-data 6](GUIDE-data.md#groups) |
+| 层用得和层计划不一样 | `fan_geom.txt` 按层的数；`DESIGN.md` 第 3 节 | 线组的 `layers` 只是允许，不是安排：高优先级线要哪组走哪层用 [`[[pin]]`](GUIDE-data.md#pins) 钉；低优先级球少用哪层用 [`[cost] layer`](GUIDE-data.md#settings)（按本板的层名） | [GUIDE-data 6](GUIDE-data.md#groups) |
 | **器件放不满** | | | |
 | 某类器件缺 | `capacitors.not` 里 `why` 为 `"site"` / `"room"` | [`more_vias = true`](GUIDE-keys.md#key-more-vias)；[`one_more = true`](GUIDE-keys.md#key-one-more) | K346、K349 |
 | `one_more` 没多摆上 | 产物 `capacitors.one_more.asked[]` 的 `why`：`"no solution"`、`"left"`（找到但丢球）、`"not proven"`、`"kept"` | `"no solution"`：不放宽规则；`"left"`：工具自己加行再问，三个半径都不保留时保持原状态；`"not proven"`：[`time`](GUIDE-keys.md#key-time) | K346、K349 |
@@ -338,7 +345,7 @@ corner_rows = false
 | `own_via` | 有自己过孔的球不够 | 产物就差了（`assign` 退出 1）；板上少了过孔 | 见第 6 节“有自己过孔的球不够” |
 | `per_via` | 一个过孔接的球多于 `per_via` | 手改；别的组的铜接上了 | 查那个过孔 |
 | `via_only` | 只要过孔的球没接过孔 | 产物没给它孔；板上被拆 | 看产物里这个球 |
-| `reserve` | 留给背面垫块的矩形里有别的网络的过孔 | 规划留的位置被别的网络的过孔占了（演示板试跑：+3V3 的两个矩形里各一个 GND 过孔）；原因没有查过 | 看那个过孔是哪一步放的（产物 `fill`、`own_via`、第 3 级的 `room.at`）；记下来报告 |
+| `reserve` | 规划给一路大电源留空的孔位（`fan_plan.toml` 的 `[[bga.<ref>.reserve]]`）上站着别的网络的过孔 | 补孔不看留空的孔位（[#278](https://github.com/immorcoding/PCB/issues/278)，在修；RK3568 上那些孔位旁边正好有别的铜挡着，所以没出过）。演示板试跑：补的 GND 过孔落在 +3V3 走廊留空的孔位上 | #278 合并前：规划承诺的宽度不受影响时（产物 `power[].least` 仍 ≥ `neck`，试跑 0.75）不用处理，报告里列出；#278 合并后这一项不应再出现 |
 | `plan_only`、`plan` | （`unconnected = "low"` 时）板上的铜和只规划的球的计划冲突 | 别的组的铜进了计划的孔位或路径 | 挪那段铜，或让这些球有网络 |
 | `lattice` | `mesh = "lattice"` 的网络有正交的球到球线或断头 | 手改；画的一步的缺陷 | 重画 |
 | `caps` | 背面电容的焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近、外框相交 | 器件画后被挪；摆件一步摆了它（`place.toml` 里有它） | 从 `place.toml [parts]` 去掉，`build <板> fanout --from draw` |
@@ -363,7 +370,7 @@ corner_rows = false
 7. 写进板子、填充、DRC、检查（`fanout` 的 `draw`、`drc`、`check` 子步；总结的 `DRC: hard types …; fan-out check: …` 一行，详细在 `out/fanout/drc.json`、`fanout_check.txt`）：硬错误为 0，扇出检查成立（第 6 节检查项表）。每次阶段合并前都做。
 
 <a id="hard-errors"></a>
-**硬错误**（用户 2026-12-20 确认的口径，来自 RK3568 的扇出评审，板子分支 `review/stage4o/counts.md`）：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range`（还没走线的等长组）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。`build <板> fanout` 的 `drc` 子步按这个口径判（`build.py` 的 `DRC_SOFT`），有硬错误类时它退出 1。**待和用户确认**：`length_out_of_range` 现在算硬错误类，但它和 `skew_out_of_range` 一样来自还没走线的线上的长度规则，扇出阶段也许应算预期内。
+**硬错误**（口径来自 RK3568 的扇出评审，板子分支 `review/stage4o/counts.md`）：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range` 和 `length_out_of_range`（还没走线的线上的长度规则）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。`build <板> fanout` 的 `drc` 子步按 `build.py` 的 `DRC_SOFT` 判，有硬错误类时退出 1；那张表还把 `length_out_of_range` 算硬错误（工具待跟上），只有它时按这里的口径当预期内。
 
 注意：
 - KiCad 每类最多列 199 条，看到 199 要当成“至少 199”。
@@ -393,7 +400,7 @@ corner_rows = false
 4. `copper.cu_sketch apply <草图> <板>`：写成铺铜区。它清掉板上**所有**铺铜区的填充（垫块的也清），必须接着重新填充。
 5. 重新填充 + DRC（同上），按类和“之前”比。
 6. `copper.cu_sketch measure <板> --drc <DRC json> --json <out>`：每个铺铜区的填充面积、块数、碎片、最窄连接。
-7. 图：`views.copper_view`（画填充）。`views.layer_view` 不画填充。
+7. 图：`views.copper_view`（画填充），命令见第 2 节的 [图](#pictures)。`views.layer_view` 不画填充。
 
 哪个数从哪来：填充面积、块数、最窄连接 = `cu_sketch measure`；DRC = `kicad-cli`；本网络过孔连上几个、球连上几个，工具里没有，试做用自己的脚本（板子分支 `copper_trial/scripts/conn_l3.py`）。这一步不用 `copper.supply_check`（它量每个球到**板边**的最窄截面；停在球区的铜皮到不了板边，每个球都读 0）和 `copper.copper_table`（要 `board.toml [copper.table] nets`；没有时拒绝：`<板子目录>\board.toml: copper.table.nets is missing`）。
 

@@ -454,7 +454,11 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
 - [x] 哪些接口算高优先级：存储、晶振、电源（用户 2026-12-19，[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
 - [x] 扇出阶段（还没有走线组）的板子：`build <板> fanout`（issue 276，0b283b1）
-- [ ] `length_out_of_range` 在扇出阶段算硬错误类（`build.py` 的 `DRC_SOFT` 没有它），但它和 `skew_out_of_range` 一样来自还没走线的线上的长度规则：待和用户确认
+- [ ] `length_out_of_range` 在扇出阶段算预期内（GUIDE.md 第 7 节）；`build.py` 的 `DRC_SOFT` 还把它算硬错误，工具的表待跟上
+- [ ] [#278](https://github.com/immorcoding/PCB/issues/278)：补孔不看规划留空的孔位（扇出检查的 `reserve`），在修
+- [ ] [#279](https://github.com/immorcoding/PCB/issues/279)：信号线头按网络给线宽（晶振的 `track_width`），在做
+- [ ] [#280](https://github.com/immorcoding/PCB/issues/280)：`[[plane]]` 条目不写 `own_via` / `ratio` 时拒绝（现在等于 `"all"`），已开、没做
+- [ ] `fanout` 的预检不查 `[[route.group]]`：扇出阶段没有走线组是数据的规矩（GUIDE.md 第 2 节），工具不拦
 - [ ] [#272](https://github.com/immorcoding/PCB/issues/272) 窗口预算 `[solve] small_window_budget`：未合并；合并后写进 GUIDE-keys 的 `small_window`
 - [x] 硬错误类的口径：GUIDE.md 第 7 节（用户 2026-12-20 确认）
 - [ ] `reserve` 项在演示板试跑里不过（+3V3 的两个矩形里各一个 GND 过孔）：原因没有查
