@@ -170,7 +170,7 @@ Issue 272, the keep rule (`window.keep_why`): a window's result is kept when the
 a result equal in it is kept only with a larger share of the field's length at 0.2 or wider (`field_share`); the length
 at 0.2 itself is no condition (a shorter way lowers it and the thin length together). Then, as before: no ball, pair or
 low-priority ball lost, no geometry finding more or new, no more not drawn, the must lanes' share at class width not
-lower. Each window's record has `field_thin` and `share` (before, after). Benchmark `tests/fanout_window` (keep rule).
+lower. Each window's record has `field_thin` and `share` (before, after). Benchmark `tests/fanout_window` (keep rule); the J12 replay and its numbers: `docs/tools.md` K362.
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
