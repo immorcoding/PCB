@@ -27,7 +27,9 @@ not changed.
   R  the real pass (KiCad, the solver: about 2-3 minutes; --quick leaves it out): project, sch, pcb-update, placement
      by their tools on the second copy, then `build <copy> fanout` (a child process): every sub-step ran with a
      verdict code, the products and the logs under out/fanout/ written, one line per BGA and the DRC / check line last,
-     the exit code the first failing sub-step's (summary.json); run again: all seven up to date, no solve, the same
+     the exit code the first failing sub-step's (summary.json), the fan-out check's `reserve` item without a
+     failure (issue 278: the fill puts no other net's via on a site the plan reserved; before it 3 in the guide's dry
+     run, 1 in K362's pass); run again: all seven up to date, no solve, the same
      exit; the board changed by another hand (zone fills dropped): draw and drc run, the dump, plan, assign and
      geometry not, the check only when the refilled board is not byte for byte the one it read last time.
 
@@ -339,6 +341,9 @@ def real(want, times):
     want(len(tail) == 2 and tail[0].startswith("U1: balls ") and " back-side parts " in tail[0] and " own_via " in tail[0]
          and tail[1].startswith("DRC: hard types ") and "fan-out check: " in tail[1], "R first: last lines %s" % tail)
     want("U1" in S.get("bga", {}), "R first: summary.json has no U1")
+    kinds = (S.get("check") or {}).get("kinds") or {}
+    want(not kinds.get("reserve"), "R first: the fan-out check's reserve item fails %s time(s) (issue 278), check %s" % (
+        kinds.get("reserve"), kinds))
     times["numbers"] = {"subs": {s: subs[s].get("seconds") for s in SUBS}, "exit": code, "tail": tail}
     code2, out2, S2 = fan("second")
     got = says(out2)
