@@ -2,7 +2,7 @@
 
 本文件在一块新板子第一次准备扇出数据时从头读一遍，以后改哪一项数据就查哪一节。流程（哪一步跑什么命令、读什么、出什么）在 [GUIDE.md 第 2 节](GUIDE.md#flow)，数据写在哪的索引在 [GUIDE.md 第 3 节](GUIDE.md#data)；本文件讲每一项**怎么定**。词表、[前提](GUIDE.md#premise)和“必须 / 可以 / 不得”的意思同 GUIDE.md。设置块（`[solve]`、`[caps]` 的三个参考键、`[[plane]] fill`）不在这里，见 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)。
 
-键名、缺省值、报错原文按 0b283b1 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`），基线 J12；每节只举一两条，全部取值和出处在 [GUIDE-records.md 的 RK3568 数据](GUIDE-records.md#rk3568-data)。
+键名、缺省值、报错原文按 297a76d 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`），基线 J12；每节只举一两条，全部取值和出处在 [GUIDE-records.md 的 RK3568 数据](GUIDE-records.md#rk3568-data)。
 
 每一节固定七部分：**问题**、**判据**（可以判定的规则：个数、有没有、某份文件的原话）、**依据去哪找**、**谁定**、**写成什么**、**RK3568 上是怎么定的**、**常见错法**。
 
@@ -18,6 +18,7 @@
 |---|---|---|
 | [1](#bga) | 哪几颗 BGA、可用层、出边、焊盘层、过孔类型、规则区 | `fan.toml [bga.<ref>]` |
 | [2](#rules) | 规则值和几何值（缺省和上下限） | `place.toml [rule_areas]`；`fan.toml [bga.<ref>]` 的 `wide` 等、`[geometry] space` |
+| [2a](#signal-width) | 信号线在规则区内自己的线宽（晶振线等） | `[[bga.<ref>.width]]` |
 | [3](#power) | 地和电源；大电源 / 小电源；每路的值；看规划 | `board.toml [power]`；`[[bga.<ref>.supply]]`、`[[bga.<ref>.track]]` |
 | [4](#vias) | 每个电源、地网络几个球有自己的过孔；地和大电源的过孔怎么连；只要一个过孔的电源 | `[[bga.<ref>.plane]]`、`[[bga.<ref>.track]]` 的 `own_via`；`[share]` |
 | [5](#parts) | 背面器件和 `[caps]` 的板子数据 | `[[bga.<ref>.cap]]`、`[caps]` |
@@ -109,6 +110,37 @@
   - 改了 `place.toml` 的区内值没重跑 `make_project`：读规则时报错；`build <板> fanout` 的预检直接拒绝（`a rule file in step with place.toml [rule_areas]: …`）。
   - 区内最窄线宽为差分对降低而没写 `track_min`：单根线也跟着收窄（RK3568 颗粒区试过，`OPEN.md` #72）。
 
+<a id="signal-width"></a>
+## 2a. 信号线在规则区内自己的线宽
+
+- **问题**：哪些信号网络在规则区内要用自己的线宽（不是 `wide`），例如晶振线；要不要必须做到。
+- **判据**：
+  - 要写：板子的规则文件给这个网络的网络类在规则区内也定了线宽，`wide` / `track_min` 不在它的范围里（例：模板 C 的 `xtal_width`，晶振线 0.254 处处生效、没有区内例外）。不写，DRC 在规则区内报 `track_width`。规则不得为此放宽。
+  - `must = true`：规则要的是确切的宽度（例：0.254 到 0.254），线头哪里窄了都过不了 DRC。工具把这根线在每条缝里按 k 根窄线算（k = ⌈(宽度 + space) / (窄线 + 间距)⌉），从不变窄；按这个宽度出不去的球留下，产物写原因。不写 `must`（尽量）：模型照旧算一根窄线，几何一步在放得下处画成这个宽度，别处变窄一次，报告给出各段长度；只在规则允许窄一些时用。
+  - 只收信号球和低优先级球。差分对的球用 `pair_width`（或类的线宽）；平面网络、`[[track]]`、只要过孔的球都被拒。
+  - 宽度在规则区的信号线宽范围外时，只有规则文件允许这个网络的类在区内用它才收（工具取对“这个网络、整段在这个规则区内的线”成立的最后一条 `track_width` 规则；判不出来的规则也拒，不猜）。过孔尺寸不能按网络给（区内只有一种过孔）。
+  - 怎么核：`fan_geom.json` 的 `bga.<ref>.widths`（每个球：`lead_mm`、`at_width_mm`、`below_mm`、`field_below_mm`、`narrowest`，有过孔时 `bone`；没出去的 `left`），`fan_geom.txt` 的“自定线宽（[[width]]）”一行；几何发现 `width`（`must` 的线画窄了）；DRC 的 `track_width`。
+- **依据去哪找**：板子的规则文件（`<板>.kicad_dru`）、网络类（`board.toml [netclasses]`、`.kicad_pro` 的 `netclass_patterns`）、规格档（`docs/rule-profiles/C-bga-065.md`）、`DESIGN.md` 第 7、8 节。
+- **谁定**：LLM 照规则文件写（规则文件是用户批过的）；要改规则（放宽、加例外）归用户（RUL-5），扇出这一步不改。
+- **写成什么**：
+
+  ```toml
+  [[bga.U1.width]]
+  nets = ["HSE_IN", "HSE_OUT"]     # 规则文件 xtal_width：晶振线 0.254，区内也一样
+  width = 0.254
+  must = true
+  ```
+
+  键：`nets`（通配）和 / 或 `balls`（球名，点名的球先于按网络的条目）、`width`（mm）、`must`。
+
+- **RK3568 上是怎么定的**：版本 G 之前的数据没有写这个键（晶振线是否落在 `XTAL` 类：没有核对）。演示板（K367）：`HSE_IN`、`HSE_OUT` 0.254 `must`，k = 2，规则 `xtal_width` 放行；DRC 的 `track_width` 2 → 0。
+- **常见错法**：
+  - 宽度规则不容：退出 2，`[[bga.U1.width]] …: width = 0.254 for HSE_IN (ball …): rule '<规则名>' of <板>.kicad_dru holds a track of net class … inside rule area … to … .. …`；没有规则定这个类：`… no rule of <板>.kicad_dru sets a track width for net class … inside rule area …, and … is outside the area's signal width … to …`。
+  - 点了差分对的球：退出 2，`ball … (…) is a ball of pair …: a pair keeps pair_width (or its class's width)`；点了别的球：`balls: … is a … ball, not a signal or low-priority ball`；网络找不到球：`nets … finds no signal or low-priority ball of …`。
+  - 用 `[[track]]` 给晶振线线宽：它会把球变成带过孔的小电源。
+  - 为了这根线放宽规则：不得。
+  - 已知的限制：小电源窗口的模型里 `must` 信号仍按一根线算，窗口把它挤窄时这个窗口不会被留下（几何发现会多），见 [GUIDE-keys 第 4 节](GUIDE-keys.md#widths)。
+
 <a id="power"></a>
 ## 3. 地和电源：大电源、小电源和每路的值
 
@@ -185,10 +217,10 @@
 - **问题**：每个地、电源网络（大电源和小电源都算）有几个球必须有自己的过孔；一个过孔最多接几个球的狗骨；没有自己狗骨的球怎么接；焊盘层上怎么连；最后补不补孔；不在任何 `[[plane]]` 条目里的电源球能不能共一个过孔。
 - **判据**：
   - “有自己的过孔”的定义，`data.OWN_TEXT` 原文：“a ball has a via of its own when it can be matched to a via that carries its assigned dog-bone and is credited to no other ball (two balls on one via count once; a part's more via and a fill via never count)”。即按网络数：带着被分配狗骨的不同过孔有几个，就有几个球有自己的过孔；两球同孔只算一个；器件的多出过孔、补的孔都不算。
-  - **每个地和电源网络都写这个数，按网络写，不写总数。** `[[plane]]` 条目（地、大电源）和 `[[track]]` 条目（小电源）都用 `own_via`：整数（条目里**每个**网络各要这么多，不得超过该网络的球数）、表 `{ 网络 = 数 }`（条目里的网络一个不漏、不多）、`"all"`（每个球，缺省）、`0`（不设下限，报告写明）。条目里各网络球数不同时写表。一个小电源网络分在几个 `[[track]]` 条目里时，各条目的数按各自的球相加。
+  - **每个地和电源网络都写这个数，按网络写，不写总数。** `[[plane]]` 条目（地、大电源）和 `[[track]]` 条目（小电源）都用 `own_via`：整数（条目里**每个**网络各要这么多，不得超过该网络的球数）、表 `{ 网络 = 数 }`（条目里的网络一个不漏、不多）、`"all"`（每个球）、`0`（不设下限，报告写明）。`[[plane]]` 条目两个都不写（`own_via`、`ratio`）就退出 2，不再默认每球一个；`[[track]]` 条目不写仍是 `"all"`；不在任何 `[[plane]]` 条目里的平面网络球照旧每球一个过孔（`[share]` 管共孔），它们没有 `own_via` 下限、不进 `own_via` 记录。条目里各网络球数不同时写表。一个小电源网络分在几个 `[[track]]` 条目里时，各条目的数按各自的球相加。
   - `ratio`（每个有自己过孔的球对应几个球）只在条目的每个网络都除得尽时接受；除不尽退出 2，工具不取整，报错列出每个网络的球数、该写的两个整数（能写成短小数时还有整除的 ratio）。照报错写整数的 `own_via`，不要去凑 `ratio`。`own_via` 和 `ratio` 不得同写。
   - 数从哪来：最好的依据是厂商指南加仿真（每路的电流、压降、回流）。厂商指南写“每 N 球至少 1 孔”时换成每个网络的整数（如 ⌈209 / 1.5⌉ = 140）；只有官方板的数时照写并注明“官方板，未仿真”。**最保守的写法：只有地共用**——地按厂商的下限写数，大电源、小电源都写 `"all"`。
-  - **厂商没有给下限时**：不得默默按每球一个（不写 `own_via`），也不得默默编一个数。每个网络都明写一个数：看球阵和网络自己判断（这个网络几个球、它们周围有几个空孔位、地或这路电源的球排得多密），在注释里写出理由，并列进报告给用户审。现在条目里不写 `own_via` / `ratio` 仍等于 `"all"`；[#280](https://github.com/immorcoding/PCB/issues/280)（已开、没做）会让这样的 `[[plane]]` 条目被拒，所以现在就写。
+  - **厂商没有给下限时**：不得默默按每球一个，也不得默默编一个数。每个网络都明写一个数：看球阵和网络自己判断（这个网络几个球、它们周围有几个空孔位、地或这路电源的球排得多密），在注释里写出理由，并列进报告给用户审。`"all"` 也是一个要写出来、带理由的选择。
   - `[[track]]` 条目有 `join = "ball"`（两个球共一个过孔）时必须写 `own_via`，否则退出 2；报错给出每一对都并上时的数（每并一对少一个）。`join = "via"`：每个球各有自己的过孔。
   - `per_via` = 一个过孔最多接几个球的狗骨（缺省 1），同时管三件事：模型里每孔的狗骨数、几何一步 L1 网格从一个球到邻球过孔的半对角线、检查的 `per_via` 项。它**不**决定几个球有自己的过孔：一个孔不管接几个球都只算一次，所以 `own_via = "all"` 配 `per_via = 4` 是对的（每个球有自己的孔，网格仍可把邻球接到这些孔上）。
   - 没有自己狗骨的球在焊盘层上一步连到有狗骨的同网络球 → `reach = 1`（要 `[bga.<ref>] tie`；`mesh = "lattice"` 时还要 `[cost] plane_via`）。
@@ -242,6 +274,7 @@
   - 写一个总数（例如“电源一共 40 个”）：工具只有按网络的数；整数会被当成条目里每个网络各要这么多，超过球数时退出 2，`own_via = … for <网络>: it has N balls here (at most N, or "all")`。
   - `ratio` 除不尽：退出 2，`… ratio = … asks each net for balls / ratio balls with a via of their own; for N of its nets that is not a whole number, and the tool does not round it (issue 267): … Write the counts instead, one per net: own_via = { … }`。
   - `own_via` 和 `ratio` 同写：退出 2，`own_via and ratio: write one of the two (own_via, a count, is the clearer)`。表漏了网络：`own_via names …; the entry also holds …: give each net of the entry a count, "all" or 0`。
+  - `[[plane]]` 条目没写 `own_via` 也没写 `ratio`：退出 2，`<fan.toml> [[bga.U1.plane]] entry 1 (nets = […]) writes neither own_via nor ratio: how many balls of each net must have a via of their own is not implied (issue 280; "all" is no longer the default). Its nets on U1: GND (209 balls). Write one of: own_via = n …; own_via = { GND = n } …; own_via = "all" …; own_via = 0 …; or ratio = r … Which number: the vendor's where it gives one …; else one judged from the ball array and the net …`（消息本身就是填写说明）。
   - 以为 `per_via`、`more_vias` 或补孔能凑够自己的过孔：都不算（定义见上）。
   - `mesh = true`（正交“井”字）而不是 `"lattice"`：RK3568 上地在 L1 上碎成 26–28 块（官方 14 / 15）。
   - `mesh` 写了而 `[bga.<ref>] tie` 没写：退出 2，`mesh = … joins balls on the pad layer: \`tie\` (their width) is missing`；`link` 没有 `mesh`：退出 2。
@@ -256,7 +289,7 @@
   - 每颗必须两个焊盘：一个接地，一个接这颗 BGA 的电源、小电源或只要过孔的球。另一端是信号网络（参考电压一类）的写 `signal = true`；没有地焊盘、另一端是平面网络的，工具按“回到那个平面网络”处理（issue 229）。
   - 个数、容值、封装：照参考设计，不得自己加减（LAY-5、RUL-13）；封装和焊盘图形：参考设计的，证明放得下就照用，否则最大 0402（LAY-5）。
   - `[caps]` 的板子数据（`data.py` 的说明；缺省见括号）：
-    - `part_gap`：两颗器件的焊盘之间至少多远（mm），外框不得重叠或相接；写了它才用两步摆位（现在的做法），`gap` 缺省跟它。
+    - `part_gap`：两颗器件的焊盘之间至少多远（mm），外框不得重叠或相接；写了它才用两步摆位（现在的做法），`gap` 缺省跟它。“外框”是器件封装自己的 courtyard：自制封装在 `board.toml [[footprints.made]]` 里写 `courtyard = { from = "body", margin = 0.15 }`（只按本体外扩，焊盘可以伸出外框；一个数 = 按焊盘和本体的外包框外扩），`make_project` 照它生成，不要再打补丁（#285）。
     - `body_gap`（0.30）：两颗器件本体之间至少多远（mm），本体按 `body` 的封装尺寸。
     - `reach_supply` / `reach_ground`（0.8 / 1.3）：电源 / 地焊盘边到它的过孔铜最远多远（mm）。
     - `per_via`（`{ rail = 1, ground = 2 }`）：一个过孔上最多接几颗器件的焊盘（电源 / 地）。
@@ -286,7 +319,7 @@
   signal = true                    # 另一端是信号网络 DDR_VREFOUT
   ```
 
-- **RK3568 上是怎么定的**：器件 64 颗（57 颗“放在封装下面”的去耦，加参考电压、只要过孔的球上的 7 颗），`part_gap = 0.30`（0.28 时有阻焊桥），外框 = 本体 + 0.15 mm（用户 2026-12-11）；结果 64 / 64。全部 `[caps]` 值和出处（有几项无出处）在 [记录](GUIDE-records.md#rk3568-data)。
+- **RK3568 上是怎么定的**：器件 64 颗（57 颗“放在封装下面”的去耦，加参考电压、只要过孔的球上的 7 颗），`part_gap = 0.30`（0.28 时有阻焊桥），外框 = 本体 + 0.15 mm（用户 2026-12-11；现在由 `[[footprints.made]]` 的 `courtyard = { from = "body", margin = 0.15 }` 生成，#285）；结果 64 / 64。全部 `[caps]` 值和出处（有几项无出处）在 [记录](GUIDE-records.md#rk3568-data)。
 - **常见错法**：
   - 器件在 `place.toml [parts]` 里有位置：摆件一步拒绝（原文见上）。
   - 器件没有地焊盘又不回平面网络、不在板上、没有封装：退出 2，点名那颗。
@@ -551,7 +584,8 @@ RK3568 上的例子：颗粒的字节组只给一边时少出球，给两边（6
 | 小电源档宽、层、并线 | | `[[bga.<ref>.track]]` | 官方板实测 |
 | 必保的小电源 | | `[[bga.<ref>.track]] must` | 官方板（用户确认） |
 | 规划过关、用户看过 | | `fan_plan.toml`（产物） | `plan` 退出 0；[看规划](#plan-review)；#204 |
-| 每个电源、地网络有自己过孔的球数（按网络） | | `[[bga.<ref>.plane]]`、`[[bga.<ref>.track]]` 的 `own_via` | 厂商指南加仿真；比厂商少的用户定 |
+| 每个电源、地网络有自己过孔的球数（按网络；`[[plane]]` 条目必须写） | | `[[bga.<ref>.plane]]`、`[[bga.<ref>.track]]` 的 `own_via` | 厂商指南加仿真；没有时按球阵判断、写理由；比厂商少的用户定 |
+| 规则区内要自己线宽的信号线（晶振线等） | | `[[bga.<ref>.width]]` | 规则文件、网络类 |
 | 平面网络的过孔怎么连 | | `[[bga.<ref>.plane]]` 的 `per_via`、`reach`、`mesh`、`link`、`thin`、`fill`；`[share]` | 厂商指南、官方板（wiki） |
 | 背面器件清单（不在 `place.toml [parts]` 里） | | `[[bga.<ref>.cap]]` | 参考原理图；`DESIGN.md` 第 2.2 节 |
 | 器件间距、外框 | | `[caps]` 的 `part_gap`、`body_gap` | 板厂能力（用户定） |

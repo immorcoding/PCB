@@ -1,6 +1,6 @@
 # BGA 扇出求解器：实测记录、RK3568 的数据、拆分估算的参照点、球区铜皮的试做、待补项
 
-本文件是历史和数字：整跑记录（J4–J12、正式整跑 F、回归）、各键在 RK3568 上量的代价、速率表的量法、#259 删掉的键、RK3568 逐项的数据和出处、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项；估时间、换芯片、查某个数字的来历时读。怎么用工具在 [GUIDE.md](GUIDE.md)、[GUIDE-keys.md](GUIDE-keys.md)、[GUIDE-data.md](GUIDE-data.md)。指南按 0b283b1 写；基线是 J12（集成 dc23cab）。
+本文件是历史和数字：整跑记录（J4–J12、正式整跑 F、回归）、各键在 RK3568 上量的代价、速率表的量法、#259 删掉的键、RK3568 逐项的数据和出处、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项；估时间、换芯片、查某个数字的来历时读。怎么用工具在 [GUIDE.md](GUIDE.md)、[GUIDE-keys.md](GUIDE-keys.md)、[GUIDE-data.md](GUIDE-data.md)。指南按 297a76d 写；基线是 J12（集成 dc23cab），之后的正式整跑是版本 G（工具 0234f6a）。
 
 <a id="runs"></a>
 ## 1. 实测记录
@@ -23,6 +23,7 @@
 | J10 | — | — / — / — / 62 | — | GND 139 个有自己过孔，要 140 | — | 每个大电源球都要自己的过孔（`own_via = "all"`）；器件 62 / 64，GND 差 1 |
 | J11 | — | — / — / — / 64 | — → 92.6 % | 153 → 193 | — | C5（`DDR3_A15`）没出：#263 的禁令挡住了低优先级球角上的平面过孔，#270 修；扇出检查 2 项不过（`no_exit` C5、`pad_block`） |
 | J12 | 集成 dc23cab | 121 / 48 / 251 / 64 | — → 90.3 % | 153 → 190 | 11048 | **基线**。`own_via` GND 140、VCC_DDR 12、VDD_CPU 9、VDD_LOGIC 10、VDD_GPU 5、VDD_NPU 4；晶振高优先级；`assign` 0、`geometry` 0；详见下面 |
+| G | 0234f6a（板子分支，经 `build fanout`；本地，未打标签） | 121 / 48 / 251 / 64 | — → 87.9 % | GND 142 个有自己过孔（要 140） | 8264（`assign` 8078） | 正式整跑；`assign` 0、`geometry` 0；DRC 没有硬错误类；检查只有 `pad_block`；没有保险截止；详见下面 |
 
 ### J12（基线）
 
@@ -35,7 +36,18 @@
 - 画到副本上：器件 64、线段 3061、过孔 596、垫块铺铜区 6；U1 出线 367（L1 182、L4 60、L6 115）。
 - KiCad DRC（重新填充后）767 条：`silk_over_copper` 167、`silk_overlap` 199、`skew_out_of_range` 3、`track_dangling` 199、`via_dangling` 199；未连接 308；没有硬错误类（GUIDE.md 第 7 节的定义）。
 - 扇出检查：U1 1 项不过（`pad_block` VDD_LOGIC 在 L6 上 2 块，#248，每次整跑都有）；U2、U3 成立。
-- 窗口的预算（[#272](https://github.com/immorcoding/PCB/issues/272)，**未合并**）：#272 查出 J12 的窗口一步受总预算 `window.WINDOW_BUDGET`（900 名义秒）限制；#272 把它做成键 `[solve] small_window_budget`（缺省 900）。J12 的窗口一步按 1800 重放：小电源 ≥ 0.2 mm 的 91.3 %（J12 是 90.3 %）。合并之前这个键不存在，写了退出 2。
+- 窗口（[#272](https://github.com/immorcoding/PCB/issues/272)，已合并，K363）：J12 的窗口一步受总预算（900 名义秒）限制，现在是键 `[solve] small_window_budget`（缺省 900）。窗口原来量的是不带器件多出过孔的记录（窗口量细线 15.63 mm，画出来 20.11 mm），已改成按画出来的量。J12 的窗口一步按 1800 重放：小电源 ≥ 0.2 mm 的 91.3 %（J12 是 90.3 %）。留不留的规则仍是 issue 258 的（`window.keep_why`）。
+
+<a id="run-g"></a>
+### G（正式整跑）
+
+板子分支上的正式整跑，工具 0234f6a，经 `build <板> fanout`。**只在板子分支本地，还没打标签。**
+
+- 球：高优先级 121 / 121，低优先级 251 / 251，差分对 48，器件 64 / 64；有自己过孔的球都够（GND 142，要 140）。
+- `assign` 退出 0、`geometry` 退出 0；DRC 没有硬错误类；扇出检查只有 `pad_block` VDD_LOGIC 一项（#248）。
+- 没有求解被时间保险截止（可重复）。
+- 用时 8264 s（`assign` 8078 s）。
+- 小电源 ≥ 0.2 mm 的 87.9 %（J12 90.3 %）：差的一半在窗口之前的状态里，一半在窗口里（Y20 的 6.9 mm 被按线的守卫拒了六次）。
 
 ### J8（确认整跑）
 
@@ -78,7 +90,7 @@
 
 ### 回归
 
-8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。#259 各批的回归记在 `CLEANUP-259.md` 的 Log。0b283b1 的全量回归：本指南没有核对。
+8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。#259 各批的回归记在 `CLEANUP-259.md` 的 Log。297a76d 的全量回归：本指南没有核对（K366 记 61 个基准通过，那是 #280 分支上的）。
 
 ### F 的数据在 68d79e3 上（历史）
 
@@ -454,11 +466,15 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
 - [x] 哪些接口算高优先级：存储、晶振、电源（用户 2026-12-19，[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
 - [x] 扇出阶段（还没有走线组）的板子：`build <板> fanout`（issue 276，0b283b1）
-- [ ] `length_out_of_range` 在扇出阶段算预期内（GUIDE.md 第 7 节）；`build.py` 的 `DRC_SOFT` 还把它算硬错误，工具的表待跟上
-- [ ] [#278](https://github.com/immorcoding/PCB/issues/278)：补孔不看规划留空的孔位（扇出检查的 `reserve`），在修
-- [ ] [#279](https://github.com/immorcoding/PCB/issues/279)：信号线头按网络给线宽（晶振的 `track_width`），在做
-- [ ] [#280](https://github.com/immorcoding/PCB/issues/280)：`[[plane]]` 条目不写 `own_via` / `ratio` 时拒绝（现在等于 `"all"`），已开、没做
+- [x] `length_out_of_range` 在扇出阶段算预期内，`build.py` 的 `DRC_SOFT` 也跟上了（#280，K366）
+- [x] [#278](https://github.com/immorcoding/PCB/issues/278)：补孔不再放在留给别的网络的位上（K364）
+- [x] [#279](https://github.com/immorcoding/PCB/issues/279)：`[[bga.<ref>.width]]`（K367）。还没做的：按网络的过孔尺寸；小电源窗口的模型里 `must` 信号仍按一根线算
+- [x] [#280](https://github.com/immorcoding/PCB/issues/280)：`[[plane]]` 条目不写 `own_via` / `ratio` 时拒绝（K366）
 - [ ] `fanout` 的预检不查 `[[route.group]]`：扇出阶段没有走线组是数据的规矩（GUIDE.md 第 2 节），工具不拦
-- [ ] [#272](https://github.com/immorcoding/PCB/issues/272) 窗口预算 `[solve] small_window_budget`：未合并；合并后写进 GUIDE-keys 的 `small_window`
+- [x] [#272](https://github.com/immorcoding/PCB/issues/272) 窗口预算 `[solve] small_window_budget` 和窗口按画出来的量（K363）；留不留的规则在第二个板子状态上的比较还在跑，结论未出
 - [x] 硬错误类的口径：GUIDE.md 第 7 节（用户 2026-12-20 确认）
 - [ ] `reserve` 项在演示板试跑里不过（+3V3 的两个矩形里各一个 GND 过孔）：原因没有查
+- [x] [#285](https://github.com/immorcoding/PCB/issues/285)：自制封装的外框按本体（`courtyard = { from = "body", margin = … }`），板分支的补丁脚本不再需要（K368）
+- [x] [#275](https://github.com/immorcoding/PCB/issues/275)：第 3 级自己的严格计数不再求“挪动最少”（K365）
+- [ ] 版本 G 打标签、记录入库（现在只在板子分支本地）
+- [ ] 版本 G 的小电源 87.9 %（J12 90.3 %）：Y20 被按线的守卫拒了六次；守卫和留不留的规则在第二个板子状态上的比较还在跑
