@@ -2,7 +2,7 @@
 
 本文件在一块新板子第一次准备扇出数据时从头读一遍，以后改哪一项数据就查哪一节。流程（哪一步跑什么命令、读什么、出什么）在 [GUIDE.md 第 2 节](GUIDE.md#flow)，数据写在哪的索引在 [GUIDE.md 第 3 节](GUIDE.md#data)；本文件讲每一项**怎么定**。词表、[前提](GUIDE.md#premise)和“必须 / 可以 / 不得”的意思同 GUIDE.md。设置块（`[solve]`、`[caps]` 的三个参考键、`[[plane]] fill`）不在这里，见 [GUIDE.md 第 5 节](GUIDE.md#reference-settings)。
 
-键名、缺省值、报错原文按 5f11b87 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`），基线 J12；每节只举一两条，全部取值和出处在 [GUIDE-records.md 的 RK3568 数据](GUIDE-records.md#rk3568-data)。
+键名、缺省值、报错原文按 0b283b1 的 `data.py`、`plan.py` 核对过。例子是 RK3568 核心块板（板子分支 `probe/rk3568-tools`，`rk3568_ddr3_core/`；扇出数据在 `core/fan.toml`），基线 J12；每节只举一两条，全部取值和出处在 [GUIDE-records.md 的 RK3568 数据](GUIDE-records.md#rk3568-data)。
 
 每一节固定七部分：**问题**、**判据**（可以判定的规则：个数、有没有、某份文件的原话）、**依据去哪找**、**谁定**、**写成什么**、**RK3568 上是怎么定的**、**常见错法**。
 
@@ -106,7 +106,7 @@
 - **RK3568 上是怎么定的**：`BGA_SOC` 线宽 [0.09, 0.1234]（0.1234 是 85 Ω 差分对的线宽，单根信号线 0.1016）；`wide` 0.1016；`bone`、`tie` 0.254（HDG 的“井”字线宽 10 mil）；`stub` 0.5（规则值的 `extend` 是 0.3，所以写出）。全表在 [记录](GUIDE-records.md#rk3568-data)。
 - **常见错法**：
   - `wide` 不在区内范围：退出 2，`wide = …: a signal track's width inside rule area … is … to … (place.toml …`。
-  - 改了 `place.toml` 的区内值没重跑 `make_project`：读规则时报错。
+  - 改了 `place.toml` 的区内值没重跑 `make_project`：读规则时报错；`build <板> fanout` 的预检直接拒绝（`a rule file in step with place.toml [rule_areas]: …`）。
   - 区内最窄线宽为差分对降低而没写 `track_min`：单根线也跟着收窄（RK3568 颗粒区试过，`OPEN.md` #72）。
 
 <a id="power"></a>
@@ -158,7 +158,7 @@
   width = 0.2
   ```
 
-  大电源写好后跑 `planning.fanout.plan`，它写 `fan_plan.toml`（领地 `[[bga.<ref>.block]]`、走廊的预留孔位 `[[bga.<ref>.reserve]]`、背面的垫块；不影响任何一路宽度的预留孔位它自己放开，#261）；`fan_plan.toml` 不得手改。
+  大电源写好后跑 `build <板> fanout --upto plan`（`plan` 子步，`planning.fanout.plan`），它写 `fan_plan.toml`（领地 `[[bga.<ref>.block]]`、走廊的预留孔位 `[[bga.<ref>.reserve]]`、背面的垫块；不影响任何一路宽度的预留孔位它自己放开，#261）；`fan_plan.toml` 不得手改。
 
 <a id="plan-review"></a>
   **看规划**（第 2 节第 7 步，用户看之前 LLM 先核）：`fan_plan.txt` 每颗 BGA 一段 `== U1：N 路大电源，M 条走廊，留空的孔位 K 个（放开 R 个，issue 261）`，每路一行 `<网络>：B 球，P 堆；出口 …；分区面积（球区内）… mm²，每球 …；通路按球 a / 按孔 b（要 neck）…`。要核的：
@@ -512,7 +512,7 @@
 <a id="after"></a>
 ## 13. 第一次运行之后：按缺什么改数据
 
-先按 [GUIDE.md 第 7 节](GUIDE.md)的顺序看结果，先排除设置的原因（GUIDE.md 第 6 节：没证明、撞时限、速率 0）。确认不是设置的问题后，按下表改**数据**。两轮没有进展就停下，带着数字找用户（PROC-3）；不得为了某几个球或器件放宽规则。
+先按 [GUIDE.md 第 7 节](GUIDE.md)的顺序看结果，先排除设置的原因（GUIDE.md 第 6 节：没证明、撞时限、速率 0）。确认不是设置的问题后，按下表改**数据**，再跑 `build <板> fanout`：只有读了改动的文件的子步会重跑（改 `fan.toml` 从 `plan` 或 `assign` 起，改 `place.toml` 从 `dump` 起）。两轮没有进展就停下，带着数字找用户（PROC-3）；不得为了某几个球或器件放宽规则。
 
 | 缺什么 | 在产物哪里看 | 先查的数据（节） | 什么时候找用户 |
 |---|---|---|---|
@@ -524,7 +524,7 @@
 | 小电源细段 | `fan_geom.txt` 的小电源一行；`small_line.thin` 的 `class` | A 类：几何一步的问题（应为空，不改数据）；B 类：分配就细，查 `layers` / `prefer`（3）、`join`（3） | 改 `must` 名单、档宽 |
 | 大电源出路不够 | `plan` 退出 1、`fan_plan.txt`；产物 `power[].least` 低于 `neck`；`fanout.check` 的 `neck` | `exit`（3）；别的电源的走廊、钉住项（10） | 改出边或 `neck`：都归用户 |
 | 有自己过孔的球不够（`assign` 退出 1） | 产物 `own_via.<网络>` 的 `short`、`lacking`；扇出检查的 `own_via` 项 | `own_via` 的数有没有出处（4）；`lacking` 的 `why`：`shares` / `tied` 多时看 `per_via`、`reach`、规划的预留（4、3） | 减少要求的数是偏离厂商：归用户（PROC-16） |
-| 几何发现、DRC 硬错误 | `fan_geom.txt`；`out/route/drc.json`（填充后） | 几何值是否在区内范围（2）；线头外的冲突是布局的事（[前提](GUIDE.md#premise)） | 规则例外归用户（RUL-5）；挪器件归用户 |
+| 几何发现、DRC 硬错误 | `fan_geom.txt`；`out/fanout/drc.json`（填充后）、`fanout` 总结的 `DRC:` 一行 | 几何值是否在区内范围（2）；线头外的冲突是布局的事（[前提](GUIDE.md#premise)） | 规则例外归用户（RUL-5）；挪器件归用户 |
 
 RK3568 上的例子：颗粒的字节组只给一边时少出球，给两边（6）；`VDD_CPU_COM` 在 L1 上穿 11 圈，钉 L4（10）；7 颗器件没摆上时没有放宽规则，等工具（`more_vias`、`one_more`）后 64 / 64。
 
@@ -540,7 +540,7 @@ RK3568 上的例子：颗粒的字节组只给一边时少出球，给两边（6
 | 每颗的层 | | `[bga.<ref>] layers` | `DESIGN.md` 第 3 节 |
 | 用到的层和板子的层计划一致（要定层的已经钉） | | `[[group]] layers`、`[[pin]] layer` | `DESIGN.md` 第 3 节 |
 | 整颗限边（一般不写） | | `[bga.<ref>] sides` | 板边 |
-| 规则区和区内值 | | `place.toml [rule_areas]`，重跑 `make_project` | 规格档；`DESIGN.md` 第 7 节（用户批） |
+| 规则区和区内值 | | `place.toml [rule_areas]`，重跑 `build <板> project` | 规格档；`DESIGN.md` 第 7 节（用户批） |
 | 几何值（`wide`、`bone`、`tie`、`stub`、差分对、`space`） | | `[bga.<ref>]`、`[geometry]` | 官方板、厂商指南（wiki） |
 | 地、电源网络 | | `board.toml [power]` | 原理图 |
 | 大 / 小 / 只要一个过孔的电源的划分 | | `[[bga.<ref>.supply]]` / `[[bga.<ref>.track]]` / 只在 `[power]` | 官方板、厂商指南（用户定） |

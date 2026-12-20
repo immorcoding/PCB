@@ -1,6 +1,6 @@
 # BGA 扇出求解器：键的说明
 
-本文件是 `fan.toml` 键的说明（参考设置即是、按板子判断、速率表、几何一步的固定做法、三级和拆分、调试用），改键或按排查表查到这里时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)；板子数据（层、电源、过孔、器件、线组、差分对、优先级等）怎么定在 [GUIDE-data.md](GUIDE-data.md)；各键在 RK3568 上量的代价、删掉的键的对照表、整跑记录在 [GUIDE-records.md](GUIDE-records.md)。键名、缺省值、报错原文按 5f11b87 的 `data.py` 核对过。下面的用时只作量级参考（GUIDE.md 开头）。
+本文件是 `fan.toml` 键的说明（参考设置即是、按板子判断、速率表、几何一步的固定做法、三级和拆分、调试用），改键或按排查表查到这里时读。每次都读的主文件是 [GUIDE.md](GUIDE.md)；板子数据（层、电源、过孔、器件、线组、差分对、优先级等）怎么定在 [GUIDE-data.md](GUIDE-data.md)；各键在 RK3568 上量的代价、删掉的键的对照表、整跑记录在 [GUIDE-records.md](GUIDE-records.md)。键名、缺省值、报错原文按 0b283b1 的 `data.py` 核对过。下面的用时只作量级参考（GUIDE.md 开头）。
 
 <a id="reference"></a>
 ## 1. 参考设置即是

@@ -1,6 +1,6 @@
 # BGA 扇出求解器：实测记录、RK3568 的数据、拆分估算的参照点、球区铜皮的试做、待补项
 
-本文件是历史和数字：整跑记录（J4–J12、正式整跑 F、回归）、各键在 RK3568 上量的代价、速率表的量法、#259 删掉的键、RK3568 逐项的数据和出处、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项；估时间、换芯片、查某个数字的来历时读。怎么用工具在 [GUIDE.md](GUIDE.md)、[GUIDE-keys.md](GUIDE-keys.md)、[GUIDE-data.md](GUIDE-data.md)。指南按 5f11b87 写；基线是 J12（集成 dc23cab）。
+本文件是历史和数字：整跑记录（J4–J12、正式整跑 F、回归）、各键在 RK3568 上量的代价、速率表的量法、#259 删掉的键、RK3568 逐项的数据和出处、拆分估算的参照点、球区电源铜皮的试做、F 的分配在副本上的重画（#264–#266）和待补项；估时间、换芯片、查某个数字的来历时读。怎么用工具在 [GUIDE.md](GUIDE.md)、[GUIDE-keys.md](GUIDE-keys.md)、[GUIDE-data.md](GUIDE-data.md)。指南按 0b283b1 写；基线是 J12（集成 dc23cab）。
 
 <a id="runs"></a>
 ## 1. 实测记录
@@ -35,6 +35,7 @@
 - 画到副本上：器件 64、线段 3061、过孔 596、垫块铺铜区 6；U1 出线 367（L1 182、L4 60、L6 115）。
 - KiCad DRC（重新填充后）767 条：`silk_over_copper` 167、`silk_overlap` 199、`skew_out_of_range` 3、`track_dangling` 199、`via_dangling` 199；未连接 308；没有硬错误类（GUIDE.md 第 7 节的定义）。
 - 扇出检查：U1 1 项不过（`pad_block` VDD_LOGIC 在 L6 上 2 块，#248，每次整跑都有）；U2、U3 成立。
+- 窗口的预算（[#272](https://github.com/immorcoding/PCB/issues/272)，**未合并**）：#272 查出 J12 的窗口一步受总预算 `window.WINDOW_BUDGET`（900 名义秒）限制；#272 把它做成键 `[solve] small_window_budget`（缺省 900）。J12 的窗口一步按 1800 重放：小电源 ≥ 0.2 mm 的 91.3 %（J12 是 90.3 %）。合并之前这个键不存在，写了退出 2。
 
 ### J8（确认整跑）
 
@@ -71,9 +72,13 @@
 - 画到板上并重新填充后 KiCad DRC 759 条、未连接 309，各类同上面 J8 填充后的数；没有硬错误类。`fanout.check` 同 J8，1 项不过（#248）。
 - 画好的板子和 J8 填充后的副本只差 KiCad 的填充多边形和垫块挖空区的顺序。
 
+### 构建入口的 `fanout` 一步（issue 276，0b283b1）
+
+扇出阶段的七条命令合成 `build <板> fanout`（[GUIDE.md 第 4 节](GUIDE.md#fanout-step)，K362）。演示板 U1（指南试跑的 `fan.toml`，`tests/build_fanout`）：dump 0.4 s、plan 15.9 s、assign 53.7 s、geometry 3.3 s、draw 3.7 s、drc 8.2 s、check 0.9 s，一遍 86 s；U1 20 / 20 球、背面器件 6 / 6、`own_via` 满足；第二遍全部 up to date，2 s；去掉填充后 draw、drc 重跑 11 s。退出 1（`drc`：硬错误类 clearance 4、length_out_of_range 5、solder_mask_bridge 4、track_width 2；扇出检查 pad_block 1、reserve 1），是演示板（走过线的板子）数据的结果。RK3568 上用这一步的整跑：没有。
+
 ### 回归
 
-8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。#259 各批的回归记在 `CLEANUP-259.md` 的 Log。5f11b87 的全量回归：本指南没有核对。
+8a7fce1 的全量回归：59 个基准，0 个失败；之后 `integration/fanout-tools` 由 c159178 快进到 8a7fce1。#259 各批的回归记在 `CLEANUP-259.md` 的 Log。0b283b1 的全量回归：本指南没有核对。
 
 ### F 的数据在 68d79e3 上（历史）
 
@@ -448,6 +453,8 @@ python $S/hpy.py Tools.KiCadDesignTools.views.copper_view $CP $CP/rk3568_ddr3_co
 - [ ] 大电源预留：按孔位留还是按宽度留，等测量结果
 - [ ] 一份从空板子到扇出完成的最小例子（逐项怎么定已写在 [GUIDE-data.md](GUIDE-data.md)，例子仍是 RK3568）
 - [x] 哪些接口算高优先级：存储、晶振、电源（用户 2026-12-19，[GUIDE-data.md 第 8 节](GUIDE-data.md#priority)）
-- [ ] 扇出阶段（还没有走线组）的板子，`build <板> route` 的预检不过（要 `[[route.group]]` 至少一条），只能用 GUIDE.md 第 4 节的三条命令画、填充、查；要不要让 route 一步在没有走线组时只画扇出：待定
+- [x] 扇出阶段（还没有走线组）的板子：`build <板> fanout`（issue 276，0b283b1）
+- [ ] `length_out_of_range` 在扇出阶段算硬错误类（`build.py` 的 `DRC_SOFT` 没有它），但它和 `skew_out_of_range` 一样来自还没走线的线上的长度规则：待和用户确认
+- [ ] [#272](https://github.com/immorcoding/PCB/issues/272) 窗口预算 `[solve] small_window_budget`：未合并；合并后写进 GUIDE-keys 的 `small_window`
 - [x] 硬错误类的口径：GUIDE.md 第 7 节（用户 2026-12-20 确认）
 - [ ] `reserve` 项在演示板试跑里不过（+3V3 的两个矩形里各一个 GND 过孔）：原因没有查

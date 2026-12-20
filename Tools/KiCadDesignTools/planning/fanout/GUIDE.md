@@ -2,7 +2,7 @@
 
 本文件每次用求解器都先读：前提、词表、管什么、流程、准备数据、命令、参考设置、现象 → 键、怎么看结果、求解之后推荐做的事、运行注意。每一项板子数据**怎么定**在 [GUIDE-data.md](GUIDE-data.md)（新板子第一次准备数据时从头读一遍，第 2 节的流程在每一步指到它的小节）；键的说明在 [GUIDE-keys.md](GUIDE-keys.md)（改键、排查时读）；整跑的历史和数字、拆分估算的参照点、球区铜皮的试做、删掉的键、待补项在 [GUIDE-records.md](GUIDE-records.md)（估时间、换芯片、查某个数的来历时读）。
 
-状态：定稿草案（[#242](https://github.com/immorcoding/PCB/issues/242)）。键名、缺省值、报错原文按 `integration/fanout-tools` 的 5f11b87 核对过（`data.py` 的载入检查为准；含 #259、#261、#263–#268、#270）；5f11b87 还没合进 `main`。每个键的完整含义在 `data.py` 开头，逐项历史在 `Tools/KiCadDesignTools/README.md`，踩过的坑在 `docs/tools.md`（K 编号）。
+状态：定稿草案（[#242](https://github.com/immorcoding/PCB/issues/242)）。键名、缺省值、报错原文按 `integration/fanout-tools` 的 0b283b1 核对过（`data.py` 的载入检查、`build.py` 的 `fanout` 一步为准；含 #259、#261、#263–#268、#270、#276）；0b283b1 还没合进 `main`。每个键的完整含义在 `data.py` 开头，逐项历史在 `Tools/KiCadDesignTools/README.md`，踩过的坑在 `docs/tools.md`（K 编号）。
 
 读者是从零开始的 agent。照第 5 节的参考设置起步（新板子按第 5.1 节），按 [GUIDE-keys.md](GUIDE-keys.md#judge) 判断要改的键，出了问题查第 6 节。
 
@@ -81,38 +81,40 @@
 **前提**（前面的阶段做完、用户批过）：
 - 新板子用构建入口建到能导出几何（`python -m Tools.KiCadDesignTools.build <板> <步>`；项目 CLAUDE.md）：`build init <名字>`（骨架 `templates/skeleton/`）→ `project`（项目文件、规则文件）→ `rules`（规则生效的检查，可以晚做）→ `sch`（原理图、网表）→ `pcb-update`（网表进板）→ `layout`（按 `place.toml` 摆件）。BGA 必须摆在它的规则区里（`place.toml [rule_areas]`）。
 - 扇出之前要定的布局只有高优先级对端的方向（存储、晶振在 BGA 的哪一边，写进 `[[group]] sides`、`peer`），不要别的器件的位置（第 0 节前提）。
-- `[[bga.<ref>.cap]]` 点名的器件由扇出摆（`route` 一步里的 `draw`）：不得在 `place.toml [parts]` 里给它们位置，否则摆件一步拒绝：`place.toml: [parts] gives C3 a position, but fan.toml [[bga.<ref>.cap]] has the fan-out place it (issue 76): take it out of [parts]`。
+- `[[bga.<ref>.cap]]` 点名的器件由扇出摆（`fanout` 一步的 `draw` 子步）：不得在 `place.toml [parts]` 里给它们位置，否则摆件一步拒绝：`place.toml: [parts] gives C3 a position, but fan.toml [[bga.<ref>.cap]] has the fan-out place it (issue 76): take it out of [parts]`。
 - 叠层和层用途（`board.toml [layers] roles`、`DESIGN.md` 第 3 节）；规则文件由 `make_project` 写过。
 
-命令都带前缀 `python -m Tools.KiCadDesignTools.`，用哪个 Python 见第 4 节。“怎么定”一栏指到 [GUIDE-data.md](GUIDE-data.md) 的小节：那一步要做的每个决定都在那里，按问题、判据、依据、谁定、写法、RK3568 的例子、常见错法讲。
+整个扇出阶段用构建入口的一步跑：`python -m Tools.KiCadDesignTools.build <板> fanout`（第 4 节）。它按次序跑七个子步 `dump`、`plan`、`assign`、`geometry`、`draw`、`drc`、`check`，每个只在过期时跑；下表第 3、6、8–12 步就是这些子步。“怎么定”一栏指到 [GUIDE-data.md](GUIDE-data.md) 的小节：那一步要做的每个决定都在那里，按问题、判据、依据、谁定、写法、RK3568 的例子、常见错法讲。
 
-| 步 | 做什么 | 命令 | 读 | 写出 | 怎么定 |
+| 步 | 做什么 | 命令（子步） | 读 | 写出 | 怎么定 |
 |---|---|---|---|---|---|
 | 1 | 地、电源网络；差分对和它们的类 | 手写 | 原理图、`DESIGN.md` 第 4、6、8 节 | `board.toml [power]`、`[pairs]`、`[[pairs.class]]`、`[[pairs.group]]` | [GUIDE-data 3](GUIDE-data.md#power)、[7](GUIDE-data.md#pairs) |
-| 2 | 规则区的区内值、最短线段系数 | 改了 `[rule_areas]` 才跑 `project.make_project <板>`（构建的 `project` 一步） | `place.toml [rule_areas]`、规格档 | 规则文件 | [GUIDE-data 2](GUIDE-data.md#rules) |
-| 3 | 导出几何 | `planning.bga_dump <板>`（KiCad 的 python） | 板文件、规则文件 | `out/plan/geo.json` | — |
+| 2 | 规则区的区内值、最短线段系数 | 改了 `[rule_areas]` 就跑 `build <板> project`（`fanout` 的预检要规则文件和 `place.toml [rule_areas]` 一致） | `place.toml [rule_areas]`、规格档 | 规则文件 | [GUIDE-data 2](GUIDE-data.md#rules) |
+| 3 | 导出几何 | `build <板> fanout --only dump`（`dump`；先要有一个 `fan.toml`，至少 `[bga.<ref>]`） | `board.toml`、`place.toml`、工程和规则文件、sch 一步的网表；板文件（KiCad 的 python） | `geo.json`（`fan.toml` 的 `geo`，缺省 `out/plan/geo.json`）、`out/fanout/dump.log` | — |
 | 4 | 写 `fan.toml` 的板子数据 | 手写 | `geo.json`、`DESIGN.md`、wiki | `[bga.<ref>]` 和它的子表、`[[group]]`、`[[pin]]`、`[caps]` 的板子数据、`[pairs]`、`[reference.<ref>]` | [GUIDE-data 1–11](GUIDE-data.md#bga) |
 | 5 | 抄设置块 | 手写 | 第 5 节 | `[solve]`、`[caps]` 的参考键、`[[plane]] fill` | [GUIDE-data 12](GUIDE-data.md#settings) |
-| 6 | 规划大电源 | `planning.fanout.plan <板>` | `fan.toml`、`geo.json` | `fan_plan.toml`、`.txt`、`.png`；退出 0（每路都有出路）才往下 | [GUIDE-data 3](GUIDE-data.md#power) |
-| 7 | 用户看规划 | — | `fan_plan.png`、`fan_plan.txt` | —（#204：人看过以后才开始扇出；看什么见 [GUIDE-data 3](GUIDE-data.md#plan-review)） | [GUIDE-data 3](GUIDE-data.md#power) |
-| 8 | 求解 | `planning.fanout.assign <板>` | `fan.toml`、`fan_plan.toml`、`geo.json` | `fan_assign.json`、`.txt`、`.log`、`.progress.log` | 第 7 节、第 6 节；[GUIDE-data 13](GUIDE-data.md#after) |
-| 9 | 画几何并自检 | `planning.fanout.geometry <板>` | `fan_assign.json` | `fan_geom.json`、`.txt`；几何发现 0 条 | [GUIDE-data 13](GUIDE-data.md#after) |
-| 10 | 写进板子、填充、DRC、扇出检查 | `build <板> route`（第 4 节；还没有走线组时用第 4 节的三条命令） | 产物 | 板文件、`out/route/drc.json`、`fanout_check.txt` | 第 7 节；[GUIDE-data 13](GUIDE-data.md#after) |
-| 11 | 球区的大电源铜皮（推荐） | 第 8 节 | 产物、`fan_plan.toml` | 副本上的铺铜区和报告 | 第 8 节 |
-| 12 | 交用户审查 | — | — | 审查清单（PROC-11，[模板](#review)） | — |
+| 6 | 规划大电源 | `build <板> fanout --upto plan`（`dump`、`plan`；没有 `[[bga.<ref>.supply]]` 时 `plan` 不跑） | `fan.toml`、`board.toml`、`geo.json` | `fan_plan.toml`、`.txt`、`.png`、`out/fanout/plan.log`；`plan` 退出 0（每路都有出路）才往下 | [GUIDE-data 3](GUIDE-data.md#power) |
+| 7 | 用户看规划 | — | `fan_plan.png`、`fan_plan.txt` | —（#204：人看过以后才开始求解；看什么见 [GUIDE-data 3](GUIDE-data.md#plan-review)） | [GUIDE-data 3](GUIDE-data.md#power) |
+| 8 | 求解 | `build <板> fanout`（从这里起跑到底；`assign`） | `fan.toml`、`board.toml`、`.kicad_pro`、`geo.json`、`fan_plan.toml` | `fan_assign.json`、`.txt`、`.log`、`.progress.log`（在 `fan.toml` 旁边）、`out/fanout/assign.log` | 第 7 节、第 6 节；[GUIDE-data 13](GUIDE-data.md#after) |
+| 9 | 画几何并自检 | 同上（`geometry`） | 同上，加 `fan_assign.json` | `fan_geom.json`、`.txt`、`out/fanout/geometry.log`；几何发现 0 条 | [GUIDE-data 13](GUIDE-data.md#after) |
+| 10 | 写进板子 | 同上（`draw`：去掉填充、拆掉 `fanout` 组的铜、重画一遍和产物比、写进板子、摆背面器件） | `fan.toml`、`board.toml`、`geo.json`、`fan_assign.json`、`fan_geom.json`、板文件 | 板文件、`out/fanout/draw.log`、`out/fanout/redraw/` | — |
+| 11 | 填充、DRC | 同上（`drc`：重新填充、存盘、DRC、再写一遍工程文件） | 板文件、工程和规则文件 | 板文件、`out/fanout/drc.json` | 第 7 节（硬错误） |
+| 12 | 扇出检查 | 同上（`check`） | `fan.toml`、`board.toml`、工程和规则文件、板文件、`place.toml`、`fan_plan.toml` | `out/fanout/fanout_check.txt`、`.json`；`out/fanout/summary.json` | 第 6 节检查项表 |
+| 13 | 球区的大电源铜皮（推荐） | 第 8 节 | 产物、`fan_plan.toml` | 副本上的铺铜区和报告 | 第 8 节 |
+| 14 | 交用户审查 | — | — | 审查清单（PROC-11，[模板](#review)） | — |
 
-第 4 步之前把 [GUIDE-data.md 末尾的清单](GUIDE-data.md#checklist)逐项填完；标“用户定”的项没有用户的答复不得开始第 6 步。
+第 4 步之前把 [GUIDE-data.md 末尾的清单](GUIDE-data.md#checklist)逐项填完；标“用户定”的项没有用户的答复不得开始第 6 步。有了走线组以后，扇出由 `build <板> route` 随走线组一起画（第 4 节）。
 
 在整块板里，扇出之后是其余器件的布局（跟着线头）、规则区外布线、等长；**大部分布线完成后再铺大面积铜皮**，那时才看得出剩多少空间。
 
 大电源的宽度分两次定：第 6 步只保底线（每路连得通，留得出厂商指南要求的总宽），铺大面积铜皮时再按剩余空间尽量铺宽，并按厂商指南的总宽验收。底线满足后，求解不再为大电源多占孔位。
 
-第 6 步不得省：走廊和孔位现在不占住，会被信号用掉，最后想铺也连不通。第 10 步画出来的铜皮面积不作验收，只看线、孔、焊盘、间距。（用户 2026-12-16）
+第 6 步不得省：走廊和孔位现在不占住，会被信号用掉，最后想铺也连不通。第 10、11 步画出来的铜皮面积不作验收，只看线、孔、焊盘、间距。（用户 2026-12-16）
 
 已知问题：第 10 步画垫块时，相邻电源的垫块会互相挖掉铜（[#253](https://github.com/immorcoding/PCB/issues/253)），铺铜阶段修。
 
 <a id="review"></a>
-第 12 步的审查清单（每项一行：结果、数字、产物里在哪；用户逐项勾）：
+第 14 步的审查清单（每项一行：结果、数字、产物里在哪；用户逐项勾）：
 1. 高优先级球、差分对全出（`assign` 的 `high-priority balls a / b`、`pair` 行）。
 2. 每个电源、地网络有自己过孔的球够数，比厂商要求少的逐个列出（产物 `own_via`）。
 3. 低优先级球全出、上界证明（`low-priority balls a / b (bound c, proven)`）。
@@ -154,46 +156,72 @@
 
 ## 4. 命令
 
-都带前缀 `python -m Tools.KiCadDesignTools.`，参数是板子目录，从仓库根目录跑。“KiCad 的 python”= `D:\KiCad\bin\python.exe`（带 pcbnew，不在 PATH 上）；“普通 Python”= 任一 Python ≥ 3.11。
+从仓库根目录跑：`python -m Tools.KiCadDesignTools.build <板> <步>`。调用的 Python 只要能导入这个包（任一 Python ≥ 3.11，或 KiCad 的 `D:\KiCad\bin\python.exe`）；每个子步用什么解释器由这一步自己挑（见下），子进程都经 `core.heavy`。
 
-| 步骤 | 命令 | Python | 产物 |
-|---|---|---|---|
-| 构建各步 | `build <板> <步>` | 普通 Python 或 KiCad 的；它起的工具都用 KiCad 的 python | `out/<步>/` |
-| 导出 | `planning.bga_dump <板>` | KiCad 的（pcbnew）；经 `core.heavy`：`python -c "from Tools.KiCadDesignTools.core import heavy; heavy.kicad_py('Tools.KiCadDesignTools.planning.bga_dump', '<板>')"` | `out/plan/geo.json` |
-| 大电源规划 | `planning.fanout.plan <板>` | 普通（纯 Python；`.png` 要 matplotlib，`--no-png` 不画） | `fan_plan.toml`、`.txt`、`.png` |
-| 求解 | `planning.fanout.assign <板>` | 普通；求解 worker 要 numpy + scipy：`PCB_SOLVER_PY`，否则本 Python（有 scipy 时），否则 PATH 上的 `python`；worker 经 `core.heavy` 起 | `fan_assign.json`、`.txt`、`.log`、`.progress.log` |
-| 画几何并自检 | `planning.fanout.geometry <板>` | 普通（纯 Python） | `fan_geom.json`、`.txt` |
-| 写进板子、填充、DRC、检查 | `build <板> route` | 见“构建各步” | 板文件、`out/route/` |
-| 只画扇出 | `planning.fanout.draw <板> --check <目录>` | KiCad 的，经 `core.heavy.kicad_py` | 板文件 |
-| 只查扇出 | `planning.fanout.check <板> --json <文件> --txt <文件>` | KiCad 的，经 `core.heavy.kicad_py` | 检查报告 |
+<a id="fanout-step"></a>
+**`build <板> fanout`：扇出阶段**（issue 276，`build.py` 的 `step_fanout` / `FanStage`；README 的 “Since 2026-12-20 (issue 276)” 一段；K362）。给还没有 `[[route.group]]` 的板子用。
 
-`assign` 的选项：`--fan FILE`（别的数据文件）、`--out DIR`、`--time S`（覆盖 `[solve] time`）、`--share never|auto|always`（覆盖 `[share] mode`）、`--capacity`（只数能出几个球）。
+| 子步 | 做什么 | 解释器 | 输入（判过期用） | 产物 | 日志 |
+|---|---|---|---|---|---|
+| `dump` | `planning.bga_dump` 导出几何 | KiCad 的 python | `board.toml`、`place.toml`（和核心块的）、工程和规则文件、sch 一步的网表；**不含板文件** | `geo.json` | `out/fanout/dump.log` |
+| `plan` | `planning.fanout.plan`，只在有 `[[bga.<ref>.supply]]` 时 | 求解的 Python | `fan.toml`、`board.toml`、`geo.json` | `fan_plan.toml`（和 `.txt`、`.png`） | `out/fanout/plan.log` |
+| `assign` | `planning.fanout.assign` | 求解的 Python | `fan.toml`、`board.toml`、`.kicad_pro`、`geo.json`、`fan_plan.toml`（`plan = "file"` 时） | `fan_assign.json`（和 `.txt`、`.log`、`.progress.log`） | `out/fanout/assign.log` |
+| `geometry` | `planning.fanout.geometry` | 求解的 Python | 同 `assign`，加 `fan_assign.json` | `fan_geom.json`（和 `.txt`） | `out/fanout/geometry.log` |
+| `draw` | 去掉填充、拆掉 `fanout` 组的铜，`planning.fanout.draw --check`（先重画一遍和产物逐字节比，不同就停，退出 3；再写进板子，背面器件在这里摆） | KiCad 的 python | `fan.toml`、`board.toml`、`geo.json`、`fan_assign.json`、`fan_geom.json`、板文件 | 板文件 | `out/fanout/draw.log`、`out/fanout/redraw/` |
+| `drc` | 重新填充、存盘、DRC（和 route 一步同样的参数），再写一遍工程文件 | kicad-cli | 板文件、工程和规则文件 | `out/fanout/drc.json` | 同左 |
+| `check` | `planning.fanout.check` | KiCad 的 python | `fan.toml`、`board.toml`、工程和规则文件、板文件、`place.toml`、`fan_plan.toml` | `out/fanout/fanout_check.json` | `out/fanout/fanout_check.txt` |
 
-**`build <板> route` 做什么**（`build.py` 的 `step_route`）：拆掉每个 `[[route.group]]` 和扇出的组（`fanout`）的铜，再删掉不属于任何组的铜（`[route] orphans`，缺省 true，列在 `out/route/orphans.txt`）→ 摆件（`place.toml`）→ 铺铜草图 → 画扇出（有 `fan_geom.json` 时：先从 `fan_assign.json` 重画一遍和产物逐字节比，不同就停；再写进板子，背面器件在这里摆上）→ 按次序重建每个 `[[route.group]]` → 长度规则 → **重新填充并存盘、DRC**（写 `out/route/drc.json`）→ 量铜、碎铜、扇出检查（有 `fan.toml` 时，`out/route/fanout_check.txt` / `.json`）→ 图、摆件检查、走线表。扇出阶段的板子上只有扇出这一组铜；扇出的组不在 `[[route.group]]` 里写，这一步自己画。
+“求解的 Python”= `PCB_SOLVER_PY`，否则调用的解释器（有 scipy 时），否则 PATH 上的 `python`（要 numpy、scipy；`.png` 要 matplotlib）。`fan_*` 产物写在 `fan.toml` 旁边，其余都在 `out/fanout/`。
 
-这一步的预检（`build.py` 的 `NEEDS["route"]`）要 `board.toml` 里有：`[[route.group]]` **至少一条**、`[route.table] bus`、`[copper] sketch`（文件要在）、`skip_areas`、`pour_check`、`[copper.slots] ref_layers`、`[power] ground`；缺了退出 2，原文 `step route: missing board.toml [route] group`（逐项列出）。扇出阶段还没有走线组，所以预检不过；那时用下面三条命令代替（RK3568 的版本 F 就是这样做的，板子分支 `review/stage4o/README.md`），都经 `core.heavy`：
-1. 画：`heavy.kicad_py('Tools.KiCadDesignTools.planning.fanout.draw', '<板>', '--check', '<板>/out/route/fanout')`；
-2. 填充并存盘、DRC：`heavy.kicad_cli('pcb', 'drc', '--refill-zones', '--save-board', '--severity-all', '--units', 'mm', '--format', 'json', '-o', '<板>/out/route/drc.json', '<板文件>')`（和 route 一步用的参数相同）；
-3. 查：`heavy.kicad_py('Tools.KiCadDesignTools.planning.fanout.check', '<板>', '--json', '<板>/out/route/fanout_check.json', '--txt', '<板>/out/route/fanout_check.txt')`。
-有了第一个走线组以后只用 `build <板> route`。
+**只跑过期的**：一个子步在这些时候跑——没有产物；上次没跑完；或某个输入比它的产物新**且内容和它上次读到的不同**（`out/fanout/state.json` 记着每个输入的 sha256；没有这个记录时只看时间）。别的情况它说 `== <子步>: up to date (…)` 和为什么。这一步自己写的文件（`draw`、`drc` 写板文件，`drc` 之后写工程文件）记在写它的子步和它之前的子步名下，所以不会让求解过期；之后的子步照样看到变化。`dump` 不拿板文件当输入（画上扇出以后板子就不是求解时的样子）：在 KiCad 里手改了板子，用 `--from dump`。
 
-退出码：
+**选项**：
+- `--upto <子步>`：跑到这个子步为止（仍只跑过期的）。`--upto plan` 用来在求解前把规划给用户看（#204）。
+- `--only <子步>`：只跑这一个，过期不过期都跑（不能和 `--from` / `--upto` 同用）。
+- `--from <子步>`（可加 `--upto`）：从这个子步跑起，范围里的都跑。
+- `--force`：范围里的每个子步都跑。
+- `--dry-run`：只打印每一步的判断（跑 / up to date / 为什么）和命令，什么都不写。
+- `--no-wait`：拿不到 `core.heavy` 的名额就退出 75，不排队。
+
+**断了以后**（硬复位、关窗口）：再跑一次同样的命令就接着做：做完的子步 up to date，没做完的重跑；写板的子步做到一半断了，记录里有 `writing`，再起来时把板上现状当作那一步自己写的，那一步重跑（`== the last run was broken off in <子步> …`）。
+
+**输出和退出码**：每个子步一行 `== <子步>: runs (…)` / `up to date (…)` / `not run: …`，接着它的几行输出；最后是总结：
+
+```
+fanout step: <秒> s; dump … s exit 0, plan … s exit 0, assign … s exit 0, …; exit N (<子步>, the first sub-step that failed)
+U1: balls a / b out (high …, low …), pairs x / y, back-side parts p / q placed, own_via <网络> have / need met|(k short), …, geometry findings n
+DRC: hard types …; others …; unconnected N (apart); fan-out check: holds | N failures (<项> n, …)
+```
+
+同样的数在 `out/fanout/summary.json`。退出码是**第一个不过的子步的码**（全过才是 0；up to date 的子步按它上次记下的码算）。子步以裁决退出（`plan` 1、`assign` 1 / 3、`geometry` 1、`drc` 1 = 有硬错误类、`check` 1）时产物照写，后面的子步照跑；没跑完的子步（别的码）挡住需要它产物的后面的子步（`== <子步>: not run: … did not run through`），下次重跑。`drc` 的硬错误类按第 7 节的口径：`silk_over_copper`、`silk_overlap`、`skew_out_of_range`、`track_dangling`、`via_dangling` 以外的每一类（`build.py` 的 `DRC_SOFT`），未连接另列。
+
+预检：要有 `fan.toml`（板子目录或核心块 `core/` 里）、`place.toml [rule_areas]`、和它一致的规则文件（不一致就先跑 `project`）；不要 `[[route.group]]`。
+
+例（演示板，K362，2026-12-20）：一遍 86 s；U1 20 / 20 球、背面器件 6 / 6、`own_via` 都满足；第二遍全部 up to date，2 s。退出 1，第一个不过的是 `drc`：硬错误类 `clearance`、`solder_mask_bridge`、`track_width`、`length_out_of_range`，扇出检查不过 `pad_block`、`reserve`。演示板是一块已经走过线的板子的数据，不是这个工具服务的情形（[前提](#premise)）：碰到这样的板子，总结就是这个样子。
+
+子步也可以单独调它的工具（`python -m Tools.KiCadDesignTools.planning.fanout.<…>`，README 的工具表列着），只在排查时用。
+
+**`build <板> route`：有走线组的板子**（`step_route`）：拆掉每个 `[[route.group]]` 和 `fanout` 组的铜，再删掉不属于任何组的铜（`[route] orphans`，缺省 true，列在 `out/route/orphans.txt`）→ 摆件 → 铺铜草图 → 画扇出（同 `draw` 子步）→ 按次序重建每个 `[[route.group]]` → 长度规则 → 重新填充并存盘、DRC（`out/route/drc.json`）→ 量铜、碎铜、扇出检查（`out/route/fanout_check.txt`）→ 图、摆件检查、走线表。它的预检要 `[[route.group]]` 至少一条（缺了 `step route: missing board.toml [route] group`），扇出阶段的板子用 `fanout`。最后一行 `route step: … fanout_check exit N …`，子步的裁决码不让它停。
+
+`assign` 的选项（单独调时）：`--fan FILE`（别的数据文件）、`--out DIR`、`--time S`（覆盖 `[solve] time`）、`--share never|auto|always`（覆盖 `[share] mode`）、`--capacity`（只数能出几个球）。
+
+各工具的退出码（`fanout` 的子步就是这些码）：
 - `assign`：0 全部出来；1 有东西没做到（有球没出来、电源球没过孔、某个网络有自己过孔的球少于 `own_via` / `ratio` 要的数、必保小电源没到档宽、差分对不成对；产物照写）；2 数据有问题；3 产物自查不过（`  CHECK …` 行）。
 - `geometry`：0 干净；1 有漏画或有问题；2 数据有问题。
 - `plan`：0 每路都有出路；1 有一路没有（列出）；2 数据有问题。
 - `draw`：0 写了；2 数据（没有产物、板上不是这颗件、KiCad 开着）；3 `--check` 时产物不是几何一步给的。
 - `fanout.check`：0 成立；1 有不过项；2 数据有问题。
-- `build <板> route`：各子步的裁决码（扇出检查等）不让这一步停，最后一行 `route step: … fanout_check exit N …` 给出；子步失败才停。
 - 器件没摆上**不影响** `assign` 的退出码，要看产物 `capacitors.not`。
 
 输出在哪里：
-- `assign` 的标准输出：每颗 BGA 一行 `U1: N / M out (…), vias …, shared …, no via …; solve …, … s`，再有 `  high-priority balls … (bound …); low-priority balls … (bound …, proven|not proven; …)`、每个平面网络一行 `  <网络>: N balls, M with a via of their own (at least K[, J short]), V vias, …`、小电源网络差了时 `  <网络>: … at least K: J short (…)`、`  fill <net>: N vias added (a -> b), …`、`  pair …: …`、`  left: …`、`  CHECK …`。
+- `assign` 的输出（`fanout` 里在 `out/fanout/assign.log`，也打在屏幕上）：每颗 BGA 一行 `U1: N / M out (…), vias …, shared …, no via …; solve …, … s`，再有 `  high-priority balls … (bound …); low-priority balls … (bound …, proven|not proven; …)`、每个平面网络一行 `  <网络>: N balls, M with a via of their own (at least K[, J short]), V vias, …`、小电源网络差了时 `  <网络>: … at least K: J short (…)`、`  fill <net>: N vias added (a -> b), …`、`  pair …: …`、`  left: …`、`  CHECK …`。
 - 进度行和跟踪行写在 worker 的 stderr；`assign` 把它们写进产物旁的 `fan_assign.progress.log`（成功、失败都写）。本说明里引用的进度行原文是给读这个文件时对照用的，判断时先看产物字段。
 
 <a id="concurrency"></a>
-**同时跑几个**：两层规矩不同，照实际行为用（[#260](https://github.com/immorcoding/PCB/issues/260) 是让它们可设置的票，已开、搁置）：
-- `core.heavy`（`assign` 的 worker、`kicad_py`、`kicad_cli`）：全机最多 3 个同时跑（`SLOTS`），每个 4 个逻辑核、低于正常优先级；名额满了**排队**，最多等 `WAIT` = 3600 s（`PCB_HEAVY_WAIT`），到时退出 75（`no heavy lock after …`，什么都没跑）。
-- 构建入口 `build`：先拿 `core.heavy` 的名额（同样排队，`--no-wait` 时立刻退出 75），拿到以后只要机器上有任何 `kicad-cli.exe` 在跑（别的名额的也算），**立刻退出 2、不排队**：`a KiCad process is running already (…): one at a time`。所以别的任务正在跑 KiCad 时，构建的一步起不来，要等它结束再起。
+**同时跑几个**（[#260](https://github.com/immorcoding/PCB/issues/260) 是让这些可设置的票，已开、搁置）：
+- `core.heavy`（所有 KiCad 和求解的子进程）：全机最多 3 个同时跑（`SLOTS`），每个 4 个逻辑核、低于正常优先级；名额满了**排队**，最多等 `WAIT` = 3600 s（`PCB_HEAVY_WAIT`），到时退出 75（`no heavy lock after …`，什么都没跑）。
+- `build <板> fanout`：拿一个名额，排队，和 `core.heavy` 一样；别的任务的 `kicad-cli` 在跑也不停。
+- 其余构建步骤（`route` 等）：拿到名额以后只要机器上有任何 `kicad-cli.exe` 在跑，**立刻退出 2、不排队**：`a KiCad process is running already (…): one at a time`。要等那个进程结束再起。
 
 <a id="reference-settings"></a>
 ## 5. 参考设置
@@ -234,14 +262,14 @@ corner_rows = false
 
 “新板子”= RK3568 副本以外的任何板子。都在副本上做。
 
-1. 准备数据（第 2 节的第 1–7 步，逐项按 [GUIDE-data.md](GUIDE-data.md)），跑 `planning.fanout.plan`。规划工具自己放开不影响任何一路电源宽度的预留孔位（#261），`fan_plan.toml` 不手改。
+1. 准备数据（第 2 节的第 1–7 步，逐项按 [GUIDE-data.md](GUIDE-data.md)）：`build <板> fanout --only dump` 导出几何，写好 `fan.toml` 以后 `build <板> fanout --upto plan` 规划，把 `fan_plan.txt` / `.png` 给用户看。规划工具自己放开不影响任何一路电源宽度的预留孔位（#261），`fan_plan.toml` 不手改。
 2. 把上面的块抄进 `fan.toml`：`limit = "seconds"`，不写 `node_rate`；没有大电源就不写 `plan`。
 3. 没有背面器件的板子：参考设置没有在这种板子上验证过。`small_first = "lanes"` 在没有 `[[cap]]` 器件时不给尽量档小电源铺线带（夹具 fanout_small，`CLEANUP-259.md` Batch 2 first try）；#188 的小电源一级（`small_first = true` 等）是给这种板子留的做法，没在实板上量过。照抄前先带着这两条问用户。
 4. 大板子先做计时试跑（[拆分判断](GUIDE-keys.md#split)）。
-5. 跑 `assign`、`geometry`，按第 7 节的顺序看结果。另外读这几处，判断结果是否可能随机器负载变：
+5. `build <板> fanout` 跑完其余子步（中途断了，同一条命令接着做），看最后三行总结，再按第 7 节的顺序看结果。另外读这几处，判断结果是否可能随机器负载变：
    - `fan_assign.txt` 的 `三级求解（[solve] levels = "three"）：` 段（键已删，报告仍印这个标题），每级一行 `… s，N 次求解（K 次撞时限），最大模型 V 变量 / C 约束`；K > 0 的级可能不可重复；
    - 产物 `bga.<ref>.levels`（每级 `at_limit`、`largest`）；
-   - 标准输出 `low-priority balls a / b (bound c, proven|not proven; …)`。
+   - `out/fanout/assign.log` 里的 `low-priority balls a / b (bound c, proven|not proven; …)`。
 6. K 都是 0：没有求解撞时限，留在 `"seconds"`。各步的总预算（如 `route_time`、退让）仍读墙钟：产物 `route_cut` 非空、或 `capacitors.not` 里有 `why` 为 `"time"` 时，那一步也可能随负载变。
 7. K > 0 且需要可重复：现在没有办法。`"nodes"` 要有本板、本机量的速率，而标定工具还没有（[#262](https://github.com/immorcoding/PCB/issues/262)）。继续用 `"seconds"`，在报告里写明哪一级撞了时限。不得写 `limit = "nodes"` 去借 RK3568 的表（不写 `node_rate` 就是借它）：速率 0 的类在别的板子上整类不解，器件可能一颗都不摆（[速率表](GUIDE-keys.md#rate-table)）。
 8. 若已经写了 `"nodes"` 而出现第 6 节“器件为 0 或明显偏少”那一行的现象，改回 `"seconds"` 重跑。
@@ -250,7 +278,7 @@ corner_rows = false
 
 ## 6. 现象 → 键
 
-先确认是不是在副本上、参考设置是否整块抄了（第 5 节），再查下表。“先查”一栏的链接指到 [GUIDE-keys.md](GUIDE-keys.md) 的小节。
+先确认是不是在副本上、参考设置是否整块抄了（第 5 节），再查下表。表里引的 `assign` 输出行（`high-priority balls …`、`low-priority balls …`、`  CHECK …`、`  <网络>: …`）在 `out/fanout/assign.log`，`geometry` 的在 `out/fanout/geometry.log`；进度行在 `fan.toml` 旁边的 `fan_assign.progress.log`；DRC 在 `out/fanout/drc.json`；要重跑某一段用 `--from <子步>`。“先查”一栏的链接指到 [GUIDE-keys.md](GUIDE-keys.md) 的小节。
 
 | 现象 | 判据（原文或字段） | 先查 | 依据 |
 |---|---|---|---|
@@ -258,8 +286,11 @@ corner_rows = false
 | 写了删掉的键 | `assign` 退出 2，`fan.toml: <路径>: key(s) or value(s) of an old way, gone (issue 259; take them out): [solve] levels: …` | 删掉那一行（[对照表](GUIDE-records.md#gone)） | `data.GONE` |
 | 写错键名 | `fan.toml: <路径>: [solve] unknown key(s) [...]` | 对照 [GUIDE-keys.md](GUIDE-keys.md) | `data.load` |
 | `ratio` 除不尽 | `… ratio = … asks each net for balls / ratio balls …; for N of its nets that is not a whole number, and the tool does not round it` | 改写 `own_via`，报错里给了每个网络的两个整数 | #267 |
-| 构建一步起不来 | `a KiCad process is running already (…): one at a time`（退出 2） | 不是数据：等那个 KiCad 进程结束再起（[同时跑几个](#concurrency)） | `build.py` |
-| route 一步缺走线组 | `step route: missing board.toml [route] group` | 扇出阶段还没有走线组：用第 4 节的三条命令 | `build.py` NEEDS |
+| 构建一步起不来（`fanout` 以外的步骤） | `a KiCad process is running already (…): one at a time`（退出 2） | 不是数据：等那个 KiCad 进程结束再起；`fanout` 不会这样，它排队（[同时跑几个](#concurrency)） | `build.py`、#260 |
+| route 一步缺走线组 | `step route: missing board.toml [route] group` | 扇出阶段的板子用 `build <板> fanout` | `build.py` NEEDS |
+| `fanout` 预检不过 | `step fanout: missing …`：没有 `fan.toml`、`place.toml [rule_areas]`，或 `a rule file in step with place.toml [rule_areas]: …` | 先写 `fan.toml`；规则文件不一致就跑 `build <板> project` | `build.py` |
+| 某个子步没跑 | `== <子步>: not run: <前面的子步> did not run through` | 先看那个前面的子步的日志（`out/fanout/<子步>.log`），修好以后同一条命令重跑 | `FanStage` |
+| 改了东西却说 up to date | `== <子步>: up to date (… newer but with the content it read)` 或板子是在 KiCad 里手改的 | 内容没变就不重跑；手改了板子用 `--from dump`；想全部重跑用 `--force` | K362 |
 | **结果不对或不可重复** | | | |
 | 器件为 0 或明显偏少，摆位的求解很快结束 | `capacitors.not` 里 `why` 为 `"time"`、`text` 为 `a free position was left (the placing model stopped at its limit)`；`fan_assign.log` 里求解步 `"status": 1`、`"seconds": 0.0`、没有 `objective`，或 `"message": "node limit 0"` | [`limit`](GUIDE-keys.md#key-limit) 改 `"seconds"`；[速率表](GUIDE-keys.md#rate-table)（0 = 不解） | `CLEANUP-259.md` Batch 1b |
 | 两次运行结果不同 | `limit = "seconds"` 且三级求解行 `（K 次撞时限）` 的 K > 0（产物 `levels.<n>.at_limit`）；`limit = "nodes"` 时产物 `limit.safety` 非空 | [`limit`](GUIDE-keys.md#key-limit)；第 5.1 节第 7 步；机器是否被别的作业占着 | K339 |
@@ -292,7 +323,7 @@ corner_rows = false
 | 相邻垫块互相挖铜 | 板上检查 | 不是键 | #253 |
 
 <a id="check-items"></a>
-扇出检查（`planning.fanout.check`，route 一步的 `fanout_check.txt`，每项一行 `[项] 标题：无 | N 处`，下面逐条列出位置）。检查读板上的铜，和求解无关；画的一步写的是产物，所以一项不过多半是板上的铜和产物不一样（别的走线组、手改、旧的画）或产物本身就差了。
+扇出检查（`check` 子步，`out/fanout/fanout_check.txt`；有走线组的板子是 `out/route/fanout_check.txt`；每项一行 `[项] 标题：无 | N 处`，下面逐条列出位置）。检查读板上的铜，和求解无关；画的一步写的是产物，所以一项不过多半是板上的铜和产物不一样（别的走线组、手改、旧的画）或产物本身就差了。
 
 | 项 | 意思 | 常见原因 | 怎么办 |
 |---|---|---|---|
@@ -300,8 +331,8 @@ corner_rows = false
 | `no_via` | 地或电源的球从焊盘顺着铜到不了过孔（有 `reach` 时数连线步数） | 产物里没过孔（`no via`）；连线被拆 | 看产物 `no_via`、`own_via.lacking` |
 | `pair` | 差分对不同层、不同边、线头隔得远、中间夹着别的、单独走超过 `[pairs] uncoupled` | 产物就拆开了（差分对记录 `fail`）；`uncoupled` 太小 | 看产物的差分对记录；`uncoupled` 按官方板量 |
 | `capacity` | 一条通道里的线比它的容量多 | 规则区内有不是扇出画的铜（别的组、手画） | 找那条通道里多出来的线 |
-| `hole_track` | 过孔的孔离别的网络的线近于孔到铜 | 别的组的线进了规则区；规则值改了而 `geo.json` 没重新导出 | 重导出后重跑；不是扇出的线就挪那条线 |
-| `exception` | `fanout_shared_via*` / `fanout_lattice*` 组里有不该有的东西 | 手改了画的一步写的 KiCad 组 | 重画（route 一步） |
+| `hole_track` | 过孔的孔离别的网络的线近于孔到铜 | 别的组的线进了规则区；规则值改了而 `geo.json` 没重新导出 | `build <板> fanout`（规则文件改了，`dump` 过期会重跑）；不是扇出的线就挪那条线 |
+| `exception` | `fanout_shared_via*` / `fanout_lattice*` 组里有不该有的东西 | 手改了画的一步写的 KiCad 组 | 重画：`build <板> fanout --from draw` |
 | `corner` | 同一平面网络的两条线在焊盘和过孔外交叉或成 90° 以内 | 手画的连线；画的一步的缺陷 | 不是数据：重画后还在就记成工具问题 |
 | `steps` | 一根线的线宽变了不止一次 | 几何一步的缺陷，或手改 | 同上 |
 | `own_via` | 有自己过孔的球不够 | 产物就差了（`assign` 退出 1）；板上少了过孔 | 见第 6 节“有自己过孔的球不够” |
@@ -310,8 +341,8 @@ corner_rows = false
 | `reserve` | 留给背面垫块的矩形里有别的网络的过孔 | 规划留的位置被别的网络的过孔占了（演示板试跑：+3V3 的两个矩形里各一个 GND 过孔）；原因没有查过 | 看那个过孔是哪一步放的（产物 `fill`、`own_via`、第 3 级的 `room.at`）；记下来报告 |
 | `plan_only`、`plan` | （`unconnected = "low"` 时）板上的铜和只规划的球的计划冲突 | 别的组的铜进了计划的孔位或路径 | 挪那段铜，或让这些球有网络 |
 | `lattice` | `mesh = "lattice"` 的网络有正交的球到球线或断头 | 手改；画的一步的缺陷 | 重画 |
-| `caps` | 背面电容的焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近、外框相交 | 器件画后被挪；摆件一步摆了它（`place.toml` 里有它） | 从 `place.toml [parts]` 去掉，重跑 route |
-| `fill` | 补的过孔板上没有、离别的铜太近、在器件外框里，或板上留着不是这次的过孔（`stale`） | 板子在旧的产物上画过 | 重跑 route（它先拆再画） |
+| `caps` | 背面电容的焊盘没接过孔、外框里有别的网络的线或过孔、离别的铜太近、外框相交 | 器件画后被挪；摆件一步摆了它（`place.toml` 里有它） | 从 `place.toml [parts]` 去掉，`build <板> fanout --from draw` |
+| `fill` | 补的过孔板上没有、离别的铜太近、在器件外框里，或板上留着不是这次的过孔（`stale`） | 板子在旧的产物上画过 | `build <板> fanout --from draw`（它先拆再画） |
 | `neck` | 电源块里有过孔到球区边的最宽通路不到 `neck`，或块里有别的网络的线 | 别的组的线进了块；产物就窄（`power[].least`） | 看产物 `power`；不是扇出的线就挪 |
 | `pad_block` | 垫块里有别的网络的线或焊盘；一路垫块分成了不该分的几块 | RK3568 每次都有一处（VDD_LOGIC 在 L6 上 2 块，#248） | 记下；#248 修之前接受，报告里列出 |
 | `courtyard` | 两颗背面器件的外框重叠或相接，或焊盘近于 `part_gap` | 器件画后被挪；`part_gap` 和板厂能力不符 | 查那两颗 |
@@ -329,10 +360,10 @@ corner_rows = false
 4. 器件：全部摆上；没摆上的，`capacitors.not` 列出原因和挡它的东西。
 5. `geometry` 自检 0 条。几何发现只管规则区内：0 条不说明线头外面没有冲突。
 6. 小电源 0.2 占比（`fan_geom.json` 的 `bga.<ref>.practice.small_first.all.at_02`，报告里 `0.2 及以上 …%`）：目标 83 % 左右（K348）；和前几条冲突时它让步。`small_line.thin` 里 `class` 为 `"A"` 的段应为空。没有小电源的板子：不适用，审查清单里写“不适用”。
-7. 写进板子（`build <板> route`，它会重新填充并存盘再跑 DRC，报告在 `out/route/drc.json`），硬错误为 0，扇出检查成立（第 6 节检查项表）。每次阶段合并前都做。
+7. 写进板子、填充、DRC、检查（`fanout` 的 `draw`、`drc`、`check` 子步；总结的 `DRC: hard types …; fan-out check: …` 一行，详细在 `out/fanout/drc.json`、`fanout_check.txt`）：硬错误为 0，扇出检查成立（第 6 节检查项表）。每次阶段合并前都做。
 
 <a id="hard-errors"></a>
-**硬错误**（用户 2026-12-20 确认的口径，来自 RK3568 的扇出评审，板子分支 `review/stage4o/counts.md`）：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range`（还没走线的等长组）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。
+**硬错误**（用户 2026-12-20 确认的口径，来自 RK3568 的扇出评审，板子分支 `review/stage4o/counts.md`）：扇出阶段**预期会有**的类是 `silk_over_copper`、`silk_overlap`、`skew_out_of_range`（还没走线的等长组）、`track_dangling`、`via_dangling`（线头和过孔还没接东西），和未连接（`unconnected_items`：器件之间、没接平面的地孔）；**其余每一类都算硬错误**，例如 `clearance`、`shorting_items`、`tracks_crossing`、`hole_clearance`、`track_width`、`courtyards_overlap`、`solder_mask_bridge`、`isolated_copper`、`starved_thermal`。`own_via = "all"` 配 `fill` 会让很多别的网络的过孔穿过内层电源平面，出 `isolated_copper`（见第 6 节），判之前先确认原因。`build <板> fanout` 的 `drc` 子步按这个口径判（`build.py` 的 `DRC_SOFT`），有硬错误类时它退出 1。**待和用户确认**：`length_out_of_range` 现在算硬错误类，但它和 `skew_out_of_range` 一样来自还没走线的线上的长度规则，扇出阶段也许应算预期内。
 
 注意：
 - KiCad 每类最多列 199 条，看到 199 要当成“至少 199”。
@@ -358,9 +389,9 @@ corner_rows = false
 
 1. 文字规划（PWR-7）：每个多边形的顶点，要连的本网络过孔和球，里面的别的网络过孔。
 2. `copper.cu_sketch check <草图>`，再加 `--board <板>`：0 错误。
-3. 在副本上重新填充 + DRC（同第 4 节第 2 条命令），记下“之前”。
+3. 在副本上重新填充 + DRC（`build <副本> fanout --only drc`，报告 `out/fanout/drc.json`），记下“之前”。
 4. `copper.cu_sketch apply <草图> <板>`：写成铺铜区。它清掉板上**所有**铺铜区的填充（垫块的也清），必须接着重新填充。
-5. 重新填充 + DRC，按类和“之前”比。
+5. 重新填充 + DRC（同上），按类和“之前”比。
 6. `copper.cu_sketch measure <板> --drc <DRC json> --json <out>`：每个铺铜区的填充面积、块数、碎片、最窄连接。
 7. 图：`views.copper_view`（画填充）。`views.layer_view` 不画填充。
 
