@@ -124,6 +124,27 @@ def main():
     P.solve["unknown"] = unk
     B._unit_keep, B._unit_coupled = None, []
     model.PLANE_NEED_LIST = True
+    # issue 275: the all-out count's fewest-moved solve is the back-off's only: level 3's own strict count (stage
+    # "level 3", a back-off list there) asks none and keeps its own moved vias as the list
+    P.solve["plane_move"] = "all"
+    asked = {}
+
+    def count_mm(*a, **k):
+        fx = a[7] if len(a) > 7 else k.get("fixed")
+        if fx is not None and fx.get("min_move"):
+            asked[stage_] += 1
+        return o_assign(*a, **k)
+    for stage_ in ("level 3", "back-off"):
+        asked[stage_] = 0
+        B._plane_moved, B._plane_full, B._low_stats = set(out["moved"]), False, []
+        model.assign = count_mm
+        try:
+            got = model._low_count(P, B, 1, 60.0, set(SITES), None, raw, [], stage=stage_)
+        finally:
+            model.assign = o_assign
+        st_ = (B._low_stats or [{}])[-1].get("moved") or {}
+        out.setdefault("min_move", {})[stage_] = {"asked": asked[stage_], "out": sorted(got or []), "solved": st_.get("solved"),
+                                                  "list": len(B._plane_moved or ()), "count": st_.get("count")}
     print(json.dumps(out, default=str))
 
 
