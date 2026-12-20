@@ -444,6 +444,12 @@ def wide_room(B, L, own, names, vias, closed=()):
         return None, None
 
     def room(a, b):
+        if L == B.pad_layer:                                 # issue 279: a must signal's unit on the pad layer: the
+            if a in vias or b in vias or (a, b) in closed:   # strip between two ball positions, its pads (as verify)
+                return 0
+            fl, width = B.flank(L, a, b)
+            st_ = data.stand_at(B, L, (a, b), vias)
+            return B.caps(L, width)[min(2, sum(1 for i, q in enumerate(fl) if q in B.at or st_[i]))]
         if (a, b) in closed or (a[0], a[1], 0) in vias or (b[0], b[1], 0) in vias:
             return 0
         fl, width = B.flank(L, a, b)
