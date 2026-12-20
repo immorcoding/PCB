@@ -1857,6 +1857,9 @@ def record(P, B, raw, got, ties, coupled, rec, kept, level2, n0=0, nf=0):
            "faults": [f for f in model.FAULTS[nf:] if f["bga"] == B.ref]}
     if B.tie_cands or B.diag_cands:
         out["ties"] = ties
+    if (getattr(P, "caps", None) or {}).get("more_vias") and getattr(B, "cap_fix", None):
+        out["more_vias"] = model.more_vias_of(B, raw)        # issue 272: the parts' more vias as _solve_bga gives them
+        # (the geometry draws them beside the lines; without them J12's windows were judged on 4.5 mm less thin)
     if B.pairs:
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(model.route, "why", {})
