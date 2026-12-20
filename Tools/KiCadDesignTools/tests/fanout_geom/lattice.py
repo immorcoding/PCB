@@ -30,7 +30,7 @@ from Tools.KiCadDesignTools.planning.fanout import geometry
 from Tools.KiCadDesignTools.tests.fanout_geom import prefs
 
 lead = prefs.lead
-PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nmesh = "lattice"\n%s'
+PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = "lattice"\n%s'
 BOARD2 = prefs.BOARD.replace('nets = ["VA"]', 'nets = ["VA", "VB"]')
 BLOCK = ["GND GND GND", "GND . GND", "GND GND GND"]
 BLOCK_VIAS = {"A1": {"via": {"site": [0, 0]}}, "A2": {"via": {"site": [2, 1]}}, "C3": {"via": {"site": [3, 3]}}}
@@ -113,8 +113,8 @@ def rk_folder(root, mode):
     f = os.path.join(base, "bga065_636ball_6layer_pairs")
     fan = open(os.path.join(f, "fan.toml"), encoding="utf-8").read()
     m = '"lattice"' if mode == "lattice" else "true"
-    extra = ('[[bga.U1.plane]]\nnets = ["GND"]\nper_via = 4\nmesh = %s\nlink = true\n%s\n'
-             '[[bga.U1.plane]]\nnets = ["VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "DDRPHY_VDDQ", "DDRPHY_VDDQL"]\nper_via = 2\n'
+    extra = ('[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nper_via = 4\nmesh = %s\nlink = true\n%s\n'
+             '[[bga.U1.plane]]\nnets = ["VDD_CPU", "VDD_LOGIC", "VDD_GPU", "VDD_NPU", "DDRPHY_VDDQ", "DDRPHY_VDDQL"]\nown_via = "all"\nper_via = 2\n'
              'mesh = %s\nlink = true\n%s\n') % (m, "thin = [0.127, 0.1016]\n" if mode == "lattice" else "", m,
                                                "thin = false\n" if mode == "lattice" else "")
     i = fan.index("[[group]]")

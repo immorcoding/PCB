@@ -88,7 +88,7 @@ def run(root, bad):
              "C2": lead("L1", [[1, 2], [1, 1], [1, 0]], "N")}
     for n, s in (("B1", (0, 1)), ("B2", (2, 1)), ("B3", (3, 1)), ("C1", (0, 3)), ("C3", (3, 2)), ("D1", (0, 4)), ("D2", (1, 4)), ("D3", (3, 4))):
         balls[n] = {"via": {"site": list(s)}}
-    d = folder(root, "mesh", MESH, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n', balls=balls)
+    d = folder(root, "mesh", MESH, bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\n', balls=balls)
     code, prod, _ = geometry.run(d, quiet=True)
     G = prod["bga"]["U1"]
     ties = sorted(t["ball"] for t in G["tracks"] if t["role"] == "tie")
@@ -101,7 +101,7 @@ def run(root, bad):
     # and of C3 (3, 2), D1 those of C1 (0, 3) and of D2 (1, 4) (each an orthogonal neighbour's, so the via's two
     # dog-bones meet at 90 degrees and are grouped as a shared via's, planning.fanout.draw); no via has its diagonal
     # neighbour's ball of GND beside it (the vias' opposite corners hold SX, a signal, or nothing)
-    d = folder(root, "mesh_via", MESH, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nper_via = 4\n', balls=balls)
+    d = folder(root, "mesh_via", MESH, bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\nper_via = 4\n', balls=balls)
     code, prod, _ = geometry.run(d, quiet=True)
     G = prod["bga"]["U1"]
     need("mesh to vias", (code, G["problems"], G["mesh"]["GND"], sorted((tuple(v["site"]), tuple(v["mesh"])) for v in G["vias"] if v.get("mesh"))),
@@ -448,7 +448,7 @@ def issue173(root, bad):
         if got != want:
             bad.append("issue 173 %s: %r, by hand %r" % (what, got, want))
     planned = lambda **k: dict({"via": None, "layer": None, "nodes": None, "exit": None}, **k)
-    plane = 'unconnected = "low"\n[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n'
+    plane = 'unconnected = "low"\n[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\n'
 
     def draw(name, rows, bga, balls, plan=True, top=""):
         d = folder(root, name, rows, top=top, bga=bga, balls=balls)
@@ -588,7 +588,7 @@ def issue171(root, bad):
     # mesh pass leaves A1 - B2 apart (per_via 1), and before issue 171 the links joined A1's pad to B2's via in one 45
     # degree step (1 piece; the check on the board: 2 balls on B2's via); now that link is not drawn: 2 pieces, apart
     # "per_via"
-    d = folder(root, "pervia171", ["GND VA VA", "VA GND VA", "VA VA VA"], bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\nlink = true\n',
+    d = folder(root, "pervia171", ["GND VA VA", "VA GND VA", "VA VA VA"], bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\nlink = true\n',
                balls={"A1": {"via": {"site": [0, 0]}}, "B2": {"via": {"site": [1, 1]}}})
     code, prod, _ = geometry.run(d, quiet=True)
     m = prod["bga"]["U1"]["mesh"]["GND"]
@@ -635,7 +635,7 @@ def issue169(root, bad):
         got = []
         for link in (False, True):
             d = folder(root, "link169_%s_%d" % (name, link), rows,
-                       bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n%s' % ("link = true\n" if link else ""), balls=balls)
+                       bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\n%s' % ("link = true\n" if link else ""), balls=balls)
             code, prod, _ = geometry.run(d, quiet=True)
             G = prod["bga"]["U1"]
             got.append((code, G["problems"], G["mesh"]["GND"]["pieces"], G["mesh"]["GND"].get("links"),
@@ -666,7 +666,7 @@ def issue167(root, bad):
         got[sp] = round(abs(G["stubs"]["B1"]["pos"][1] - G["stubs"]["C2"]["pos"][1]), 4)
         need("space %s (#69)" % sp, (code, [p["text"] for p in G["problems"]], got[sp]), (0, [], want))
     said.append("#69: no finding at any space, the ends %s" % ", ".join("%s %.4f" % kv for kv in got.items()))
-    d = folder(root, "diag68", DIAG68, bga='[[bga.U1.plane]]\nnets = ["GND"]\nmesh = true\n',
+    d = folder(root, "diag68", DIAG68, bga='[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = true\n',
                balls={"A3": lead("L1", [[2, 0]], "N"), "B3": lead("L1", [[3, 1]], "E")})
     code, prod, _ = geometry.run(d, quiet=True)
     G = prod["bga"]["U1"]

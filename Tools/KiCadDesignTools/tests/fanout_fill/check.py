@@ -42,7 +42,7 @@ ALL = ["GND GND GND GND"] * 4
 TRACK = ["GND GND GND GND", "GND SX GND GND", "GND GND GND GND", "GND GND GND GND"]
 PLAN_ONLY = ["GND GND GND GND", "GND ~ GND GND", "GND GND ~ GND", "GND GND GND GND"]
 PART = ["GND GND GND GND", "GND GND GND GND", "GND GND VA GND", "GND GND GND GND"]
-PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\n%s'
+PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\n%s'
 INSIDE = sorted((i, j) for i in range(1, 4) for j in range(1, 4))
 
 

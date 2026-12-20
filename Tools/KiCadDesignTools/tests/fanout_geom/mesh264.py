@@ -57,7 +57,7 @@ ROWS = ["GND GND VA GND GND", "GND GND . GND GND", "GND GND . GND GND", "GND VB 
         "GND VB GND GND GND"]
 VIAS = {"A3": {"via": {"site": [2, 1]}}, "B2": {"via": {"site": [2, 1, 0]}}, "D4": {"via": {"site": [2, 2, 2]}},
         "D2": {"via": {"site": [2, 4]}}, "F2": {"via": {"site": [2, 5]}}, "E2": {"via": {"site": [2, 4, 0]}}}
-PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nmesh = "lattice"\nper_via = 4\nthin = [0.127, 0.1016]\nlink = true\n'
+PLANE = '[[bga.U1.plane]]\nnets = ["GND"]\nown_via = "all"\nmesh = "lattice"\nper_via = 4\nthin = [0.127, 0.1016]\nlink = true\n'
 BOARD = prefs.BOARD.replace('nets = ["VA"]', 'nets = ["VA", "VB"]')
 # the GND dog-bones by hand: ball -> (points, widths)
 BONES = {"B2": ([[-0.65, -0.975], [-0.325, -0.65], [0.0, -0.975]], [0.254, 0.254]),
