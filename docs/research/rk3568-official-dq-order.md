@@ -383,3 +383,33 @@ the second DRAM and all capacitors stand 1–3 mm outside the field.
 - Capacitors are assigned to the nearest DRAM box; on the clamshell boards the two parts of a pair share a box, so
   their capacitors are reported per pair.
 - NVR board and LPDDR3 template not run (as in §1).
+
+### 7.8 Decoupling loops: does a capacitor's via reach a ball? (2026-12-21)
+
+`loops.py` (helpers from `pairs_caps.py`): for each capacitor of §7.2 (VREF 1 nF parts included) and the SoC's
+VCC_DDR capacitors, on each pad: pad → nearest via along the pad's own copper (pad touching the via, or a track, with
+its length; "pour" when the pad has neither); then from that via along copper ≤ 1.0 mm to a ball of the same net on
+the DRAM (or SoC). If there is none, the via goes "to the plane". Loop = supply pad → via → ball plus ground pad → via
+→ ball, track lengths only, no via barrel; counted only where both ends reach a ball. No via-in-pad on any board.
+
+| board | DRAM (pair) | caps | supply side: reaches a ball / to plane (in middle columns) / pour | ground side: ball / plane (middle columns) / pour | loop length where both reach balls |
+|---|---|---|---|---|---|
+| EVB1 | U3300 | 19 | 9 / 2 (0) / 8 | 6 / 13 (2) / 0 | 1.13–1.61 mm (3 caps) |
+| EVB1 | U3301 | 17 | 11 / 0 / 6 | 6 / 11 (3) / 0 | 1.13–3.48 mm (3 caps) |
+| DDR3P416 | U3100 + U3102 | 18 | 1 / 7 (0) / 10 | 0 / 18 (0) / 0 | — |
+| DDR3P416 | U3101 + U3103 | 21 | 3 / 12 (0) / 6 | 1 / 20 (0) / 0 | 3.35 mm (1 cap) |
+| DDR3 ECC | U3200 + U3202 | 19 | 0 / 15 / 4 | 2 / 16 / 1 | — |
+| DDR3 ECC | U3201 + U3203 | 28 | 1 / 23 / 4 | 1 / 26 / 1 | — |
+| DDR3 ECC | U3204 + U3205 | 19 | 1 / 15 / 3 | 0 / 19 / 0 | — |
+| EVB1 | SoC VCC_DDR | 5 | 3 / 0 / 2 | 5 / 0 / 0 | 0.92 mm (3 caps) |
+| DDR3P416 | SoC VCC_DDR | 5 | 4 / 0 / 1 | 5 / 0 / 0 | 0.92–2.18 mm (4 caps) |
+| DDR3 ECC | SoC VCC_DDR | 5 | 3 / 0 / 2 | 5 / 0 / 0 | 0.92–1.32 mm (3 caps) |
+
+Readings: under EVB1's DRAMs the supply side usually shares a ball's own via (the capacitor pad touches it or a
+0.5–0.75 mm track leads to it, then the ball's 0.43–0.72 mm dog-bone), while the ground side mostly has its own via
+straight to the GND plane (13 of 19, 11 of 17; 2 and 3 of those vias stand in the empty middle columns). Only 3
+capacitors per DRAM have both ends on a ball's via (loop 1.1–3.5 mm of track). On the clamshell DDR3 templates the
+ring capacitors almost all go to the planes on both sides (supply pads often on a VCC_DDR pour), so the "loop" closes
+through the planes, not through a ball's via. At the SoC every VCC_DDR capacitor's ground pad shares a ground ball's
+via, and 3–4 of 5 supply pads share a VCC_DDR ball's via (loop 0.9–2.2 mm). "Pour" is inferred from a pad with no
+track or via; the pours themselves are not in the dump.
