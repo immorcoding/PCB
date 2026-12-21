@@ -874,6 +874,98 @@ def _pair_units(M, B, L, pairs, starts, gain, J, banned=frozenset(), lone=0.0, l
     return U
 
 
+WALL_STEPS = 2          # issue 294: a unit's run is a wall this many lattice steps from any node where it may form
+
+
+def _spos(M, var, xy):
+    """Issue 294: where the track a start variable stands for comes from (its pad, its via), for _unit_wall."""
+    if not hasattr(M, "spos"):
+        M.spos = {}
+    M.spos[var] = xy
+
+
+def _unit_wall(M, B, L, U, f, src, weight):
+    """Issue 294: a pair unit's run near where it forms is a wall (K372). The strips' capacities and K340 (_unit_nodes:
+    no other track at a lone way's node) let another track cross a unit where the unit runs on (the RK3568 copy's DRAM
+    B, L1: B8's track from [15, 7] north through [15, 6] to [15, 5], where DQS3's unit runs from [14, 6] east to the rim;
+    laid out they cross and the paths split the pair; with the side rows alone the solve ran a track beside the unit on
+    the inside of its turn at [15, 6] and out on the outside). For each pair unit, on the lattice points within
+    WALL_STEPS steps of a node where it may form (rim points left out) and the strips between them:
+      a strip the unit takes holds no other track (`others <= cap (1 - unit)`), so nothing runs beside it there;
+      where the unit runs straight through a point (west - east or north - south), what comes in from one side's strip
+      or starts there on that side (its pad or via on that side of the point: M.spos) leaves by that same strip
+      (`in - out + starts <= big (2 - unit on its two strips)`): no track crosses;
+      where it turns, nothing starts there on the inside of the turn (both strips there are the unit's).
+    No variable; the rows count against the unit's own flow (integral, one per pair). -> the number of rows."""
+    if not U or not U["mm"]:
+        return 0
+    E = set(B.edges(L))
+    key = lambda a, c: (min(a, c), max(a, c))
+    spos = getattr(M, "spos", {})
+    near = collections.defaultdict(list)                     # point -> the starts there, with where they come from
+    for (k, q), st in src.items():
+        for var, c in st:
+            if var in spos and c > 0:
+                near[q].append((k, var, c, spos[var]))
+    D = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    step = lambda n, d: (n[0] + d[0], n[1] + d[1])
+    rows = 0
+    for pq, mm in sorted(U["mm"].items()):
+        uk = unit_key(B.balls[pq[0]].cls, pq[0])
+        fu = f.get(uk)
+        if not fu:
+            continue
+        nodes, front = set(mm), set(mm)
+        for _ in range(WALL_STEPS):
+            front = {step(n, d) for n in front for d in D if key(n, step(n, d)) in E} - nodes
+            nodes |= front
+        others = lambda e: [(v, float(weight.get(k, 1.0))) for k, edges in f.items() if k != uk and e in edges for v in edges[e]]
+        for e in sorted({key(n, step(n, d)) for n in nodes for d in D} & set(fu)):
+            terms = others(e)
+            cap = float(M.ub[fu[e][0]])
+            if terms and cap > 0:                            # the unit's strip is its own
+                M.con(terms + [(v, cap) for v in fu[e]], -INF, cap)
+                rows += 1
+        for n in sorted(nodes):
+            if B.rim_sides(L, n):
+                continue
+            nx, ny = B.node_xy(L, n)
+            here = near.get(n, ())
+            for i, da in enumerate(D):
+                for db in D[i + 1:]:
+                    ea, eb = key(n, step(n, da)), key(n, step(n, db))
+                    if ea not in fu or eb not in fu:
+                        continue
+                    act = [(v, 1.0) for v in fu[ea] + fu[eb]]
+                    if da[0] + db[0] == 0 and da[1] + db[1] == 0:       # straight through: each side on its own
+                        for sd in ((0, -1), (0, 1)) if da[1] == 0 else ((-1, 0), (1, 0)):
+                            es = key(n, step(n, sd))
+                            terms, big = [], 0.0
+                            for k, edges in f.items():
+                                if k != uk and es in edges:
+                                    f1, f2 = edges[es]
+                                    fin, fout = (f1, f2) if es[1] == n else (f2, f1)
+                                    wk = float(weight.get(k, 1.0))
+                                    terms += [(fin, wk), (fout, -wk)]
+                                    big += M.ub[fin] * wk
+                            for k, var, c, (x, y) in here:
+                                if k != uk and (x - nx) * sd[0] + (y - ny) * sd[1] > 1e-9:
+                                    wk = float(weight.get(k, 1.0))
+                                    terms.append((var, c * wk))
+                                    big += M.ub[var] * c * wk
+                            if terms and 0 < big < INF:
+                                M.con(terms + [(v, big) for v, _ in act], -INF, 2.0 * big)
+                                rows += 1
+                    else:                                    # a turn: nothing starts inside it
+                        qx, qy = da[0] + db[0], da[1] + db[1]
+                        ins = [(var, c) for k, var, c, (x, y) in here if k != uk and (x - nx) * qx > 1e-9 and (y - ny) * qy > 1e-9]
+                        if ins:
+                            big = sum(M.ub[v] * c for v, c in ins)
+                            M.con(ins + [(v, big) for v, _ in act], -INF, 2.0 * big)
+                            rows += 1
+    return rows
+
+
 def _unit_nodes(M, B, L, U, f, src):
     """Issue 246 (K340; issue 259: always): the paths step's rule for a pair unit in a level's model. A pair
     track's lone way (its start node to the node where the unit forms: U["ap"]) is crossed by any other track that
@@ -3176,6 +3268,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             row = []
             for s in b.corners():
                 x = M.var(integer=n in sunit)                # issue 279: a unit starts whole at one corner
+                _spos(M, x, B.xy(b.c, b.r))                  # issue 294: which side of a unit's run it starts on
                 row.append((x, 1.0))
                 src[wide_key(b) if n in sunit else b.cls, s].append((x, 1.0))
             M.con(row + [(t[n], -1.0)] + ([(var, 1.0) for var, _ in U["ap"].get((n, None), [])] if U else []), 0.0, 0.0)
@@ -3206,6 +3299,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             uflow[pad] = {k: fpad[k] for k in keys if k in fpad}
             if nodes_on:                                      # issue 246 (K340): no track through a lone way's node
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, pad, U, fpad, src)
+            if fixed is None:                                 # issue 294: no track across a unit's run
+                M.wall_rows = getattr(M, "wall_rows", 0) + _unit_wall(M, B, pad, U, fpad, src, {**wts, **pwt})
             for n, terms in U["at"].items():
                 arrive[n] += terms
         elif pk:                                              # issue 279
@@ -3293,6 +3388,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 if blk and q in blk:                                 # issue 188: a small supply's node
                     continue
                 x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
+                _spos(M, x, B.via_xy(s))                             # issue 294
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
                 for gid in ind_node.get(L, {}).get(q, ()) if LI else ():      # issue 251: a lane's point, released only
@@ -3371,6 +3467,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             uflow[L] = {k: f[k] for k in keys if k in f}     # issue 263
             if nodes_on:                                      # issue 246 (K340)
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, L, U, f, src)
+            if fixed is None:                                 # issue 294: no track across a unit's run
+                M.wall_rows = getattr(M, "wall_rows", 0) + _unit_wall(M, B, L, U, f, src, {**wts, **{k: k[2] for k in wkeys}})
         elif wkeys and not skeys:
             f, _, _ = _flows(M, B, L, classes + wkeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in wkeys},
                              weight={k: k[2] for k in wkeys}, integer=set(wkeys), rows=rows)
@@ -3627,6 +3725,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap, step=step)
         if getattr(M, "unit_rows", None) is not None:        # issue 246
             info["unit_rows"] = M.unit_rows
+        if getattr(M, "wall_rows", None):                    # issue 294
+            info["wall_rows"] = M.wall_rows
         if x is None:
             return None, info
         if B.tie_cands or B.diag_cands:
@@ -3652,6 +3752,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     info["out_weight"] = W
     if getattr(M, "unit_rows", None) is not None:            # issue 246
         info["unit_rows"] = M.unit_rows
+    if getattr(M, "wall_rows", None):                        # issue 294
+        info["wall_rows"] = M.wall_rows
     if x is None:
         return None, info
     if LI:                                                   # issue 251: each best-effort lane's state in this solution
@@ -4142,6 +4244,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         row = [(slack[n], 1.0)]
         for q in nodes_of[n]:
             x = M.var(integer=True)
+            _spos(M, x, B.xy(b.c, b.r) if L == B.pad_layer else B.via_xy(b._site))     # issue 294
             entry[n, q] = x
             row.append((x, 1.0))
             src[key_of.get(n, b.cls), q].append((x, 1.0))
@@ -4205,6 +4308,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
             src[key] += terms
         f, sk, _ = _flows(M, B, L, classes + ukeys + wkeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}, **wspec},
                           weight={**{k: unit_tracks(B, k) for k in ukeys}, **wwt}, use=U["use"])
+        _unit_nodes(M, B, L, U, f, src)                      # issue 294: K340 as the assignment has it (round 1)
+        _unit_wall(M, B, L, U, f, src, {**{k: unit_tracks(B, k) for k in ukeys}, **wwt})      # ... and the wall
     elif wkeys:
         ukeys = []
         f, sk, _ = _flows(M, B, L, classes + wkeys, src, cap, w, specs={**specs, **wspec}, weight=wwt)
