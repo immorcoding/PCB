@@ -5100,6 +5100,13 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
         out["path_rounds"] = path_rounds
     if guard:
         out["guard"] = guard
+    if getattr(B, "_frozen", None):                          # issue 299: level 1 as laid and frozen (the product's check)
+        FZ_ = B._frozen
+        out["frozen"] = {"balls": {n: {"site": list(r_["site"]) if r_["site"] is not None else None, "layer": r_["layer"],
+                                       "nodes": [list(q) for q in r_["nodes"]] if r_["nodes"] else None}
+                                   for n, r_ in sorted(FZ_["balls"].items())},
+                         "units": sorted(list(u_["pair"]) for us in FZ_["units"].values() for u_ in us.values()),
+                         "lost": list(FZ_["lost"]), "crossings": len(FZ_["crossings"])}
     if getattr(B, "_small_window", None):                    # issue 235
         out["small_window"] = B._small_window
     if levels is not None:                                   # issue 243: the three levels, then what came after them
@@ -5620,6 +5627,15 @@ def cap_result(P, B, C, rec, raw):
             if w == "ball":
                 d["ball"] = text.split()[-1]
             nots.append(d)
+    fz_why = (FROZEN_TRACK, FROZEN_VIA, FROZEN_SITE)          # issue 299: what the frozen signals took of each type
+    if getattr(B, "_frozen", None) is not None and getattr(C, "why", None):
+        by_ref = {r: t_i for t_i, T in enumerate(C.types) for r in T["refs"]}
+        for d in nots:
+            cw = C.why.get(by_ref.get(d["ref"])) or {}
+            n_fz = {k: cw[k] for k in fz_why if cw.get(k)}
+            if n_fz:
+                d["frozen"] = n_fz
+                d["text"] += " (positions left out for the frozen signals: %s)" % ", ".join("%s %d" % kv for kv in n_fz.items())
     out = {"placed": placed, "not": nots, "rounds": rec["rounds"], "baseline": rec["baseline"], "seconds": rec.get("seconds", 0.0),
            "candidates": len(C.cands), "build_seconds": getattr(C, "seconds", 0.0), "banned": rec.get("banned", 0)}
     if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block

@@ -73,14 +73,16 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
     with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
     [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
-    drawn, "score", "kept"}] (model._solve_bga),
+    drawn, "score", "kept"}] (model._solve_bga), "frozen" (issue 299): level 1's signals as laid and frozen ({"balls": {ball:
+    {"site", "layer", "nodes"}}, "units", "lost", "crossings"}; the check holds the product to it),
     "totals": {... "via", "via_out", "low", "low_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
 {"layer", "side", "placed": [{"ref", "lib", "rail", "gnd", "pos" (the footprint's origin), "theta", "centre", "court",
 "ring" (reaches into the outer [caps] signal_rings rings), "far", "dist" (rail pad to the nearest ball of its rail),
 "stub" (mm), "width", "rail_pad" / "gnd_pad": {"num", "net", "box", "site", "via", "balls" (on that via), "kind" (in /
-touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball"}], "rails"
+touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball", "frozen" (issue 299: the candidates the
+frozen signals left out, by what)}], "rails"
 (per rail: wanted, placed, dist_median, dist_max, in, touch, stub, in_rings), "totals", "rounds" (the back-off),
 "baseline" (the count without capacitors), "candidates", "banned", "values" ([caps])}; the product check holds each
 pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that
@@ -1119,7 +1121,7 @@ def _build_bga(P, B, R):
         D["neck_rounds"] = R["neck_rounds"]
     if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
         D["cells"] = R["cells"]
-    for k in ("path_rounds", "guard", "small_window", "levels"):     # issue 232 (K323): the paths' rounds, the guard's
+    for k in ("path_rounds", "guard", "small_window", "levels", "frozen"):     # issue 232 (K323): the paths' rounds, the guard's
         if k in R:                                                   # list; 235; 243 ([solve] levels = "three")
             D[k] = R[k]
     if more:
@@ -1614,6 +1616,26 @@ def _orders(P, prod):
 
 
 # ---------------------------------------------------------------------------------------------------- the check
+def verify_frozen(B, D, say):
+    """Issue 299: level 1's signals, laid and frozen ("frozen"), are in the product as level 1 laid them: each one level 1
+    got out keeps its via site, its layer and its track's points, and each pair level 1 laid as a unit is one."""
+    F = D.get("frozen")
+    if not F:
+        return
+    unit = {tuple(r["balls"]) for r in D.get("pairs", []) if r.get("unit")}
+    for n, r in sorted(F["balls"].items()):
+        d = D["balls"].get(n) or {}
+        if not r.get("layer"):
+            continue
+        site = (d.get("via") or {}).get("site")
+        if d.get("layer") != r["layer"] or (list(site) if site is not None else None) != r.get("site") or \
+                (r.get("nodes") is not None and [list(q) for q in d.get("nodes") or []] != r["nodes"]):
+            say("level 1's ball %s is not where level 1 laid it (frozen: %s %s; now %s %s)" % (n, r["layer"], r.get("site"), d.get("layer"), site))
+    for pq in F.get("units", []):
+        if tuple(pq) not in unit and tuple(reversed(pq)) not in unit:
+            say("level 1's pair %s / %s is no longer one unit" % tuple(pq))
+
+
 def verify(P, prod):
     bad = []
     for ref, B in P.bgas.items():
@@ -1650,6 +1672,7 @@ def verify(P, prod):
                 ", retried %s s" % Ph_["retry"]["limit"] if Ph_.get("retry") else ""))
         if B.cap_parts:                                           # issue 76
             verify_caps(B, D, say)
+        verify_frozen(B, D, say)                                  # issue 299
         ties = [t["balls"] for t in D.get("ties", [])]
         steps = steps_of(B, {n: d["via"] for n, d in D["balls"].items()}, ties) if B.planes else {}
         policy = lambda n: B.planes[B.balls[n].policy] if B.balls[n].kind == "plane" and B.balls[n].policy is not None else None
@@ -2085,6 +2108,10 @@ def _report_more(w, P, B, D):
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
+    if "frozen" in D:                                        # issue 299
+        F = D["frozen"]
+        w("第 1 级（高优先级信号）布好后冻结：%d 球，成对走的 %d 对，路径丢的 %s，布线交叉 %d；之后的各步不再动它们" % (
+            len(F["balls"]), len(F["units"]), " ".join(F["lost"]) or "无", F.get("crossings", 0)))
     if "cells" in D:                                         # issue 220 (round 3)
         w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给低优先级球一级当硬约束重解）：%s" % "；".join(
             "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
