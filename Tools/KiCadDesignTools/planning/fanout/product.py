@@ -2061,7 +2061,7 @@ def _report_more(w, P, B, D):
             for r in D["neck_rounds"]))
     if "pairs_first" in D:                                   # issue 294
         F = D["pairs_first"]
-        w("差分对优先（背面器件让给差分对和球，issue 294）：不带器件时成一对走的 %d 对；得分（丢的高优先级球，拆开的对，"
+        w("差分对优先（背面器件让给差分对和球，issue 294）：不带器件时成一对走的 %d 对；得分（丢的高优先级球，画不开的格，拆开的对，"
           "丢的低优先级球，没摆上的器件）%s → %s；%.0f s（其中不带器件的一解 %.0f s）" % (
               len(F["reference"]["units"]), F["before"], F["after"], F["seconds"], F["reference"]["seconds"]))
         for r in F["rounds"]:
