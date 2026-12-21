@@ -5,6 +5,7 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
 
     python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
                                                             [--share never|auto|always] [--capacity] [--bga U2,U3]
+                                                            [--progress FILE]
 
     --fan FILE     another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
     --out DIR      where the product goes (default: the board folder; for the core block's fan.toml its folder)
@@ -14,6 +15,8 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
     --bga REFS     (issue 291) solve only these BGAs (comma-separated); every other BGA's entry is taken from the existing
                    product in the output folder unchanged (its fan_assign.log record too), but for its groups' order
                    records (below)
+    --progress FILE  (issue 301) the progress file the worker appends to while it runs (default: fan_assign.live.log in
+                   the output folder; `-`: none)
 
 Any Python >= 3.11 starts it; the solve itself runs in a Python with numpy and scipy (scipy.optimize.milp, HiGHS):
 `PCB_SOLVER_PY`, else this interpreter when it has scipy, else `python` on PATH. That one process goes through
@@ -34,7 +37,12 @@ line groups that cross change tails where both groups may leave by the other's s
 relative to the BGA centre) and the report fan_assign.txt, both to be committed and never edited by hand: a human
 intervention is a `[[pin]]` in fan.toml and a re-run. fan_assign.log (times, solver messages) is not for commit, nor
 is fan_assign.progress.log (issue 259: the worker's progress lines as it printed them, written on success and on failure;
-in .gitignore).
+in .gitignore). Issue 301: fan_assign.live.log (or --progress FILE; the build entry's fanout step passes
+out/fanout/assign.progress.log) is written while the worker runs: a run header (start time, the run's options, the
+worker's command), then the worker's lines as they happen, time-stamped and flushed one by one (progress.py: a BGA's
+start and end, the levels, every progress line, one line per solve), then the worker's end and the products written.
+Appended, never truncated: a crash or a kill leaves what was written. Not a product, read by no check, in .gitignore;
+the products and the other logs are the same with it or without it.
 
 Since issue 153 the plane nets may follow Rockchip's guide instead of one via per ball (`[[bga.<ref>.plane]]`:
 ratio, balls per via, ties within reach), a power channel may be soft (`mode = "avoid"`), sites may be reserved for
@@ -78,9 +86,11 @@ own_via / ratio asks, judged against the full number, issue 267; the product is 
 cannot work with; 3 the product failed its own check (a defect of the tool).
 """
 import json, os, shutil, subprocess, sys, tempfile
+import time as _clock                                        # (run() has a parameter `time`)
 
 from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import data, fill, neck, product
+from Tools.KiCadDesignTools.planning.fanout import progress as live_log
 
 WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
 
@@ -103,6 +113,7 @@ def solver_python():
 
 
 PROGRESS = "fan_assign.progress.log"   # issue 259: the worker's merged stdout / stderr (times, solver lines; .gitignore)
+LIVE = "fan_assign.live.log"           # issue 301: written while the worker runs (progress.py; .gitignore)
 
 
 def fingerprints(P, share=None, time=None, capacity=False):
@@ -171,10 +182,11 @@ def partial(P, out, names, fps, mode, capacity):
              for r in keep}, notes)
 
 
-def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False, bga=None):
+def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False, bga=None, progress=None):
     """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out` (and
     fan_assign.progress.log, also when the worker fails). bga (issue 291): the BGAs to solve ("U2,U3" or a list), the
-    others kept from the existing product in `out` (partial above)."""
+    others kept from the existing product in `out` (partial above). progress (issue 301): the file the worker appends
+    to while it runs (None: <out>/fan_assign.live.log; "" or "-": none)."""
     P = data.load(board_dir, fan)
     if not quiet:                                            # issue 222: the pairs found, with their classes
         for ref, B in P.bgas.items():
@@ -202,6 +214,15 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
     argv += ["--bga", ",".join(solve)] if kept else []
+    live = os.path.join(out, LIVE) if progress is None else None if progress in ("", "-") else os.path.abspath(progress)
+    if live:                                                 # issue 301: the header, then the worker's lines
+        argv += ["--progress", live]
+        os.makedirs(os.path.dirname(live), exist_ok=True)
+        live_log.header(live, ["assign %s: fan %s, out %s, time %s, share %s%s%s" % (
+            os.path.abspath(P.dir), os.path.abspath(P.fan_path), os.path.abspath(out), limit, mode,
+            ", --capacity" if capacity else "", ", --bga %s (keeping %s)" % (",".join(solve), ",".join(kept)) if kept else ""),
+            "worker: " + subprocess.list2cmdline(argv), "the worker waits for a core/heavy slot first"])
+    t_run = _clock.time()
     # issue 245, [solve] limit = "nodes": the same data give the same product: the worker's string hashing fixed too (set
     # iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
     nodes = P.solve.get("limit") == "nodes"
@@ -218,6 +239,9 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                       + 8 * (limit + 60.0 + 120.0)
                       * sum(1 for B in S if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
+        if live:
+            live_log.note(live, "worker ended: exit %s%s, %.0f s since the run started" % (
+                r.returncode, ", timed out" if r.timed_out else "", _clock.time() - t_run))
         with open(os.path.join(out, PROGRESS), "w", encoding="utf-8", newline="\n") as f:     # issue 259: the progress
             f.write(said.replace("\r\n", "\n"))           # lines kept, on success and on failure (not for commit)
         if r.returncode != 0:
@@ -295,6 +319,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         for p in problems:
             print("  CHECK " + p)
         print("wrote %s (.json, .txt, .log)" % os.path.join(out, "fan_assign").replace("\\", "/"))
+    if live:
+        live_log.note(live, "== run ends: products written, exit %d" % code)
     return code, prod, problems
 
 
@@ -305,7 +331,7 @@ def main(argv):
     opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
     try:
         code, _, _ = run(argv[0], fan=opt("--fan"), out=opt("--out"), time=float(opt("--time")) if opt("--time") else None,
-                         share=opt("--share"), capacity="--capacity" in argv, bga=opt("--bga"))
+                         share=opt("--share"), capacity="--capacity" in argv, bga=opt("--bga"), progress=opt("--progress"))
     except data.FanError as e:
         print("fan.toml: %s" % e)
         return 2

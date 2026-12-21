@@ -37,7 +37,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               whether out of date or not; --upto SUB alone ends the range; --force: every one in the range. A sub-step
               exiting with its verdict (assign 1 / 3, geometry 1, plan 1, check 1, drc 1 = a hard DRC type) lets the
               later ones run; one that does not run through stops those that need its product. Products where they
-              are (beside fan.toml); logs, drc.json, fanout_check.txt / .json, summary.json under out/fanout/. Its
+              are (beside fan.toml); logs, drc.json, fanout_check.txt / .json, summary.json under out/fanout/
+              (assign.progress.log: assign's lines while its worker runs, appended, issue 301; watch it). Its
               lines end with one per BGA and one for the DRC and the check; exit 0 only when every sub-step of the
               range holds, else the first failing one's code. Pre-flight: fan.toml, place.toml [rule_areas] and a
               rule file in step with it (else: run the project step); no [[route.group]] needed. It does not stop on
@@ -921,6 +922,7 @@ FAN_NEEDS = {"plan": ("dump",), "assign": ("dump", "plan"), "geometry": ("assign
 # rules (skew_out_of_range, issue 280 length_out_of_range) judge lines not routed yet
 DRC_SOFT = ("length_out_of_range", "silk_over_copper", "silk_overlap", "skew_out_of_range", "track_dangling",
             "via_dangling")
+FAN_PROGRESS = "assign.progress.log"   # out/fanout/: assign's lines while its worker runs (issue 301; not a product)
 FAN_STATE = "state.json"      # out/fanout/: the record of each sub-step's last run (not a product, not for commit)
 
 
@@ -1253,9 +1255,11 @@ class FanStage:
         return self._made(rc, self.plan_toml)
 
     def sub_assign(self):
-        # the assign's own progress log stays beside its product (fan_assign.progress.log); issue 291: --bga passed on
+        # the assign's own progress log stays beside its product (fan_assign.progress.log); issue 291: --bga passed on;
+        # issue 301: the lines written while the worker runs go to out/fanout/assign.progress.log (appended)
         rc = self._offline(FANOUT_ASSIGN, "assign.log", lambda ls: [l for l in ls if not l.startswith("wrote ")],
-                           *(("--bga", ",".join(self.only_bga)) if self.only_bga else ()))
+                           *(("--bga", ",".join(self.only_bga)) if self.only_bga else ()),
+                           "--progress", fw(self.O + "/" + FAN_PROGRESS))
         return self._made(rc, self.assign)
 
     def hint(self):

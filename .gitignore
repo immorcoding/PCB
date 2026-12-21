@@ -43,3 +43,5 @@ templates/demo_board/*.pdf
 
 # The fan-out assignment's progress lines (issue 259: times and solver lines, written beside the products)
 fan_assign.progress.log
+# ... and the lines written while the worker runs (issue 301; appended, run after run)
+fan_assign.live.log
