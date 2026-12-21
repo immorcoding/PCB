@@ -1229,6 +1229,9 @@ def cap_fix(C, chosen):
         if not own.get((q, net, key)) and n_ > (getattr(C, "per_via", None) or {}).get(key, 1) and q in fix["closed"]:
             fix["closed"][q] = fix["closed"][q] - {net}
     fix["blocked"] |= getattr(C, "block_edges", set())       # issue 196 part 2: no track through a pad block
+    own_ = {(tuple(C.cands[k]["gnd"]["site"]), C.types[C.cands[k]["type"]]["gnd"]) for k in chosen if C.cands[k].get("own")}
+    if own_:                                                 # issue 295: ground vias that may be the parts' own (a ball's
+        fix["own"] = own_                                    # via there or none: _fix_caps, own_vias_of)
     fix["pairs"] = set()                                     # issue 213 (A): a part's supply via and its own ground via
     for k in chosen:
         r = C.cands[k]
@@ -1262,14 +1265,23 @@ def _path_bans(M, B, z, t):
                 M.con([(vp, 1.0), (vq, 1.0)], -INF, 1.0)
 
 
-def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None):
+def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None, site_terms=None):
     """Issue 76: the capacitors fixed in the main model (B.cap_fix): their vias there (u, the track balls' y, the
     via-only balls' o at that site), every via of a net a forbidden site does not allow switched off. Issue 186: a
     capacitor on a signal ball's via (fix "signal": {ball: site}): the ball leaves by a via at that site or is left (its
-    pad-layer exit and its other sites switched off; the back-off then sees it short)."""
+    pad-layer exit and its other sites switched off; the back-off then sees it short). Issue 295: a via of fix "own" (a
+    ground = "own" part's) is a ball's via there or the part's own (a 0/1 in site_terms, a via at that site; between two
+    equal solutions the ball's, MORE_TIE). -> {(site, net): var} of those own vias ({} without)."""
     fix = getattr(B, "cap_fix", None)
     if not fix:
-        return
+        return {}
+    ow = {}
+    for key in sorted(fix.get("own", ())):
+        ow[key] = M.var(integer=True)
+        if site_terms is not None:
+            site_terms[key[0]].append((ow[key], 1.0))
+        if key[0] in fix["closed"] and key[1] not in fix["closed"][key[0]]:
+            M.ub[ow[key]] = 0.0
     sig_more = {}                                            # issue 252: a signal part's via may be a more via of its net
     for n, sites in sorted((fix.get("signal_sites") or {}).items()):
         if all((n, s) in (more or {}) for s in sites):
@@ -1305,8 +1317,13 @@ def _fix_caps(M, B, a, u, y, z, o, ap, t=None, more=None):
             if B.balls[n].kind == "signal":
                 holds[s, B.balls[n].net].append(var)
     for key in sorted(fix["must"]):
-        if holds.get(key):
+        if key in ow:                                        # issue 295: a ball's via there or the part's own
+            M.con([(v, 1.0) for v in holds.get(key, [])] + [(ow[key], 1.0)], 1.0, INF)
+            if holds.get(key):
+                M.gain(ow[key], -MORE_TIE / max(1, len(ow)))
+        elif holds.get(key):
             M.con([(v, 1.0) for v in holds[key]], 1.0, INF)
+    return ow
 
 
 # ---------------------------------------------------------------------------------------------------- wide tracks (issue 178)
@@ -1865,6 +1882,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             M.con(row, -INF, 1.0)
     more = more_keys(B, caps, banned) if caps is not None and P.caps.get("more_vias") else None
     tv = _more_track(M, B, more, a, site_terms, f1) if more is not None else {}      # issue 252 (more vias)
+    ow = _own_vars(M, P, B, caps, banned, site_terms) if caps is not None else {}    # issue 295 (a part's own vias)
     on_best = collections.defaultdict(list)                  # issue 247: a joiner on its lead's via in a layout
     for n in sorted(own_j):                                  # (issue 252: a required group's, with a tie layout)
         gid = alt_of[n]
@@ -1921,7 +1939,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         for k1, k2 in pr_:
             M.con([(ysel[k1], 1.0), (ysel[k2], 1.0)], -INF, 1.0)
         M.lane_rows = {"layouts": len(bsel), "cliques": len(cl_), "pairs": len(pr_)}
-    _one_side(M, B, site_terms, u, a, wv, tv)                # issue 196 (issue 252: tv, the small supplies' more vias)
+    _one_side(M, B, site_terms, u, a, wv, tv, ow)            # issue 196 (issue 252: tv, the small supplies' more vias)
     if caps is None:
         _neck_pairs(M, B, site_terms, u, u, a, wv)           # issue 213
     for p_, q_ in B.clash:                                   # issue 161: an outward via and a via too near it
@@ -1947,7 +1965,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             if net in m:
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
-        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv, tv)
+        cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv, tv, ow)
         if more is not None:                                 # issue 252: a more via only where a part's pad uses it
             _more_used(M, B, caps, cv, tv)
         req, rsel = {}, {}                                   # issue 252: the required lanes too (a part never closes
@@ -1979,7 +1997,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         M.hold = hold                                        # issue 220: the low-priority balls' gains, kept in the count
         M.hold_top = WAYOUT_GAIN * len(wlow)
         gap = CAP_GAP
-        _neck_pairs(M, B, site_terms, u, u, a, wv, tv)     # issue 213
+        _neck_pairs(M, B, site_terms, u, u, a, wv, tv, ow) # issue 213
     if caps is not None:                                     # issue 186: the count first, then the cost
         if one_more is not None:                             # issue 252: the "one more" question (_one_more)
             M.one_more = one_more
@@ -2070,7 +2088,7 @@ def more_vias_of(B, raw):
     own = {(tuple(r["site"]), B.balls[n].net) for n, r in raw.items() if r.get("site") and n in B.balls}
     out, n_of = [], collections.Counter()
     for s, net in sorted(B.cap_fix["must"]):
-        if (s, net) in own or len(s) != 2:
+        if (s, net) in own or len(s) != 2 or (s, net) in B.cap_fix.get("own", ()):     # (issue 295: a part's own via)
             continue
         cand = [b for b in B.balls.values() if b.net == net and b.may_more(s)]     # issue 268: the one rule
         if not cand:
@@ -2079,6 +2097,16 @@ def more_vias_of(B, raw):
         n_of[b.name] += 1
         out.append({"ball": b.name, "site": list(s), "net": net})
     return out
+
+
+def own_vias_of(B, raw):
+    """Issue 295: the ground vias of the placed ground = "own" parts (B.cap_fix "own") that no ball's own via holds:
+    a via of the part's own, joined to no ball (the main model's own 0/1 there, _fix_caps). -> [{"site", "net"}]."""
+    fix = getattr(B, "cap_fix", None) or {}
+    if not fix.get("own"):
+        return []
+    held = {(tuple(r["site"]), B.balls[n].net) for n, r in raw.items() if r.get("site") and n in B.balls}
+    return [{"site": list(s), "net": net} for s, net in sorted(fix["own"]) if (s, net) not in held]
 
 
 def more_keys(B, C, banned=frozenset()):
@@ -2094,9 +2122,31 @@ def more_keys(B, C, banned=frozenset()):
             r = C.cands[k].get("_grid") or C.cands[k]
             if r["rail"]["site"] is not None and T["rail"] in ok:
                 out.add((tuple(r["rail"]["site"]), T["rail"]))
-            if T["gnd"] in ok:
+            if T["gnd"] in ok and not T.get("own"):          # issue 295: an own type's ground via is its own instead
                 out.add((tuple(r["gnd"]["site"]), T["gnd"]))
     return out
+
+
+def _own_vars(M, P, B, C, banned, site_terms):
+    """Issue 295, the placing model: per (site, ground net) some candidate of a ground = "own" type (caps.py "own") may
+    stand on, a 0/1 "a via of the part's own stands there" (a via at that site: site_terms; its cost [cost] cap_own and
+    "only with a part of such a type on it" are _place_caps' rows, after place zeroes the objective). -> {(site, net):
+    var}; {} without such a type."""
+    ow = {}
+    if C is None or not any(T.get("own") for T in C.types):
+        return ow
+    for T in C.types:
+        if not T.get("own"):
+            continue
+        for k in T["cands"]:
+            if k in banned:
+                continue
+            r = C.cands[k].get("_grid") or C.cands[k]
+            key = (tuple(r["gnd"]["site"]), T["gnd"])
+            if key not in ow:
+                ow[key] = M.var(integer=True)
+                site_terms[key[0]].append((ow[key], 1.0))
+    return ow
 
 
 def _more_track(M, B, more, a, site_terms, f1=()):
@@ -2719,10 +2769,12 @@ def _lazy_hooks(M, C, cv, forced=(), held=None):
     M.lazy, M.lazy_fix = rows, fix
 
 
-def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
+def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
     net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and low-priority balls' via variables
-    (a low-priority ball's net None: every closed site forbids it)."""
+    (a low-priority ball's net None: every closed site forbids it). Issue 295: ow, the parts' own vias (_own_vars): a
+    candidate of a ground = "own" type has its ground via there by a ball's via or that one (no other part's), each
+    costs [cost] cap_own and stands only with such a part on it; the vias of other nets see it as a ground via."""
     # held: the dog-bones (a ball's own via there), not u (a via of a net is there only with a dog-bone on it; u alone
     # carries no gain of its own, so without this a capacitor would buy a via no ball has)
     wv = wv or {}
@@ -2739,6 +2791,11 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
     for (name, s), var in list(a.items()) + list(wv.items()) + list((tv or {}).items()):
         if B.balls[name].kind in ("track", "via") or (name, s) in wv:
             site_net[s].append((var, B.balls[name].net))
+    ow = ow or {}
+    for (s, net), var in sorted(ow.items()):                 # issue 295: a part's own via is a via of its net there
+        site_net[s].append((var, net))
+        M.gain(var, -data.cap_own(P))
+    own_on = collections.defaultdict(list)                   # (site, net) -> the own-type parts that may stand on it
     cv = {}
     straight = getattr(C, "straight", False)
     per_via = collections.defaultdict(list)
@@ -2763,6 +2820,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
                 if not rt:
                     continue
             gt = held.get((gs, T["gnd"]), [])
+            if T.get("own") and (gs, T["gnd"]) in ow:        # issue 295: or a via of its own there
+                gt = gt + [ow[gs, T["gnd"]]]
             if (not rt and not T.get("signal") and rs is not None) or not gt:   # issue 186: a signal ball's via is the main
                 continue                                     # model's; issue 196 part 2: a pad block needs none
                 continue
@@ -2772,6 +2831,8 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
             if rt:
                 M.con([(var, 1.0)] + [(v, -1.0) for v in rt], -INF, 0.0)
             M.con([(var, 1.0)] + [(v, -1.0) for v in gt], -INF, 0.0)
+            if T.get("own") and (gs, T["gnd"]) in ow:
+                own_on[gs, T["gnd"]].append(var)
             for q, allowed in sorted(r["forbid"].items()):
                 other = [(v, 1.0) for v, net in site_net.get(q, []) if net not in allowed]
                 if other and two:                            # issue 232: gathered per site and closed vias (below)
@@ -2785,6 +2846,9 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None):
                 by_cell[c].append((var, 1.0))
         if mine:
             M.con(mine, -INF, float(len(T["refs"])))
+    for key, var in sorted(ow.items()):                      # issue 295: an own via only under a part that may use it
+        M.con([(var, 1.0)] + [(v, -1.0) for v in own_on.get(key, [])], -INF, 0.0)
+        held[key].append(var)                                # (the solution's vias: info "_held", step 2's vias)
     for (q, others), vs in sorted(closes.items()):           # issue 232: n parts that close a site to these vias: one
         n_ = float(len(vs))                                  # row, sum(parts) + n sum(vias) <= n (at most one via there)
         M.con([(v, 1.0) for v in vs] + [(o, n_) for o in others], -INF, n_)
@@ -2997,7 +3061,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     pol = [b for b in B.balls.values() if b.kind == "plane" and b.policy is not None and plan and b.name in plan["cover"]]
     ap, tx, xd = {}, {}, {}
     mfix = getattr(B, "cap_fix", None)                       # issue 252, [caps] more_vias: the parts' vias may be a
-    more = set(mfix["must"]) if mfix and P.caps.get("more_vias") else None      # ball's more dog-bone or more via
+    more = set(mfix["must"]) - set(mfix.get("own", ())) if mfix and P.caps.get("more_vias") else None     # ball's more
+    # dog-bone or more via (issue 295: not where a part's own via may stand instead)
     tv = _more_track(M, B, more, y, site_terms) if more is not None else {}
     if pol:
         ap, tx, cover = _policy(M, B, pol, site_terms, u, free=P.cost["tie_gain"] > 0, more=more)
@@ -3021,13 +3086,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(terms, float(want), INF)
         _keep_off(M, B, tx, site_terms, u)
         xd = _diagonals(M, B, tx, site_terms, u)
-    _fix_caps(M, B, a, u, y, z, o, ap, t, more=None if more is None else {**(getattr(M, "more_bones", None) or {}), **tv})
+    pow_ = _fix_caps(M, B, a, u, y, z, o, ap, t, more=None if more is None else {**(getattr(M, "more_bones", None) or {}), **tv},
+                     site_terms=site_terms)                  # (issue 295: pow_, the parts' own vias)
     _more_tie(M, tv, capacity)                               # issue 268: the own via on the part's site when it can
     _path_bans(M, B, z, t)                                   # issue 232 (K323): what the paths could not lay
     for s, terms in site_terms.items():
         M.con(terms + [(site(s), -1.0)], 0.0, 0.0)                         # v[s] = everything that puts a via there
-    _one_side(M, B, site_terms, u, y, z, o, tv)              # issue 196 (issue 252: tv)
-    _neck_pairs(M, B, site_terms, u, u, y, z, o, tv)         # issue 213
+    _one_side(M, B, site_terms, u, y, z, o, tv, pow_)        # issue 196 (issue 252: tv)
+    _neck_pairs(M, B, site_terms, u, u, y, z, o, tv, pow_)   # issue 213
     for s in sorted(B.avoid):                                # a soft channel's site with a via (issue 153)
         if s in v and w["channel"]:
             M.gain(v[s], -w["channel"])
@@ -3668,6 +3734,7 @@ def route(P, B, raw, ties=(), coupled=()):
     vias = {tuple(r["site"]) for r in raw.values() if r["site"]}
     if P.caps.get("more_vias") and getattr(B, "cap_fix", None):     # issue 252: the parts' more vias are vias here too
         vias |= {tuple(m_["site"]) for m_ in more_vias_of(B, raw)}
+    vias |= {tuple(m_["site"]) for m_ in own_vias_of(B, raw)}      # issue 295: and the parts' own vias
     for n, r in raw.items():
         if r["site"]:
             B.balls[n]._site = tuple(r["site"])
@@ -3946,6 +4013,9 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False, "shift": False, "pair_one": False,
          "repair": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
+    ov_ = own_vias_of(B, raw)                                # issue 295: the parts' own vias stand there too
+    if ov_:
+        D["own_vias"] = ov_
     for n, b in B.balls.items():
         r = raw.get(n, {})
         path = got.get(n)
@@ -4771,6 +4841,8 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
         out["ties"] = ties
     if P.caps.get("more_vias") and getattr(B, "cap_fix", None):     # issue 252: the parts' vias no ball's own holds
         out["more_vias"] = more_vias_of(B, raw)
+    if (getattr(B, "cap_fix", None) or {}).get("own"):      # issue 295: the parts' own vias (no ball's)
+        out["own_vias"] = own_vias_of(B, raw)
     if B.pairs:                                              # issue 160
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(route, "why", {})          # issue 164
@@ -5224,6 +5296,9 @@ def cap_result(P, B, C, rec, raw):
     for n, r in raw.items():
         if r.get("site"):
             vias[tuple(r["site"])] = B.balls[n].net
+    own_at = {(tuple(m["site"]), m["net"]) for m in own_vias_of(B, raw)}     # issue 295: the parts' own vias
+    for s, net in own_at:
+        vias.setdefault(s, net)
     used = collections.Counter()
     cells = set()
     for k in chosen:
@@ -5242,6 +5317,8 @@ def cap_result(P, B, C, rec, raw):
         refs = list(T["refs"])
         for ref, k in zip(refs, mine):
             placed.append(dict(cap_json(C, k), ref=ref, type=t_i, rail_net=T["rail"], gnd_net=T["gnd"]))
+            if (tuple(C.cands[k]["gnd"]["site"]), T["gnd"]) in own_at:     # issue 295: its ground via its own
+                placed[-1]["gnd"]["own"] = True
             cand_ref[k] = ref
         type_of.update({ref: t_i for ref in refs[len(mine):]})
         rest = refs[len(mine):]

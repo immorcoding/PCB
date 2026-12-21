@@ -793,7 +793,12 @@ def _draw_bga(P, B, D, pick=False):
         v["balls"].append(m["ball"])
         if v["net"] != m["net"]:
             raise data.FanError("%s: via site %s holds a more via of %s and a via of %s" % (where, list(site), m["net"], v["net"]))
-    # issue 173: the plan-only balls' plan (unconnected = "low"; nothing of them is drawn): a planned via keeps the rule's
+    for m in D.get("own_vias") or ():                        # issue 295: a part's own ground via, joined to no ball
+        site = tuple(m["site"])
+        if site in via_at:
+            raise data.FanError("%s: via site %s holds a part's own via of %s and a via of %s" % (where, list(site), m["net"], via_at[site]["net"]))
+        via_at[site] = {"pos": vpos(site), "net": m["net"], "balls": [], "role": "part"}
+    # issue 173:the plan-only balls' plan (unconnected = "low"; nothing of them is drawn): a planned via keeps the rule's
     # distance from the real copper as a via of another net does (the lanes beside it, the widths, the dog-bones), and
     # the pad-layer copper drawn after the assignment (ties, mesh, links) keeps off the planned pad-layer paths too
     plan_via, plan_lines = {}, []                            # site -> (pos, ball); [(layer, ball, points)]
@@ -2024,7 +2029,7 @@ def _draw_bga(P, B, D, pick=False):
                     continue
                 for q in b.corners():
                     v = via_at.get(q)
-                    if v is None or v["net"] != b.net or name in v["balls"] or name in v.get("mesh", []):
+                    if v is None or v["net"] != b.net or name in v["balls"] or name in v.get("mesh", []) or not v["balls"]:
                         continue
                     opp = (2 * q[0] - 1 - c, 2 * q[1] - 1 - r)
                     if all((B.balls[o].c, B.balls[o].r) == opp for o in v["balls"]) != diagonal:
@@ -3152,7 +3157,7 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, plan_
     for n in mine:
         anchor[2 * B.balls[n].c, 2 * B.balls[n].r] = n
     for s, v in via_at.items():
-        if len(s) == 2 and v["net"] == net:
+        if len(s) == 2 and v["net"] == net and v["balls"]:       # (issue 295: a part's own via is no ball's anchor)
             anchor[2 * s[0] - 1, 2 * s[1] - 1] = v["balls"][0]
 
     taken = set()                                            # the nodes a link passes (no branch, no crossing there)
@@ -3174,7 +3179,7 @@ def _links(B, net, segs, ix, via_at, diag_at, clear, widths, h, pad_layer, plan_
     # that corner (at a pad it does not, K68): no 90 degrees or less with any track of the net already on the via;
     # and a link from a ball to a via makes that ball's own copper reach the via, as a dog-bone does (the fan-out
     # check's per_via): not beyond the [[plane]] entry's per_via
-    via_node = {(2 * s[0] - 1, 2 * s[1] - 1): v for s, v in via_at.items() if len(s) == 2 and v["net"] == net}
+    via_node = {(2 * s[0] - 1, 2 * s[1] - 1): v for s, v in via_at.items() if len(s) == 2 and v["net"] == net and v["balls"]}
     per_via = next((B.planes[B.balls[n].policy]["per_via"] for n in sorted(mine) if B.balls[n].policy is not None), 1)
     owners = {q: len(v["balls"]) + len(v.get("mesh", [])) for q, v in via_node.items()}
 
@@ -3475,7 +3480,8 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
         if b.net in nets and b.kind == "plane":
             anchor[b.net].add((2 * b.c, 2 * b.r))
     for s, v in via_at.items():
-        if v["net"] in nets and not (len(s) == 3 and s[2]):      # (issue 226: a corridor midpoint is no lattice node)
+        if v["net"] in nets and not (len(s) == 3 and s[2]) and v["balls"]:      # (issue 226: a corridor midpoint is no
+                                                             # lattice node; issue 295: nor a part's own via)
             anchor[v["net"]].add((2 * s[0] - 1, 2 * s[1] - 1) if len(s) == 2 else (2 * s[0], 2 * s[1]))
     mid_bones = collections.defaultdict(list)                # issue 226: the diagonal dog-bones to corridor midpoints
     for x in segs:
@@ -3584,7 +3590,7 @@ def _lattice(B, nets, segs, via_at, clear, planned, copper, held, tie, wn, h, pa
     islands = collections.Counter()
     vias_net = {}
     for s, v in via_at.items():
-        if len(s) == 2:
+        if len(s) == 2 and v["balls"]:                       # (issue 295: not a part's own via)
             vias_net[(2 * s[0] - 1, 2 * s[1] - 1)] = v
     for _round in range(LATTICE_ROUNDS):
         ix = copper()
