@@ -3761,8 +3761,10 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "count": 12.0, "cost": 12.0, "low": 0.5, "low.check": 0.5, "room": 0.6, "least": 0.0,
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
-             "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
-             "l1.cost": 0.0}
+             "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0}     # issue 249 (lanes = "choose")
+# issue 299: "l1.cost" is no longer 0 (not solved): level 1 is now the high-priority signals' complete solve, frozen
+# for everything after it, so its solve with the costs (the units, the vias' costs) is the one that counts; it takes
+# the "cost" rate (the RK3568 copy's U1: root about 415 s, proven at node 314 in 1592 s, within the 6 x 360 s safety)
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter

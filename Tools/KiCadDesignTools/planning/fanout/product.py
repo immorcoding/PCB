@@ -648,7 +648,7 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
                     got[name] = unloop([tuple(q) for q in un[p]["ways"][name]] + [tuple(q) for q in path[1:]])
             continue
         starts = {name: tuple(n) for name, n in start.items() if here(name) and   # issue 178: "wide:", a wide track's flow
-                  (own.get(name) == k if k.startswith(("pair:", "wide:", "small:", "tight:")) else    # issue 188: a small supply's path
+                  (own.get(name) == k if k.startswith(("pair:", "wide:", "small:", "tight:", "frozen:")) else    # issue 188: a small supply's path
                    (name not in own and B.balls[name].cls == int(k)))}
         for name, (path, _, _) in _paths(B, L, k, flow, sinks, starts).items():
             got[name] = path
@@ -659,7 +659,8 @@ def layer_paths(B, L, per_cls, sinks_L, start, own, chosen, units_L, here):
             common = [chosen[p]] if p in chosen else [sd for sd in ok(p) if sd in ok(q)]
             if common:
                 need[p] = need[q] = common[0]
-    return got, need, {n for u in units_L.values() for n in u["pair"]}
+    # issue 299: a frozen track (level 1's, own flow "frozen:<ball>") keeps its tail too
+    return got, need, {n for u in units_L.values() for n in u["pair"]} | {n for n in got if str(own.get(n, "")).startswith("frozen:")}
 
 
 def unit_faults(B, L, paths, lanes, units_L, crossings):
@@ -2130,6 +2131,8 @@ def _cap_round(r):
         return "撤一颗（让给 %s%s）" % (r["gave"], "，先试过别的位置 %d 个" % r["tried"] if "tried" in r else "")
     if r["round"] == "move":                                 # issue 186
         return "挪一颗（为 %s，试到第 %d 个位置）" % (r["for"], r["tried"])
+    if "conflict" in r:                                      # issue 299: the count had no solution with the parts
+        return "第 %d 轮（器件放好后计数无解：%s 换位置）" % (r["round"], r["conflict"])
     if "ball" in r:                                          # issue 186, backoff = "path"
         return "第 %d 轮（%s 出不去：%s %s，禁候选位 %s，试 %d 次，重摆后 %s 颗）" % (
             r["round"], r["ball"], "最近的" if r.get("nearest") else "罪魁", " ".join(str(x) for x in r.get("culprit", [])),
