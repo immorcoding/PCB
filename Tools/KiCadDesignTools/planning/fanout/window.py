@@ -50,6 +50,7 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
           than the thin stretches grow, its guards per line and the held re-solve, went with issue 288); every
           line not laid tried again (forced laid) alone in a widened box, then with the lines that hold it (blockers(),
           retry_trial()), then the same with a thin start (RETRY_THIN) when no try at 0.2 all the way had a solution;
+          a retry whose inputs are a refused one's (trial_key) takes its verdict unsolved (issue 288);
           [solve] small_window_budget (issue 272; WINDOW_BUDGET without it) nominal seconds for all windows; the lines
           still not laid listed with what blocks them (small_window.unlaid), the thin stretches per line (small_window.thin).
 """
@@ -2144,7 +2145,8 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
         attempt(i, w)
     unlaid = {}
     if lines_on:
-        _retry(P, B, P2, attempt, cur_of=lambda: cur, recs=recs, wlaid=wlaid, spent=spent, say=say)
+        skipped = []
+        _retry(P, B, P2, attempt, cur_of=lambda: cur, recs=recs, wlaid=wlaid, spent=spent, say=say, skipped=skipped)
         bl_ = product._build_bga(P2, P2.bgas[B.ref], cur["R"])["balls"]
         dec = _dec_balls(B, cur["raw"], cur["got"])
         refs = part_refs(B, rec, cur["R"])
@@ -2164,6 +2166,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     if lines_on:                                             # issue 258: per line its stretches below 0.2 (mm per
         thin_ = lambda m: {n: t for n, t in sorted((m.get("thin") or {}).items()) if t}      # width), before and after
         B._small_window.update(jsonable({"unlaid": unlaid, "nominal_s": round(spent(), 1), "budget_s": spent.budget,
+                                         "skipped": skipped,
                                          "thin": [thin_(first), thin_(cur["m"])]}))
     for n, r in cur["raw"].items():                          # step 8: the last state kept is the result as it stands
         if r.get("site"):
@@ -2214,10 +2217,45 @@ def retry_trial(B, n, side, holders, wlaid, sides, g=GROW):
     return lines, unlay, box
 
 
-def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
-    """Issue 258: every line not laid tried again (run_all's doc), rounds while one keeps something."""
+def _norm(x):
+    """A value made hashable and orderable for trial_key (lists and tuples to tuples, sets and dicts sorted by repr)."""
+    if isinstance(x, (list, tuple)):
+        return tuple(_norm(v) for v in x)
+    if isinstance(x, (set, frozenset)):
+        return tuple(sorted((_norm(v) for v in x), key=repr))
+    if isinstance(x, dict):
+        return tuple(sorted(((_norm(k), _norm(v)) for k, v in x.items()), key=repr))
+    return x
+
+
+def trial_key(B, raw, dec, lines, box, thin, force, unlay):
+    """Issue 288: a retry's inputs, as the window's solve reads them: its lines, its box grown as attempt() grows it
+    (grow_box on the paths dec), the thin start, the lines forced, the lines unlaid first, and the state inside the box:
+    the vias (ball, site, layer, join) whose site touches it, every path's points in it (dec: the flows' paths), the
+    laid lanes' points in it (B._small), the chosen parts' vias, closed sites and blocked edges there (B.cap_fix).
+    Two retries with one key are the same solve on the same state: a refused one need not run again. -> a hashable."""
+    gbox, _ = grow_box(B, dec, list(box))
+    c0, c1, r0, r1 = gbox
+    inp = lambda q: c0 <= q[0] <= c1 and r0 <= q[1] <= r1
+    ins = lambda s_: c0 - 1 <= s_[0] <= c1 + 1 and r0 - 1 <= s_[1] <= r1 + 1
+    vias = [(n, r["site"], r.get("layer"), r.get("join")) for n, r in raw.items() if r.get("site") and ins(r["site"])]
+    paths = [(n, d.get("layer"), [q for q in d.get("nodes") or [] if inp(q)]) for n, d in dec.items()
+             if any(inp(q) for q in d.get("nodes") or [])]
+    lanes = [(n, e.get("layer"), [q for q in e["nodes"] if inp(q)]) for n, e in ((B._small or {}).get("balls") or {}).items()
+             if e.get("nodes") and any(inp(q) for q in e["nodes"])]
+    cf = getattr(B, "cap_fix", None) or {}
+    parts = ([m_ for m_ in cf.get("must", ()) if ins(m_[0])], {q: v for q, v in (cf.get("closed") or {}).items() if ins(q)},
+             [e for e in cf.get("blocked", ()) if any(inp(q) for q in e if isinstance(q, (list, tuple)))])
+    return _norm((lines, gbox, bool(thin), force, sorted(unlay), set(_norm(vias)), set(_norm(paths)), set(_norm(lanes)),
+                  parts))
+
+
+def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say, skipped=None):
+    """Issue 258: every line not laid tried again (run_all's doc), rounds while one keeps something. Issue 288: a retry
+    whose inputs (trial_key) are those of one refused before takes its verdict without a solve (its "fits" too: no thin
+    start after a try at 0.2 all the way that had a solution); skipped: [the retries so taken]."""
     from Tools.KiCadDesignTools.planning.fanout import product
-    tried = set()
+    refused = {}                                             # trial_key -> the refused retry's record
     for round_ in range(4):
         kept_any = False
         cur = cur_of()
@@ -2247,16 +2285,22 @@ def _retry(P, B, P2, attempt, cur_of, recs, wlaid, spent, say):
                     if not hs:
                         continue
                 lines, unlay, box = retry_trial(B, n, side, hs, wlaid, {h: _side_of(bl_.get(h)) for h in hs})
-                key = (tuple(lines), tuple(box), kind.endswith("thin"), len([r for r in recs if r.get("kept")]))
-                if key in tried:
+                key = trial_key(B, cur["raw"], _dec_balls(B, cur["raw"], cur["got"]), lines, box, kind.endswith("thin"),
+                                (n,), unlay)
+                if key in refused:                           # issue 288: the same solve on the same state
+                    r0_ = refused[key]
+                    fits = fits or r0_.get("why") not in ("no solution", "no line left")
+                    if skipped is not None:
+                        skipped.append({"lines": lines, "retry": kind, "same_as": r0_["window"], "why": r0_.get("why")})
+                    say("retry %s %s: as window %d (%s), not solved again" % (kind, lines, r0_["window"], r0_.get("why")))
                     continue
-                tried.add(key)
                 r_ = attempt(len(recs), {"side": side, "box": box}, lines=lines, unlay=unlay, kind=kind,
                              thin=True if kind.endswith("thin") else None, force=(n,))     # (the line tried is laid)
                 fits = fits or r_.get("why") not in ("no solution", "no line left")
                 if r_.get("kept"):
                     kept_any = True
                     break
+                refused[key] = r_
         if not kept_any:
             return
 

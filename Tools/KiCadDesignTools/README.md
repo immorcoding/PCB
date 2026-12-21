@@ -178,6 +178,12 @@ lower. Issue 258's rule went with it: the field's 0.2 rising by more than the th
 line thinner without more 0.2, in a retry no released line more than 1 mm thinner, else the window once more with that
 line's length held (`THIN_W`, `THIN_GROW`, `solve(cap_len)`). On version G it refused Y20's window six times to keep
 W19 (`docs/tools.md` K369). Each window's record has `field_thin` and `share` (before, after).
+A retry whose inputs are those of one refused before (`window.trial_key`: its lines, its box grown as the window grows
+it, the thin start, the lines forced and unlaid, and inside the box the vias, the paths' points, the laid lanes' points
+and the chosen parts' vias, closed sites and blocked edges) is not solved again: it takes that verdict, and its "had a
+solution" too (no thin start after a try at 0.2 all the way that had one); before, a refused retry ran again in each
+later round once another window had been kept anywhere (version G: Y20's trial six times). The product's
+`small_window.skipped` lists them, the report prints them. Benchmark `tests/fanout_window` (trial key).
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
