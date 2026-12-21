@@ -73,14 +73,16 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
     with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
     [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
-    drawn, "score", "kept"}] (model._solve_bga),
+    drawn, "score", "kept"}] (model._solve_bga), "pairs_first" (issue 294, a BGA with back-side parts whose paths
+    split a pair or lost a high-priority ball): the pairs' feedback, model._pairs_first,
     "totals": {... "via", "via_out", "low", "low_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
 {"layer", "side", "placed": [{"ref", "lib", "rail", "gnd", "pos" (the footprint's origin), "theta", "centre", "court",
 "ring" (reaches into the outer [caps] signal_rings rings), "far", "dist" (rail pad to the nearest ball of its rail),
 "stub" (mm), "width", "rail_pad" / "gnd_pad": {"num", "net", "box", "site", "via", "balls" (on that via), "kind" (in /
-touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball"}], "rails"
+touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time / pair: issue 294, taken away
+by the pairs' feedback, with "pair" [p, q] or "ball"), "text", "ball"}], "rails"
 (per rail: wanted, placed, dist_median, dist_max, in, touch, stub, in_rings), "totals", "rounds" (the back-off),
 "baseline" (the count without capacitors), "candidates", "banned", "values" ([caps])}; the product check holds each
 pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that
@@ -1118,7 +1120,7 @@ def _build_bga(P, B, R):
         D["neck_rounds"] = R["neck_rounds"]
     if "cells" in R:                                         # issue 220 (round 3): the cells the paths could not draw
         D["cells"] = R["cells"]
-    for k in ("path_rounds", "guard", "small_window", "levels"):     # issue 232 (K323): the paths' rounds, the guard's
+    for k in ("path_rounds", "guard", "small_window", "levels", "pairs_first"):     # issue 232 (K323): the paths' rounds, the guard's
         if k in R:                                                   # list; 235; 243 ([solve] levels = "three")
             D[k] = R[k]
     if more:
@@ -2057,6 +2059,20 @@ def _report_more(w, P, B, D):
             "第 %d 轮 %s s：%s" % (r["round"], r["seconds"], "，".join("%s %s 处 %.3f（夹住它的 %s）" % (
                 f["net"], f["site"], f["least"], " ".join(str(t) for t in f["pinch"]) or "只有块边") for f in r["found"]) or "都够")
             for r in D["neck_rounds"]))
+    if "pairs_first" in D:                                   # issue 294
+        F = D["pairs_first"]
+        w("差分对优先（背面器件让给差分对和球，issue 294）：不带器件时成一对走的 %d 对；得分（丢的高优先级球，拆开的对，"
+          "丢的低优先级球，没摆上的器件）%s → %s；%.0f s（其中不带器件的一解 %.0f s）" % (
+              len(F["reference"]["units"]), F["before"], F["after"], F["seconds"], F["reference"]["seconds"]))
+        for r in F["rounds"]:
+            w("  第 %d 轮：拆开 %s，丢 %s；试拿掉 %s；%s" % (
+                r["round"], " ".join("/".join(pq) for pq in r["lost"]["pairs"]) or "无", " ".join(r["lost"]["balls"]) or "无",
+                "，".join("%s %s（%s s）" % (t["ref"], t["score"], t["seconds"]) for t in r["tests"]) or "无",
+                "拿掉 %s（为 %s）" % (r["took"], "/".join(r["for"]) if isinstance(r["for"], list) else r["for"]) if r["took"]
+                else "没有哪一颗拿掉后更好"))
+        for r in F["put_back"]:
+            w("  放回 第 %d 次：%s" % (r["attempt"], "预算用完" if r.get("budget") else "放 %s，禁 %d 个候选位，得分 %s，%s（%s s）" % (
+                " ".join(r["free"]), r["banned"], r["score"], "采用" if r["kept"] else "不采用", r["seconds"])))
     if "cells" in D:                                         # issue 220 (round 3)
         w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给低优先级球一级当硬约束重解）：%s" % "；".join(
             "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",
@@ -2093,7 +2109,7 @@ def _note(n):
 
 
 CAP_WHY = {"site": "够不到本路或地的过孔位", "via": "过孔已满 per_via", "room": "和别的电容、器件或别的网络的过孔碰",
-           "ball": "让给球", "time": "摆位模型到时限"}
+           "ball": "让给球", "time": "摆位模型到时限", "pair": "让给差分对或路径一步丢的球（issue 294）"}
 CAP_WAY = {"in": "孔在焊盘内", "touch": "搭接", "stub": "短线", "block": "在垫块上"}
 
 
