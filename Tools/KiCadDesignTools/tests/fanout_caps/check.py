@@ -43,6 +43,9 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    [caps] diagonal (wayout45) no fewer parts.
    yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
+   Issue 299 (--only299 runs it alone): dram299/, a DRAM-like BGA with nine back-side parts (issue 294's dram294, whose
+   joint solve split two pairs); with level 1 laid and frozen: every pair a unit, every ball out, nine of nine parts
+   (dram299's docstring).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -1071,6 +1074,35 @@ def yield220(bad):
     return "north + south bites: each alone joined, together cut (%s); apart: not offered, joined" % ("a pair" if not y["together_ns"] else "?")
 
 
+DRAM = os.path.join(HERE, "dram299")
+
+
+def dram299(root, bad):
+    """Issue 299 (the high-priority signals solved and laid first, frozen; the parts and the supply / ground vias in
+    what is left) on dram299/ (a DRAM-like BGA: 0.8 mm, 9 x 16 with three empty middle columns, supply and ground
+    interleaved, no low-priority balls, no [[plane]] entry, nine back-side parts on L6; board.toml says where it comes
+    from; issue 294's dram294, whose joint solve split two of its three pairs): level 1 laid with its three pairs as
+    units and nothing lost (the record's levels.1.paths), every pair a unit in the product, every ball out, all nine
+    parts placed, no cell the paths could not draw, the product check clean, exit 0."""
+    d = os.path.join(root, "dram299")
+    shutil.copytree(DRAM, d)
+    code, prod, problems = assign.run(d, quiet=True)
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    p1 = ((D.get("levels") or {}).get("1") or {}).get("paths") or {}
+    if code != 0 or problems:
+        bad.append("dram299: assign exit %d, product check %s" % (code, problems[:5]))
+    split = [r["pair"] for r in D["pairs"] if not r["unit"]]
+    if split or D["lost"] or D["totals"]["left"] or D["no_via"] or D.get("cells"):
+        bad.append("dram299: pairs split %s, lost %s, left %d, no via %s, cells %s" % (split, D["lost"], D["totals"]["left"], D["no_via"], D.get("cells")))
+    if p1.get("units") != 3 or p1.get("lost") or p1.get("crossings"):
+        bad.append("dram299: level 1's paths %s (want 3 units, nothing lost or crossed)" % p1)
+    if len(K["placed"]) != 9:
+        bad.append("dram299: %d of 9 parts placed (%s)" % (len(K["placed"]), [(r["ref"], r["why"], r["text"]) for r in K["not"]]))
+    return "level 1 %s units, %d / 3 pairs units, %d / 9 parts, vias %d" % (
+        p1.get("units"), sum(1 for r in D["pairs"] if r["unit"]), len(K["placed"]), D["totals"]["vias"])
+
+
 def rk3568(bad, full, store):
     """The stored product against the problem; --full: solved again."""
     P = data.load(RK)
@@ -1113,6 +1145,15 @@ def main(argv):
     store = "--store" in argv
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
+    if "--only299" in argv:                                  # issue 299's case alone
+        try:
+            got = dram299(root, bad)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        print("%s fanout_caps (issue 299 alone): %s" % ("FAIL" if bad else "OK", got))
+        for b in bad:
+            print("  " + b)
+        return 1 if bad else 0
     if "--only232" in argv:                                  # issue 232's cases alone
         try:
             got = synthetic232(root, bad)
@@ -1176,6 +1217,7 @@ def main(argv):
             got.update(synthetic186c(root, bad))
             got.update(synthetic216(root, bad))
             got.update(synthetic216b(root, bad))
+            got["dram299"] = dram299(root, bad)              # issue 299
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -1188,7 +1230,8 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; back-off: pinned (%s), "
           "pinned gone (%s), one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; issue 295: %s; rk3568 %s" % (
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; issue 295: %s; "
+          "issue 299: %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"), got.get("gone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("localpin"), got.get("localpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
@@ -1197,7 +1240,7 @@ def main(argv):
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
                   for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())),
-        "; ".join("%s %s" % kv for kv in sorted(got295.items())),
+        "; ".join("%s %s" % kv for kv in sorted(got295.items())), got.get("dram299"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

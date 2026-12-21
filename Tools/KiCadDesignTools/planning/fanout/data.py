@@ -872,7 +872,14 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # pad layer (corridor_room; only where the BGA has corridors)
         "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
                                          # than one via each (0: joined first, as before)
-        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates
+        "lane_site": 0.0, "ring_out": 0.0,    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates
+        "power_site": 0.0}               # issue 299: level 1 (the high-priority signals, frozen after it), only on a BGA with
+                                         # back-side parts: per signal via on a site a supply or ground ball could take,
+                                         # times those balls (keep it below a via, 5). Default 0 (off), measured on the
+                                         # RK3568 DRAM copy: at 2 the signal vias on such sites went 16-19 -> 10 per DRAM but
+                                         # no part more stood (9 / 9 either way), and level 1 got worse: U2's DQS1 split
+                                         # by level 1's own paths (data as is, and with ground = "own"), 4 crossings in
+                                         # U2's level-1 layout with the [[plane]] variant (K373)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
               "prefer",                                                          # issue 235 step 8

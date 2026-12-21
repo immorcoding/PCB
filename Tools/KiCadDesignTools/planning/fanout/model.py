@@ -527,6 +527,8 @@ def cost_bound(P, B):
     F1 = getattr(B, "_fix1", None) or {}
     if F1:                                                   # issue 243 (round 2, B): a level-1 ball on another site
         total += LEVEL1_MOVE * len(F1["balls"])
+    if getattr(B, "cap_parts", None) and P.cost.get("power_site"):     # issue 299: level 1's power-site cost
+        total += P.cost["power_site"] * 4 * sum(1 for b in B.balls.values() if b.kind in ("signal", "via"))
     return total
 
 
@@ -3489,6 +3491,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if tp or tq:
                 M.con(tp + tq, 0.0, 0.0)
     _pair_vias(M, B, z, w, least is not None)                # issue 222: a class pair's two vias on adjacent sites
+    if data.CLS_PREFIX[0] == "l1." and not capacity and getattr(B, "cap_parts", None) and w.get("power_site"):
+        # issue 299: level 1 (frozen after it) keeps its signals' vias off the sites the supply and ground balls could
+        # take, so that the parts (placed after it, round the frozen signals) find room: a cost per such via, not a row
+        psite = collections.Counter(tuple(s_) for b_ in B.balls.values() if b_.kind in ("plane", "track") for s_ in b_.sites)
+        for (n, s_, L_), var in z.items():
+            if B.balls[n].kind == "signal" and psite.get(tuple(s_)):
+                M.gain(var, -w["power_site"] * psite[tuple(s_)])
+        for (n, s_), var in o.items():
+            if psite.get(tuple(s_)):
+                M.gain(var, -w["power_site"] * psite[tuple(s_)])
 
     F1 = (getattr(B, "_fix1", None) or {}).get("balls")
     if F1:                                                   # issue 243: a level-1 ball leaves as level 1 left it or not

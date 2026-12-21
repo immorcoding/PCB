@@ -1,0 +1,29 @@
+# Fixture of tests/fanout_caps (issue 299; issue 294's dram294): a DRAM-like BGA (0.8 mm, 9 x 16 with three empty middle columns, supply and
+# ground balls interleaved, no low-priority balls, no [[plane]] entry) with nine back-side parts: the RK3568 core
+# board's DRAM B (branch probe/rk3568-tools, ad0f68d) cut out and renamed U1, its parts C16..C24 renamed C1..C9.
+[board]
+name = "dram294"
+
+[layers]
+roles = ["signal", "ground", "power", "signal", "ground", "signal"]
+
+[power]
+ground = "GND"
+nets = ["VCC_DDR"]
+
+[pairs]
+detect = true
+
+[[pairs.class]]
+name = "ddr3"
+match = ["DDR_*"]
+layers = ["L1", "L4", "L6"]
+uncoupled_l1 = 1.67
+uncoupled_via = 1.67
+
+[[pairs.group]]
+name = "ddr3_pair"
+bases = ["DDR_DQS*", "DDR_CK"]
+skew = 0.15
+limit = 0.3048
+gap = { L1 = 0.15, L4 = 0.20, L6 = 0.15 }
