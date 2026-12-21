@@ -1,0 +1,26 @@
+{
+ "solver": "scipy-highs",
+ "model": "model1",
+ "allint": false,
+ "read_s": 2.96,
+ "build_s": 2.98,
+ "options": {
+  "time_limit": 1800.0,
+  "mip_rel_gap": 0.0,
+  "mip_abs_gap": 0.5,
+  "random_seed": 1,
+  "threads": 4
+ },
+ "solve_s": 116.53,
+ "status": 0,
+ "message": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+ "fun": -370.99999999999994,
+ "bound": -370.99999999999994,
+ "nodes": 1,
+ "gap": 0.0,
+ "out": 251.0,
+ "cont_fractional": 12,
+ "peak_working_set_mb": 1195.4,
+ "peak_pagefile_mb": 2492.5,
+ "total_s": 119.51
+}

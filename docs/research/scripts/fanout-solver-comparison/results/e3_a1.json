@@ -1,0 +1,26 @@
+{
+ "solver": "scipy-highs",
+ "model": "model3",
+ "allint": false,
+ "read_s": 2.85,
+ "build_s": 2.86,
+ "options": {
+  "time_limit": 1800.0,
+  "mip_rel_gap": 0.0,
+  "mip_abs_gap": 0.5,
+  "random_seed": 1,
+  "threads": 4
+ },
+ "solve_s": 1800.31,
+ "status": 1,
+ "message": "Time limit reached. (HiGHS Status 13: Time limit reached)",
+ "fun": 28234.999999999985,
+ "bound": 28234.00000000001,
+ "nodes": 1912,
+ "gap": 3.5417035593218866e-05,
+ "out": -28355.0,
+ "cont_fractional": 10,
+ "peak_working_set_mb": 1584.6,
+ "peak_pagefile_mb": 3016.0,
+ "total_s": 1803.17
+}

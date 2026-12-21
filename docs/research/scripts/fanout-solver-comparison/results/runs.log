@@ -1,0 +1,22 @@
+20:39:20 e1_a1 quiet check: QUIET | system cpu 2 %
+20:41:20 e1_a1 done: exit 0
+20:41:32 e1_b1 quiet check: QUIET | system cpu 7 %
+20:44:03 e1_b1 done: exit 0
+20:45:22 e1_a2 quiet check: QUIET | system cpu 2 %
+20:47:23 e1_a2 done: exit 0
+20:47:34 e1_b2 quiet check: QUIET | system cpu 1 %
+20:49:59 e1_b2 done: exit 0
+20:51:20 e1_c1 quiet check: QUIET | system cpu 2 %
+20:59:02 e1_c1 done: exit 0
+21:00:05 e2_a1 quiet check: QUIET | system cpu 1 %
+21:02:40 e2_a1 done: exit 0
+21:02:51 e2_b1 quiet check: QUIET | system cpu 2 %
+21:20:38 e2_b1 done: exit 0
+21:20:49 e2_a2 quiet check: QUIET | system cpu 3 %
+21:23:24 e2_a2 done: exit 0
+21:23:35 e2_b2 quiet check: QUIET | system cpu 1 %
+21:41:33 e2_b2 done: exit 0
+21:44:09 e3_a1 quiet check: QUIET | system cpu 2 %
+22:14:13 e3_a1 done: exit 0
+22:14:24 e3_b1 quiet check: QUIET | system cpu 1 %
+22:44:28 e3_b1 done: exit 0

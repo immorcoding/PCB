@@ -1,0 +1,49 @@
+== start, free 13.5 GB: E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/run_scipy.py E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/model1.mps E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/e1_a2.json
+[    2.95] read E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/model1.mps
+[    6.60] solve starts {'time_limit': 1800.0, 'disp': True, 'mip_rel_gap': 0.0, 'mip_abs_gap': 0.5, 'random_seed': 1, 'threads': 4}
+E:\Projects\claude_workspace\temp\pcb-scratch\solver-exp\run_scipy.py:30: RuntimeWarning: Unrecognized options detected: {'random_seed', 'mip_abs_gap', 'threads'}. These will be passed to HiGHS verbatim.
+  s = milp(r["c"], constraints=LinearConstraint(A, r["lo"], r["hi"]), integrality=integ, bounds=Bounds(r["lb"], r["ub"]), options=opts)
+Running HiGHS 1.2.0 [date: 2021-07-09, git hash: n/a]
+Copyright (c) 2022 ERGO-Code under MIT licence terms
+Presolving model
+65138 rows, 170972 cols, 740359 nonzeros
+51096 rows, 135322 cols, 557021 nonzeros
+44234 rows, 131756 cols, 543051 nonzeros
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   44234 rows
+   131756 cols (101504 binary, 1 integer, 1106 implied int., 29145 continuous)
+   543051 nonzeros
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+     Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -537            inf                  inf        0      0      0         0    18.4s
+         0       0         0   0.00%   -371            inf                  inf        0      0      2     10279    21.3s
+         0       0         0   0.00%   -371            inf                  inf     4916    493     10     14281    26.7s
+         0       0         0   0.00%   -371            inf                  inf     7086    627    401     15698    89.6s
+         0       0         0   0.00%   -371            inf                  inf     9990    993    422     20178    95.7s
+         0       0         0   0.00%   -371            inf                  inf     8298   1002    441     23811   101.4s
+ L       0       0         0   0.00%   -371            -371               0.00%     8383   1026    445     24370   113.1s
+
+Solving report
+  Status            Optimal
+  Primal bound      -371
+  Dual bound        -371
+  Gap               0%
+  Solution status   feasible
+                    -371 (objective)
+                    0 (bound viol.)
+                    2.22044604925e-14 (int. viol.)
+                    0 (row viol.)
+  Timing            113.20 (total)
+                    18.02 (presolve)
+                    0.00 (postsolve)
+  Nodes             1
+  LP iterations     30145 (total)
+                    0 (strong br.)
+                    14091 (separation)
+                    5775 (heuristics)
+[  120.06] solve ends
+[  120.06] RESULT {'solver': 'scipy-highs', 'model': 'model1', 'allint': False, 'read_s': 6.58, 'build_s': 6.6, 'options': {'time_limit': 1800.0, 'mip_rel_gap': 0.0, 'mip_abs_gap': 0.5, 'random_seed': 1, 'threads': 4}, 'solve_s': 113.46, 'status': 0, 'message': 'Optimization terminated successfully. (HiGHS Status 7: Optimal)', 'fun': -370.99999999999994, 'bound': -370.99999999999994, 'nodes': 1, 'gap': 0.0, 'out': 251.0, 'cont_fractional': 12, 'peak_working_set_mb': 1180.6, 'peak_pagefile_mb': 2480.7, 'total_s': 120.06}

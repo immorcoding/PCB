@@ -1,0 +1,5 @@
+== start, free 12.5 GB: E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/run_highspy.py E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/model1.mps E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/e1_b1.json
+[    0.16] read E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/model1.mps
+[    1.63] solve starts
+[  151.12] solve ends HighsStatus.kOk
+[  151.13] RESULT {'solver': 'highspy', 'model': 'model1', 'version': '1.16.1', 'options': {'threads': 4, 'random_seed': 1, 'presolve': 'on', 'mip_rel_gap': 0.0, 'mip_abs_gap': 0.5, 'time_limit': 1800.0, 'output_flag': True, 'log_to_console': False, 'log_file': 'E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/e1_b1.json.log'}, 'read_s': 1.63, 'build_s': 1.63, 'callback': True, 'solve_s': 149.5, 'status': 'HighsModelStatus.kOptimal', 'run_status': 'HighsStatus.kOk', 'fun': -371.00000000000006, 'bound': -371.0000000000001, 'nodes': 1, 'gap': 0.0, 'out': 251.0, 'peak_working_set_mb': 1589.2, 'peak_pagefile_mb': 2383.4, 'total_s': 151.12}

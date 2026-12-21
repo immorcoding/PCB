@@ -1,0 +1,53 @@
+{
+ "solver": "highspy",
+ "model": "model3",
+ "version": "1.16.1",
+ "options": {
+  "threads": 4,
+  "random_seed": 1,
+  "presolve": "on",
+  "mip_rel_gap": 0.0,
+  "mip_abs_gap": 0.5,
+  "time_limit": 1800.0,
+  "output_flag": true,
+  "log_to_console": false,
+  "log_file": "E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/e3_b1.json.log"
+ },
+ "read_s": 1.47,
+ "build_s": 1.47,
+ "callback": true,
+ "solve_s": 1802.31,
+ "status": "HighsModelStatus.kTimeLimit",
+ "run_status": "HighsStatus.kWarning",
+ "fun": 28235.0,
+ "bound": 28234.000000000047,
+ "nodes": 1530,
+ "gap": 3.541703559244577e-05,
+ "out": -28355.0,
+ "curve": [
+  {
+   "t": 1340.59,
+   "obj": 28488.000000000004,
+   "bound": 28234.000000000047,
+   "nodes": 1341,
+   "out": -28608.0
+  },
+  {
+   "t": 1340.81,
+   "obj": 28235.999999999996,
+   "bound": 28234.000000000047,
+   "nodes": 1341,
+   "out": -28356.0
+  },
+  {
+   "t": 1801.66,
+   "obj": 28235.0,
+   "bound": 28234.000000000047,
+   "nodes": 1530,
+   "out": -28355.0
+  }
+ ],
+ "peak_working_set_mb": 3760.6,
+ "peak_pagefile_mb": 5283.2,
+ "total_s": 1803.78
+}

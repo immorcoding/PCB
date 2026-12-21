@@ -1,0 +1,46 @@
+{
+ "solver": "highspy",
+ "model": "model1",
+ "version": "1.16.1",
+ "options": {
+  "threads": 4,
+  "random_seed": 1,
+  "presolve": "on",
+  "mip_rel_gap": 0.0,
+  "mip_abs_gap": 0.5,
+  "time_limit": 1800.0,
+  "output_flag": true,
+  "log_to_console": false,
+  "log_file": "E:/Projects/claude_workspace/temp/pcb-scratch/solver-exp/e1_b2.json.log"
+ },
+ "read_s": 2.11,
+ "build_s": 2.11,
+ "callback": true,
+ "solve_s": 142.05,
+ "status": "HighsModelStatus.kOptimal",
+ "run_status": "HighsStatus.kOk",
+ "fun": -371.00000000000006,
+ "bound": -371.0000000000001,
+ "nodes": 1,
+ "gap": 0.0,
+ "out": 251.0,
+ "curve": [
+  {
+   "t": 45.77,
+   "obj": -318.0,
+   "bound": -Infinity,
+   "nodes": 0,
+   "out": 198.0
+  },
+  {
+   "t": 141.53,
+   "obj": -371.00000000000006,
+   "bound": -371.0000000000001,
+   "nodes": 0,
+   "out": 251.0
+  }
+ ],
+ "peak_working_set_mb": 1599.9,
+ "peak_pagefile_mb": 2399.1,
+ "total_s": 144.16
+}
