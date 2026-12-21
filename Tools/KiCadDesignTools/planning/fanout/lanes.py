@@ -84,7 +84,10 @@ class Guard:
 
     def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, lows=(), cover=None):
         closed = closed or {}
-        ok = lambda b, s: s not in closed or (b.net is not None and b.net in closed[s])
+        FZ = getattr(B, "_frozen", None)                     # issue 299: level 1's signals frozen: their vias and the
+        fz_shut = (set(FZ["closed"]) | set(FZ["vias"])) if FZ else set()     # sites their tracks need are no one else's
+        ok = lambda b, s: (s not in closed or (b.net is not None and b.net in closed[s])) and \
+            (s not in fz_shut or (FZ is not None and (FZ["balls"].get(b.name) or {}).get("site") == tuple(s)))
         self.cands, self.match, self.at, self.gone, self.active = {}, {}, {}, set(), set()
         self.want = collections.Counter()                    # site -> the balls that have it among their candidates
         self.sites_of = {}                                   # ball -> its candidates (for want)
@@ -106,7 +109,7 @@ class Guard:
             b = B.balls[n]
             kind = "low" if n in lows else b.kind
             if n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
-                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s))
+                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s) and (FZ is None or tuple(s) == tuple(f1[n]["site"])))
                 self.sites_of[n] = (self.cands["b", n], 1.0)
                 for s in self.cands["b", n]:
                     self.want[s] += 1.0
@@ -323,6 +326,10 @@ class Planner:
         self.guard_args = dict(placed=placed, targets=targets, held=sorted(cap_fix.get("must", ()), key=str),
                                closed=dict(cap_fix.get("closed", {})), lows=tuple(sorted(lows)), cover=cover)
         self.nodes = {L: set(B.nodes(L)) for L in B.layers if L != B.pad_layer}
+        FZ = getattr(B, "_frozen", None)                     # issue 299: a lane takes no lattice point of a frozen track
+        for n_, r_ in ((FZ or {}).get("balls") or {}).items():
+            if r_.get("layer") in self.nodes and r_.get("nodes"):
+                self.nodes[r_["layer"]] -= set(map(tuple, r_["nodes"]))
         self.shut = {}
         self.groups = self._groups()
         self.group_of = {n: g for g in self.groups for n in g["balls"]}

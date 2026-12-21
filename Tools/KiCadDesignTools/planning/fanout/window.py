@@ -273,10 +273,11 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         if r.get("site"):
             at[tuple(r["site"])].append(n)
     in_pair = {n for pq in B.pairs for n in pq}
+    fzb = set((getattr(B, "_frozen", None) or {}).get("balls") or ())     # issue 299: level 1's signals stay as laid
     small_set = list(win["balls"])
     free_low = sorted(n for n, b in B.balls.items() if b.kind == "low" and (raw.get(n) or {}).get("site")
                      and (tuple(raw[n]["site"]) in vsite or _empty_in(B, raw[n]["site"], inbox))
-                     and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+                     and raw[n].get("layer") not in (None, pad) and n not in in_pair and n not in fzb)
     free_pl = []
     # issue 259: the one way left of issue 235 / 258 (the variants "A" / "B", the relay and [solve] small_window_* went):
     full = True                                              # step 7 ("C"): nothing fixed inside the window
@@ -314,16 +315,18 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         free_pl = sorted(n for n, b in B.balls.items() if b.kind == "plane" and (raw.get(n) or {}).get("site")
                          and tuple(raw[n]["site"]) in vsite and len(at[tuple(raw[n]["site"])]) == 1)
         hi_free = sorted(n for n, b in B.balls.items() if b.kind == "signal" and (raw.get(n) or {}).get("site")
-                         and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+                         and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair
+                         and n not in fzb)
         free_low = sorted(set(free_low) | set(hi_free))
         for p_, q_ in B.pairs:
             rp, rq = raw.get(p_) or {}, raw.get(q_) or {}
-            if not (rp.get("site") and rq.get("site")) or rp.get("layer") in (None, pad) or rp.get("layer") != rq.get("layer"):
+            if not (rp.get("site") and rq.get("site")) or rp.get("layer") in (None, pad) or rp.get("layer") != rq.get("layer") \
+                    or {p_, q_} & fzb:
                 continue
             if tuple(rp["site"]) in vsite and tuple(rq["site"]) in vsite and p_ in paths and q_ in paths:
                 pairs_free.append((p_, q_))
         via_free = sorted(n for n, b in B.balls.items() if b.kind == "via" and (raw.get(n) or {}).get("site")
-                          and tuple(raw[n]["site"]) in vsite)
+                          and tuple(raw[n]["site"]) in vsite and n not in fzb)
         joined_to = {r_.get("join") for r_ in sfix["balls"].values() if r_.get("join")}
         for n, r_ in sorted(sfix["balls"].items()):
             if not r_.get("nodes") or r_.get("join") or r_.get("layer") in (None, pad) or not r_.get("site"):
@@ -340,7 +343,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
     # the other balls whose track starts in the window (via site fixed, not a pair, not a must lane): their paths are
     # free there (a class flow, as the low-priority balls'); a fixed path would hold its lattice points against the lanes
     start_in = lambda n: n in paths and paths[n][0] != pad and inbox(paths[n][1][0])
-    path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and start_in(n)
+    path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and n not in fzb and start_in(n)
                        and (raw.get(n) or {}).get("site") and not (sfix["balls"].get(n) or {}).get("nodes")
                        and b.kind in ("signal", "low", "track", "via"))
     rel_only = set()
@@ -353,7 +356,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         lay_of = lambda n: [paths[n][0]] if n in rel_only else lay0(n)
     pass_set = []                                          # step 7: tracks from outside: their part inside laid again,
     for n, (L, nd) in sorted(paths.items()) if full else ():  # their entry kept
-        if L == pad or n in free or n in path_free or n in in_pair or (sfix["balls"].get(n) or {}).get("nodes"):
+        if L == pad or n in free or n in path_free or n in in_pair or n in fzb or (sfix["balls"].get(n) or {}).get("nodes"):
             continue
         idx = [i for i, q in enumerate(nd) if inbox(q)]
         if idx and idx[0] > 0 and (lines_on or idx == list(range(idx[0], idx[-1] + 1))):
