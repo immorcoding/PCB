@@ -10,8 +10,9 @@ event, each with a time stamp first and flushed at once, so that a crash or a ki
     the level, the solve class, the nominal limit and the wall seconds, the status and the objective / bound, and
     "TIME SAFETY" when [solve] limit = "nodes" and the time safety stopped it.
 
-The level is read from the _say lines (`level 1: ... out` ends level 1, then level 2 runs; `level 3...` is level 3):
-a label only, nothing is decided by it. Child processes (multiprocessing spawn, model._milp_hard) import this module
+The level is read from the _say lines (`level 1: ... out` ends level 1, then level 2 runs; `level 2: ... out` ends
+level 2, "2+" after it: the low-priority back-off, the paths; `level 3...` is level 3): a label only, nothing is
+decided by it. Child processes (multiprocessing spawn, model._milp_hard) import this module
 afresh with no file open and write nothing. Not a product: no check reads it; nothing in the products depends on it.
 """
 import re, sys, time
@@ -84,9 +85,9 @@ def say(text):
         return
     line("%s %s| %s" % (STATE["bga"] or "-", "L%s " % STATE["level"] if STATE["level"] else "", text))
     m = LEVEL_END.match(text)
-    if m:
-        STATE["level"] = str(int(m.group(1)) + 1)
-        line("%s level %s ends; level %s may start" % (STATE["bga"] or "-", m.group(1), STATE["level"]))
+    if m:                                                    # level 2 follows level 1; after level 2 ("2+") the
+        STATE["level"] = "2" if m.group(1) == "1" else "2+"  # low-priority level's back-off, level 3, the paths
+        line("%s level %s ends%s" % (STATE["bga"] or "-", m.group(1), "; level 2 starts" if m.group(1) == "1" else ""))
         return
     m = LEVEL_ANY.match(text)
     if m:
@@ -105,7 +106,7 @@ def solve(cls, limit, info, nodes, by, node_mode, vt):
     line("solve %d (%s #%d) L%s %s: limit %.0f s nominal, %.1f s wall%s; %d vars %d rows; status %d %s%s%s" % (
         STATE["solves"], STATE["bga"] or "-", STATE["bga_solves"], STATE["level"] or "-", cls,
         float(limit), info["seconds"], ", clock %.0f s" % vt if vt is not None else "", info["vars"], info["cons"],
-        info["status"], info.get("message", ""), "; " + res if res else "", "; " + stop if stop else ""))
+        info["status"], info.get("message", "").rstrip("."), "; " + res if res else "", "; " + stop if stop else ""))
 
 
 def close():

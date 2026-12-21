@@ -30,7 +30,8 @@ not changed.
      leaves the product and the record as they were.
   R  the real pass (KiCad, the solver: about 2-3 minutes; --quick leaves it out): project, sch, pcb-update, placement
      by their tools on the second copy, then `build <copy> fanout` (a child process): every sub-step ran with a
-     verdict code, the products and the logs under out/fanout/ written, one line per BGA and the DRC / check line last,
+     verdict code, the products and the logs under out/fanout/ written (issue 301: assign.progress.log there, one run
+     header, its solve lines; no fan_assign.live.log beside the products), one line per BGA and the DRC / check line last,
      the exit code the first failing sub-step's (summary.json), the fan-out check's `reserve` item without a
      failure (issue 278: the fill puts no other net's via on a site the plan reserved; before it 3 in the guide's dry
      run, 1 in K362's pass), length_out_of_range among the DRC's other types, not the hard ones (issue 280: the
@@ -388,6 +389,11 @@ def real(want, times):
         want(os.path.isfile(os.path.join(O, f)), "R first: no out/fanout/%s" % f)
     for f in ("fan_plan.toml", "fan_assign.json", "fan_assign.progress.log", "fan_geom.json"):
         want(os.path.isfile(os.path.join(d, f)), "R first: no %s beside fan.toml" % f)
+    pl = os.path.join(O, build.FAN_PROGRESS)                 # issue 301: assign's lines while its worker ran, there
+    pt = open(pl, encoding="utf-8").read() if os.path.isfile(pl) else ""     # and not beside the products
+    want(pt.count("== run starts") == 1 and "U1 starts" in pt and re.search(r"\n\S+ \S+ solve 1 \(U1 #1\) ", pt)
+         and "== run ends" in pt and not os.path.exists(os.path.join(d, "fan_assign.live.log")),
+         "R first: out/fanout/%s %s" % (build.FAN_PROGRESS, pt[-600:] or "missing"))
     tail = out.strip().splitlines()[-2:]
     want(len(tail) == 2 and tail[0].startswith("U1: balls ") and " back-side parts " in tail[0] and " own_via " in tail[0]
          and tail[1].startswith("DRC: hard types ") and "fan-out check: " in tail[1], "R first: last lines %s" % tail)
