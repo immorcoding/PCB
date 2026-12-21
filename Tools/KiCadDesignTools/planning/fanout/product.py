@@ -700,11 +700,18 @@ def unit_faults(B, L, paths, lanes, units_L, crossings):
 
 
 # ---------------------------------------------------------------------------------------------------- the product
-def build(P, raw):
+def build(P, raw, kept=None):
+    """kept (issue 291, assign --bga): {ref: its entry of the existing product} for the BGAs not solved this time (not
+    in raw): taken as they are, but for their groups' order records, which _orders derives again from the product as it
+    now stands (a `peer` group reads the other BGA's stubs)."""
     prod = {"tool": "planning.fanout.assign", "version": VERSION, "share_mode": raw["share_mode"], "capacity": raw["capacity"],
             "bga": {}}
     for ref, B in P.bgas.items():
-        prod["bga"][ref] = _build_bga(P, B, raw["bga"][ref])
+        if ref in raw["bga"]:
+            prod["bga"][ref] = _build_bga(P, B, raw["bga"][ref])
+        else:
+            import json
+            prod["bga"][ref] = json.loads(json.dumps(kept[ref]))
     _orders(P, prod)
     return prod
 

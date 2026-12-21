@@ -171,9 +171,10 @@ def behind(root, bad, info):
 
 
 def _plain(v):
-    """A product less its timings (seconds, the solves' tallies), for comparing two runs."""
+    """A product less its timings (seconds, the solves' tallies) and its data's fingerprint (issue 291: a hash of the
+    data, which differ by the key compared), for comparing two runs."""
     if isinstance(v, dict):
-        return {k: _plain(x) for k, x in v.items() if k not in ("seconds", "nominal", "solve_seconds")}
+        return {k: _plain(x) for k, x in v.items() if k not in ("seconds", "nominal", "solve_seconds", "fingerprint")}
     return [_plain(x) for x in v] if isinstance(v, list) else v
 
 

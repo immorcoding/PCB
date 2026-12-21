@@ -836,13 +836,13 @@ def has_neck(B):
     return bool(getattr(B, "necks", None))
 
 
-def apply(P, prod):
+def apply(P, prod, refs=None):
     """The assignment step (after the fill): prod["bga"][ref]["power"] for each BGA with a block's neck, from the
     product's vias (every net, the plan-only balls' and the filled ones too), each the rule area's via, and (issue 196
     follow-up) its tracks: each ball's path from its via (or its pad on the pad layer), at its [[track]] width where
-    the product has it wide, else the rule area's track."""
+    the product has it wide, else the rule area's track. refs (issue 291): only these BGAs (the ones solved this time)."""
     for ref, B in P.bgas.items():
-        if not has_neck(B):
+        if not has_neck(B) or (refs is not None and ref not in refs):
             continue
         D = prod["bga"][ref]
         R = keep_of(B)

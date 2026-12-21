@@ -14,7 +14,8 @@ not changed.
      Python; boardtext unfill and strip fanout, planning.fanout.draw --check; kicad-cli pcb drc --refill-zones
      --save-board, make_project; planning.fanout.check); --only assign; --from geometry --upto drc; --upto plan; plan
      "not needed" without [[bga.<ref>.supply]]; wrong options exit 2 before anything; the route step refuses the
-     board ([route] group) while fanout takes it.
+     board ([route] group) while fanout takes it. Issue 291: --bga U1 runs assign as asked for and passes --bga U1
+     to it; --bga with a name fan.toml has no [bga] table for, with a range without assign, on another step: exit 2.
   P  the pre-flight: no fan.toml; place.toml [rule_areas] with an in-area width the rule file does not have, and with
      an area the rule file has no rule for: exit 2, the project step named.
   O  the out-of-date logic on stand-in products (no solver, no KiCad): with every product newer than its inputs and
@@ -23,7 +24,10 @@ not changed.
      not; place.toml changed: the dump and the check run, the rest only when the dump's product changes ("up to date
      now"); the board changed by another hand: draw, drc and check run, the dump and the solve do not; a run broken
      off in draw: draw again; a record that did not run through, a missing product, --force; no state.json: the times
-     alone; the step's own writes recorded for that sub-step and those before it, not after.
+     alone; the step's own writes recorded for that sub-step and those before it, not after. Issue 291 (assign's
+     command stood in for): a --bga assign records `bga` (solved, kept, the kept ones whose data it could not check)
+     and the next plain run takes assign as up to date, saying so; one that does not run through and wrote nothing
+     leaves the product and the record as they were.
   R  the real pass (KiCad, the solver: about 2-3 minutes; --quick leaves it out): project, sch, pcb-update, placement
      by their tools on the second copy, then `build <copy> fanout` (a child process): every sub-step ran with a
      verdict code, the products and the logs under out/fanout/ written, one line per BGA and the DRC / check line last,
@@ -33,7 +37,8 @@ not changed.
      length rules judge lines not routed yet; before it 5 hard in K362's pass); run again: all seven up to date,
      no solve, the same exit; the board changed by another hand (zone fills dropped): draw and drc run, the dump,
      plan, assign and geometry not, the check only when the refilled board is not byte for byte the one it read
-     last time.
+     last time; issue 291: `build <copy> fanout --bga U1` runs assign with --bga U1 (nothing to keep on a board with
+     one BGA) and records it, the plain run after it has all seven up to date.
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass.
 """
@@ -137,6 +142,15 @@ def sequence(rel, d, want):
         want(code == 2 and bit in out and "== " not in out, "S %s: exit %s\n%s" % (" ".join(args), code, out[-600:]))
     code, out = drive(rel, "layout", "--dry-run", "--only", "assign")
     want(code == 2 and "belong to the fanout step" in out, "S --only on layout: exit %s\n%s" % (code, out[-400:]))
+    # issue 291: --bga asks for assign and is passed on; a name without a [bga] table, a range without assign, another step
+    code, out = drive(rel, "fanout", "--dry-run", "--bga", "U1")
+    want(code == 0 and says(out) == {s: "runs" for s in SUBS} and "== assign: runs (asked for (--bga U1))" in out
+         and re.search(r"planning\.fanout\.assign\S*\s+\S+\s+--bga U1", out), "S --bga U1: exit %s\n%s" % (code, out[-1500:]))
+    for args, bit in ((("fanout", "--bga", "U9"), "no [bga.<ref>] table for U9"),
+                      (("fanout", "--bga", "U1", "--from", "geometry"), "--bga belongs to the assign sub-step"),
+                      (("layout", "--bga", "U1"), "belong to the fanout step")):
+        code, out = drive(rel, args[0], "--dry-run", *args[1:])
+        want(code == 2 and bit in out and "== " not in out, "S %s: exit %s\n%s" % (" ".join(args), code, out[-600:]))
     code, out = drive(rel, "route", "--dry-run")
     want(code == 2 and "step route: missing" in out and "[route] group" in out, "S route: exit %s\n%s" % (code, out[-400:]))
     # without a big supply the plan is not needed
@@ -299,6 +313,41 @@ def outdated(rel, d, want):
     shutil.rmtree(fs.O)
 
 
+def partial_record(rel, want):
+    """Issue 291: what state.json records of a --bga assign (the sub-step's command stood in for: no solver)."""
+    fs, st = stand_ins(rel, {})
+    cfg = config.load(rel)
+    f2 = build.FanStage(build.Build(cfg, os.path.join(cfg.dir, "out"), bga="U1"))
+
+    def wrote():
+        open(fs.assign, "w", encoding="utf-8").write("{ }\n")
+        f2._said = ["--bga: solving U1; keeping none from the existing product",
+                    "  U7: kept from the existing product, its data not checked (its entry has no fingerprint)"]
+        return 0
+    f2.sub_assign = wrote
+    with contextlib.redirect_stdout(io.StringIO()):
+        r = f2.do(f2.load_state(), "assign")
+    rec = json.load(open(fs.state_path(), encoding="utf-8"))["subs"]["assign"]
+    want(r["done"] and rec.get("done") and rec.get("bga") == {"solved": ["U1"], "kept": [], "unchecked": ["U7"]},
+         "O --bga record: %s, %s" % (r, rec.get("bga")))
+    code, got, out = dry(rel)
+    want(got.get("assign") == "up to date" and "its last run solved U1 and kept none (--bga)" in out
+         and got.get("geometry") == "runs", "O after --bga: %s\n%s" % (got, out[-1200:]))
+    # a --bga assign that does not run through (refused, nothing written): the product and its record as they were
+    before, prod = json.dumps(rec, sort_keys=True), open(fs.assign, "rb").read()
+    f2.sub_assign = lambda: 2
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = f2.do(f2.load_state(), "assign")
+    rec2 = json.load(open(fs.state_path(), encoding="utf-8"))["subs"]["assign"]
+    want(not r["done"] and json.dumps(rec2, sort_keys=True) == before and open(fs.assign, "rb").read() == prod
+         and "its record as they were" in buf.getvalue(), "O --bga refused: %s, record kept %s\n%s" % (
+             r, json.dumps(rec2, sort_keys=True) == before, buf.getvalue()[-600:]))
+    for p in [fs.geo, fs.plan_toml, fs.assign, fs.geom]:
+        os.remove(p)
+    shutil.rmtree(fs.O)
+
+
 # ---------------------------------------------------------------------------------------------------- R
 def tool(*argv):
     r = heavy.kicad_py(*argv, stdout=heavy.PIPE, stderr=heavy.STDOUT)
@@ -364,6 +413,19 @@ def real(want, times):
     want(got == {"dump": "up to date", "plan": "up to date", "assign": "up to date", "geometry": "up to date",
                  "draw": "runs", "drc": "runs", "check": "up to date" if same else "runs"} and code3 == code,
          "R board changed: exit %s, %s\n%s" % (code3, got, out3[-1500:]))
+    # issue 291: --bga U1 (the board's one BGA: nothing kept) through the driver to assign; the next plain run takes it
+    t = time.time()
+    code4, out4 = tool("Tools.KiCadDesignTools.build", rel, "fanout", "--bga", "U1")
+    times["bga"] = time.time() - t
+    got = says(out4)
+    rec = json.load(open(os.path.join(O, "state.json"), encoding="utf-8"))["subs"]["assign"]
+    want(got.get("assign") == "runs" and "asked for (--bga U1)" in out4 and "--bga: solving U1; keeping none" in out4
+         and rec.get("bga") == {"solved": ["U1"], "kept": [], "unchecked": []} and rec.get("done"),
+         "R --bga U1: exit %s, %s, record %s\n%s" % (code4, got, rec.get("bga"), out4[-1500:]))
+    code5, out5, _ = fan("fifth")
+    got = says(out5)
+    want(got == {s: "up to date" for s in SUBS} and "its last run solved U1 and kept none (--bga)" in out5,
+         "R after --bga: exit %s, %s\n%s" % (code5, got, out5[-1500:]))
 
 
 def main(argv):
@@ -380,6 +442,7 @@ def main(argv):
         sequence(rel, d, want)
         preflight(rel, d, want)
         outdated(rel, d, want)
+        partial_record(rel, want)
         times["dry"] = time.time() - T0
         if not quick:
             real(want, times)
@@ -395,8 +458,8 @@ def main(argv):
     n = times.get("numbers", {})
     print("OK build_fanout: sequence, pre-flight and out-of-date cases%s; %.0f s%s" % (
         "" if quick else "; real pass %.0f s (prep %.0f s), again %.0f s, after another hand %.0f s, exit %s, "
-        "sub-steps %s; the check after the refill: %s; %s" % (times["first"], times["prep"], times["second"], times["third"], n.get("exit"),
-                             n.get("subs"), "same board, up to date" if times.get("same_board") else "ran", " | ".join(n.get("tail", []))), took, " (--quick)" if quick else ""))
+        "sub-steps %s; the check after the refill: %s; --bga U1 %.0f s; %s" % (times["first"], times["prep"], times["second"], times["third"], n.get("exit"),
+                             n.get("subs"), "same board, up to date" if times.get("same_board") else "ran", times.get("bga", 0), " | ".join(n.get("tail", []))), took, " (--quick)" if quick else ""))
     return 0
 
 
