@@ -2067,7 +2067,8 @@ def _report_more(w, P, B, D):
         for r in F["rounds"]:
             w("  第 %d 轮：拆开 %s，丢 %s；试拿掉 %s；%s" % (
                 r["round"], " ".join("/".join(pq) for pq in r["lost"]["pairs"]) or "无", " ".join(r["lost"]["balls"]) or "无",
-                "，".join("%s %s（%s s）" % (t["ref"], t["score"], t["seconds"]) for t in r["tests"]) or "无",
+                "，".join("%s %s（%s%s s）" % (t["ref"], t["score"], "丢 %s，" % " ".join(t["lost"]) if t.get("lost") else "",
+                                              t["seconds"]) for t in r["tests"]) or "无",
                 "拿掉 %s（为 %s）" % (r["took"], "/".join(r["for"]) if isinstance(r["for"], list) else r["for"]) if r["took"]
                 else "没有哪一颗拿掉后更好"))
         for r in F["put_back"]:

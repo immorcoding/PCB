@@ -4513,10 +4513,11 @@ def solve_bga(P, B, share_mode, limit, capacity):
     return out
 
 
-PF_ROUNDS = 4           # issue 294: the pairs' feedback takes at most so many parts away (one a round)
-PF_TESTS = 5            # ... tests at most per round (the placed parts nearest what the paths lost, one at a time)
+PF_ROUNDS = 3           # issue 294: the pairs' feedback takes at most so many parts away (one a round)
+PF_TESTS = 4            # ... tests at most per round (the placed parts nearest what the paths lost, one at a time)
 PF_PUT_BACK = 2         # ... attempts at most to put the parts taken away back elsewhere
-PF_BUDGET = 600.0       # ... nominal seconds of its runs at most ([solve] limit = "nodes": the virtual clock)
+PF_BUDGET = 8000.0      # ... nominal seconds of its runs at most ([solve] limit = "nodes": the virtual clock; a DRAM's
+                        # whole solve is about 400 nominal s, 10 - 30 s on the clock)
 
 
 def _pf_units(out):
@@ -4647,7 +4648,10 @@ def _pairs_first(P, B, share_mode, limit, capacity, out):
             o_k, s_k = _pf_run(P, B, share_mode, limit, capacity, force=dict(state0, chosen=[j for j in chosen if j != k], gave=gave))
             sc_k = score(o_k)
             last_is_best = False
-            row["tests"].append({"ref": refs.get(k, str(k)), "score": list(sc_k), "seconds": s_k})
+            hi_t, lo_t = _pf_left(B, o_k)
+            row["tests"].append({"ref": refs.get(k, str(k)), "score": list(sc_k), "seconds": s_k,
+                                 "split": sorted(list(pq) for pq in ref_units if pq not in _pf_units(o_k)),
+                                 "lost": sorted((hi_t - ref_left[0]) | (lo_t - ref_left[1]))})
             _say("pairs first round %d: without %s %s (now %s)" % (rnd + 1, refs.get(k, k), sc_k, best_sc))
             if sc_k[:3] < best_sc[:3]:
                 found = (k, o_k, sc_k)
@@ -4658,18 +4662,22 @@ def _pairs_first(P, B, share_mode, limit, capacity, out):
         u_k, (hi_k, lo_k) = _pf_units(o_k), _pf_left(B, o_k)
         fixed_p = [pq for pq in bad_pairs if pq in u_k]
         fixed_b = [n for n in bad_balls if n not in hi_k and n not in lo_k]
+        at_ = "the part at (%.2f, %.2f)" % tuple(C.cands[k]["centre"])
         if fixed_b:
-            g = {"why": "ball", "ball": fixed_b[0], "text": "taken away for ball %s, which the paths lost with it placed "
-                                                             "(issue 294, the pairs' feedback)" % fixed_b[0]}
+            g = {"why": "ball", "ball": fixed_b[0], "text": "%s taken away for ball %s, which the paths lost with it placed "
+                                                             "(issue 294, the pairs' feedback)" % (at_, fixed_b[0])}
         else:
             pq = fixed_p[0] if fixed_p else bad_pairs[0]
-            g = {"why": "pair", "pair": list(pq), "text": "taken away for pair %s (%s / %s), which the paths split with it "
-                                                          "placed (issue 294, the pairs' feedback)" % (B.pair_base.get(pq[0], pq[0]), pq[0], pq[1])}
+            g = {"why": "pair", "pair": list(pq), "text": "%s taken away for pair %s (%s / %s), which the paths split with it "
+                                                          "placed (issue 294, the pairs' feedback)" % (at_, B.pair_base.get(pq[0], pq[0]), pq[0], pq[1])}
         gave = dict(gave)
         gave[str(C.cands[k]["type"])] = list(gave.get(str(C.cands[k]["type"]), [])) + [g]
         chosen = [j for j in chosen if j != k]
         taken.append(k)
         row.update(took=refs.get(k, str(k)), **{"for": g.get("pair") or g.get("ball")})
+        rec_k = o_k["passes"][o_k["used"]].get("caps")      # its record with what it gave way to (B is the test's)
+        rec_k["pair_gave"] = copy.deepcopy(gave)
+        o_k["caps"] = cap_result(P, B, C, rec_k, o_k["balls"])
         best, best_sc, best_how, last_is_best = o_k, sc_k, ("force", dict(state0, chosen=list(chosen), gave=gave)), True
     for att in range(PF_PUT_BACK if taken else 0):          # the parts taken away: elsewhere, where they cost nothing
         if now(P) - t_all >= PF_BUDGET:
