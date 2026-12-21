@@ -56,7 +56,7 @@ laid again (model._solve_bga calls run_all after _path_rounds, before the pair g
 """
 import collections, copy, json, math, sys, time
 
-from Tools.KiCadDesignTools.planning.fanout import data
+from Tools.KiCadDesignTools.planning.fanout import data, progress
 
 G_02 = 0.5          # per mm of a small supply at 0.2 in the window: below LEN, so that no detour or cycle earns
                     # anything by the 0.2 gain alone (at 2.0 the first run's lines took cycles and detours to collect it)
@@ -1971,7 +1971,7 @@ def run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got, P2=None, ca
     if P2 is None:
         P2 = data.load(P.dir, P.fan_path)
     variant, frozen, lines_on = "C", True, True              # issue 259: the one way left (the record keeps "variant")
-    say =log or (lambda t: print(t, file=sys.stderr, flush=True))
+    say =log or (lambda t: (print(t, file=sys.stderr, flush=True), progress.say("window: " + t)))    # issue 301
     model._dump(B, "window", raw=raw, got=got, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2,   # the state
                 route_attr={k: getattr(model.route, k, None) for k in ("wide", "why", "stuck", "jams", "cut")})  # before (debugging)
     t_all = time.time()

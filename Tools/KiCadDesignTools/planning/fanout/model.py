@@ -1,11 +1,12 @@
 """The solver worker of planning.fanout.assign: one integer program per BGA on its lattice, then the paths.
 
     <python with numpy and scipy> -m Tools.KiCadDesignTools.planning.fanout.model <board dir> --fan F --raw OUT.json
-                                  [--time S] [--share never|auto|always] [--capacity] [--bga U2,U3]
+                                  [--time S] [--share never|auto|always] [--capacity] [--bga U2,U3] [--progress FILE]
 
 Started by assign.py through core.heavy.run (one at a time, below-normal priority, four cores); not a command of its
 own. It writes the raw result (every ball's via site and layer, the flows per layer) for product.py; with --bga
 (issue 291) only the BGAs named are solved and in the raw result (each BGA's solve reads its own data alone).
+--progress (issue 301): progress.py appends its lines to FILE as they happen (not a product; nothing else changes).
 
 The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools, rewritten and widened):
 
@@ -236,7 +237,7 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes
+from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes, progress
 
 INF = float("inf")
 SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
@@ -395,6 +396,7 @@ class Lp:
             if by == "time":                                 # the safety stopped it: this run may not repeat
                 SAFETY_HITS.append({"class": cls, "limit": round(float(limit), 1), "seconds": info["seconds"], "nodes": res.nodes})
         SOLVES.append({"vars": n, "cons": m, "seconds": info["seconds"], "status": info["status"]})    # issue 243
+        progress.solve(cls, limit, info, res.nodes, by, nodes, _VT[0] if nodes else None)    # issue 301: the progress file
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 dict({k: info.get(k) for k in ("objective", "bound")}, nodes=res.nodes, cls=cls, by=by,
@@ -6446,8 +6448,9 @@ def _lane_holders(B, fix, R, fewer):
 
 
 def _say(text):
-    """A progress line of the lanes' steps (stderr; the products do not hold it)."""
+    """A progress line of the lanes' steps (stderr; the products do not hold it; issue 301: and the progress file)."""
     print("[lanes %s] %s" % (time.strftime("%H:%M:%S"), text), file=sys.stderr, flush=True)
+    progress.say(text)
 
 
 LANE_REACH = 2           # a lane gives way: its steps within this many lattice steps of the ball run thin
@@ -8251,16 +8254,20 @@ def main(argv):
         P.solve["time"] = float(opt("--time"))
     mode = opt("--share", P.share["mode"])
     only = opt("--bga").split(",") if opt("--bga") else None          # issue 291: the BGAs to solve (assign checked them)
+    if opt("--progress"):                                    # issue 301: the progress file (this process only)
+        progress.start(opt("--progress"))
     out = {}
     for ref, B in P.bgas.items():
         if only is not None and ref not in only:
             continue
         h0 = len(SAFETY_HITS)
+        progress.bga(ref)
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
         if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the
             out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}        # run repeats)
     with open(opt("--raw"), "w", encoding="utf-8") as f:
         json.dump({"capacity": "--capacity" in argv, "share_mode": mode, "time": P.solve["time"], "bga": out}, f)
+    progress.close()
     return 0
 
 
