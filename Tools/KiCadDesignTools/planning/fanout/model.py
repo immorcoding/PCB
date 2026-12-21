@@ -1,10 +1,11 @@
 """The solver worker of planning.fanout.assign: one integer program per BGA on its lattice, then the paths.
 
     <python with numpy and scipy> -m Tools.KiCadDesignTools.planning.fanout.model <board dir> --fan F --raw OUT.json
-                                  [--time S] [--share never|auto|always] [--capacity]
+                                  [--time S] [--share never|auto|always] [--capacity] [--bga U2,U3]
 
 Started by assign.py through core.heavy.run (one at a time, below-normal priority, four cores); not a command of its
-own. It writes the raw result (every ball's via site and layer, the flows per layer) for product.py.
+own. It writes the raw result (every ball's via site and layer, the flows per layer) for product.py; with --bga
+(issue 291) only the BGAs named are solved and in the raw result (each BGA's solve reads its own data alone).
 
 The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools, rewritten and widened):
 
@@ -8172,8 +8173,11 @@ def main(argv):
     if opt("--time"):
         P.solve["time"] = float(opt("--time"))
     mode = opt("--share", P.share["mode"])
+    only = opt("--bga").split(",") if opt("--bga") else None          # issue 291: the BGAs to solve (assign checked them)
     out = {}
     for ref, B in P.bgas.items():
+        if only is not None and ref not in only:
+            continue
         h0 = len(SAFETY_HITS)
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
         if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the

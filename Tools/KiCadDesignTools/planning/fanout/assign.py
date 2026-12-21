@@ -4,13 +4,16 @@ beyond what `planning.bga_dump` wrote (or a hand-made geometry file), so it runs
 layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, tracks) draws what it decided.
 
     python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
-                                                            [--share never|auto|always] [--capacity]
+                                                            [--share never|auto|always] [--capacity] [--bga U2,U3]
 
     --fan FILE     another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
     --out DIR      where the product goes (default: the board folder; for the core block's fan.toml its folder)
     --time S       seconds per solve instead of fan.toml [solve] time
     --share MODE   instead of fan.toml [share] mode
     --capacity     count only: the objective is the number of balls out (the survey's question "how many get out")
+    --bga REFS     (issue 291) solve only these BGAs (comma-separated); every other BGA's entry is taken from the existing
+                   product in the output folder unchanged (its fan_assign.log record too), but for its groups' order
+                   records (below)
 
 Any Python >= 3.11 starts it; the solve itself runs in a Python with numpy and scipy (scipy.optimize.milp, HiGHS):
 `PCB_SOLVER_PY`, else this interpreter when it has scipy, else `python` on PATH. That one process goes through
@@ -57,6 +60,18 @@ Issue 196: a [[block]] with `neck` gives the product "power", each supply's wide
 the fill (planning.fanout.neck; listed here, judged by the geometry step and the fan-out check); a channel with mode =
 "one_side" keeps one of its two rows of sites free of other nets' vias (the solver picks which; record "free").
 
+Issue 291, --bga: each BGA's solve reads only its own data (model.main solves them one by one, nothing of one BGA
+reaches another's solve, nor its fill or neck record); the one thing of a BGA's entry that reads another BGA is the
+order record of a [[group]] with `peer` (product._orders: `wanted`, `inversions`, `swaps`, `inversions_after` from the
+peer's stubs), derived again for every BGA from the product as it then stands; nothing downstream reads those (the
+geometry draws each BGA from its own entry), the report prints them. Every BGA's entry records "fingerprint": the
+sha256 of what its solve read (data.fingerprint: fan.toml's settings and the BGA's own tables, its part of the
+geometry, board.toml, the project's netclasses, fan_plan.toml, as data.load gave them, and the run's share mode, time
+and --capacity). --bga refuses (exit 2) when there is no existing product, it has no entry for a BGA to be kept, its
+share mode / --capacity differ from this run's, or a kept BGA's fingerprint differs from the one its data give now
+(it says which: solve it too, or run without --bga); a kept entry without a fingerprint (a product from before issue
+291) is kept with a line saying its data are not checked. The product check then runs on the whole product as always.
+
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] or [[track]] net with fewer balls with a via of their own than its
 own_via / ratio asks, judged against the full number, issue 267; the product is written); 2 data the tool
@@ -90,9 +105,76 @@ def solver_python():
 PROGRESS = "fan_assign.progress.log"   # issue 259: the worker's merged stdout / stderr (times, solver lines; .gitignore)
 
 
-def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False):
+def fingerprints(P, share=None, time=None, capacity=False):
+    """Issue 291: {ref: data.fingerprint} of a problem just loaded, with the run's options as run() takes them."""
+    run_ = {"share": share or P.share["mode"], "time": float(time if time is not None else P.solve["time"]),
+            "capacity": bool(capacity)}
+    return {ref: data.fingerprint(P, B, run_) for ref, B in P.bgas.items()}
+
+
+def changed(board_dir, fan=None, out=None):
+    """Issue 291: {ref: "same" | "changed" | "not recorded" | "not in the product"}: each BGA's data now against the
+    fingerprint its entry of the existing product records (a plain run's options); {} without a product."""
+    P = data.load(board_dir, fan)
+    try:
+        old = json.load(open(os.path.join(out or P.home, "fan_assign.json"), encoding="utf-8")).get("bga") or {}
+    except (OSError, ValueError):
+        return {}
+    fps = fingerprints(P)
+    return {r: "not in the product" if r not in old else "not recorded" if old[r].get("fingerprint") is None
+            else "same" if old[r]["fingerprint"] == fps[r] else "changed" for r in P.bgas}
+
+
+def partial(P, out, names, fps, mode, capacity):
+    """Issue 291: the BGAs to keep from the existing product in `out`, checked. -> (the refs to solve, {ref: kept
+    entry}, {ref: its fan_assign.log record}, [notes]); FanError when they cannot be kept."""
+    names = [x.strip() for x in names.split(",") if x.strip()] if isinstance(names, str) else list(names)
+    bad = [x for x in names if x not in P.bgas]
+    if not names or bad:
+        raise data.FanError("--bga %s: no [bga.<ref>] table for %s in %s (its BGAs: %s)" % (
+            ",".join(names), ", ".join(bad) or "(none named)", os.path.basename(P.fan_path), ", ".join(P.bgas)))
+    keep = [r for r in P.bgas if r not in names]
+    path = os.path.join(out, "fan_assign.json")
+    try:
+        old = json.load(open(path, encoding="utf-8"))
+    except FileNotFoundError:
+        raise data.FanError("--bga: no existing product %s to take %s from: run without --bga" % (path, ", ".join(keep)))
+    except ValueError as e:
+        raise data.FanError("--bga: the existing product %s cannot be read (%s): run without --bga" % (path, e))
+    if old.get("tool") != "planning.fanout.assign" or old.get("version") != product.VERSION:
+        raise data.FanError("--bga: %s is not a product of this assign (tool %s, version %s; this one writes version %s): "
+                            "run without --bga" % (path, old.get("tool"), old.get("version"), product.VERSION))
+    if old.get("share_mode") != mode or bool(old.get("capacity")) != bool(capacity):
+        raise data.FanError("--bga: the existing product was solved with share mode %s%s, this run %s%s: the kept BGAs "
+                            "would not match; run without --bga" % (old.get("share_mode"), ", --capacity" if old.get("capacity") else "",
+                                                                   mode, ", --capacity" if capacity else ""))
+    gone = [r for r in keep if r not in (old.get("bga") or {})]
+    if gone:
+        raise data.FanError("--bga: the existing product %s has no entry for %s: solve %s too (--bga %s) or run without "
+                            "--bga" % (path, ", ".join(gone), "it" if len(gone) == 1 else "them", ",".join(names + gone)))
+    changed = [r for r in keep if old["bga"][r].get("fingerprint") not in (None, fps[r])]
+    if changed:
+        raise data.FanError("--bga: the data of %s differ from what %s kept result was solved with (its fingerprint in %s "
+                            "is not the one its data give now): solve %s too (--bga %s) or run without --bga" % (
+                                ", ".join(changed), "its" if len(changed) == 1 else "their", os.path.basename(path),
+                                "it" if len(changed) == 1 else "them", ",".join(names + changed)))
+    notes = ["%s: kept from the existing product, its data not checked (its entry has no fingerprint: solved before issue "
+             "291); the product check below still holds it against the data" % r
+             for r in keep if old["bga"][r].get("fingerprint") is None]
+    logs = {}
+    try:
+        logs = json.load(open(os.path.join(out, "fan_assign.log"), encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return ([r for r in P.bgas if r in names], {r: old["bga"][r] for r in keep},
+            {r: logs.get(r) if isinstance(logs, dict) and r in logs else {"kept": "no record in the existing fan_assign.log"}
+             for r in keep}, notes)
+
+
+def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False, bga=None):
     """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out` (and
-    fan_assign.progress.log, also when the worker fails)."""
+    fan_assign.progress.log, also when the worker fails). bga (issue 291): the BGAs to solve ("U2,U3" or a list), the
+    others kept from the existing product in `out` (partial above)."""
     P = data.load(board_dir, fan)
     if not quiet:                                            # issue 222: the pairs found, with their classes
         for ref, B in P.bgas.items():
@@ -102,13 +184,24 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     out = out or P.home
     os.makedirs(out, exist_ok=True)
     limit = float(time if time is not None else P.solve["time"])
-    passes = 1 if (share or P.share["mode"]) != "auto" else 2
+    mode = share or P.share["mode"]
+    fps = fingerprints(P, share, time, capacity)    # issue 291: before any solve (a solve adds attributes to the data)
+    solve, kept, kept_log, notes = list(P.bgas), {}, {}, []
+    if bga is not None:
+        solve, kept, kept_log, notes = partial(P, out, bga, fps, mode, capacity)
+        if not quiet:
+            print("--bga: solving %s; keeping %s from the existing product" % (", ".join(solve), ", ".join(kept) or "none"))
+            for n in notes:
+                print("  " + n)
+    S = [P.bgas[r] for r in solve]
+    passes = 1 if mode != "auto" else 2
     fd, raw_path = tempfile.mkstemp(suffix=".json", prefix="fan_raw_")
     os.close(fd)
     argv = [solver_python(), "-m", WORKER, os.path.abspath(P.dir), "--fan", os.path.abspath(P.fan_path), "--raw", raw_path]
     argv += ["--time", str(limit)] if time is not None else []
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
+    argv += ["--bga", ",".join(solve)] if kept else []
     # issue 245, [solve] limit = "nodes": the same data give the same product: the worker's string hashing fixed too (set
     # iteration order), its hang guard stretched by the solves' time safety (it only ends a worker that hangs)
     nodes = P.solve.get("limit") == "nodes"
@@ -117,13 +210,13 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     try:
         # the worker's own time limits end it; this timeout only catches a worker that hangs
         r = heavy.run(argv, cwd=paths.REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                      timeout=stretch * (len(P.bgas) * passes * (1 if capacity else 2) * (limit + 60.0)
-                      + 2 * max(30.0, limit) * len(P.bgas) * 3 + 120.0
+                      timeout=stretch * (len(S) * passes * (1 if capacity else 2) * (limit + 60.0)      # issue 291: the BGAs
+                      + 2 * max(30.0, limit) * len(S) * 3 + 120.0                                      # solved this time
                       + (limit + 60.0) * (1 + (P.cost["layer"] is not None or P.cost["ring"] is not None or P.cost["tie_gain"] > 0) + (P.cost["tie_gain"] > 0))     # issue 167: the low-priority second solve
-                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))
+                      * sum(1 for B in S if any(b.kind == "low" for b in B.balls.values()))
                       # issue 241: every low-priority level's cost solve runs (and its check)
                       + 8 * (limit + 60.0 + 120.0)
-                      * sum(1 for B in P.bgas.values() if any(b.kind == "low" for b in B.balls.values()))))
+                      * sum(1 for B in S if any(b.kind == "low" for b in B.balls.values()))))
         said = heavy.decode(r.stdout or b"")
         with open(os.path.join(out, PROGRESS), "w", encoding="utf-8", newline="\n") as f:     # issue 259: the progress
             f.write(said.replace("\r\n", "\n"))           # lines kept, on success and on failure (not for commit)
@@ -135,9 +228,19 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     finally:
         if os.path.exists(raw_path):
             os.remove(raw_path)
-    prod = product.build(P, raw)
-    fill.apply(P, prod)                 # issue 187: the vias filled in last (only with a [[plane]] fill entry)
-    neck.apply(P, prod)                 # issue 196: the supplies' widest way out (only with a block's neck)
+    prod = product.build(P, raw, kept)  # issue 291: the kept BGAs' entries as they were, their order records derived again
+    for ref in solve:
+        prod["bga"][ref]["fingerprint"] = fps[ref]
+    again = []
+    for ref, D in kept.items():         # issue 291: a peer group's order record that the re-solved BGA changed
+        for g, rec in prod["bga"][ref].get("groups", {}).items():
+            if rec != (D.get("groups") or {}).get(g):
+                again.append("%s: group %s: its order record derived again from the stubs as they now stand (peer): "
+                             "inversions %s -> %s, swaps %d -> %d" % (ref, g, ((D.get("groups") or {}).get(g) or {}).get("inversions"),
+                                                                     rec.get("inversions"), len(((D.get("groups") or {}).get(g) or {}).get("swaps") or []),
+                                                                     len(rec.get("swaps") or [])))
+    fill.apply(P, prod, set(solve))     # issue 187: the vias filled in last (only with a [[plane]] fill entry)
+    neck.apply(P, prod, set(solve))     # issue 196: the supplies' widest way out (only with a block's neck)
     problems = product.verify(P, prod)
     text = product.report(P, prod, problems)
     with open(os.path.join(out, "fan_assign.json"), "w", encoding="utf-8", newline="\n") as f:
@@ -145,9 +248,11 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     with open(os.path.join(out, "fan_assign.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     with open(os.path.join(out, "fan_assign.log"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", []), "split_why": R.get("split_why", {})},
-                             **({"low": R["low"]} if "low" in R else {}))
-                   for ref, R in raw["bga"].items()}, f, indent=1)
+        log = {ref: dict({"passes": R["passes"], "used": R["used"], "route": R.get("route_info", []), "faults": R.get("faults", []), "split_why": R.get("split_why", {})},
+                         **({"low": R["low"]} if "low" in R else {}))
+               for ref, R in raw["bga"].items()}
+        log.update(kept_log)            # issue 291: a kept BGA's record as it was
+        json.dump({ref: log[ref] for ref in P.bgas if ref in log}, f, indent=1)
         f.write("\n")
     left = sum(len(D["left"]) + len(D["no_via"]) + sum(s["short"] for s in D.get("own_via", {}).values())     # issue 267
                + len(((D.get("small_first") or {}).get("must") or {}).get("short", []))      # issue 188: a must track not at width
@@ -158,10 +263,11 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
         for ref, D in prod["bga"].items():
             T = D["totals"]
             secs = sum(p["assign"]["seconds"] + p["place"]["seconds"] + (p["count"] or {}).get("seconds", 0.0)
-                       for p in raw["bga"][ref]["passes"]) + raw["bga"][ref].get("low", {}).get("seconds", 0.0)
-            print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %.1f s" % (
+                       for p in raw["bga"][ref]["passes"]) + raw["bga"][ref].get("low", {}).get("seconds", 0.0) if ref in raw["bga"] else None
+            print("%s: %d / %d out (%s), vias %d, shared %d, no via %d; solve %s, %s" % (
                 ref, T["out"], T["out"] + T["left"], ", ".join("%s %d" % kv for kv in T["by_layer"].items()), T["vias"],
-                T["shared"], len(D["no_via"]), D["solve"]["status"], secs))
+                T["shared"], len(D["no_via"]), D["solve"]["status"], "%.1f s" % secs if secs is not None else
+                "kept from the existing product (--bga)"))
             if "high" in D["solve"]:                         # issue 156: the two levels
                 Rr, Ph = D["solve"]["high"], D["solve"]["low"]
                 print("  high-priority balls %d / %d (bound %s); low-priority balls %d / %d (bound %s, %s; %s, %.1f s)" % (
@@ -184,6 +290,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                     print("  pair %s (%s / %s, %s): %s" % (r["pair"], r["balls"][0], r["balls"][1], r["class"], "; ".join(r["fail"])))
             if D["left"]:
                 print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
+        for n in again:                 # issue 291: the kept BGAs' peer records derived again
+            print("  " + n)
         for p in problems:
             print("  CHECK " + p)
         print("wrote %s (.json, .txt, .log)" % os.path.join(out, "fan_assign").replace("\\", "/"))
@@ -197,7 +305,7 @@ def main(argv):
     opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
     try:
         code, _, _ = run(argv[0], fan=opt("--fan"), out=opt("--out"), time=float(opt("--time")) if opt("--time") else None,
-                         share=opt("--share"), capacity="--capacity" in argv)
+                         share=opt("--share"), capacity="--capacity" in argv, bga=opt("--bga"))
     except data.FanError as e:
         print("fan.toml: %s" % e)
         return 2

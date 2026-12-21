@@ -391,12 +391,13 @@ def overlay(K):
 
 
 # ---------------------------------------------------------------------------------------------------- the step
-def apply(P, prod):
+def apply(P, prod, refs=None):
     """The assignment step's last step: every BGA with a `fill` entry drawn as the geometry step will draw it, the
-    fill picked there; its record into prod["bga"][ref]["fill"]. A BGA without one: nothing (the product as before)."""
+    fill picked there; its record into prod["bga"][ref]["fill"]. A BGA without one: nothing (the product as before).
+    refs (issue 291): only these BGAs (the ones solved this time; a kept one has its fill already)."""
     from Tools.KiCadDesignTools.planning.fanout import geometry
     for ref, B in P.bgas.items():
-        if not wanted(B):
+        if not wanted(B) or (refs is not None and ref not in refs):
             continue
         t0 = time.time()
         D = json.loads(json.dumps(prod["bga"][ref]))         # as the geometry step reads it from fan_assign.json

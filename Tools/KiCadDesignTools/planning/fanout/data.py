@@ -3983,3 +3983,60 @@ def _ref_key(r):
     """C9 before C10."""
     k = re.match(r"^(\D*)(\d*)(.*)$", r)
     return (k.group(1), int(k.group(2)) if k.group(2) else -1, k.group(3))
+
+
+# ---------------------------------------------------------------------------------------------------- issue 291
+# What a BGA's solve reads, as one hash (the product's "fingerprint"): the problem's settings (P without its BGAs, the
+# raw fan.toml, the [reference] tables only the check reads, and the paths of its files) and the BGA's own data (B),
+# as data.load gave them before any solve, and the run's own options. A kept BGA (assign --bga) is taken from the
+# existing product only when its fingerprint there equals the one of the data as they stand now.
+FP_SKIP = ("bgas", "fan", "reference")
+
+
+def _is_code(v):
+    import functools, types
+    return isinstance(v, (types.FunctionType, types.MethodType, types.BuiltinFunctionType, functools.partial))
+
+
+def _canon(v, seen):
+    """A value as JSON data in one order: dicts by key, sets sorted, objects by their attributes (no functions)."""
+    if v is None or isinstance(v, (bool, int, str)):
+        return v
+    if isinstance(v, float):
+        return v if math.isfinite(v) else repr(v)
+    if _is_code(v):
+        return None
+    if id(v) in seen:
+        return "<cycle>"
+    seen.add(id(v))
+    try:
+        if isinstance(v, dict):
+            items = [(_canon(k, seen), _canon(x, seen)) for k, x in v.items()]
+            if all(isinstance(k, str) for k, _ in items):
+                return {k: x for k, x in sorted(items, key=lambda kx: kx[0])}
+            return ["<map>"] + sorted(([k, x] for k, x in items), key=lambda kx: json.dumps(kx[0], sort_keys=True))
+        if isinstance(v, (list, tuple)):
+            return [_canon(x, seen) for x in v]
+        if isinstance(v, (set, frozenset)):
+            return ["<set>"] + sorted((_canon(x, seen) for x in v), key=lambda x: json.dumps(x, sort_keys=True))
+        if hasattr(v, "__dict__"):
+            return dict({"<class>": type(v).__name__},
+                        **{k: _canon(x, seen) for k, x in sorted(vars(v).items()) if not _is_code(x)})
+        return repr(v)
+    finally:
+        seen.discard(id(v))
+
+
+def _top(o, skip=()):
+    """An object's attributes for the fingerprint: not the skipped ones, no function, no absolute path (the same data in
+    another folder give the same fingerprint)."""
+    return {k: x for k, x in vars(o).items() if k not in skip and not _is_code(x)
+            and not (isinstance(x, str) and os.path.isabs(x))}
+
+
+def fingerprint(P, B, run=None):
+    """Issue 291: sha256 of what the solve of BGA `B` reads (the problem's settings, the BGA's data, `run`: the run's
+    options that reach the solve). Call it on a problem just loaded (a solve adds attributes of its own to B)."""
+    import hashlib
+    doc = {"problem": _canon(_top(P, FP_SKIP), set()), "bga": _canon(_top(B), set()), "run": _canon(run or {}, set())}
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()
