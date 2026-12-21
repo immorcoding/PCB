@@ -4899,6 +4899,32 @@ def _freeze(P, B, raw1, rec1, one):
         if set(map(tuple, fx.get("pad_closed", ()))) & set(load.get(B.pad_layer, {})) or \
                 any(set(map(tuple, fx.get("in_closed", ()))) & set(load.get(L, {})) for L in B.layers if L != B.pad_layer):
             closed.add(m)
+    # a lattice point of another layer where frozen tracks turn with another beside them: the bends there are drawn
+    # round the vias at the point's four sites (geometry's cells); a via level 1 did not have there may leave them no
+    # room (the RK3568 copy's DRAM B: F2 turning into DQS2's strip at L6 [9, 8], a ground via moved to (9, 8), the
+    # geometry step's cell short by 0.034 mm), so those sites take only the vias level 1 laid the tracks with
+    had1 = {tuple(r["site"]) for r in raw.values() if r.get("site")}
+    tight = 0
+    for L in B.layers:
+        if L == B.pad_layer:
+            continue
+        thru, turn = collections.Counter(), set()
+        for n, r in fb.items():
+            if r["layer"] != L or not r["nodes"]:
+                continue
+            nd = r["nodes"]
+            for q in set(nd):
+                thru[q] += 1
+            for a, b, c in zip(nd, nd[1:], nd[2:]):
+                if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1]):
+                    turn.add(b)
+        for q in turn:
+            if thru[q] < 2:
+                continue
+            for s_ in ((q[0] + dx, q[1] + dy) for dx in (0, 1) for dy in (0, 1)):
+                if s_ not in had1 and s_ not in closed:
+                    closed.add(s_)
+                    tight += 1
     closed -= set(fv)
     funits, fside = {}, {}
     for L, un in units.items():
@@ -4914,7 +4940,7 @@ def _freeze(P, B, raw1, rec1, one):
                  "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}}
     return {"lost": B._frozen["lost"], "units": sum(len(u) for u in funits.values()),
             "split": sorted(p_ for p_ in B._frozen["split_why"]), "crossings": len(B._frozen["crossings"]),
-            "closed_sites": len(closed), "seconds": round(time.time() - t0, 1)}
+            "closed_sites": len(closed), "bend_sites": tight, "seconds": round(time.time() - t0, 1)}
 
 
 def frozen_of(B):
