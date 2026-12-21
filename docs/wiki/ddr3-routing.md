@@ -32,6 +32,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 | 笔记-坑单 | `research/highspeed-pcb-pitfalls@81ec0cc:docs/research/highspeed-pcb-pitfalls.md` | 2026-11-26 | 条目号 | 逐字 |
 | #37 | GitHub issue #37（差分对原型票），评论“第二到四轮” | 2026-11-27 | 评论小标题 | 逐字；票里的板上数字是子任务从 `.brd` 量的，临时数据没有提交，主会话没有抽查 |
 | 笔记-颗粒实测 | `research/rk3568-official-fanout-measured@41fbc7c:docs/research/rk3568-evb1-dram-fanout-and-bus.md`；脚本在同分支 `docs/research/scripts/rk3568-evb1-dram-fanout-and-bus/` | 2026-12-04 | 发现表条号（如 5.3）；节号 | 逐字（只收 EVB1 的数）；数是子任务用脚本从导出的 JSON 量的，主会话没有抽查；编页时核了几个数，见未核对 |
+| 笔记-官方线序 | `research/rk3568-official-dq-order@0303e93:docs/research/rk3568-official-dq-order.md`；脚本在同分支 `docs/research/scripts/rk3568-official-dq-order/` | 2026-12-20 | 节号 | 逐字；数字是子任务的脚本从官方 `.brd` 量的，主会话没有抽查 |
 | 笔记-通用 | `research/bga-ddr-fanout-general-practice@7914b9f:docs/research/bga-ddr-fanout-general-practice.md` | 2026-12-04 | 小节号 | 逐字 |
 | SPRACU1A | TI SPRACU1A《AM64x/AM243x DDR Board Design and Layout Guidelines》（主体 DDR4，另有 LPDDR4 一章） | A 版，2021-06 | PDF 页、章节号 | 笔记-通用读 PDF 文字层 |
 | AN5097 | NXP AN5097《Hardware and Layout Design Considerations for DDR4 SDRAM Memory Interfaces》 | Rev. 1，2016-07 | PDF 页 | 笔记-通用读 PDF 文字层 |
@@ -314,7 +315,29 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 - LPDDR4：通道之间、通道之内都不许字节交换，字节之间、字节之内都不许位交换。`SPRACU1A p.28 §3.15` · 他厂
 - DDR4 只许在 nibble（4 位）内交换，跨 nibble、跨字节组都不许。`AN5097 p.5` `AN5097 p.7` · 他厂
 - EVB1 没有做 DQ 对调，直接用 SoC 的 DDR4 球名；两颗颗粒的低字节、高字节分别接 SoC 上按 DDR3 命名的 DQ0–7、DQ8–15（颗粒 A）和 DQ24–31、DQ16–23（颗粒 B）那些球。`笔记-颗粒实测 二` · 官方板
-- EVB1 每组的线序颠倒数（SoC 一端顺时针、颗粒一端逆时针排，数颠倒的对数；SoC 的字节组 0、1、2、3）：0、2、10、5；剩下的交叉靠总线中途打孔换层（打孔下 L6 的那组 4–5 根，留在 L1 的那组 2 根）。`笔记-颗粒实测 4.1` `笔记-颗粒实测 4.2` · 官方板
+- EVB1（DDR4，不是 DDR3）每组的线序颠倒数，2026-12-04 的量法（SoC 一端取 21 × 21 mm 的框、颗粒一端取 10 × 16 mm 的框，比球区宽）：0、2、10、5；剩下的交叉靠总线中途打孔换层。`笔记-颗粒实测 4.1` `笔记-颗粒实测 4.2` · 官方板。这组数和扇出工具报的颠倒数不是一个口径（工具在球区边上取点），不能直接比；同一口径的数见下面“官方 DDR3 模板的线序”。`笔记-官方线序 §2`
+
+### 官方 DDR3 模板的线序（2026-12-20 实测）
+
+口径：扇出工具的颠倒数（`product.py` 的 `_orders`）。一个字节组 11 根线（DQ × 8、DM、DQS 两根），两头都在球区边上取点，数两头次序相反的对数；同层不交叉的一束线是 0。“不换位”指同样的球位、SoC 的 DQn 接颗粒同字节的 DQn。量的是官方包里的两块 DDR3 模板（都是 ×16 颗粒正反对贴），正面颗粒的数；背面颗粒成品的数相同。`笔记-官方线序 §2`
+
+| 模板 | 字节 | 不换位 | 换了几根 DQ（正面 / 背面颗粒） | 成品 | 只换 DQ 能到的最低数 |
+|---|---|---|---|---|---|
+| DDR3P416DD6（4 × ×16） | 0 | 26 | 7 / 8 | 4 | 4 |
+| | 1 | 28 | 6 / 7 | 3 | 2 |
+| | 2 | 27 | 8 / 5 | 9 | 8 |
+| | 3 | 27 | 6 / 7 | 3 | 2 |
+| DDR3P416_ECCP216（4 × ×16 加 ECC） | 0 | 31 | 6 | 3 | 3 |
+| | 1 | 28 | 5 | 12 | 8 |
+| | 2 | 24 | 8 | 8 | 6 |
+| | 3 | 31 | 6 | 3 | 0 |
+| | ECC | 26 | 7 | 13 | 5 |
+
+- 两块模板都只在字节内换 DQ，DM、DQS 没有换过，也没有字节换到别的颗粒上。`笔记-官方线序` · 官方板
+- 成品上剩下的每一对颠倒都是两根线走不同的层错开的（L1 对 L4、L1 对 L6、L4 对 L6），没有同层的。DDR3P416DD6 的字节 0、3 是 DQ 走 L1、DM 单独下 L4。`笔记-官方线序` · 官方板
+- 模板没有把 SoC 的 DQ0 / DQ8 留在颗粒的 DQ0 / DQ8（写均衡的 prime DQ）上。`笔记-官方线序` · 官方板；由此说瑞芯微的 PHY 不依赖这两位 · 推断
+- EVB1 原理图第 11 页的注：“Except DDR3, other DQ sequences can not be swap”。`笔记-官方线序`（EVB1 原理图 p.11） · 原文
+- DDR4、LPDDR3、LPDDR4 的换位规则本项目没有调研（没有打算做这几种板）：上面“数据线换位”里他厂的 DDR4、LPDDR4 条目和这一句只是顺带收的，要做时重新查，不拿这里的话当依据。
 
 ### 不一致
 
@@ -326,7 +349,7 @@ DDR3 接口走线的资料事实和官方板实测：拓扑和分支、端接与
 ### 资料里没有（已搜过）
 
 - 两颗 16 位单片选的 DDR3：HDG、HS、CHK 没有单独条目。
-- 瑞芯微的 DDR3 模板或 DDR3 参考板：CHK 44 提到模板，本地和网上都没找到；官方包只有 LPDDR4X 模板。
+- 瑞芯微的 DDR3 参考板（成品板）：没找到。DDR3 模板有：官方包 `RK3568_OfficialRelease.zip` 里有两块（DDR3P416DD6、DDR3P416_ECCP216，都是 4 颗 ×16 正反对贴），之前写“官方包只有 LPDDR4X 模板”是只解压了一部分；两颗 ×16 单面的 DDR3 模板没有。`笔记-官方线序 §1`（2026-12-20 更正）
 - T 型主干 L1 的长度上限、分叉点位置、分叉用过孔还是线上分叉、主干和支线走哪层：瑞芯微文件没写。通用资料里两颗 DDR3、无 VTT 的 T 型分叉点和支线、残桩长度上限也没找到（TI 的 80 mil 是 fly-by 的数）；搜过 “DDR3 T topology two DRAM branch point length no VTT termination application note”、“DDR3 double-T topology branch length stub limit two DRAM”；Intel AN 520 的 PDF 是 404。`通用§5.3`
 - RK3568 对 DDR3 的写均衡：HDG、数据手册、HS 里搜 “leveling” 没有结果。
 - 字节组之间的等长、DDR3 的最大总长、CLK 与 DQS 哪根该长：瑞芯微没写。
