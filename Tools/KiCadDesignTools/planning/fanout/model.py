@@ -4013,6 +4013,9 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     D = {"balls": {}, "crossings": [], "ties": [], "no_via": [], "plan": False, "space_first": False, "shift": False, "pair_one": False,
          "repair": False,
          "pairs": [{"pair": B.pair_base.get(u["pair"][0]), "balls": list(u["pair"]), "layer": L, "unit": True, "why": None} for u in un.values()]}
+    ov_ = own_vias_of(B, raw)                                # issue 295: the parts' own vias stand there too
+    if ov_:
+        D["own_vias"] = ov_
     for n, b in B.balls.items():
         r = raw.get(n, {})
         path = got.get(n)

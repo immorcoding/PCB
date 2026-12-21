@@ -30,9 +30,10 @@ def part(ref, pkg, n1, n2, x=80.0, y=80.0):
                       "rr": f["rr"]} for k, (p, n) in enumerate(zip(f["pads"], (n1, n2)))]}
 
 
-def folder(root, name, rows, fan, parts, board=BOARD):
+def folder(root, name, rows, fan, parts, board=BOARD, pitch=PITCH):
     """rows: lines of a map, the first word the row letter, then one net per column ("." no ball, "-" a ball without a
-    net). parts: {ref: (package, net of pad 1, net of pad 2)}. fan: fan.toml's text (geo = "geo.json" put first)."""
+    net). parts: {ref: (package, net of pad 1, net of pad 2)}. fan: fan.toml's text (geo = "geo.json" put first).
+    pitch: the ball pitch (issue 295: 0.8 for a DRAM-like array)."""
     d = os.path.join(root, name)
     os.makedirs(d)
     lines = [l.split() for l in rows.strip().splitlines()]
@@ -42,8 +43,8 @@ def folder(root, name, rows, fan, parts, board=BOARD):
         for c, net in enumerate(cells[1:]):
             if net != ".":
                 pads.append({"ref": "U1", "num": "%s%d" % (cells[0], c + 1), "net": None if net == "-" else net, "layers": ["L1"],
-                             "r": PAD / 2, "pos": [round(CX + (c - (nc - 1) / 2) * PITCH, 4), round(CY + (r - (nr - 1) / 2) * PITCH, 4)]})
-    h = (max(nc, nr) / 2 + 3) * PITCH
+                             "r": PAD / 2, "pos": [round(CX + (c - (nc - 1) / 2) * pitch, 4), round(CY + (r - (nr - 1) / 2) * pitch, 4)]})
+    h = (max(nc, nr) / 2 + 3) * pitch
     geo = {"pads": pads, "rules": {"w_area": 0.09, "clr_area": 0.09, "via_area": [0.30, 0.15], "hole_clr": 0.2, "extend": 0.3,
                                    "min_seg": 0.05, "min_seg_k": 0.555},     # issue 228: 0.05 at 0.09 wide, as before
            "areas": {"BGA": {"rect": [CX - h, CY - h, CX + h, CY + h]}},

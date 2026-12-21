@@ -2173,8 +2173,8 @@ def _report_caps(w, P, B, D):
                 "本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % ("" if y["joined"] else "没有", y["width"], y["need"])))
     if "own_ground" in T:                                    # issue 295: ground pads on a via of their own
         ov = D.get("own_vias") or []
-        mid = sum(1 for v in ov if not any((b_.c == v["site"][0] or b_.c == v["site"][0] - 1) for b_ in B.balls.values()))
-        w("  地焊盘接自己的过孔（ground = \"own\"，不算球的过孔）%d 个焊盘，自己的地孔 %d 个（其中在没有球的列 %d 个）：%s" % (
+        mid = sum(1 for v in ov if not any((v["site"][0] - dc, v["site"][1] - dr) in B.at for dc in (0, 1) for dr in (0, 1)))
+        w("  地焊盘接自己的过孔（ground = \"own\"，不算球的过孔）%d 个焊盘，自己的地孔 %d 个（其中四角都没有球的 %d 个）：%s" % (
             T["own_ground"], len(ov), mid, "，".join("%s %s" % (v["site"], "+".join(v["refs"])) for v in ov) or "无"))
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",

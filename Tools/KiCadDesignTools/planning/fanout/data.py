@@ -1945,8 +1945,8 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
             raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
     if "cap_own" in P.cost:                                  # issue 295
         co_ = P.cost["cap_own"]
-        if isinstance(co_, bool) or not isinstance(co_, (int, float)) or co_ < 0:
-            raise FanError("%s: [cost] cap_own = %r (a number >= 0)" % (fan_path, co_))
+        if isinstance(co_, bool) or not isinstance(co_, (int, float)):
+            raise FanError("%s: [cost] cap_own = %r (a number; below 0 an own via is preferred to a ball's)" % (fan_path, co_))
         P.cost["cap_own"] = float(co_)
     # issue 167: [cost] plane_via (a number >= 0: the plane nets' ties may also run diagonally, each via of a
     # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the low-priority second solve)
