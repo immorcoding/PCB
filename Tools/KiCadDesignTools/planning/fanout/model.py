@@ -3850,12 +3850,27 @@ def route(P, B, raw, ties=(), coupled=()):
         jam_cost, jam_r, stuck, last_j = (JAM_HARD if jam else JAM_COST), 0, set(jam), {}
         n_w = sum(1 for n in movers if (B.balls[n].kind == "track" and B.balls[n].unit) or data.sig_unit(B.balls[n]))   # issue 178
                                                              # (279): rounds for crossings
-        for round_ in range(4 * len(pairs) + 4 + 2 * JAM_ROUNDS + 2 + 2 * n_w):
+        ffz = {k_: v_ for k_, v_ in flows.get(L, {}).items() if k_.startswith("frozen:")}     # issue 299: the frozen
+        fsk = {k_: v_ for k_, v_ in sinks.get(L, {}).items() if k_.startswith("frozen:")}     # tracks of this layer
+        fown = {n: k_ for n, k_ in own.items() if k_.startswith("frozen:") and k_ in ffz}
+        B._fz_shut = getattr(B, "_fz_shut", None) or {}
+        B._fz_shut[L] = set()                                # the points a mover crossed a frozen track at
+        for round_ in range(4 * len(pairs) + 4 + 2 * JAM_ROUNDS + 2 + 2 * n_w + (FZ_ROUNDS if ffz else 0)):
             if round_ and _route_spent():                    # issue 196 follow-up: the last layout stands
                 route.cut.append({"layer": L, "what": "rounds", "after": round_})
                 break
             fl, sk, st, gone, mine, chosen, un = _route_layer(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban,
                                                               jam=jam, jam_cost=jam_cost)
+            if ffz:                                          # issue 299: laid out with the frozen tracks, a mover that
+                got, need, keep = product.layer_paths(B, L, dict(fl, **ffz), dict(sk, **fsk), dict(st, **{n: start[n] for n in fown}),
+                                                      dict(mine, **fown), dict(chosen, **{n: sd for n, sd in side_of.items() if n in fown}),
+                                                      dict(un or {}, **((FZ or {}).get("units") or {}).get(L, {})),
+                                                      lambda n: raw[n]["layer"] == L)
+                _, _, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]}, need=need, keep=keep)
+                hit = {tuple(c["node"]) for c in cross if set(c["balls"]) & fzb and not set(c["balls"]) <= fzb} - B._fz_shut[L]
+                if hit and len(B._fz_shut[L]) < FZ_SHUT_MAX:  # crosses one: that point closed to the movers, again
+                    B._fz_shut[L] |= hit
+                    continue
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
                 got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw[n]["layer"] == L)
                 paths, lanes, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]},
@@ -3890,7 +3905,9 @@ def route(P, B, raw, ties=(), coupled=()):
             # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
             # every low-priority ball and kept unit, below a high-priority ball) and the cells are `stuck` (_solve_bga gives them to
             # the low-priority level as hard rows); still jammed after the hard rounds: route.jams
-            got_j = cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un or {})
+            got_j = cell_jams(P, B, L, raw, dict(fl, **ffz), dict(sk, **fsk), dict(st, **{n: start[n] for n in fown}),      # (issue
+                              dict(mine, **fown), dict(chosen, **{n: sd for n, sd in side_of.items() if n in fown}),     # 299: the
+                              dict(un or {}, **(((FZ or {}).get("units") or {}).get(L, {}) if ffz else {})))       # frozen too)
             tighter = {n: k for n, k in got_j.items() if k < jam.get(n, INF)}
             if tighter and jam_r < JAM_ROUNDS * (2 if jam_cost == JAM_HARD else 1):
                 jam.update(tighter)
@@ -4086,7 +4103,8 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
             continue
         n = (int(k.group(1)), int(k.group(2)))
         through = sum(1 for path in got.values() if n in [tuple(q) for q in path])
-        out[n] = max(0, through - 1)
+        fz_ = sum(1 for nm, path in got.items() if str(mine.get(nm, "")).startswith("frozen:") and n in [tuple(q) for q in path])
+        out[n] = max(0, through - 1 - fz_)                   # (issue 299: the frozen tracks there stay; the movers give way)
     return out
 
 
@@ -4218,8 +4236,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
               if L != B.pad_layer and len(getattr(B.balls[n], "_site", None) or ()) == 3 and not B.balls[n]._site[2]}
 
     lcl = getattr(B, "_lclosed", None) or {"pad_nodes": set(), "pad": set(), "in": set()}     # issue 226
+    fzs = (getattr(B, "_fz_shut", None) or {}).get(L) or set()      # issue 299: points where a mover crossed a frozen track
 
     def cap(p, q):
+        if p in fzs or q in fzs:
+            return 0, []
         fl, width = B.flank(L, p, q)
         caps = B.caps(L, width)
         if L == B.pad_layer:
@@ -4953,6 +4974,10 @@ def frozen_hit(B, rec, layer):
         if s_ in F["closed"] or (s_ in F["vias"] and F["vias"][s_] != rec[side].get("net")):
             return FROZEN_SITE
     return None
+
+
+FZ_ROUNDS = 8           # issue 299: route's rounds more for a mover that, laid out, crosses a frozen track
+FZ_SHUT_MAX = 40        # ... and the points closed so at most per layer
 
 
 FROZEN_TRACK = "its pads over a frozen signal's track"            # issue 299: why caps.build leaves a candidate out
