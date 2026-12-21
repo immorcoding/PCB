@@ -78,9 +78,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # [[track]] entry (prefer: the assignment's); issue 258's lines: no two window tracks
                                      # cross at one lattice point, a box grown round a track that leaves it and comes
                                      # back, a laid lane laid again never shorter, another best-effort line released as it
-                                     # is at a length cost, a window kept only when the field's 0.2 length rises by more
-                                     # than the thin stretches grow, every line not laid tried again alone, with the lines
-                                     # holding it, then with a thin start, within small_window_budget; the lines still not
+                                     # is at a length cost, a window kept only when the field's thin length (below 0.2)
+                                     # does not rise (equal: more share at 0.2; issue 288), every line not laid tried
+                                     # again alone, with the lines holding it, then with a thin start, within
+                                     # small_window_budget; the lines still not
                                      # laid listed (small_window.unlaid), the thin stretches (small_window.thin); the
                                      # geometry step's thin stretch runs on to the end of its straight. Absent / false: no
                                      # windows (a board that wants no widening step). (Issue 259: the variants "A" / "B",

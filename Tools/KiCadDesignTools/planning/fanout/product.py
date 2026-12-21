@@ -2346,6 +2346,8 @@ def report(P, prod, problems=()):
                     "格子轮次 %d，" % len(r["cell_rounds"]) if r.get("cell_rounds") else "", r.get("vars", "-"), r.get("seconds", "-"),
                     "保留" if r.get("kept") else "不保留：%s" % r.get("why")) +
                   ("（换框再试：%s）" % r["retry"] if r.get("retry") else ""))
+            for r in Q.get("skipped") or ():                 # issue 288: a retry the same as a refused one
+                w("  再试 %s（%s）：与窗口 %d 相同（输入一样），不再解：%s" % ("、".join(r["lines"]), r["retry"], r["same_as"], r.get("why")))
             if Q.get("thin"):                                # issue 258 (small_window_lines): the thin stretches
                 for n, t in sorted(Q["thin"][1].items()):
                     w("  %s 细段（窗口后）：%s" % (n, "，".join("%s mm 宽 %s mm" % (v, k) for k, v in sorted(t.items()))))

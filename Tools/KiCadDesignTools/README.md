@@ -151,16 +151,12 @@ tracks of different flows cross at one lattice point (rows in the window model, 
 of one net may meet); a box grows round a track that leaves it and comes back (`grow_box`, `GROW` points a side), a
 stretch still outside is kept as it was with its way out and back pinned (the hand-over no longer fails on it); a lane
 laid before the windows may be laid again in a window, never shorter; a best-effort line that is not a line of the
-window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window is kept only
-when the 0.2 length of the whole field rises (all small supplies, not its lines alone) by more than the thin stretches
-(below `THIN_W` = 0.12) of all lines grow, and no line it lays gets a longer thin stretch without its own 0.2 growing
-(`window.keep_why`, one function since issue 272).
+window is released as it is with its own flow at `REL_LEN` per mm (no detour for the others); a window is kept by
+`window.keep_why` (issue 288, below).
 After the first pass every line not laid is tried again (forced laid), most missing first: alone in a widened box, then
 with the lines that hold it (`blockers()`: a line a kept window laid becomes a line of that window again, a lane stays
 a lane), then, only when no try at 0.2 all the way had a solution, the same two with a thin start from the via
-(`RETRY_THIN`); in a retry a released line's thin stretch may grow `THIN_GROW` = 1 mm at most (in that window and against
-the state before the windows) unless its own 0.2 grows as much, else the window is solved once more with that line's
-length in the box held; with the key the geometry step lets a small supply's thin stretch run on to the end of its
+(`RETRY_THIN`); with the key the geometry step lets a small supply's thin stretch run on to the end of its
 straight run (a width change on a straight moved the 0.2 lane off the via there, a 45 degree jog of about 0.07 mm,
 shorter than any piece may be: `short`; at a bend the corner takes the change); all windows share
 `[solve] small_window_budget` nominal seconds (issue 272; absent: `window.WINDOW_BUDGET` = 900; the virtual clock with
@@ -170,11 +166,24 @@ body, lane, must lane), `small_window.thin` the stretches below 0.2 per line bef
 Issue 272: the windows judge (`window.measure`) the record as `_solve_bga` writes it, with the parts' more vias
 (`window.record` adds `model.more_vias_of` under `[caps] more_vias`): without them the geometry drew no more via beside
 the lines and J12's windows were judged on 15.63 mm thin where the product drew 20.11 mm. What else the written product
-has and the record has not is no matter for the lines' widths: the fill (on J12 with and without it every line's thin length the same), the neck
-record, the groups' orders and the report-only records (levels, path rounds, guard, cells). The keep rule stays issue
-258's: a rule on the field's thin length (not rising, equal: a larger share at 0.2) was replayed on J12 with the more
-vias and kept no better result (`docs/tools.md` K363). Benchmark `tests/fanout_window` (keep rule; more: the record's
-more via).
+has and the record has not is no matter for the lines' widths: the fill (on J12 with and without it every line's thin
+length the same), the neck record, the groups' orders and the report-only records (levels, path rounds, guard, cells)
+(`docs/tools.md` K363). Benchmark `tests/fanout_window` (keep rule; more: the record's more via).
+Issue 288, the keep rule (`window.keep_why`): a window's result is kept when the small supplies' thin length in the
+field (every line's stretches below 0.2 by the window's measure, `field_thin`) does not rise (`THIN_TOL` = 0.01 mm); a
+result equal in it is kept only with a larger share of the field's length at 0.2 or wider (`field_share`); the length
+at 0.2 itself is no condition (a shorter way lowers it and the thin length together). Then no ball, pair or
+low-priority ball lost, no geometry finding more or new, no more not drawn, the must lanes' share at class width not
+lower. Issue 258's rule went with it: the field's 0.2 rising by more than the thin stretches (below 0.12) grew, no laid
+line thinner without more 0.2, in a retry no released line more than 1 mm thinner, else the window once more with that
+line's length held (`THIN_W`, `THIN_GROW`, `solve(cap_len)`). On version G it refused Y20's window six times to keep
+W19 (`docs/tools.md` K369). Each window's record has `field_thin` and `share` (before, after).
+A retry whose inputs are those of one refused before (`window.trial_key`: its lines, its box grown as the window grows
+it, the thin start, the lines forced and unlaid, and inside the box the vias, the paths' points, the laid lanes' points
+and the chosen parts' vias, closed sites and blocked edges) is not solved again: it takes that verdict, and its "had a
+solution" too (no thin start after a try at 0.2 all the way that had one); before, a refused retry ran again in each
+later round once another window had been kept anywhere (version G: Y20's trial six times). The product's
+`small_window.skipped` lists them, the report prints them. Benchmark `tests/fanout_window` (trial key).
 Issue 235 step 8, `[[bga.<ref>.track]] prefer` (a best-effort small supply's entry): `layers` lists every layer the track
 may use, `prefer` the one (or the list) the assignment uses: the planner, the counts, the solves with the costs, the
 parts' placing, the back-off rounds and the paths see only those (`Ball.layers`; the same model as an entry with
