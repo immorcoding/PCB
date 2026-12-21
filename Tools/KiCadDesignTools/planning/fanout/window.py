@@ -425,6 +425,9 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
             s_ = tuple(m_["site"])
             if s_ not in fixed_via:
                 more_at[s_] = m_["net"]
+    for m_ in model.own_vias_of(B, raw):                     # issue 295: a part's own via stays too, as a fixed via
+        if tuple(m_["site"]) not in fixed_via:
+            more_at[tuple(m_["site"])] = m_["net"]
     for s, net in sorted(more_at.items()):
         u[s, net] = pin()
         site_terms[s].append((u[s, net], 1.0))
@@ -1845,6 +1848,8 @@ def record(P, B, raw, got, ties, coupled, rec, kept, level2, n0=0, nf=0):
     if (getattr(P, "caps", None) or {}).get("more_vias") and getattr(B, "cap_fix", None):
         out["more_vias"] = model.more_vias_of(B, raw)        # issue 272: the parts' more vias as _solve_bga gives them
         # (the geometry draws them beside the lines; without them J12's windows were judged on 4.5 mm less thin)
+    if (getattr(B, "cap_fix", None) or {}).get("own"):      # issue 295: the parts' own vias too
+        out["own_vias"] = model.own_vias_of(B, raw)
     if B.pairs:
         out["units"], out["coupled"], out["crossed"] = units, coupled, crossed
         out["split_why"] = getattr(model.route, "why", {})

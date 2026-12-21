@@ -35,6 +35,9 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    limit    40 parts on an 8 x 8 checkerboard of VA and GND, [solve] cap_time = 0.05: the bound reported, not proven,
             at least what was placed, blockers for every part not placed.
    Issue 216 (--only216 runs these alone): pair / nopair / pair0603 / diag216 (synthetic216's docstring).
+   Issue 295 (--only295 runs these alone): own0 / own295 / ownbad (synthetic295's docstring): a DRAM-like array, six
+   0402 parts with two ground balls in reach: 2 placed without [[cap]] ground = "own", 6 with it (own vias in the empty
+   columns), the pair a unit and every ball out both times.
    Issue 220 (--only220 runs these alone): wayout (synthetic220's docstring): a via-only ball with two sites and a
    signal ball pinned to an inner layer keep a via site in the placing model; the back-off removes no part; with
    [caps] diagonal (wayout45) no fewer parts.
@@ -704,6 +707,70 @@ def synthetic232(root, bad):
     return got
 
 
+MAP295 = """
+A GND  S1  S2  .  .  .  S3  S4  S37
+B S5   S6  VA  .  .  .  VA  S7  S8
+C S9   S10 S11 .  .  .  S12 S13 S14
+D DQ_P DQ_N VA .  .  .  VA  S15 S16
+E S17  S18 S19 .  .  .  S20 S21 S22
+F S23  S24 VA  .  .  .  VA  S25 S26
+G S27  S28 S29 .  .  .  S30 S31 S32
+H S38  S33 S34 .  .  .  S35 S36 GND
+"""
+BOARD295 = syn.BOARD + '[[pairs.group]]\nname = "dqs"\nbases = ["DQ"]\nskew = 0.1\n'
+
+
+def synthetic295(root, bad):
+    """Issue 295 ([[cap]] ground = "own"; --only295 runs these alone). MAP295, DRAM-like at 0.8 mm: two blocks of three
+    columns with three empty columns between, six VA balls on the blocks' inner columns, ground only at the corners A1
+    and H9, the pair DQ (D1 / D2) pinned to L4, the parts' layer; the blocks' inner corner sites (columns 3 and 6 of the
+    lattice) reserved for VB, so a VA via stands on its ball's outer corners; six 0402 VA - GND, part_gap 0.28, reach
+    0.3 / 0.3, per_via ground 2.
+    own0      without the key: 2 of 6 placed (the two that reach A1 / H9), 4 not (`site`), 40 / 40 out, DQ a unit.
+    own295    ground = "own": 6 of 6 placed, at least one ground pad on a via of its own in the empty columns (lattice
+              columns 4, 5), each own via under a part and no ball's, 40 / 40 out, DQ a unit; product check and geometry
+              clean, the geometry drawing every own via (role "part").
+    ownbad    ground = "plane": refused naming ground."""
+    got = {}
+    res = "".join(reserve("VB", ((i - 4.5) * 0.8, (j - 4) * 0.8)) for i in (3, 6) for j in range(9))
+    cp = '[caps]\npart_gap = 0.28\nangles = [0, 90]\nper_via = { rail = 1, ground = 2 }\nreach_supply = 0.3\nreach_ground = 0.3\n'
+    pin = '\n[[pin]]\nbga = "U1"\nnets = ["DQ_?"]\nlayer = "L4"\n'
+    six = {"C%d" % k: ("0402", "VA", "GND") for k in range(1, 7)}
+    for name, key, want in (("own0", "", 2), ("own295", 'ground = "own"', 6)):
+        d = syn.folder(root, name, MAP295, fan('refs = ["C*"]\n' + key, caps_=cp, bga=res) + pin, six, board=BOARD295, pitch=0.8)
+        code, prod, problems = assign.run(d, quiet=True)
+        D = prod["bga"]["U1"]
+        K = D["capacitors"]
+        ov = D.get("own_vias") or []
+        unit = [p["unit"] for p in D["pairs"]]
+        mid = [v["site"] for v in ov if v["site"][0] in (4, 5)]
+        if problems:
+            bad.append("%s: product check %s" % (name, problems[:3]))
+        if K["totals"]["placed"] != want or D["totals"]["left"] or unit != [True] or (key and not mid) or (not key and ov) \
+                or (not key and sorted(r["why"] for r in K["not"]) != ["site"] * 4):
+            bad.append("%s: placed %d (want %d), not %s, left %d, pair unit %s, own vias %s (in the empty columns %s)" % (
+                name, K["totals"]["placed"], want, [(r["ref"], r["why"]) for r in K["not"]], D["totals"]["left"], unit,
+                [v["site"] for v in ov], mid))
+        if key:
+            if any(not v["refs"] for v in ov) or K["totals"].get("own_ground") != sum(len(v["refs"]) for v in ov):
+                bad.append("%s: own vias %s, ground pads on them %s" % (name, ov, K["totals"].get("own_ground")))
+            gc, gp, _ = geometry.run(d, quiet=True)
+            parts_v = sorted(v["site"] for v in gp["bga"]["U1"]["vias"] if v["role"] == "part")
+            if gc != 0 or gp["bga"]["U1"]["problems"] or parts_v != sorted(v["site"] for v in ov):
+                bad.append("%s: geometry exit %d %s, own vias drawn %s" % (name, gc, gp["bga"]["U1"]["problems"][:3], parts_v))
+        got[name] = "%d / 6 placed, %d / %d out, DQ %s, own vias %d (%d in the empty columns)" % (
+            K["totals"]["placed"], D["totals"]["out"], D["totals"]["out"] + D["totals"]["left"], "unit" if unit == [True] else "split",
+            len(ov), len(mid))
+    d = syn.folder(root, "ownbad", MAP295, fan('refs = ["C*"]\nground = "plane"', caps_=cp, bga=res) + pin, six, board=BOARD295, pitch=0.8)
+    try:
+        data.load(d)
+        bad.append("ownbad: not refused")
+    except data.FanError as e:
+        if "ground" not in str(e):
+            bad.append("ownbad: refused without naming ground: %s" % e)
+    return got
+
+
 def parts232(bad):
     """Issue 232: parts232.py (case 1's numbers, the stubs, case 4's feedback, an LP with no solution)."""
     import subprocess
@@ -1099,6 +1166,15 @@ def main(argv):
         for b in bad:
             print("  " + b)
         return 1 if bad else 0
+    if "--only295" in argv:                                  # issue 295's cases alone
+        try:
+            got = synthetic295(root, bad)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        print("%s fanout_caps (issue 295 alone): %s" % ("FAIL" if bad else "OK", "; ".join("%s %s" % kv for kv in sorted(got.items()))))
+        for b in bad:
+            print("  " + b)
+        return 1 if bad else 0
     if "--only229" in argv:                                  # issue 229's cases alone
         try:
             got = synthetic229(root, bad)
@@ -1115,6 +1191,7 @@ def main(argv):
         got229["parts229"] = parts229(bad)
         got229.update(synthetic232(root, bad))               # issue 232 (part_gap: the two steps)
         got229["parts232"] = parts232(bad)
+        got295 = synthetic295(root, bad)                     # issue 295 (ground = "own")
         got220 = synthetic220(root, bad, diag=True)
         y220 = yield220(bad)
         t220 = synthetic220b(root, bad)                      # issue 220, round 3
@@ -1155,7 +1232,7 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; back-off: pinned (%s), "
           "pinned gone (%s), one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; "
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; issue 295: %s; "
           "issue 294: %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"), got.get("gone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
@@ -1165,7 +1242,8 @@ def main(argv):
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
                   for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())),
-        got.get("dram294"), "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
+        "; ".join("%s %s" % kv for kv in sorted(got295.items())), got.get("dram294"),
+        "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0
 

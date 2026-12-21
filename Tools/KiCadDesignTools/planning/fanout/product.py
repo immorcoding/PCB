@@ -1146,6 +1146,14 @@ def _build_bga(P, B, R):
         D["own_via"] = own_via_record(B, balls, ties, D.get("more_vias") or ())
     if B.cap_parts:                                               # issue 76: the back-side capacitors
         D["capacitors"] = cap_records(P, B, R.get("caps") or {}, balls, by_site)
+    if "own_vias" in R:                                           # issue 295: the parts' own ground vias (no ball's;
+        on_ = collections.defaultdict(list)                       # not in "vias", totals.vias, own_via, planes)
+        for r in (D.get("capacitors") or {}).get("placed", []):
+            if r["gnd_pad"].get("own"):
+                on_[tuple(r["gnd_pad"]["site"])].append(r["ref"])
+        D["own_vias"] = [{"site": list(m["site"]), "pos": list(B.via_xy(tuple(m["site"]))), "net": m["net"],
+                          "refs": sorted(on_.get(tuple(m["site"]), []), key=data._ref_key)} for m in R["own_vias"]]
+        totals["own_vias"] = len(D["own_vias"])
     if any(b.kind == "track" and b.unit for b in B.balls.values()):   # issue 178: the wide = "unit" tracks
         D["small"] = small_record(B, balls)
     if getattr(B, "width_entries", None):                    # issue 279: the [[width]] entries
@@ -1277,6 +1285,8 @@ def cap_records(P, B, C, balls, by_site):
                                  "kind": p["kind"], "path": p["path"], "len": p["len"]}
             if "reach" in p:                                 # issue 232: pad edge to via edge
                 rec[key + "_pad"]["reach"] = p["reach"]
+            if p.get("own"):                                 # issue 295: on a via of the part's own (no ball's)
+                rec[key + "_pad"]["own"] = True
         placed.append(rec)
     nots = sorted(C.get("not", []), key=lambda r: data._ref_key(r["ref"]))
     rails = {}
@@ -1302,6 +1312,8 @@ def cap_records(P, B, C, balls, by_site):
               "narrow_stubs": sum(1 for r in placed if r["width"] < (min([P.caps["stub_width"]] + list(spec[r["ref"]]["pads"]["rail"]["size"]))
                                                                      if P.caps.get("_stub_pad") else P.caps["stub_width"]) - 1e-9),
               "not": dict(sorted(collections.Counter(r["why"] for r in nots).items()))}
+    if any(c.get("own") for c in B.cap_parts):              # issue 295: ground pads on a via of their own
+        totals["own_ground"] = sum(1 for r in placed if r["gnd_pad"].get("own"))
     out = {"layer": B.cap_layer, "side": "B" if B.cap_layer != "L1" else "F", "placed": placed, "not": nots,
            "rails": dict(sorted(rails.items())), "totals": totals, "rounds": C.get("rounds", []), "baseline": C.get("baseline"),
            "candidates": C.get("candidates", 0), "banned": C.get("banned", 0), "values": data.caps_values(P)}
@@ -1400,7 +1412,17 @@ def verify_caps(B, D, say):
     R = B.rules
     via_r = R["via"] / 2
     keep = max(via_r + R["clearance"], R["hole"] / 2 + R["hole_clearance"])
-    vias = [(tuple(v["pos"]), v["net"]) for v in D["vias"]]
+    all_vias = list(D["vias"]) + [dict(v, balls=[]) for v in D.get("own_vias") or ()]     # issue 295: the parts' own too
+    vias = [(tuple(v["pos"]), v["net"]) for v in all_vias]
+    own_at = {tuple(v["site"]) for v in D.get("own_vias") or ()}
+    ball_at = {tuple(v["site"]) for v in D["vias"]}
+    own_nets = {c["gnd"] for c in B.cap_parts if c.get("own")}
+    for v in D.get("own_vias") or ():                        # issue 295: a part's own via: ground, under a part, alone
+        s = tuple(v["site"])
+        if not v["refs"] or s in ball_at or v["net"] not in own_nets or len(s) != 2 or not (0 < s[0] < B.ncol and 0 < s[1] < B.nrow):
+            say("caps: own via %s at %s: %s" % (v["net"], list(s), "no part's ground pad on it" if not v["refs"] else
+                                                  "a ball's via there too" if s in ball_at else "not a lattice site inside the field's box"
+                                                  if v["net"] in own_nets else "not the parts' ground net"))
     for r in K["placed"]:
         court = [tuple(p) for p in r["court"]]
         hit = caps.near_block(B, {k: cap_box(r[k]["box"]) for k in ("rail_pad", "gnd_pad")},
@@ -1420,10 +1442,15 @@ def verify_caps(B, D, say):
                     if net != p["net"] and box.dist(pos) < keep - 1e-6:
                         say("caps: %s pad %s: a via of %s %.3f from it (at least %.3f)" % (r["ref"], p["num"], net, box.dist(pos), keep))
                 continue
-            at = next((v for v in D["vias"] if v["site"] == p["site"]), None)
+            at = next((v for v in all_vias if v["site"] == p["site"]), None)
             if at is None or at["net"] != p["net"]:
                 say("caps: %s pad %s: no via of %s at %s" % (r["ref"], p["num"], p["net"], p["site"]))
                 continue
+            if bool(p.get("own")) != (tuple(p["site"]) in own_at):     # issue 295: own <=> on a part's own via
+                say("caps: %s pad %s: %s at %s" % (r["ref"], p["num"], "said on a via of its own, not one" if p.get("own")
+                                                   else "on a part's own via, not said so", p["site"]))
+            if tuple(p["site"]) in own_at and not any(c["ref"] == r["ref"] and c.get("own") for c in B.cap_parts):
+                say("caps: %s pad %s: on a part's own via at %s without ground = \"own\"" % (r["ref"], p["num"], p["site"]))
             q = tuple(at["pos"])
             ok = {"in": lambda: box.inside(q, 1e-6), "touch": lambda: box.dist(q) < via_r - 1e-9,
                   "stub": lambda: bool(p["path"]) and box.inside(tuple(p["path"][0]), 1e-6) and
@@ -2161,6 +2188,11 @@ def _report_caps(w, P, B, D):
             w("  垫块 %s 让位：面积 %.2f → %.2f mm²，切口 %d 处，%s" % (
                 pb["net"], y["area"], y["after"], len(y["cuts"]), "块上没有本网络的过孔和焊盘" if y["width"] is None else
                 "本网络的过孔和焊盘%s连成一块（最窄可到 %.2f，要 %.2f）" % ("" if y["joined"] else "没有", y["width"], y["need"])))
+    if "own_ground" in T:                                    # issue 295: ground pads on a via of their own
+        ov = D.get("own_vias") or []
+        mid = sum(1 for v in ov if not any((v["site"][0] - dc, v["site"][1] - dr) in B.at for dc in (0, 1) for dr in (0, 1)))
+        w("  地焊盘接自己的过孔（ground = \"own\"，不算球的过孔）%d 个焊盘，自己的地孔 %d 个（其中四角都没有球的 %d 个）：%s" % (
+            T["own_ground"], len(ov), mid, "，".join("%s %s" % (v["site"], "+".join(v["refs"])) for v in ov) or "无"))
     if "ground_vias" in T:                                   # issue 216
         w("  地孔按接的器件数：%s；两颗共用一个地孔的：%s" % ("，".join("%s 颗的 %d 个" % kv for kv in T["ground_vias"].items()) or "无",
                                                  "，".join("+".join(p) for p in T["shared"]) or "无"))
@@ -2194,7 +2226,8 @@ def _report_caps(w, P, B, D):
     for r in K["placed"]:
         w("  %s %s：(%.4f, %.4f) 转 %d°；电源 %s %s %s，地 %s %s %s；到球 %.3f%s" % (
             r["ref"], r["rail"], r["centre"][0], r["centre"][1], r["theta"], r["rail_pad"]["site"], CAP_WAY[r["rail_pad"]["kind"]],
-            "+".join(r["rail_pad"]["balls"]), r["gnd_pad"]["site"], CAP_WAY[r["gnd_pad"]["kind"]], "+".join(r["gnd_pad"]["balls"]),
+            "+".join(r["rail_pad"]["balls"]), r["gnd_pad"]["site"], CAP_WAY[r["gnd_pad"]["kind"]],
+            "自己的孔" if r["gnd_pad"].get("own") else "+".join(r["gnd_pad"]["balls"]),
             r["dist"], "，进外圈" if r["ring"] else ""))
 
 

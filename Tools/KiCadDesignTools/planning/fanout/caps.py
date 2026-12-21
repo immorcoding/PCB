@@ -740,6 +740,11 @@ def build(P, B):
     all_sites = [(i, j) for i in range(B.ncol + 1) for j in range(B.nrow + 1) if (i, j) not in B.closed] + sorted(B.out_sites) + \
         sorted(B.empty_sites) + sorted(getattr(B, "mid_sites", {}))          # issue 226: a corridor's midpoints too
     site_xy = {s: B.via_xy(s) for s in all_sites}
+    # issue 295: the sites a part of a ground = "own" entry may put a via of its own on: every lattice site inside the
+    # field's box (rows and columns without balls too), no power channel's, none reserved for another net
+    reserved = getattr(B, "reserved", None) or {}
+    own_sites = {(i, j) for i in range(1, B.ncol) for j in range(1, B.nrow) if (i, j) in site_xy}
+    C.own_sites = own_sites
     by_cell = collections.defaultdict(list)                  # a coarse index of the sites, one pitch per bucket
     for s, (x, y) in site_xy.items():
         by_cell[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(s)
@@ -828,6 +833,9 @@ def build(P, B):
             C.guard[t_i] = sorted(guard)
         rail_sites = {s: ns for s, ns in net_sites[c0["rail"]].items() if guard is None or set(ns) & guard}
         gsites = sites_of.get(c0["gnd"], {})
+        if c0.get("own"):                                    # issue 295: any free lattice site too (a via of its own)
+            T["own"] = True
+            gsites = set(gsites) | {s for s in own_sites if s not in B.closed and reserved.get(s, {c0["gnd"]}) == {c0["gnd"]}}
         rail_xy = [B.xy(B.balls[n].c, B.balls[n].r) for n in sorted(guard or [n for n, b in B.balls.items() if b.net == c0["rail"]])]
         if C.two_step:                                       # issue 232: step 1 (topology), parts.py
             _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth, why, keep, clr, via_r,
@@ -1099,6 +1107,17 @@ def build(P, B):
             text = "; ".join("%s %d" % kv for kv in sorted(why.items())) or "no position"
             for r in T["refs"]:
                 C.none[r] = text
+
+    make_any = make
+
+    def make(t_i, members, T, prune):
+        """make, and (issue 295) each candidate of a ground = "own" type marked "own": its ground via may be one of its
+        own (model.py: a ball's via there or the part's own)."""
+        n0 = len(T["cands"])
+        make_any(t_i, members, T, prune)
+        if members[0].get("own"):
+            for k in T["cands"][n0:]:
+                C.cands[k]["own"] = True
 
     pr = cp["prune"]
     prune = (pr["pair"] or None, pr["rail"] or None, pr["ground"] or None)     # None: keep all
