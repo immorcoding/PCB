@@ -390,7 +390,7 @@ the second DRAM and all capacitors stand 1–3 mm outside the field.
 VCC_DDR capacitors, on each pad: pad → nearest via along the pad's own copper (pad touching the via, or a track, with
 its length; "pour" when the pad has neither); then from that via along copper ≤ 1.0 mm to a ball of the same net on
 the DRAM (or SoC). If there is none, the via goes "to the plane". Loop = supply pad → via → ball plus ground pad → via
-→ ball, track lengths only, no via barrel; counted only where both ends reach a ball. No via-in-pad on any board.
+→ ball, track lengths only, no via barrel; counted only where both ends reach a ball. Via in a capacitor pad: one case per board, the SoC 10 µF C1104 ground pad (same part and place on all three boards); none at the DRAMs.
 
 | board | DRAM (pair) | caps | supply side: reaches a ball / to plane (in middle columns) / pour | ground side: ball / plane (middle columns) / pour | loop length where both reach balls |
 |---|---|---|---|---|---|
