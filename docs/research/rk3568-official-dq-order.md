@@ -231,3 +231,155 @@ except one pair in byte 2 with no projected crossing.
 - Not in the wiki: Rockchip's own note that only DDR3 allows DQ swapping (`EVB1 sch` p.11); the official DDR3 templates'
   measured swap tables and the fact that DM and DQS are never swapped there; bytes 2 / 3 going to the upper / lower lane
   of the second chip on every official DDR3 and DDR4 board.
+
+## 7. Differential pairs, layers and capacitors at the DRAMs and the SoC (follow-up, 2026-12-21)
+
+Boards: DDR3P416 and DDR3 ECC templates (DRAMs in top / bottom clamshell pairs on one field), EVB1 (DDR4, two x16 on
+the top side only, the back of each DRAM free). Scripts: `dump_full.py` (KiCad Allegro import, footprints with ≥ 60 or
+2 pads, every via and track), `pairs_caps.py` (all figures below), `cap_classes.py` (capacitor classes merged per
+mirrored pair), `plot.py` (pictures; kept in the scratch folder, not committed: they show official geometry).
+
+Method notes: paths are the shortest copper path as in §2, now also through 0 Ω series parts (EVB1's CK goes through
+one per DRAM). "Field" = ball-centre box + half a pitch. A capacitor = 2-pad part, one pad on GND, the other on a net
+of the DRAM's power balls (VCC_DDR, VCC25_DDR = VPP, VREF_*), value text ending in F; it is assigned to the DRAM whose
+field box is nearest (≤ 4 mm). Value class from the value text the import keeps (`100nF`, `10uF`); package from the
+pad-centre spacing (< 0.7 mm 0201, < 1.25 mm 0402, < 1.9 mm 0603). Zones (pours) are not in the dump: a pad with no
+track or via is listed as "pour". The SoC's courtyard boxes come from the import (all present).
+
+### 7.1 Pairs and bytes, layer by layer (L1 top, L4 inner signal, L6 bottom)
+
+DDR3 (both templates; top chip / bottom chip of a pair):
+
+| board | pair | leaves SoC on | between | enters DRAM field on | vias per line top / bottom chip | last via |
+|---|---|---|---|---|---|---|
+| DDR3P416 | DQS0, DQS3 | L1 | L1 | L1 | 0 / 1 | bottom chip: in the DRAM field (L1 → L6) |
+| DDR3P416 | DQS1, DQS2 | L1 | L6 | L6 | 2 / 1 | top chip: in the DRAM field (L6 → L1); bottom chip: the L1 → L6 via 4–6 mm outside the DRAM field |
+| DDR3P416 | CK | L1 | L4 | L4 | 2 / 2 | in the DRAM field (in the empty middle columns) |
+| DDR3 ECC | DQS0–DQS3 | L1 | L4 | L4 | 2 / 2 | in the DRAM field |
+| DDR3 ECC | DQS ECC | L1 | L1 | L1 | 0 / 1 | bottom chip: in the DRAM field |
+| DDR3 ECC | CK | L1 | L4 | L4 | 2 / 2 | in the DRAM field |
+
+DDR3 DQ / DM (9 lines a byte), layer where they enter the DRAM field (top chip): DDR3P416 byte 0 L1 7 / L4 2, byte 1
+L6 6 / L4 2 / L1 1, byte 2 L6 5 / L4 3 / L1 1, byte 3 L1 7 / L4 2; DDR3 ECC byte 0 L1 8 / L6 1, byte 1 L4 5 / L6 3 /
+L1 1, byte 2 L4 9, byte 3 L4 9, ECC L6 5 / L4 4. Lines that change layer do it on a via inside the DRAM field in
+almost every case (counts in `pairs_caps.py` output, "last via").
+
+DDR4, EVB1:
+
+| pair | leaves SoC on | between | enters DRAM field on | vias per line | last via |
+|---|---|---|---|---|---|
+| DQSL_A (byte 0, U3300), DQSL_B (byte 3, U3301) | L1 | L1 | L1 | 0 | — |
+| DQSU_A (byte 1, U3300), DQSU_B (byte 2, U3301) | L1 | L6 | L6 | 2 | in the DRAM field: both vias in the empty middle columns, the pair runs on L6 under the DRAM to them |
+| CK to U3300 / U3301 | L1 | L1-L6-L4 / L1-L4 (0 Ω part on the way) | L4 | 3 / 2 | in the DRAM field (middle columns) |
+
+EVB1 DQ / DM: byte 0 and 3 all 9 enter on L1 (7 with 0 vias, 2 with 2 vias outside the field); bytes 1 and 2: 8 enter
+on L6 and change to L1 on a via in the DRAM field, 1 on L1. So yes: on EVB1 the far byte of each DRAM and its DQS pair
+run on L6 into the DRAM field.
+
+### 7.2 Decoupling at the DRAMs
+
+| board | DRAM (pair) | caps on VCC_DDR / VPP | sides top / bottom | under the field | in the ring | pad connections (both pads of every cap) |
+|---|---|---|---|---|---|---|
+| EVB1 | U3300 | 18: 14 × 100 nF 0402, 1 × 10 µF 0603, 1 × 1 µF 0402 on VCC_DDR; 2 × 100 nF on VPP | 0 / 18 | 9 (8 × 100 nF, 1 µF) | 9, all ≤ 1 mm except 1 VPP (2.4 mm) | 15 touching a via, 16 short track 0.52–1.32 mm, 9 pour |
+| EVB1 | U3301 | 16: 11 × 100 nF, 2 × 10 µF 0603, 1 × 1 µF on VCC_DDR; 2 × 100 nF on VPP | 0 / 16 | 9 (7 × 100 nF, 1 × 10 µF, 1 VPP 100 nF) | 7, ≤ 1.1 mm | 12 touching, 16 track 0.51–1.26 mm, 6 pour |
+| DDR3P416 | U3100 + U3102 | 14: 11 × 100 nF 0402, 3 × 10 µF 0603 | 7 / 7 | 0 | 14, 1.2–3.1 mm out | 11 touching, 15 track 0.53–2.47 mm, 10 pour |
+| DDR3P416 | U3101 + U3103 | 17: 14 × 100 nF, 3 × 10 µF | 10 / 7 | 0 | 17, 1.1–2.5 mm out | 8 touching, 28 track 0.50–4.28 mm, 6 pour |
+| DDR3 ECC | U3200 + U3202 / U3201 + U3203 / U3204 + U3205 | 15 / 22 / 17 (100 nF 11 / 20 / 11, 10 µF 4 / 2 / 6) | about half each side | 0 | all, 1.1–2.7 mm out | mostly tracks 0.51–2.54 mm |
+
+Plus 1 nF caps on VREF (1–3 per DRAM, ring). On the clamshell boards both sides of the field carry a DRAM, so no
+capacitor can stand under it.
+
+Bottom-layer DDR copper inside the DRAM field, and how close it comes to the capacitors (EVB1, the single-sided case):
+
+| DRAM | bottom caps under the field | L6 DDR track segments touching the field (DQ/DM, DQS/CK, addr) | L6 DDR length in the field | nearest bottom-cap pad edge to DQS / CK copper edge |
+|---|---|---|---|---|
+| U3300 | 9 | 33 (23, 8, 2) | 29.2 mm | 0.102 mm (L6 track), then 0.36 mm |
+| U3301 | 9 | 32 (22, 8, 2) | 37.8 mm | 0.54 mm (via) |
+
+(On the DDR3 templates L6 under the field is the bottom DRAM's own fan-out: 233–247 segments, 108–112 mm per field
+on DDR3P416.)
+
+Supply and ground balls to vias (copper path on the DRAM's pad layer ≤ 1.0 mm; "vias by balls served" = how many
+vias serve 1 / 2 / 3 balls):
+
+| board | DRAM | GND: balls → vias (1 / 2 / 3), balls with none | VCC_DDR: balls → vias (1 / 2), balls with none |
+|---|---|---|---|
+| EVB1 | U3300 | 19 → 21 (18 / 3), 2 | 20 → 19 (15 / 4), 2 |
+| EVB1 | U3301 | 19 → 21 (18 / 3), 1 | 20 → 18 (13 / 5), 2 |
+| DDR3P416 | U3100 / U3102 / U3101 / U3103 | 21 → 24 / 22 / 22 / 21, 1–4 | 18 → 13 / 15 / 13 / 14, 3–4 |
+| DDR3 ECC | six DRAMs | 21 → 17–22, 4–6 | 18 → 13–19, 1–4 |
+
+So mostly one via per ball, a few vias shared by 2 (rarely 3) balls, and 1–6 balls a DRAM with no via within 1 mm of
+track (joined by the pour or a longer track; not followed).
+
+### 7.3 10 µF against 100 nF
+
+Distances: supply pad → nearest DRAM supply ball of the same net; capacitor centre → field box edge (negative =
+inside, under the field); copper from the supply pad to that ball's via (tracks and vias; "plane" = pad to its own
+via on tracks, then the straight via-to-via distance through the pour, an estimate). min / median / max, mm.
+
+| board | DRAM | class | n | pad → ball | centre → field edge | copper to the ball's via |
+|---|---|---|---|---|---|---|
+| EVB1 | U3300 | 100 nF 0402 | 14 | 0.21 / 0.91 / 1.20 | −2.93 / −0.42 / 0.69 | 0.39 / 0.42 / 0.75 (track, 8 of 14) |
+| EVB1 | U3300 | 10 µF 0603 | 1 | 0.79 | 0.05 | pour |
+| EVB1 | U3301 | 100 nF 0402 | 11 | 0.04 / 0.64 / 1.23 | −1.99 / −0.44 / 1.10 | 0.39 / 0.45 / 0.55 (track, 6 of 11) |
+| EVB1 | U3301 | 10 µF 0603 | 2 | 0.25 / 0.46 / 0.66 | −0.03 / 0.26 / 0.54 | 0.66 (track, 1 of 2) |
+| DDR3P416 | U3100 + U3102 | 100 nF | 11 | 1.58 / 2.98 / 4.15 | 1.18 / 2.51 / 3.13 | 0.47 / 2.48 / 3.56 (track 3, plane 4) |
+| DDR3P416 | U3100 + U3102 | 10 µF | 3 | 1.78 / 3.33 / 3.33 | 1.30 / 2.20 / 2.20 | 2.57 (track 1) |
+| DDR3P416 | U3101 + U3103 | 100 nF | 14 | 1.64 / 2.92 / 3.47 | 1.06 / 2.45 / 2.51 | 0.58 / 3.27 / 8.42 (track 4, plane 6) |
+| DDR3P416 | U3101 + U3103 | 10 µF | 3 | 2.00 / 2.65 / 3.16 | 1.56 / 1.74 / 2.20 | 1.48 / 2.64 / 3.68 |
+| DDR3 ECC | U3200 + U3202 | 100 nF / 10 µF | 11 / 4 | median 2.60 / 2.99 | median 1.66 / 2.39 | median 3.13 / 5.34 |
+| DDR3 ECC | U3201 + U3203 | 100 nF / 10 µF | 20 / 2 | median 2.86 / 4.00 | median 2.46 / 2.66 | median 3.02 / 5.34 |
+| DDR3 ECC | U3204 + U3205 | 100 nF / 10 µF | 11 / 6 | median 2.87 / 2.64 | median 2.41 / 2.41 | median 3.08 / 5.34 |
+
+SoC VCC_DDR (all on the back, all under the field, 4.7–4.9 mm inside its edge, on the three boards): 2 × 100 nF 0201
+(supply pad 0.21–0.76 mm from the nearest VCC_DDR ball, pad touching a via), 1 × 10 µF 0603 (0.23 mm, touching a via),
+1–2 × 4.7 µF 0402 (0.36–0.43 mm), EVB1 also 1 × 100 nF 0402 (0.37 mm).
+
+Conclusion: only on EVB1 do the 10 µF stand farther out, and only slightly: their centres sit on the field edge
+(median +0.05 / +0.26 mm) where the 100 nF medians are 0.4 mm inside, i.e. about 0.5–0.7 mm farther out, but their
+supply pads are not farther from the nearest VCC_DDR ball (median 0.79 / 0.46 mm against 0.91 / 0.64). On the DDR3
+clamshell templates both classes share the same 1–3 mm ring (medians within ±0.7 mm, either way); at the SoC the
+10 µF is as close to a ball as the 100 nF.
+
+### 7.4 SoC back side near the DDR pairs
+
+| board | nearest back-side cap pad to a DQS / CK ball (all those balls are in ring 1) | back-side caps (with a GND pad) within 3 mm of the SoC field (inside it) | L6 DDR segments inside the SoC field (length) | back-side caps whose courtyard is within one pitch (0.65 mm) of an L6 DDR track |
+|---|---|---|---|---|
+| EVB1 | 4.5–6.7 pitches (2.9–4.3 mm) | 65 (64) | 185 (145.8 mm) | 14 |
+| DDR3P416 | 4.5–6.0 pitches (2.9–3.9 mm) | 61 (57) | 149 (129.5 mm) | 10 |
+| DDR3 ECC | 4.5–6.1 pitches (2.9–4.0 mm) | 63 (63) | 133 (112.3 mm) | 11 |
+
+The SoC's L6 DDR tracks pass the back-side capacitor area: 10–14 capacitors stand within a pitch of one.
+
+### 7.5 Empty middle columns of the DRAM (columns 4–6)
+
+| board | DRAM | vias in the strip: signal (DQS/CK, DQ/DM, addr/cmd), ground, supply | part pads in the strip |
+|---|---|---|---|
+| EVB1 | U3300 | 12 (4, 0, 8), 16, 0 | 3 (bottom) |
+| EVB1 | U3301 | 13 (4, 0, 9), 20, 0 | 1 (bottom) |
+| DDR3P416 | U3100 / U3102 (shared) | 22 (6, 2, 14), 13, 0 | 0 |
+| DDR3P416 | U3101 / U3103 (shared) | 22 (6, 2, 14), 12, 0 | 0 |
+| DDR3 ECC | six DRAMs | 23–29 (4–6, 1–5, 18), 7–11, 1 | 0 |
+
+On EVB1 the 4 DQS / CK vias in the strip are the far byte's DQS pair and CK; the capacitors stand on the ball columns.
+
+### 7.6 What this says about capacitors under a single-sided DRAM whose byte runs on L6 (inference)
+
+EVB1 has exactly this case, and Rockchip does both: 9 capacitors per DRAM stand on the back directly under the ball
+field (8–9 × 100 nF / 1 µF, one 10 µF on the edge), and the far byte with its DQS pair still runs on L6 into the same
+field (29–38 mm of L6 DDR track inside each field) to vias inside it; the DQS pair's and CK's vias sit in the empty
+middle columns, the capacitors on the ball columns with their pads on or next to the balls' own vias (short 0.5–1.3 mm
+tracks or pad touching the via). The two meet closely: on U3300 a DQS / CK L6 track passes 0.10 mm from a capacitor
+pad. So "capacitors under the DRAM" and "a byte on L6 under the DRAM" coexist on the official board; what makes room
+is that the L6 lines leave L6 within the field (8 of 9 lines a byte, plus the pair) instead of crossing it, and the
+pair uses the ball-free middle columns. On the clamshell DDR3 templates the question does not arise: the back holds
+the second DRAM and all capacitors stand 1–3 mm outside the field.
+
+### 7.7 Not measured
+
+- Pours: pad-to-pour connections and the pour shape under the DRAM are not in the dump; "plane" path lengths are an
+  estimate (via-to-via straight line).
+- Capacitors are assigned to the nearest DRAM box; on the clamshell boards the two parts of a pair share a box, so
+  their capacitors are reported per pair.
+- NVR board and LPDDR3 template not run (as in §1).
