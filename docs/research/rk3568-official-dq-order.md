@@ -280,13 +280,13 @@ run on L6 into the DRAM field.
 
 | board | DRAM (pair) | caps on VCC_DDR / VPP | sides top / bottom | under the field | in the ring | pad connections (both pads of every cap) |
 |---|---|---|---|---|---|---|
-| EVB1 | U3300 | 18: 14 × 100 nF 0402, 1 × 10 µF 0603, 1 × 1 µF 0402 on VCC_DDR; 2 × 100 nF on VPP | 0 / 18 | 9 (8 × 100 nF, 1 µF) | 9, all ≤ 1 mm except 1 VPP (2.4 mm) | 15 touching a via, 16 short track 0.52–1.32 mm, 9 pour |
+| EVB1 | U3300 | 18: 14 × 100 nF 0402, 1 × 10 µF 0603, 1 × 1 µF 0402 on VCC_DDR; 2 × 100 nF on VPP | 0 / 18 | 9 (8 × 100 nF, 1 µF) | 9, all ≤ 1 mm except 1 VPP (2.4 mm) | 15 touching a via, 15 short track 0.52–1.32 mm, 8 pour |
 | EVB1 | U3301 | 16: 11 × 100 nF, 2 × 10 µF 0603, 1 × 1 µF on VCC_DDR; 2 × 100 nF on VPP | 0 / 16 | 9 (7 × 100 nF, 1 × 10 µF, 1 VPP 100 nF) | 7, ≤ 1.1 mm | 12 touching, 16 track 0.51–1.26 mm, 6 pour |
 | DDR3P416 | U3100 + U3102 | 14: 11 × 100 nF 0402, 3 × 10 µF 0603 | 7 / 7 | 0 | 14, 1.2–3.1 mm out | 11 touching, 15 track 0.53–2.47 mm, 10 pour |
 | DDR3P416 | U3101 + U3103 | 17: 14 × 100 nF, 3 × 10 µF | 10 / 7 | 0 | 17, 1.1–2.5 mm out | 8 touching, 28 track 0.50–4.28 mm, 6 pour |
 | DDR3 ECC | U3200 + U3202 / U3201 + U3203 / U3204 + U3205 | 15 / 22 / 17 (100 nF 11 / 20 / 11, 10 µF 4 / 2 / 6) | about half each side | 0 | all, 1.1–2.7 mm out | mostly tracks 0.51–2.54 mm |
 
-Plus 1 nF caps on VREF (1–3 per DRAM, ring). On the clamshell boards both sides of the field carry a DRAM, so no
+Plus 1 nF caps on VREF (1–3 per DRAM, ring); the pad-connection counts include them. On the clamshell boards both sides of the field carry a DRAM, so no
 capacitor can stand under it.
 
 Bottom-layer DDR copper inside the DRAM field, and how close it comes to the capacitors (EVB1, the single-sided case):
