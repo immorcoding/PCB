@@ -4514,7 +4514,8 @@ def solve_bga(P, B, share_mode, limit, capacity):
 
 
 PF_ROUNDS = 3           # issue 294: the pairs' feedback takes at most so many parts away (one a round)
-PF_TESTS = 4            # ... tests at most per round (the placed parts nearest what the paths lost, one at a time)
+PF_TESTS = 3            # ... tests at most per round (the placed parts nearest what the paths lost, one at a time)
+PF_MOVES = 2            # ... then the nearest so many moved (the placing model again, the parts near free)
 PF_GROUP = 3            # ... then the nearest two, three together
 PF_PUT_BACK = 2         # ... attempts at most to put the parts taken away back elsewhere
 PF_BUDGET = 8000.0      # ... nominal seconds of its runs at most ([solve] limit = "nodes": the virtual clock; a DRAM's
@@ -4548,6 +4549,37 @@ def _pf_score(B, out, ref_units, ref_out):
     units = _pf_units(out)
     return (len(hi - ref_out[0]), int(out.get("jams_left") or 0), sum(1 for pq in ref_units if pq not in units),
             len(lo - ref_out[1]), len((out.get("caps") or {}).get("not") or ()))
+
+
+def _pf_area(C, ks):
+    """Issue 294: the candidates ks and every candidate whose squares (courtyard, stubs) meet theirs. -> {candidate}."""
+    cells = {c for k in ks for c in C.cands[k]["cells"]}
+    return set(ks) | {j for j, c in enumerate(C.cands) if cells & set(c["cells"])}
+
+
+def _pf_gave(B, C, ks, bad_pairs, bad_balls, how):
+    """Issue 294: what each part of ks gives way to, as the product lists a part not placed: a lost ball first (balls
+    rank above pairs), else the first pair split. -> [{"why": "ball" | "pair", "ball" | "pair", "text"}]."""
+    out = []
+    for k in ks:
+        at_ = "the part at (%.2f, %.2f) %s" % (C.cands[k]["centre"][0], C.cands[k]["centre"][1],
+                                               "taken away" if how == "drop" else "moved off, no other place found,")
+        if bad_balls:
+            out.append({"why": "ball", "ball": bad_balls[0], "text": "%s for ball %s, which the paths lost with it there "
+                                                                     "(issue 294, the pairs' feedback)" % (at_, bad_balls[0])})
+        else:
+            p, q = bad_pairs[0]
+            out.append({"why": "pair", "pair": [p, q], "text": "%s for pair %s (%s / %s), which the paths split with it there "
+                                                               "(issue 294, the pairs' feedback)" % (at_, B.pair_base.get(p, p), p, q)})
+    return out
+
+
+def _pf_add(gave, C, ks, gs):
+    """Issue 294: gave ({type: [entries]}, what the product lists for the parts taken away) with ks' entries gs added."""
+    out = copy.deepcopy(gave)
+    for k, g in zip(ks, gs):
+        out.setdefault(str(C.cands[k]["type"]), []).append(g)
+    return out
 
 
 def _pf_run(P, B, share_mode, limit, capacity, force=None, place=None):
@@ -4585,10 +4617,12 @@ def _pairs_first(P, B, share_mode, limit, capacity, out):
     runs otherwise): the BGA is solved once without its parts (B.cap_parts empty, the issue's control): the pairs that
     are one unit there and the balls out there are what the parts may not cost. Each round tests the placed parts
     nearest what the paths lost (its pairs' balls, the balls their why_split names, the lost balls), one at a time
-    (PF_TESTS at most), then the nearest ones together (two, three: PF_GROUP): the whole solve again with that part (those
-    parts) taken away and every other part, the supply vias and the plan as they stand (_caps_forced: no placing model);
-    the first test whose result ranks better (parts not placed aside) takes the part(s) away (listed not placed, why
-    "pair" / "ball", with what for) and is the new result. Rounds go on
+    (PF_TESTS at most): the whole solve again with that part taken away and every other part, the supply vias and the
+    plan as they stand (_caps_forced: no placing model); then the nearest PF_MOVES moved (the placing model again with
+    its squares banned, warm from the parts as they stand, those within backoff_radius of it or of what was lost free,
+    the others held); then the nearest ones taken away together (two, three: PF_GROUP). The first test whose result
+    ranks better (parts not placed aside) is the new result: the part(s) taken away (listed not placed, why "pair" /
+    "ball", with what for) or moved (its bans stand from then on). Rounds go on
     while something is lost and a test finds a part (PF_ROUNDS, PF_BUDGET). Then the parts taken away are put back
     (PF_PUT_BACK attempts): the placing model with every placed part held and every candidate whose squares meet a
     taken-away part's (or, in the second attempt, a part the first one put back where it lost something) banned; kept when
@@ -4625,7 +4659,7 @@ def _pairs_first(P, B, share_mode, limit, capacity, out):
     if state0 is None:                                       # (a pass without its state: nothing to test from)
         rec["no_state"] = True
     refs = cap_refs(C, rec0["chosen"])
-    chosen, gave, taken = list(rec0["chosen"]), {}, []
+    chosen, gave, taken, bans = list(rec0["chosen"]), {}, [], set()
     pitch = min(B.px, B.py)
     for rnd in range(PF_ROUNDS if state0 is not None else 0):
         if best_sc[:4] == (0, 0, 0, 0) or now(P) - t_all >= PF_BUDGET:
@@ -4644,65 +4678,71 @@ def _pairs_first(P, B, share_mode, limit, capacity, out):
                "near": [round(dist(k) / pitch, 2) for k in order], "tests": [], "took": None}
         rec["rounds"].append(row)
         found = None
-        # one at a time, nearest first; none better: the nearest ones together (two, then three), as _parts_give does
-        trials = [[k] for k in order] + [order[:n] for n in range(2, PF_GROUP + 1) if len(order) >= n]
-        for ks in trials:
+        name = lambda ks: "+".join(refs.get(k, str(k)) for k in ks)
+        # one at a time, nearest first (taken away; then moved: its squares banned, the parts near it and near what was
+        # lost free to move, the others held); none better: the nearest ones together taken away (two, three)
+        trials = [("drop", [k]) for k in order] + [("move", [k]) for k in order[:PF_MOVES]] + \
+                 [("drop", order[:n]) for n in range(2, PF_GROUP + 1) if len(order) >= n]
+        for how, ks in trials:
             if now(P) - t_all >= PF_BUDGET:
                 row["budget"] = True
                 break
-            o_k, s_k = _pf_run(P, B, share_mode, limit, capacity, force=dict(state0, chosen=[j for j in chosen if j not in ks], gave=gave))
+            g_k = _pf_gave(B, C, ks, bad_pairs, bad_balls, how)
+            if how == "drop":
+                arg = dict(state0, chosen=[j for j in chosen if j not in ks], gave=_pf_add(gave, C, ks, g_k))
+                o_k, s_k = _pf_run(P, B, share_mode, limit, capacity, force=arg)
+            else:
+                reach = P.caps.get("backoff_radius", BACKOFF_RADIUS) * pitch + 1e-9
+                near = lambda j: any(math.hypot(C.cands[j]["centre"][0] - x, C.cands[j]["centre"][1] - y) <= reach
+                                     for x, y in pts + [tuple(C.cands[ks[0]]["centre"])])
+                arg = {"ban": (bans | _pf_area(C, ks)) - (set(chosen) - set(ks)), "fix": [j for j in chosen if j not in ks and not near(j)],
+                       "warm": [j for j in chosen if j not in ks], "gave": _pf_add(gave, C, ks, g_k)}
+                o_k, s_k = _pf_run(P, B, share_mode, limit, capacity, place=arg)
+            st_k = copy.deepcopy((B._pf_states or {}).get(share))
             sc_k = score(o_k)
             last_is_best = False
             hi_t, lo_t = _pf_left(B, o_k)
-            row["tests"].append({"ref": "+".join(refs.get(k, str(k)) for k in ks), "score": list(sc_k), "seconds": s_k,
+            row["tests"].append({"ref": ("moved " if how == "move" else "") + name(ks), "score": list(sc_k), "seconds": s_k,
                                  "split": sorted(list(pq) for pq in ref_units if pq not in _pf_units(o_k)),
                                  "lost": sorted((hi_t - ref_left[0]) | (lo_t - ref_left[1]))})
-            _say("pairs first round %d: without %s %s (now %s)" % (rnd + 1, "+".join(refs.get(k, str(k)) for k in ks), sc_k, best_sc))
+            _say("pairs first round %d: %s %s %s (now %s)" % (rnd + 1, "without" if how == "drop" else "moved", name(ks), sc_k, best_sc))
             if sc_k[:4] < best_sc[:4]:
-                found = (ks, o_k, sc_k)
+                found = (how, ks, o_k, sc_k, arg, st_k)
                 break
         if found is None:
             break
-        ks, o_k, sc_k = found
-        u_k, (hi_k, lo_k) = _pf_units(o_k), _pf_left(B, o_k)
-        fixed_p = [pq for pq in bad_pairs if pq in u_k]
-        fixed_b = [n for n in bad_balls if n not in hi_k and n not in lo_k]
-        gave = dict(gave)
-        for k in ks:
-            at_ = "the part at (%.2f, %.2f)" % tuple(C.cands[k]["centre"])
-            if fixed_b:
-                g = {"why": "ball", "ball": fixed_b[0], "text": "%s taken away for ball %s, which the paths lost with it placed "
-                                                                 "(issue 294, the pairs' feedback)" % (at_, fixed_b[0])}
-            else:
-                pq = fixed_p[0] if fixed_p else bad_pairs[0]
-                g = {"why": "pair", "pair": list(pq), "text": "%s taken away for pair %s (%s / %s), which the paths split with it "
-                                                              "placed (issue 294, the pairs' feedback)" % (at_, B.pair_base.get(pq[0], pq[0]), pq[0], pq[1])}
-            gave[str(C.cands[k]["type"])] = list(gave.get(str(C.cands[k]["type"]), [])) + [g]
-        chosen = [j for j in chosen if j not in ks]
-        taken += list(ks)
-        row.update(took="+".join(refs.get(k, str(k)) for k in ks), **{"for": g.get("pair") or g.get("ball")})
+        how, ks, o_k, sc_k, arg, st_k = found
+        row.update(took=("moved " if how == "move" else "") + name(ks))
         rec_k = o_k["passes"][o_k["used"]].get("caps")      # its record with what it gave way to (B is the test's)
-        rec_k["pair_gave"] = copy.deepcopy(gave)
-        o_k["caps"] = cap_result(P, B, C, rec_k, o_k["balls"])
-        best, best_sc, best_how, last_is_best = o_k, sc_k, ("force", dict(state0, chosen=list(chosen), gave=gave)), True
+        if how == "drop":
+            gave, chosen = arg["gave"], arg["chosen"]
+            taken += list(ks)
+            rec_k["pair_gave"] = copy.deepcopy(gave)
+            o_k["caps"] = cap_result(P, B, C, rec_k, o_k["balls"])
+            best_how = ("force", arg)
+        else:                                                # moved: the run's parts and state from here on
+            bans = set(arg["ban"])
+            state0, chosen = st_k, list(rec_k.get("chosen") or [])
+            gave = copy.deepcopy(rec_k.get("pair_gave") or {})
+            taken += [k for k in ks if k not in chosen]
+            best_how = ("place", arg)
+            refs.update({k: v for k, v in cap_refs(C, chosen).items() if k not in refs})
+        row["for"] = [g.get("pair") or g.get("ball") for g in _pf_gave(B, C, ks, bad_pairs, bad_balls, how)][0]
+        best, best_sc, last_is_best = o_k, sc_k, True
     for att in range(PF_PUT_BACK if taken else 0):          # the parts taken away: elsewhere, where they cost nothing
         if now(P) - t_all >= PF_BUDGET:
             rec["put_back"].append({"attempt": att + 1, "budget": True})
             break
-        bans = set(taken)
-        cells = {c for k in taken for c in C.cands[k]["cells"]}
-        bans |= {j for j, c in enumerate(C.cands) if cells & set(c["cells"])}
+        bans_p = bans | _pf_area(C, taken)
         if att and rec["put_back"] and not rec["put_back"][-1].get("kept"):
-            moved = [j for j in (rec["put_back"][-1].get("_chosen") or ()) if j not in chosen]
-            c2 = {c for j in moved for c in C.cands[j]["cells"]}
-            bans |= set(moved) | {j for j, c in enumerate(C.cands) if c2 & set(c["cells"])}
-        bans -= set(chosen)
-        pl = {"ban": bans, "fix": list(chosen), "gave": gave}
+            bans_p |= _pf_area(C, [j for j in (rec["put_back"][-1].get("_chosen") or ()) if j not in chosen])
+        bans_p -= set(chosen)
+        pl = {"ban": bans_p, "fix": list(chosen), "gave": gave}
         o_p, s_p = _pf_run(P, B, share_mode, limit, capacity, place=pl)
         sc_p = score(o_p)
         ch_p = list((o_p["passes"][o_p["used"]].get("caps") or {}).get("chosen") or [])
         kept = sc_p < best_sc
-        rec["put_back"].append({"attempt": att + 1, "free": [refs.get(k, str(k)) for k in taken], "banned": len(bans),
+        rec["put_back"].append({"attempt": att + 1, "free": [refs.get(k, str(k)) for k in taken], "banned": len(bans_p),
                                 "score": list(sc_p), "kept": kept, "seconds": s_p, "_chosen": ch_p})
         _say("pairs first: put back %s (now %s)" % (sc_p, best_sc))
         last_is_best = kept
@@ -7944,7 +7984,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
           want=list(want), base_info=base_info, limit=limit, lows=lows, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit)
     lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned],
+    warm_ = pf["warm"] if pf is not None and pf.get("warm") is not None else warm
+    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm_ if k not in banned],
                           fix=[k for k in pf["fix"] if k not in banned] if pf is not None else ())
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     widened = []
