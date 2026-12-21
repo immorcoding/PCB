@@ -226,7 +226,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # takes the outward one (the official boards: 1 of 38 ring-1 ground balls at an
                                      # inner corner) and leaves ring 2 its way out; keep it below every other cost (a
                                      # tie-break); 0: as before
-    [geometry]                       # (issue 161) the geometry step's preferences
+    cap_own = 20.0                   # (issue 295, read only with a [[cap]] entry's ground = "own") per via of a part's
+                                     # own (its ground pad's, no ball's) in the placing model: below a part (cap) and a
+                                     # split pair; the main model takes a ball's via there when one can stand there
+                                     # (a tie-break). Absent from the costs (and the fingerprint) unless written
+    [geometry]                      # (issue 161) the geometry step's preferences
     space = 0.1016                   # track to track (centre distance less the width) where a strip or a cell has the
                                      # room; the rule area's clearance only where it has not. Absent: the clearance
                                      # everywhere (as before); a BGA whose rule area's clearance is this or more: no
@@ -626,6 +630,13 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
     signal = true                    # (issue 186) optional: parts whose rail is a signal net (a reference voltage) stand
                                      # on the via of one of its signal balls; that ball then leaves by that via or is
                                      # left (the back-off moves the part). Absent: such a part is not placed (`site`)
+    ground = "own"                   # (issue 295) optional ("ball", the default: as before): the ground pad may also take
+                                     # a via of its own at any free via site of the lattice inside the field's box (rows
+                                     # and columns without balls too; in / touch / stub as before, within reach_ground
+                                     # or stub_max): a through via to the plane that no ball's dog-bone joins, counted
+                                     # for the part (not for a ball: own_via floors, per_via, the fill), closing its site
+                                     # on every layer as any via; [cost] cap_own per such via. The rail pad stays on a
+                                     # rail ball's via. Refused for a part with no pad on ground (a return pad, issue 229)
                                      # The place step leaves these parts to the fan-out (a position in place.toml for
                                      # one of them is refused); the route step's draw places them (planning.fanout.draw)
     [[bga.U1.supply]]                # (issue 204 part two) a big supply planning.fanout.plan lays out before the fan-out:
@@ -879,6 +890,13 @@ SMALL = {"thin": [0.18, 0.15, 0.13], "settle": 0.3, "exit_from": 3.0, "beside": 
                                     # its clearance are left out / raised to it when not written)
 SHARE_CLASSES = (0.12, 0.2, 0.3, 0.5)     # issue 188: the small supplies' width classes (< 0.12, 0.12-0.2, ..., > 0.5)
 CAP_COST = ("cap", "cap_ring", "cap_stub", "cap_far", "cap_diag")
+CAP_OWN = 20.0        # issue 295: [cost] cap_own's default (a key of its own: not in COST, so that a fan.toml without it
+                      # loads the same P.cost, and the same fingerprint, as before)
+
+
+def cap_own(P):
+    """Issue 295: [cost] cap_own, per via of a part's own (its ground pad's) in the placing model."""
+    return float(P.cost.get("cap_own", CAP_OWN))
 # fan.toml [caps] (issue 76): the back-side capacitors' defaults for every [[bga.<ref>.cap]] entry
 CAPS = {"stub_max": 1.0, "stub_width": 0.254, "in_pad": True, "angles": [0, 45, 90, 135], "per_via": {"rail": 1, "ground": 2},
         "signal_rings": 4, "rounds": 3,
@@ -1921,10 +1939,15 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     gone_ = gone(fan)                                        # issue 259: the one table of deleted keys and values
     if gone_:
         raise FanError("%s: key(s) or value(s) of an old way, gone (issue 259; take them out): %s" % (fan_path, "; ".join(gone_)))
-    for name, d, known in (("solve", P.solve, SOLVE), ("share", P.share, SHARE), ("cost", P.cost, COST)):
+    for name, d, known in (("solve", P.solve, SOLVE), ("share", P.share, SHARE), ("cost", P.cost, dict(COST, cap_own=CAP_OWN))):
         bad = sorted(set(d) - set(known))
         if bad:
             raise FanError("%s: [%s] unknown key(s) %s" % (fan_path, name, bad))
+    if "cap_own" in P.cost:                                  # issue 295
+        co_ = P.cost["cap_own"]
+        if isinstance(co_, bool) or not isinstance(co_, (int, float)) or co_ < 0:
+            raise FanError("%s: [cost] cap_own = %r (a number >= 0)" % (fan_path, co_))
+        P.cost["cap_own"] = float(co_)
     # issue 167: [cost] plane_via (a number >= 0: the plane nets' ties may also run diagonally, each via of a
     # [[plane]] net costs it) and [cost] layer ({layer: cost >= 0}, the low-priority second solve)
     if P.cost["plane_via"] is not None:
@@ -2752,11 +2775,14 @@ def _bga(P, ref, spec, geo, fan):
     B.cap_entries, B.cap_parts, B.cap_fixed = [], [], []
     for k, ce in enumerate(spec.get("cap", [])):
         cw = "%s cap %d" % (where, k + 1)
-        if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within", "signal"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
-            raise FanError("%s: a [[bga.%s.cap]] takes refs = [patterns], balls = [ball names], within, signal (%s)" % (
+        if not isinstance(ce, dict) or set(ce) - {"refs", "balls", "within", "signal", "ground"} or not isinstance(ce.get("refs"), list) or not ce["refs"]:
+            raise FanError("%s: a [[bga.%s.cap]] takes refs = [patterns], balls = [ball names], within, signal, ground (%s)" % (
                 cw, ref, sorted(ce) if isinstance(ce, dict) else ce))
         if not isinstance(ce.get("signal", False), bool):
             raise FanError("%s: signal = %r (true or false)" % (cw, ce["signal"]))
+        if ce.get("ground", "ball") not in ("ball", "own"):  # issue 295
+            raise FanError("%s: ground = %r (\"ball\": on a ground ball's via, the default; \"own\": a via of its own too)" % (
+                cw, ce["ground"]))
         balls = ce.get("balls")
         if balls is not None:
             if not isinstance(balls, list) or not balls or any(n not in B.balls for n in balls):
@@ -2767,6 +2793,8 @@ def _bga(P, ref, spec, geo, fan):
         B.cap_entries.append({"refs": [str(p) for p in ce["refs"]], "balls": list(balls) if balls else None,
                               "within": float(within) if within is not None else P.caps["stub_max"],
                               "signal": bool(ce.get("signal", False))})                # issue 186
+        if ce.get("ground") == "own":                        # issue 295 (only when written: the fingerprint as before)
+            B.cap_entries[-1]["ground"] = "own"
     # the copper layer of the side opposite the balls: the back-side capacitors' pads and stubs
     B.cap_layer = P.all_layers[-1] if B.pad_layer == P.all_layers[0] else P.all_layers[0]
     B.join_cands = join_cands(B)                             # issue 178
@@ -3925,6 +3953,11 @@ def _cap_parts(P, geo):
                 B.cap_parts[-1]["signal"] = True
             if ret:                                          # issue 229: its return pad on a plane net, not ground
                 B.cap_parts[-1]["ret"] = True
+            if ce.get("ground") == "own":                    # issue 295: its ground pad may take a via of its own
+                if ret:
+                    raise FanError("%s: capacitor %s: ground = \"own\" needs a pad on ground %s (its pads: %s, %s)" % (
+                        P.fan_path, r, P.ground, pads[0]["net"], pads[1]["net"]))
+                B.cap_parts[-1]["own"] = True
             if P.caps.get("large"):                          # issue 252 (more vias): its capacitance, when written
                 B.cap_parts[-1]["large"] = (farads(p.get("value")) or 0.0) >= P.caps["large"]["from"] * (1 - 1e-9)
             cap_angles(P, p.get("lib"))                      # issue 186: two [caps] angles keys naming it: refused here
