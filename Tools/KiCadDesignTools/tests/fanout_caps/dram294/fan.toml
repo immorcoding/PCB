@@ -1,0 +1,92 @@
+# Fixture of tests/fanout_caps (issue 294, the pairs' feedback): the RK3568 core board's core/fan.toml (branch
+# probe/rk3568-tools, ad0f68d) cut to its DRAM B, renamed U1 (board.toml says what); its nine back-side parts (10 uF 0603
+# x 2, 100 nF 0402 x 7, VCC_DDR - GND) on L6. Without the feedback the paths split two of its three pairs.
+geo = "geo.json"
+
+[solve]
+limit = "nodes"
+lanes = "choose"
+unknown = "go"
+cap_time = 90
+seed = 1
+threads = 4
+time = 360
+route_time = 300
+prove = "count"
+small_first = "lanes"
+
+[cost]
+cap_share = 100.0
+ring_out = 0.5
+
+[geometry]
+space = 0.1016
+
+[pairs]
+join = 1.0
+uncoupled = 1.67
+
+[share]
+mode = "never"
+
+[bga.U1]
+layers = ["L1", "L4", "L6"]
+bone = 0.254
+tie = 0.254
+stub = 0.5
+wide = 0.1016
+track_min = 0.1016
+pair_width = 0.0965
+pair_gap = 0.152
+
+[[bga.U1.via_only]]
+nets = ["DDR_ZQ_B"]
+
+[[group]]
+name = "byte_l6"
+bga = "U1"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layers = ["L6"]
+sides = ["S"]
+
+[[group]]
+name = "byte_l1"
+bga = "U1"
+nets = ["DDR_DQ2[4-9]", "DDR_DQ3[01]", "DDR_DM3", "DDR_DQS3_[PN]"]
+layers = ["L1"]
+sides = ["S", "E"]
+
+[[group]]
+name = "tee"
+bga = "U1"
+nets = ["DDR_A[0-9]", "DDR_A1[0-4]", "DDR_BA[0-2]", "DDR_RASN", "DDR_CASN", "DDR_WEN", "DDR_CKE", "DDR_CS0N", "DDR_ODT0",
+        "DDR_RESETN", "DDR_CK_[PN]"]
+layers = ["L4"]
+sides = ["W", "S"]
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_VREFCA", "DDR_VREFOUT"]
+layer = "L6"
+
+[[pin]]
+bga = "U1"
+nets = ["DDR_DQ1[6-9]", "DDR_DQ2[0-3]", "DDR_DM2", "DDR_DQS2_[PN]"]
+layer = "L6"
+
+[caps]
+angles = [0, 90]
+part_gap = 0.30
+clear = 5.2
+per_via = { rail = 2, ground = 3 }
+per_via_free = { rail = 1, ground = 3 }
+pair = true
+weight = { "0603" = 2 }
+far = { "0201" = 3, "0402" = 2, "0603" = 1 }
+cands_max = 120
+rounds = 8
+one_more = true
+more_vias = true
+
+[[bga.U1.cap]]
+refs = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]

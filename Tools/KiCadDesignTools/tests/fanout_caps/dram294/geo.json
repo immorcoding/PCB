@@ -1,0 +1,3472 @@
+{
+"areas": {
+"BGA_DDR_B": {
+"layers": [
+"L1",
+"L6",
+"L2",
+"L3",
+"L4",
+"L5"
+],
+"rect": [
+14.925,
+2.0,
+30.925,
+12.0
+]
+}
+},
+"pads": [
+{
+"box": [
+28.735,
+3.61,
+29.115,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "A1",
+"poly": null,
+"pos": [
+28.925,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+28.735,
+4.41,
+29.115,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ29",
+"num": "A2",
+"poly": null,
+"pos": [
+28.925,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+28.735,
+5.21,
+29.115,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ31",
+"num": "A3",
+"poly": null,
+"pos": [
+28.925,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+28.735,
+8.41,
+29.115,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ28",
+"num": "A7",
+"poly": null,
+"pos": [
+28.925,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+28.735,
+9.21,
+29.115,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "A8",
+"poly": null,
+"pos": [
+28.925,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+28.735,
+10.01,
+29.115,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "A9",
+"poly": null,
+"pos": [
+28.925,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+3.61,
+28.315,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "B1",
+"poly": null,
+"pos": [
+28.125,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+4.41,
+28.315,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "B2",
+"poly": null,
+"pos": [
+28.125,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+5.21,
+28.315,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "B3",
+"poly": null,
+"pos": [
+28.125,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+8.41,
+28.315,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQS3_N",
+"num": "B7",
+"poly": null,
+"pos": [
+28.125,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+9.21,
+28.315,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ30",
+"num": "B8",
+"poly": null,
+"pos": [
+28.125,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.935,
+10.01,
+28.315,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "B9",
+"poly": null,
+"pos": [
+28.125,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+3.61,
+27.515,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "C1",
+"poly": null,
+"pos": [
+27.325,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+4.41,
+27.515,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ27",
+"num": "C2",
+"poly": null,
+"pos": [
+27.325,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+5.21,
+27.515,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ25",
+"num": "C3",
+"poly": null,
+"pos": [
+27.325,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+8.41,
+27.515,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQS3_P",
+"num": "C7",
+"poly": null,
+"pos": [
+27.325,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+9.21,
+27.515,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ26",
+"num": "C8",
+"poly": null,
+"pos": [
+27.325,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+27.135,
+10.01,
+27.515,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "C9",
+"poly": null,
+"pos": [
+27.325,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+3.61,
+26.715,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "D1",
+"poly": null,
+"pos": [
+26.525,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+4.41,
+26.715,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "D2",
+"poly": null,
+"pos": [
+26.525,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+5.21,
+26.715,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DM3",
+"num": "D3",
+"poly": null,
+"pos": [
+26.525,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+8.41,
+26.715,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ24",
+"num": "D7",
+"poly": null,
+"pos": [
+26.525,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+9.21,
+26.715,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "D8",
+"poly": null,
+"pos": [
+26.525,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+26.335,
+10.01,
+26.715,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "D9",
+"poly": null,
+"pos": [
+26.525,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+3.61,
+25.915,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "E1",
+"poly": null,
+"pos": [
+25.725,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+4.41,
+25.915,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "E2",
+"poly": null,
+"pos": [
+25.725,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+5.21,
+25.915,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ16",
+"num": "E3",
+"poly": null,
+"pos": [
+25.725,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+8.41,
+25.915,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DM2",
+"num": "E7",
+"poly": null,
+"pos": [
+25.725,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+9.21,
+25.915,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "E8",
+"poly": null,
+"pos": [
+25.725,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+25.535,
+10.01,
+25.915,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "E9",
+"poly": null,
+"pos": [
+25.725,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+3.61,
+25.115,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "F1",
+"poly": null,
+"pos": [
+24.925,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+4.41,
+25.115,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ18",
+"num": "F2",
+"poly": null,
+"pos": [
+24.925,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+5.21,
+25.115,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQS2_P",
+"num": "F3",
+"poly": null,
+"pos": [
+24.925,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+8.41,
+25.115,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ17",
+"num": "F7",
+"poly": null,
+"pos": [
+24.925,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+9.21,
+25.115,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ19",
+"num": "F8",
+"poly": null,
+"pos": [
+24.925,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+24.735,
+10.01,
+25.115,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "F9",
+"poly": null,
+"pos": [
+24.925,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+3.61,
+24.315,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "G1",
+"poly": null,
+"pos": [
+24.125,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+4.41,
+24.315,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ22",
+"num": "G2",
+"poly": null,
+"pos": [
+24.125,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+5.21,
+24.315,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQS2_N",
+"num": "G3",
+"poly": null,
+"pos": [
+24.125,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+8.41,
+24.315,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "G7",
+"poly": null,
+"pos": [
+24.125,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+9.21,
+24.315,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "G8",
+"poly": null,
+"pos": [
+24.125,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.935,
+10.01,
+24.315,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "G9",
+"poly": null,
+"pos": [
+24.125,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+3.61,
+23.515,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_VREFOUT",
+"num": "H1",
+"poly": null,
+"pos": [
+23.325,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+4.41,
+23.515,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "H2",
+"poly": null,
+"pos": [
+23.325,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+5.21,
+23.515,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ20",
+"num": "H3",
+"poly": null,
+"pos": [
+23.325,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+8.41,
+23.515,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ23",
+"num": "H7",
+"poly": null,
+"pos": [
+23.325,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+9.21,
+23.515,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_DQ21",
+"num": "H8",
+"poly": null,
+"pos": [
+23.325,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+23.135,
+10.01,
+23.515,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "H9",
+"poly": null,
+"pos": [
+23.325,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+3.61,
+22.715,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "unconnected-(U3power-NC-PadJ1)",
+"num": "J1",
+"poly": null,
+"pos": [
+22.525,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+4.41,
+22.715,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "J2",
+"poly": null,
+"pos": [
+22.525,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+5.21,
+22.715,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_RASN",
+"num": "J3",
+"poly": null,
+"pos": [
+22.525,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+8.41,
+22.715,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_CK_P",
+"num": "J7",
+"poly": null,
+"pos": [
+22.525,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+9.21,
+22.715,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "J8",
+"poly": null,
+"pos": [
+22.525,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+22.335,
+10.01,
+22.715,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "unconnected-(U3power-NC-PadJ9)",
+"num": "J9",
+"poly": null,
+"pos": [
+22.525,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+3.61,
+21.915,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_ODT0",
+"num": "K1",
+"poly": null,
+"pos": [
+21.725,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+4.41,
+21.915,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "K2",
+"poly": null,
+"pos": [
+21.725,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+5.21,
+21.915,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_CASN",
+"num": "K3",
+"poly": null,
+"pos": [
+21.725,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+8.41,
+21.915,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_CK_N",
+"num": "K7",
+"poly": null,
+"pos": [
+21.725,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+9.21,
+21.915,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "K8",
+"poly": null,
+"pos": [
+21.725,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+21.535,
+10.01,
+21.915,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_CKE",
+"num": "K9",
+"poly": null,
+"pos": [
+21.725,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+3.61,
+21.115,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "unconnected-(U3power-NC-PadL1)",
+"num": "L1",
+"poly": null,
+"pos": [
+20.925,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+4.41,
+21.115,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_CS0N",
+"num": "L2",
+"poly": null,
+"pos": [
+20.925,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+5.21,
+21.115,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_WEN",
+"num": "L3",
+"poly": null,
+"pos": [
+20.925,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+8.41,
+21.115,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A10",
+"num": "L7",
+"poly": null,
+"pos": [
+20.925,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+9.21,
+21.115,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_ZQ_B",
+"num": "L8",
+"poly": null,
+"pos": [
+20.925,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+20.735,
+10.01,
+21.115,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "unconnected-(U3power-NC-PadL9)",
+"num": "L9",
+"poly": null,
+"pos": [
+20.925,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+3.61,
+20.315,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "M1",
+"poly": null,
+"pos": [
+20.125,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+4.41,
+20.315,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_BA0",
+"num": "M2",
+"poly": null,
+"pos": [
+20.125,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+5.21,
+20.315,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_BA2",
+"num": "M3",
+"poly": null,
+"pos": [
+20.125,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+8.41,
+20.315,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "unconnected-(U3power-NC-PadM7)",
+"num": "M7",
+"poly": null,
+"pos": [
+20.125,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+9.21,
+20.315,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_VREFCA",
+"num": "M8",
+"poly": null,
+"pos": [
+20.125,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.935,
+10.01,
+20.315,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "M9",
+"poly": null,
+"pos": [
+20.125,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+3.61,
+19.515,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "N1",
+"poly": null,
+"pos": [
+19.325,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+4.41,
+19.515,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A3",
+"num": "N2",
+"poly": null,
+"pos": [
+19.325,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+5.21,
+19.515,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A0",
+"num": "N3",
+"poly": null,
+"pos": [
+19.325,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+8.41,
+19.515,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A12",
+"num": "N7",
+"poly": null,
+"pos": [
+19.325,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+9.21,
+19.515,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_BA1",
+"num": "N8",
+"poly": null,
+"pos": [
+19.325,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+19.135,
+10.01,
+19.515,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "N9",
+"poly": null,
+"pos": [
+19.325,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+3.61,
+18.715,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "P1",
+"poly": null,
+"pos": [
+18.525,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+4.41,
+18.715,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A5",
+"num": "P2",
+"poly": null,
+"pos": [
+18.525,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+5.21,
+18.715,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A2",
+"num": "P3",
+"poly": null,
+"pos": [
+18.525,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+8.41,
+18.715,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A1",
+"num": "P7",
+"poly": null,
+"pos": [
+18.525,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+9.21,
+18.715,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A4",
+"num": "P8",
+"poly": null,
+"pos": [
+18.525,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+18.335,
+10.01,
+18.715,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "P9",
+"poly": null,
+"pos": [
+18.525,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+3.61,
+17.915,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "R1",
+"poly": null,
+"pos": [
+17.725,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+4.41,
+17.915,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A7",
+"num": "R2",
+"poly": null,
+"pos": [
+17.725,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+5.21,
+17.915,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A9",
+"num": "R3",
+"poly": null,
+"pos": [
+17.725,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+8.41,
+17.915,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A11",
+"num": "R7",
+"poly": null,
+"pos": [
+17.725,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+9.21,
+17.915,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A6",
+"num": "R8",
+"poly": null,
+"pos": [
+17.725,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+17.535,
+10.01,
+17.915,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "VCC_DDR",
+"num": "R9",
+"poly": null,
+"pos": [
+17.725,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+3.61,
+17.115,
+3.99
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "T1",
+"poly": null,
+"pos": [
+16.925,
+3.8
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+4.41,
+17.115,
+4.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_RESETN",
+"num": "T2",
+"poly": null,
+"pos": [
+16.925,
+4.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+5.21,
+17.115,
+5.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A13",
+"num": "T3",
+"poly": null,
+"pos": [
+16.925,
+5.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+8.41,
+17.115,
+8.79
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A14",
+"num": "T7",
+"poly": null,
+"pos": [
+16.925,
+8.6
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+9.21,
+17.115,
+9.59
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "DDR_A8",
+"num": "T8",
+"poly": null,
+"pos": [
+16.925,
+9.4
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+},
+{
+"box": [
+16.735,
+10.01,
+17.115,
+10.39
+],
+"hole": 0.0,
+"layers": [
+"L1"
+],
+"net": "GND",
+"num": "T9",
+"poly": null,
+"pos": [
+16.925,
+10.2
+],
+"r": 0.19,
+"ref": "U1",
+"shape": "circle",
+"smd": true
+}
+],
+"parts": {
+"C1": {
+"courtyard": [
+[
+0.945,
+-0.545
+],
+[
+0.945,
+0.545
+],
+[
+-0.945,
+0.545
+],
+[
+-0.945,
+-0.545
+]
+],
+"lib": "rk3568_ddr3_core:RK_0603",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.7,
+0.0
+],
+"rr": 0.2,
+"shape": "roundrect",
+"size": [
+0.8,
+0.9
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.7,
+0.0
+],
+"rr": 0.2,
+"shape": "roundrect",
+"size": [
+0.8,
+0.9
+]
+}
+],
+"pos": [
+44.775,
+56.1
+],
+"rot": 0.0,
+"side": "F",
+"value": "10uF"
+},
+"C2": {
+"courtyard": [
+[
+0.945,
+-0.545
+],
+[
+0.945,
+0.545
+],
+[
+-0.945,
+0.545
+],
+[
+-0.945,
+-0.545
+]
+],
+"lib": "rk3568_ddr3_core:RK_0603",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.7,
+0.0
+],
+"rr": 0.2,
+"shape": "roundrect",
+"size": [
+0.8,
+0.9
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.7,
+0.0
+],
+"rr": 0.2,
+"shape": "roundrect",
+"size": [
+0.8,
+0.9
+]
+}
+],
+"pos": [
+48.325,
+56.1
+],
+"rot": 0.0,
+"side": "F",
+"value": "10uF"
+},
+"C3": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+51.5,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C4": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+54.3,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C5": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+57.1,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C6": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+59.9,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C7": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+62.7,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C8": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+65.5,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+},
+"C9": {
+"courtyard": [
+[
+0.645,
+-0.395
+],
+[
+0.645,
+0.395
+],
+[
+-0.645,
+0.395
+],
+[
+-0.645,
+-0.395
+]
+],
+"lib": "rk3568_ddr3_core:RK_0402",
+"pads": [
+{
+"angle": 0.0,
+"net": "VCC_DDR",
+"num": "1",
+"pos": [
+-0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+},
+{
+"angle": 0.0,
+"net": "GND",
+"num": "2",
+"pos": [
+0.45,
+0.0
+],
+"rr": 0.1375,
+"shape": "roundrect",
+"size": [
+0.55,
+0.55
+]
+}
+],
+"pos": [
+68.3,
+55.925
+],
+"rot": 0.0,
+"side": "F",
+"value": "100nF"
+}
+},
+"rules": {
+"_cls": {
+"DDR_A0": "DDR3",
+"DDR_A1": "DDR3",
+"DDR_A10": "DDR3",
+"DDR_A11": "DDR3",
+"DDR_A12": "DDR3",
+"DDR_A13": "DDR3",
+"DDR_A14": "DDR3",
+"DDR_A2": "DDR3",
+"DDR_A3": "DDR3",
+"DDR_A4": "DDR3",
+"DDR_A5": "DDR3",
+"DDR_A6": "DDR3",
+"DDR_A7": "DDR3",
+"DDR_A8": "DDR3",
+"DDR_A9": "DDR3",
+"DDR_BA0": "DDR3",
+"DDR_BA1": "DDR3",
+"DDR_BA2": "DDR3",
+"DDR_CASN": "DDR3",
+"DDR_CKE": "DDR3",
+"DDR_CK_N": "DDR3_DIFF",
+"DDR_CK_P": "DDR3_DIFF",
+"DDR_CS0N": "DDR3",
+"DDR_DM2": "DDR3",
+"DDR_DM3": "DDR3",
+"DDR_DQ16": "DDR3",
+"DDR_DQ17": "DDR3",
+"DDR_DQ18": "DDR3",
+"DDR_DQ19": "DDR3",
+"DDR_DQ20": "DDR3",
+"DDR_DQ21": "DDR3",
+"DDR_DQ22": "DDR3",
+"DDR_DQ23": "DDR3",
+"DDR_DQ24": "DDR3",
+"DDR_DQ25": "DDR3",
+"DDR_DQ26": "DDR3",
+"DDR_DQ27": "DDR3",
+"DDR_DQ28": "DDR3",
+"DDR_DQ29": "DDR3",
+"DDR_DQ30": "DDR3",
+"DDR_DQ31": "DDR3",
+"DDR_DQS2_N": "DDR3_DIFF",
+"DDR_DQS2_P": "DDR3_DIFF",
+"DDR_DQS3_N": "DDR3_DIFF",
+"DDR_DQS3_P": "DDR3_DIFF",
+"DDR_ODT0": "DDR3",
+"DDR_RASN": "DDR3",
+"DDR_RESETN": "DDR3",
+"DDR_VREFCA": "Default",
+"DDR_VREFOUT": "Default",
+"DDR_WEN": "DDR3",
+"DDR_ZQ_B": "Default",
+"GND": "PWR",
+"VCC_DDR": "PWR",
+"unconnected-(U3power-NC-PadJ1)": "Default",
+"unconnected-(U3power-NC-PadJ9)": "Default",
+"unconnected-(U3power-NC-PadL1)": "Default",
+"unconnected-(U3power-NC-PadL9)": "Default",
+"unconnected-(U3power-NC-PadM7)": "Default"
+},
+"area_names": [
+"BGA_DDR_B"
+],
+"area_rules": [
+[
+"signal_width",
+"none"
+],
+[
+"pwr_width",
+"none"
+],
+[
+"hole_range",
+"none"
+],
+[
+"via_size",
+"none"
+],
+[
+"pth_hole_clearance",
+"none"
+],
+[
+"pth_hole_to_hole",
+"none"
+],
+[
+"min_segment",
+"none"
+],
+[
+"bga_width",
+"in"
+],
+[
+"bga_width_g2",
+"in"
+],
+[
+"bga_width_inside",
+"in"
+],
+[
+"bga_width_inside_g2",
+"in"
+],
+[
+"bga_via",
+"in"
+],
+[
+"bga_via_g2",
+"in"
+],
+[
+"bga_clearance",
+"in"
+],
+[
+"bga_clearance_g2",
+"in"
+],
+[
+"bga_min_segment",
+"in"
+],
+[
+"bga_min_segment_g2",
+"in"
+],
+[
+"bga_min_segment_wide",
+"in"
+],
+[
+"bga_min_segment_wide_g2",
+"in"
+],
+[
+"xtal_width",
+"none"
+],
+[
+"corner_angle",
+"none"
+],
+[
+"corner_shared_via",
+"none"
+],
+[
+"corner_lattice",
+"none"
+],
+[
+"tht_thermal",
+"none"
+],
+[
+"smd_solid",
+"none"
+],
+[
+"ddr3_via_clearance",
+"out"
+],
+[
+"ddr3_width_outer",
+"out"
+],
+[
+"ddr3_width_l4",
+"out"
+],
+[
+"ddr3_diff_width_outer",
+"out"
+],
+[
+"ddr3_diff_width_l4",
+"out"
+],
+[
+"ddr3_pair_skew",
+"none"
+],
+[
+"ddr3_pair_gap",
+"none"
+]
+],
+"area_seg": {
+"BGA_DDR_B": {
+"seg": 0.06755,
+"seg_wide": 0.07112
+}
+},
+"area_values": {
+"BGA_DDR_B": {
+"clr": 0.127,
+"via": [
+0.4,
+0.2
+],
+"w": 0.0965,
+"w_max": 0.1016
+}
+},
+"classes": {
+"DDR3": {
+"clearance": 0.127,
+"priority": 10,
+"via": [
+0.4,
+0.2
+],
+"width": 0.15
+},
+"DDR3_DIFF": {
+"clearance": 0.127,
+"priority": 11,
+"via": [
+0.4,
+0.2
+],
+"width": 0.104
+},
+"DP100": {
+"clearance": 0.127,
+"priority": 12,
+"via": [
+0.4,
+0.2
+],
+"width": 0.09
+},
+"DP85": {
+"clearance": 0.127,
+"priority": 14,
+"via": [
+0.4,
+0.2
+],
+"width": 0.1234
+},
+"DP90": {
+"clearance": 0.127,
+"priority": 13,
+"via": [
+0.4,
+0.2
+],
+"width": 0.1074
+},
+"Default": {
+"clearance": 0.127,
+"priority": 2147483647,
+"via": [
+0.4,
+0.2
+],
+"width": 0.2032
+},
+"PWR": {
+"clearance": 0.127,
+"priority": 0,
+"via": [
+0.5,
+0.3
+],
+"width": 0.3048
+},
+"XTAL": {
+"clearance": 0.127,
+"priority": 1,
+"via": [
+0.45,
+0.2
+],
+"width": 0.254
+}
+},
+"edge_clr": 0.254,
+"extend": 0.3,
+"hole_clr": 0.2,
+"hole_hole": 0.254,
+"limits": {},
+"min_seg": 0.1,
+"min_seg_k": 0.7,
+"net_rules": [
+[
+"ddr3_pair_skew",
+[
+[
+"name",
+"DDR_CK_P"
+],
+[
+"name",
+"DDR_CK_N"
+],
+[
+"name",
+"DDR_DQS2_P"
+],
+[
+"name",
+"DDR_DQS2_N"
+],
+[
+"name",
+"DDR_DQS3_P"
+],
+[
+"name",
+"DDR_DQS3_N"
+]
+],
+{
+"skew_max": 0.15
+}
+]
+],
+"patterns": [
+[
+"GND*",
+"PWR"
+],
+[
+"AGND*",
+"PWR"
+],
+[
+"PGND*",
+"PWR"
+],
+[
+"+*",
+"PWR"
+],
+[
+"-*",
+"PWR"
+],
+[
+"VCC*",
+"PWR"
+],
+[
+"VDD*",
+"PWR"
+],
+[
+"VBUS*",
+"PWR"
+],
+[
+"VBAT*",
+"PWR"
+],
+[
+"VIN*",
+"PWR"
+],
+[
+"VSYS*",
+"PWR"
+],
+[
+"*/GND*",
+"PWR"
+],
+[
+"*/+*",
+"PWR"
+],
+[
+"*/VCC*",
+"PWR"
+],
+[
+"*/VDD*",
+"PWR"
+],
+[
+"*/VBUS*",
+"PWR"
+],
+[
+"*/VIN*",
+"PWR"
+],
+[
+"*XTAL*",
+"XTAL"
+],
+[
+"*OSC_IN",
+"XTAL"
+],
+[
+"*OSC_OUT",
+"XTAL"
+],
+[
+"*OSC32_IN",
+"XTAL"
+],
+[
+"*OSC32_OUT",
+"XTAL"
+],
+[
+"AVDD*",
+"PWR"
+],
+[
+"DVDD*",
+"PWR"
+],
+[
+"AVCC*",
+"PWR"
+],
+[
+"DVCC*",
+"PWR"
+],
+[
+"VREG*",
+"PWR"
+],
+[
+"VMOT*",
+"PWR"
+],
+[
+"VM",
+"PWR"
+],
+[
+"1V0*",
+"PWR"
+],
+[
+"1V2*",
+"PWR"
+],
+[
+"1V8*",
+"PWR"
+],
+[
+"2V5*",
+"PWR"
+],
+[
+"3V3*",
+"PWR"
+],
+[
+"5V*",
+"PWR"
+],
+[
+"12V*",
+"PWR"
+],
+[
+"24V*",
+"PWR"
+],
+[
+"V3P3*",
+"PWR"
+],
+[
+"V1P8*",
+"PWR"
+],
+[
+"*/AGND*",
+"PWR"
+],
+[
+"*/PGND*",
+"PWR"
+],
+[
+"*/VSYS*",
+"PWR"
+],
+[
+"*/VBAT*",
+"PWR"
+],
+[
+"*/-*",
+"PWR"
+],
+[
+"*/3V3*",
+"PWR"
+],
+[
+"*/5V*",
+"PWR"
+],
+[
+"*/12V*",
+"PWR"
+],
+[
+"*/XI",
+"XTAL"
+],
+[
+"*/XO",
+"XTAL"
+],
+[
+"*OSC_IN*",
+"XTAL"
+],
+[
+"*OSC_OUT*",
+"XTAL"
+],
+[
+"*XTAL32*",
+"XTAL"
+],
+[
+"*X32K*",
+"XTAL"
+],
+[
+"XI",
+"XTAL"
+],
+[
+"XO",
+"XTAL"
+],
+[
+"XIN",
+"XTAL"
+],
+[
+"XOUT",
+"XTAL"
+],
+[
+"*/XIN",
+"XTAL"
+],
+[
+"*/XOUT",
+"XTAL"
+],
+[
+"*_XIN",
+"XTAL"
+],
+[
+"*_XOUT",
+"XTAL"
+],
+[
+"*-XIN",
+"XTAL"
+],
+[
+"*-XOUT",
+"XTAL"
+],
+[
+"DDR_DQ16",
+"DDR3"
+],
+[
+"DDR_DQ17",
+"DDR3"
+],
+[
+"DDR_DQ18",
+"DDR3"
+],
+[
+"DDR_DQ19",
+"DDR3"
+],
+[
+"DDR_DQ20",
+"DDR3"
+],
+[
+"DDR_DQ21",
+"DDR3"
+],
+[
+"DDR_DQ22",
+"DDR3"
+],
+[
+"DDR_DQ23",
+"DDR3"
+],
+[
+"DDR_DQ24",
+"DDR3"
+],
+[
+"DDR_DQ25",
+"DDR3"
+],
+[
+"DDR_DQ26",
+"DDR3"
+],
+[
+"DDR_DQ27",
+"DDR3"
+],
+[
+"DDR_DQ28",
+"DDR3"
+],
+[
+"DDR_DQ29",
+"DDR3"
+],
+[
+"DDR_DQ30",
+"DDR3"
+],
+[
+"DDR_DQ31",
+"DDR3"
+],
+[
+"DDR_DM*",
+"DDR3"
+],
+[
+"DDR_A*",
+"DDR3"
+],
+[
+"DDR_BA*",
+"DDR3"
+],
+[
+"DDR_RASN",
+"DDR3"
+],
+[
+"DDR_CASN",
+"DDR3"
+],
+[
+"DDR_WEN",
+"DDR3"
+],
+[
+"DDR_CKE",
+"DDR3"
+],
+[
+"DDR_CS0N",
+"DDR3"
+],
+[
+"DDR_ODT0",
+"DDR3"
+],
+[
+"DDR_RESETN",
+"DDR3"
+],
+[
+"DDR_DQS*",
+"DDR3_DIFF"
+],
+[
+"DDR_CK_P",
+"DDR3_DIFF"
+],
+[
+"DDR_CK_N",
+"DDR3_DIFF"
+]
+],
+"pth_hole_clr": 0.3,
+"pth_hole_hole": 0.45
+}
+}
