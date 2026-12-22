@@ -26,6 +26,8 @@ the solves through core.heavy).
          light     one way out for a signal and a supply track that is decided again: the signal has it; a signal lost, a
                    crossing and a cell that cannot be drawn are said by name after level 1
          jam       a frozen track that starts in a jammed cell counts there in the paths step as in the counts
+         unit_cell a cell with a pair unit in it that draws at the pair's own width is no jam, though it does not at the wide
+                   one; one that draws at neither is, and so is a single track's (the RK3568 SoC's L6 (14, 24))
          strips    no small supply's join ("via", "tie") through a frozen track's strip
          conflict  the back-off's search for the part that makes the count impossible: only on "no solution", in its budget
          second    an "infeasible" of the presolve that is wrong (K285): asked again without presolve, its solution used
@@ -37,6 +39,10 @@ the solves through core.heavy).
                    the via takes the pair's room there and the drawing has clearance faults (the control)
          creep     check_held gives up on bounds that creep
          nothing   no signal in level 1: its count alone, no solve with the costs, nothing frozen
+   sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: four
+         4 x 4 arrays with a free exit that can only be reached across S's track: the count says 1 of 2 where one gets
+         out, both come out where one may take L4, a ball and a strict pair pass round the end of S's track to its right
+         (each was left before the rule, after a round of the paths that could not help).
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
          ring that leave on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
 
@@ -45,6 +51,7 @@ import json, os, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
+from Tools.KiCadDesignTools.tests.fanout_frozen.sides import sides
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 from Tools.KiCadDesignTools.tests.fanout_width import check as width
 
@@ -265,7 +272,8 @@ def main():
             bad.append("wide: exit %s %s, X on %s, wide %s, k %s, points %s" % (code, problems[:3], x.get("layer"), x.get("wide"), fz.get("k"), x.get("nodes")))
         said += "; wide: X two tracks over %d points, %d other balls in its strips, %d of %d balls out" % (
             len(x.get("nodes") or ()), with_x, U["totals"]["out"], U["totals"]["out"] + U["totals"]["left"])
-        said, bad = said + "; " + more, bad + worse
+        s_said, s_bad = sides(root)
+        said, bad = "; ".join((said, s_said, more)), bad + s_bad + worse
         if bad:
             print("FAIL fanout_frozen: " + "; ".join(bad))
             return 1

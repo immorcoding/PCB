@@ -221,6 +221,35 @@ def jam(root, bad):
     return "a frozen start counts 1 in both rows"
 
 
+def unit_cell(root, bad):
+    from Tools.KiCadDesignTools.planning.fanout import geometry
+    P, B, at = load(root, "unit_cell", "A - - - - -\nB - D_P D_N - -\nC - - - - S1\nD - - - - -\n", HEAD % ("", '["L4"]') + 'sides = ["N"]\n',
+                    board=PAIR)
+    p, n, s1, L = at["D_P"], at["D_N"], at["S1"], "L4"
+    raw = {p: {"site": [1, 1], "layer": L}, n: {"site": [3, 1], "layer": L}, s1: {"site": [4, 2], "layer": L}}
+    got = model.route(P, B, raw)
+    un, args = got[6].get(L), (P, B, L, raw, got[0][L], got[1][L], got[2], got[4], got[5])
+    if got[3] or not un:
+        bad.append("lost %s, units %s: the case asks nothing" % (got[3], un))
+        return ""
+    of_unit, of_s1 = tuple(un[p]["meet"]), tuple(got[2][s1])
+    keep, own = geometry.draw_bga, {}
+
+    def draw(P_, B_, D):                                     # both cells short at the wide pitch; at the pairs' own width: `own`
+        cells = own["cells"] if D.get("pair_one", True) else [of_unit, of_s1]
+        return {"problems": [{"kind": "cell", "layer": L, "text": "%s cell [%d, %d]: the bends do not fit" % (L, *q)} for q in cells]}
+    geometry.draw_bga = draw
+    try:
+        for cells, want in (([], {of_s1}), ([of_unit], {of_s1, of_unit})):
+            own["cells"] = cells
+            jams = set(model.cell_jams(*args, un))
+            if jams != want:
+                bad.append("cells that do not draw at the pairs' own width %s: judged %s, want %s" % (cells, sorted(jams), sorted(want)))
+    finally:
+        geometry.draw_bga = keep
+    return "a pair unit's cell counts only when it does not draw at the pair's own width"
+
+
 def strips(root, bad):
     said = []
     for kind, more in (("via", ""), ("tie", "join_tie = true\n")):
@@ -438,7 +467,7 @@ def nothing(root, bad):
     return "no signal: level 1 the count alone, nothing frozen, low-priority %d of %d out" % (out["low"]["out"], out["low"]["of"])
 
 
-CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, wide_pair, beside, creep, nothing)
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, why, wide_pair, beside, creep, nothing)
 
 
 def main():

@@ -4486,18 +4486,20 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un, held=None):
                          "exit": {"side": side} if path else None}
         if path and (str(mine.get(n, "")).startswith("wide:") or (str(mine.get(n, "")).startswith("frozen:") and data.sig_unit(b))):   # issue 178: its lanes at its width
             D["balls"][n]["wide"] = True
-    try:
-        G = geometry.draw_bga(P, B, D)
-    except data.FanError:
-        return {}
-    out = {}
-    for pr in G["problems"]:
-        if pr["kind"] != "cell" or pr["layer"] != L:
-            continue
-        k = re.search(r"cell \[(-?\d+), (-?\d+)\]", pr["text"])
-        if not k:
-            continue
-        n = (int(k.group(1)), int(k.group(2)))
+    def cells(D):
+        """The points whose cells do not draw."""
+        try:
+            G = geometry.draw_bga(P, B, D)
+        except data.FanError:
+            return []
+        ks = [re.search(r"cell \[(-?\d+), (-?\d+)\]", pr["text"]) for pr in G["problems"] if pr["kind"] == "cell" and pr["layer"] == L]
+        return [(int(k.group(1)), int(k.group(2))) for k in ks if k]
+    out, bad = {}, cells(D)
+    in_unit = {tuple(q) for u in un.values() for b_ in u["pair"] for q in got.get(b_, ())}
+    if in_unit & set(bad):                                   # issue 299: a cell with a pair unit in it is judged at the
+        real = set(cells(dict(D, pair_one=True)))            # pair's own width too, as the geometry step draws it: the
+        bad = [n for n in bad if n not in in_unit or n in real]      # RK3568 SoC's L6 (14, 24), AD14 / AC14 alone in it,
+    for n in bad:                                            # 0.0019 mm short at 0.2216 pitch, fits at its class's 0.21
         fz_ = {nm for nm in got if str(mine.get(nm, "")).startswith("frozen:")}
         through = [nm for nm, path in got.items() if n in [tuple(q) for q in path]]
         if through and set(through) <= fz_:
