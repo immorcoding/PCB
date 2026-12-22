@@ -4715,10 +4715,20 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     elif first == "level3":
         raw, rec, kept, levels = read("raw", "rec", "kept", "levels")
     if first == "paths":
-        return _after_route(P, B, *_paths_args(limit, lows, read(*BEFORE_PATHS)))
+        return _after_route(P, B, *_paths_args(limit, lows, read(*BEFORE_PATHS)), saved=True)
     if first in ("window", "product"):
         return _after_paths(P, B, limit, *read(*AFTER_PATHS), first=first)
     return _from_level3(P, B, limit, lows, raw, rec, kept, levels)
+
+
+BEFORE_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "raw_high", "levels", "n0", "nf", "i4")
+
+
+def _paths_args(limit, lows, step):
+    """_after_route's arguments from a state after level 3 (issue 310: `step`, BEFORE_PATHS' values) and this run's own."""
+    s = dict(zip(BEFORE_PATHS, step))
+    return (s["raw"], s["ties"], s["coupled"], s["rec"], s["kept"], s["level2"], s["raw_high"], limit, lows, s["levels"],
+            s["kept"]["passes"], s["n0"], s["nf"], s["i4"])
 
 
 def _cap_cands(P, B):
@@ -4803,18 +4813,7 @@ def _from_level3(P, B, limit, lows, raw, rec, kept, levels):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
-    stages.save(P, B, "level3", **dict(zip(BEFORE_PATHS, (raw, ties, coupled, rec, kept, level2, raw_high, levels, n0, nf, i4))))
     return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4)
-
-
-BEFORE_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "raw_high", "levels", "n0", "nf", "i4")
-
-
-def _paths_args(limit, lows, step):
-    """_after_route's arguments from a state after level 3 (issue 310: `step`, BEFORE_PATHS' values) and this run's own."""
-    s = dict(zip(BEFORE_PATHS, step))
-    return (s["raw"], s["ties"], s["coupled"], s["rec"], s["kept"], s["level2"], s["raw_high"], limit, lows, s["levels"],
-            s["kept"]["passes"], s["n0"], s["nf"], s["i4"])
 
 
 def _refill_to_high(B, raw, raw_high):
@@ -4830,10 +4829,12 @@ def _refill_to_high(B, raw, raw_high):
     return out
 
 
-def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4=None):
+def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4=None, saved=False):
     """_solve_bga from its paths on (split off at the dump "route", issue 252: a replay from that dump runs this same
     code): the paths, the cells rounds (level 3 again from raw_high), the path rounds, the small supplies' windows, the
-    record. -> _solve_bga's result."""
+    record. -> _solve_bga's result. saved (issue 310): it starts from a state after level 3."""
+    if not saved:
+        stages.save(P, B, "level3", **dict(zip(BEFORE_PATHS, (raw, ties, coupled, rec, kept, level2, raw_high, levels, n0, nf, i4))))
     low_level = lambda: _low_level(P, B, raw_high, rec, kept, limit)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2, raw_high=raw_high, limit=limit)
     got = route(P, B, raw, ties, coupled)
