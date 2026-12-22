@@ -239,6 +239,44 @@ def rim(P, B):
     return out
 
 
+def frozen_signals(P, B):
+    """Issue 299 (the review of PR #306): level 1's frozen signals in the window model, on the hand-made state with a third
+    signal layer: the window moves ground vias to lay VA. bend: the sites it moved them to marked as beside a frozen
+    bend (B._frozen "bend"), solved again: none of them taken. layer: S1 frozen on L3, where nothing of the window runs,
+    in one strip a moved via narrowed, as many tracks (k) as the strip held before: solved again, the strip keeps its room.
+    -> per case what the first solve moved and what is left wrong in the second."""
+    from Tools.KiCadDesignTools.planning.fanout import data as data_
+    B.cap_fix = None
+
+    def solve(fz, more=None):
+        B._small = {"balls": {}, "nodes": collections.defaultdict(set), "strips": collections.defaultdict(set), "free": set()}
+        B._frozen = fz
+        raw, balls = state(B)
+        if more:
+            raw["F1"], balls["F1"] = more
+        raw2, _, info = window.solve(P, B, raw, [], balls, {"side": "E", "balls": ["B1"], "box": [-1, B.ncol, 1, 3]}, limit=60.0, diag=False)
+        sites = lambda r: {tuple(x["site"]) for x in (r or {}).values() if x.get("site")}
+        return sites(raw), sites(raw2), info.get("status")
+    rec = lambda **kw: dict({"balls": {}, "bend": set(), "lone": {}}, **kw)
+    old, new, st = solve(None)
+    out = {"status": st, "moved": sorted(new - old)}
+    _, got, st = solve(rec(bend=new - old))
+    out["bend"] = {"status": st, "taken": sorted(got & (new - old))}
+    pick = None
+    for e in B.edges("L3"):
+        cp = B.caps("L3", B.flank("L3", *e)[1])
+        n0, n1 = (data_.flank_count(B, "L3", e, s) for s in (old, new))
+        if cp[n1] < cp[n0] and all(1 <= q[1] <= 3 for q in e):
+            pick = pick or (e, cp, int(cp[n0]))
+    if pick:
+        e, cp, k = pick
+        track = ({"site": [1, 6], "layer": "L3"}, {"kind": "signal", "layer": "L3", "nodes": [list(q) for q in e], "exit": None})
+        _, got, st = solve(rec(balls={"F1": {"site": (1, 6), "layer": "L3", "nodes": list(e), "k": k}}), track)
+        out["layer"] = {"status": st, "strip": e, "tracks": k, "room": int(cp[data_.flank_count(B, "L3", e, got)])}
+    B._frozen = None
+    return out
+
+
 LR_PATH = [[1, 2], [2, 2], [2, 3], [2, 4], [3, 4], [4, 4], [4, 3], [4, 2], [5, 2], [6, 2], [7, 2]]
 
 
@@ -297,9 +335,9 @@ def retry(P, B):
 def main():
     P = data.load(sys.argv[1])
     B = P.bgas["U1"]
-    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return", "more", "rim"):
+    if len(sys.argv) > 2 and sys.argv[2] in ("cross", "retry", "leave_return", "more", "rim", "frozen_signals"):
         print(json.dumps(window.jsonable({"cross": cross, "retry": retry, "leave_return": leave_return, "more": more,
-                                          "rim": rim}[sys.argv[2]](P, B))))
+                                          "rim": rim, "frozen_signals": frozen_signals}[sys.argv[2]](P, B))))
         return
     if len(sys.argv) > 2 and sys.argv[2] == "one_ball":
         print(json.dumps(window.jsonable(one_ball(P, B))))

@@ -209,10 +209,15 @@ paths step's layers) has the frozen tracks as one more flow key per layer, all i
 track, and no track can trade places with them. Two rows of their own: no other track on a frozen pair's lone way
 (`_keep_out`), no via more beside a bend with a neighbour (`"bend"`). The placing model has no flows and holds them as
 obstacles (`_frozen_rows`); `caps.build` leaves out the candidates on them, the parts' settling keeps clear of their
-strips, the lanes and the windows leave them. Before each solve `check_held` tests what the model takes over (frozen
+strips, the lanes (their points, a join's and a tie's strip) and the windows (their strips on every layer, their bends)
+leave them. What level 1's paths leave wrong is final and said at once, by name (`_frozen_said`: signals without a way,
+crossings, cells that cannot be drawn; the product's `frozen` `lost` / `crossings` / `undrawn`), no stop; its supply tracks,
+decided again after it, give way before any signal does. A BGA without a signal of level 1 has its count alone and
+nothing frozen. Before each solve `check_held` tests what the model takes over (frozen
 balls, placed balls, held balls, parts) against its own rows; a finding names the row group, the strip or site, the two
-numbers and the balls. Where a result is handed on, a finding or a model without a solution stops the step (`_handed`),
-never "unknown"; in a question ("does it fit with this lane?") it is the answer no. The product's `frozen` and its check
+numbers and the balls. Where a result is handed on, a finding or a model without a solution (asked a second
+time without presolve, `_second`, K285) stops the step (`_handed`), never "unknown"; in a question ("does it fit with
+this lane?") it is the answer no. The product's `frozen` and its check
 (`verify_frozen`) hold the product to level 1. Benchmarks `tests/fanout_frozen`, `tests/fanout_caps` (`dram299`, alone
 `--only299`).
 Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a

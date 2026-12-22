@@ -57,6 +57,8 @@ Issue 258 (its lines rule since issue 259 always with small_window = "C"):
                  stretch stays outside); in the box as given the stretch is kept as it was and the hand-over balances,
                  in the grown box S1 is laid again inside it (issue 259: the case with the rule off, where the
                  hand-over failed as the RK3568 R3 window at (20, 13), went with small_window_lines)
+   frozen_signals  (issue 299) level 1's frozen signals: no via moves to a site beside a frozen bend, and a strip on a
+                 layer where only a frozen track runs keeps that track's room (before, the window knew neither)
    jog           (geometry step) tests/fanout_small's three rows, VS at B1 leaving east thin between two vias and then
                  beside one via, min_seg_k 1.0: without windows the width change on the straight leaves a 0.0709 mm 45
                  degree jog (`short`, even narrow); with small_window = "C" the thin stretch runs on to the end of the
@@ -287,13 +289,18 @@ def main():
             print("FAIL fanout_window: the one-ball case exited %s\n%s" % (code, said))
             return 1
         new = {}                                             # issue 258
-        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d), ("rim", d)):
+        for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d), ("rim", d),
+                         ("frozen_signals", syn.folder(root, "f", ROWS, FAN.replace('layers = ["L1", "L4"]\noutward', 'layers = ["L1", "L3", "L4"]\noutward', 1), {}))):
             code, new[name], said = solve_case(dd, name)
             if code != 0 or new[name] is None:
                 print("FAIL fanout_window: the %s case exited %s\n%s" % (name, code, said))
                 return 1
         cr, rt, lr, mo = new["cross"], new["retry"], new["leave_return"], new["more"]
         rm = new["rim"]
+        fz = new["frozen_signals"]                           # issue 299
+        if not fz["moved"] or fz["status"] != 0 or fz["bend"]["status"] != 0 or fz["bend"]["taken"] or not fz.get("layer") \
+                or fz["layer"]["status"] != 0 or fz["layer"]["tracks"] > fz["layer"]["room"]:
+            bad.append("frozen signals: %s" % fz)
         if rm != {"off": {"rim_in": False, "inside_in": True, "released_own": False},
                   "on": {"rim_in": True, "inside_in": True, "released_own": True}}:
             bad.append("rim: %s" % rm)
@@ -387,6 +394,8 @@ def main():
               "; one ball: two VA balls on one via break %d one_ball rows, the solution puts them on %s / %s" % (
                   oc["current_by_tag"]["one_ball"], oc["sites"]["B1"], oc["sites"]["B2"]) +
               "; product layers: a kept window's released line on L3 passes, not kept / no window: %s" % pl["no window"][0] +
+              "; frozen signals (issue 299): vias moved to %s, none of them when beside a frozen bend; a strip of %d frozen "
+              "tracks alone on L3 keeps room for %d" % (fz["moved"], fz["layer"]["tracks"], fz["layer"]["room"]) +
               "; cross: one of two crossing flows, both apart or of one net; blockers: VA's way %d pitches clear, %s "
               "with a lane on row 0; leave and return: box grown to %s, kept outside the stretch stays" % (
                   rt["with"]["pitches"], rt["lane0"]["obstacles"], lr["box"]) +

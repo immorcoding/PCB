@@ -15,11 +15,28 @@ the solves through core.heavy).
    centre a signal SX (C4, pinned to L6) whose only via sites are on the corridor's line, frozen with its via on the centre of
          an empty position, low-priority balls that leave on L6 too: the paths step after level 3 must let SX's own track
          start there (it knew only the balls it moves: the RK3568 SoC's L6, D14, E14, a whole run stopped at its end).
+   the hand-made states of cases.py (after the review of PR #306), each a rule two models did not hold alike, a question
+         that stopped the step, or something left unsaid:
+         must      one must signal X (k = 2), then two, frozen in a narrow array: X takes k tracks once in a count (it was
+                   counted twice: 2 low-priority balls out, not 4; with two X no solution at all)
+         crossers  model._pad_crossers finds a ball inside a frozen pair's lone way, and one behind a frozen track
+         need      model._need_sites on a state its stricter model cannot hold: no answer, no stop
+         closed    a part closes a frozen via's site: the count says so in levels 2 and 3, naming ball, part and site
+         track     a [[track]] ball level 1 left without a via gets none from the placing model either
+         light     one way out for a signal and a supply track that is decided again: the signal has it; a signal lost, a
+                   crossing and a cell that cannot be drawn are said by name after level 1
+         jam       a frozen track that starts in a jammed cell counts there in the paths step as in the counts
+         strips    no small supply's join ("via", "tie") through a frozen track's strip
+         conflict  the back-off's search for the part that makes the count impossible: only on "no solution", in its budget
+         second    an "infeasible" of the presolve that is wrong (K285): asked again without presolve, its solution used
+         why       a split frozen pair keeps its reason in the last paths
+         creep     check_held gives up on bounds that creep
+         nothing   no signal in level 1: its count alone, no solve with the costs, nothing frozen
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
          ring that leave on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
-import json, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
@@ -180,9 +197,24 @@ def probe(d):
         got.get("level2"), got.get("low"), got.get("of"), want), bad
 
 
+def cases(root):
+    """cases.py -> (what its cases say, the problems, each with its case's name)."""
+    d = os.path.join(root, "cases")
+    os.makedirs(d)
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_frozen.cases", d], cwd=paths.REPO,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+    text = heavy.decode(r.stdout or b"")
+    try:
+        got = json.loads([l for l in text.splitlines() if l.startswith("{")][-1])
+    except (IndexError, ValueError):
+        return "", ["cases: no result (exit %s): %s" % (r.returncode, text[-800:])]
+    return "; ".join("%s: %s" % (k, v["said"]) for k, v in got.items()), ["%s: %s" % (k, b) for k, v in got.items() for b in v["bad"]]
+
+
 def main():
     root = tempfile.mkdtemp(prefix="fanfrz_")
     try:
+        more, worse = cases(root)
         said, bad = probe(syn.folder(root, "line", LINE, LINE_FAN, PARTS, board=BOARD))
         d = syn.folder(root, "tie", TIE, TIE_FAN, {}, board=BOARD)
         code, prod, problems = assign.run(d, quiet=True)
@@ -228,6 +260,7 @@ def main():
             bad.append("wide: exit %s %s, X on %s, wide %s, k %s, points %s" % (code, problems[:3], x.get("layer"), x.get("wide"), fz.get("k"), x.get("nodes")))
         said += "; wide: X two tracks over %d points, %d other balls in its strips, %d of %d balls out" % (
             len(x.get("nodes") or ()), with_x, U["totals"]["out"], U["totals"]["out"] + U["totals"]["left"])
+        said, bad = said + "; " + more, bad + worse
         if bad:
             print("FAIL fanout_frozen: " + "; ".join(bad))
             return 1
