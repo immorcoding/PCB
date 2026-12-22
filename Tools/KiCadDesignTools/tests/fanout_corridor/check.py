@@ -30,7 +30,7 @@ row and the line (corridor_room).
           side of its first cell, at 0 / 45 / 90 degrees, clean.
    low    `few` with the balls without a net as low-priority balls (unconnected = "low"): the low-priority room solve
           (model._low_corridor) keeps every low-priority ball out and the room no less.
-   supply (issue 303) VS (C4), a supply that leaves as a track on L4, its four corner sites taken by four signals pinned
+   supply (issue 303) VS (C4), a supply that leaves as a track 0.2 wide on L4, its four corner sites taken by four signals pinned
           there, other tracks on L1: its via on a line site (before, its one dog-bone counted twice on the strip it
           crosses, so no line site was to be had and a signal stayed in); every ball out, drawn clean.
    hand   (data, no solve) the midpoint between D3 and D4: it clashes with the two flank sites beside it and the two
@@ -99,6 +99,7 @@ SUPPLY_B = "S5 S6 S7 S3 S4 S8 S9 S10 S11"                   # row B of the case 
 PIN_SUPPLY = """[[bga.U1.track]]
 nets = ["VS"]
 layers = ["L4"]
+width = 0.2
 """ + "".join('[[pin]]\nbga = "U1"\nballs = ["%s"]\nsite = "%s"\nlayer = "L6"\n' % x
               for x in (("B4", "SW"), ("B5", "SW"), ("C3", "SE"), ("C5", "SW")))
 PIN_LEAD = """[[pin]]
