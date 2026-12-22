@@ -81,8 +81,8 @@ Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "
 {"layer", "side", "placed": [{"ref", "lib", "rail", "gnd", "pos" (the footprint's origin), "theta", "centre", "court",
 "ring" (reaches into the outer [caps] signal_rings rings), "far", "dist" (rail pad to the nearest ball of its rail),
 "stub" (mm), "width", "rail_pad" / "gnd_pad": {"num", "net", "box", "site", "via", "balls" (on that via), "kind" (in /
-touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball", "frozen" (issue 299: the candidates the
-frozen signals left out, by what)}], "rails"
+touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball", "frozen" and "frozen_by"
+(issue 299: the candidates the frozen signals left out, by what and by ball)}], "rails"
 (per rail: wanted, placed, dist_median, dist_max, in, touch, stub, in_rings), "totals", "rounds" (the back-off),
 "baseline" (the count without capacitors), "candidates", "banned", "values" ([caps])}; the product check holds each
 pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that

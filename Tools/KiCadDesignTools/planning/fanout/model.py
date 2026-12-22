@@ -4986,7 +4986,7 @@ def _freeze(P, B, raw1, rec1, one):
     as the product lays them out (product.layer_paths, embed); the result is frozen for everything after it (B._frozen):
     "balls" {ball: {"site", "layer", "nodes", "k"}} (a ball the paths left: site and layer None; k: the tracks it takes
     in a strip, a must signal's unit more than one), "flow" {layer: {"use": {(a, b): tracks}, "start" / "end": {node:
-    tracks}}} (_flows' key FZ_KEY), "load" {layer: {strip: tracks}} the same per strip, "pad_nodes" the pad-layer nodes
+    tracks}}} (_flows' key FZ_KEY), "load" {layer: {strip: tracks}} the same per strip and "who" its balls, "pad_nodes" the pad-layer nodes
     they pass, "lone" {layer: nodes} the lone ways of the pairs laid as units (_keep_out), "vias" {site: net} their
     vias; for the placing model, which has no flows, "closed" the sites no other via may take (a frozen pad-layer track's
     nodes; on the other layers an empty position's or outward via's point a frozen track passes, a line site that closes
@@ -5022,6 +5022,7 @@ def _freeze(P, B, raw1, rec1, one):
                 fb[n]["nodes"] = [tuple(q) for q in path]
     key = lambda a, c: (min(a, c), max(a, c))
     load = collections.defaultdict(collections.Counter)
+    who = collections.defaultdict(lambda: collections.defaultdict(list))
     flow = collections.defaultdict(lambda: {"use": collections.Counter(), "start": collections.Counter(), "end": collections.Counter()})
     nodes = collections.defaultdict(set)
     for n, r in fb.items():
@@ -5029,6 +5030,7 @@ def _freeze(P, B, raw1, rec1, one):
             nodes[r["layer"]] |= set(r["nodes"])
             for a, c in zip(r["nodes"], r["nodes"][1:]):
                 load[r["layer"]][key(a, c)] += r["k"]
+                who[r["layer"]][key(a, c)].append(n)
                 flow[r["layer"]]["use"][a, c] += r["k"]
             flow[r["layer"]]["start"][r["nodes"][0]] += r["k"]
             flow[r["layer"]]["end"][r["nodes"][-1]] += r["k"]
@@ -5082,7 +5084,7 @@ def _freeze(P, B, raw1, rec1, one):
         if n_ in one_s:
             fside[n_] = sd
     B._frozen = {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
-                 "load": {L: dict(c) for L, c in load.items()}, "pad_nodes": set(nodes.get(B.pad_layer, ())),
+                 "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()}, "pad_nodes": set(nodes.get(B.pad_layer, ())),
                  "lone": dict(lone), "vias": fv, "closed": closed, "bend": bend, "units": funits, "side": fside, "lost": sorted(n for n in lost if n in one_s),
                  "crossings": [c for c in cross_all if set(c["balls"]) & one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
                  "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}}
@@ -5178,27 +5180,28 @@ def _frozen_rows(M, B, site_terms, mine=frozenset(), ties=None, bones=None):
 
 
 def frozen_hit(B, rec, layer):
-    """Issue 299: why a part's candidate cannot stand beside the frozen signals, or None: its pads close a strip a frozen
+    """Issue 299: why a part's candidate cannot stand beside the frozen signals -> (why, the balls in its way), or None: its pads close a strip a frozen
     track takes on its layer; a frozen via of another net on a site it forbids (pad, stub, courtyard); its supply or
     ground via site holds a frozen via of another net or is closed (caps.build leaves such a candidate out before it
     prunes to cands_max)."""
     F = getattr(B, "_frozen", None)
     if not F:
         return None
-    ld = F["load"].get(layer) or {}
-    if any((min(tuple(a), tuple(b)), max(tuple(a), tuple(b))) in ld for a, b in rec.get("edges") or ()):
-        return FROZEN_TRACK
-    for s_, allowed in (rec.get("forbid") or {}).items():
-        net = F["vias"].get(tuple(s_))
-        if net is not None and net not in allowed:
-            return FROZEN_VIA
+    ld = F["who"].get(layer) or {}
+    over = {n for a, b in rec.get("edges") or () for n in ld.get((min(tuple(a), tuple(b)), max(tuple(a), tuple(b))), ())}
+    if over:
+        return FROZEN_TRACK, over
+    at = lambda *ss: {n for n, r in F["balls"].items() if r["site"] in ss}
+    hit = [tuple(s_) for s_, allowed in (rec.get("forbid") or {}).items() if tuple(s_) in F["vias"] and F["vias"][tuple(s_)] not in allowed]
+    if hit:
+        return FROZEN_VIA, at(*hit)
     for side in ("rail", "gnd"):
         s_ = rec[side].get("site")
         if s_ is None:
             continue
         s_ = tuple(s_)
         if s_ in F["closed"] or (s_ in F["vias"] and F["vias"][s_] != rec[side].get("net")):
-            return FROZEN_SITE
+            return FROZEN_SITE, at(s_)
     return None
 
 
@@ -5864,8 +5867,11 @@ def cap_result(P, B, C, rec, raw):
             cw = C.why.get(by_ref.get(d["ref"])) or {}
             n_fz = {k: cw[k] for k in fz_why if cw.get(k)}
             if n_fz:
+                by = (getattr(C, "frozen_by", None) or {}).get(by_ref.get(d["ref"])) or {}
                 d["frozen"] = n_fz
-                d["text"] += " (positions left out for the frozen signals: %s)" % ", ".join("%s %d" % kv for kv in n_fz.items())
+                d["frozen_by"] = dict(sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))     # {ball: the positions it closes}
+                d["text"] += " (positions left out for the frozen signals: %s; in the way: %s)" % (
+                    ", ".join("%s %d" % kv for kv in n_fz.items()), ", ".join("%s %d" % kv for kv in list(d["frozen_by"].items())[:6]) or "-")
     out = {"placed": placed, "not": nots, "rounds": rec["rounds"], "baseline": rec["baseline"], "seconds": rec.get("seconds", 0.0),
            "candidates": len(C.cands), "build_seconds": getattr(C, "seconds", 0.0), "banned": rec.get("banned", 0)}
     if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block

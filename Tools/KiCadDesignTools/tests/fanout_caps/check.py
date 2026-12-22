@@ -186,7 +186,7 @@ def synthetic(root, bad):
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], base))
         if want == "placed" and (K["totals"]["placed"] != 1 or len(K["rounds"]) != 1):
             bad.append("%s: placed %d after %d rounds (want 1 in the first round, issue 220)" % (name, K["totals"]["placed"], len(K["rounds"])))
-        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "site" or "C3" not in K["not"][0].get("text", "")
+        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "site" or "C3" not in (K["not"][0].get("frozen_by") or {})
                                or len(K["rounds"]) != 1):
             # (issue 259: under issue 76's one objective and "overlap" back-off the reason was `room` naming SX's via; the
             # "local" back-off keeps the pinned ball's exit from the start (_pinned_exits), so `site` naming C3, as localpingone)
@@ -726,7 +726,8 @@ def synthetic295(root, bad):
     and H9, the pair DQ (D1 / D2) pinned to L4, the parts' layer; the blocks' inner corner sites (columns 3 and 6 of the
     lattice) reserved for VB, so a VA via stands on its ball's outer corners; six 0402 VA - GND, part_gap 0.28, reach
     0.3 / 0.3, per_via ground 2.
-    own0      without the key: 2 of 6 placed (the two that reach A1 / H9), 4 not (`site`), 40 / 40 out, DQ a unit.
+    own0      without the key: 2 of 6 placed (the two that reach A1 / H9), 4 not (the pair's ball D2 in the way: issue
+              299), 40 / 40 out, DQ a unit.
     own295    ground = "own": 6 of 6 placed, at least one ground pad on a via of its own in the empty columns (lattice
               columns 4, 5), each own via under a part and no ball's, 40 / 40 out, DQ a unit; product check and geometry
               clean, the geometry drawing every own via (role "part").
@@ -747,7 +748,7 @@ def synthetic295(root, bad):
         if problems:
             bad.append("%s: product check %s" % (name, problems[:3]))
         if K["totals"]["placed"] != want or D["totals"]["left"] or unit != [True] or (key and not mid) or (not key and ov) \
-                or (not key and sorted(r["why"] for r in K["not"]) != ["site"] * 4):
+                or (not key and any("D2" not in (r.get("frozen_by") or {}) for r in K["not"])):
             bad.append("%s: placed %d (want %d), not %s, left %d, pair unit %s, own vias %s (in the empty columns %s)" % (
                 name, K["totals"]["placed"], want, [(r["ref"], r["why"]) for r in K["not"]], D["totals"]["left"], unit,
                 [v["site"] for v in ov], mid))
@@ -880,7 +881,9 @@ def synthetic186b(root, bad):
     the row capacitor needs. Issue 220: the placing model keeps SX's site from the start, so no culprit round: the part
     stands west (local1, a ground ball west) or is not placed, `room` naming SX's via (localgone); before issue 220 one
     culprit was banned and every candidate before it gave way. SX pinned to L4, the capacitors' layer:
-    its exit is kept from the start (localpin / localpingone, no round). (Issue 259: the "path" back-off went, with its
+    its exit is kept from the start (localpin / localpingone, no round). Issue 299: SX's track and via are frozen before
+    the parts' candidates are made, so in all three the candidates on them are never made: `site`, SX's ball C3 among
+    those in the way ("frozen_by"), and _pinned_exits ("keep_exit") finds none left to take out. (Issue 259: the "path" back-off went, with its
     cases path1 / pathgone, the same as local1 / localgone; pathpin / pathpingone run on "local" as localpin /
     localpingone.)"""
     got = {}
@@ -902,11 +905,11 @@ def synthetic186b(root, bad):
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], K["baseline"]["out"]))
         if name == "local1" and (K["totals"]["placed"] != 1 or culprits):
             bad.append("%s: placed %d, rounds %s (want placed, no culprit round)" % (name, K["totals"]["placed"], K["rounds"]))
-        if name == "localgone" and (K["totals"]["placed"] or n.get("why") != "room" or "SX" not in n.get("text", "") or culprits):
+        if name == "localgone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {}) or culprits):
             bad.append("%s: %s, rounds %s (want not placed, room naming SX's via, no culprit round)" % (name, K["not"], K["rounds"]))
-        if name == "localpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
-            bad.append("localpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
-        if name == "localpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
+        if name == "localpin" and (K["totals"]["placed"] != 1 or culprits):
+            bad.append("localpin: placed %d, culprit rounds %d (want placed, no round)" % (K["totals"]["placed"], len(culprits)))
+        if name == "localpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {})):
             bad.append("localpingone: %s (want site naming C3)" % K["not"])
         got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
             (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
