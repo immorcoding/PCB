@@ -33,7 +33,9 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                             who holds it (task, pid, since when); still held at the limit: the last line says so
                             ("no heavy lock after ...") and the process exits BUSY (75), not 1, so that a run that
                             never started is not read as a failed or a passed one. A lock whose holder process is gone
-                            (stale) is taken over at once. PCB_HEAVY_LOCK=<file> puts the lock somewhere else (the
+                            (stale) is taken over at once, one without a readable holder (left by a reset, issue 313)
+                            once it is older than STALE seconds. The holder looks at its own file every WATCH seconds:
+                            gone, it says so and puts it back when the slot is free. PCB_HEAVY_LOCK=<file> puts the lock somewhere else (the
                             benchmark tests/lock_wait; never set it for real work)
     rest(seconds)           a pause between heavy commands (the finish step's 20 s after each refill)
     kicad_lock(folder)      the KiCad lock files (*.lck, hidden ones too) in a board folder: KiCad has the project open,
@@ -62,6 +64,9 @@ GAP = 2.0             # seconds between the end of one heavy command and the sta
 WAIT = 3600.0         # seconds HeavyLock and run() wait for another holder of the lock (PCB_HEAVY_WAIT)
 TELL = 60.0           # seconds between the lines that say who holds the lock while waiting
 POLL = 2.0            # seconds between two looks at the lock file
+WATCH = 2.0           # seconds between two looks of a holder at its own lock file (issue 313)
+STALE = 5.0           # seconds: a lock file without a readable holder is stale when it is older (issue 313; a holder
+                      # writes its content right after it creates the file)
 BUSY = 75             # exit code: no lock within the wait (EX_TEMPFAIL: nothing ran, try again)
 TIMED_OUT = 124
 VIOLATIONS = 5        # kicad-cli's exit code for "ran, found violations" (only with --exit-code-violations)
@@ -184,6 +189,45 @@ def _holder(k=0):
         return {}
 
 
+def _stale(path):
+    """What a stale lock file holds, (bytes, time written): its holder process is gone, or it names none and is older than
+    STALE seconds (a reset leaves NUL bytes); None: held, just being written, or not there."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        t = os.path.getmtime(path)
+    except OSError:
+        return None
+    try:
+        pid = int(json.loads(raw.decode("utf-8"))["pid"])
+    except Exception:
+        pid = 0
+    return (raw, t) if (not _alive(pid) if pid else time.time() - t > STALE) else None
+
+
+def _drop_stale(path):
+    """A stale lock file removed; looked at again right before, so that a lock taken meanwhile stays. -> removed."""
+    seen = _stale(path)
+    if seen is None or _stale(path) != seen:
+        return False
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
+def _create(path, text):
+    """The lock file written if there is none. -> written."""
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except (FileExistsError, PermissionError):               # (Windows: refused while a removed one is still open)
+        return False
+    os.write(fd, text)
+    os.close(fd)
+    return True
+
+
 def _mine(tok):
     """The slot whose lock file holds this token with a live holder (the lock of this process's parent), else None."""
     for k in range(slots()):
@@ -213,6 +257,8 @@ def wait_seconds(wait=None):
 
 
 def _who(h):
+    if not h.get("pid"):
+        return "unreadable lock"
     return "%s (pid %s, since %s)" % (h.get("what", "?"), h.get("pid", "?"), h.get("since", "?"))
 
 
@@ -227,6 +273,7 @@ class HeavyLock:
     def __init__(self, what, wait=None):
         self.what, self.wait = what, wait_seconds(wait)
         self.owner, self.old_token, self.path = False, None, None
+        self.text, self.token, self.done, self.watcher = b"", None, None, None
 
     def __enter__(self):
         global _depth
@@ -252,24 +299,18 @@ class HeavyLock:
             other, stale = {}, False
             for k in range(slots()):                              # the first free slot
                 path = slot_file(k)
-                try:
-                    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                except FileExistsError:
-                    h = _holder(k)
-                    if h.get("pid") and not _alive(int(h["pid"])):
-                        try:
-                            os.remove(path)                       # a stale lock of a process that died
-                        except OSError:
-                            pass
-                        stale = True
-                    other = other or h
+                text = json.dumps({"pid": os.getpid(), "what": self.what, "since": time.strftime("%H:%M:%S"),
+                                   "token": token, "slot": k}).encode()
+                if not _create(path, text):
+                    other = other or _holder(k)
+                    stale = _drop_stale(path) or stale            # a process that died, a reset
                     continue
-                os.write(fd, json.dumps({"pid": os.getpid(), "what": self.what, "since": time.strftime("%H:%M:%S"),
-                                         "token": token, "slot": k}).encode())
-                os.close(fd)
                 self.owner, self.old_token, self.path = True, os.environ.get(TOKEN_VAR), path
                 os.environ[TOKEN_VAR] = token                     # children inherit it: the lock is theirs too
                 _take_slot(k)
+                self.text, self.token, self.done = text, token, threading.Event()
+                self.watcher = threading.Thread(target=self._watch, daemon=True)
+                self.watcher.start()
                 return
             if stale:
                 continue
@@ -290,11 +331,41 @@ class HeavyLock:
                     told = time.time()
                 time.sleep(max(0.05, min(POLL, self.wait - waited)))
 
+    def _watch(self):
+        """Issue 313: this holder's lock file is there as long as the lock is held: gone, it is put back when the slot is
+        free; said once each time (another run in the slot: one more than SLOTS until one of them ends). No stop."""
+        said = None
+        while not self.done.wait(WATCH):
+            try:
+                with open(self.path, "rb") as f:
+                    h = json.loads(f.read().decode("utf-8"))
+                if h.get("token") == self.token:
+                    said = None
+                    continue
+            except FileNotFoundError:
+                h = None
+            except Exception:                                     # being written, or left unreadable
+                h = {}
+            try:
+                back = (h is None or _drop_stale(self.path)) and _create(self.path, self.text)
+            except OSError:
+                back = False
+            if back:
+                now = "put back"
+            else:
+                now = "the slot is taken by %s" % _who(h or {})
+            if now != said:
+                print("the heavy lock of this run (%s, pid %d) was gone from %s: %s"
+                      % (self.what, os.getpid(), self.path, now), file=sys.stderr, flush=True)
+            said = now
+
     def __exit__(self, *exc):
         global _depth
         _depth -= 1
         try:
             if self.owner:
+                self.done.set()                                   # before the file goes: nobody puts it back
+                self.watcher.join()
                 try:
                     mine = json.load(open(self.path, encoding="utf-8")).get("token") == os.environ.get(TOKEN_VAR)
                 except Exception:
