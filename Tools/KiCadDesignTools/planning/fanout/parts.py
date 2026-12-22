@@ -43,7 +43,7 @@ WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5, "diag_off": 6.0}   # [caps
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
 SIZE_STUB = {"0201": 1.0, "0402": 2.0, "0603": 4.0}    # round 3, [caps] order = "size": the supply reach's weight per package
-EXACT_KINDS = ("courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
+EXACT_KINDS = ("over a frozen track", "courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
                "nearer its other pad", "beyond its reach", "shorter")     # the exact check's findings, for the counts
 CRT_MARGIN = 5e-4       # mm, two courtyards at least CRT_MIN and this apart in step 2 (the board check reads them after
                         # rounding to 0.1 um and KiCad's nm: 0.0010 found where step 2 had 0.0011, issue 232 r1)
@@ -594,6 +594,21 @@ def _model(C, parts, nudge, opts, vias=None):
                 continue
             s0, rr = _apart_rows(_box_pts(cb, i), [(xy, None)], _dirs(cb, diag=False), MARGIN)
             rows += [(t, lo, "site", (i,)) for t, lo in rr]
+        _, _, track_keep, body_keep = C._edge_ctx            # issue 299: clear of the strips the frozen signals take, as
+        for _e, a, b in getattr(C, "frozen_strips", None) or ():     # caps._edges judges them (the grid place is:
+            if cb.seg_dist(a, b) > track_keep + body_keep + 4 * nudge + _plen(p.paths["rail"] or ()) + _plen(p.paths["gnd"] or ()):
+                continue                                     # frozen_hit)
+            line, side = [(a, None), (b, None)], _seg_normals([a, b])
+            for pts, box, need in [(_box_pts(p.boxes[r_], i), p.boxes[r_], track_keep) for r_ in ("rail", "gnd")] + \
+                    [(_box_pts(cb, i), cb, body_keep)]:
+                if box.seg_dist(a, b) <= need + 2 * nudge + 0.05:
+                    rows += [(t, lo, "frozen", (i,)) for t, lo in _apart_rows(pts, line, _dirs(box) + side, need + MARGIN)[1]]
+            for r_ in ("rail", "gnd"):
+                pth = p.paths[r_]
+                if pth and min(_seg_seg(u, w, a, b) for u, w in zip(pth, pth[1:])) <= track_keep + p.width / 2 + 2 * nudge + 0.05:
+                    mv = [(q, None if k == len(pth) - 1 else i) for k, q in enumerate(pth)]
+                    rows += [(t, lo, "frozen", (i,)) for t, lo in
+                             _apart_rows(mv, line, _seg_normals(pth) + side, track_keep + p.width / 2 + MARGIN)[1]]
     reach_pp = 2 * nudge + max(g, CRT_MIN()) + 0.5
     for i, a in enumerate(parts):
         for j in range(i + 1, len(parts)):
@@ -922,9 +937,14 @@ def exact(C, moves, vias=None):
     cut = via_r + clr
     site = lambda k, role: (tuple(C.cands[k][role]["site"]) if C.cands[k][role]["site"] is not None else None)
     net = lambda k, role: C.cands[k][role]["net"]
+    strips = {e[0] for e in getattr(C, "frozen_strips", None) or ()}
     for k in ks:
         g = G[k]
         r = C.cands[k].get("_grid") or C.cands[k]
+        if strips:                                           # issue 299
+            over = strips & set(caps._edges(dict(r, **g), *C._edge_ctx))
+            if over:
+                out.append(([k], "%d: over a frozen track in the strips %s" % (k, sorted(over))))
         for role in ("rail", "gnd"):
             pth = g[role]["path"]
             other = "gnd" if role == "rail" else "rail"

@@ -766,6 +766,8 @@ def build(P, B):
         x, y = (e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
     C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
+    ld_ = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(B.cap_layer) or {}      # issue 299: the strips the
+    C.frozen_strips = [e for e in edges if (min(e[0]), max(e[0])) in ld_]      # frozen signals take there (parts._model)
     fixed = set()
     for f in B.cap_fixed:
         cells = G.poly_cells([tuple(p) for p in f["poly"]])
