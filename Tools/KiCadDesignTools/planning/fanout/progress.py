@@ -94,8 +94,9 @@ def say(text):
         STATE["level"] = m.group(1)
 
 
-def solve(cls, limit, info, nodes, by, node_mode, vt):
-    """Lp._solve1: one solve ended (`limit` nominal seconds, info its record, by the limit that stopped it)."""
+def solve(cls, limit, info, nodes, by, node_mode, vt, same=None):
+    """Lp._solve1: one solve ended (`limit` nominal seconds, info its record, by the limit that stopped it;
+    same, issue 311: the number of the solve of this process whose answer it is, not solved again)."""
     if STATE["f"] is None:
         return
     STATE["solves"] += 1
@@ -106,7 +107,8 @@ def solve(cls, limit, info, nodes, by, node_mode, vt):
     line("solve %d (%s #%d) L%s %s: limit %.0f s nominal, %.1f s wall%s; %d vars %d rows; status %d %s%s%s" % (
         STATE["solves"], STATE["bga"] or "-", STATE["bga_solves"], STATE["level"] or "-", cls,
         float(limit), info["seconds"], ", clock %.0f s" % vt if vt is not None else "", info["vars"], info["cons"],
-        info["status"], info.get("message", "").rstrip("."), "; " + res if res else "", "; " + stop if stop else ""))
+        info["status"], info.get("message", "").rstrip("."), "; " + res if res else "",
+        ("; " + stop if stop else "") + ("; the same as solve %d, not solved again" % same if same else "")))
 
 
 def close():
