@@ -883,6 +883,20 @@ def settle(C, chosen, vias=None):
     return out
 
 
+def squeezed(C, k):
+    """Issue 309: candidate k finds no final place by itself beside the strips the frozen signals take (step 2 alone, no
+    via near, nothing kept): caps.build leaves such a one out and takes the next. Its grid place is clear of them
+    (frozen_hit); the margin and its reach together may still leave it none. Only one near such a strip is asked."""
+    p = _part(C, k)
+    _, _, track_keep, body_keep = C._edge_ctx
+    far = track_keep + body_keep + 2 * C.nudge + 0.1 + sum(_plen(q) for q in p.paths.values() if q)
+    if not any(p.env.seg_dist(a, b) <= far for _e, a, b in C.frozen_strips):
+        return False
+    rows, _ = _model(C, [p], C.nudge, C.two_step, {})
+    st, d, _ = _solve([p], rows, [0], C.nudge)
+    return st != 0 or bool(exact(C, {k: d[0]}, {}))
+
+
 # ---------------------------------------------------------------------------------------------------- final geometry
 def geometry(C, k, d):
     """Candidate k moved by d (its grid record untouched): {pos, centre, boxes, crt_box, crt, court, court_box, rail /
