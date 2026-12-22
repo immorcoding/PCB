@@ -2771,6 +2771,26 @@ def _lazy_hooks(M, C, cv, forced=(), held=None):
     M.lazy, M.lazy_fix = rows, fix
 
 
+def _close_rows(M, closes, kept, by_el):
+    """Issue 307: the parts that close a via site to the vias `others` ({(site, others): [part vars]}: at most one via
+    there, and none of them with such a part). Parts of one cell row (kept: sets of which at most one is placed; by_el
+    {part var: the rows it is in}) and those vias exclude each other two by two, so they are one row "at most one": the
+    cell row that holds the most parts still left, again until none holds two; a part alone with the vias. The same
+    solutions as the one row "sum(parts) + n sum(vias) <= n" there was (n up to 151 on the RK3568 SoC), a tighter bound."""
+    for (_q, others), vs in sorted(closes.items()):
+        vias, left = [(o, 1.0) for o in others], set(vs)
+        while left:
+            n_ = collections.Counter(i for v in left for i in by_el.get(v, ()))
+            i, k = min(n_.items(), key=lambda ik: (-ik[1], ik[0])) if n_ else (None, 1)
+            if k < 2:
+                break
+            got = left & kept[i]
+            M.con([(v, 1.0) for v in sorted(got)] + vias, -INF, 1.0)
+            left -= got
+        for v in sorted(left):
+            M.con([(v, 1.0)] + vias, -INF, 1.0)
+
+
 def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     """Issue 76: the back-side capacitors in the placing model (place's docstring). -> ({candidate: var}, {(site,
     net): [vars that put a via of net there]}). Issue 220: wv, the signal balls' and low-priority balls' via variables
@@ -2851,9 +2871,6 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     for key, var in sorted(ow.items()):                      # issue 295: an own via only under a part that may use it
         M.con([(var, 1.0)] + [(v, -1.0) for v in own_on.get(key, [])], -INF, 0.0)
         held[key].append(var)                                # (the solution's vias: info "_held", step 2's vias)
-    for (q, others), vs in sorted(closes.items()):           # issue 232: n parts that close a site to these vias: one
-        n_ = float(len(vs))                                  # row, sum(parts) + n sum(vias) <= n (at most one via there)
-        M.con([(v, 1.0) for v in vs] + [(o, n_) for o in others], -INF, n_)
     for net, pb in sorted((getattr(B, "pad_blocks", None) or {}).items()):     # issue 196 part 2: a pad block's own vias
         inside = [v for (s, nn), vs in held.items() if nn == net and len(s) == 2 and pb["region"].contains(B.via_xy(s), pb["margin"])
                   for v in vs]
@@ -2921,10 +2938,14 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
         for s in kept:
             M.con([(v, 1.0) for v in sorted(s)], -INF, 1.0)
         C.cell_rows = {"cells": sum(1 for t in by_cell.values() if len(t) > 1), "rows": len(kept)}
+        _close_rows(M, closes, kept, by_el)
     else:
         for c, terms in sorted(by_cell.items()):
             if len(terms) > 1:
                 M.con(terms + shared.get(c, []), -INF, 1.0)
+        for (q, others), vs in sorted(closes.items()):       # issue 232: n parts that close a site to these vias: one
+            n_ = float(len(vs))                              # row, sum(parts) + n sum(vias) <= n (at most one via there)
+            M.con([(v, 1.0) for v in vs] + [(o, n_) for o in others], -INF, n_)
     for j, k in sorted(caps.conflicts(C)):                   # issue 229: the clashes outside the clique rows
         if j in cv and k in cv:
             M.con([(cv[j], 1.0), (cv[k], 1.0)], -INF, 1.0)
