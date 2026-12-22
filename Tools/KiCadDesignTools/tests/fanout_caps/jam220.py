@@ -32,7 +32,7 @@ FAN = '[solve]\ntime = 30\n[bga.U1]\nsides = ["N"]\nlayers = ["L4"]\n'
 
 def stand_in(Xs, K, seen):
     """The geometry step's cell check replaced: each lattice point of Xs draws at most K tracks."""
-    def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
+    def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un, held=None):
         got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, lambda n: raw.get(n, {}).get("layer") == L)
         through = {X: sum(1 for path in got.values() if X in [tuple(q) for q in path]) for X in Xs}
         seen.append(sum(through.values()))
