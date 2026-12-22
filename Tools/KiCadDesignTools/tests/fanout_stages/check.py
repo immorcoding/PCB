@@ -21,7 +21,7 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
   sets     sets grown, shrunk and joined at random, written and read: the same iteration order, also after more is added.
   change   a later stage's key ([caps] rounds) changed: level2 goes through, listed old -> new in the product. [caps]
            stub_max (other candidates for the parts): from level3 refused, from level2 it goes through. A ball's net, the
-           ball map, the via sites, the via and --capacity changed: refused, named, before anything is solved.
+           ball map, a pin, the via and --capacity changed: refused, named, before anything is solved.
   file     no state, a cut one, one with a changed byte, one of another format: refused. A state without a step's variable
            (`kept`): refused, named. An attribute the start code sets and the state does not know: refused by name;
            --accept takes it, listed in the product.
@@ -229,7 +229,7 @@ def changed(root, d, folder, bad):
     for name, v, kw, said in (
             ("net", variant("net", geo=lambda g: ball(g).update(net="S20b")), {}, r'bga\.balls\.E7\.net: "S20" -> "S20b"'),
             ("ball", variant("ball", geo=lambda g: g["pads"].remove(ball(g))), {}, r"ball gone: E7"),
-            ("sites", variant("sites", "outward = false\n", ""), {}, r"bga\.out_sites"),
+            ("pin", variant("pin", "[caps]\n", '[[pin]]\nbga = "U1"\nballs = ["A2"]\nlayer = "L4"\n[caps]\n'), {}, r"bga\.balls\.A2\.(layers|pin)"),
             ("via", variant("via", geo=lambda g: g["rules"].update(via_area=[0.30, 0.16])), {}, r"bga\.rules\.hole: 0\.15 -> 0\.16"),
             ("capacity", d, {"capacity": True}, r"run\.capacity: false -> true")):
         for st in ("level2", "product"):
