@@ -2,10 +2,12 @@
 
     <python with numpy and scipy> -m Tools.KiCadDesignTools.planning.fanout.model <board dir> --fan F --raw OUT.json
                                   [--time S] [--share never|auto|always] [--capacity] [--bga U2,U3] [--progress FILE]
+                                  [--stages DIR [--from STAGE] [--state resumed] [--accept B._x,B._y]]
 
 Started by assign.py through core.heavy.run (one at a time, below-normal priority, four cores); not a command of its
 own. It writes the raw result (every ball's via site and layer, the flows per layer) for product.py; with --bga
 (issue 291) only the BGAs named are solved and in the raw result (each BGA's solve reads its own data alone).
+--stages (issue 310): stages.py saves the state after each stage in DIR; --from starts again from one (assign.py checked it).
 --progress (issue 301): progress.py appends its lines to FILE as they happen (not a product; nothing else changes).
 
 The model (after the survey probe ring_capacity.py of branch probe/rk3568-tools, rewritten and widened):
@@ -237,7 +239,7 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes, progress
+from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes, progress, stages
 
 INF = float("inf")
 SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
@@ -4593,11 +4595,15 @@ def solve_bga(P, B, share_mode, limit, capacity):
         return _solve_bga(P, B, share_mode, limit, capacity)
     rounds, nf = [], len(FAULTS)
     best = None
+    at = stages.loop(B)                                      # issue 310: a round the state read was saved in
+    if at:
+        B.neck_extra, rounds, best, nf = at["neck_extra"], at["rounds"], at["best"], at["nf"]
     worse = lambda o: (len(o["lost"]) + len(o["no_via"]) + (o["low"]["of"] - o["low"]["out"] if o.get("low") else 0),
                        len(o.get("caps", {}).get("not", [])))            # a required no-net ball counts as a ball
     while True:
         t0 = time.time()
         del FAULTS[nf:]
+        stages.set_loop(neck_extra=B.neck_extra, rounds=rounds, best=best, nf=nf)
         out = _solve_bga(P, B, share_mode, limit, capacity)
         low = _neck_low(B, out["balls"])
         rounds.append({"round": len(rounds), "found": low, "seconds": round(time.time() - t0, 1)})
@@ -4720,10 +4726,9 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._one_more = None                                            # issue 252 / 259: [caps] one_more's rows (_one_more)
     B._small_window = None                                        # issue 235: set by window.run_all
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
-    if B.cap_parts:                                               # issue 76: the capacitors' candidates, once per BGA
-        t0 = time.time()
-        B.cap_cands = caps.build(P, B)
-        B.cap_cands.seconds = round(time.time() - t0, 1)
+    first = stages.first(B)                                       # issue 310: the first stage solved ("level1": all)
+    if B.cap_parts and first == "level1":                         # issue 76: the capacitors' candidates, once per BGA
+        _cap_cands(P, B)
     B._fix1 = None                                                # issue 243: level 1's balls
     B._unit_keep = None                                           # issue 263: the pair units' sites (_unit_keep)
     B._unit_coupled = []                                          # issue 270: and their pairs (_unit_hold)
@@ -4735,6 +4740,44 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                  key=lambda n: (len(n), n))
     is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
                                                                  and B.balls[n].kind in ("via", "plane")))
+    read = lambda *names: stages.enter(P, B, lambda: _cap_cands(P, B), *names)       # issue 310: instead of solving
+    if first == "level1":
+        raw1, levels = _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out)
+        stages.save(P, B, "level1", raw1=raw1, levels=levels)
+    elif first == "level2":
+        raw1, levels = read("raw1", "levels")
+    if first in ("level1", "level2"):
+        raw, rec, kept = _solve_level2(P, B, share_mode, limit, capacity, lows, one, two, is_out, raw1, levels)
+        stages.save(P, B, "level2", raw=raw, rec=rec, kept=kept, levels=levels)
+    elif first == "level3":
+        raw, rec, kept, levels = read("raw", "rec", "kept", "levels")
+    if first == "paths":
+        return _after_route(P, B, *_paths_args(limit, lows, read(*BEFORE_PATHS)), saved=True)
+    if first in ("window", "product"):
+        return _after_paths(P, B, limit, *read(*AFTER_PATHS), first=first)
+    return _from_level3(P, B, limit, lows, raw, rec, kept, levels)
+
+
+BEFORE_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "raw_high", "levels", "n0", "nf", "i4")
+
+
+def _paths_args(limit, lows, step):
+    """_after_route's arguments from a state after level 3 (issue 310: `step`, BEFORE_PATHS' values) and this run's own."""
+    s = dict(zip(BEFORE_PATHS, step))
+    return (s["raw"], s["ties"], s["coupled"], s["rec"], s["kept"], s["level2"], s["raw_high"], limit, lows, s["levels"],
+            s["kept"]["passes"], s["n0"], s["nf"], s["i4"])
+
+
+def _cap_cands(P, B):
+    """The capacitors' candidates (issue 76), and what they are as built for the saved states (issue 310)."""
+    t0 = time.time()
+    B.cap_cands = caps.build(P, B)
+    B.cap_cands.seconds = round(time.time() - t0, 1)
+    stages.built(P, B)
+
+
+def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
+    """_solve_bga's level 1 (a function of its own since issue 310). -> (its raw, the levels' record)."""
     for b in lows:
         b.kind = "nc"
     try:
@@ -4750,6 +4793,17 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         # issue 259: level 1 stopped at its limit with balls of its own left: the run's status says so (product.py)
         B._level1_limit = (rec1.get("assign") or {}).get("status") == 1 and levels["1"]["out"] < levels["1"]["balls"]
         _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
+        return raw1, levels
+    finally:
+        for b in lows:
+            b.kind = "low"
+
+
+def _solve_level2(P, B, share_mode, limit, capacity, lows, one, two, is_out, raw1, levels):
+    """_solve_bga's level 2, level 1's balls fixed (B._fix1). -> (raw, its record, kept); levels["2"] added."""
+    for b in lows:
+        b.kind = "nc"
+    try:
         t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
         lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
@@ -4772,6 +4826,11 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         B._fix1 = None                                       # (level 3 holds every high-priority ball by `fixed`)
         for b in lows:
             b.kind = "low"
+    return raw, rec, kept
+
+
+def _from_level3(P, B, limit, lows, raw, rec, kept, levels):
+    """_solve_bga from level 3 on. -> its result."""
     passes = kept["passes"]
     level2 = None
     raw_high = raw
@@ -4807,10 +4866,12 @@ def _refill_to_high(B, raw, raw_high):
     return out
 
 
-def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4=None):
+def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4=None, saved=False):
     """_solve_bga from its paths on (split off at the dump "route", issue 252: a replay from that dump runs this same
     code): the paths, the cells rounds (level 3 again from raw_high), the path rounds, the small supplies' windows, the
-    record. -> _solve_bga's result."""
+    record. -> _solve_bga's result. saved (issue 310): it starts from a state after level 3."""
+    if not saved:
+        stages.save(P, B, "level3", **dict(zip(BEFORE_PATHS, (raw, ties, coupled, rec, kept, level2, raw_high, levels, n0, nf, i4))))
     low_level = lambda: _low_level(P, B, raw_high, rec, kept, limit)
     _dump(B, "route", raw=raw, ties=ties, coupled=coupled, rec=rec, kept=kept, level2=level2, raw_high=raw_high, limit=limit)
     got = route(P, B, raw, ties, coupled)
@@ -4851,9 +4912,24 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
         break
     best, path_rounds = _path_rounds(P, B, best, low_level, rec, coupled, nf, bool(lows), kept)
     raw, level2, ties, got = best[:4]
-    if P.solve.get("small_window") and getattr(B, "_small", None):      # issue 235: the small supplies' windows, last
+    step = (raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4)
+    stages.save(P, B, "paths", **dict(zip(AFTER_PATHS, step)))      # issue 310
+    return _after_paths(P, B, limit, *step)
+
+
+AFTER_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "levels", "got", "cells", "path_rounds", "n0", "i4")
+
+
+def _after_paths(P, B, limit, raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4, first="window"):
+    """_after_route from the window step on (issue 310: what a state after the paths, or with first = "product" one after
+    the windows, goes on with): the small supplies' windows, the record. -> _solve_bga's result."""
+    passes = kept["passes"]
+    windows = first != "product" and P.solve.get("small_window")
+    if windows and getattr(B, "_small", None):               # issue 235: the small supplies' windows, last
         from Tools.KiCadDesignTools.planning.fanout import window      # (nothing after them solves the low-priority
         raw, got = window.run_all(P, B, raw, ties, coupled, rec, kept, level2, limit, got)     # level again)
+    if first != "product":
+        stages.save(P, B, "window", **dict(zip(AFTER_PATHS, (raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4))))
     guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K323): fewer than before the parts: stop
     flows, sinks, start, lost, own, side_of, units, crossed = got
     for n in lost:
@@ -8293,13 +8369,20 @@ def main(argv):
     only = opt("--bga").split(",") if opt("--bga") else None          # issue 291: the BGAs to solve (assign checked them)
     if opt("--progress"):                                    # issue 301: the progress file (this process only)
         progress.start(opt("--progress"))
+    if opt("--stages"):                                      # issue 310: the state after each stage; --from: read some
+        refs = [r for r in P.bgas if only is None or r in only]
+        stages.start(sys.modules[__name__], opt("--stages"), stages.parse(opt("--from"), refs) if opt("--from") else {},
+                     opt("--state", ""), (opt("--accept") or "").split(",") if opt("--accept") else (),
+                     {"share": mode, "time": float(P.solve["time"]), "capacity": "--capacity" in argv})
     out = {}
     for ref, B in P.bgas.items():
         if only is not None and ref not in only:
             continue
         h0 = len(SAFETY_HITS)
-        progress.bga(ref)
+        stages.begin(P, B)
+        progress.bga(ref, stages.first(B))
         out[ref] = solve_bga(P, B, mode, float(P.solve["time"]), "--capacity" in argv)
+        h0 = stages.ended(ref, out[ref], h0)
         if nodes_mode(P):                                    # issue 245: the solves the time safety stopped (none: the
             out[ref]["limit"] = {"mode": "nodes", "safety": SAFETY_HITS[h0:]}        # run repeats)
     with open(opt("--raw"), "w", encoding="utf-8") as f:

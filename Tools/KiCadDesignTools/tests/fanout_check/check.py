@@ -35,6 +35,9 @@ two pads has room for (0.65 - 2 x (0.15 + 0.09) = 0.17) one track and holds S12'
 with one track each (no via beside: room 3); L4 the strip between sites (2, 1) and (3, 1) beside the GND via holds S7
 (room 0.65 - 0.275 = 0.375: two tracks), and the next one north. Pair CK on L3, both west. No failure, exit 0.
 
+Issue 310: the positive beside a fan_assign.json with "resumed": exit 1, the one item `resumed`, the last lines say that
+nothing else fails; no_exit's copy beside it: two, "another 1".
+
 Five negatives, each a copy with one change and one failure of its own kind (and nothing else):
   no_exit     S12's L1 track ends at 2.0, inside the rule area            -> no_exit D3; 19 out
   capacity    S7 leaves on L1 instead (no via): (0, 0) -> (-0.415, 0.415) -> (-0.415, 3.0), S12 beside it at x =
@@ -458,6 +461,16 @@ def main():
             if kind == "no_via":
                 expect("no_via: vias", D["vias"], 6)
         said.append("5 negatives fail on their own item alone (no_exit, capacity 2 > 1, pair L3 / L4, no_via, hole_track 0.18 < 0.2)")
+        # issue 310: an assignment made from a saved stage fails by itself, and the last lines say whether anything else does
+        rec = {"from": "level3", "saved": "2026-12-22 10:00:00", "version": "0123456789", "differs": ["caps.rounds: 8 -> 3"], "chain": []}
+        for name, dd, n, said_ in (("resumed", base, 1, "不成立，1 处（续跑的结果，此外没有别的问题）"),
+                                   ("resumed_more", cases[0][1], 2, "不成立，2 处（续跑的结果，另有 1 处）")):
+            d = write(os.path.join(root, name), dd, assignment={"bga": {"U1": {"resumed": rec}}})
+            rc, D, text = run(d)
+            expect("%s: exit, failures, item" % name, (rc, D["failures"], D["fail"].get("resumed")), (1, n, [rec]))
+            for s in (said_, check.TITLE["resumed"], "changed since: caps.rounds: 8 -> 3"):
+                if s not in text:
+                    bad.append("%s: the report has no %r" % (name, s))
         # the pair by sides
         dd = replace(base, "CK_N", "L3", [("CK_N", "L3", [site(1, 3), (-1.3, 0.65), (-1.3, 3.0)])])
         rc, D, _ = run(write(os.path.join(root, "pair_side"), dd))

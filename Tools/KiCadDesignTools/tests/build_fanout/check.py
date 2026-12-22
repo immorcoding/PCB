@@ -16,6 +16,8 @@ not changed.
      "not needed" without [[bga.<ref>.supply]]; wrong options exit 2 before anything; the route step refuses the
      board ([route] group) while fanout takes it. Issue 291: --bga U1 runs assign as asked for and passes --bga U1
      to it; --bga with a name fan.toml has no [bga] table for, with a range without assign, on another step: exit 2.
+     Issue 310: --from level2 / U1:product runs from assign on and passes the stage, --state, --accept and the states'
+     folder to it; an unknown stage, --state / --accept without one: exit 2.
   P  the pre-flight: no fan.toml; place.toml [rule_areas] with an in-area width the rule file does not have, and with
      an area the rule file has no rule for: exit 2, the project step named.
   O  the out-of-date logic on stand-in products (no solver, no KiCad): with every product newer than its inputs and
@@ -151,6 +153,18 @@ def sequence(rel, d, want):
                       (("fanout", "--bga", "U1", "--from", "geometry"), "--bga belongs to the assign sub-step"),
                       (("layout", "--bga", "U1"), "belong to the fanout step")):
         code, out = drive(rel, args[0], "--dry-run", *args[1:])
+        want(code == 2 and bit in out and "== " not in out, "S %s: exit %s\n%s" % (" ".join(args), code, out[-600:]))
+    # issue 310: --from with a stage of the solve: assign from there, the sub-steps after it as asked for
+    code, out = drive(rel, "fanout", "--dry-run", "--bga", "U1", "--from", "level2", "--accept", "B._x")
+    want(code == 0 and says(out) == {s: "runs" for s in SUBS[2:]} and "== assign: runs (asked for (--bga U1 --from level2))" in out
+         and re.search(r"planning\.fanout\.assign\S*\s+\S+\s+--bga U1 --from level2 --accept B\._x --stages \S+/out/fanout/stages ", out),
+         "S --from level2: exit %s\n%s" % (code, out[-1500:]))
+    code, out = drive(rel, "fanout", "--dry-run", "--from", "U1:product", "--state", "resumed", "--upto", "assign")
+    want(code == 0 and says(out) == {"assign": "runs"} and "--from U1:product --state resumed --stages" in out,
+         "S --from U1:product: exit %s\n%s" % (code, out[-1200:]))
+    for args, bit in ((("--from", "level9"), "no such sub-step (dump"), (("--from", "geometry", "--state", "resumed"), "belong to the fanout"),
+                      (("--accept", "B._x"), "belong to the fanout")):
+        code, out = drive(rel, "fanout", "--dry-run", *args)
         want(code == 2 and bit in out and "== " not in out, "S %s: exit %s\n%s" % (" ".join(args), code, out[-600:]))
     code, out = drive(rel, "route", "--dry-run")
     want(code == 2 and "step route: missing" in out and "[route] group" in out, "S route: exit %s\n%s" % (code, out[-400:]))
@@ -334,6 +348,14 @@ def partial_record(rel, want):
     code, got, out = dry(rel)
     want(got.get("assign") == "up to date" and "its last run solved U1 and kept none (--bga)" in out
          and got.get("geometry") == "runs", "O after --bga: %s\n%s" % (got, out[-1200:]))
+    f2.b.resume = ("level2", None, None)                      # issue 310: a run from a saved stage: recorded, said
+    with contextlib.redirect_stdout(io.StringIO()):
+        f2.do(f2.load_state(), "assign")
+    f2.b.resume = None
+    code, got, out = dry(rel)
+    rec = json.load(open(fs.state_path(), encoding="utf-8"))["subs"]["assign"]
+    want(rec.get("from") == "level2" and got.get("assign") == "up to date" and "a trial from a saved stage (--from level2)" in out,
+         "O --from record: %s %s\n%s" % (rec.get("from"), got, out[-1200:]))
     # a --bga assign that does not run through (refused, nothing written): the product and its record as they were
     before, prod = json.dumps(rec, sort_keys=True), open(fs.assign, "rb").read()
     f2.sub_assign = lambda: 2
