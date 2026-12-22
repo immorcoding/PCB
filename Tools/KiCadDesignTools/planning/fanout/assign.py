@@ -21,7 +21,7 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
     --stages DIR   (issue 310) where the worker saves each BGA's state after each stage (default: <board dir>/out/fanout/
                    stages, with --out DIR: DIR/stages; `-`: none)
     --from STAGE   (issue 310) start again from a saved state: the first stage solved, level1 (a whole run), level2, level3,
-                   window or product (only the product made again), for every BGA solved; or U1:level3,U2:level2 (the
+                   paths, window or product (only the product made again), for every BGA solved; or U1:level3,U2:level2 (the
                    others whole). The stages before it are read, everything after runs with the code and data as they are
     --state resumed  read the states a resumed run saved (<stages>/resumed/), not the whole run's
     --accept NAMES   an attribute the code sets at the start and the state does not know (the refusal names it: B._x):

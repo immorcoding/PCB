@@ -2,10 +2,10 @@
 
     build <board> fanout --bga U1 --from level2        assign <board dir> --bga U1 --from level2 [--accept B._x] [--state resumed]
 
-Stages, in order: level1, level2, level3 (with the paths, the cells and path rounds: up to the window step), window. Each
+Stages, in order: level1, level2, level3, paths (with the cells and path rounds: up to the window step), window. Each
 is saved at its end to <dir>/<ref>.<stage>.json.gz (dir: the board's out/fanout/stages/; assign --out DIR: DIR/stages/;
 --stages DIR, "-": none). --from names the first stage solved again, the ones before it are read: level2 reads level1,
-level3 reads level2, window reads level3, product reads window (only the product is made again). A run made that way
+level3 reads level2, paths reads level3, window reads paths, product reads window (only the product is made again). A run made that way
 saves its later stages to <dir>/resumed/, never over a whole run's; --state resumed reads from there.
 
 What is stored: a difference, no list kept by hand. `begin` takes a digest of every attribute of the BGA (B), of its
@@ -36,9 +36,9 @@ from Tools.KiCadDesignTools.core import paths
 from Tools.KiCadDesignTools.planning.fanout import data, progress
 
 FORMAT = 1
-STAGES = ("level1", "level2", "level3", "window")
+STAGES = ("level1", "level2", "level3", "paths", "window")
 FROM = STAGES + ("product",)                                 # what --from takes: the first one solved again
-READS = {"level2": "level1", "level3": "level2", "window": "level3", "product": "window"}
+READS = {"level2": "level1", "level3": "level2", "paths": "level3", "window": "paths", "product": "window"}
 RESUMED = "resumed"                                          # the sub-folder of the states a resumed run saves
 PACKAGE = "Tools.KiCadDesignTools.planning.fanout"
 MODULES = ("data", "caps", "lanes", "parts", "neck", "fill", "outline", "highs", "product", "geometry", "repair", "window", "model")

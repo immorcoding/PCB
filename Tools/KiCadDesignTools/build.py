@@ -52,8 +52,8 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               its inputs are recorded as for any run, so the next plain run takes assign as up to date. A --bga
               assign that does not run through leaves the product and its record as they were. When assign is out
               of date without --bga, a line says which BGAs' data changed (their fingerprints, a hint only).
-              --from level2 / level3 / window / product, or U1:level3 (issue 310): a stage of the solve instead of a
-              sub-step: assign starts again from the state saved before that stage (out/fanout/stages/, written by
+              --from level2 / level3 / paths / window / product, or U1:level3 (issue 310): a stage of the solve instead
+              of a sub-step: assign starts again from the state saved before that stage (out/fanout/stages/, written by
               every assign; planning.fanout.stages; --state resumed: the states of an earlier such run), then the
               sub-steps after it (--upto assign: only it). The result is marked and the check fails it: for trials
   copper      placement, pours, the power groups ([[copper.group]], optional) on the board and on the line-order
@@ -1122,7 +1122,7 @@ class FanStage:
         for opt, v in (("--only", b.only), ("--from", b.start), ("--upto", b.upto)):
             if v is not None and v not in FAN_SUBS:
                 raise config.ConfigError("%s %s: no such sub-step (%s)%s" % (
-                    opt, v, ", ".join(FAN_SUBS), " or stage of the solve (level2, level3, window, product)" if opt == "--from" else ""))
+                    opt, v, ", ".join(FAN_SUBS), " or stage of the solve (level2, level3, paths, window, product)" if opt == "--from" else ""))
         if b.only and (b.start or b.upto):
             raise config.ConfigError("--only names one sub-step: no --from / --upto with it")
         if b.only:
@@ -1673,7 +1673,7 @@ def main(argv):
         if ":" in src or src in stages.FROM:
             resume, src = (src, state, accept), "assign"
     if (state or accept) and not resume:
-        print("--state / --accept belong to the fanout step's --from with a stage of the solve (level2, level3, window, product)")
+        print("--state / --accept belong to the fanout step's --from with a stage of the solve (level2, level3, paths, window, product)")
         return 2
     if upto and args[1] not in ("route", "fanout", "all"):
         print("--upto belongs to the route step (a group) and the fanout step (a sub-step)")

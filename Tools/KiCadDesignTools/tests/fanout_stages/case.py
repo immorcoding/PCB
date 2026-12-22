@@ -4,6 +4,7 @@ to level 1, named by FANOUT_STAGES_CASE (absent: the worker as it is):
            after the paths refuses to go on without them as they were: an attribute no list in the code names
     odd    level 1 leaves B._odd, an object that is no plain data: the states are not saved, the solve goes on
     neck   the neck guard finds a pinch at VA's via after the first round, whatever the assignment: a second round
+    stop   the paths step stops with an error, as a defect in it would: what was saved before stays
     start  the start code sets B._start0 (a state saved without it does not know it)
 Run by assign.run in place of the worker:
     python -m Tools.KiCadDesignTools.tests.fanout_stages.case <the worker's arguments>"""
@@ -42,6 +43,10 @@ def low(B, raw):
     return _low(B, raw)
 
 
+def route(*a, **k):
+    raise data.FanError("the paths step stopped (fanout_stages)")
+
+
 def first(B):
     if WHAT == "start":
         B._start0 = None                                     # (stages.first is asked within the start code)
@@ -49,6 +54,8 @@ def first(B):
 
 
 model._solve_level1, model._after_paths, stages.first, model._neck_low = one, after, first, low
+if WHAT == "stop":                                           # (else model.route itself: it keeps attributes of its own)
+    model.route = route
 
 if __name__ == "__main__":
     try:

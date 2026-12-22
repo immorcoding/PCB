@@ -8,8 +8,8 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
 "nodes" (they repeat); everything in a temp folder.
 
   room     tests/fanout_choose's array (required and best-effort lanes, two back-side parts, supplies, a low-priority ball)
-           with the windows: a whole run saves level1, level2, level3, window (none refused) and gives the product a run
-           with --stages - gives; --from level2, level3, window, product each give the whole run's product; what they
+           with the windows: a whole run saves level1, level2, level3, paths, window (none refused) and gives the product a run
+           with --stages - gives; --from level2, level3, paths, window, product each give the whole run's product; what they
            save goes to stages/resumed/, the whole run's files stay as they were; --state resumed reads there and the
            product's chain says so; the progress file names the stage read.
   guard    tests/fanout_neck's guard array, the neck guard made to solve the BGA twice (case.py `neck`): the states are the second round's, with
@@ -18,6 +18,8 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
            both as they were from every stage. odd: an object that is no plain data: no state saved, named (B._odd), the
            product the same. drop: B._small taken out of a level 2 state: the run from it is not the whole run (what an
            attribute the state lacked would do is seen by the comparison above).
+  stop     (case.py) the paths step stops with an error: exit 2, no product, the states of level1, level2, level3 there and
+           whole; --from paths with that step in order gives the whole run's product.
   sets     sets grown, shrunk and joined at random, written and read: the same iteration order, also after more is added.
   change   a later stage's key ([caps] rounds) changed: level2 goes through, listed old -> new in the product. [caps]
            stub_max (other candidates for the parts): from level3 refused, from level2 it goes through. A ball's net, the
@@ -38,7 +40,7 @@ from Tools.KiCadDesignTools.tests.fanout_nodes.check import strip
 
 CASE = "Tools.KiCadDesignTools.tests.fanout_stages.case"
 FAN = choose.fan('lanes = "choose"\nlanes_back = "count"\nsmall_window = "C"\nlimit = "nodes"\n') + '[bga.U1.low]\nnets = ["LX"]\n'
-READ = ("level2", "level3", "window", "product")
+READ = ("level2", "level3", "paths", "window", "product")
 
 
 def text(o):
@@ -163,6 +165,13 @@ def hidden(root, d, want, folder, bad):
     code, U, out = run(d, o, "odd")
     if "after level1 was not saved: B._odd['x'][0]: builtins.object, no plain data" not in out or text(o) != plain or files_or_none(o):
         bad.append("odd: %s, %s" % (code, out[-600:]))
+    o = os.path.join(root, "stop")
+    code, U, out = run(d, o, "stop")
+    if U is not None or "the paths step stopped" not in str(code) or os.path.exists(os.path.join(o, "fan_assign.json")) or \
+            sorted(files_or_none(o)) != ["U1.level%d.json.gz" % k for k in (1, 2, 3)]:
+        bad.append("stop: %s, states %s" % (code, sorted(files_or_none(o))))
+    else:
+        each("stop", d, root, plain, os.path.join(o, "stages"), bad, "", ("paths",))
     g = rewrite(folder, "level2", os.path.join(root, "s_drop"), lambda h, doc: doc["roots"]["B"].pop("_small"))
     o = os.path.join(root, "drop")
     code, U, out = "", None, ""
@@ -304,8 +313,8 @@ def main():
     if bad:
         print("FAIL fanout_stages (kept %s): %s" % (root, "; ".join(bad)))
         return 1
-    print("OK fanout_stages: --from level2, level3, window, product the whole run's product (lanes, parts, low-priority ball, windows; "
-          "the neck guard's round %d); an attribute nobody lists kept, an object refused by name; %d changed data and %d broken "
+    print("OK fanout_stages: --from level2, level3, paths, window, product the whole run's product (lanes, parts, low-priority ball, windows; "
+          "the neck guard's round %d); an attribute nobody lists kept, an object refused by name; a run stopped in the paths step went on; %d changed data and %d broken "
           "files refused; states %s KB" % (rounds, no, files_, " / ".join("%.0f" % (v / 1000) for v in sizes.values())))
     return 0
 

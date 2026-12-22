@@ -4714,6 +4714,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         stages.save(P, B, "level2", raw=raw, rec=rec, kept=kept, levels=levels)
     elif first == "level3":
         raw, rec, kept, levels = read("raw", "rec", "kept", "levels")
+    if first == "paths":
+        return _after_route(P, B, *_paths_args(limit, lows, read(*BEFORE_PATHS)))
     if first in ("window", "product"):
         return _after_paths(P, B, limit, *read(*AFTER_PATHS), first=first)
     return _from_level3(P, B, limit, lows, raw, rec, kept, levels)
@@ -4801,7 +4803,18 @@ def _from_level3(P, B, limit, lows, raw, rec, kept, levels):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
+    stages.save(P, B, "level3", **dict(zip(BEFORE_PATHS, (raw, ties, coupled, rec, kept, level2, raw_high, levels, n0, nf, i4))))
     return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4)
+
+
+BEFORE_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "raw_high", "levels", "n0", "nf", "i4")
+
+
+def _paths_args(limit, lows, step):
+    """_after_route's arguments from a state after level 3 (issue 310: `step`, BEFORE_PATHS' values) and this run's own."""
+    s = dict(zip(BEFORE_PATHS, step))
+    return (s["raw"], s["ties"], s["coupled"], s["rec"], s["kept"], s["level2"], s["raw_high"], limit, lows, s["levels"],
+            s["kept"]["passes"], s["n0"], s["nf"], s["i4"])
 
 
 def _refill_to_high(B, raw, raw_high):
@@ -4862,7 +4875,7 @@ def _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, l
     best, path_rounds = _path_rounds(P, B, best, low_level, rec, coupled, nf, bool(lows), kept)
     raw, level2, ties, got = best[:4]
     step = (raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4)
-    stages.save(P, B, "level3", **dict(zip(AFTER_PATHS, step)))      # issue 310
+    stages.save(P, B, "paths", **dict(zip(AFTER_PATHS, step)))      # issue 310
     return _after_paths(P, B, limit, *step)
 
 
@@ -4870,7 +4883,7 @@ AFTER_PATHS = ("raw", "ties", "coupled", "rec", "kept", "level2", "levels", "got
 
 
 def _after_paths(P, B, limit, raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4, first="window"):
-    """_after_route from the window step on (issue 310: what a state after level 3, or with first = "product" one after
+    """_after_route from the window step on (issue 310: what a state after the paths, or with first = "product" one after
     the windows, goes on with): the small supplies' windows, the record. -> _solve_bga's result."""
     passes = kept["passes"]
     windows = first != "product" and P.solve.get("small_window")

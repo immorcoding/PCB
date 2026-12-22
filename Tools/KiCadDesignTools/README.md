@@ -5,7 +5,7 @@ The workspace's own schematic and board tools. Everything runs from the reposito
 
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.<category>.<tool> <args>
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> <step> [--dry-run]
-    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force] [--bga U2,U3]   (the BGA fan-out stage: dump, plan, assign, geometry, draw, drc, check, each when out of date; issue 276; --bga: assign solves only those BGAs, the others kept, issue 291; --from level2 | level3 | window | product: the solve again from a saved stage, issue 310)
+    D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force] [--bga U2,U3]   (the BGA fan-out stage: dump, plan, assign, geometry, draw, drc, check, each when out of date; issue 276; --bga: assign solves only those BGAs, the others kept, issue 291; --from level2 | level3 | paths | window | product: the solve again from a saved stage, issue 310)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR]   (a new board folder: the skeleton; --from a board folder copies it whole)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress            (every benchmark, PROC-15; queues for the heavy lock, --no-wait gives up at once)
     D:\KiCad\bin\python.exe -m Tools.KiCadDesignTools.regress --board demo   (the demo board built from its data, ~12 min)
@@ -642,10 +642,11 @@ fingerprints, a line says which BGAs' data changed and which `--bga` would keep 
 `tests/fanout_keep` (K370).
 Since 2026-12-22 (issue 310) the assignment saves each BGA's state at the end of every stage and can start again from one,
 to try a change to one step without solving what comes before it, or to go on after a crash (`planning/fanout/stages.py`,
-K379). Stages: `level1`, `level2`, `level3` (with the paths and their rounds, up to the window step), `window`; files
+K380). Stages: `level1`, `level2`, `level3`, `paths` (with their rounds, up to the window step), `window`; each is on disk as
+soon as it ends, so a run that a later step stops (an error, a kill, a reset) goes on from the last one; files
 `out/fanout/stages/<ref>.<stage>.json.gz` (`fanout.assign --out DIR`: `DIR/stages/`; `--stages DIR`, `-`: none), written
 beside and renamed, not in git. `build <board> fanout --bga U1 --from level2` (the same flag on `fanout.assign`) names the
-first stage solved again, `product` making only the product again; the stages before it are read, the sub-steps after
+first stage solved again, `product` making only the product again; (`paths`: from the end of level 3); the stages before it are read, the sub-steps after
 assign run as asked for (`--upto assign`: only it). Without `--bga` it holds for every BGA; `--from U1:level3` starts U1
 there and solves the others whole (after a crash in the first run ever, when `--bga` has no product to keep them from).
 Everything after the start is the code and the data as they are now. The state is what differs from the data as loaded,
@@ -660,7 +661,9 @@ value (new code: give an attribute that only a later stage uses its start value 
 stages to `stages/resumed/`, never over a whole run's; `--state resumed` reads them. Its product has `resumed` (`from`,
 `saved`, `version`, `differs`, `accepted`, `chain`: the resumed runs its state came from): it is for trials, the fan-out
 check fails it (`resumed`) and says whether anything else is wrong; a formal result is a whole run. Not saved: anything
-inside a stage. Benchmark `tests/fanout_stages`.
+inside a stage. Sizes and times: 8 - 20 KB per file on the benchmark's 35 balls, 20 - 40 KB and 0.1 s on a DRAM of the
+RK3568 board, about 0.5 MB and 3 s on its SoC (an old dump's state put through the saving, not a run); a start builds the
+parts' candidates again (the SoC: about 100 s). Benchmark `tests/fanout_stages`.
 Since 2026-12-20 (issue 279) a signal net may have a width of its own inside the BGA's rule area, `[[bga.<ref>.width]]`
 (`nets` patterns and / or `balls`, `width`, `must`; signal and low-priority balls only, not a pair's ball: pairs keep
 `pair_width`): before, every single signal lead was `wide`, narrowed to `track_min` where tight, and a net whose class
@@ -831,7 +834,7 @@ pass and the plain run after it all up to date; about 2 minutes, `--quick` leave
 and the peer order record derived again: the kept BGA's text byte-identical, the solved one's equal to a whole run's
 but for the times; five refusals; a product without fingerprints kept with a note; about 1.5 minutes); `fanout_stages`
 (issue 310: an array with lanes, parts, a low-priority ball and windows, and the neck guard's: a whole run, then `--from`
-each stage: the same product; an attribute nobody lists carried over, an object that is no plain data refused by name;
+each stage: the same product; a run stopped in the paths step goes on from level 3's state; an attribute nobody lists carried over, an object that is no plain data refused by name;
 changed keys listed, changed balls, layers and rules refused, seven broken files refused; about 4 minutes); `area_values` (each rule area's own
 in-area values, issue 130: fixture `three_areas_6layer/`, three areas in three groups (the template's; track 0.09 to
 0.1016; track 0.1016, via 0.4 / 0.2, clearance 0.127); make_project's groups and the bytes without values, the
