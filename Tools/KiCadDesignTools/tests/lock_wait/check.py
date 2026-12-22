@@ -15,7 +15,7 @@ regress) with PCB_HEAVY_TOKEN emptied, so that they do not count as children of 
   U  a lock without a readable holder: NUL bytes a minute old are taken over, a fresh empty file is waited for
      ("unreadable lock"); one that a live run took between the two looks stays.
   H  the holder's own lock file removed under it: a line, and put back; another live run in the slot: a line, its file
-     left alone, the own one back after it.
+     left alone, the own one back after it. Read by another run just when the holder lets go: gone all the same.
   At the end the machine-wide slot files are as they were at the start (real_locks).
   A  in this process, a live holder, wait 1.6 s, TELL 0.4 s, POLL 0.1 s: SystemExit(BUSY) after 1.6-3 s; at least three
      "waiting for the heavy lock" lines naming the holder (task, pid, since), the last line "no heavy lock after";
@@ -233,6 +233,14 @@ def holder(lock, me, fails):
     if code is not None or got != {"back": True, "other": True, "again": True} or os.path.exists(lock) \
             or "put back" not in said or "the slot is taken by bench fake holder" not in said or len(said.splitlines()) > 4:
         fails.append("H: exit %r, %s, left behind %s, said %r" % (code, got, os.path.exists(lock), said))
+    if os.path.exists(lock):
+        os.remove(lock)
+    f = []
+    code, _ = at(lock, 0, lambda: (f.append(open(lock, "rb")), threading.Timer(0.3, f[0].close).start()))
+    if code is not None or os.path.exists(lock):
+        fails.append("H: exit %r, the lock left behind by a holder whose file was being read" % code)
+        f[0].close()
+        os.remove(lock)
 
 
 def main(argv):
