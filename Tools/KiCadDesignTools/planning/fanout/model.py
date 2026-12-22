@@ -530,7 +530,7 @@ def check_held(M, B, named):
     return " | ".join(out)
 
 
-CHECKS = []           # issue 299: the seconds of every check_held of this process's main models (the log's sum)
+CHECKS = []           # issue 299: the seconds of each check_held of this BGA's main models (_solve_bga's log line)
 CLASH_MAX = 3         # issue 299: the findings check_held names at most
 CLASH_BALLS = 6       # ... and the held balls per finding
 
@@ -759,8 +759,8 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     weight, use = weight or {}, use or {}
     shut = (getattr(B, "block_edges", None) or {}).get(layer, ())       # issue 196 follow-up: in a block
     for a, b in edges:
-        cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         M.group("tracks in a strip", (layer, (a, b)))
+        cap0, terms = (0, []) if (a, b) in shut else cap_terms(a, b)
         if cap0 <= 0:
             if use.get((a, b)):
                 M.con(use[a, b], -INF, 0.0)                  # no pair's lone track through a closed strip either
@@ -4898,6 +4898,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small_window = None                                        # issue 235: set by window.run_all
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     B._frozen = None                                              # issue 299: level 1's signals, laid (_freeze)
+    del CHECKS[:]
     B._unit_keep = None                                           # issue 263: the pair units' sites (_unit_keep)
     B._unit_coupled = []                                          # issue 270: and their pairs (_unit_hold)
     lows = [b for b in B.balls.values() if b.kind == "low"]
@@ -4970,6 +4971,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
+    _say("hand-over checks: %d, %.1f s in all, %.1f s the longest" % (len(CHECKS), sum(CHECKS), max(CHECKS or [0.0])))
     return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4)
 
 
