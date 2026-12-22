@@ -161,11 +161,17 @@ def start_angle(B, L, name, n):
     b = B.balls[name]
     if L == B.pad_layer:
         return {(n[0], n[1] - 1): 1, (n[0], n[1]): 3, (n[0] - 1, n[1]): 5, (n[0] - 1, n[1] - 1): 7}[(b.c, b.r)]
-    if len(b._site) == 3 and b._site[2]:                     # issue 226: a corridor midpoint beside the node: from that
-        return mid_angle(n, b._site)                         # side (the corridor's strip there holds nothing else)
-    if len(b._site) == 3:                                    # issue 206: a via on the node itself (nothing else passes it)
-        return 1
-    return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[b._site]
+    a = via_angle(n, b._site)
+    return 1 if a is None else a                             # issue 206: a via on the node itself (nothing else passes it)
+
+
+def via_angle(n, site):
+    """The direction from which a track comes into the lattice point n of a layer that is not the pad layer from a via at
+    `site`: a diagonal; a corridor midpoint beside the node (issue 226): that side (the corridor's strip there holds
+    nothing else); None: the via stands on the point (issue 206)."""
+    if len(site) == 3:
+        return mid_angle(n, site) if site[2] else None
+    return {(n[0] + 1, n[1]): 1, (n[0] + 1, n[1] + 1): 3, (n[0], n[1] + 1): 5, (n[0], n[1]): 7}[tuple(site)]
 
 
 def mid_angle(n, site):

@@ -245,7 +245,7 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes, progress, stages
+from Tools.KiCadDesignTools.planning.fanout import caps, data, lanes, product, progress, stages
 
 INF = float("inf")
 SOLVES = []           # issue 243: every solve of this process ({"vars", "cons", "seconds", "status"}), for the levels' record
@@ -798,7 +798,8 @@ def weights(P, B, capacity):
 FZ_KEY = "frozen"      # issue 299: the flow key of a layer's frozen tracks (_flows)
 
 
-def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, weight=None, integer=(), use=None, rows=None):
+def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, weight=None, integer=(), use=None, rows=None,
+           came=None, units=None):
     """The tracks of one layer as flows, one per class in `classes` (indices of B.classes, or keys of `specs`:
     {key: {"sides", "target"}} for flows that are not a class).
 
@@ -810,7 +811,9 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
     close a site under a via).
     Issue 299: level 1's frozen tracks of this layer are one more key, FZ_KEY, every variable of it a constant (lb =
     ub: B._frozen "flow", counted in tracks, a must signal's unit its k), so each row built from flows holds them by
-    itself and no other track can trade places with them; their starts join src."""
+    itself and no other track can trade places with them; their starts join src. No other track changes sides of one
+    (_sides): came {start variable of src: the direction its track comes from, product.start_angle / via_angle}, units
+    the layer's pair units (_pair_units)."""
     edges = B.edges(layer)
     fz = ((getattr(B, "_frozen", None) or {}).get("flow") or {}).get(layer)
     if fz:
@@ -870,7 +873,162 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
                 arrive[n].append((v, kk))
             if bal[k, n]:
                 M.con(bal[k, n], 0.0, 0.0)
+    if fz:
+        _sides(M, B, layer, f, sink, src, came or {}, units)
     return f, sink, arrive
+
+
+def _left(a, came, to):
+    """Seen along a track that comes into a point from direction `came` and leaves to `to` (0 .. 7 = N NE E SE S SW W NW):
+    does direction a lie on its left? None: a is one of its own two."""
+    return None if a in (came, to) else 0 < (a - came) % 8 < (to - came) % 8
+
+
+def _way_sides(tr, at, way):
+    """A pair track's lone way (its trace: [(point, came, to)], the last `to` None) against a frozen track (tr its trace, at
+    {point: index}): -> (it changes sides, the side it reaches its last point on: True left, False right, None: that
+    point is not the frozen track's, or not known). Between two points of the frozen track along its own strip a way
+    keeps its side."""
+    side, on = None, False
+    for i, (q, a, to) in enumerate(way):
+        if q not in at:
+            on = False
+            continue
+        j = at[q]
+        if not on:
+            side = _left(a, tr[j][1], tr[j][2])
+        on = to is not None and i + 1 < len(way) and at.get(way[i + 1][0]) in (j - 1, j + 1) and to in (tr[j][1], tr[j][2])
+        if to is None:
+            return False, side
+        if not on:
+            out = _left(to, tr[j][1], tr[j][2])
+            if side is not None and out is not None and out != side:
+                return True, None
+    return False, None
+
+
+def _sides(M, B, L, f, sink, src, came, units=None):
+    """Issue 299: no track that moves changes sides of a frozen one. On one layer that is a fact, no choice: the frozen
+    track runs from its pad or via to the rim, so what comes to one of its points on its left leaves on its left (the
+    RK3568 SoC's D21: the counts took E18, then E21, then D21 out by a strip only to be reached across B18's track, and
+    each round of the paths gave the loss to the next). A row per point of the frozen track and moving flow: the flow on
+    the track's left balances by itself: the strips left of it, the left part of the flow in its own strips where they have
+    room for another track (a variable each, along the whole run), what starts there from the left (`came`), what ends at
+    the rim point on that side. A pair unit starts where its two lone ways meet: on the side both reach that point; a lone
+    way that changes sides is none. Rows only where a flow can reach both sides of a run of points (joined by strips
+    with room beside the frozen track), written for the side with fewer strips. Linear, so a count's fractional flows
+    hold it too. The placing model has no flows: it can put vias and parts where a ball then has no way but across a
+    frozen track, and the counts after it say so (the back-off); the windows hold the same at every point a fixed track
+    passes (window._order_rows), but for a line that changes sides within a strip it shares with one. -> rows."""
+    FZ = B._frozen
+    keys = [k for k in f if k != FZ_KEY]
+    if not keys:
+        return 0
+    tag = M.tag
+    use, f0, n0 = FZ["flow"][L]["use"], f[keys[0]], len(M.lo)
+    open_ = lambda e: e in f0 and M.ub[f0[e][0]] > use.get(e, 0) + use.get((e[1], e[0]), 0) + 1e-9
+    begins = collections.defaultdict(list)                   # point -> [(flow, variable, factor)]
+    for (k, q), terms in src.items():
+        if k in f and k != FZ_KEY:
+            begins[q] += [(k, v, c) for v, c in terms]
+    ways = collections.defaultdict(list)                     # (P ball, meeting point) -> [(ball, variable, its trace)]
+    unit_at = {}                                             # the unit's variable -> (P ball, meeting point)
+    step = {(0, -1): 0, (1, 0): 2, (0, 1): 4, (-1, 0): 6}
+    if units:
+        pair_of = {x: pq for pq in units["mm"] for x in pq}
+        for (b, s), lst in units["ap"].items():
+            for v, path in lst:
+                a = product.start_angle(B, L, b, path[0]) if L == B.pad_layer or s is None else product.via_angle(path[0], s)
+                w_ = []
+                for i, q in enumerate(path):
+                    to = step[path[i + 1][0] - q[0], path[i + 1][1] - q[1]] if i + 1 < len(path) else None
+                    w_.append((q, a, to))
+                    a = None if to is None else (to + 4) % 8
+                ways[pair_of[b][0], path[-1]].append((b, v, w_))
+        unit_at = {v: (pq[0], m) for pq, at in units["mm"].items() for m, v in at.items()}
+    for n, r in sorted(FZ["balls"].items()):
+        if r["layer"] != L or not r["nodes"]:
+            continue
+        tr = product.trace(B, L, n, r["nodes"], r["site"])
+        at = {q: i for i, (q, _, _) in enumerate(tr)}
+        own = L != B.pad_layer and len(r["site"]) == 3 and not r["site"][2]      # its via stands on its first point: nobody
+        left_of = {}                                         # else passes that; {a way's variable: it arrives on the left}
+        for (p, m), lst in ways.items():
+            for b, v, w_ in lst:
+                if any(q in at for q, _, _ in w_):
+                    over, side = _way_sides(tr, at, w_)
+                    if over:
+                        M.ub[v] = 0.0
+                    elif m in at:
+                        left_of[v] = side
+        strip = [(min(a[0], b[0]), max(a[0], b[0])) for a, b in zip(tr, tr[1:])]
+        runs, run = [], []
+        for i in range(1 if own else 0, len(tr)):
+            run.append(i)
+            if i == len(tr) - 1 or not open_(strip[i]):
+                runs.append(run)
+                run = []
+        for run in runs:
+            if run == [len(tr) - 1]:                         # the rim point alone: who gets there ends there
+                continue
+            parts = {i: ([], [], [], [], []) for i in run}   # strips left, right; begins left, right, side not known
+            for i in run:
+                q, a_, to_ = tr[i]
+                for d, dr in step.items():
+                    m = (q[0] + d[0], q[1] + d[1])
+                    e = (min(q, m), max(q, m))
+                    lf = _left(dr, a_, to_)
+                    if lf is not None and open_(e):
+                        parts[i][0 if lf else 1].append(e)
+                for k, v, c in begins.get(q, ()):
+                    lf = None if v in unit_at or came.get(v) is None else _left(came[v], a_, to_)
+                    parts[i][4 if lf is None else 2 if lf else 3].append((k, v, c))
+            if not any(x[0] or x[2] or x[4] for x in parts.values()) or not any(x[1] or x[3] or x[4] for x in parts.values()):
+                continue                                     # no flow can reach both sides here
+            sd = 0 if sum(len(x[0]) for x in parts.values()) <= sum(len(x[1]) for x in parts.values()) else 1
+            half, twin = {}, set()                           # the part on that side of what may be on either
+            def on_side(v):
+                if v not in half:
+                    half[v] = M.var(ub=INF)
+                    M.con([(half[v], 1.0), (v, -1.0)], -INF, 0.0)
+                return half[v]
+            for k in keys:
+                for i in run:
+                    q = tr[i][0]
+                    M.group("a moving track keeps its side of a frozen one", (L, q))
+                    terms = []
+                    for e in parts[i][sd]:
+                        g = 1.0 if e[1] == q else -1.0       # (f1: e[0] -> e[1])
+                        terms += [(f[k][e][0], g), (f[k][e][1], -g)]
+                    for j in (i - 1, i):                     # its own strips, where another has room beside it
+                        if j in run and j + 1 in run:
+                            g = 1.0 if strip[j][1] == q else -1.0
+                            terms += [(on_side(f[k][strip[j]][0]), g), (on_side(f[k][strip[j]][1]), -g)]
+                    terms += [(v, c) for k_, v, c in parts[i][2 + sd] if k_ == k]
+                    for k_, v, c in parts[i][4]:
+                        if k_ != k:
+                            continue
+                        if v in unit_at:                     # the unit: as many of its first track's ways reach the point
+                            both = {}                        # on that side as of its second's
+                            for b, w_v, _ in ways[unit_at[v]]:
+                                lf = left_of.get(w_v)
+                                x = w_v if lf is not None and lf == (sd == 0) else on_side(w_v) if lf is None else None
+                                if x is not None:
+                                    both.setdefault(b, []).append((x, 1.0))
+                            p, q2 = next(pq for pq in units["mm"] if pq[0] == unit_at[v][0])
+                            terms += [(x, c) for x, _ in both.get(p, [])]
+                            if v not in twin:
+                                twin.add(v)
+                                if both:
+                                    M.con(both.get(p, []) + [(x, -1.0) for x, _ in both.get(q2, [])], 0.0, 0.0)
+                        else:
+                            terms.append((on_side(v), c))
+                    if q in sink[k]:
+                        terms.append((on_side(sink[k][q]), -1.0))
+                    if terms:
+                        M.con(terms, 0.0, 0.0)
+    M.tag = tag
+    return len(M.lo) - n0
 
 
 def _in_cap(B, caps, vq):
@@ -3427,7 +3585,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     pspec, pwt = {k: B.classes[k[1]] for k in pk}, {k: k[2] for k in pk}
     if classes or pk or on_fz(pad):
         U = units.get(pad)
-        src = collections.defaultdict(list)
+        src, came = collections.defaultdict(list), {}        # came: where each start comes from (_sides)
         for n in t:
             if n in fzb:                                     # issue 299: its track is in FZ_KEY
                 continue
@@ -3437,6 +3595,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 x = M.var(integer=n in sunit)                # issue 279: a unit starts whole at one corner
                 row.append((x, 1.0))
                 src[wide_key(b) if n in sunit else b.cls, s].append((x, 1.0))
+                came[x] = product.start_angle(B, pad, n, s)
             M.con(row + [(t[n], -1.0)] + ([(var, 1.0) for var, _ in U["ap"].get((n, None), [])] if U else []), 0.0, 0.0)
 
         tie_s = (sfix["strips"].get(pad) or set()) if sfix else set()     # issue 252: a tie join's strip
@@ -3461,15 +3620,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for key, terms in U["src"].items():
                 src[key] += terms
             fpad, _, arrive = _flows(M, B, pad, classes + keys + pk, src, top_cap, w, specs={**specs, **pspec}, weight={**wts, **pwt},
-                                     integer=integ | set(pk), use=U["use"], rows=pad_rows)
+                                     integer=integ | set(pk), use=U["use"], rows=pad_rows, came=came, units=U)
             if nodes_on:                                      # issue 246 (K340): no track through a lone way's node
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, pad, U, fpad, src)
             for n, terms in U["at"].items():
                 arrive[n] += terms
         elif pk:                                              # issue 279
-            fpad, _, arrive = _flows(M, B, pad, classes + pk, src, top_cap, w, specs=pspec, weight=pwt, integer=set(pk), rows=pad_rows)
+            fpad, _, arrive = _flows(M, B, pad, classes + pk, src, top_cap, w, specs=pspec, weight=pwt, integer=set(pk), rows=pad_rows,
+                                     came=came)
         else:
-            fpad, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows)
+            fpad, _, arrive = _flows(M, B, pad, classes, src, top_cap, w, rows=pad_rows, came=came)
         if nodes_on and FZ:                                  # issue 299
             _keep_out(M, B, pad, fpad, src, FZ["lone"].get(pad), (U or {}).get("at"))
         M.group("outward vias and corridor midpoints on the pad layer")
@@ -3549,7 +3709,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
         if not classes and not wkeys and not skeys and not on_fz(L):
             continue
         M.group("a track's start at its via", (L, None))
-        src = collections.defaultdict(list)
+        src, came = collections.defaultdict(list), {}
         feedx = collections.defaultdict(list)
         for (k, s), terms in list(zl.items()) + list(wz.items()):
             row = []
@@ -3559,6 +3719,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 x = M.var(integer=True) if k in wkeys else M.var()   # issue 178: a wide unit starts whole at one node
                 row.append((x, 1.0))
                 src[k, q].append((x, 1.0))
+                came[x] = product.via_angle(q, s)
                 for gid in ind_node.get(L, {}).get(q, ()) if LI else ():      # issue 251: a lane's point, released only
                     M.con([(x, 1.0), (LI[gid][2], -1.0)], -INF, 0.0)
                 if jn:
@@ -3576,6 +3737,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     xt, xw = M.var(integer=True), M.var(integer=True)
                     row += [(xt, 1.0), (xw, 1.0)]
                     src[tk, q].append((xt, 1.0)), src[wk, q].append((xw, 1.0))
+                    came[xt] = came[xw] = product.via_angle(q, s)
                     sx.append((n, q, xt, xw, T))
                     feedx[s, q] += [(xt, 1.0), (xw, 1.0)]
                 M.con(row + [(var, -kk) for var, kk in terms], 0.0, 0.0)
@@ -3631,16 +3793,16 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             wspec = {k: B.classes[k[1]] for k in wkeys}                    # issue 178: the wide flows, k tracks a unit
             f, _, _ = _flows(M, B, L, classes + keys + wkeys, src, in_cap, w, specs={**specs, **wspec},
                              weight={**wts, **{k: k[2] for k in wkeys}}, integer=integ | set(wkeys),
-                             use=U["use"], rows=rows)
+                             use=U["use"], rows=rows, came=came, units=U)
             if nodes_on:                                      # issue 246 (K340)
                 M.unit_rows = getattr(M, "unit_rows", 0) + _unit_nodes(M, B, L, U, f, src)
         elif wkeys and not skeys:
             f, _, _ = _flows(M, B, L, classes + wkeys, src, in_cap, w, specs={k: B.classes[k[1]] for k in wkeys},
-                             weight={k: k[2] for k in wkeys}, integer=set(wkeys), rows=rows)
+                             weight={k: k[2] for k in wkeys}, integer=set(wkeys), rows=rows, came=came)
         elif skeys:                                                        # issue 188: the small level (issue 279:
             f, sk_, _ = _flows(M, B, L, classes + skeys + wkeys, src, in_cap, w,      # with the must signals' units)
                                specs={k: B.classes[k[1]] for k in skeys + wkeys}, weight={k: k[2] for k in wkeys},
-                               integer=set(skeys) | set(wkeys), rows=rows)
+                               integer=set(skeys) | set(wkeys), rows=rows, came=came)
             sterms["rows"] = rows                                          # issue 206: the strips' tracks
             _small_layer(M, B, L, f, sk_, src, skeys, sx, conv, v, sterms)
             for (lead, joiner, sl, sj, LL), v_ in sjn.items():            # a join to the lead's via fills its strip
@@ -3652,7 +3814,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                     if (q_[0], q_[1], 0) in v and (q_[0], q_[1], 0) in B.empty_sites:
                         M.con([(v[q_[0], q_[1], 0], 1.0), (v_, 1.0)], -INF, 1.0)
         else:
-            f, _, _ = _flows(M, B, L, classes, src, in_cap, w, specs=None, rows=rows)
+            f, _, _ = _flows(M, B, L, classes, src, in_cap, w, specs=None, rows=rows, came=came)
         if nodes_on and FZ:                                  # issue 299
             _keep_out(M, B, L, f, src, FZ["lone"].get(L), (U or {}).get("at"))
         M.group("a cell the paths could not draw", (L, None))
@@ -4095,8 +4257,11 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
                 _, _, _, cross = product.embed(B, L, got, {n: B.balls[n]._site for n in got if raw[n]["site"]}, need=need, keep=keep,
                                                weight=wt, room=room)
                 hit = {tuple(c["node"]) for c in cross if len(set(c["balls"]) & set(fzb)) == 1} - off
-                if hit and len(off) - n_off < FZ_SHUT_MAX:   # crosses one: that point closed to the movers, again
-                    off |= hit
+                if hit and len(off) - n_off < FZ_SHUT_MAX:   # crosses one although _sides holds every flow to its side:
+                    off |= hit                               # the last resort, that point closed to the movers, again
+                    _say("paths on %s: %s cross at %s, the point closed to the tracks that move (the sides' rows did not "
+                         "hold it)" % (L, "; ".join(sorted({" / ".join(sorted(c["balls"])) for c in cross if tuple(c["node"]) in hit})),
+                                       ", ".join(str(list(q)) for q in sorted(hit))))
                     continue
             if un:                                           # issue 160: a unit that, laid out, crosses or flips
                 got, need, keep = product.layer_paths(B, L, *with_fz(fl, sk, st, mine, chosen, un), lambda n: raw[n]["layer"] == L)
@@ -4448,7 +4613,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if not U or force not in U["mm"]:
             return "join"
         M.con([(v, 1.0) for v in U["mm"][force].values()], 1.0, 1.0)
-    wentry = {}
+    wentry, came = {}, {}                                    # came: where each start comes from (_sides)
     for n in movers:
         b = B.balls[n]
         slack[n] = M.var(integer=True, gain=-(low_w if n in light_ else 1e6))
@@ -4456,6 +4621,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for q in nodes_of[n]:
             x = M.var(integer=True)
             entry[n, q] = x
+            came[x] = product.start_angle(B, L, n, q)
             row.append((x, 1.0))
             src[key_of.get(n, b.cls), q].append((x, 1.0))
             if data.sig_unit(b):                             # issue 279: a must signal never leaves narrow
@@ -4467,6 +4633,7 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
                     M.ub[entry[n, q]] = 0.0
                 xw = M.var(integer=True)
                 wentry[n, q] = xw
+                came[xw] = came[entry[n, q]]
                 row.append((xw, 1.0))
                 src[wide_key(b), q].append((xw, 1.0))
             if force_wide == n:
@@ -4520,13 +4687,13 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         for key, terms in U["src"].items():
             src[key] += terms
         f, sk, _ = _flows(M, B, L, classes + ukeys + wkeys, src, cap, w, specs={**specs, **{k: B.classes[k[1]] for k in ukeys}, **wspec},
-                          weight={**{k: unit_tracks(B, k) for k in ukeys}, **wwt}, use=U["use"])
+                          weight={**{k: unit_tracks(B, k) for k in ukeys}, **wwt}, use=U["use"], came=came, units=U)
     elif wkeys:
         ukeys = []
-        f, sk, _ = _flows(M, B, L, classes + wkeys, src, cap, w, specs={**specs, **wspec}, weight=wwt)
+        f, sk, _ = _flows(M, B, L, classes + wkeys, src, cap, w, specs={**specs, **wspec}, weight=wwt, came=came)
     else:
         ukeys = []
-        f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs)
+        f, sk, _ = _flows(M, B, L, classes, src, cap, w, specs=specs, came=came)
     for i in range(n0, len(M.lb)):
         M.integ[i] = 1
     _keep_out(M, B, L, f, src, off, (U or {}).get("at"))
