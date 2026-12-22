@@ -395,23 +395,10 @@ in level 3): the back-off's count, once proven with every low-priority ball out,
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
 (`B._plane_moved`) beside their own room (issue 275: level 3's own strict count asks no such solve, its own moved vias are
 the list: there the solve's root never ended within the time safety, 361-376 s each in J8, J10, J12, nothing found); a batch short of the count's number is solved again with every plane via free
-(said in the trace, `B._plane_full`). Issue 263, the constraint: a plane via the key frees (not those of the narrow
-room: `_low_room`, `_pair_room`, `_need_room`, `_low_more`) takes no site the high-priority level's pair units keep
-free: `assign` records with the key what each pair it leaves as a unit takes (`_unit_keep`, info `unit_keep`: its
-lone ways' and unit flow's strips and nodes; on an inner layer the strips' flank sites, the midpoints standing in,
-an empty position's site on a node, a line site that closes a strip; on the pad layer the nodes, the stand-ins, and a
-dog-bone to an empty position or midpoint that crosses a kept strip or node), and level 3's batches, its strict count
-and the back-off's counts (with level 1's record, `levels = "three"`) close those sites to such a via (`_unit_ban`,
-fixed `unit_ban`; a site that held a via in the result the moves start from stays open). Why: the level's model counts
-a unit on strips with a hard row, but a way that turns back within a cell or crosses a track is found only by the
-paths afterwards (`product.unit_faults`, `block` / `ban`); a moved via could leave the unit only such a way (fanout_pairs
-`move263`: B4's via onto W's way north, W split for "room"). Issue 270: a plane via that stands on a corner site of a low-priority ball is narrow room
-too (level 3's corner freedom, `_low_more`'s vias) and is exempt from the ban in level 3's strict count, its batches
-and both fall-backs (`_unit_ban` "exempt"; the back-off's counts keep the ban: their high-priority result is not the
-record's); where the ban is lifted the record's coupled units are hard units of that solve (`_unit_hold`,
-`B._unit_coupled`; batch 1 and the fall-backs hold them already). J11: B5's GND via on C5's corner had to move onto
-DDR_CK's kept pad node [4, 1]; with the exemption the strict count proves 251 / 251 and the paths lay DDR_CK as a unit
-(K361). `PLANE_NEED_LIST` (model constant, True): without the
+(said in the trace, `B._plane_full`). Issue 263's constraint (a freed plane
+via kept off the sites the high-priority pair units take: `_unit_ban`, and issue 270's exemption from it) went with issue
+299: those pairs are laid and frozen in level 1, every model holds their tracks, strips and bends as constants, and level 2
+has no pair unit left it could protect. `PLANE_NEED_LIST` (model constant, True): without the
 back-off's list (no parts, or no all-out count) level 3 and its own strict count move no plane via; False: every plane
 via free there (both measured, issue 263). A pair split for "room", "join" or "far" after level 3 moved plane vias is
 not called impossible in the report: the moved vias nearest it are named (`product.pair_moved`, record `moved` /

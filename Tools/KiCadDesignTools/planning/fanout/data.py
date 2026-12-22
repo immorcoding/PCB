@@ -57,9 +57,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # starts with the plane vias that count moved (the fewest, a second solve with
                                      # the count held; issue 275: not in level 3's own strict count, whose list is
                                      # the vias it moved) and takes every plane via free only when it falls short of the
-                                     # count's number (said in the trace). Issue 263: a via the key frees takes no
-                                     # site the high-priority level's pair units keep free (model._unit_ban); without
-                                     # the back-off's list level 3 moves none (model.PLANE_NEED_LIST). Absent: as before
+                                     # count's number (said in the trace). Without the back-off's list level 3 moves
+                                     # none (issue 263, model.PLANE_NEED_LIST). Absent: as before
     lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
                                      # assignment (every ball it gets out, every best-effort lane released; the
                                      # back-off's strict count when the high-priority result and parts are the same,
@@ -983,7 +982,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
 GONE = {
     # [solve] (issue 259 batch 1a)
     ("solve", "levels"): "the three levels are the only way (issue 243)",
-    ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\"; issue 243)",
+    ("solve", "level1"): "level 1's signals are laid and frozen: site, layer and track (issue 299)",
     ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\"; issue 246, K340)",
     ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\"; "
                                  "issue 241)",

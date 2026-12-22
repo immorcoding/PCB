@@ -1,0 +1,371 @@
+"""The hand-made states of tests/fanout_frozen (issue 299, the review of PR #306): one rule each between level 1's frozen
+signals and a model after it, run in the solver's Python on tiny arrays. argv[1]: an empty folder. Prints one JSON line
+{case: {"said": text, "bad": [what is wrong]}}; check.py's docstring says what each case asks."""
+import collections, json, os, sys, types
+
+from Tools.KiCadDesignTools.planning.fanout import data, lanes, model
+from Tools.KiCadDesignTools.tests.fanout_caps import syn
+from Tools.KiCadDesignTools.tests.fanout_width import check as width
+
+HEAD = '[solve]\ntime = 10\n%s[bga.U1]\nlayers = %s\noutward = false\n'
+PAIR = syn.BOARD + '[[pairs.group]]\nname = "d"\nbases = ["D"]\n'
+LIMIT = 10.0
+
+
+def low(*nets):
+    return "[bga.U1.low]\nnets = [%s]\n" % ", ".join('"%s"' % n for n in nets)
+
+
+def group(nets, layers, sides):
+    return '[[group]]\nname = "all"\nbga = "U1"\nnets = %s\nlayers = %s\nsides = %s\n' % tuple(json.dumps(x) for x in (nets, layers, sides))
+
+
+def load(root, name, rows, text, board=syn.BOARD, wide=False):
+    d = width.folder(root, name, rows, text, board=board) if wide else syn.folder(root, name, rows, text, {}, board)
+    P = data.load(d)
+    B = P.bgas["U1"]
+    B.cap_fix = B.cap_cands = B._small = B._frozen = None
+    B._cell_lim, B._via_need, B._path_ban = {}, set(), []
+    B._lows = B._low_names = [b.name for b in B.balls.values() if b.kind == "low"]
+    return P, B, {b.net: b.name for b in B.balls.values() if b.net}
+
+
+def kinds(B, kind):
+    for n in B._lows:
+        B.balls[n].kind = kind
+
+
+def frozen(B, balls, **kw):
+    """A frozen record by hand: balls {ball: (site, layer, nodes)}."""
+    F = {"balls": {}, "flow": {}, "load": {}, "who": {}, "pad_nodes": set(), "lone": {}, "vias": {}, "closed": set(), "bend": set(),
+         "units": {}, "side": {}, "lost": [], "crossings": [], "crossed": [], "split_why": {}, "undrawn": [], "left": {}}
+    for n, (site, L, nodes) in balls.items():
+        F["balls"][n] = {"site": site, "layer": L, "nodes": nodes, "k": 1}
+        if site is not None:
+            F["vias"][site] = B.balls[n].net
+        if nodes:
+            f = F["flow"].setdefault(L, {"use": {}, "start": {}, "end": {}})
+            f["start"][nodes[0]] = f["start"].get(nodes[0], 0) + 1
+            f["end"][nodes[-1]] = f["end"].get(nodes[-1], 0) + 1
+            for a, b in zip(nodes, nodes[1:]):
+                f["use"][a, b] = f["use"].get((a, b), 0) + 1
+                e = (min(a, b), max(a, b))
+                F["load"].setdefault(L, {})[e] = F["load"].get(L, {}).get(e, 0) + 1
+                F["who"].setdefault(L, {}).setdefault(e, []).append(n)
+            if L == B.pad_layer:
+                F["pad_nodes"] |= set(nodes)
+    F.update(kw)
+    return F
+
+
+def freeze(P, B, one):
+    """Level 1 as solved and frozen, the low-priority balls low again after it."""
+    kinds(B, "nc")
+    raw1, rec1 = model._level_one(P, B, "never", LIMIT, False)
+    model._freeze(P, B, raw1, rec1, one)
+    kinds(B, "low")
+    return raw1
+
+
+# ---------------------------------------------------------------------------------------------------- the cases
+def must(root, bad):
+    said = []
+    for name, rows, want in (("one", "A Q1 Q2\nB X Q3\nC Q4 Q5\n", 4), ("two", "A Q1 Q2\nB X X\nC Q3 Q4\n", 2)):
+        nets = ["Q%d" % i for i in range(1, 6)]
+        P, B, at = load(root, "must_" + name, rows, HEAD % ("", '["L4"]') + '[[bga.U1.width]]\nnets = ["X"]\nwidth = 0.254\nmust = true\n' +
+                        group(["X", "Q*"], ["L4"], ["N"]) + low(*nets), wide=True)
+        xs = [n for n, b in B.balls.items() if b.net == "X"]
+        raw1 = freeze(P, B, xs)
+        r, i = model.assign(P, B, 1, set(), LIMIT, True, None, {"balls": {n: raw1.get(n) for n in xs}, "ties": [], "coupled": []})
+        out = None if r is None else sum(1 for n in B._lows if (r.get(n) or {}).get("layer"))
+        said.append("%s X: %s of %d low-priority balls out" % (name, out, len(B._lows)))
+        if out != want:
+            bad.append("%s must signal(s): %s low-priority balls out (want %d), status %s" % (name, out, want, i.get("status")))
+    return "; ".join(said)
+
+
+def shut_in(root):
+    """Q1 on the pad layer inside the lone way of a frozen pair, Q2 free."""
+    P, B, at = load(root, "shut%d" % len(os.listdir(root)), "A - - - - -\nB - Q1 - Q2 -\nC - - - - -\nD D_P D_N - - -\n",
+                    HEAD % ("", '["L1", "L4"]') + low("Q1", "Q2"), board=PAIR)
+    p, n = B.pairs[0]
+    pad = B.pad_layer
+    B._frozen = frozen(B, {p: (None, pad, None), n: (None, pad, None)}, lone={pad: {tuple(c) for c in B.balls[at["Q1"]].corners()}})
+    B._frozen["flow"][pad] = {"use": {}, "start": {}, "end": {}}
+    return P, B, at, {x: {"site": None, "layer": pad} for x in (at["Q1"], at["Q2"], p, n)}
+
+
+def crossers(root, bad):
+    P, B, at, raw = shut_in(root)
+    kinds(B, "nc")
+    got = model._pad_crossers(P, B, raw, [])
+    if got != [at["Q1"]]:
+        bad.append("inside a frozen pair's lone way: %s (want %s)" % (got, [at["Q1"]]))
+    # behind a frozen single track from rim to rim, its own side beyond it: out in the count's flows, never laid out
+    P, B, at = load(root, "behind", "A S1 - - - -\nB - - - - -\nC - - Q1 - -\nD - - - - -\n",
+                    HEAD % ("", '["L1", "L4"]') + group(["Q1"], ["L1", "L4"], ["N"]) + low("Q1"))
+    pad = B.pad_layer
+    B._frozen = frozen(B, {at["S1"]: (None, pad, [(c, 1) for c in range(0, B.ncol + 1)])})
+    raw = {at["S1"]: {"site": None, "layer": pad}, at["Q1"]: {"site": None, "layer": pad}}
+    r, _ = model.assign(P, B, 1, set(), LIMIT, True, None, {"balls": {at["S1"]: raw[at["S1"]], at["Q1"]: raw[at["Q1"]]}, "ties": [], "coupled": [], "pre": True})
+    kinds(B, "nc")
+    got2 = model._pad_crossers(P, B, raw, [])
+    if r is None:
+        bad.append("behind a frozen track: the count before the parts does not have it out, the case asks nothing")
+    if got2 != [at["Q1"]]:
+        bad.append("behind a frozen track: %s (want %s)" % (got2, [at["Q1"]]))
+    return "in a lone way %s, behind a track %s" % (got, got2)
+
+
+def need(root, bad):
+    P, B, at, raw = shut_in(root)
+    kinds(B, "nc")
+    P.solve["unknown"] = "go"
+    try:
+        got = model._need_sites(P, B, 1, LIMIT, set(), None, raw, [], [at["Q2"]])
+    except data.FanError as e:
+        bad.append("a question stopped the step: %s" % str(e)[:200])
+        return ""
+    if got != {}:
+        bad.append("an answer although Q1 cannot be held: %s" % got)
+    return "no solution, no stop"
+
+
+def closed(root, bad):
+    P, B, at = load(root, "closed", "A - - - -\nB - S1 - -\nC - - - -\n", HEAD % ("", '["L4"]'))
+    s1 = at["S1"]
+    raw1 = freeze(P, B, [s1])
+    site = B._frozen["balls"][s1]["site"]
+    B.cap_fix = {"must": set(), "closed": {site: frozenset({"GND"})}, "layer": "L6", "blocked": set(), "over": {}, "by": {site: ["C7"]}}
+    said = []
+    for name, fixed in (("level 2", None), ("level 3", {"balls": {s1: raw1[s1]}, "ties": [], "coupled": []})):
+        r, i = model.assign(P, B, 1, set(), LIMIT, True, None, fixed)
+        text = i.get("clash") or ""
+        if r is not None or not all(x in text for x in (s1, "C7", str(list(site)))):
+            bad.append("%s: status %s, clash %r (want none, naming %s, C7 and %s)" % (name, i.get("status"), text, s1, list(site)))
+        said.append(text)
+    return said[0]
+
+
+def track(root, bad):
+    P, B, at = load(root, "track", "A - - - -\nB - VT - -\nC - - - -\n", HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\n')
+    vt = at["VT"]
+    B._frozen = frozen(B, {vt: (None, None, None)})
+    placed, _ = model.place(P, B, 1, LIMIT)
+    r, i = model.assign(P, B, 1, set(placed), LIMIT, True, None)
+    if placed or r is None:
+        bad.append("a ball level 1 left: placed %s, then the count: status %s, %s" % (placed, i.get("status"), i.get("clash")))
+    return "a ball level 1 left stays left"
+
+
+def only(B, L, edges):
+    """Every strip of layer L shut but `edges`."""
+    keep = {(min(e), max(e)) for e in edges}
+    B.block_edges = dict(getattr(B, "block_edges", None) or {}, **{L: {e for e in B.edges(L) if (min(e), max(e)) not in keep}})
+
+
+def light(root, bad):
+    # S1 and the supply track VT, one way out for one track; VT's way to it is the shorter one
+    P, B, at = load(root, "light", "A - - - - -\nB - VT - S1 -\nC - - - - -\n",
+                    HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n' + group(["S1", "VT"], ["L4"], ["N"]))
+    L, vt, s1 = "L4", at["VT"], at["S1"]
+    raw = {vt: {"site": [2, 1], "layer": L}, s1: {"site": [4, 1], "layer": L}}
+    only(B, L, [((1, 0), (1, -1)), ((1, 0), (2, 0)), ((2, 0), (3, 0))])
+    B.in_caps = {k: [1, 1, 1] for k in B.in_caps}
+    model._freeze(P, B, raw, {}, [s1])
+    if B._frozen["lost"]:
+        bad.append("the signal is lost to a supply track that is thrown away: lost %s" % B._frozen["lost"])
+    # nothing open at all: said, with the ball's name
+    B._frozen = None
+    only(B, L, [])
+    model._freeze(P, B, raw, {}, [s1])
+    text = " ".join(model._frozen_said(B)) if hasattr(model, "_frozen_said") else ""
+    if B._frozen["lost"] != [s1] or "%s (S1)" % s1 not in text:
+        bad.append("a lost signal is not said: %s, %r" % (B._frozen["lost"], text))
+    B._frozen.update(lost=[], crossings=[{"layer": L, "node": [1, 0], "balls": sorted([s1, vt])}], undrawn=[{"layer": L, "node": [2, 0], "balls": [s1]}])
+    more = " ".join(model._frozen_said(B)) if hasattr(model, "_frozen_said") else ""
+    if not all(x in more for x in ("cross", "[1, 0]", "cannot be drawn", "[2, 0]")):
+        bad.append("a crossing and a cell not said: %r" % more)
+    return text
+
+
+def jam(root, bad):
+    P, B, at = load(root, "jam", "A - - - -\nB - S1 - -\nC - - - -\n", HEAD % ("", '["L4"]'))
+    s1, L = at["S1"], "L4"
+    freeze(P, B, [s1])
+    r_ = B._frozen["balls"][s1]
+    q = r_["nodes"][0]
+    keep, got = model.check_held, {}
+
+    def spy(M, B_, named):
+        got["M"] = M
+        return keep(M, B_, named)
+    model.check_held = spy
+    try:
+        model._route_layer(P, B, L, [], {r_["site"]}, dict(P.cost), [], jam={q: 0}, check=True)
+    finally:
+        model.check_held = keep
+    M = got["M"]
+    price = {i for i, u in enumerate(M.ub) if u == model.INF and M.obj[i] >= model.JAM_COST}
+    row = next((r for r, c in zip(M.rows, M.cols) if c in price), None)
+    paths = None if row is None else sum(k * M.lb[c] for r, c, k in zip(M.rows, M.cols, M.vals) if r == row and c not in price)
+    B._cell_lim = {L: {q: 0}}
+    M2 = model.Lp(P, "count")
+    src = collections.defaultdict(list)
+    f, _, _ = model._flows(M2, B, L, [], src, lambda a, b: (3, []), dict(P.cost))
+    n0 = len(M2.lo)
+    model._cell_rows(M2, B, L, f, src, {}, [])
+    count = sum(k * M2.lb[c] for r, c, k in zip(M2.rows, M2.cols, M2.vals) if r == n0)
+    if paths != 1.0 or count != 1.0:
+        bad.append("one frozen track starts in the cell: the paths step counts %s, the count %s" % (paths, count))
+    return "a frozen start counts 1 in both rows"
+
+
+def strips(root, bad):
+    said = []
+    for kind, more in (("via", ""), ("tie", "join_tie = true\n")):
+        P, B, at = load(root, "strips_" + kind, "A - - - - -\nB VA - - - -\nC VA - - - -\nD - - S1 - -\n",
+                        HEAD % ('small_first = "lanes"\n' + more, '["L1", "L4"]') +
+                        '[[bga.U1.track]]\nballs = ["B1", "C1"]\nlayers = ["L4"]\nwidth = 0.2\nmust = true\njoin = "via"\n')
+        free = lanes.Planner(P, B)
+        if kind == "tie":
+            free.tie_mode = "only"
+        g = next(g for g in free.groups if len(g["balls"]) == 2)
+        opts = [o for o in free._options(free.fresh(), g) if o["kind"] == kind]
+        if not opts:
+            bad.append("%s: no such join without a frozen track, the case asks nothing" % kind)
+            continue
+        e = tuple(map(tuple, opts[0]["strip"] if kind == "via" else opts[0]["tie"]))
+        L = opts[0]["layer"] if kind == "via" else B.pad_layer
+        B._frozen = frozen(B, {at["S1"]: (None, None, None)}, load={L: {(min(e), max(e)): 1}})
+        pl = lanes.Planner(P, B)
+        if kind == "tie":
+            pl.tie_mode = "only"
+        hit = [o for o in pl._options(pl.fresh(), g) if o["kind"] == kind and o["layer"] == opts[0]["layer"]
+               and tuple(map(tuple, o["strip"] if kind == "via" else o["tie"])) == e]
+        if hit:
+            bad.append("%s: %d joins offered through a frozen track's strip %s" % (kind, len(hit), e))
+        said.append("%s: %d ways of the join before, none through the frozen strip" % (kind, len(opts)))
+    return "; ".join(said)
+
+
+def conflict(root, bad):
+    """_caps_loop with every solve replaced: a count that found nothing in its time starts no search."""
+    names = ("assign", "cap_fix", "cap_refs", "_alone", "now")
+    keep = {k: getattr(model, k) for k in names}
+    calls, clock = [], [0.0]
+
+    def run(status):
+        del calls[:]
+        clock[0] = 0.0
+        chosen = list(range(30))
+
+        def assign(*a, **k):
+            calls.append(1)
+            clock[0] += 60.0
+            return None, {"status": status, "message": "test", "seconds": 60.0}
+        P = types.SimpleNamespace(caps={"rounds": 1}, solve={"cap_time": 60, "lanes": "must", "time": 60}, share={"mode": "never"})
+        B = types.SimpleNamespace(ref="U1", cap_fix=None, pairs=[], balls={}, _small=None, _lane_record=None)
+        C = types.SimpleNamespace(cands=[{"type": 0, "cost": 0.0, "centre": (0.0, 0.0)} for _ in chosen], types=[{"weight": 1.0, "cands": chosen}])
+        model.assign, model.cap_fix, model.cap_refs = assign, (lambda C_, ch: {}), (lambda C_, ch: {})
+        model._alone, model.now = (lambda *a: {}), (lambda P_: clock[0])
+        try:
+            model._caps_loop(P, B, 1, 60.0, C, {}, {}, [], {}, {"out": 0, "status": 0, "seconds": 0.0}, 0.0, set(), [], set(), None, None, {},
+                             {}, {}, None, chosen, set(), {}, {"count": None, "proven": False}, None, [])
+        except data.FanError:
+            pass
+        finally:
+            for k, v in keep.items():
+                setattr(model, k, v)
+        return len(calls)
+    at_limit, proven = run(1), run(2)
+    if at_limit > 5:
+        bad.append("a count at its time limit started a search of %d counts" % at_limit)
+    if proven > 10:
+        bad.append("the search over 30 parts asked %d counts of 60 s, past any budget" % proven)
+    return "at the time limit %d counts, no solution %d (budget)" % (at_limit, proven)
+
+
+def second(root, bad):
+    P, B, at = load(root, "second", "A - - - -\nB - S1 - -\nC - - - -\n", HEAD % ("", '["L4"]'))
+    keep, asked = model._milp, []
+
+    def wrong(obj, a, lo, hi, integ, lb, ub, options):       # a presolve that calls every model infeasible (K285)
+        asked.append(options.get("presolve", True))
+        if options.get("presolve", True):
+            return None, None, None, 2, "The problem is infeasible. (test)", 0
+        return keep(obj, a, lo, hi, integ, lb, ub, options)
+    model._milp = wrong
+    try:
+        r, i = model._count_proven(P, B, 1, set(), LIMIT, None, None, "the count")
+    except data.FanError as e:
+        r, i = None, {"message": str(e)[:160]}
+    finally:
+        model._milp = keep
+        data.SAME_SOLVES.clear()
+    if not (r or {}).get(at["S1"], {}).get("layer") or asked != [True, False]:
+        bad.append("a wrong \"infeasible\" of the presolve: %s, %s, presolve asked %s" % (r, (i or {}).get("message"), asked))
+    return "a wrong \"infeasible\" is asked again without presolve and its solution used"
+
+
+def why(root, bad):
+    P, B, at = load(root, "why", "A - - - - -\nB - D_P D_N - -\nC - - - - -\n", HEAD % ("", '["L4"]'), board=PAIR)
+    p, n = B.pairs[0]
+    B._frozen = frozen(B, {p: ((2, 1), "L4", [(2, 0), (2, -1)]), n: ((3, 1), "L4", [(3, 0), (3, -1)])},
+                       split_why={p: {"why": "ball", "balls": ["Z9"], "delta": None}}, crossed=[[p, n]])
+    got = model.route(P, B, {x: {"site": list(r["site"]), "layer": "L4"} for x, r in B._frozen["balls"].items()})
+    if (model.route.why.get(p) or {}).get("why") != "ball" or [p, n] not in got[7]:
+        bad.append("a frozen pair's reason is lost: %s, crossed %s" % (model.route.why, got[7]))
+    return "a frozen pair's reason stays"
+
+
+def creep(root, bad):
+    B = types.SimpleNamespace(balls={}, cap_fix=None, _frozen=None)
+    M = model.Lp()
+    a, b = M.var(), M.var()
+    M.con([(a, 1.0), (b, -1.0)], -model.INF, -2e-6)          # a <= b - 2e-6, b <= a: bounds that creep, 500000 steps
+    M.con([(b, 1.0), (a, -1.0)], -model.INF, 0.0)
+    if not getattr(model, "CHECK_VISITS", None):
+        bad.append("no limit on the row visits")
+        return ""
+    if model.check_held(M, B, {}) is not None:
+        bad.append("a finding past the limit")
+    return "bounds that creep: given up after %d visits a row" % model.CHECK_VISITS
+
+
+def nothing(root, bad):
+    P, B, at = load(root, "nothing", "A GND GND Q1\nB GND Q2 GND\nC Q3 GND GND\n",
+                    HEAD % ("", '["L1", "L4"]') + low("Q1", "Q2", "Q3"))
+    seen, keep = [], model.Lp.solve
+
+    def spy(self, *a, **k):
+        seen.append(self.cls)
+        return keep(self, *a, **k)
+    model.Lp.solve = spy
+    try:
+        out = model.solve_bga(P, B, "never", LIMIT, False)
+    finally:
+        model.Lp.solve = keep
+    if "frozen" in out or "l1.cost" in seen or B._frozen is not None:
+        bad.append("no signal in level 1: frozen %s, solves %s" % ("frozen" in out, seen))
+    return "no signal: level 1 the count alone, nothing frozen, low-priority %d of %d out" % (out["low"]["out"], out["low"]["of"])
+
+
+CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, creep, nothing)
+
+
+def main():
+    model.HARD_MIN = 1e9                                     # (tiny models: solved in this process)
+    out = {}
+    for f in CASES:
+        bad, said = [], ""
+        try:
+            said = f(sys.argv[1], bad)
+        except Exception as e:
+            bad.append("%s: %s" % (type(e).__name__, str(e)[:300]))
+        out[f.__name__] = {"said": said, "bad": bad}
+    print(json.dumps(out))
+
+
+if __name__ == "__main__":
+    main()

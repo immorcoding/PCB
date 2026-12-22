@@ -906,7 +906,7 @@ def synthetic186b(root, bad):
         if name == "local1" and (K["totals"]["placed"] != 1 or culprits):
             bad.append("%s: placed %d, rounds %s (want placed, no culprit round)" % (name, K["totals"]["placed"], K["rounds"]))
         if name == "localgone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {}) or culprits):
-            bad.append("%s: %s, rounds %s (want not placed, room naming SX's via, no culprit round)" % (name, K["not"], K["rounds"]))
+            bad.append("%s: %s, rounds %s (want not placed, site, C3 in the way, no culprit round)" % (name, K["not"], K["rounds"]))
         if name == "localpin" and (K["totals"]["placed"] != 1 or culprits):
             bad.append("localpin: placed %d, culprit rounds %d (want placed, no round)" % (K["totals"]["placed"], len(culprits)))
         if name == "localpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {})):

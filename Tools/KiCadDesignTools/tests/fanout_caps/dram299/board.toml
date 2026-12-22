@@ -2,7 +2,7 @@
 # ground balls interleaved, no low-priority balls, no [[plane]] entry) with nine back-side parts: the RK3568 core
 # board's DRAM B (branch probe/rk3568-tools, ad0f68d) cut out and renamed U1, its parts C16..C24 renamed C1..C9.
 [board]
-name = "dram294"
+name = "dram299"
 
 [layers]
 roles = ["signal", "ground", "power", "signal", "ground", "signal"]

@@ -415,6 +415,8 @@ class Planner:
                         o["skip"] = tuple(data.join_side(B, sl, sj))
                         if o["strip"] in S.strips[L] or o["strip"] in S.edges[L]:
                             continue
+                        if self._frozen_in(L, o["strip"]):   # issue 299: the join would fill a frozen track's strip
+                            continue
                         # the join track passes beside these empty positions: no via there
                         o["beside"] = tuple((q[0], q[1], 0) for q in o["strip"] if (q[0], q[1], 0) in S.universe)
                         if any(s_ in S.occupied for s_ in o["beside"]):
@@ -431,6 +433,11 @@ class Planner:
                 out.append({"lead": n, "joiner": None, "kind": None, "sites": [s], "layer": L, "strip": None, "skip": ()})
         return out
 
+    def _frozen_in(self, L, e):
+        """Issue 299: a track of level 1's frozen signals runs in the strip e of layer L."""
+        ld = ((getattr(self.B, "_frozen", None) or {}).get("load") or {}).get(L) or {}
+        return (min(map(tuple, e)), max(map(tuple, e))) in ld
+
     def _tie_options(self, S, g, site_ok, lay, only, mode):
         """Issue 252, [solve] join_tie: the group's two balls each on a via of its own (corner sites), tied on the pad
         layer by a track from pad to pad (data.tie_joins), the lane from the lead's via; the tie's side sites that are
@@ -438,6 +445,8 @@ class Planner:
         (`tie_joiner`: that ball the joiner)."""
         B, out = self.B, []
         p, q, e, sides = g["tie"]
+        if self._frozen_in(B.pad_layer, e):                  # issue 299: a frozen pad-layer track runs through the tie's strip
+            return out
         want_j = getattr(self, "tie_joiner", None)
         for lead, joiner in ((p, q), (q, p)):
             if want_j is not None and joiner != want_j:
@@ -531,7 +540,6 @@ class Planner:
                 need = (es,)                                 # already: that lane may be released)
             return (c, need)
 
-        fz_ld = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(L) or {}      # issue 299
         heap, best, parent = [], {}, {}
         first = B.feed(L, o["sites"][0])
         d0 = math.hypot(B.px, B.py) / 2 if len(o["sites"][0]) == 2 else 0.0
@@ -608,7 +616,7 @@ class Planner:
                             continue
                         if par in strips or par in S.edges[L] or par[0] in used or par[1] in used:
                             continue
-                        if par in fz_ld:                     # issue 299: a frozen track runs in it
+                        if self._frozen_in(L, par):          # issue 299: a frozen track runs in it
                             continue
                         ways.append((c_free(s_), fl.index(s_), (s_,), par))
                 for wc, sd, need, par in ways:

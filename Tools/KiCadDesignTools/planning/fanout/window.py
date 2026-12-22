@@ -382,7 +382,8 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         elif B.tie_keep:
             for s in k:
                 tie_off[tuple(s)].add(B.balls[p].net)
-    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
+    FZ = getattr(B, "_frozen", None) or {"bend": (), "lone": {}}     # issue 299: no via more beside a bend of level 1's
+    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix)) | set(FZ["bend"])     # tracks
     pblocks = sorted((getattr(B, "pad_blocks", None) or {}).items())
     must_v = {(tuple(k[0]), k[1]) for k in cfx["must"]}
 
@@ -635,11 +636,13 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
     # ---- the flows of the window's layers
     lays = sorted({L for n in small_set + free_low for L in lay_of(n) if L != pad} | {paths[n][0] for n in path_free}
                   | {L for n in pair_of for L in B.balls[n].layers if L != pad} | {sfix["balls"][n]["layer"] for n in must_free}
-                  | {L for _, L, _, _ in pass_set})
+                  | {L for _, L, _, _ in pass_set}           # issue 299: a layer with frozen tracks alone in the box: its
+                  | {L for n, (L, nd) in paths.items() if n in fzb and L != pad and any(inbox(q) for q in nd)})     # strips
     freed_nodes = collections.defaultdict(set)
     for n in must_free:
         freed_nodes[sfix["balls"][n]["layer"]] |= {tuple(q) for q in sfix["balls"][n]["nodes"]}
     pf_set = set(path_free)
+    lays_fz = {L for n, (L, _) in paths.items() if n in fzb}
     k_of = lambda n: B._frozen["balls"][n]["k"] if n in fzb else 1     # issue 299: a frozen must signal's k tracks
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     fthrough = collections.defaultdict(collections.Counter)
@@ -829,8 +832,8 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         extra = []
         for e in edges:
             terms = rows_of.get((L, e), [])
-            if not terms:
-                continue
+            if not terms and not (e in fuse[L] and L in lays_fz):     # (issue 299: a strip of frozen tracks alone counts too:
+                continue                                     # the vias beside it move)
             fl, width = B.flank(L, *e)
             caps = B.caps(L, width)
             vq = model.flank_vias(B, L, e, v)
@@ -1127,6 +1130,13 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
             others = [(c, k) for c, k in arrive_o.get((L, q), []) + arrive_s.get((L, q), []) if c != kpair[pq]]
             if others:
                 M.con(others + [(kpair[pq], BIG)], -INF, BIG)
+    tag[0] = 'frozen_lone'                                   # issue 299: no track that moves arrives on a frozen pair's
+    for L in lays:                                           # lone way (model._keep_out, as every other model has it)
+        for q in sorted(map(tuple, FZ["lone"].get(L, ()))):
+            terms = arrive_o.get((L, q), []) + arrive_s.get((L, q), [])
+            if inbox(q) and terms:
+                M.con(terms, -INF, 0.0)
+    tag[0] = 'pairblock'
     for (pq, a1, a2, f, L), var in uv.items():               # a pair laid again: its starting point is its own
         others = [(c, k) for c, k in arrive_o.get((L, f), []) + arrive_s.get((L, f), []) if c != var]
         if others:
