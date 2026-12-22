@@ -17,6 +17,7 @@ what has another digest now, with the step's own variables. An attribute added t
     paths        an object of the program (a ball, a candidate, a region) is stored as the way to it from B, P or C and
                  looked up in the data as they are now; a plain list or dict of the loaded data that a stored value
                  refers to as well (by its value and its path: the current one when it is equal, else the value)
+    left out     CACHES: module data that change no result
     refused      anything else, named by its path: the stage is not saved, the solve goes on, the run says so (RUN["bad"])
 What is read (`enter`): the data are loaded and the start code of the solve has run, then the difference is put on top;
 the candidates are built by the code and the data as they are now, after what does not depend on them. So everything
@@ -43,6 +44,9 @@ RESUMED = "resumed"                                          # the sub-folder of
 PACKAGE = "Tools.KiCadDesignTools.planning.fanout"
 MODULES = ("data", "caps", "lanes", "parts", "neck", "fill", "outline", "highs", "product", "geometry", "repair", "window", "model")
 SKIP = ("stages", "progress")                                # modules without a state of a solve
+CACHES = ("SAME_SOLVES",)                                    # module data that only save time (issue 311: the answers of solves
+                                                             # already made, up to 256 MB): not stored, a run from a state
+                                                             # starts with none and gets the same answers
 LONG = 120                                                   # characters of a value kept in the header (else its hash)
 
 # the worker's run: dir, from {ref: stage}, state ("" | RESUMED), accept, run options, main (the worker's module), base
@@ -254,7 +258,7 @@ def _globals_of(m):
     """{name: value} of a module's data, {function name: its attributes}."""
     g, f = {}, {}
     for k, v in vars(m).items():
-        if k.startswith("__"):
+        if k.startswith("__") or k in CACHES:
             continue
         if isinstance(v, types.FunctionType):
             if v.__module__ == m.__name__:
