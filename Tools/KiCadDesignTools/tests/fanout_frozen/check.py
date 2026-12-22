@@ -19,7 +19,8 @@ the solves through core.heavy).
          that stopped the step, or something left unsaid:
          must      one must signal X (k = 2), then two, frozen in a narrow array: X takes k tracks once in a count (it was
                    counted twice: 2 low-priority balls out, not 4; with two X no solution at all)
-         crossers  model._pad_crossers finds a ball inside a frozen pair's lone way, and one behind a frozen track
+         crossers  model._pad_crossers finds a ball inside a frozen pair's lone way; one behind a frozen track is no longer
+                   its business: the count before the parts takes it down a via by itself (the side rule)
          need      model._need_sites on a state its stricter model cannot hold: no answer, no stop
          closed    a part closes a frozen via's site: the count says so in levels 2 and 3, naming ball, part and site
          track     a [[track]] ball level 1 left without a via gets none from the placing model either

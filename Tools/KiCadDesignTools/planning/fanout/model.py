@@ -232,8 +232,8 @@ model.
 Issue 299, the frozen signals: `_freeze` lays level 1's signals as the product will and keeps their sites, layers and
 points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has their tracks as one more flow key
 per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows holds them by itself; what no
-row holds has one of its own: no other track on a frozen pair's lone way (`_keep_out`), no via more beside their bends
-("bend"). The placing model has no flows and holds them as obstacles (`_frozen_rows`), the parts' candidates are made
+row holds has one of its own: no other track changes sides of one (`_sides`), none on a frozen pair's lone way
+(`_keep_out`), no via more beside their bends ("bend"). The placing model has no flows and holds them as obstacles (`_frozen_rows`), the parts' candidates are made
 round them (`frozen_hit`), the lanes and the windows leave them alone. `check_held` tests, before each solve, what a model
 takes over from the solves before it against the model's own rows; a finding, or a model without a solution, where a
 result is handed on stops the step (`_handed`).
@@ -4144,8 +4144,9 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
     is one path of its class's pair flow from the node where its two tracks meet, each of which runs alone at most
     B.join steps to there.
     Issue 299: light: balls whose track is dropped before any other one's (_freeze: level 1's supply tracks, which
-    are decided again after it); free: the frozen pairs' lone ways open, a crossing with a frozen track let stand
-    (_pad_crossers' question)."""
+    are decided again after it); free: the frozen pairs' lone ways open (_pad_crossers' question). No track that
+    moves crosses a frozen one (_sides, in the layer's model); one that does all the same closes that point to the
+    movers and is said in the log."""
     w = dict(P.cost)
     if w["length"] <= 0:
         w["length"] = data.COST["length"]                    # a path needs a length cost to be a path
@@ -8239,8 +8240,9 @@ def _pad_crossers(P, B, raw, ties):
     pad layer's paths, the differential pairs laid as units, do not bring out, while without the pairs they do: their
     way out would cross a pair's unit (its lone or its coupled tracks; RK3568 M24 behind the eDP / USB3 pairs of the
     east side, K288). The official boards take such a ball down a via next to it and out on an inner layer. Issue 299:
-    level 1's frozen tracks stand in both; "without the pairs" their pairs' lone ways are open too and a ball may cross
-    a frozen track (route's `free`), as the count before the parts lets it. Only with pairs or frozen tracks on the pad
+    level 1's frozen tracks stand in both; "without the pairs" their pairs' lone ways are open too (route's `free`), as
+    the count before the parts lets it; a ball behind a frozen track is none of these, that count has no way for it on
+    the pad layer (_sides). Only with pairs or frozen tracks on the pad
     layer. -> sorted balls."""
     pad = B.pad_layer
     if not ((getattr(B, "_frozen", None) or {}).get("flow") or {}).get(pad) and not any(

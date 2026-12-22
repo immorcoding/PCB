@@ -101,20 +101,20 @@ def crossers(root, bad):
     got = model._pad_crossers(P, B, raw, [])
     if got != [at["Q1"]]:
         bad.append("inside a frozen pair's lone way: %s (want %s)" % (got, [at["Q1"]]))
-    # behind a frozen single track from rim to rim, its own side beyond it: out in the count's flows, never laid out
+    # behind a frozen single track from rim to rim, its own side beyond it: the count before the parts itself has no way
+    # for it on the pad layer (the side rule; before it the count had one, and only the via need below found the ball)
     P, B, at = load(root, "behind", "A S1 - - - -\nB - - - - -\nC - - Q1 - -\nD - - - - -\n",
                     HEAD % ("", '["L1", "L4"]') + group(["Q1"], ["L1", "L4"], ["N"]) + low("Q1"))
     pad = B.pad_layer
     B._frozen = frozen(B, {at["S1"]: (None, pad, [(c, 1) for c in range(0, B.ncol + 1)])})
-    raw = {at["S1"]: {"site": None, "layer": pad}, at["Q1"]: {"site": None, "layer": pad}}
-    r, _ = model.assign(P, B, 1, set(), LIMIT, True, None, {"balls": {at["S1"]: raw[at["S1"]], at["Q1"]: raw[at["Q1"]]}, "ties": [], "coupled": [], "pre": True})
-    kinds(B, "nc")
-    got2 = model._pad_crossers(P, B, raw, [])
-    if r is None:
-        bad.append("behind a frozen track: the count before the parts does not have it out, the case asks nothing")
-    if got2 != [at["Q1"]]:
-        bad.append("behind a frozen track: %s (want %s)" % (got2, [at["Q1"]]))
-    return "in a lone way %s, behind a track %s" % (got, got2)
+    s1, q1, on = at["S1"], at["Q1"], {"site": None, "layer": pad}
+    count = lambda **held: model.assign(P, B, 1, set(), LIMIT, True, None, {"balls": {s1: on, **held}, "ties": [], "coupled": [], "pre": True})[0]
+    r, r_free = count(**{q1: on}), count()
+    if r is not None:
+        bad.append("behind a frozen track: the count before the parts has %s out on the pad layer" % q1)
+    if ((r_free or {}).get(q1) or {}).get("layer") != "L4":
+        bad.append("behind a frozen track: %s by %s in the count before the parts (want L4)" % (q1, (r_free or {}).get(q1)))
+    return "in a lone way %s, behind a track the count itself takes %s by a via" % (got, q1)
 
 
 def need(root, bad):
