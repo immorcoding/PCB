@@ -1851,6 +1851,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     mine_fz = set()
     for n in sorted(f1, key=lambda n: (len(n), n)):          # issue 243: level 1's vias (in wv: the one-sided channels,
         r = f1[n] or {}                                      # the necks and the parts' closed sites see their net)
+        if frz and B.balls[n].kind == "track":               # (issue 299: a frozen supply track's via is its own a below)
+            continue
         if r.get("site") is not None:                        # round 2 (B): a via at one of its sites, any
             row = []
             for s in B.balls[n].sites:
@@ -1878,8 +1880,14 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             if lfix is not None and b.name in lfix["on_lead"] and b.name not in own_j:
                 continue                                     # issue 211: on its lead's via (the lanes' join)
             row = []
+            fz1 = (f1[b.name] or {}).get("site") if frz and b.name in f1 else None
             for s in b.sites:
+                if fz1 is not None and tuple(s) != tuple(fz1):
+                    continue                                 # issue 299: where level 1 laid it
                 a[b.name, s] = M.var(integer=True, gain=1.0)
+                if fz1 is not None:
+                    M.lb[a[b.name, s]] = 1.0
+                    mine_fz.add(a[b.name, s])
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
                 if b.name in alt_of:                         # issue 229: its via where the chosen layout has it
@@ -3117,7 +3125,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.lb[var] = M.ub[var] = 1.0 if on else 0.0
                 if on:
                     mine_fz.add(var)
-        for (n, s_), var in o.items():
+        for (n, s_), var in list(o.items()) + list(y.items()):     # (y: a supply that leaves as a track, z <= y)
             if n in fzb:
                 on = FZ["balls"][n]["site"] is not None and tuple(s_) == FZ["balls"][n]["site"]
                 M.lb[var] = M.ub[var] = 1.0 if on else 0.0
@@ -4806,6 +4814,12 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
         lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
+        gone_ = [n for n in lost1 if FZ[n]["layer"] or (B.balls[n].kind == "via" and FZ[n]["site"] is not None)]
+        if gone_:                                            # held as constants: only a level without a solution loses them
+            c_ = rec.get("count") or rec.get("assign") or {}
+            raise data.FanError("%s: level 2 has no solution with level 1's %d frozen balls held (%s; %s): the models of the two "
+                                "levels do not hold the same rows (a fault of the tool), or the solve ended at its time limit" % (
+                                    B.ref, len(gone_), "status %s" % c_.get("status"), c_.get("message") or "no message"))
         levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
                             "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
                             "level1_moved": sorted((n for n in one if is_out(raw, n) and (raw1.get(n) or {}).get("site")
@@ -4939,7 +4953,7 @@ def _freeze(P, B, raw1, rec1, one):
     for n_, sd in side_of.items():
         if n_ in one_s:
             fside[n_] = sd
-    B._frozen = {"balls": fb, "load": {L: dict(c) for L, c in load.items()}, "vias": fv, "closed": closed,
+    B._frozen = {"balls": fb, "pad_nodes": set(nodes.get(B.pad_layer, ())), "load": {L: dict(c) for L, c in load.items()}, "vias": fv, "closed": closed,
                  "units": funits, "side": fside, "lost": sorted(n for n in lost if n in one_s),
                  "crossings": [c for c in cross_all if set(c["balls"]) & one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
                  "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}}
@@ -5007,7 +5021,7 @@ def _frozen_rows(M, B, site_terms, mine=frozenset(), ties=None, bones=None):
                 rows += 1
     pad = B.pad_layer
     ld = F["load"].get(pad) or {}
-    on = {q for r in F["balls"].values() if r["layer"] == pad for q in r["nodes"] or ()}
+    on = F["pad_nodes"]
     key = lambda e: (min(tuple(e[0]), tuple(e[1])), max(tuple(e[0]), tuple(e[1])))
     for e, var in (ties or {}).items():
         if (tuple(e[1]) in on) if e[0] == "d" else (key(e) in ld):

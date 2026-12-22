@@ -95,9 +95,17 @@ class Guard:
         self.pinned = {}                                     # small ball -> the site a capacitor holds for its net
         self.cover = {}                                      # a [[plane]] net's ball -> its candidates
         self.ties = collections.defaultdict(list)            # ... -> [(neighbour of its net, the site a diagonal tie passes)]
+        # (issue 299: no tie across a frozen pad-layer track, as the models hold it: model._frozen_rows)
+        fz_ld, fz_on = ((FZ["load"].get(B.pad_layer) or {}), FZ["pad_nodes"]) if FZ else ({}, ())
         for p, q in getattr(B, "tie_cands", ()):
+            if fz_ld:
+                e_ = B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))
+                if (min(e_), max(e_)) in fz_ld:
+                    continue
             self.ties[p].append((q, None)), self.ties[q].append((p, None))
         for p, q, s in getattr(B, "diag_cands", ()):
+            if tuple(s) in fz_on:
+                continue
             self.ties[p].append((q, tuple(s))), self.ties[q].append((p, tuple(s)))
         self.by_site = collections.defaultdict(set)          # site -> the [[plane]] balls whose cover it touches
         lows = set(lows)
@@ -523,6 +531,7 @@ class Planner:
                 need = (es,)                                 # already: that lane may be released)
             return (c, need)
 
+        fz_ld = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(L) or {}      # issue 299
         heap, best, parent = [], {}, {}
         first = B.feed(L, o["sites"][0])
         d0 = math.hypot(B.px, B.py) / 2 if len(o["sites"][0]) == 2 else 0.0
@@ -598,6 +607,8 @@ class Planner:
                         if blocked(s_) or (is_free(other) and not blocked(other)):
                             continue
                         if par in strips or par in S.edges[L] or par[0] in used or par[1] in used:
+                            continue
+                        if par in fz_ld:                     # issue 299: a frozen track runs in it
                             continue
                         ways.append((c_free(s_), fl.index(s_), (s_,), par))
                 for wc, sd, need, par in ways:
