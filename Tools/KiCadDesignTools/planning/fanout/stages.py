@@ -556,7 +556,7 @@ class Reader:
                 o = {"d": dict, "O": collections.OrderedDict, "C": collections.Counter}[t]()
             self.got[i] = o
             for k, x in zip(rest[::2], rest[1::2]):
-                dict.__setitem__(o, self.get(k), self.get(x))
+                o[self.get(k)] = self.get(x)                 # (an OrderedDict keeps its order itself: never past it)
         elif t == "n":
             self.got[i] = np.dtype(rest[0]).type(float(rest[1]) if rest[0][1] == "f" else rest[1])
         elif t == "a":

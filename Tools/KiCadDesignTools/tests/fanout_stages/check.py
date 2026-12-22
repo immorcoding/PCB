@@ -20,6 +20,8 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
            attribute the state lacked would do is seen by the comparison above).
   stop     (case.py) the paths step stops with an error: exit 2, no product, the states of level1, level2, level3 there and
            whole; --from paths with that step in order gives the whole run's product.
+  kinds    every kind of container written and read: type, content, an OrderedDict's order and move_to_end (the parts'
+           settled positions are kept in one).
   sets     sets grown, shrunk and joined at random, written and read: the same iteration order, also after more is added.
   change   a later stage's key ([caps] rounds) changed: level2 goes through, listed old -> new in the product. [caps]
            stub_max (other candidates for the parts): from level3 refused, from level2 it goes through. A ball's net, the
@@ -30,7 +32,7 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
   options  --from with an unknown stage or a BGA not solved, --state / --accept without --from: exit 2 (FanError).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
-import contextlib, io, json, os, random, re, shutil, sys, tempfile
+import collections, contextlib, io, json, os, random, re, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, data, stages
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
@@ -201,6 +203,27 @@ def sets():
     return n
 
 
+def kinds():
+    """Every kind of container written and read back: the same type and content, and usable as before (an OrderedDict's
+    order and move_to_end, a defaultdict's factory, a Counter's zero, one list held twice still one)."""
+    od = collections.OrderedDict([((3, "b"), [1]), ("a", {2: None}), (frozenset({1, 2}), 1.5)])
+    dd, one = collections.defaultdict(list, {"x": [1]}), [1, 2]
+    v = {"od": od, "dd": dd, "c": collections.Counter("abca"), "dq": collections.deque([1, (2,)]), "twice": [one, one],
+         "f": [float("inf"), -0.0, 1, 1.0, True, None], "t": ((), (1, (2, 3)))}
+    w = stages.Writer({})
+    g = stages.Reader(json.loads(json.dumps(w.nodes if w.add(v, "") else 0)), None).get([0])
+    bad = [k for k in v if type(g[k]) is not type(v[k]) or repr(g[k]) != repr(v[k])]
+    try:
+        g["od"].move_to_end((3, "b"))
+        if list(g["od"]) != ["a", frozenset({1, 2}), (3, "b")] or g["od"].popitem(last=False) != ("a", {2: None}):
+            bad.append("od order")
+    except KeyError as e:
+        bad.append("od move_to_end %s" % e)
+    if g["dd"]["new"] != [] or g["c"]["z"] != 0 or g["twice"][0] is not g["twice"][1]:
+        bad.append("dd / c / twice")
+    return bad
+
+
 def files_or_none(o):
     f = os.path.join(o, "stages")
     return files(f) if os.path.isdir(f) else {}
@@ -299,6 +322,8 @@ def main():
     bad = []
     sizes, rounds, no, files_ = {}, 0, 0, 0
     try:
+        if kinds():
+            bad.append("containers read back otherwise: %s" % kinds())
         if sets():
             bad.append("sets: %d of 400 iterate in another order when read back" % sets())
         d, _, want, folder, sizes = room(root, bad)
