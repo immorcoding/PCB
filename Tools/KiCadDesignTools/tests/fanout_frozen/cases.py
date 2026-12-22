@@ -334,6 +334,75 @@ def wide_pair(root, bad):
     return "a pair of %d tracks a strip stays %d" % (k, most)
 
 
+BESIDE = "A - - - - - - -\nB - - - - - - -\nC - - GND - GND - %s\nD - - - LX D_P D_N -\nE - - GND - GND - -\nF - - - - - - -\n"
+
+
+def beside(root, bad):
+    """plane_move = "all" beside a frozen pair (D, north on L4 along column 5): LX (D4, the pad layer alone) comes out only
+    when C5's ground via leaves its corner for (5, 2), a flank of the pair's strip. room: the strip's other flank is empty
+    and holds the pair beside one via; full: C7's ground via stands on it; no rows: full without the frozen tracks in
+    the counts (the control). The back-off's count and level 3's batch, then the paths and the drawing."""
+    from Tools.KiCadDesignTools.planning.fanout import product, window
+    said, keep = {}, (model.PLANE_NEED_LIST, model.assign)
+    for name, other, rows in (("room", "-", True), ("full", "GND", True), ("no rows", "GND", False)):
+        P, B, _ = load(root, "beside_" + name.replace(" ", "_"), BESIDE % other, HEAD % ('plane_move = "all"\nunknown = "go"\n', '["L1", "L4"]') +
+                       group(["D_P", "D_N"], ["L4"], ["N"]) + low("LX"), board=PAIR)
+        p, n = B.pairs[0]
+        lx = B._lows[0]
+        sites = {"C3": [(3, 3)], "C5": [(4, 3), (5, 2)], "E3": [(3, 4)], "E5": [(4, 4)], **({"C7": [(6, 2)]} if other == "GND" else {})}
+        B.balls[lx].layers = [B.pad_layer]
+        for g, ss in sites.items():
+            B.balls[g].sites = ss
+        kinds(B, "nc")
+        raw1, rec1 = model._level_one(P, B, "never", LIMIT, False)
+        model._freeze(P, B, raw1, rec1, [p, n])
+        B._unit_keep, B._unit_coupled = (rec1.get("assign") or {}).get("unit_keep"), []     # (4e4992b7: the back-off's ban)
+        fz = B._frozen
+        if fz["balls"][p]["nodes"] != [(5, 2), (5, 1), (5, 0), (5, -1)] or not fz["units"]:
+            bad.append("%s: the pair is laid elsewhere (%s), the case asks nothing" % (name, fz["balls"][p]))
+            continue
+        raw = {g: {"site": list(ss[0]), "layer": None} for g, ss in sites.items()}
+        raw.update({x: {"site": list(fz["balls"][x]["site"]), "layer": "L4"} for x in (p, n)})
+        rec = {"share": 1, "ties": [], "no_via": [], "assign": {"coupled": [], "status": 0, "message": ""}}
+        kept = {"placed": set(sites), "plan": None, "passes": [rec]}
+
+        def without(P_, B_, *a, **k):
+            B_._frozen = dict(fz, flow={}, lone={}, bend=set())
+            try:
+                return keep[1](P_, B_, *a, **k)
+            finally:
+                B_._frozen = fz
+        model.PLANE_NEED_LIST = False
+        model.assign = keep[1] if rows else without
+        try:
+            count = model._low_count(P, B, 1, LIMIT, set(sites), None, raw, [], retry=False)
+            B._plane_moved, B._count_ref, B._plane_count_out = None, None, None
+            kinds(B, "low")
+            _, ctx = model.low_batch(P, B, raw, rec, kept, LIMIT, finish=False)
+        finally:
+            model.PLANE_NEED_LIST, model.assign = keep
+        raw2 = {x: dict(r) for x, r in (ctx["raw2"] or {}).items()}
+        got = {"count": sorted(count or []), "level 3": bool((raw2.get(lx) or {}).get("layer")), "C5": (raw2.get("C5") or {}).get("site")}
+        try:
+            laid = model.route(P, B, raw2, [], [])
+            R = window.record(P, B, raw2, laid, [], [], rec, kept, None)
+            D = product._build_bga(P, B, window.jsonable(R))
+            P2 = data.load(P.dir, P.fan_path)
+            m = window.measure(P2, "U1", R)
+            got.update(unit=[r["unit"] for r in D["pairs"]], problems=[t for _, t, _ in m["problems"]] + D["crossings"], lost=m["lost"])
+        except data.FanError as e:
+            got["paths"] = str(e)[:200]
+        said[name] = got
+    r, f, w = (said.get(k) or {} for k in ("room", "full", "no rows"))
+    if r.get("count") != ["D4"] or not r.get("level 3") or r.get("C5") != [5, 2] or r.get("unit") != [True] or r.get("problems") or r.get("lost"):
+        bad.append("room: LX out by C5's via beside the pair, the pair a unit, clean: %s" % r)
+    if f.get("count") or f.get("level 3") or f.get("C5") != [4, 3] or f.get("unit") != [True] or f.get("problems"):
+        bad.append("full: C5's via stays and LX in, the pair a unit, clean: %s" % f)
+    if not w.get("level 3") or w.get("C5") != [5, 2] or "paths" not in w:
+        bad.append("no rows: the via takes the pair's room and the paths step refuses it, else (full) shows nothing: %s" % w)
+    return "a via beside a frozen pair: with room %s; without %s; without the frozen tracks in the counts %s" % (r, f, w)
+
+
 def creep(root, bad):
     B = types.SimpleNamespace(balls={}, cap_fix=None, _frozen=None)
     M = model.Lp()
@@ -366,7 +435,7 @@ def nothing(root, bad):
     return "no signal: level 1 the count alone, nothing frozen, low-priority %d of %d out" % (out["low"]["out"], out["low"]["of"])
 
 
-CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, wide_pair, creep, nothing)
+CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, wide_pair, beside, creep, nothing)
 
 
 def main():

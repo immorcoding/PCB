@@ -31,6 +31,10 @@ the solves through core.heavy).
          second    an "infeasible" of the presolve that is wrong (K285): asked again without presolve, its solution used
          why       a split frozen pair keeps its reason in the last paths
          wide_pair a pair whose class takes three tracks in a strip takes three when frozen (it was two)
+         beside    plane_move = "all", a low-priority ball that comes out only when a ground via moves beside a frozen pair:
+                   it does where the pair keeps its room (the pair a unit, the drawing clean; the back-off's count said no,
+                   issue 263's ban), it does not where the strip is full; with the frozen tracks taken out of the counts
+                   the via takes the pair's room there and the paths step refuses it (the control)
          creep     check_held gives up on bounds that creep
          nothing   no signal in level 1: its count alone, no solve with the costs, nothing frozen
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
