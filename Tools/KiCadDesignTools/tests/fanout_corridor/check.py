@@ -30,6 +30,9 @@ row and the line (corridor_room).
           side of its first cell, at 0 / 45 / 90 degrees, clean.
    low    `few` with the balls without a net as low-priority balls (unconnected = "low"): the low-priority room solve
           (model._low_corridor) keeps every low-priority ball out and the room no less.
+   supply (issue 303) VS (C4), a supply that leaves as a track on L4, its four corner sites taken by four signals pinned
+          there, other tracks on L1: its via on a line site (before, its one dog-bone counted twice on the strip it
+          crosses, so no line site was to be had and a signal stayed in); every ball out, drawn clean.
    hand   (data, no solve) the midpoint between D3 and D4: it clashes with the two flank sites beside it and the two
           centres, not with the four corner sites one pitch away (0.727 mm); its via closes the L4 strip D3-D4 and the
           L1 strip between the two positions, and stands at the flank of the four strips across the corridor beside
@@ -61,7 +64,8 @@ CASES = {"few": ("- - GND - - GND - - -", "- - - - GND - - - -"),
          "dense": ("- GND GND GND GND GND GND GND -", "- GND GND GND GND GND GND GND -"),
          "pair": ("- - GND REFP REFN GND - - -", OUTER),
          "lead": ("- - - SX - - - - -", OUTER),
-         "low": ("- - GND - - GND - - -", "- - - - GND - - - -")}
+         "low": ("- - GND - - GND - - -", "- - - - GND - - - -"),
+         "supply": ("- - S1 VS S2 - - - -", OUTER)}
 BOARD = """
 [board]
 name = "syncorr"
@@ -91,6 +95,12 @@ rect = [-3.0, -0.975, 3.0, -0.975]
 net = "VX"
 rect = [-3.0, 0.975, 3.0, 0.975]
 """
+SUPPLY_B = "S5 S6 S7 S3 S4 S8 S9 S10 S11"                   # row B of the case `supply` (S5 .. leave on L1 beside them)
+PIN_SUPPLY = """[[bga.U1.track]]
+nets = ["VS"]
+layers = ["L4"]
+""" + "".join('[[pin]]\nbga = "U1"\nballs = ["%s"]\nsite = "%s"\nlayer = "L6"\n' % x
+              for x in (("B4", "SW"), ("B5", "SW"), ("C3", "SE"), ("C5", "SW")))
 PIN_LEAD = """[[pin]]
 bga = "U1"
 balls = ["C4"]
@@ -184,9 +194,11 @@ def main():
     try:
         got, prods = {}, {}
         for name, (rc, re_) in CASES.items():
-            rows = MAP % (OUTER, OUTER, rc, re_, OUTER, OUTER)
-            fan = FAN.replace("outward = false", "outward = false\nunconnected = \"low\"") if name == "low" else FAN
-            d = syn.folder(root, name, rows, fan + {"pair": PIN, "lead": PIN_LEAD}.get(name, ""), {}, BOARD)
+            rows = MAP % (OUTER, SUPPLY_B if name == "supply" else OUTER, rc, re_, OUTER, OUTER)
+            fan = FAN.replace("outward = false", "outward = false\nunconnected = \"low\"") if name == "low" else \
+                FAN.split("[[bga.U1.reserve]]")[0] if name == "supply" else FAN
+            d = syn.folder(root, name, rows, fan + {"pair": PIN, "lead": PIN_LEAD, "supply": PIN_SUPPLY}.get(name, ""), {},
+                           BOARD.replace("nets = []", 'nets = ["VS"]') if name == "supply" else BOARD)
             code, prod, problems = assign.run(d, quiet=True)
             U = prod["bga"]["U1"]
             got[name] = (d, U)
@@ -197,7 +209,7 @@ def main():
             vias = {n: b["via"]["site"] for n, b in U["balls"].items() if b.get("via")}
             info.append("%s: corridors %s; vias %s" % (name, {k: T.get(k) for k in ("vias", "line_vias", "mid_vias", "two_rows", "room")},
                                                         " ".join("%s%s" % (n, v) for n, v in sorted(vias.items()))))
-            if name in ("few", "both", "pair"):
+            if name in ("few", "both", "pair", "supply"):
                 gc, gp, _ = geometry.run(d, quiet=True)
                 G = gp["bga"]["U1"]
                 if gc != 0 or G["problems"]:
@@ -218,6 +230,12 @@ def main():
         U = got["dense"][1]
         if U["no_via"] or corr(U).get("vias") != 14:
             bad.append("dense: no via %s, corridor vias %s (14)" % (U["no_via"], corr(U).get("vias")))
+        U = got["supply"][1]                                 # issue 303
+        vs = U["balls"]["C4"]
+        on_l1 = sum(1 for b in U["balls"].values() if b.get("layer") == "L1" and len(b.get("nodes") or ()) > 1)
+        if U["left"] or vs.get("layer") != "L4" or len((vs.get("via") or {}).get("site") or ()) != 3 or not on_l1:
+            bad.append("supply: left %s, VS on %s at %s, %d tracks through the field on L1 (want none left, L4, a line site, some)" % (
+                U["left"], vs.get("layer"), (vs.get("via") or {}).get("site"), on_l1))
         U = got["pair"][1]
         pr = (U.get("pairs") or [{}])[0]
         v = pr.get("vias") or [None, None]
@@ -248,7 +266,7 @@ def main():
         print("\n".join(info))
         return 1
     print("OK fanout_corridor: one corridor D2-D8; few / both: vias on the line, no two rows; dense: every ball its via; "
-          "a late pair on two adjacent line sites; the line sites' clashes, stand-ins, dog-bones and room by hand")
+          "a late pair on two adjacent line sites; a supply track on a line site; the line sites' clashes, stand-ins, dog-bones and room by hand")
     print("\n".join(info))
     return 0
 
