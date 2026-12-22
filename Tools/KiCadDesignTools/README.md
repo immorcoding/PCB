@@ -578,7 +578,8 @@ beside the products when `fanout.assign` runs alone (`--progress FILE` elsewhere
 options, the worker's command; the worker may then wait for a `core.heavy` slot), then time-stamped lines, each flushed:
 `worker starts`, `U1 starts; level 1 starts`, one `solve N (U1 #k) L<level> <class>: limit .. s nominal, .. s wall;
 vars, rows; status, objective / bound` per solve (`TIME SAFETY` when `[solve] limit = "nodes"` and the safety stopped
-it), the levels' and rounds' own lines (`U1 L2 | ...`: levels, parts, paths, back-off, windows), `U1 ends`, `worker ended:
+it; `the same as solve N, not solved again` when the solver was given exactly what a proven earlier solve was, issue 311,
+`tests/fanout_same`), the levels' and rounds' own lines (`U1 L2 | ...`: levels, parts, paths, back-off, windows), `U1 ends`, `worker ended:
 exit N` and `== run ends`. Follow it with `Get-Content <file> -Wait -Tail 20` (PowerShell) or `tail -f <file>`; a crash or
 a kill leaves what was written. It is no product: nothing reads it, the products and logs are the same without it
 (`tests/fanout_progress`). The level label is taken from the levels' own lines (`2+`: after level 2), a label only.

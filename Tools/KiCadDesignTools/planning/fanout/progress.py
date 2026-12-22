@@ -8,7 +8,7 @@ event, each with a time stamp first and flushed at once, so that a crash or a ki
     a BGA starts / ends (model.main); every _say line of model.py and window.py's rounds (the levels' ends, the parts'
     and paths' rounds, the back-off, the windows, ...); one line per solve (Lp._solve1): the running count, the BGA,
     the level, the solve class, the nominal limit and the wall seconds, the status and the objective / bound, and
-    "TIME SAFETY" when [solve] limit = "nodes" and the time safety stopped it.
+    "TIME SAFETY" when [solve] limit = "nodes" and the time safety stopped it, "the same as solve N, not solved again" (issue 311).
 
 The level is read from the _say lines (`level 1: ... out` ends level 1, then level 2 runs; `level 2: ... out` ends
 level 2, "2+" after it: the low-priority back-off, the paths; `level 3...` is level 3): a label only, nothing is
