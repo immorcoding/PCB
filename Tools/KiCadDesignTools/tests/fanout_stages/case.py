@@ -43,7 +43,7 @@ def low(B, raw):
     return _low(B, raw)
 
 
-def route(*a, **k):
+def rounds(*a, **k):
     raise data.FanError("the paths step stopped (fanout_stages)")
 
 
@@ -54,8 +54,8 @@ def first(B):
 
 
 model._solve_level1, model._after_paths, stages.first, model._neck_low = one, after, first, low
-if WHAT == "stop":                                           # (else model.route itself: it keeps attributes of its own)
-    model.route = route
+if WHAT == "stop":                                           # (model._after_route alone calls it)
+    model._path_rounds = rounds
 
 if __name__ == "__main__":
     try:
