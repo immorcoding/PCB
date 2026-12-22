@@ -10,6 +10,13 @@ and `build <copy of the demo board> project`, which never gets the lock here (th
 copy if the lock let it through). The children are started through heavy.run (the real lock, re-entrant under
 regress) with PCB_HEAVY_TOKEN emptied, so that they do not count as children of a holder.
 
+  S  two slots, the first held: the second is taken and given back; both held: it gives up. Run against stand-ins for
+     the machine-wide files (issue 313: its clean-up removed the real slot 1 lock): none of them touched.
+  U  a lock without a readable holder: NUL bytes a minute old are taken over, a fresh empty file is waited for
+     ("unreadable lock"); one that a live run took between the two looks stays.
+  H  the holder's own lock file removed under it: a line, and put back; another live run in the slot: a line, its file
+     left alone, the own one back after it.
+  At the end the machine-wide slot files are as they were at the start (real_locks).
   A  in this process, a live holder, wait 1.6 s, TELL 0.4 s, POLL 0.1 s: SystemExit(BUSY) after 1.6-3 s; at least three
      "waiting for the heavy lock" lines naming the holder (task, pid, since), the last line "no heavy lock after";
      the holder's lock file left as it was.
@@ -59,8 +66,178 @@ def dead_pid():
     return p.pid
 
 
+def real_locks():
+    """The machine-wide slot files, as they are now -> a check for the end of the benchmark: each still there with the
+    same content. A run may end meanwhile and take its own lock away: a file that changed counts when its holder still
+    lives and its slot had no command end since (the .last file, written before a lock goes). And no removal of one by
+    this process at any time (an audit hook: a holder may have put its file back by the end)."""
+    t0, removed = time.time(), []
+    files = [(heavy.slot_file(k), heavy._last_file(k)) for k in range(heavy.SLOTS)]
+
+    def read(f):
+        try:
+            return open(f, encoding="utf-8").read()
+        except OSError:
+            return None
+
+    def alive(text):
+        try:
+            return json.loads(text)["pid"] != os.getpid() and heavy._alive(json.loads(text)["pid"])
+        except Exception:
+            return False
+    was = {f: read(f) for f, _ in files}
+    names = {os.path.normcase(os.path.abspath(f)) for f in was}
+
+    def hook(event, args):
+        if event == "os.remove" and os.path.normcase(os.path.abspath(os.fspath(args[0]))) in names and alive(read(args[0])):
+            removed.append(os.path.basename(args[0]))
+    sys.addaudithook(hook)
+
+    def check():
+        gone = [os.path.basename(f) for f, last in files if was[f] is not None and alive(was[f]) and read(f) != was[f]
+                and not (os.path.exists(last) and os.path.getmtime(last) >= t0)]
+        return ["the machine-wide lock of another run %s: %s" % x for x in (("removed", removed), ("no longer as it was", gone)) if x[1]]
+    return check
+
+
+def slots_case(tmp, me, fails):
+    # S. slots (issue 190): with two slots and slot 0 held by a live holder the lock is taken at once in slot 1
+    #    (its own file, the holder's file untouched, the affinity mask of slot 1 where the machine has the cores),
+    #    released afterwards; with both held it waits and gives up
+    slock = os.path.join(tmp, "slots.lock")
+    real, slot = heavy.LOCK_FILE, heavy._slot
+    heavy.LOCK_FILE, os.environ["PCB_HEAVY_SLOTS"] = slock, "2"
+    own = [heavy.slot_file(k) for k in range(2)]         # (issue 313: before LOCK_FILE is put back)
+    try:
+        fake(slock, me)
+        t = time.time()
+        with heavy.HeavyLock("bench S", wait=0):
+            h1 = heavy._holder(1)
+            if heavy._slot != 1 or h1.get("pid") != me or h1.get("slot") != 1:
+                fails.append("S: slot %r, holder %r, expected slot 1 held by this process" % (heavy._slot, h1))
+            want = 0xF0 if (os.cpu_count() or 0) >= 8 else 0xF
+            if heavy._mask(4) != want:
+                fails.append("S: affinity mask 0x%X, expected 0x%X" % (heavy._mask(4), want))
+            code = None
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    heavy._depth, d = 0, heavy._depth          # a second taker (as another process would be)
+                    tok = os.environ.pop(heavy.TOKEN_VAR)
+                    try:
+                        with heavy.HeavyLock("bench S2", wait=0):
+                            fails.append("S: a third run got a lock with both slots held")
+                    finally:
+                        heavy._depth = d
+                        os.environ[heavy.TOKEN_VAR] = tok
+            except SystemExit as e:
+                code = e.code
+            if code != heavy.BUSY:
+                fails.append("S: exit %r with both slots held, expected %d" % (code, heavy.BUSY))
+        if os.path.exists(heavy.slot_file(1)) or not os.path.exists(slock) or time.time() - t > 2:
+            fails.append("S: slot 1 not released, the holder's file gone, or it waited (%.1f s)" % (time.time() - t))
+    finally:
+        heavy.LOCK_FILE, heavy._slot = real, slot
+        os.environ.pop("PCB_HEAVY_SLOTS", None)
+        for f in own:
+            if os.path.exists(f):
+                os.remove(f)
+
+
+def at(lock, wait, inside=None):
+    """This process on lock file `lock`, one slot, as a run without a parent -> (exit code or None, what it said)."""
+    keep = heavy.LOCK_FILE, heavy._slot, heavy._depth, heavy.WATCH, heavy.POLL, os.environ.pop(heavy.TOKEN_VAR, None)
+    heavy.LOCK_FILE, heavy._depth, heavy.WATCH, heavy.POLL, os.environ["PCB_HEAVY_SLOTS"] = lock, 0, 0.1, 0.1, "1"
+    err, code = io.StringIO(), None
+    try:
+        with contextlib.redirect_stderr(err):
+            with heavy.HeavyLock("bench own", wait=wait):
+                if inside:
+                    inside()
+    except SystemExit as e:
+        code = e.code
+    finally:
+        heavy.LOCK_FILE, heavy._slot, heavy._depth, heavy.WATCH, heavy.POLL = keep[:5]
+        os.environ.pop("PCB_HEAVY_SLOTS", None)
+        if keep[5] is not None:
+            os.environ[heavy.TOKEN_VAR] = keep[5]
+    return code, err.getvalue()
+
+
+def unreadable(lock, me, fails):
+    """U. A lock without a readable holder (issue 313): old NUL bytes are taken over, a fresh empty file is waited for."""
+    with open(lock, "wb") as f:
+        f.write(b"\0" * 215)
+    os.utime(lock, (time.time() - 60, time.time() - 60))
+    code, said = at(lock, 0.5)
+    if code is not None or said or os.path.exists(lock):
+        fails.append("U: a lock of NUL bytes a minute old: exit %r, %r" % (code, said))
+    open(lock, "wb").close()
+    code, said = at(lock, 0.5)
+    if code != heavy.BUSY or "unreadable lock" not in said or not os.path.exists(lock):
+        fails.append("U: a fresh empty lock: exit %r, %r, there %s" % (code, said, os.path.exists(lock)))
+    os.remove(lock)
+    # taken by a live run between the two looks: it stays
+    seen, look = [], heavy._stale
+    fake(lock, dead_pid())
+
+    def between(path):
+        r = look(path)
+        if not seen:
+            fake(lock, me)
+        seen.append(r)
+        return r
+    heavy._stale = between
+    try:
+        if heavy._drop_stale(lock) or not os.path.exists(lock):
+            fails.append("U: a lock taken between the two looks was removed")
+    finally:
+        heavy._stale = look
+        os.remove(lock)
+
+
+def holder(lock, me, fails):
+    """H. The holder's lock file removed under it (issue 313): said and put back; another live run in the slot: said, its
+    file left alone, the holder's own back once that one is gone; nothing left at the end."""
+    got = {}
+    read = lambda: json.load(open(lock, encoding="utf-8")) if os.path.exists(lock) else {}
+
+    def until(ok):
+        for _ in range(50):
+            try:
+                if ok(read()):
+                    return True
+            except ValueError:
+                pass
+            time.sleep(0.05)
+        return False
+
+    def drop():
+        for _ in range(50):                                  # (Windows: refused while the holder looks at it)
+            try:
+                return os.remove(lock)
+            except PermissionError:
+                time.sleep(0.01)
+
+    def inside():
+        mine = read()["token"]
+        drop()
+        got["back"] = until(lambda h: h.get("token") == mine)
+        time.sleep(0.3)
+        drop()
+        other = fake(lock, me)
+        time.sleep(0.5)
+        got["other"] = open(lock, encoding="utf-8").read() == other
+        drop()
+        got["again"] = until(lambda h: h.get("token") == mine)
+    code, said = at(lock, 0, inside)
+    if code is not None or got != {"back": True, "other": True, "again": True} or os.path.exists(lock) \
+            or "put back" not in said or "the slot is taken by bench fake holder" not in said or len(said.splitlines()) > 4:
+        fails.append("H: exit %r, %s, left behind %s, said %r" % (code, got, os.path.exists(lock), said))
+
+
 def main(argv):
     t0 = time.time()
+    check_real = real_locks()
     os.environ["PCB_HEAVY_GAP"] = "0"
     fails = []
     tmp = tempfile.mkdtemp(prefix="lock_wait_")
@@ -69,45 +246,20 @@ def main(argv):
     REG = "Tools.KiCadDesignTools.regress"
     scratch = os.path.join(paths.REPO, *SCRATCH.split("/"))
     try:
-        # S. slots (issue 190): with two slots and slot 0 held by a live holder the lock is taken at once in slot 1
-        #    (its own file, the holder's file untouched, the affinity mask of slot 1 where the machine has the cores),
-        #    released afterwards; with both held it waits and gives up
-        slock = os.path.join(tmp, "slots.lock")
-        real = heavy.LOCK_FILE
-        heavy.LOCK_FILE, os.environ["PCB_HEAVY_SLOTS"] = slock, "2"
+        # S. against stand-ins for the machine-wide slot files, each with a live holder: none touched by its clean-up
+        stand, real, slot = os.path.join(tmp, "real.lock"), heavy.LOCK_FILE, heavy._slot
+        heavy.LOCK_FILE = stand
         try:
-            fake(slock, me)
-            t = time.time()
-            with heavy.HeavyLock("bench S", wait=0):
-                h1 = heavy._holder(1)
-                if heavy._slot != 1 or h1.get("pid") != me or h1.get("slot") != 1:
-                    fails.append("S: slot %r, holder %r, expected slot 1 held by this process" % (heavy._slot, h1))
-                want = 0xF0 if (os.cpu_count() or 0) >= 8 else 0xF
-                if heavy._mask(4) != want:
-                    fails.append("S: affinity mask 0x%X, expected 0x%X" % (heavy._mask(4), want))
-                code = None
-                try:
-                    with contextlib.redirect_stderr(io.StringIO()):
-                        heavy._depth, d = 0, heavy._depth          # a second taker (as another process would be)
-                        tok = os.environ.pop(heavy.TOKEN_VAR)
-                        try:
-                            with heavy.HeavyLock("bench S2", wait=0):
-                                fails.append("S: a third run got a lock with both slots held")
-                        finally:
-                            heavy._depth = d
-                            os.environ[heavy.TOKEN_VAR] = tok
-                except SystemExit as e:
-                    code = e.code
-                if code != heavy.BUSY:
-                    fails.append("S: exit %r with both slots held, expected %d" % (code, heavy.BUSY))
-            if os.path.exists(heavy.slot_file(1)) or not os.path.exists(slock) or time.time() - t > 2:
-                fails.append("S: slot 1 not released, the holder's file gone, or it waited (%.1f s)" % (time.time() - t))
+            was = {heavy.slot_file(k): fake(heavy.slot_file(k), me) for k in range(heavy.SLOTS)}
+            slots_case(tmp, me, fails)
+            now = {f: open(f, encoding="utf-8").read() if os.path.exists(f) else None for f in was}
+            if now != was or heavy.LOCK_FILE != stand:
+                fails.append("S: its clean-up touched the locks of other runs: %s" % sorted(
+                    os.path.basename(f) for f in was if now[f] != was[f]))
         finally:
-            heavy.LOCK_FILE, heavy._slot = real, 0
-            os.environ.pop("PCB_HEAVY_SLOTS", None)
-            for f in (slock, heavy.slot_file(1)):
-                if os.path.exists(f):
-                    os.remove(f)
+            heavy.LOCK_FILE, heavy._slot = real, slot
+        unreadable(lock, me, fails)
+        holder(lock, me, fails)
         # A. in this process: the waiting lines at intervals, the give-up
         real, tell, poll = heavy.LOCK_FILE, heavy.TELL, heavy.POLL
         held = fake(lock, me)
@@ -202,12 +354,13 @@ def main(argv):
         shutil.rmtree(tmp, ignore_errors=True)
         if not fails:
             shutil.rmtree(scratch, ignore_errors=True)
+    fails += check_real()
     if fails:
         print("FAIL lock_wait (%d)" % len(fails))
         print("\n".join("  " + f for f in fails))
         return 1
     print("OK lock_wait: queued and went on when the holder let go (%.1f s, same result as with the lock free), gave up "
-          "at the limit with exit %d (%.1f s, last line says so), --no-wait at once, stale lock taken over, build the "
+          "at the limit with exit %d (%.1f s, last line says so), --no-wait at once, stale and unreadable locks taken over, a holder's own lock put back, build the "
           "same; never the machine-wide lock; %.0f s" % (c_dt, heavy.BUSY, d_dt, time.time() - t0))
     return 0
 
