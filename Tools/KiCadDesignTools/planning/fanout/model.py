@@ -406,7 +406,8 @@ class Lp:
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 dict({k: info.get(k) for k in ("objective", "bound")}, nodes=res.nodes, cls=cls, by=by,
-                                                     **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}))),
+                                                     **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}),
+                                                     **({"same": same} if same else {}))),      # issue 311: not solved again
                   file=sys.stderr, flush=True)
         dd = os.environ.get("FANOUT_SOLVE_DUMP")              # issue 245, a debugging aid: the models that stopped at a
         dc = os.environ.get("FANOUT_SOLVE_DUMP_CLASS")        # limit (and every solve of that class), pickled for replays
@@ -417,7 +418,7 @@ class Lp:
             try:
                 with open(os.path.join(dd, "solve_%03d.pkl" % SOLVE_DUMPS[0]), "wb") as f:
                     pickle.dump({"args": args, "limit": float(limit), "cls": cls, "hard": hard, "info": info, "nodes": res.nodes,
-                                 "x": res.x, "labels": getattr(self, "dump_labels", None)}, f)
+                                 "same": same, "x": res.x, "labels": getattr(self, "dump_labels", None)}, f)
             except Exception as e:                           # never stops the solve
                 _trace("solve dump: %s" % e)
         return res.x, info
@@ -437,12 +438,14 @@ class Lp:
 
     @staticmethod
     def _same_keep(key, res):
-        """Issue 311: only what is proven (optimal or infeasible) is kept; a solve a limit stopped may do better on a
-        second try. The number is the solve's in SOLVES (and in the progress file)."""
+        """Issue 311: only what is proven (optimal or infeasible) is kept. A solve its limit stopped is made again: on
+        the seconds it may get further; at a node limit it would not, but is left out as well (K379). The number is the
+        solve's in the progress file (progress.STATE counts for both module objects of this file, SOLVES for one).
+        Past data.SAME_BYTES the oldest go; the last one kept stays whatever its size."""
         if int(res.status) not in (0, 2):
             return
         S = data.SAME_SOLVES
-        S[key] = (len(SOLVES) + 1, res)
+        S[key] = (progress.STATE["solves"] + 1, res)
         while len(S) > 1 and sum(r.x.nbytes for _, r in S.values() if r.x is not None) > data.SAME_BYTES:
             del S[next(iter(S))]
 

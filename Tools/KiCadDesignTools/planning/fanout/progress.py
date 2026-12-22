@@ -96,11 +96,12 @@ def say(text):
 
 def solve(cls, limit, info, nodes, by, node_mode, vt, same=None):
     """Lp._solve1: one solve ended (`limit` nominal seconds, info its record, by the limit that stopped it;
-    same, issue 311: the number of the solve of this process whose answer it is, not solved again)."""
-    if STATE["f"] is None:
-        return
+    same, issue 311: the number of the solve of this process whose answer it is, not solved again). Counted with no
+    file open too: the count is the one both module objects of model.py share (Lp._same_keep)."""
     STATE["solves"] += 1
     STATE["bga_solves"] += 1
+    if STATE["f"] is None:
+        return
     res = " ".join("%s %.6g" % (k, info[k]) for k in ("objective", "bound") if k in info)
     stop = ("TIME SAFETY (the run may not repeat)" if node_mode else "at its time limit") if by == "time" else \
         "node limit" if by == "nodes" else ""
