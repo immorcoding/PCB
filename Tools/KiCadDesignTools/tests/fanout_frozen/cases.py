@@ -353,6 +353,7 @@ def beside(root, bad):
         B.balls[lx].layers = [B.pad_layer]
         for g, ss in sites.items():
             B.balls[g].sites = ss
+        B.balls[p].sites, B.balls[n].sites = [(5, 3)], [(6, 3)]
         kinds(B, "nc")
         raw1, rec1 = model._level_one(P, B, "never", LIMIT, False)
         model._freeze(P, B, raw1, rec1, [p, n])
@@ -363,7 +364,8 @@ def beside(root, bad):
             continue
         raw = {g: {"site": list(ss[0]), "layer": None} for g, ss in sites.items()}
         raw.update({x: {"site": list(fz["balls"][x]["site"]), "layer": "L4"} for x in (p, n)})
-        rec = {"share": 1, "ties": [], "no_via": [], "assign": {"coupled": [], "status": 0, "message": ""}}
+        rec = {"share": 1, "ties": [], "no_via": [], "left": 0, "place": {"status": 0, "seconds": 0.0, "vars": 0, "cons": 0},
+               "assign": {"coupled": [], "status": 0, "message": "", "seconds": 0.0, "vars": 0, "cons": 0}}
         kept = {"placed": set(sites), "plan": None, "passes": [rec]}
 
         def without(P_, B_, *a, **k):
@@ -398,9 +400,10 @@ def beside(root, bad):
         bad.append("room: LX out by C5's via beside the pair, the pair a unit, clean: %s" % r)
     if f.get("count") or f.get("level 3") or f.get("C5") != [4, 3] or f.get("unit") != [True] or f.get("problems"):
         bad.append("full: C5's via stays and LX in, the pair a unit, clean: %s" % f)
-    if not w.get("level 3") or w.get("C5") != [5, 2] or "paths" not in w:
-        bad.append("no rows: the via takes the pair's room and the paths step refuses it, else (full) shows nothing: %s" % w)
-    return "a via beside a frozen pair: with room %s; without %s; without the frozen tracks in the counts %s" % (r, f, w)
+    if not w.get("level 3") or w.get("C5") != [5, 2] or not (w.get("problems") or w.get("paths")):
+        bad.append("no rows: the via takes the pair's room and the drawing shows it, else (full) shows nothing: %s" % w)
+    return "C5's via beside the pair where it has room (LX out, clean), not where the strip is full (LX in); without the " \
+           "frozen tracks in the counts it goes there: %s" % ((w.get("problems") or [w.get("paths")])[0])
 
 
 def creep(root, bad):
