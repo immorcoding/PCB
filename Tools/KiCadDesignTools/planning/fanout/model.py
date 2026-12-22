@@ -237,7 +237,7 @@ takes over from the solves before it against the model's own rows; a finding, or
 result is handed on stops the step (`_handed`).
 """
 import copy
-import collections, itertools, json, math, os, re, sys, time, types, warnings
+import collections, hashlib, itertools, json, math, os, re, sys, time, types, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -361,6 +361,7 @@ class Lp:
         (now(), _charge)."""
         if hard is None:
             hard = float(limit) >= HARD_MIN
+        same = None
         cls = self.cls + ("." + step if step else "")
         nodes = nodes_mode(self.P)
         secs, nl = float(limit), getattr(self, "node_limit", None)
@@ -391,7 +392,12 @@ class Lp:
         elif nodes and nl == 0:                              # issue 245: a class with rate 0 is not solved (HiGHS's
             res = _Res(None, None, None, 1, "node limit 0 (not solved)", 0)     # own answer to node_limit 0)
         else:
-            res = _milp_hard(args, secs) if hard else _Res(*_milp(*args))
+            key = self._same_key(args)                       # issue 311: the very same solve again: its answer
+            same, res = data.SAME_SOLVES.get(key, (None, None))
+            if res is None:
+                res = _milp_hard(args, secs) if hard else _Res(*_milp(*args))
+                self._same_keep(key, res)
+            res = res.copy()
         info = {"vars": n, "cons": m, "seconds": round(time.time() - t, 1), "status": int(res.status),
                 "message": str(res.message).split("(")[0].strip()}
         if res.x is not None:
@@ -407,11 +413,12 @@ class Lp:
             if by == "time":                                 # the safety stopped it: this run may not repeat
                 SAFETY_HITS.append({"class": cls, "limit": round(float(limit), 1), "seconds": info["seconds"], "nodes": res.nodes})
         SOLVES.append({"vars": n, "cons": m, "seconds": info["seconds"], "status": info["status"]})    # issue 243
-        progress.solve(cls, limit, info, res.nodes, by, nodes, _VT[0] if nodes else None)    # issue 301: the progress file
+        progress.solve(cls, limit, info, res.nodes, by, nodes, _VT[0] if nodes else None, same)     # issue 301: the progress file
         if os.environ.get("FANOUT_TRACE"):                    # issue 186: each solve on stderr (trials only)
             print("solve %s limit %.0f: %s" % ({k: info[k] for k in ("vars", "cons", "seconds", "status")}, limit,
                                                 dict({k: info.get(k) for k in ("objective", "bound")}, nodes=res.nodes, cls=cls, by=by,
-                                                     **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}))),
+                                                     **({"node_limit": nl, "vt": round(_VT[0], 1)} if nodes else {}),
+                                                     **({"same": same} if same else {}))),      # issue 311: not solved again
                   file=sys.stderr, flush=True)
         dd = os.environ.get("FANOUT_SOLVE_DUMP")              # issue 245, a debugging aid: the models that stopped at a
         dc = os.environ.get("FANOUT_SOLVE_DUMP_CLASS")        # limit (and every solve of that class), pickled for replays
@@ -422,10 +429,36 @@ class Lp:
             try:
                 with open(os.path.join(dd, "solve_%03d.pkl" % SOLVE_DUMPS[0]), "wb") as f:
                     pickle.dump({"args": args, "limit": float(limit), "cls": cls, "hard": hard, "info": info, "nodes": res.nodes,
-                                 "x": res.x, "labels": getattr(self, "dump_labels", None)}, f)
+                                 "same": same, "x": res.x, "labels": getattr(self, "dump_labels", None)}, f)
             except Exception as e:                           # never stops the solve
                 _trace("solve dump: %s" % e)
         return res.x, info
+
+    @staticmethod
+    def _same_key(args):
+        """Issue 311: the digest of everything the solver is given (objective, matrix, bounds, integrality, options with
+        their limits): two solves with the same digest have the same answer."""
+        h = hashlib.sha256()
+        a = args[1]
+        for v in (args[0], a.data, a.indices, a.indptr, *args[2:-1]):
+            v = np.ascontiguousarray(v)
+            h.update(("%s %s;" % (v.dtype.str, v.shape)).encode())
+            h.update(v.tobytes())
+        h.update(repr(sorted(args[-1].items())).encode())
+        return h.hexdigest()
+
+    @staticmethod
+    def _same_keep(key, res):
+        """Issue 311: only what is proven (optimal or infeasible) is kept. A solve its limit stopped is made again: on
+        the seconds it may get further; at a node limit it would not, but is left out as well (K379). The number is the
+        solve's in the progress file (progress.STATE counts for both module objects of this file, SOLVES for one).
+        Past data.SAME_BYTES the oldest go; the last one kept stays whatever its size."""
+        if int(res.status) not in (0, 2):
+            return
+        S = data.SAME_SOLVES
+        S[key] = (progress.STATE["solves"] + 1, res)
+        while len(S) > 1 and sum(r.x.nbytes for _, r in S.values() if r.x is not None) > data.SAME_BYTES:
+            del S[next(iter(S))]
 
     def _charge(self, cls, limit, nl, nodes, by):
         """Issue 245: a solve's nominal seconds on the virtual clock: its limit when it stopped at a limit (or was not
@@ -554,6 +587,10 @@ class _Res:
     def __init__(self, x, fun, dual, status, message, nodes=None):
         self.x, self.fun, self.mip_dual_bound, self.status, self.message = x, fun, dual, status, message
         self.nodes = nodes
+
+    def copy(self):
+        """Issue 311: with a solution of its own (the callers may write into it)."""
+        return _Res(None if self.x is None else np.array(self.x), self.fun, self.mip_dual_bound, self.status, self.message, self.nodes)
 
 
 def _limit_by(res):
