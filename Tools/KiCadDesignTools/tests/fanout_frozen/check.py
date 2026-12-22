@@ -145,8 +145,8 @@ def probe(d):
             got.get("low"), got.get("of"), got.get("line"), (got.get("error") or "no error")[:200]))
     text, asks = got.get("clash") or "", got.get("clash_asks") or []
     want = str(got.get("clash_site"))
-    if "one via a site at %s: at least 2, at most 1 allowed" % want.split(" at ")[-1] not in text or want not in text or len(asks) != 1:
-        bad.append("clash: want one ask and an error naming the site, 2 > 1 and %s, got %r, asks %s" % (want, text[:400], asks))
+    if "one via a site at %s: at least 1, at most 0 allowed" % want.split(" at ")[-1] not in text or want not in text or len(asks) != 1:
+        bad.append("clash: want one ask and an error naming the site (its vias less the one it holds: 1 > 0) and %s, got %r, asks %s" % (want, text[:400], asks))
     return "line: VS on %s, low-priority count %s of %s; clash: stopped at once, %s named" % (
         got.get("level2"), got.get("low"), got.get("of"), want), bad
 
@@ -173,7 +173,7 @@ def main():
             if not ties or not inner:
                 bad.append("tie: %d ties, %d signals through the field: the case asks nothing" % (ties, inner))
             said += "; tie: %d ties, none across the %d signals' tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
-        d = width.folder(root, "wide", WIDE, WIDE_FAN, board=BOARD)
+        d = width.folder(root, "wide", WIDE, WIDE_FAN, board=BOARD.replace("synfrozen", "syncaps"))
         code, prod, problems = assign.run(d, quiet=True)
         U = prod["bga"]["U1"]
         x, fz = U["balls"]["C3"], U["frozen"]["balls"].get("C3") or {}
