@@ -370,11 +370,14 @@ class HeavyLock:
                     mine = json.load(open(self.path, encoding="utf-8")).get("token") == os.environ.get(TOKEN_VAR)
                 except Exception:
                     mine = False
-                if mine:
-                    try:
-                        os.remove(self.path)
+                for _ in range(20 if mine else 0):                # Windows refuses it while another run reads the file:
+                    try:                                          # left there it would block the slot as long as this
+                        os.remove(self.path)                      # process lives (issue 313); a second at most
+                        break
+                    except FileNotFoundError:
+                        break
                     except OSError:
-                        pass
+                        time.sleep(0.05)
                 if self.old_token is None:
                     os.environ.pop(TOKEN_VAR, None)
                 else:

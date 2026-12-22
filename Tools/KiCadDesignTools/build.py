@@ -2,6 +2,7 @@
 
     python -m Tools.KiCadDesignTools.build <board dir> <step> [--out DIR] [--skip-match] [--upto GROUP] [--stage N] [--no-render] [--dry-run] [--no-wait]
     python -m Tools.KiCadDesignTools.build <board dir> fanout [--only SUB | --from SUB] [--upto SUB] [--force] [--bga U2,U3] [--dry-run] [--no-wait]
+    python -m Tools.KiCadDesignTools.build <board dir> fanout --from STAGE [--state resumed] [--accept NAMES] [--bga U1] [--upto SUB]
     python -m Tools.KiCadDesignTools.build <board dir> compare <out A> <out B>
     python -m Tools.KiCadDesignTools.build init NAME [--from DIR] [--parent DIR] [--dry-run]
 
@@ -50,7 +51,11 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               the merged product. state.json records the partial solve (assign's `bga`: solved, kept, unchecked);
               its inputs are recorded as for any run, so the next plain run takes assign as up to date. A --bga
               assign that does not run through leaves the product and its record as they were. When assign is out
-              of date without --bga, a line says which BGAs' data changed (their fingerprints, a hint only)
+              of date without --bga, a line says which BGAs' data changed (their fingerprints, a hint only).
+              --from level2 / level3 / paths / window / product, or U1:level3 (issue 310): a stage of the solve instead
+              of a sub-step: assign starts again from the state saved before that stage (out/fanout/stages/, written by
+              every assign; planning.fanout.stages; --state resumed: the states of an earlier such run), then the
+              sub-steps after it (--upto assign: only it). The result is marked and the check fails it: for trials
   copper      placement, pours, the power groups ([[copper.group]], optional) on the board and on the line-order
               sketch copy ([layout] sketch, needed with power groups), refill, measures, plane slots (on the sketch
               copy, else the board), pictures, table (its general part on every board, the power-group part with
@@ -329,10 +334,11 @@ def echo(lines):
 # ---------------------------------------------------------------------------------------------------- the steps
 class Build:
     def __init__(self, cfg, out_root, dry=False, skip_match=False, upto=None, render=True, stage=None, only=None,
-                 start=None, force=False, bga=None):
+                 start=None, force=False, bga=None, resume=None):
         self.cfg, self.dry, self.skip_match, self.upto, self.render = cfg, dry, skip_match, upto, render
         self.stage = stage                           # --stage: spec_check checks the board as done up to this stage
         self.only, self.start, self.force = only, start, force      # the fanout step's --only, --from, --force
+        self.resume = resume                         # ... --from STAGE, --state, --accept (issue 310)
         self.bga = bga                               # the fanout step's --bga (issue 291): the BGAs assign solves
         self.r = Runner(dry)
         self.D = fw(cfg.dir)
@@ -923,6 +929,7 @@ FAN_NEEDS = {"plan": ("dump",), "assign": ("dump", "plan"), "geometry": ("assign
 DRC_SOFT = ("length_out_of_range", "silk_over_copper", "silk_overlap", "skew_out_of_range", "track_dangling",
             "via_dangling")
 FAN_PROGRESS = "assign.progress.log"   # out/fanout/: assign's lines while its worker runs (issue 301; not a product)
+FAN_STAGES = "stages"         # out/fanout/: assign's state after each stage of a BGA's solve (issue 310; not a product)
 FAN_STATE = "state.json"      # out/fanout/: the record of each sub-step's last run (not a product, not for commit)
 
 
@@ -1024,7 +1031,7 @@ class FanStage:
             "geometry": [self.fan, toml, pro, self.geo, self.assign] + plan,
             "draw": [self.fan, toml, self.geo, self.assign, self.geom, pcb],  # --check draws the geometry again
             "drc": [pcb, pro, dru],
-            "check": [self.fan, toml, pro, dru, pcb] + place + plan,
+            "check": [self.fan, toml, pro, dru, pcb, self.assign] + place + plan,
         }
         self.products = {"dump": [self.geo], "plan": [self.plan_toml], "assign": [self.assign], "geometry": [self.geom],
                          "draw": [], "drc": [self.O + "/drc.json"], "check": [self.O + "/fanout_check.json"]}
@@ -1104,6 +1111,8 @@ class FanStage:
         elif rec.get("bga"):                          # issue 291: a partial solve
             note += "; its last run solved %s and kept %s (--bga)" % (", ".join(rec["bga"]["solved"]),
                                                                       ", ".join(rec["bga"]["kept"]) or "none")
+        if rec is not None and rec.get("from"):       # issue 310
+            note += "; its last run was a trial from a saved stage (--from %s)" % rec["from"]
         return None, note
 
     # options ---------------------------------------------------------------------------------------------------------
@@ -1112,7 +1121,8 @@ class FanStage:
         """-> (the sub-steps of this run in order, those that run whether out of date or not) of Build `b`'s options."""
         for opt, v in (("--only", b.only), ("--from", b.start), ("--upto", b.upto)):
             if v is not None and v not in FAN_SUBS:
-                raise config.ConfigError("%s %s: no such sub-step (%s)" % (opt, v, ", ".join(FAN_SUBS)))
+                raise config.ConfigError("%s %s: no such sub-step (%s)%s" % (
+                    opt, v, ", ".join(FAN_SUBS), " or stage of the solve (level2, level3, paths, window, product)" if opt == "--from" else ""))
         if b.only and (b.start or b.upto):
             raise config.ConfigError("--only names one sub-step: no --from / --upto with it")
         if b.only:
@@ -1178,9 +1188,11 @@ class FanStage:
             bad = [(s, x["exit"]) for s, x in res.items() if x.get("done") and x.get("exit")]
             if sub == "assign" and self.only_bga:
                 why = "asked for (--bga %s)" % ",".join(self.only_bga)
+            if sub == "assign" and self.b.resume:
+                why = "asked for (%s--from %s)" % ("--bga %s " % ",".join(self.only_bga) if self.only_bga else "", self.b.resume[0])
             print("== %s: runs (%s)%s" % (sub, why, "; it runs although %s exited %s: the later sub-steps still run where "
                                           "they can" % bad[0] if bad and not said else ""))
-            if sub == "assign" and not self.only_bga:
+            if sub == "assign" and not self.only_bga and not self.b.resume:
                 self.hint()
             said = said or bool(bad)
             res[sub] = self.do(st, sub)
@@ -1191,7 +1203,7 @@ class FanStage:
     def do(self, st, sub):
         t0 = time.time()
         rec = None
-        part = sub == "assign" and self.only_bga
+        part = sub == "assign" and (self.only_bga or self.b.resume)     # (issue 310: a refused --from writes nothing either)
         before = file_sha(self.assign) if part and not self.b.dry and os.path.isfile(self.assign) else None
         if not self.b.dry:
             rec = {"at": t0, "inputs": {self.rel(f): file_sha(f) for f in self.inputs[sub] if os.path.isfile(f)}}
@@ -1209,11 +1221,13 @@ class FanStage:
                 and file_sha(self.assign) == before and sub in st["subs"]:
             # issue 291: a --bga assign that did not run through wrote nothing: the product and its record stay as they
             # were (a plain run after it re-solves only when the data changed since that record)
-            print("assign --bga did not run through (exit %s): %s and its record as they were" % (code, self.rel(self.assign)))
+            print("assign %s did not run through (exit %s): %s and its record as they were" % ("--from" if self.b.resume else "--bga", code, self.rel(self.assign)))
             return {"ran": True, "exit": code, "done": False, "seconds": secs}
         if rec is not None:
             rec.update(done=done, exit=code, seconds=secs)
-            if part:                                 # issue 291: the partial solve
+            if sub == "assign" and self.b.resume:    # issue 310
+                rec["from"] = self.b.resume[0]
+            if sub == "assign" and self.only_bga:    # issue 291: the partial solve
                 said = "\n".join(self._said)
                 rec["bga"] = {"solved": [r for r in self.refs if r in self.only_bga],
                               "kept": [r for r in self.refs if r not in self.only_bga],
@@ -1259,7 +1273,8 @@ class FanStage:
         # issue 301: the lines written while the worker runs go to out/fanout/assign.progress.log (appended)
         rc = self._offline(FANOUT_ASSIGN, "assign.log", lambda ls: [l for l in ls if not l.startswith("wrote ")],
                            *(("--bga", ",".join(self.only_bga)) if self.only_bga else ()),
-                           "--progress", fw(self.O + "/" + FAN_PROGRESS))
+                           *(x for k, v in zip(("--from", "--state", "--accept"), self.b.resume or ()) if v for x in (k, v)),
+                           "--stages", fw(self.O + "/" + FAN_STAGES), "--progress", fw(self.O + "/" + FAN_PROGRESS))
         return self._made(rc, self.assign)
 
     def hint(self):
@@ -1596,14 +1611,14 @@ def init(name, src=None, parent=None, dry=False):
 
 def main(argv):
     flags = {"--dry-run": False, "--skip-match": False, "--no-render": False, "--no-wait": False, "--force": False}
-    out = upto = src = parent = stage = only = bga = None
+    out = upto = src = parent = stage = only = bga = state = accept = None
     args = []
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in flags:
             flags[a] = True
-        elif a in ("--out", "--upto", "--from", "--parent", "--stage", "--only", "--bga"):
+        elif a in ("--out", "--upto", "--from", "--parent", "--stage", "--only", "--bga", "--state", "--accept"):
             if i + 1 >= len(argv):
                 print("%s needs a value" % a)
                 return 2
@@ -1620,6 +1635,10 @@ def main(argv):
                 only = v
             elif a == "--bga":
                 bga = v
+            elif a == "--state":
+                state = v
+            elif a == "--accept":
+                accept = v
             else:
                 parent = v
             i += 1
@@ -1647,6 +1666,14 @@ def main(argv):
         return 2
     if (only or flags["--force"] or bga) and not fan:
         print("--only / --force / --bga belong to the fanout step")
+        return 2
+    resume = None
+    if fan and src and src not in FAN_SUBS:           # issue 310: a stage of the solve: assign from there
+        from Tools.KiCadDesignTools.planning.fanout import stages
+        if ":" in src or src in stages.FROM:
+            resume, src = (src, state, accept), "assign"
+    if (state or accept) and not resume:
+        print("--state / --accept belong to the fanout step's --from with a stage of the solve (level2, level3, paths, window, product)")
         return 2
     if upto and args[1] not in ("route", "fanout", "all"):
         print("--upto belongs to the route step (a group) and the fanout step (a sub-step)")
@@ -1677,7 +1704,8 @@ def main(argv):
               % (step, os.path.basename(cfg.pcb)))
         return 2
     b = Build(cfg, out or os.path.join(cfg.dir, "out"), dry=flags["--dry-run"], skip_match=flags["--skip-match"], upto=upto,
-              render=not flags["--no-render"], stage=stage, only=only, start=src, force=flags["--force"], bga=bga)
+              render=not flags["--no-render"], stage=stage, only=only, start=src, force=flags["--force"], bga=bga,
+              resume=resume)
     if fan:
         try:
             FanStage.selection(b)                    # the options named before anything waits or runs

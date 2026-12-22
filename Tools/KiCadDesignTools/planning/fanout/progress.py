@@ -66,13 +66,13 @@ def line(text):
         pass
 
 
-def bga(ref):
-    """model.main: a BGA starts (ref) or the last one ends (None)."""
+def bga(ref, first="level1"):
+    """model.main: a BGA starts (ref; issue 310: at the stage `first`) or the last one ends (None)."""
     if STATE["bga"] is not None:
         line("%s ends: %d solves, %.0f s" % (STATE["bga"], STATE["bga_solves"], time.time() - STATE["t_bga"]))
     STATE.update(bga=ref, level="1" if ref else None, bga_solves=0, t_bga=time.time())
     if ref is not None:
-        line("%s starts; level 1 starts" % ref)
+        line("%s starts; %s" % (ref, "level 1 starts" if first == "level1" else "the stages before %s are read" % first))
 
 
 LEVEL_END = re.compile(r"level ([12]): \d+ / \d+ out")

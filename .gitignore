@@ -45,3 +45,5 @@ templates/demo_board/*.pdf
 fan_assign.progress.log
 # ... and the lines written while the worker runs (issue 301; appended, run after run)
 fan_assign.live.log
+# ... and its state after each stage of a BGA's solve (issue 310)
+**/out/fanout/stages/
