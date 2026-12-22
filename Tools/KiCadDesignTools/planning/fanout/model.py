@@ -523,6 +523,9 @@ def check_held(M, B, named):
         cf = getattr(B, "cap_fix", None) or {}
         if isinstance(at, tuple) and at[0] == cf.get("layer") and at[1] in cf.get("over", {}):
             balls.append("part %s over it" % cf["over"][at[1]])
+        fz_ = ((getattr(B, "_frozen", None) or {}).get("who") or {}).get(at[0], {}).get(at[1]) if isinstance(at, tuple) and len(at) == 2 and at[1] else None
+        if fz_:
+            balls.append("the frozen track%s of %s" % ("s" if len(fz_) > 1 else "", ", ".join("%s (%s)" % (n_, B.balls[n_].net) for n_ in fz_)))
         out.append("%s%s: %s; held: %s" % (what, " at %s" % (list(at) if isinstance(at, tuple) else at) if at is not None else "",
                                           "at least %g, at most %g allowed" % (least, M.hi[r]) if least > M.hi[r] + 1e-6 else
                                           "at most %g, at least %g wanted" % (most, M.lo[r]) if most < M.lo[r] - 1e-6 else
@@ -4289,7 +4292,7 @@ JAM_HARD = 6.0e5        # issue 220 (round 3): the same once the soft rounds hav
 
 
 def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=frozenset(), nounit=frozenset(), block=frozenset(),
-                 ban=frozenset(), force=None, jam=None, force_wide=None, jam_cost=JAM_COST, off=frozenset()):
+                 ban=frozenset(), force=None, jam=None, force_wide=None, jam_cost=JAM_COST, off=frozenset(), check=False):
     """One layer of route(): the classes' flows, one flow for each pair of `apart`, which chooses its side, and
     (issue 160) per class a flow of pair units for the other pairs; `blocked`: pad-layer strips a chosen tie takes;
     `hard`: the pairs kept as units (above the low-priority balls); `nounit`: pairs that leave as two tracks (a unit of
@@ -4303,7 +4306,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
     (above every low-priority ball); the strips the assignment's joins fill (B._jblock) are closed; `force_wide`: a ball
     that must leave wide (why_thin; no solution -> None). Issue 279: a must signal (data.sig_unit) leaves by its wide
     flow or not at all (lost; B._nowide: no way). Issue 299: level 1's frozen tracks are the constant flow FZ_KEY; `off`:
-    the points no mover arrives at (_keep_out: a frozen pair's lone way, a crossing with a frozen track)."""
+    the points no mover arrives at (_keep_out: a frozen pair's lone way, a crossing with a frozen track); `check`: no
+    solve, only check_held's finding on the model (or None)."""
     M = Lp(P, "route" if force is None and force_wide is None else "route.why")       # issue 245
     key_of = {}
     specs = {}
@@ -4382,8 +4386,11 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         if pair_strict(B, *pq):
             M.con([(v, 1.0) for v in (U["mm"].get(pq, {}) if U else {}).values()] + [(slack[pq[0]], 1.0)], 1.0, 1.0)
     # issue 206: the lattice points of the vias on empty positions a track starts from (one track out, nothing through)
-    estart = {(B.balls[n]._site[0], B.balls[n]._site[1]) for n in movers      # (issue 226: not a corridor midpoint's)
-              if L != B.pad_layer and len(getattr(B.balls[n], "_site", None) or ()) == 3 and not B.balls[n]._site[2]}
+    # (issue 226: not a corridor midpoint's; issue 299: a frozen ball's too, its track starts there as a mover's does: the
+    # RK3568 SoC's L6, D14, E14, found at the end of a whole run. A must signal of k tracks has no such site: the row below)
+    ends_ = [getattr(B.balls[n], "_site", None) or () for n in movers] + \
+        [r_["site"] or () for r_ in ((getattr(B, "_frozen", None) or {}).get("balls") or {}).values() if r_["layer"] == L]
+    estart = {(s_[0], s_[1]) for s_ in ends_ if L != B.pad_layer and len(s_) == 3 and not s_[2]}
 
     lcl = getattr(B, "_lclosed", None) or {"pad_nodes": set(), "pad": set(), "in": set()}     # issue 226
 
@@ -4492,6 +4499,8 @@ def _route_layer(P, B, L, movers, vias, w, apart, blocked=frozenset(), hard=froz
         M.con([(v, 1.0) for v in pick[k].values()], 1.0, 1.0)
         for n, var in sk[k].items():
             M.con([(var, 1.0)] + [(pick[k][sd], -2.0) for sd in B.rim_sides(L, n) if sd in pick[k]], -INF, 0.0)
+    if check:
+        return check_held(M, B, {})
     x, info = M.solve(_route_limit(P), P.solve["seed"], P.solve["threads"], 1e-6)
     ROUTE_INFO.append(dict(info, layer=L, pairs=len(pl)))            # issue 164: the path models' sizes and times
     if x is None:
@@ -5090,6 +5099,12 @@ def _freeze(P, B, raw1, rec1, one):
                  "lone": dict(lone), "vias": fv, "closed": closed, "bend": bend, "units": funits, "side": fside, "lost": sorted(n for n in lost if n in one_s),
                  "crossings": [c for c in cross_all if set(c["balls"]) & one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
                  "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}}
+    # the paths step's model of each layer with the frozen tracks alone, round the vias they were laid with: what does not
+    # hold here cannot hold after level 3 either, hours later (the RK3568 SoC: found after 214 minutes, there after 38)
+    for L in sorted(flow):
+        clash = _route_layer(P, B, L, [], vias_all, dict(P.cost), [], check=True)
+        if clash:
+            _handed(B, clash, None, "the paths step's model of %s, with level 1's tracks alone," % L)
     return {"lost": B._frozen["lost"], "units": sum(len(u) for u in funits.values()),
             "split": sorted(p_ for p_ in B._frozen["split_why"]), "crossings": len(B._frozen["crossings"]),
             "closed_sites": len(closed), "bend_sites": len(bend), "seconds": round(time.time() - t0, 1)}

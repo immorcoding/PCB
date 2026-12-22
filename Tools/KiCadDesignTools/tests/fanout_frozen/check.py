@@ -12,6 +12,9 @@ the solves through core.heavy).
          solve (model.check_held) stops the step, naming the row group, the site, both numbers and the ball.
    wide  a must signal X at its own width (k = 2 narrow tracks, [[bga.U1.width]]) frozen on L4 among low-priority balls that
          leave the same way: X counts as two tracks in every strip it takes (the product check counts them).
+   centre a signal SX (C4, pinned to L6) whose only via sites are on the corridor's line, frozen with its via on the centre of
+         an empty position, low-priority balls that leave on L6 too: the paths step after level 3 must let SX's own track
+         start there (it knew only the balls it moves: the RK3568 SoC's L6, D14, E14, a whole run stopped at its end).
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
          ring that leave on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
 
@@ -19,7 +22,7 @@ Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
 import json, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
-from Tools.KiCadDesignTools.planning.fanout import assign, data
+from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 from Tools.KiCadDesignTools.tests.fanout_width import check as width
 
@@ -86,6 +89,32 @@ rect = [-1.0, -1.0, 1.0, 1.0]
 """ + LOW % ", ".join('"Q%d"' % i for i in range(1, 13))
 
 
+CENTRE = """
+A - - - - - - - - -
+B - - - - - - - - -
+C - - - SX - - - - -
+D - . . . . . . . -
+E - - - - - - - - -
+F - - - - - - - - -
+G - - - - - - - - -
+"""
+CENTRE_FAN = """[solve]
+time = 60
+[bga.U1]
+layers = ["L1", "L6"]
+outward = false
+unconnected = "low"
+[[bga.U1.reserve]]
+net = "VX"
+rect = [-3.0, -0.975, 3.0, -0.975]
+[[bga.U1.reserve]]
+net = "VX"
+rect = [-3.0, 0.975, 3.0, 0.975]
+[[pin]]
+bga = "U1"
+balls = ["C4"]
+layer = "L6"
+"""
 WIDE = """
 A Q1 Q2 Q3 Q4 Q5
 B Q6 Q7 Q8 Q9 Q10
@@ -173,6 +202,21 @@ def main():
             if not ties or not inner:
                 bad.append("tie: %d ties, %d signals through the field: the case asks nothing" % (ties, inner))
             said += "; tie: %d ties, none across the %d signals' tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
+        d = syn.folder(root, "centre", CENTRE, CENTRE_FAN, {}, board=BOARD)
+        try:
+            code, prod, problems = assign.run(d, quiet=True)
+            U = prod["bga"]["U1"]
+            sx, on6 = U["balls"]["C4"], sum(1 for n, b in U["balls"].items() if n != "C4" and b.get("layer") == "L6")
+            site = (sx.get("via") or {}).get("site") or []
+            gc, gp, _ = geometry.run(d, quiet=True)
+            if problems or U["left"] or sx.get("layer") != "L6" or gc != 0:
+                bad.append("centre: exit %s %s, left %s, SX on %s, geometry %s %s" % (
+                    code, problems[:3], U["left"], sx.get("layer"), gc, [p["text"] for p in gp["bga"]["U1"]["problems"]][:3]))
+            if len(site) != 3 or site[2] or not on6:
+                bad.append("centre: SX at %s, %d other balls on L6: the case asks nothing" % (site, on6))
+            said += "; centre: SX from %s on L6 with %d other balls there" % (site, on6)
+        except data.FanError as e:
+            bad.append("centre: %s" % str(e)[:400])
         d = width.folder(root, "wide", WIDE, WIDE_FAN, board=BOARD.replace("synfrozen", "syncaps"))
         code, prod, problems = assign.run(d, quiet=True)
         U = prod["bga"]["U1"]

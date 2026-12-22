@@ -640,6 +640,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
     for n in must_free:
         freed_nodes[sfix["balls"][n]["layer"]] |= {tuple(q) for q in sfix["balls"][n]["nodes"]}
     pf_set = set(path_free)
+    k_of = lambda n: B._frozen["balls"][n]["k"] if n in fzb else 1     # issue 299: a frozen must signal's k tracks
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     fthrough = collections.defaultdict(collections.Counter)
     for n, (L, nd) in paths.items():
@@ -648,10 +649,10 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         for q in nd:
             if inbox(q):
                 fnodes[L].add(q)
-                fthrough[L][q] += 1
+                fthrough[L][q] += k_of(n)
         for p_, q_ in zip(nd, nd[1:]):
             if inbox(p_) and inbox(q_):
-                fuse[L][_edge(p_, q_)] += 1
+                fuse[L][_edge(p_, q_)] += k_of(n)
     vias_all = set(at)
     lcl_in = set()
     for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):
