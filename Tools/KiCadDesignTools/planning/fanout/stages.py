@@ -30,7 +30,7 @@ variable the code asks for and the state lacks; an attribute the start code sets
 File: gzip, two lines: the header (JSON: format, ref, stage, saved, commit, code {file: sha}, run, data {key: value or
 #hash}, attrs, cands, chain, body {sha, bytes}) and the body (JSON: Writer.doc). Written beside it and renamed.
 """
-import collections, gzip, hashlib, importlib, io, json, math, os, pickle, subprocess, sys, time, types
+import collections, ctypes, gzip, hashlib, importlib, io, json, math, os, pickle, subprocess, sys, time, types
 
 from Tools.KiCadDesignTools.core import paths
 from Tools.KiCadDesignTools.planning.fanout import data, progress
@@ -313,19 +313,95 @@ def signature(C):
 
 
 # ------------------------------------------------------------------------------------------------ plain data
-def _set_order(items, make):
-    """The items of a set in an order that gives a set of the same iteration order when they are put in one by one
-    (collisions depend on it), and whether one was found."""
-    want = list(items)
-    order = list(want)
-    for _ in range(min(200, 2 * len(want) + 1)):
-        got = list(make(order))
-        if got == want:
-            return order, True
-        i = next(i for i, (x, y) in enumerate(zip(got, want)) if x is not y and x != y)
-        order.remove(want[i])
-        order.insert(0, want[i])
-    return want, False
+# A set's iteration order is its table's: where the hashes put the items, who came first where two meet, how large the
+# table had grown, which places a removed item left. Steps iterate sets, so a set read back gets the same table: its plan
+# is the table's size and the items in an order that puts each into its place again, ("g", place) for a left one.
+_FAR = 1 << 40                                               # (an int whose hash is the place, no real item)
+
+
+class _Stop(Exception):
+    pass
+
+
+class _Halt:
+    """Equal in hash to a set's first item: comparing the two ends set.update after it has made room."""
+
+    def __init__(self, h):
+        self.h = h
+
+    def __hash__(self):
+        return self.h
+
+    def __eq__(self, other):
+        raise _Stop()
+
+
+def _table(s):
+    """CPython's table of a set -> (mask, {place: (item,) | None (left by a removed one)}); None when it is not laid out
+    as known (then the order alone is kept)."""
+    if sys.implementation.name != "cpython":
+        return None
+    read = lambda at, n: list((ctypes.c_ssize_t * n).from_address(at))
+    fill, used, mask, at = read(id(s) + object.__basicsize__, 4)
+    if used != len(s) or mask & (mask + 1) or not 7 <= mask < 1 << 24 or not used <= fill <= mask:
+        return None
+    raw, it, out = read(at, 2 * (mask + 1)), iter(s), {}
+    for i in range(mask + 1):
+        k, h = raw[2 * i], raw[2 * i + 1]
+        if k and h == -1:
+            out[i] = None
+        elif k:
+            x = next(it, None)
+            if id(x) != k or hash(x) != h:
+                return None
+            out[i] = (x,)
+    return (mask, out) if len(out) == fill else None
+
+
+def _set_plan(s):
+    """-> (table size, [(True, item) | (False, place)] in the order to put them in), or None."""
+    t = _table(s)
+    if t is None:
+        return None
+    mask, at = t
+    order, done = [], set()
+
+    def put(i):
+        if i in done:
+            return True
+        done.add(i)
+        if at[i] is None:
+            order.append((False, i))
+            return True
+        h = hash(at[i][0])
+        p, j = h & ((1 << 64) - 1), h & mask                 # set_add_entry's way: nine beside, then a jump
+        while True:
+            for q in range(j, j + (9 if j + 9 <= mask else 0) + 1):
+                if q == i:
+                    order.append((True, at[i][0]))
+                    return True
+                if q not in at or not put(q):                # what it was turned away from comes first
+                    return False
+            p >>= 5
+            j = (j * 5 + 1 + p) & mask
+    return (mask + 1, order) if all(put(i) for i in at) else None
+
+
+def _set_make(size, seq):
+    vals = [x if real else x + size * _FAR for real, x in seq]
+    s = set(vals[:1])
+    if size > 8 and vals:
+        try:
+            h = hash(vals[0])
+            s.update(dict.fromkeys([_Halt(h)] + [i for i in range(5 * _FAR, 5 * _FAR + max(size // 4, 5) - 1) if i != h]))
+        except _Stop:
+            pass
+    for x in vals[1:]:
+        s.add(x)
+    for (real, _), x in zip(seq, vals):
+        if not real:
+            s.discard(x)
+    return s
 
 
 FACTORY = {"list": list, "set": set, "int": int, "float": float, "dict": dict}
@@ -339,7 +415,8 @@ def _values():
 
 class Writer:
     """Values as a table of nodes. A scalar stands for itself (["f", "inf"]: not finite); [i] is node i. Nodes: ["l" |
-    "t" | "s" | "z" | "q", item ...] (list, tuple, set, frozenset, deque), ["d" | "O" | "C", key, value ...] (dict,
+    "t" | "q", item ...] (list, tuple, deque), ["s", table size, item | ["g", place] ...] (set: _set_plan), ["z", 0 | 1,
+    item ...] (frozenset), ["d" | "O" | "C", key, value ...] (dict,
     OrderedDict, Counter), ["D", factory, key, value ...], ["n", dtype, value], ["a", dtype, shape, values], ["V", class,
     field ...], ["@", path, value | null] (an object of the data, a path from B, P or C; value: a plain one's own)."""
 
@@ -394,12 +471,21 @@ class Writer:
             for k, x in enumerate(v):
                 node.append(self.add(x, "[%d]" % k))
         elif t in (set, frozenset):
-            order, ok = _set_order(v, t)
             self.sets += 1
-            self.loose += not ok
-            node.append("s" if t is set else "z")
-            for x in order:
-                node.append(self.add(x, "{%s}" % (x,) if type(x) in (str, int) else "{..}"))
+            plan, how = _set_plan(v), 0
+            if t is set:
+                got = _set_make(*plan) if plan else set(v)
+                how = plan[0] if plan else 0
+            else:                                            # (made at once: from a list or from a dict's keys)
+                plan = plan and (0, [x for x in plan[1] if x[0]])
+                items = [x for _, x in plan[1]] if plan else list(v)
+                got = frozenset(items)
+                if list(got) != list(v):
+                    got, how = frozenset(dict.fromkeys(items)), 1
+            self.loose += list(got) != list(v)               # (another order when read: counted in the header)
+            node += ["s" if t is set else "z", how]
+            for real, x in plan[1] if plan else [(True, x) for x in v]:
+                node.append(self.add(x, "{%s}" % (x,) if type(x) in (str, int) else "{..}") if real else ["g", x])
         elif t in (dict, collections.OrderedDict, collections.Counter, collections.defaultdict):
             if t is collections.defaultdict:
                 n = getattr(v.default_factory, "__name__", None)
@@ -449,8 +535,12 @@ class Reader:
             o.extend(self.get(x) for x in rest)
         elif t == "t":
             self.got[i] = tuple([self.get(x) for x in rest])
-        elif t in "sz":
-            self.got[i] = (set if t == "s" else frozenset)([self.get(x) for x in rest])
+        elif t == "z":
+            items = [self.get(x) for x in rest[1:]]
+            self.got[i] = frozenset(dict.fromkeys(items) if rest[0] else items)
+        elif t == "s":
+            gap = lambda x: isinstance(x, list) and x[0] == "g"
+            self.got[i] = _set_make(rest[0], [(False, x[1]) if gap(x) else (True, self.get(x)) for x in rest[1:]])
         elif t == "q":
             o = self.got[i] = collections.deque()
             o.extend(self.get(x) for x in rest)
@@ -791,6 +881,8 @@ def enter(P, B, build, *names):
     lost = []
     for n, d in R["modules"].items():
         m = mods.get(n)
+        if m is None and n == "model (import)":              # (a worker that is not __main__ has one copy)
+            continue
         for k, v in d["g"].items():
             if m is None or k not in vars(m):
                 lost.append("%s.%s" % (n, k))

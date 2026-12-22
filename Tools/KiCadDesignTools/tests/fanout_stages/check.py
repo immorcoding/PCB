@@ -12,22 +12,23 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
            with --stages - gives; --from level2, level3, window, product each give the whole run's product; what they
            save goes to stages/resumed/, the whole run's files stay as they were; --state resumed reads there and the
            product's chain says so; the progress file names the stage read.
-  guard    tests/fanout_neck's guard array (the neck guard solves the BGA twice): the states are the second round's, with
+  guard    tests/fanout_neck's guard array, the neck guard made to solve the BGA twice (case.py `neck`): the states are the second round's, with
            the first one's result in them: the same product from every stage.
   late     (case.py) level 1 leaves an attribute and a module global nobody lists, with a ball in it: a later stage finds
            both as they were from every stage. odd: an object that is no plain data: no state saved, named (B._odd), the
            product the same. drop: B._small taken out of a level 2 state: the run from it is not the whole run (what an
            attribute the state lacked would do is seen by the comparison above).
+  sets     sets grown, shrunk and joined at random, written and read: the same iteration order, also after more is added.
   change   a later stage's key ([caps] rounds) changed: level2 goes through, listed old -> new in the product. [caps]
            stub_max (other candidates for the parts): from level3 refused, from level2 it goes through. A ball's net, the
-           ball map, the layers, the via and --capacity changed: refused, named, before anything is solved.
+           ball map, the via sites, the via and --capacity changed: refused, named, before anything is solved.
   file     no state, a cut one, one with a changed byte, one of another format: refused. A state without a step's variable
            (`kept`): refused, named. An attribute the start code sets and the state does not know: refused by name;
            --accept takes it, listed in the product.
   options  --from with an unknown stage or a BGA not solved, --state / --accept without --from: exit 2 (FanError).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
-import contextlib, io, json, os, re, shutil, sys, tempfile
+import contextlib, io, json, os, random, re, shutil, sys, tempfile
 
 from Tools.KiCadDesignTools.planning.fanout import assign, data, stages
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
@@ -107,6 +108,9 @@ def room(root, bad):
     run(d, off, stages_dir="-")
     if text(off) != want or os.path.exists(os.path.join(off, "stages")):
         bad.append("room: --stages - gives another product or a folder")
+    loose = [stages.load(stages.path_of(folder, "U1", s))[0]["sets"] for s in stages.STAGES]
+    if any(b for _, b in loose):
+        bad.append("room: sets that will not iterate as they did when read back: %s" % loose)
     before = files(folder)
     each("room", d, root, want, folder, bad)
     if files(folder) != before:
@@ -118,7 +122,7 @@ def room(root, bad):
     if U is None or text(o) != want or len(U["resumed"]["chain"]) != 1 or U["resumed"].get("state") != "resumed":
         bad.append("room --state resumed: %s %s" % (code, U and U["resumed"]))
     live = open(os.path.join(root, "room_level3", assign.LIVE), encoding="utf-8").read()
-    if "U1: the stages before level3 read (state after level2 of " not in live or " L3| " not in live:
+    if "U1: the stages before level3 read (state after level2 of " not in live or "(U1 #1) L3 " not in live:
         bad.append("room: the progress file does not say what was read")
     return d, o, want, folder, {k: len(v) for k, v in before.items()}
 
@@ -130,10 +134,10 @@ def guard(root, bad):
     y1, y3, x3 = B.site_xy(0, 1)[1], B.site_xy(0, 3)[1], B.site_xy(3, 0)[0]
     d = necks.folder(root, "guard_d", rows, bga='[[bga.U1.block]]\nnet = "VA"\nrect = [-9, %g, %g, %g]\ngap = 0.0\nmargin = 0.3\n'
                                                 'neck = 0.6\n[solve]\nlimit = "nodes"\n' % (y1, x3, y3))
-    o, want, U, folder = whole("guard", d, root, bad)
+    o, want, U, folder = whole("guard", d, root, bad, "neck")
     if len(U.get("neck_rounds") or []) < 2:
         bad.append("guard: %d round(s), the case needs two" % len(U.get("neck_rounds") or []))
-    each("guard", d, root, want, folder, bad)
+    each("guard", d, root, want, folder, bad, "neck")
     return len(U.get("neck_rounds") or [])
 
 
@@ -150,11 +154,14 @@ def rewrite(folder, stage, to, change):
 
 
 def hidden(root, d, want, folder, bad):
+    """-> the product's text and the states of a whole run by case.py with nothing added (it is not __main__, so the
+    product's count of the solves after level 3 differs from the worker's)."""
+    _, plain, _, pf = whole("plain", d, root, bad, "")
     o, w, U, f = whole("late", d, root, bad, "late")
     each("late", d, root, w, f, bad, "late", ("level2", "window"))
     o = os.path.join(root, "odd")
     code, U, out = run(d, o, "odd")
-    if "after level1 was not saved: B._odd['x'][0]: builtins.object, no plain data" not in out or text(o) != want or files_or_none(o):
+    if "after level1 was not saved: B._odd['x'][0]: builtins.object, no plain data" not in out or text(o) != plain or files_or_none(o):
         bad.append("odd: %s, %s" % (code, out[-600:]))
     g = rewrite(folder, "level2", os.path.join(root, "s_drop"), lambda h, doc: doc["roots"]["B"].pop("_small"))
     o = os.path.join(root, "drop")
@@ -165,6 +172,24 @@ def hidden(root, d, want, folder, bad):
         pass
     if U is not None and text(o) == want:
         bad.append("drop: without B._small level 3 gives the whole run's product")
+    return plain, pf
+
+
+def sets():
+    """Sets made in every way (grown, shrunk, joined, large) and read back: the same order, also after more is added."""
+    rnd, n = random.Random(1), 0
+    for k in range(400):
+        pool = [rnd.choice(((rnd.randrange(30), rnd.randrange(30)), "B%d" % rnd.randrange(300), rnd.randrange(-9, 300)))
+                for _ in range(rnd.choice((1, 3, 6, 15, 50, 300)))]
+        s = set(pool) if k % 2 else set(pool[:9]) | set(dict.fromkeys(pool))
+        for x in pool[:len(pool) * (k % 5) // 5]:
+            s.discard(x)
+        w = stages.Writer({})
+        g = stages.Reader(json.loads(json.dumps(w.nodes if w.add(s, "") else 0)), None).get([0])
+        for x in range(1000, 1000 + k % 7):
+            s.add(x), g.add(x)
+        n += list(g) != list(s) or w.loose
+    return n
 
 
 def files_or_none(o):
@@ -173,18 +198,25 @@ def files_or_none(o):
 
 
 def changed(root, d, folder, bad):
-    def variant(name, old, new, f="fan.toml"):
+    def variant(name, old=None, new=None, geo=None):
+        """A copy of the board with fan.toml's text old -> new, or geo.json changed by geo(it)."""
         v = os.path.join(root, "c_" + name)
         shutil.copytree(d, v)
-        p = os.path.join(v, f)
+        p = os.path.join(v, "geo.json" if geo else "fan.toml")
         t = open(p, encoding="utf-8").read()
-        assert old in t, (name, old)
-        open(p, "w", encoding="utf-8").write(t.replace(old, new, 1))
+        if geo:
+            g = json.loads(t)
+            geo(g)
+            t = json.dumps(g)
+        else:
+            assert old in t, (name, old)
+            t = t.replace(old, new, 1)
+        open(p, "w", encoding="utf-8").write(t)
         return v
     n = 0
-    v = variant("rounds", "[caps]\n", "[caps]\nrounds = 3\n")
+    v = variant("rounds", "[caps]\n", "[caps]\nrounds = 2\n")
     code, U, out = run(v, os.path.join(root, "o_rounds"), start="level2", stages_dir=folder)
-    if U is None or not [x for x in U["resumed"]["differs"] if re.fullmatch(r"caps\.rounds: \d+ -> 3", x)] or "changed since: caps.rounds" not in out:
+    if U is None or not [x for x in U["resumed"]["differs"] if re.fullmatch(r"caps\.rounds: \d+ -> 2", x)] or "changed since: caps.rounds" not in out:
         bad.append("rounds: %s %s" % (code, U and U["resumed"]))
     v = variant("stub", "[caps]\n", "[caps]\nstub_max = 0.4\n")
     code, U, out = run(v, os.path.join(root, "o_stub3"), start="level3", stages_dir=folder)
@@ -193,13 +225,12 @@ def changed(root, d, folder, bad):
     code, U, out = run(v, os.path.join(root, "o_stub2"), start="level2", stages_dir=folder)
     if U is None:
         bad.append("stub_max --from level2: %s" % code)
-    geo = open(os.path.join(d, "geo.json"), encoding="utf-8").read()
-    pad = re.search(r'\{\s*"ref": "U1",\s*"num": "E7".*?\},?\s*', geo, re.S).group(0)
+    ball = lambda g: next(p for p in g["pads"] if p["num"] == "E7")
     for name, v, kw, said in (
-            ("net", variant("net", '"S20"', '"S20b"', "geo.json"), {}, r'bga\.balls\.E7\.net: "S20" -> "S20b"'),
-            ("ball", variant("ball", pad, "", "geo.json"), {}, r"ball gone: E7"),
-            ("layers", variant("layers", 'layers = ["L1", "L4"]\noutward', 'layers = ["L1"]\noutward'), {}, r"bga\.layers"),
-            ("via", variant("via", "0.15\n]", "0.16\n]", "geo.json"), {}, r"bga\.rules\.hole: 0\.15 -> 0\.16"),
+            ("net", variant("net", geo=lambda g: ball(g).update(net="S20b")), {}, r'bga\.balls\.E7\.net: "S20" -> "S20b"'),
+            ("ball", variant("ball", geo=lambda g: g["pads"].remove(ball(g))), {}, r"ball gone: E7"),
+            ("sites", variant("sites", "outward = false\n", ""), {}, r"bga\.out_sites"),
+            ("via", variant("via", geo=lambda g: g["rules"].update(via_area=[0.30, 0.16])), {}, r"bga\.rules\.hole: 0\.15 -> 0\.16"),
             ("capacity", d, {"capacity": True}, r"run\.capacity: false -> true")):
         for st in ("level2", "product"):
             code, U, out = run(v, os.path.join(root, "o_no"), start=st, stages_dir=folder, **kw)
@@ -209,7 +240,7 @@ def changed(root, d, folder, bad):
     return n
 
 
-def broken(root, d, want, folder, bad):
+def broken(root, d, plain, pf, folder, bad):
     empty = os.path.join(root, "s_none")
     os.makedirs(empty)
     p = lambda f: stages.path_of(f, "U1", "level2")
@@ -239,12 +270,12 @@ def broken(root, d, want, folder, bad):
         code, U, out = run(d, os.path.join(root, "o_file"), start="level3", stages_dir=f)
         if U is not None or said not in str(code):
             bad.append("file %s: %s" % (name, code))
-    code, U, out = run(d, os.path.join(root, "o_start"), "start", start="window", stages_dir=folder)
+    code, U, out = run(d, os.path.join(root, "o_start"), "start", start="window", stages_dir=pf)
     if U is not None or "knows no B._start0" not in str(code) or "--accept B._start0" not in str(code):
         bad.append("start: %s" % (code,))
     o = os.path.join(root, "o_accept")
-    code, U, out = run(d, o, "start", start="window", stages_dir=folder, accept="B._start0")
-    if U is None or U["resumed"].get("accepted") != ["B._start0"] or text(o) != want:
+    code, U, out = run(d, o, "start", start="window", stages_dir=pf, accept="B._start0")
+    if U is None or U["resumed"].get("accepted") != ["B._start0"] or text(o) != plain:
         bad.append("accept: %s %s" % (code, U and U["resumed"]))
     for kw, said in (({"start": "level9"}, "no such stage"), ({"start": "U2:level2"}, "U2 is not solved"), ({"state": "resumed"}, "belong to --from"),
                      ({"accept": "B._x"}, "belong to --from"), ({"start": "level2", "stages_dir": "-"}, "needs the saved states")):
@@ -259,12 +290,14 @@ def main():
     bad = []
     sizes, rounds, no, files_ = {}, 0, 0, 0
     try:
+        if sets():
+            bad.append("sets: %d of 400 iterate in another order when read back" % sets())
         d, _, want, folder, sizes = room(root, bad)
         if not bad:
             rounds = guard(root, bad)
-            hidden(root, d, want, folder, bad)
+            plain, pf = hidden(root, d, want, folder, bad)
             no = changed(root, d, folder, bad)
-            files_ = broken(root, d, want, folder, bad)
+            files_ = broken(root, d, plain, pf, folder, bad)
     finally:
         if not bad:
             shutil.rmtree(root, ignore_errors=True)
