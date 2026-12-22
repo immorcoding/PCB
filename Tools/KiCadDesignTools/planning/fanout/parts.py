@@ -491,6 +491,44 @@ def _apart_rows(A, B_, dirs, need):
     return s0, rows
 
 
+def _near_dir(A, B_):
+    """The direction from the convex set A to B_ (point, segment or box corners in ring order) along their nearest points: [n]
+    ([] when they meet)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    best = None
+    for X, Y, s in ((A, B_, 1.0), (B_, A, -1.0)):
+        es = list(zip(Y, Y[1:] + Y[:1])) if len(Y) > 2 else [(Y[0], Y[-1])]
+        for p in X:
+            for a, b in es:
+                L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+                t = 0.0 if L2 < EPS else max(0.0, min(1.0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2))
+                d = (s * (a[0] + t * (b[0] - a[0]) - p[0]), s * (a[1] + t * (b[1] - a[1]) - p[1]))
+                h = math.hypot(*d)
+                if best is None or h < best[0]:
+                    best = (h, d)
+    return [(best[1][0] / best[0], best[1][1] / best[0])] if best[0] > 1e-6 else []
+
+
+def _piece_rows(A, B_, dirs, need):
+    """_apart_rows piece by piece: A and B_ stubs (points along the path) or single points; a bent stub's pieces each have
+    their own direction (one line cannot separate the inside of a bend)."""
+    cut = lambda Q: [Q[i:i + 2] for i in range(len(Q) - 1)] if len(Q) > 1 else [Q]
+    rows = []
+    for a in cut(A):
+        for b in cut(B_):
+            rows += _apart_rows(a, b, dirs + _near_dir([q for q, _ in a], [q for q, _ in b]), need)[1]
+    return 0.0, rows
+
+
+def _piece_box(A, box, dirs, need):
+    """A stub's pieces against a box (its corner points)."""
+    rows = []
+    for i in range(len(A) - 1):
+        a = A[i:i + 2]
+        rows += _apart_rows(a, box, dirs + _near_dir([q for q, _ in a], [q for q, _ in box]), need)[1]
+    return 0.0, rows
+
+
 def _box_pts(b, m):
     return [(q, m) for q in b.corners()]
 
@@ -568,7 +606,7 @@ def _model(C, parts, nudge, opts, vias=None):
                 xy = C.site_xy[q]
                 if box.dist(xy) > keep + 2 * nudge + 0.05:
                     continue
-                s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box), keep + MARGIN)
+                s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box) + _near_dir(box.corners(), [xy]), keep + MARGIN)
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
         for role in ("rail", "gnd"):                         # a stub the keep and its half width from another net's
             pth = p.paths[role]                              # via of the solution (vias given; else realise closes them)
@@ -583,7 +621,7 @@ def _model(C, parts, nudge, opts, vias=None):
                 xy = C.site_xy[q]
                 if min(_seg_pt(xy, pth[u], pth[u + 1]) for u in range(len(pth) - 1)) > keep + p.width / 2 + 2 * nudge + 0.05:
                     continue
-                s0, rr = _apart_rows(mv, [(xy, None)], _seg_normals(pth) + _dirs(p.boxes[role]), keep + p.width / 2 + MARGIN)
+                s0, rr = _piece_rows(mv, [(xy, None)], _seg_normals(pth) + _dirs(p.boxes[role]), keep + p.width / 2 + MARGIN)
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
         cb = p.env                                           # the body (caps: court, the pads' envelope) round no site
         for q in _site_near(C, cb.c, max(cb.hu, cb.hv) * 1.5 + 2 * nudge):     # a via of a third net may stand on
@@ -603,13 +641,13 @@ def _model(C, parts, nudge, opts, vias=None):
             for pts, box, need in [(_box_pts(p.boxes[r_], i), p.boxes[r_], track_keep) for r_ in ("rail", "gnd")] + \
                     [(_box_pts(cb, i), cb, body_keep)]:
                 if box.seg_dist(a, b) <= need + 2 * nudge + 0.05:
-                    rows += [(t, lo, "frozen", (i,)) for t, lo in _apart_rows(pts, line, _dirs(box) + side, need + MARGIN)[1]]
+                    rows += [(t, lo, "frozen", (i,)) for t, lo in _apart_rows(pts, line, _dirs(box) + side + _near_dir([q for q, _ in pts], [a, b]), need + MARGIN)[1]]
             for r_ in ("rail", "gnd"):
                 pth = p.paths[r_]
                 if pth and min(_seg_seg(u, w, a, b) for u, w in zip(pth, pth[1:])) <= track_keep + p.width / 2 + 2 * nudge + 0.05:
                     mv = [(q, None if k == len(pth) - 1 else i) for k, q in enumerate(pth)]
                     rows += [(t, lo, "frozen", (i,)) for t, lo in
-                             _apart_rows(mv, line, _seg_normals(pth) + side, track_keep + p.width / 2 + MARGIN)[1]]
+                             _piece_rows(mv, line, _seg_normals(pth) + side, track_keep + p.width / 2 + MARGIN)[1]]
     reach_pp = 2 * nudge + max(g, CRT_MIN()) + 0.5
     for i, a in enumerate(parts):
         for j in range(i + 1, len(parts)):
@@ -638,7 +676,7 @@ def _model(C, parts, nudge, opts, vias=None):
                     pa, pb = a.boxes[ra], b.boxes[rb]
                     if pa.dist(pb.c) > g + 2 * nudge + max(pb.hu, pb.hv) * 1.5 + 0.1:
                         continue
-                    s0, rr = _apart_rows(_box_pts(pa, i), _box_pts(pb, j), _dirs(pa, pb), g + MARGIN)
+                    s0, rr = _apart_rows(_box_pts(pa, i), _box_pts(pb, j), _dirs(pa, pb) + _near_dir(pa.corners(), pb.corners()), g + MARGIN)
                     rows += [(t, lo, "pad", (i, j)) for t, lo in rr]
             for (x, xi), (y, yi) in (((a, i), (b, j)), ((b, j), (a, i))):     # a stub outside the other's courtyard
                 for role in ("rail", "gnd"):
@@ -654,7 +692,7 @@ def _model(C, parts, nudge, opts, vias=None):
                         continue
                     # the via end (or the cut point near it) stays; the rest moves with its part
                     mv = [(q, None if k == len(pts) - 1 else xi) for k, q in enumerate(pts)]
-                    s0, rr = _apart_rows(mv, _box_pts(y.crt, yi), _dirs(y.crt) + _seg_normals(pts), x.width / 2 + MARGIN)
+                    s0, rr = _piece_box(mv, _box_pts(y.crt, yi), _dirs(y.crt) + _seg_normals(pts), x.width / 2 + MARGIN)
                     rows += [(t, lo, "stub", (xi, yi)) for t, lo in rr]
             for ra in ("rail", "gnd"):                       # stubs of two nets: the clearance plus the widths
                 for rb in ("rail", "gnd"):
@@ -666,7 +704,7 @@ def _model(C, parts, nudge, opts, vias=None):
                         continue
                     mv1 = [(q, None if k == len(p1) - 1 else i) for k, q in enumerate(p1)]
                     mv2 = [(q, None if k == len(p2) - 1 else j) for k, q in enumerate(p2)]
-                    s0, rr = _apart_rows(mv1, mv2, _seg_normals(p1) + _seg_normals(p2) + _dirs(a.crt),
+                    s0, rr = _piece_rows(mv1, mv2, _seg_normals(p1) + _seg_normals(p2) + _dirs(a.crt),
                                          clr + (a.width + b.width) / 2 + MARGIN)
                     rows += [(t, lo, "stubs", (i, j)) for t, lo in rr]
     return rows, nb
