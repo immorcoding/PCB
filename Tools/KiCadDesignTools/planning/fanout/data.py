@@ -872,7 +872,14 @@ COST = {"share": 50.0, "via": 5.0, "target": 0.5, "length": 0.1, "tied": 20.0, "
                                          # pad layer (corridor_room; only where the BGA has corridors)
         "joined": 0.0,                   # issue 229: what two balls of a [[track]] join on one via cost in the lanes more
                                          # than one via each (0: joined first, as before)
-        "lane_site": 0.0, "ring_out": 0.0}    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates
+        "lane_site": 0.0, "ring_out": 0.0,    # issue 202 (lane_site); issue 211 round 4 (ring_out): per via site a must track needs free, times its candidates
+        "power_site": 0.0}               # issue 299: level 1 (the high-priority signals, frozen after it), only on a BGA with
+                                         # back-side parts: per signal via on a site a supply or ground ball could take,
+                                         # times those balls (keep it below a via, 5). Default 0 (off), measured on the
+                                         # RK3568 DRAM copy: at 2 the signal vias on such sites went 16-19 -> 10 per DRAM but
+                                         # no part more stood (9 / 9 either way), and level 1 got worse: U2's DQS1 split
+                                         # by level 1's own paths (data as is, and with ground = "own"), 4 crossings in
+                                         # U2's level-1 layout with the [[plane]] variant (K373)
 TRACK_KEYS = ("nets", "layers", "width", "wide", "exit_width", "join",      # a [[bga.<ref>.track]] entry (issue 178: the last three)
               "balls", "thin", "settle", "exit_from", "beside", "must",        # issue 188
               "prefer",                                                          # issue 235 step 8
@@ -3762,7 +3769,10 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
              "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
-             "l1.cost": 0.0}
+             "l1.cost": 12.0}
+# issue 299: "l1.cost" is no longer 0 (not solved): level 1 is now the high-priority signals' complete solve, frozen
+# for everything after it, so its solve with the costs (the units, the vias' costs) is the one that counts; it has
+# the "cost" rate, listed so that [solve] node_rate may set it (the RK3568 copy's U1: root about 415 s, proven at node 314 in 1592 s, within the 6 x 360 s safety)
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter

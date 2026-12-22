@@ -213,7 +213,9 @@ def move263(root, U0, bad, info):
     (a) way a (model.PLANE_NEED_LIST, the default): no list, no move: the key-off product. (b) way b (move263.py: every
     plane via free) with the constraint (model._unit_ban: no moved plane via on a site the high-priority level's pair
     units keep free): exit 0, every pair a unit, no moved via on such a site. (c) the same without the constraint
-    (move263_noban.py): a moved via on such a site (the constraint is what holds (b)). Then the report sentence of a
+    (move263_noban.py): before issue 299 a moved via on such a site (the constraint was what held (b)); since issue 299
+    level 1's tracks are frozen and keep their sites and flank room themselves (model._frozen_rows), so (c) holds too:
+    exit 0, no pair split (a moved via may still stand on a site the record's unit_keep lists). Then the report sentence of a
     pair split after level 3 moved plane vias (product.pair_moved / pair_split_text on the product's own records, a
     moved via made up): not "几何上不可能", the moved via named."""
     import json
@@ -247,8 +249,8 @@ def move263(root, U0, bad, info):
             tag, code_, split, sum(1 for v in at.values() if v[0] != v[1]), hit))
         if tag == "b" and (code_ != 0 or problems_ or split or hit or not any(v[0] != v[1] for v in at.values())):
             bad.append("move263 (b): exit %d %s, split %s, on kept sites %s" % (code_, problems_[:3], split, hit))
-        if tag == "c" and not hit:
-            bad.append("move263 (c): no moved via on a kept site without the constraint (exit %d, split %s)" % (code_, split))
+        if tag == "c" and (split or code_ != 0):             # issue 299: the frozen level-1 tracks hold their room
+            bad.append("move263 (c): without the constraint exit %d, split %s (issue 299: the frozen tracks hold)" % (code_, split))
     # the sentence: RC's record as if split for "room" after level 3 moved D7's via next to it
     P = data.load(d)
     B = P.bgas["U1"]
