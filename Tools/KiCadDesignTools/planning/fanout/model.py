@@ -520,10 +520,13 @@ def check_held(M, B, named):
                         nxt.append(why[v])
             step = nxt
         what, at = M.tags[r]
+        cf = getattr(B, "cap_fix", None) or {}
+        if isinstance(at, tuple) and at[0] == cf.get("layer") and at[1] in cf.get("over", {}):
+            balls.append("part %s over it" % cf["over"][at[1]])
         out.append("%s%s: %s; held: %s" % (what, " at %s" % (list(at) if isinstance(at, tuple) else at) if at is not None else "",
                                           "at least %g, at most %g allowed" % (least, M.hi[r]) if least > M.hi[r] + 1e-6 else
                                           "at most %g, at least %g wanted" % (most, M.lo[r]) if most < M.lo[r] - 1e-6 else
-                                          "%g to %g, no whole number that fits %g to %g" % (least, most, M.lo[r], M.hi[r]), "; ".join(balls[:CLASH_BALLS]) or "no ball of its own"))
+                                          "%g to %g, no whole number that fits %g to %g" % (least, most, M.lo[r], M.hi[r]), "; ".join(balls) or "no ball of its own"))
     return " | ".join(out)
 
 
@@ -1341,7 +1344,8 @@ def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
     "closed": {site: frozenset(nets it may hold)}, "layer": the capacitors' copper layer, "blocked": {edge} of that
     layer no track may take}."""
-    fix = {"must": set(), "closed": {}, "layer": C.layer, "blocked": set()}
+    fix = {"must": set(), "closed": {}, "layer": C.layer, "blocked": set(), "over": {}}
+    refs = cap_refs(C, chosen)                               # issue 299: "over" {edge: part}, for check_held's text
     if getattr(C, "two_step", None):                         # issue 232: the chosen parts with their settled geometry
         from Tools.KiCadDesignTools.planning.fanout import parts
         parts.realise(C, list(chosen))
@@ -1356,6 +1360,7 @@ def cap_fix(C, chosen):
         for q, allowed in r["forbid"].items():
             fix["closed"][q] = fix["closed"].get(q, allowed) & allowed
         fix["blocked"] |= set(r["edges"])
+        fix["over"].update((e, refs.get(k, "?")) for e in r["edges"])
     own, tch = collections.Counter(), collections.Counter()  # issue 220 (round 3): pads over a via site of their net
     for k in chosen:                                         # that is no part's own: more than per_via of them, and no
         r = C.cands[k]                                       # via of that net may stand there (the placing model keeps
