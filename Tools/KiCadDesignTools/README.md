@@ -648,7 +648,7 @@ vias and allow at most k more vias at a frozen strip's flanks (`_frozen_rows`); 
 a frozen track or via before `cands_max`; the paths lay the later tracks round the frozen ones (a point where one would
 cross is closed to it); the lanes, the windows and level 3 leave them. A count with no solution with the parts bans
 the part whose removal solves it. The product's `frozen` and its check (`verify_frozen`) hold the product to level 1.
-`[cost] power_site` (level 1, default 0, measured: K373). Benchmark `tests/fanout_caps` (`dram299`, alone `--only299`).
+`[cost] power_site` (level 1, default 0, measured: K373). Benchmark `tests/fanout_caps` (`dram299`, alone `--only299`). The frozen pad layer (ties, dog-bones, vias on empty and outward sites beside a frozen track) is held in `_frozen_rows` by every model, and a low-priority count proven infeasible stops the step with the held balls named (K375, `tests/fanout_frozen`).
 Since 2026-12-20 (issue 279) a signal net may have a width of its own inside the BGA's rule area, `[[bga.<ref>.width]]`
 (`nets` patterns and / or `balls`, `width`, `must`; signal and low-priority balls only, not a pair's ball: pairs keep
 `pair_width`): before, every single signal lead was `wide`, narrowed to `track_min` where tight, and a net whose class

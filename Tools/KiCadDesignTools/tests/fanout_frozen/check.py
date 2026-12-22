@@ -4,24 +4,27 @@
 
 Judged from outside: data files in, fan_assign.json and the exit codes out (the synthetic arrays of tests/fanout_caps/syn.py,
 the solves through core.heavy).
-   line  a corridor (row D empty), the site rows beside it and beyond row C reserved for a net without balls, so the must
-         supply VS (C4) has only the corridor's line sites; high-priority signals, ground, low-priority balls. Level 2 has
-         no flow on the pad layer (every signal frozen) and gives VS a line site; the low-priority count, whose balls
-         have flows there, must accept it (it counted VS's one dog-bone twice, 3 + 3 > 3: infeasible in the presolve, and
-         the assign step said "unknown", as on the RK3568 copy's U1, R9 at [8, 15, 0]).
+   line  (probe.py, in the solver's Python) a corridor (row D empty), three signals pinned to three of the four corner sites
+         of the must supply VS (C4), the fourth closed when the signals are frozen: level 2 has only the corridor's line
+         sites for it. Level 2 has no flow on the pad layer (every signal frozen); the low-priority count, whose balls
+         have flows there, must accept what level 2 chose (it counted VS's one dog-bone twice, 3 + 3 > 3: infeasible in
+         the presolve, and the tool called it "unknown", as on the RK3568 copy's U1, R9 at [8, 15, 0]).
+   clash the same count with a ground ball held on a frozen signal's via site, a real contradiction: data.FanError at once (no
+         second ask at a longer limit) naming the ball and the site.
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
          ring that leave on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
-import os, shutil, sys, tempfile
+import json, shutil, subprocess, sys, tempfile
 
+from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import assign, data
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 
 LINE = """
 A S1 S2 Q1 S3 Q2 S4 S5 S6 S7
-B Q3 GND S8 Q4 S9 Q5 GND Q6 S10
-C S11 Q7 GND VS Q8 GND Q9 Q10 S12
+B Q3 S8 GND S30 S9 Q5 GND Q6 S10
+C S11 GND S31 VS S32 GND Q9 Q10 S12
 D S13 . . . . . . . S14
 E S15 Q11 GND Q12 GND Q13 Q14 GND S16
 F Q15 S17 Q16 S18 Q17 S19 Q18 S20 Q19
@@ -37,9 +40,12 @@ ground = "GND"
 nets = ["VS"]
 """
 LOW = '[bga.U1.low]\nnets = [%s]\n'
+PINS = "".join('[[pin]]\nbga = "U1"\nballs = ["%s"]\nsite = "%s"\nlayer = "L6"\n' % x
+               for x in (("B4", "SW"), ("B5", "SW"), ("C3", "SE"))) 
 LINE_FAN = """[solve]
 time = 60
 small_first = "lanes"
+[caps]
 [bga.U1]
 layers = ["L1", "L4", "L6"]
 outward = false
@@ -48,13 +54,8 @@ nets = ["VS"]
 must = true
 layers = ["L4"]
 width = 0.2
-[[bga.U1.reserve]]
-net = "VX"
-rect = [-0.7, -0.975, 0.0, -0.975]
-[[bga.U1.reserve]]
-net = "VX"
-rect = [-0.7, -1.625, 0.0, -1.625]
-""" + LOW % ", ".join('"Q%d"' % i for i in range(1, 20))
+""" + PINS + LOW % ", ".join('"Q%d"' % i for i in range(1, 20) if i not in (4, 7, 8)) + '[[bga.U1.cap]]\nrefs = ["C1"]\n'
+PARTS = {"C1": ("0201", "VS", "GND")}                        # (a back-side part: the low-priority count runs before it)
 TIE = """
 A Q1 S1 Q2 S2 Q3 S3 Q4
 B S4 GND S5 GND S6 GND S7
@@ -71,9 +72,15 @@ plane_via = 3
 [bga.U1]
 layers = ["L1", "L4"]
 outward = false
+tie = 0.2
 [[bga.U1.plane]]
 nets = ["GND"]
-reach = 1
+reach = 2
+own_via = { GND = 7 }
+per_via = 2
+[[bga.U1.reserve]]
+net = "VX"
+rect = [-1.0, -1.0, 1.0, 1.0]
 """ + LOW % ", ".join('"Q%d"' % i for i in range(1, 13))
 
 
@@ -95,44 +102,55 @@ def across(d, U):
     return bad
 
 
+def probe(d):
+    """The cases line and clash (probe.py) -> (what they gave, problems)."""
+    r = heavy.run([assign.solver_python(), "-m", "Tools.KiCadDesignTools.tests.fanout_frozen.probe", d], cwd=paths.REPO,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text = heavy.decode(r.stdout or b"")
+    try:
+        got = json.loads([l for l in text.splitlines() if l.startswith("{")][-1])
+    except (IndexError, ValueError):
+        return "", ["line: no result (exit %s): %s" % (r.returncode, text[-800:])]
+    bad = []
+    if len(got.get("level2") or ()) != 3:
+        bad.append("line: level 2 has VS on %s, not on a line site: the case asks nothing (%s)" % (got.get("level2"), got.get("stopped")))
+    if got.get("error") or got.get("low") != got.get("of") or [a[1] for a in got.get("line") or [[0, None]]] != [0]:
+        bad.append("line: the low-priority count %s of %s out, solves [limit, status, loose] %s, %s" % (
+            got.get("low"), got.get("of"), got.get("line"), (got.get("error") or "no error")[:200]))
+    text, asks = got.get("clash") or "", got.get("clash_asks") or []
+    want = str(got.get("clash_site"))
+    if "infeasible" not in text or want not in text or any(a[1] != 2 for a in asks[:1]) or any(not a[2] for a in asks[1:]):
+        bad.append("clash: want an error naming %s after one count, got %r, solves %s" % (want, text[:300], asks))
+    return "line: VS on %s, low-priority count %s of %s; clash: stopped at once, %s named" % (
+        got.get("level2"), got.get("low"), got.get("of"), want), bad
+
+
 def main():
     root = tempfile.mkdtemp(prefix="fanfrz_")
-    bad, said = [], []
     try:
-        for name, rows, fan in (("line", LINE, LINE_FAN), ("tie", TIE, TIE_FAN)):
-            d = syn.folder(root, name, rows, fan, {}, board=BOARD)
-            try:
-                code, prod, problems = assign.run(d, quiet=True)
-            except Exception as e:                           # (the solver process stopped: assign.run says why)
-                bad.append("%s: %s" % (name, str(e)[-400:]))
-                continue
-            U = ((prod or {}).get("bga") or {}).get("U1")
-            if not U:
-                bad.append("%s: exit %s, no product: %s" % (name, code, problems))
-                continue
+        said, bad = probe(syn.folder(root, "line", LINE, LINE_FAN, PARTS, board=BOARD))
+        d = syn.folder(root, "tie", TIE, TIE_FAN, {}, board=BOARD)
+        code, prod, problems = assign.run(d, quiet=True)
+        U = ((prod or {}).get("bga") or {}).get("U1")
+        if not U:
+            bad.append("tie: exit %s, no product: %s" % (code, problems))
+        else:
             low = [n for n, b in U["balls"].items() if b.get("kind") == "low"]
             out = sum(1 for n in low if U["balls"][n]["layer"])
-            if code != 0 or problems:
-                bad.append("%s: exit %s %s" % (name, code, problems[:3]))
-            x = across(d, U)
+            x, ties = across(d, U), len(U.get("ties") or ())
+            pad = data.load(d).bgas["U1"].pad_layer
+            inner = sum(1 for n, b in U["balls"].items() if b.get("kind") == "signal" and b["layer"] == pad and len(b.get("nodes") or ()) > 1)
+            if code != 0 or problems or U["left"]:
+                bad.append("tie: exit %s, left %s, %s" % (code, U["left"], problems[:3]))
             if x:
-                bad.append("%s: ties across a frozen track %s" % (name, x))
-            if name == "line":
-                s = (U["balls"]["C4"].get("via") or {}).get("site") or []
-                if len(s) != 3:
-                    bad.append("line: VS (C4) on %s, not on a line site: the case asks nothing" % s)
-                said.append("line: VS on %s, low-priority %d of %d out" % (s, out, len(low)))
-            else:
-                pad = data.load(d).bgas["U1"].pad_layer
-                inner = sum(1 for n, b in U["balls"].items() if b.get("kind") == "signal" and b["layer"] == pad and len(b.get("nodes") or ()) > 1)
-                if not U.get("ties") or not inner:
-                    bad.append("tie: %d ties, %d signals through the field: the case asks nothing" % (len(U.get("ties") or ()), inner))
-                said.append("tie: %d ties, none across the %d frozen pad-layer tracks through the field, low-priority %d of %d out" % (
-                    len(U.get("ties") or ()), inner, out, len(low)))
+                bad.append("tie: ties across a frozen track [ball, ball, the track's ball] %s" % x)
+            if not ties or not inner:
+                bad.append("tie: %d ties, %d signals through the field: the case asks nothing" % (ties, inner))
+            said += "; tie: %d ties, none across the %d signals' tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
         if bad:
             print("FAIL fanout_frozen: " + "; ".join(bad))
             return 1
-        print("OK fanout_frozen: " + "; ".join(said))
+        print("OK fanout_frozen: " + said)
         return 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
