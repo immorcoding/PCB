@@ -152,10 +152,9 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # Always so since issue 259 (the keys of the other ways are refused, data.GONE):
                                      # the three levels (issue 243): 1. the high-priority balls as the high-priority
                                      # level solves them, the supply, ground and small-supply vias with them, no
-                                     # back-side part and no lane; of it only the signal balls' via sites and layers
-                                     # are kept; 2. the power level (lanes, the supply and ground vias again, the parts
-                                     # and their back-off) with each level-1 ball's layer held and any of its own via
-                                     # sites (model.LEVEL1_MOVE per ball on another site in the solves with the costs);
+                                     # back-side part and no lane; its signal balls are laid and frozen (issue 299);
+                                     # 2. the power level (lanes, the supply and ground vias again, the parts and their
+                                     # back-off) round them;
                                      # 3. the low-priority balls. Level 2's balls: data.power_level. (small_first = "must"
                                      # is refused, data.GONE.) The product's `levels`: per level balls, out, seconds, solves.
                                      # The low-priority cost solve (`least`: the count fixed, the fewest low-priority
@@ -3751,10 +3750,10 @@ def caps_values(P):
 # room 30 in 53 s, N1), else that of the like model (the placing model's steps as parts.lns, the counts and the paths
 # as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
 # others end at node 1). Round 3 (issue 243's three levels): level 1's solves are classes of their own ("l1." and the
-# class, data.CLS_PREFIX); l1.cost 0: its model (56636 variables) spends about 415 s in the root on the RK3568 copy
-# (first solution at 348 s, first node at about 415 s; 73 nodes 682 s, proven at node 314 in 1592 s) against its 360 s,
-# so no node limit stops it near its seconds; with the seconds its solution at the limit was not kept (the count
-# stood, TB2), as now. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
+# class, data.CLS_PREFIX); l1.cost is solved since issue 299 (level 1's result is final, its pairs and vias with it): its
+# model (56636 variables) spends about 415 s in the root on the RK3568 copy (first solution at 348 s, first node at
+# about 415 s; 73 nodes 682 s, proven at node 314 in 1592 s) against its 360 s, so what stops it is the proof or the
+# time safety, not its node limit. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
 # root either, and no other class showed the problem (each class's models are of one size or branch alike)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
@@ -3762,7 +3761,7 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
              "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
-             "l1.cost": 0.0}
+             "l1.cost": 12.0}
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter

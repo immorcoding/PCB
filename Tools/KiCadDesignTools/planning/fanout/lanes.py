@@ -84,7 +84,10 @@ class Guard:
 
     def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, lows=(), cover=None):
         closed = closed or {}
-        ok = lambda b, s: s not in closed or (b.net is not None and b.net in closed[s])
+        FZ = getattr(B, "_frozen", None)                     # issue 299: level 1's signals frozen: their vias and the
+        fz_shut = (set(FZ["closed"]) | set(FZ["vias"])) if FZ else set()     # sites their tracks need are no one else's
+        ok = lambda b, s: (s not in closed or (b.net is not None and b.net in closed[s])) and \
+            (s not in fz_shut or (FZ is not None and (FZ["balls"].get(b.name) or {}).get("site") == tuple(s)))
         self.cands, self.match, self.at, self.gone, self.active = {}, {}, {}, set(), set()
         self.want = collections.Counter()                    # site -> the balls that have it among their candidates
         self.sites_of = {}                                   # ball -> its candidates (for want)
@@ -92,21 +95,29 @@ class Guard:
         self.pinned = {}                                     # small ball -> the site a capacitor holds for its net
         self.cover = {}                                      # a [[plane]] net's ball -> its candidates
         self.ties = collections.defaultdict(list)            # ... -> [(neighbour of its net, the site a diagonal tie passes)]
+        # (issue 299: no tie across a frozen pad-layer track, as the models hold it)
+        fz_ld, fz_on = ((FZ["load"].get(B.pad_layer) or {}), FZ["pad_nodes"]) if FZ else ({}, ())
         for p, q in getattr(B, "tie_cands", ()):
+            if fz_ld:
+                e_ = B.tie_strip((B.balls[p].c, B.balls[p].r), (B.balls[q].c, B.balls[q].r))
+                if (min(e_), max(e_)) in fz_ld:
+                    continue
             self.ties[p].append((q, None)), self.ties[q].append((p, None))
         for p, q, s in getattr(B, "diag_cands", ()):
+            if tuple(s) in fz_on:
+                continue
             self.ties[p].append((q, tuple(s))), self.ties[q].append((p, tuple(s)))
         self.by_site = collections.defaultdict(set)          # site -> the [[plane]] balls whose cover it touches
         lows = set(lows)
         need = data.need_vias(B)
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
-        f1 = (getattr(B, "_fix1", None) or {}).get("balls") or {}      # issue 243: level 1's balls, decided: no demand,
-        for n in sorted(B.balls, key=_key):                  # round 2 (B, "site"): a via at any of its sites
+        f1 = (FZ or {}).get("balls") or {}                   # issue 243: level 1's balls, decided: no demand,
+        for n in sorted(B.balls, key=_key):                  # its via where it stands (issue 299)
             b = B.balls[n]
             kind = "low" if n in lows else b.kind
             if n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
-                self.cands["b", n] = tuple(s for s in b.sites if ok(b, s))
+                self.cands["b", n] = tuple(s for s in b.sites if tuple(s) == f1[n]["site"])
                 self.sites_of[n] = (self.cands["b", n], 1.0)
                 for s in self.cands["b", n]:
                     self.want[s] += 1.0
@@ -323,6 +334,10 @@ class Planner:
         self.guard_args = dict(placed=placed, targets=targets, held=sorted(cap_fix.get("must", ()), key=str),
                                closed=dict(cap_fix.get("closed", {})), lows=tuple(sorted(lows)), cover=cover)
         self.nodes = {L: set(B.nodes(L)) for L in B.layers if L != B.pad_layer}
+        FZ = getattr(B, "_frozen", None)                     # issue 299: a lane takes no lattice point of a frozen track
+        for n_, r_ in ((FZ or {}).get("balls") or {}).items():
+            if r_.get("layer") in self.nodes and r_.get("nodes"):
+                self.nodes[r_["layer"]] -= set(map(tuple, r_["nodes"]))
         self.shut = {}
         self.groups = self._groups()
         self.group_of = {n: g for g in self.groups for n in g["balls"]}
@@ -333,7 +348,7 @@ class Planner:
         for (net_, s_), ts in neck.pinches(B).items():
             for t in ts:
                 self.pinch_t[tuple(t)].add(net_)
-        lows_ = set(lows) | set((getattr(B, "_fix1", None) or {}).get("balls") or ())     # (issue 243: level 1 decided)
+        lows_ = set(lows) | set((FZ or {}).get("balls") or ())     # (issue 243: level 1 decided)
         self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 
@@ -516,6 +531,7 @@ class Planner:
                 need = (es,)                                 # already: that lane may be released)
             return (c, need)
 
+        fz_ld = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(L) or {}      # issue 299
         heap, best, parent = [], {}, {}
         first = B.feed(L, o["sites"][0])
         d0 = math.hypot(B.px, B.py) / 2 if len(o["sites"][0]) == 2 else 0.0
@@ -591,6 +607,8 @@ class Planner:
                         if blocked(s_) or (is_free(other) and not blocked(other)):
                             continue
                         if par in strips or par in S.edges[L] or par[0] in used or par[1] in used:
+                            continue
+                        if par in fz_ld:                     # issue 299: a frozen track runs in it
                             continue
                         ways.append((c_free(s_), fl.index(s_), (s_,), par))
                 for wc, sd, need, par in ways:

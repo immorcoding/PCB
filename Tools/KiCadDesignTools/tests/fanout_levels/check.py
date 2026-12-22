@@ -2,7 +2,8 @@
 only way): level 1 the high-priority balls as the high-priority level solves them but without parts and lanes (only
 the signals' via sites and layers kept), level 2 the power level (supply and ground vias again, the lanes, the
 back-side parts) with the signals' layers held, each on any of its own sites (round 2's "site"), level 3 the
-low-priority balls as before.
+low-priority balls as before. Issue 299: level 1 complete (its paths laid) and frozen, mode "frozen": the signals keep
+their sites, layers and tracks after it.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_levels.check
 
@@ -13,7 +14,7 @@ ball, level 2), one 0201 on VA (C1), low-priority balls Q1-Q6:
    data     data.power_level: the VA, GND, VS and RZ balls; the deleted keys levels and level1 (issue 259) and
             small_first = "must" refused (exit 2)
    levels   every ball out (high-priority, via-only, low-priority), both parts placed, the product check clean; the
-            record's level 1 = the ten signals (the eight power-level balls solved with them), mode "site", none lost
+            record's level 1 = the ten signals (the eight power-level balls solved with them), mode "frozen", none lost
             in level 2, level 3 the six low-priority balls
    (Before issue 259 the cases "two", "three" (level1 "pin") and "site" compared the levels with the two-level way.)
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
@@ -78,7 +79,7 @@ def main():
             bad.append("levels: %s (high of %d, low of 6, parts of 2)" % (got, high))
         Lv = U.get("levels") or {}
         if (Lv.get("1") or {}).get("balls") != 10 or (Lv.get("1") or {}).get("power") != 8 or \
-                (Lv.get("1") or {}).get("mode") != "site" or \
+                (Lv.get("1") or {}).get("mode") != "frozen" or \
                 (Lv.get("2") or {}).get("level1_lost") != [] or (Lv.get("3") or {}).get("balls") != 6:
             bad.append("levels: the record %s" % {kk: {x: v.get(x) for x in ("balls", "out", "power", "mode", "level1_lost")}
                                                   for kk, v in Lv.items()})

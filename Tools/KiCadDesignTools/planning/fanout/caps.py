@@ -1081,6 +1081,10 @@ def build(P, B):
                     continue
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
+                fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen signals, before pruning
+                if fz_:
+                    why[fz_] += 1
+                    continue
                 tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
                 if tch:
                     rec["touch"] = tch
@@ -1323,6 +1327,10 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
                     cells.append(C._vcell.setdefault(key, 10 ** 9 + len(C._vcell)))
         rec["cells"] = cells
         rec["edges"] = _edges(rec, *C._edge_ctx)
+        fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen signals, before cands_max
+        if fz_:
+            why[fz_] += 1
+            return False
         tch = _touch(rec, T, site_xy, via_r)
         if tch:
             rec["touch"] = tch
@@ -1367,6 +1375,14 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
+
+
+def _frozen_hit(B, rec, layer):
+    """Issue 299: model.frozen_hit (the frozen high-priority signals), imported late (model imports this module)."""
+    if getattr(B, "_frozen", None) is None:
+        return None
+    from Tools.KiCadDesignTools.planning.fanout import model
+    return model.frozen_hit(B, rec, layer)
 
 
 def near_block(B, boxes, nets, clr, stubs=()):
