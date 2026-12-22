@@ -5022,9 +5022,12 @@ def _solve_bga(P, B, share_mode, limit, capacity):
                  key=lambda n: (len(n), n))
     is_out = lambda r, n: bool((r.get(n) or {}).get("layer") or ((r.get(n) or {}).get("site") is not None
                                                                  and B.balls[n].kind in ("via", "plane")))
-    read = lambda *names: stages.enter(P, B, lambda: _cap_cands(P, B, lows), *names)       # issue 310: instead of solving
+    read = lambda *names: stages.enter(P, B, lambda: _cap_cands(P, B), *names)       # issue 310: instead of solving
     if first == "level1":
         raw1, levels = _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out)
+        if B.cap_parts:                                      # issue 76: the capacitors' candidates, once per BGA: round
+            _cap_cands(P, B)                                 # level 1's frozen signals (issue 299), and with the low-
+                                                             # priority balls low again: their pinned sites count
         stages.save(P, B, "level1", raw1=raw1, levels=levels)
     elif first == "level2":
         raw1, levels = read("raw1", "levels")
@@ -5050,16 +5053,10 @@ def _paths_args(limit, lows, step):
             s["kept"]["passes"], s["n0"], s["nf"], s["i4"])
 
 
-def _cap_cands(P, B, lows=()):
+def _cap_cands(P, B):
     """The capacitors' candidates (issue 76), and what they are as built for the saved states (issue 310)."""
     t0 = time.time()
-    for b in lows:                                           # (read back: as in level 1, where they are pads)
-        b.kind = "nc"
-    try:
-        B.cap_cands = caps.build(P, B)
-    finally:
-        for b in lows:
-            b.kind = "low"
+    B.cap_cands = caps.build(P, B)
     B.cap_cands.seconds = round(time.time() - t0, 1)
     stages.built(P, B)
 
@@ -5074,8 +5071,6 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
         if one:                                              # issue 299: laid and frozen; the parts' candidates are made
             paths1 = _freeze(P, B, raw1, rec1, one)          # round it (nothing to keep without a signal: the count alone)
         fz1 = B._frozen["balls"] if one else {}              # ... and as frozen: a ball the paths lost is not out
-        if B.cap_parts:                                      # (issue 76: once per BGA)
-            _cap_cands(P, B)
         levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(fz1, n)),
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "kept": rec1.get("kept"), **({"paths": paths1} if one else {}), "seconds": round(time.time() - t1, 1)},

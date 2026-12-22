@@ -45,7 +45,7 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
    Issue 299 (--only299 runs it alone): dram299/, a DRAM-like BGA with nine back-side parts (issue 294's dram294, whose
    joint solve split two pairs); with level 1 laid and frozen: every pair a unit, every ball out, nine of nine parts
-   (dram299's docstring).
+   (dram299's docstring); lowpin / lowpingone, a part beside a low-priority ball with a pinned via site (lowpin's).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -1080,6 +1080,33 @@ def yield220(bad):
 DRAM = os.path.join(HERE, "dram299")
 
 
+def lowpin(root, bad):
+    """Issues 299 / 310: the `ball` array with SX (C3) a low-priority ball pinned to via site (2, 2) (its NW corner), one
+    0201 between VA and GND, 18 candidates of which 6 take or close that site.
+      lowpin      a second ground ball at B1: the part stands west of VA, SX out by (2, 2), one round. The candidates
+                  have to be made with the low-priority balls low: made while they are pads for level 1, the pinned site
+                  counted for nothing, all 18 were there, the same two vias were taken by a pose that closes (2, 2), and
+                  SX was left (exit 1).
+      lowpingone  without it: not placed, `site`, naming C3; SX out."""
+    res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
+    pin = '\n[bga.U1.low]\nnets = ["SX"]\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nsite = "NW"\nlayer = "L4"\n'
+    out = []
+    for name, g2 in (("lowpin", "GND"), ("lowpingone", "-")):
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n", bga=res) + pin,
+                               {"C1": ("0201", "VA", "GND")}, bad)
+        D = prod["bga"]["U1"]
+        K, sx = D["capacitors"], D["balls"]["C3"]
+        n = K["not"][0] if K["not"] else {}
+        if not sx["layer"] or list((sx["via"] or {}).get("site") or ()) != [2, 2]:
+            bad.append("%s: SX %s by %s (want out by its pinned site (2, 2))" % (name, sx["layer"], sx["via"]))
+        if name == "lowpin" and (K["totals"]["placed"] != 1 or len(K["rounds"]) != 1):
+            bad.append("lowpin: %d placed after %d rounds (want 1 in the first)" % (K["totals"]["placed"], len(K["rounds"])))
+        if name == "lowpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
+            bad.append("lowpingone: %s (want not placed, site, naming C3)" % K["not"])
+        out.append("%s %s, SX %s" % (name, n.get("why") or "placed", sx["layer"]))
+    return "; ".join(out)
+
+
 def dram299(root, bad):
     """Issue 299 (the high-priority signals solved and laid first, frozen; the parts and the supply / ground vias in
     what is left) on dram299/ (a DRAM-like BGA: 0.8 mm, 9 x 16 with three empty middle columns, supply and ground
@@ -1150,7 +1177,7 @@ def main(argv):
     root = tempfile.mkdtemp(prefix="fanout_caps_")
     if "--only299" in argv:                                  # issue 299's case alone
         try:
-            got = dram299(root, bad)
+            got = "%s; %s" % (dram299(root, bad), lowpin(root, bad))
         finally:
             shutil.rmtree(root, ignore_errors=True)
         print("%s fanout_caps (issue 299 alone): %s" % ("FAIL" if bad else "OK", got))
@@ -1220,7 +1247,7 @@ def main(argv):
             got.update(synthetic186c(root, bad))
             got.update(synthetic216(root, bad))
             got.update(synthetic216b(root, bad))
-            got["dram299"] = dram299(root, bad)              # issue 299
+            got["dram299"] = "%s; %s" % (dram299(root, bad), lowpin(root, bad))      # issue 299
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
