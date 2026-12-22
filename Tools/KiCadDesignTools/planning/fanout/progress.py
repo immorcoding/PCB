@@ -8,7 +8,7 @@ event, each with a time stamp first and flushed at once, so that a crash or a ki
     a BGA starts / ends (model.main); every _say line of model.py and window.py's rounds (the levels' ends, the parts'
     and paths' rounds, the back-off, the windows, ...); one line per solve (Lp._solve1): the running count, the BGA,
     the level, the solve class, the nominal limit and the wall seconds, the status and the objective / bound, and
-    "TIME SAFETY" when [solve] limit = "nodes" and the time safety stopped it.
+    "TIME SAFETY" when [solve] limit = "nodes" and the time safety stopped it, "the same as solve N, not solved again" (issue 311).
 
 The level is read from the _say lines (`level 1: ... out` ends level 1, then level 2 runs; `level 2: ... out` ends
 level 2, "2+" after it: the low-priority back-off, the paths; `level 3...` is level 3): a label only, nothing is
@@ -94,19 +94,22 @@ def say(text):
         STATE["level"] = m.group(1)
 
 
-def solve(cls, limit, info, nodes, by, node_mode, vt):
-    """Lp._solve1: one solve ended (`limit` nominal seconds, info its record, by the limit that stopped it)."""
-    if STATE["f"] is None:
-        return
+def solve(cls, limit, info, nodes, by, node_mode, vt, same=None):
+    """Lp._solve1: one solve ended (`limit` nominal seconds, info its record, by the limit that stopped it;
+    same, issue 311: the number of the solve of this process whose answer it is, not solved again). Counted with no
+    file open too: the count is the one both module objects of model.py share (Lp._same_keep)."""
     STATE["solves"] += 1
     STATE["bga_solves"] += 1
+    if STATE["f"] is None:
+        return
     res = " ".join("%s %.6g" % (k, info[k]) for k in ("objective", "bound") if k in info)
     stop = ("TIME SAFETY (the run may not repeat)" if node_mode else "at its time limit") if by == "time" else \
         "node limit" if by == "nodes" else ""
     line("solve %d (%s #%d) L%s %s: limit %.0f s nominal, %.1f s wall%s; %d vars %d rows; status %d %s%s%s" % (
         STATE["solves"], STATE["bga"] or "-", STATE["bga_solves"], STATE["level"] or "-", cls,
         float(limit), info["seconds"], ", clock %.0f s" % vt if vt is not None else "", info["vars"], info["cons"],
-        info["status"], info.get("message", "").rstrip("."), "; " + res if res else "", "; " + stop if stop else ""))
+        info["status"], info.get("message", "").rstrip("."), "; " + res if res else "",
+        ("; " + stop if stop else "") + ("; the same as solve %d, not solved again" % same if same else "")))
 
 
 def close():

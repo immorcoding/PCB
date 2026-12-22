@@ -3766,6 +3766,10 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
+SAME_SOLVES = {}      # issue 311 (model.Lp._same_key): the proven solves of this process, by the digest of all the solver
+                      # was given: {digest: (its number, result)}, the oldest dropped past SAME_BYTES of solutions
+                      # (one alone stays, whatever its size)
+SAME_BYTES = 256e6
 NODE_SAFETY = 6.0     # issue 245: with limit = "nodes" the time limit is this many times the seconds a solve had (a safety),
 NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root does not stop at a node limit: K339)
 # Issue 245: per solve class the mean seconds of its solves that ended before their limit on the RK3568 copy (the
