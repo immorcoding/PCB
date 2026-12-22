@@ -204,6 +204,8 @@ class _Digester(pickle.Pickler):
         self.roots = roots
 
     def reducer_override(self, o):
+        if o is str:                                         # (what stands for the others below)
+            return NotImplemented
         if id(o) in self.roots:
             return str, (self.roots[id(o)],)
         if isinstance(o, (types.FunctionType, types.BuiltinFunctionType, types.MethodType, types.ModuleType, type)):
