@@ -71,7 +71,7 @@ def freeze(P, B, one):
 def must(root, bad):
     said = []
     for name, rows, want in (("one", "A Q1 Q2\nB X Q3\nC Q4 Q5\n", 4), ("two", "A Q1 Q2\nB X X\nC Q3 Q4\n", 2)):
-        nets = ["Q%d" % i for i in range(1, 6)]
+        nets = [w for w in rows.split() if w.startswith("Q")]
         P, B, at = load(root, "must_" + name, rows, HEAD % ("", '["L4"]') + '[[bga.U1.width]]\nnets = ["X"]\nwidth = 0.254\nmust = true\n' +
                         group(["X", "Q*"], ["L4"], ["N"]) + low(*nets), wide=True)
         xs = [n for n, b in B.balls.items() if b.net == "X"]
@@ -148,7 +148,7 @@ def closed(root, bad):
 
 
 def track(root, bad):
-    P, B, at = load(root, "track", "A - - - -\nB - VT - -\nC - - - -\n", HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\n')
+    P, B, at = load(root, "track", "A - - - -\nB - VT S1 -\nC - - - -\n", HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\n')
     vt = at["VT"]
     B._frozen = frozen(B, {vt: (None, None, None)})
     placed, _ = model.place(P, B, 1, LIMIT)
@@ -296,6 +296,7 @@ def second(root, bad):
             return None, None, None, 2, "The problem is infeasible. (test)", 0
         return keep(obj, a, lo, hi, integ, lb, ub, options)
     model._milp = wrong
+    data.SAME_SOLVES.clear()                                 # (issue 311: not another case's answer)
     try:
         r, i = model._count_proven(P, B, 1, set(), LIMIT, None, None, "the count")
     except data.FanError as e:

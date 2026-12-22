@@ -95,6 +95,7 @@ SHARED_FAN = ('[solve]\ntime = 60\nsmall_first = "lanes"\nsmall_window = "C"\n[b
               '[[bga.U1.track]]\nnets = ["VA"]\nlayers = ["L4"]\nwidth = 0.2\n'
               '[[group]]\nname = "s"\nbga = "U1"\nnets = ["VA", "VM"]\nsides = ["E"]\n')
 SHARED_BOARD = syn.BOARD.replace('nets = ["VA", "VB"]', 'nets = ["VA", "VB", "VM"]')
+L3_BOARD = syn.BOARD.replace('roles = ["signal", "ground", "power", "signal"]', 'roles = ["signal", "ground", "signal", "signal"]')
 LR_ROWS = "\nA - - - - - - -\nB S1 - - - - - -\nC - - - - - - -\nD - - - - - - -\nE - - - - - - -\n"
 LR_FAN = ('[solve]\ntime = 60\nsmall_window = "C"\n[bga.U1]\nlayers = ["L1", "L4"]\noutward = false\n'
           '[[group]]\nname = "s"\nbga = "U1"\nnets = ["S1"]\nsides = ["E"]\n')
@@ -290,7 +291,7 @@ def main():
             return 1
         new = {}                                             # issue 258
         for name, dd in (("cross", d), ("retry", d), ("leave_return", syn.folder(root, "lr", LR_ROWS, LR_FAN, {})), ("more", d), ("rim", d),
-                         ("frozen_signals", syn.folder(root, "f", ROWS, FAN.replace('layers = ["L1", "L4"]\noutward', 'layers = ["L1", "L3", "L4"]\noutward', 1), {}))):
+                         ("frozen_signals", syn.folder(root, "f", ROWS, FAN.replace('layers = ["L1", "L4"]\noutward', 'layers = ["L1", "L3", "L4"]\noutward', 1), {}, board=L3_BOARD))):
             code, new[name], said = solve_case(dd, name)
             if code != 0 or new[name] is None:
                 print("FAIL fanout_window: the %s case exited %s\n%s" % (name, code, said))
