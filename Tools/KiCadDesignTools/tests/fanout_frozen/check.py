@@ -30,6 +30,7 @@ the solves through core.heavy).
          conflict  the back-off's search for the part that makes the count impossible: only on "no solution", in its budget
          second    an "infeasible" of the presolve that is wrong (K285): asked again without presolve, its solution used
          why       a split frozen pair keeps its reason in the last paths
+         wide_pair a pair whose class takes three tracks in a strip takes three when frozen (it was two)
          creep     check_held gives up on bounds that creep
          nothing   no signal in level 1: its count alone, no solve with the costs, nothing frozen
    tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner

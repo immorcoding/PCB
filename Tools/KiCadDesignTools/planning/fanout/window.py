@@ -643,7 +643,6 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         freed_nodes[sfix["balls"][n]["layer"]] |= {tuple(q) for q in sfix["balls"][n]["nodes"]}
     pf_set = set(path_free)
     lays_fz = {L for n, (L, _) in paths.items() if n in fzb}
-    k_of = lambda n: B._frozen["balls"][n]["k"] if n in fzb else 1     # issue 299: a frozen must signal's k tracks
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     fthrough = collections.defaultdict(collections.Counter)
     for n, (L, nd) in paths.items():
@@ -652,10 +651,16 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         for q in nd:
             if inbox(q):
                 fnodes[L].add(q)
-                fthrough[L][q] += k_of(n)
+                fthrough[L][q] += n not in fzb
         for p_, q_ in zip(nd, nd[1:]):
             if inbox(p_) and inbox(q_):
-                fuse[L][_edge(p_, q_)] += k_of(n)
+                fuse[L][_edge(p_, q_)] += n not in fzb
+    for L, ld in (FZ.get("load") or {}).items():             # issue 299: the frozen tracks as every model counts them (a
+        for (p_, q_), k_ in ld.items() if L != pad else ():  # must signal its k, a wide pair its class's)
+            if inbox(p_) and inbox(q_):
+                fuse[L][_edge(p_, q_)] += k_
+        for q in list(fnodes[L]):
+            fthrough[L][q] += model.frozen_at(B, L, q)
     vias_all = set(at)
     lcl_in = set()
     for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):

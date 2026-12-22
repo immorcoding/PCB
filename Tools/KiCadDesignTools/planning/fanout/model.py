@@ -4331,16 +4331,24 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un, held=None):
         if not k:
             continue
         n = (int(k.group(1)), int(k.group(2)))
-        k_of = lambda nm: B.balls[nm].unit if data.sig_unit(B.balls[nm]) and nm in fz_ else 1
         fz_ = {nm for nm in got if str(mine.get(nm, "")).startswith("frozen:")}
         through = [nm for nm, path in got.items() if n in [tuple(q) for q in path]]
         if through and set(through) <= fz_:
             if held is not None:
                 held[n] = sorted(through)
             continue
-        # issue 299: the frozen tracks there count too, and stay: the limit never below them
-        out[n] = max(sum(k_of(nm) for nm in through) - 1, sum(k_of(nm) for nm in through if nm in fz_))
+        # issue 299: the frozen tracks there count too (as the rows count them, frozen_at), and stay: the limit never
+        # below them
+        stay = frozen_at(B, L, n) if fz_ else 0
+        out[n] = max(sum(1 for nm in through if nm not in fz_) + stay - 1, stay)
     return out
+
+
+def frozen_at(B, L, q):
+    """Issue 299: the frozen tracks that arrive at the lattice point q of layer L (_flows' FZ_KEY: what runs into it and
+    what starts there)."""
+    f = ((getattr(B, "_frozen", None) or {}).get("flow") or {}).get(L) or {"use": {}, "start": {}}
+    return f["start"].get(q, 0) + sum(k for (_, b), k in f["use"].items() if b == q)
 
 
 def _cell_rows(M, B, L, f, src, wts, wkeys):
@@ -5140,6 +5148,20 @@ def _freeze(P, B, raw1, rec1, one):
                 flow[r["layer"]]["use"][a, c] += r["k"]
             flow[r["layer"]]["start"][r["nodes"][0]] += r["k"]
             flow[r["layer"]]["end"][r["nodes"][-1]] += r["k"]
+    # a pair laid as a unit takes its class's k tracks from where its two meet on (data.pair_k: more than two for a wide
+    # pair), as the units' flows count it: what is over two runs along its P ball's track, from the meeting point to the rim
+    for L, un in units.items():
+        for p_, u_ in un.items():
+            over = int(unit_tracks(B, unit_key(B.balls[p_].cls, p_))) - 2
+            nd = (fb.get(p_) or {}).get("nodes") if set(u_["pair"]) <= one_s else None
+            if over <= 0 or not nd or tuple(u_["meet"]) not in nd:
+                continue
+            nd = nd[nd.index(tuple(u_["meet"])):]
+            flow[L]["start"][nd[0]] += over
+            flow[L]["end"][nd[-1]] += over
+            for a, c in zip(nd, nd[1:]):
+                load[L][key(a, c)] += over
+                flow[L]["use"][a, c] += over
     fv = {r["site"]: B.balls[n].net for n, r in fb.items() if r["site"] is not None}
     closed = set(nodes.get(B.pad_layer, ()))                 # a via closes its pad-layer node
     for L in B.layers:

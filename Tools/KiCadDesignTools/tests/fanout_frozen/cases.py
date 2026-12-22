@@ -319,6 +319,20 @@ def why(root, bad):
     return "a frozen pair's reason stays"
 
 
+def wide_pair(root, bad):
+    board = PAIR + '[[pairs.class]]\nname = "w"\nmatch = ["D_*"]\nlayers = ["L4"]\nwidth = 0.15\ngap = 0.15\n'
+    P, B, at = load(root, "wide_pair", "A - - - - - -\nB - - - - - -\nC - - D_P D_N - -\nD - - - - - -\n", HEAD % ("", '["L4"]'), board=board)
+    p, n = B.pairs[0]
+    k = model.unit_tracks(B, model.unit_key(B.balls[p].cls, p))
+    freeze(P, B, [p, n])
+    most = max((B._frozen["load"].get("L4") or {0: 0}).values())
+    if k < 3 or not B._frozen["units"]:
+        bad.append("k %s, units %s: the case asks nothing" % (k, B._frozen["units"]))
+    if most != k:
+        bad.append("a pair of %s tracks a strip is frozen as %s" % (k, most))
+    return "a pair of %d tracks a strip stays %d" % (k, most)
+
+
 def creep(root, bad):
     B = types.SimpleNamespace(balls={}, cap_fix=None, _frozen=None)
     M = model.Lp()
@@ -351,7 +365,7 @@ def nothing(root, bad):
     return "no signal: level 1 the count alone, nothing frozen, low-priority %d of %d out" % (out["low"]["out"], out["low"]["of"])
 
 
-CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, creep, nothing)
+CASES = (must, crossers, need, closed, track, light, jam, strips, conflict, second, why, wide_pair, creep, nothing)
 
 
 def main():

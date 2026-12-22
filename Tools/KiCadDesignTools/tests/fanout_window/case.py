@@ -271,7 +271,7 @@ def frozen_signals(P, B):
     if pick:
         e, cp, k = pick
         track = ({"site": [1, 6], "layer": "L3"}, {"kind": "signal", "layer": "L3", "nodes": [list(q) for q in e], "exit": None})
-        _, got, st = solve(rec(balls={"F1": {"site": (1, 6), "layer": "L3", "nodes": list(e), "k": k}}), track)
+        _, got, st = solve(rec(balls={"F1": {"site": (1, 6), "layer": "L3", "nodes": list(e), "k": k}}, load={"L3": {e: k}}), track)
         out["layer"] = {"status": st, "strip": e, "tracks": k, "room": int(cp[data_.flank_count(B, "L3", e, got)])}
     B._frozen = None
     return out

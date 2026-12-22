@@ -189,15 +189,31 @@ def _run_with(d, worker):
     return code, prod["bga"]["U1"], problems
 
 
+def _beside(B, U):
+    """The plane vias level 3 moved, and those of them that now flank a strip, or stand on a point, of a pair's track.
+    -> (number, [[ball, from, to]])."""
+    at = ((U["solve"].get("low") or {}).get("room") or {}).get("at") or {}
+    moved = {n: v for n, v in at.items() if v[0] != v[1]}
+    near = set()
+    for r in U["pairs"]:
+        for n in r["balls"]:
+            L, nd = U["balls"][n]["layer"], [tuple(q) for q in U["balls"][n]["nodes"] or ()]
+            near |= set(nd) if L == B.pad_layer else {(q[0], q[1], 0) for q in nd}
+            for a, b in zip(nd, nd[1:]) if L != B.pad_layer else ():
+                near |= {tuple(x) for x in B.flank(L, min(a, b), max(a, b))[0]}
+    return len(moved), sorted([n, a, b] for n, (a, b) in moved.items() if tuple(b) in near)
+
+
 def move263(root, U0, bad, info):
     """Issue 263: the main array with [solve] plane_move = "all", no parts (no back-off, no list of plane vias to move).
     Before: every GND via free in level 3 at no cost (on tools/259-cleanup 24 moved and RC split, on 8a7fce1 27 moved
     and W split for "room"; exit 1 either way): W's unit lost its way north (B4's via to (4, 2)); the level's model
     still counted it a unit (its flows take a zig-zag that turns back), the paths found the U-turn and split it.
     (a) way a (model.PLANE_NEED_LIST, the default): no list, no move: the key-off product. (b) way b (move263.py: every
-    plane via free): exit 0, every pair a unit although plane vias moved: since issue 299 level 1's pairs are laid and
-    frozen and every model holds their tracks (the constraint that held them before, model._unit_ban, moved nothing any
-    more and is gone, and with it its control (c), move263_noban.py). Then the report sentence of a
+    plane via free): exit 0, every pair a unit although plane vias moved, the geometry clean: since issue 299 level 1's
+    pairs are laid and frozen and every model holds their tracks (that held them before was model._unit_ban, which
+    has no pair left to work for and is gone). (c) the control (move263_norows.py): the same with the frozen tracks taken
+    out of the low-priority models: a pair or the paths step does not survive it. Then the report sentence of a
     pair split after level 3 moved plane vias (product.pair_moved / pair_split_text on the product's own records, a
     moved via made up): not "几何上不可能", the moved via named."""
     import json
@@ -217,15 +233,26 @@ def move263(root, U0, bad, info):
         a, b = _plain(U0), _plain(U)
         diff = sorted(k for k in set(a) | set(b) if json.dumps(a.get(k), sort_keys=True, default=str) != json.dumps(b.get(k), sort_keys=True, default=str))
         bad.append("move263 (a): the product differs from the key-off one in %s" % diff)
-    d_ = syn.folder(root, "pairs_move_b", ROWS, FAN.replace("[solve]\n", '[solve]\nplane_move = "all"\n', 1), {},
-                    BOARD % '["A*", "DC*", "W*"]')
-    code_, U_, problems_ = _run_with(d_, "Tools.KiCadDesignTools.tests.fanout_pairs.move263")
-    at = ((U_["solve"].get("low") or {}).get("room") or {}).get("at") or {}
-    split = sorted(r["pair"] for r in U_["pairs"] if not r["unit"])
-    moved = sum(1 for v in at.values() if v[0] != v[1])
-    info.append("move263 (b): exit %d, pairs split %s, plane vias moved %d" % (code_, split, moved))
-    if code_ != 0 or problems_ or split or not moved:
-        bad.append("move263 (b): exit %d %s, split %s, plane vias moved %d" % (code_, problems_[:3], split, moved))
+    P = data.load(d)
+    for tag, worker in (("b", "move263"), ("c", "move263_norows")):
+        d_ = syn.folder(root, "pairs_move_" + tag, ROWS, FAN.replace("[solve]\n", '[solve]\nplane_move = "all"\n', 1), {},
+                        BOARD % '["A*", "DC*", "W*"]')
+        try:
+            code_, U_, problems_ = _run_with(d_, "Tools.KiCadDesignTools.tests.fanout_pairs." + worker)
+        except (data.FanError, RuntimeError) as e:           # (c: the paths step refuses it)
+            code_, U_, problems_ = None, None, [str(e)[-400:]]
+        split = sorted(r["pair"] for r in U_["pairs"] if not r["unit"]) if U_ else None
+        moved, beside = _beside(P.bgas["U1"], U_) if U_ else (None, None)
+        info.append("move263 (%s): exit %s, pairs split %s, plane vias moved %s, of them beside a pair's track %s%s" % (
+            tag, code_, split, moved, beside, "" if U_ else ": %s" % problems_[0]))
+        if tag == "b":
+            gc, gp, _ = geometry.run(d_, quiet=True)
+            G = gp["bga"]["U1"]["problems"]
+            if code_ != 0 or problems_ or split or not moved or gc != 0 or G:
+                bad.append("move263 (b): exit %s %s, split %s, plane vias moved %s, geometry %d %s" % (
+                    code_, problems_[:3], split, moved, gc, [p_["text"] for p_ in G][:3]))
+        elif code_ == 0 and not problems_ and not split:
+            bad.append("move263 (c): without the frozen tracks in the counts nothing goes wrong: (b) shows nothing")
     # the sentence: RC's record as if split for "room" after level 3 moved D7's via next to it
     P = data.load(d)
     B = P.bgas["U1"]
