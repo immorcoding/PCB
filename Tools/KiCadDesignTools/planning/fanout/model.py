@@ -3225,9 +3225,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 for (n_, s_), var in d_.items():              # a line site too)
                     if len(s_) == 3 and (s_ in B.empty_sites or s_ in B.mid_sites):
                         by_ns[n_, s_].append((var, 1.0))
-            for (n_, s_, L_), var in z.items():
-                if len(s_) == 3 and s_ in B.line_sites:
-                    by_ns[n_, s_].append((var, 1.0))
+            for (n_, s_, L_), var in z.items():              # (issue 303: a track ball's z <= its y, one and the same
+                if len(s_) == 3 and s_ in B.line_sites and (n_, s_) not in y:     # bone: counted twice it filled the
+                    by_ns[n_, s_].append((var, 1.0))         # strip twice over, no line site for a track ball)
             for (n_, s_), terms in sorted(by_ns.items()):
                 edges_, nodes_ = data.bone_fx(B, n_, s_)
                 for e in edges_:
