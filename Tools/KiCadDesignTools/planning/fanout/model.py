@@ -475,7 +475,8 @@ def check_held(M, B, named):
     fixed: level 1's frozen balls and tracks, the balls the placing model placed, the parts' vias, a level's balls held
     for the next)? Bounds are propagated through the rows until nothing moves; a row that cannot hold any more is a
     finding: the two models do not hold the same rows. A proof when it finds one; what only a solve can show stays to the
-    solve (status 2, _handed), and what CHECK_VISITS visits per row do not show (said in the log). named: {kind: [{key: var}]}, the variables with a ball or a net, for the text.
+    solve (status 2, _handed), and what CHECK_VISITS visits per row do not show (said in the log). named: {kind: [{key:
+    var}]}, the variables with a ball or a net, for the text.
     -> None, or the text: each finding's row group, where, its two numbers, the held balls behind it."""
     lb, ub, n = [float(x) for x in M.lb], [float(x) for x in M.ub], len(M.lo)
     rows, cols = [[] for _ in range(n)], [[] for _ in lb]
@@ -526,6 +527,7 @@ def check_held(M, B, named):
                 else:
                     least += (k * (lb[v] - l) if k > 0 else k * (ub[v] - u))
                     most += (k * (ub[v] - u) if k > 0 else k * (lb[v] - l))
+    CHECK_MOST[0] = max(CHECK_MOST[0], (CHECK_VISITS * max(n, 1000) - left) / max(n, 1000))
     if not bad:
         return None
     name = {}
@@ -573,6 +575,7 @@ def check_held(M, B, named):
 
 CHECKS = []           # issue 299: the seconds of each check_held of this BGA's main models (_solve_bga's log line)
 CHECK_VISITS = 40     # issue 299: check_held's row visits at most, times the model's rows (at least 1000 of them)
+CHECK_MOST = [0.0]    # ... and the most this BGA's checks needed (_solve_bga's log line)
 CLASH_MAX = 3         # issue 299: the findings check_held names at most
 CLASH_BALLS = 6       # ... and the held balls per finding
 
@@ -4995,6 +4998,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     B._frozen = None                                              # issue 299: level 1's signals, laid (_freeze)
     del CHECKS[:]
+    CHECK_MOST[0] = 0.0
     lows = [b for b in B.balls.values() if b.kind == "low"]
     B._low_names = [b.name for b in lows]                # issue 188 "after_count": _high counts them in again
     B._lows = [b.name for b in lows]                    # issue 186: the back-off "path" counts them
@@ -5063,7 +5067,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
         ties = level2.pop("ties")
     coupled = rec["assign"].get("coupled", [])
     n0, nf = len(ROUTE_INFO), len(FAULTS)
-    _say("hand-over checks: %d, %.1f s in all, %.1f s the longest" % (len(CHECKS), sum(CHECKS), max(CHECKS or [0.0])))
+    _say("hand-over checks: %d, %.1f s in all, %.1f s the longest, at most %.1f visits a row (limit %d)" % (
+        len(CHECKS), sum(CHECKS), max(CHECKS or [0.0]), CHECK_MOST[0], CHECK_VISITS))
     return _after_route(P, B, raw, ties, coupled, rec, kept, level2, raw_high, limit, lows, levels, passes, n0, nf, i4)
 
 
