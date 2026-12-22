@@ -5,7 +5,8 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
 
     python -m Tools.KiCadDesignTools.planning.fanout.assign <board dir> [--fan FILE] [--out DIR] [--time S]
                                                             [--share never|auto|always] [--capacity] [--bga U2,U3]
-                                                            [--progress FILE]
+                                                            [--progress FILE] [--stages DIR]
+                                                            [--from STAGE [--state resumed] [--accept B._x,B._y]]
 
     --fan FILE     another data file than <board dir>/fan.toml (or the core block's core/fan.toml, issue 71)
     --out DIR      where the product goes (default: the board folder; for the core block's fan.toml its folder)
@@ -17,6 +18,14 @@ layer count; the geometry step (planning.fanout.geometry: vias, dog-bones, track
                    records (below)
     --progress FILE  (issue 301) the progress file the worker appends to while it runs (default: fan_assign.live.log in
                    the output folder; `-`: none)
+    --stages DIR   (issue 310) where the worker saves each BGA's state after each stage (default: <board dir>/out/fanout/
+                   stages, with --out DIR: DIR/stages; `-`: none)
+    --from STAGE   (issue 310) start again from a saved state: the first stage solved, level1 (a whole run), level2, level3,
+                   window or product (only the product made again), for every BGA solved; or U1:level3,U2:level2 (the
+                   others whole). The stages before it are read, everything after runs with the code and data as they are
+    --state resumed  read the states a resumed run saved (<stages>/resumed/), not the whole run's
+    --accept NAMES   an attribute the code sets at the start and the state does not know (the refusal names it: B._x):
+                   take the start value
 
 Any Python >= 3.11 starts it; the solve itself runs in a Python with numpy and scipy (scipy.optimize.milp, HiGHS):
 `PCB_SOLVER_PY`, else this interpreter when it has scipy, else `python` on PATH. That one process goes through
@@ -80,6 +89,10 @@ share mode / --capacity differ from this run's, or a kept BGA's fingerprint diff
 (it says which: solve it too, or run without --bga); a kept entry without a fingerprint (a product from before issue
 291) is kept with a line saying its data are not checked. The product check then runs on the whole product as always.
 
+Issue 310, --from (stages.py): refused (exit 2) without that stage's saved state, with a damaged one, or when a ball, a
+site, a layer, the pitch or a rule value changed since; every other change is listed. A BGA solved so records "resumed"
+({"from", "saved", "version", "differs", "accepted", "chain"}): its product is for trials, the fan-out check fails it.
+
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] or [[track]] net with fewer balls with a via of their own than its
 own_via / ratio asks, judged against the full number, issue 267; the product is written); 2 data the tool
@@ -89,7 +102,7 @@ import json, os, shutil, subprocess, sys, tempfile
 import time as _clock                                        # (run() has a parameter `time`)
 
 from Tools.KiCadDesignTools.core import heavy, paths
-from Tools.KiCadDesignTools.planning.fanout import data, fill, neck, product
+from Tools.KiCadDesignTools.planning.fanout import data, fill, neck, product, stages
 from Tools.KiCadDesignTools.planning.fanout import progress as live_log
 
 WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
@@ -182,17 +195,26 @@ def partial(P, out, names, fps, mode, capacity):
              for r in keep}, notes)
 
 
-def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False, bga=None, progress=None):
+def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, quiet=False, bga=None, progress=None,
+        stages_dir=None, start=None, state="", accept=()):
     """-> (exit code, product or None, problems). Writes fan_assign.json / .txt / .log into `out` (and
     fan_assign.progress.log, also when the worker fails). bga (issue 291): the BGAs to solve ("U2,U3" or a list), the
     others kept from the existing product in `out` (partial above). progress (issue 301): the file the worker appends
-    to while it runs (None: <out>/fan_assign.live.log; "" or "-": none)."""
+    to while it runs (None: <out>/fan_assign.live.log; "" or "-": none). stages_dir, start, state, accept (issue 310):
+    --stages, --from, --state, --accept (a list or "B._x,B._y")."""
     P = data.load(board_dir, fan)
     if not quiet:                                            # issue 222: the pairs found, with their classes
         for ref, B in P.bgas.items():
             if B.pair_cls:
                 print("%s: %d differential pairs: %s" % (ref, len(B.pairs), ", ".join(
                     "%s %s/%s (%s)" % (B.pair_base[p], p, q, B.pair_cls[p]["name"]) for p, q in B.pairs)))
+    folder = stages_dir if stages_dir is not None else os.path.join(out, "stages") if out else os.path.join(P.dir, "out", "fanout", "stages")
+    folder = None if folder in ("", "-") else os.path.abspath(folder)      # issue 310
+    accept = [x.strip() for x in accept.split(",") if x.strip()] if isinstance(accept, str) else list(accept)
+    if (state or accept) and not start:
+        raise data.FanError("--state / --accept belong to --from")
+    if state not in ("", stages.RESUMED):
+        raise data.FanError("--state %s: resumed, or leave it out (the states of the whole run)" % state)
     out = out or P.home
     os.makedirs(out, exist_ok=True)
     limit = float(time if time is not None else P.solve["time"])
@@ -205,6 +227,19 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
             print("--bga: solving %s; keeping %s from the existing product" % (", ".join(solve), ", ".join(kept) or "none"))
             for n in notes:
                 print("  " + n)
+    frm = {}
+    if start:                                                # issue 310: the states held against the data before anything runs
+        if folder is None:
+            raise data.FanError("--from needs the saved states (--stages -)")
+        frm = stages.parse(start, solve)
+        shas = stages.code_shas()
+        for ref, st in frm.items():
+            head, say = stages.check(folder, state, ref, st, P, P.bgas[ref], {"share": mode, "time": limit, "capacity": bool(capacity)}, shas)
+            if not quiet:
+                print("--from: %s starts at %s, the stages before it read: saved %s by %s%s" % (
+                    ref, st, head["saved"], head.get("commit") or "no commit", ", a resumed run's" if head["chain"] else ""))
+                for x in say or ["nothing"]:
+                    print("  changed since: " + x)
     S = [P.bgas[r] for r in solve]
     passes = 1 if mode != "auto" else 2
     fd, raw_path = tempfile.mkstemp(suffix=".json", prefix="fan_raw_")
@@ -214,6 +249,10 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     argv += ["--share", share] if share else []
     argv += ["--capacity"] if capacity else []
     argv += ["--bga", ",".join(solve)] if kept else []
+    argv += ["--stages", folder] if folder else []
+    argv += ["--from", ",".join("%s:%s" % kv for kv in frm.items())] if frm else []
+    argv += ["--state", state] if frm and state else []
+    argv += ["--accept", ",".join(accept)] if frm and accept else []
     live = os.path.join(out, LIVE) if progress is None else None if progress in ("", "-") else os.path.abspath(progress)
     if live:                                                 # issue 301: the header, then the worker's lines
         argv += ["--progress", live]
@@ -255,6 +294,8 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
     prod = product.build(P, raw, kept)  # issue 291: the kept BGAs' entries as they were, their order records derived again
     for ref in solve:
         prod["bga"][ref]["fingerprint"] = fps[ref]
+        if "resumed" in raw["bga"][ref]:                     # issue 310
+            prod["bga"][ref]["resumed"] = raw["bga"][ref]["resumed"]
     again = []
     for ref, D in kept.items():         # issue 291: a peer group's order record that the re-solved BGA changed
         for g, rec in prod["bga"][ref].get("groups", {}).items():
@@ -314,6 +355,12 @@ def run(board_dir, fan=None, out=None, time=None, share=None, capacity=False, qu
                     print("  pair %s (%s / %s, %s): %s" % (r["pair"], r["balls"][0], r["balls"][1], r["class"], "; ".join(r["fail"])))
             if D["left"]:
                 print("  left: " + " ".join(D["left"][:30]) + (" ... (%d, all in the report)" % len(D["left"]) if len(D["left"]) > 30 else ""))
+        for ref in solve:               # issue 310: states not saved (the product is what it is)
+            for x in raw["bga"][ref].get("unsaved", []):
+                print("  NOTE " + x)
+        for ref, D in prod["bga"].items():
+            if D.get("resumed"):
+                print("  %s: resumed product (for trials): %s" % (ref, stages.lines(D["resumed"])[0]))
         for n in again:                 # issue 291: the kept BGAs' peer records derived again
             print("  " + n)
         for p in problems:
@@ -331,7 +378,8 @@ def main(argv):
     opt = lambda k: argv[argv.index(k) + 1] if k in argv else None
     try:
         code, _, _ = run(argv[0], fan=opt("--fan"), out=opt("--out"), time=float(opt("--time")) if opt("--time") else None,
-                         share=opt("--share"), capacity="--capacity" in argv, bga=opt("--bga"), progress=opt("--progress"))
+                         share=opt("--share"), capacity="--capacity" in argv, bga=opt("--bga"), progress=opt("--progress"),
+                         stages_dir=opt("--stages"), start=opt("--from"), state=opt("--state") or "", accept=opt("--accept") or ())
     except data.FanError as e:
         print("fan.toml: %s" % e)
         return 2

@@ -2226,6 +2226,11 @@ def report(P, prod, problems=()):
         w("")
         w("== %s：%d × %d 位，球距 %g × %g，%d 个球（信号 %d，平面 %d，走线的电源 %d，无网络 %d），差分对 %d 对" % (
             ref, B.ncol, B.nrow, B.px, B.py, T["balls"], T["signal"], T["plane"], T["track"], T["nc"], T["pairs"]))
+        if D.get("resumed"):                                 # issue 310
+            from Tools.KiCadDesignTools.planning.fanout import stages
+            w("从存下的阶段续跑的结果（只供试验，正式结果要整趟跑）：%s" % "; ".join(stages.lines(D["resumed"])[:1]))
+            for x in stages.lines(D["resumed"])[1:]:
+                w("  " + x)
         r = D["rules"]
         w("规则值（%s）：线 %g%s，间距 %g，过孔 %g / %g，孔到铜 %g，焊盘 %g" % (
             "规则区 %s 的" % r["area"] if r.get("area") else "各规则区相同的一套", r["track"],

@@ -126,6 +126,9 @@ Issue 196, only for a BGA with a [[block]] that has `neck`:
               lists every supply (a report line each).
   plan_only   also a plan-only ball the assignment left without a way out (user 2026-12-07: plan-only balls count like
               signals).
+Issue 310, only for a BGA whose assignment (fan_assign.json) was made from a saved stage (assign --from; its "resumed"):
+  resumed     that alone: such a product is for trials, a formal result is a whole run. The report's last lines say
+              apart whether anything else fails.
 Issue 178, only for a BGA with a [[track]] wide = "unit" entry: `steps` lets such a track with exit_width change its
 width twice when the second change is wider and lies outside the via field (beyond the outermost via sites: its exit
 widening); listed, not judged ("practice.small"): per net and in all the length of its tracks on the entry's layers
@@ -182,7 +185,8 @@ CELL = 0.5            # mm: the buckets of the spatial index
 KINDS = ("no_exit", "no_via", "pair", "capacity", "hole_track", "exception", "corner", "steps")
 WTOL = 1e-6           # mm: two track widths that differ by no more are one width (issue 177)
 MORE = ("own_via", "per_via", "via_only", "reserve", "plan_only", "plan", "lattice", "caps", "fill", "neck", "pad_block",
-        "courtyard")     # issue 153: only for a BGA that uses them (issue 229: courtyard, with [caps] part_gap)
+        "courtyard", "resumed")     # issue 153: only for a BGA that uses them (issue 229: courtyard, with [caps]
+                                    # part_gap; issue 310: resumed, a product made from a saved stage)
 TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或地的球没接过孔", "pair": "差分对不同层或不同出",
          "capacity": "通道占用超容量", "hole_track": "孔到线不足", "exception": "夹角例外的组不是共用过孔的狗骨",
          "corner": "同网络的线交叉或成 90° 以内的角（焊盘和过孔外）", "steps": "一根线的线宽变了不止一次",
@@ -194,7 +198,8 @@ TITLE = {"no_exit": "信号球没有线头到规则区外", "no_via": "电源或
          "pad_block": "垫块里有别的网络的线或焊盘（issue 196 第 2 部分及后续）",
          "fill": "补的过孔：板上没有、离别的网络的铜太近、在只规划的球的计划上、在器件外框里，或板上留着不是这次分配的过孔",
          "neck": "电源块里有过孔到球区边的最宽通路不到 neck，或块里有别的网络的线",
-         "courtyard": "背面器件：两个外框（封装的 courtyard）重叠或相接，或两颗的焊盘近于 part_gap（共用过孔的同网络焊盘除外）"}
+         "courtyard": "背面器件：两个外框（封装的 courtyard）重叠或相接，或两颗的焊盘近于 part_gap（共用过孔的同网络焊盘除外）",
+         "resumed": "从存下的阶段续跑的结果（assign --from），只供试验：正式结果要整趟跑"}
 
 
 # ---------------------------------------------------------------------------------------------------- geometry
@@ -2180,12 +2185,27 @@ def run(board_dir, board_path=None, fan=None, assignment=None):
                                                                        # issue 267: the balls' assigned vias, own_via)
     for ref, B in P.bgas.items():
         res["bga"][ref] = check_bga(cfg, P, B, b, pr, bases, cu, plan.get(ref) if plan else None)
+    try:                                                     # issue 310: a product resumed from a saved stage is for trials
+        resumed = {r: D["resumed"] for r, D in json.load(open(path, encoding="utf-8"))["bga"].items() if D.get("resumed")}
+    except (OSError, ValueError, KeyError):
+        resumed = {}
+    for ref, D in res["bga"].items():
+        if ref in resumed:
+            D["fail"]["resumed"] = [resumed[ref]]
+            D["failures"] += 1
     res["failures"] = sum(D["failures"] for D in res["bga"].values())
     return res
 
 
 # ---------------------------------------------------------------------------------------------------- report
 def report(res):
+    from Tools.KiCadDesignTools.planning.fanout import stages
+
+    def rest(*Ds):
+        """issue 310: a resumed product fails by itself; is anything else wrong?"""
+        n = sum(len(D["fail"].get("resumed", ())) for D in Ds)
+        more = sum(D["failures"] for D in Ds) - n
+        return "" if not n else "（续跑的结果，此外没有别的问题）" if not more else "（续跑的结果，另有 %d 处）" % more
     o = []
     w = o.append
     w("BGA 扇出检查（planning.fanout.check，读板子）：%s" % os.path.basename(res["board"]))
@@ -2328,6 +2348,9 @@ def report(res):
                 elif k == "fill":                            # issue 187
                     w("  %s %s（%.4f, %.4f）：%s" % (f["net"], f["site"], f["pos"][0], f["pos"][1], {
                         "missing": "分配步补的过孔板上没有", "stale": "板上的过孔不是这次分配的（上一次画的留下了）"}.get(f["what"], f["by"])))
+                elif k == "resumed":                         # issue 310
+                    for x in stages.lines(f):
+                        w("  " + x)
                 elif k == "caps":                            # issue 76
                     w("  %s%s（%.4f, %.4f）：%s" % (f["ref"], " 焊盘 %s %s" % (f["pad"], f["net"]) if "pad" in f else "", f["pos"][0], f["pos"][1], f["what"]))
                 elif k == "neck":                            # issue 196
@@ -2388,9 +2411,9 @@ def report(res):
                 else:
                     w("  过孔 %s（%.4f, %.4f）孔 %g 到 %s 上 %s 的线 %.4f，要 %g" % (
                         f["net"], f["via"][0], f["via"][1], f["hole"], f["layer"], f["track_net"], f["gap"], f["need"]))
-        w("结论：%s" % ("扇出成立" if not D["failures"] else "不成立，%d 处" % D["failures"]))
+        w("结论：%s" % ("扇出成立" if not D["failures"] else "不成立，%d 处" % D["failures"]) + rest(D))
     w("")
-    w("合计：%s" % ("全部成立" if not res["failures"] else "%d 处不成立" % res["failures"]))
+    w("合计：%s" % ("全部成立" if not res["failures"] else "%d 处不成立" % res["failures"]) + rest(*res["bga"].values()))
     return "\n".join(o) + "\n"
 
 
