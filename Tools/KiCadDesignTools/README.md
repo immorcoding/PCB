@@ -642,12 +642,12 @@ fingerprints, a line says which BGAs' data changed and which `--bga` would keep 
 `tests/fanout_keep` (K370).
 Since 2026-12-22 (issue 310) the assignment saves each BGA's state at the end of every stage and can start again from one,
 to try a change to one step without solving what comes before it, or to go on after a crash (`planning/fanout/stages.py`,
-K380). Stages: `level1`, `level2`, `level3`, `paths` (with their rounds, up to the window step), `window`; each is on disk as
-soon as it ends, so a run that a later step stops (an error, a kill, a reset) goes on from the last one; files
+K380). Stages: `level1`, `level2`, `level3`, `paths` (with their rounds, up to the window step), `window`; each is on disk
+as soon as it ends, so a run that a later step stops (an error, a kill, a reset) goes on from the last one; files
 `out/fanout/stages/<ref>.<stage>.json.gz` (`fanout.assign --out DIR`: `DIR/stages/`; `--stages DIR`, `-`: none), written
 beside and renamed, not in git. `build <board> fanout --bga U1 --from level2` (the same flag on `fanout.assign`) names the
-first stage solved again, `product` making only the product again; (`paths`: from the end of level 3); the stages before it are read, the sub-steps after
-assign run as asked for (`--upto assign`: only it). Without `--bga` it holds for every BGA; `--from U1:level3` starts U1
+first stage solved again (`paths`: from the end of level 3; `product`: only the product is made again); the stages
+before it are read, the sub-steps after assign run as asked for (`--upto assign`: only it). Without `--bga` it holds for every BGA; `--from U1:level3` starts U1
 there and solves the others whole (after a crash in the first run ever, when `--bga` has no product to keep them from).
 Everything after the start is the code and the data as they are now. The state is what differs from the data as loaded,
 found by comparing, not a list: an attribute a step sets on the BGA, a ball, the candidates or a module of the fan-out is
