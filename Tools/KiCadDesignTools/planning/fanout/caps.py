@@ -1350,10 +1350,6 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         rec["part_gap"] = C.part_gap
         rec["id"] = len(C.cands)
         C.cands.append(rec)
-        if C.frozen_strips and parts.squeezed(C, rec["id"]):      # issue 309 (step 2 reads it from C.cands)
-            C.cands.pop()
-            why[SQUEEZED] += 1
-            return False
         T["cands"].append(rec["id"])
         return True
 
@@ -1383,7 +1379,6 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
             C.none[r] = text
 
 
-SQUEEZED = "no final place beside a frozen signal's track"
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
 
 

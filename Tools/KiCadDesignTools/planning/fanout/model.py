@@ -5914,7 +5914,7 @@ def cap_result(P, B, C, rec, raw):
             if w == "ball":
                 d["ball"] = text.split()[-1]
             nots.append(d)
-    fz_why = (FROZEN_TRACK, FROZEN_VIA, FROZEN_SITE, caps.SQUEEZED)      # issue 299: what they took of each part type
+    fz_why = (FROZEN_TRACK, FROZEN_VIA, FROZEN_SITE)          # issue 299: what they took of each part type
     if getattr(B, "_frozen", None) is not None and getattr(C, "why", None):
         by_ref = {r: t_i for t_i, T in enumerate(C.types) for r in T["refs"]}
         for d in nots:
