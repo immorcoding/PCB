@@ -5107,16 +5107,18 @@ def _freeze(P, B, raw1, rec1, one):
         fb[n] = {"site": None if gone and B.balls[n].kind == "signal" else (tuple(r["site"]) if r.get("site") is not None else None),
                  "layer": None if gone else r.get("layer"), "nodes": None,
                  "k": int(B.balls[n].unit) if data.sig_unit(B.balls[n]) else 1}
-    cross_all = []
+    cross_all, through = [], collections.defaultdict(set)
     vias_all = {tuple(r["site"]) for r in raw.values() if r.get("site")}
     for L, per_cls in flows.items():
         here = lambda n, L=L: (raw.get(n) or {}).get("layer") == L and n not in lost
         got, need, keep = product.layer_paths(B, L, per_cls, sinks.get(L, {}), start, own, side_of, units.get(L, {}), here)
-        wt, room = product.wide_room(B, L, own, got, vias_all)
+        wt, room = product.wide_room(B, L, own, got, vias_all, B._jblock.get(L, set()))
         paths, lanes_, slots, cross = product.embed(B, L, got, {n: tuple(raw[n]["site"]) for n in got if raw[n].get("site")},
                                                     need=need, keep=keep, weight=wt, room=room)
         cross_all += cross
         for n, path in paths.items():
+            for q in path:
+                through[L, tuple(q)].add(n)
             if n in one_s and fb[n]["layer"] == L:
                 fb[n]["nodes"] = [tuple(q) for q in path]
     key = lambda a, c: (min(a, c), max(a, c))
@@ -5173,8 +5175,9 @@ def _freeze(P, B, raw1, rec1, one):
                     bend.add(s_)
     bend -= set(fv)
     closed = (closed | bend) - set(fv)
-    undrawn = [{"layer": L, "node": list(q), "balls": sorted(n for n, r in fb.items() if r["layer"] == L and q in (r["nodes"] or ()))}
-               for L, qs in sorted(jams.items()) for q in qs]
+    # (what a supply track has a part in is not final: that track is thrown away)
+    undrawn = [{"layer": L, "node": list(q), "balls": sorted(through[L, q])} for L, qs in sorted(jams.items()) for q in qs
+               if through[L, q] and through[L, q] <= one_s]
     funits, fside, lone = {}, {}, collections.defaultdict(set)
     for L, un in units.items():
         for p_, u_ in un.items():
@@ -5187,9 +5190,9 @@ def _freeze(P, B, raw1, rec1, one):
     B._frozen = {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
                  "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()}, "pad_nodes": set(nodes.get(B.pad_layer, ())),
                  "lone": dict(lone), "vias": fv, "closed": closed, "bend": bend, "units": funits, "side": fside, "lost": sorted(n for n in lost if n in one_s),
-                 "crossings": [c for c in cross_all if set(c["balls"]) & one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
+                 "crossings": [c for c in cross_all if set(c["balls"]) <= one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
                  "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}, "left": left,
-                 "undrawn": [c for c in undrawn if c["balls"]]}
+                 "undrawn": undrawn}
     for text in _frozen_said(B):
         _say(text)
     # the paths step's model of each layer with the frozen tracks alone, round the vias they were laid with: what does not
