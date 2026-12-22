@@ -206,8 +206,12 @@ Issue 299 (K377): level 1 is final. With its solve with the costs (`l1.cost`) it
 (`model._freeze`, `B._frozen`: via site, layer, track points, pair units). Each later model with flows (`assign`, the
 paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
 `FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
-track, and no track can trade places with them. Two rows of their own: no other track on a frozen pair's lone way
-(`_keep_out`), no via more beside a bend with a neighbour (`"bend"`). The placing model has no flows and holds them as
+track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at
+each of its points the flow on its left balances by itself, with what starts there from that side; a pair unit is on the
+side both its lone ways reach their meeting point from; rows only where a flow can reach both sides), in every model with
+flows alike, so that no count takes a ball out by a strip only to be reached across a frozen track; none on a frozen
+pair's lone way (`_keep_out`), no via more beside a bend with a neighbour (`"bend"`). The paths step still tests its
+layout; a crossing it finds all the same closes that point and is said in the log. The placing model has no flows and holds them as
 obstacles (`_frozen_rows`); `caps.build` leaves out the candidates on them, the parts' settling keeps clear of their
 strips, the lanes (their points, a join's and a tie's strip) and the windows (their strips on every layer, their bends)
 leave them. What level 1's paths leave wrong is final and said at once, by name (`_frozen_said`: signals without a way,
