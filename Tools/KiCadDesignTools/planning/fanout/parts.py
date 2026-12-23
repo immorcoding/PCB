@@ -1147,6 +1147,48 @@ def final_forbid(C, rec, grid):
     return out
 
 
+def blame(C, grp, vias, chosen=()):
+    """Issue 309: what a refused set of one solution (its parts `chosen`, its vias {site: net}) is refused for: -> (parts, vias)
+    that do not stand together, and would without any one of them. A set judged clean by itself was refused for its
+    neighbours' moves: they are added, the nearest first, until it is refused again (all of the solution, when never). Then
+    the vias near the parts and the added parts are left out where the rest is refused without them (halves, quarters, one
+    by one, the farthest first)."""
+    cen = lambda k: tuple((C.cands[k].get("_grid") or C.cands[k])["centre"])
+    own = [cen(k) for k in grp]
+    far = lambda p: min(math.hypot(p[0] - c[0], p[1] - c[1]) for c in own)
+    bad = lambda ks, vs: bool(settle(C, ks, vs)["bad"])
+    ks, vs = list(grp), {q: n for q, n in vias.items() if q in C.site_xy}
+    if not bad(ks, vs):
+        more = sorted((k for k in chosen if k not in grp), key=lambda k: (far(cen(k)), k))
+        n = 1
+        while n <= len(more) and not bad(list(grp) + more[:n], vs):
+            n = len(more) if n < len(more) < 2 * n else 2 * n
+        ks = list(grp) + more[:n]
+        if not bad(ks, vs):
+            return sorted(ks), vs
+
+    def least(items, test):
+        """the items without which test(rest) is no longer refused"""
+        keep, n = list(items), max(1, len(items) // 2)
+        while keep:
+            i = 0
+            while i < len(keep):
+                less = keep[:i] + keep[i + n:]
+                if test(less):
+                    keep = less
+                else:
+                    i += n
+            if n == 1:
+                break
+            n = max(1, n // 2)
+        return keep
+    add = sorted((k for k in ks if k not in grp), key=lambda k: (-far(cen(k)), k))
+    add = least(add, lambda q: bad(sorted(set(grp) | set(q)), vs))
+    ks = sorted(set(grp) | set(add))
+    at = least(sorted(vs, key=lambda q: (-far(C.site_xy[q]), str(q))), lambda q: bad(ks, {x: vs[x] for x in q}))
+    return ks, {q: vs[q] for q in at}
+
+
 def hooks(M, C, cv, forced=(), held=None):
     """M.lazy / M.lazy_fix for the placing model (model.Lp.solve): the chosen parts settled (step 2); each set that may
     not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out."""
@@ -1163,11 +1205,22 @@ def hooks(M, C, cv, forced=(), held=None):
     def rows(x):
         """the bad sets of the solution, each a row "not all of these together" ([(var, 1)], len - 1)"""
         ch = [k for k, v in cv.items() if x[v] > 0.5]
-        res = settle(C, ch, vias_of(x))
+        vias = vias_of(x)
+        res = settle(C, ch, vias)
         out = []
         for grp in res["bad"]:
             if all(k in by_k for k in grp):
-                out.append(([(by_k[k], 1.0) for k in grp], float(len(grp) - 1)))
+                # issue 309: not these parts together while the vias that refuse them stand there (judged against one
+                # solution's vias, the row held against every other's: it forbade solutions already found)
+                grp, by = blame(C, grp, vias, ch) if vias is not None else (grp, {})
+                if not all(k in by_k for k in grp):
+                    continue
+                one = getattr(M, "via_at", None) or {}       # (a plane net's own variable "a via here": several balls hang on
+                at = [(v, 1.0) for q, n in sorted(by.items(), key=str)         # one; else the balls' own, one via a site)
+                      for v in ([one[q, n]] if (q, n) in one and x[one[q, n]] > 0.5 else held.get((q, n), ()))]
+                out.append(([(by_k[k], 1.0) for k in grp] + at, float(len(grp) + len(by) - 1)))
+                if by:
+                    log["with vias"] += 1
                 log["rows"] += 1
                 log["size %d" % min(len(grp), 4)] += 1
         return out

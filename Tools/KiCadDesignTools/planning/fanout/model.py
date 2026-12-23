@@ -2354,6 +2354,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 M.lb[m[net]] = float(k)
         M.obj = [0.0] * len(M.obj)
         cv, held = _place_caps(M, P, B, caps, banned, a, u, ap, wv, tv, ow)
+        M.via_at = u                                         # issue 309: (site, net) -> a via there (parts.hooks)
         if more is not None:                                 # issue 252: a more via only where a part's pad uses it
             _more_used(M, B, caps, cv, tv)
         req, rsel = {}, {}                                   # issue 252: the required lanes too (a part never closes
