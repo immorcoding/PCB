@@ -13,9 +13,6 @@ the solves through core.heavy).
          solve (model.check_held) stops the step, naming the row group, the site, both numbers and the ball.
    wide  a must signal X at its own width (k = 2 narrow tracks, [[bga.U1.width]]) frozen on L4 among low-priority balls that
          leave the same way: X counts as two tracks in every strip it takes (the product check counts them).
-   centre a pair SX (C4 / C5, pinned to L6) whose only via sites are on the corridor's line, frozen with its vias on the
-         centres of empty positions, low-priority balls that leave on L6 too: the paths step after level 3 must let SX's
-         own tracks start there (it knew only the balls it moves: a whole run of the RK3568 SoC stopped at its end).
    the hand-made states of cases.py (after the review of PR #306), each a rule two models did not hold alike, a question
          that stopped the step, or something left unsaid:
          must      one must signal X (k = 2), then two, frozen in a narrow array: X takes k tracks once in a count (it was
@@ -38,6 +35,9 @@ the solves through core.heavy).
                    it does where the pair keeps its room (the pair a unit, the drawing clean; the back-off's count said no,
                    issue 263's ban), it does not where the strip is full; with the frozen tracks taken out of the counts
                    the via takes the pair's room there and the drawing has clearance faults (the control)
+         centre    a frozen pair with its vias on the centres of two empty positions of a corridor: the paths step's model lets
+                   its own tracks start there (it knew only the balls it moves: a whole run of the RK3568 SoC stopped at
+                   its end)
          creep     check_held gives up on bounds that creep
          nothing   no signal, or only single ones, in level 1: its count alone, nothing frozen
          tails     two single tracks planned across each other trade tails and come out; two that may not still cross
@@ -76,7 +76,7 @@ roles = ["signal", "ground", "power", "signal", "ground", "signal"]
 ground = "GND"
 nets = ["VS"]
 """
-PAIR = '[[pairs.group]]\nname = "d"\nbases = ["D", "SX"]\n'
+PAIR = '[[pairs.group]]\nname = "d"\nbases = ["D"]\n'
 LOW = '[bga.U1.low]\nnets = [%s]\n'
 PINS = "".join('[[pin]]\nbga = "U1"\nballs = ["%s"]\nsite = "%s"\nlayer = "L6"\n' % x
                for x in (("B4", "SW"), ("B5", "SW"), ("C3", "SE"))) 
@@ -128,35 +128,6 @@ sides = ["W"]
 """ + LOW % ", ".join('"Q%d"' % i for i in range(1, 13))
 
 
-CENTRE = """
-A - - - - - - - - -
-B - - - - - - - - -
-C - - - SX_P SX_N - - - -
-D - . . . . . . . -
-E - - - - - - - - -
-F - - - - - - - - -
-G - - - - - - - - -
-"""
-CENTRE_FAN = """[solve]
-time = 60
-[bga.U1]
-layers = ["L1", "L6"]
-outward = false
-unconnected = "low"
-[[bga.U1.reserve]]
-net = "VX"
-rect = [-3.0, -0.975, 3.0, -0.975]
-[[bga.U1.reserve]]
-net = "VX"
-rect = [-3.0, -0.325, 3.0, -0.325]
-[[bga.U1.reserve]]
-net = "VX"
-rect = [-3.0, 0.975, 3.0, 0.975]
-[[pin]]
-bga = "U1"
-balls = ["C4", "C5"]
-layer = "L6"
-"""
 WIDE = """
 A Q1 Q2 Q3 Q4 Q5
 B Q6 Q7 Q8 Q9 Q10
@@ -259,21 +230,6 @@ def main():
             if not ties or inner != 2:
                 bad.append("tie: %d ties, %d frozen tracks through the field: the case asks nothing" % (ties, inner))
             said += "; tie: %d ties, none across the pair's %d tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
-        d = syn.folder(root, "centre", CENTRE, CENTRE_FAN, {}, board=BOARD + PAIR)
-        try:
-            code, prod, problems = assign.run(d, quiet=True)
-            U = prod["bga"]["U1"]
-            sx, on6 = U["balls"]["C4"], sum(1 for n, b in U["balls"].items() if n not in ("C4", "C5") and b.get("layer") == "L6")
-            site = (sx.get("via") or {}).get("site") or []
-            gc, gp, _ = geometry.run(d, quiet=True)
-            if problems or U["left"] or sx.get("layer") != "L6" or gc != 0:
-                bad.append("centre: exit %s %s, left %s, SX on %s, geometry %s %s" % (
-                    code, problems[:3], U["left"], sx.get("layer"), gc, [p["text"] for p in gp["bga"]["U1"]["problems"]][:3]))
-            if len(site) != 3 or site[2] or not on6 or sorted((U.get("frozen") or {}).get("balls", ())) != ["C4", "C5"]:
-                bad.append("centre: SX at %s, frozen %s, %d other balls on L6: the case asks nothing" % (site, U.get("frozen"), on6))
-            said += "; centre: SX from %s on L6 with %d other balls there" % (site, on6)
-        except data.FanError as e:
-            bad.append("centre: %s" % str(e)[:400])
         d = width.folder(root, "wide", WIDE, WIDE_FAN, board=BOARD.replace("synfrozen", "syncaps"))
         code, prod, problems = assign.run(d, quiet=True)
         U = prod["bga"]["U1"]

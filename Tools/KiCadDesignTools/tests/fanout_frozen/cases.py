@@ -425,6 +425,21 @@ def beside(root, bad):
            "frozen tracks in the counts it goes there: %s" % ((w.get("problems") or [w.get("paths")])[0])
 
 
+def centre(root, bad):
+    P, B, at = load(root, "centre", "A - - - - -\nB - D_P D_N - -\nC . . . . .\nD - - - - -\n", HEAD % ("", '["L4"]'), board=PAIR)
+    p, n = at["D_P"], at["D_N"]
+    spots = sorted(s for s in B.empty_sites if s[1] == 2)
+    pick = [s for s in spots if s[0] in (2, 3)]
+    if len(pick) != 2:
+        bad.append("no two empty positions below the pair (%s): the case asks nothing" % spots)
+        return ""
+    B._frozen = frozen(B, {b: (s, "L4", [(s[0], y) for y in range(2, -2, -1)]) for b, s in zip((p, n), pick)})
+    clash = model._route_layer(P, B, "L4", [], set(pick), dict(P.cost), [], check=True)
+    if clash:
+        bad.append("a frozen track may not start on its own via's position: %s" % clash)
+    return "a frozen pair starts at %s" % pick
+
+
 def creep(root, bad):
     B = types.SimpleNamespace(balls={}, cap_fix=None, _frozen=None)
     M = model.Lp()
@@ -502,7 +517,7 @@ def moves(root, bad):
     return "SX's via from (2, 2) to %s, the part stands" % sx.get("site")
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, creep, nothing, tails, moves)
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves)
 
 
 def main():
