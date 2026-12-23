@@ -5288,7 +5288,9 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
         raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
         paths1 = _freeze(P, B, raw1, rec1, one)              # issue 299: what cannot trade places, laid and frozen
         fzb = (B._frozen or {"balls": ()})["balls"]
-        B._fix1 = {n: raw1.get(n) for n in one if n not in fzb}      # the others: the layer held, any of its sites
+        # the others: the layer held, any of its sites; one level 1 left (only some of them get out) stays free: which of
+        # them do is level 2's choice again, that knows what the supplies' vias cost (a supply track's is final: `place`)
+        B._fix1 = {n: raw1.get(n) for n in one if n not in fzb and (is_out(raw1, n) or B.balls[n].kind == "track")}
         levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "kept": rec1.get("kept"), **({"paths": paths1} if paths1 else {}), "seconds": round(time.time() - t1, 1)},
@@ -8675,8 +8677,16 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
           via_need=via_need, keep_exit=keep_exit)
     lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
     lanes0 = _lane_snap(B)
-    with _round_laid(B, C):                                  # issue 299: round level 1's single signals too, then those
-        got_ = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    first_ = lambda: place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    try:
+        with _round_laid(B, C):                              # issue 299: round level 1's single signals too, then those
+            got_ = first_()
+    except data.FanError as e:                               # (they are no fixed thing: where a ball that must have a via
+        if not getattr(B, "_laid", None):                    # finds none beside them, the locked tracks alone)
+            raise
+        _say("the first placing model round level 1's single signals: %s; without them" % e)
+        _lane_put(B, lanes0, {k: getattr(B, k, None) for k in ("_small", "_lane_record")})
+        got_ = first_()
     (placed, pinfo), released = _released(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, got_, is_out,
                                           lanes0) if getattr(B, "_laid", None) else (got_, None)      # in a short part's way released
     keep_exit = _pinned_exits(B, C, base_raw)
