@@ -73,9 +73,8 @@ with a dog-bone; null: neither, listed in no_via); a via's role may be "via" or 
     redo a layer stopped, "after" that many) | "why_thin" | "why_split" (not asked, "ball")}], "neck_rounds" (issue 213,
     with a block's neck): the guard's rounds, model.solve_bga, "cells" (issue 220 round 3): [{"round", "stuck": {layer:
     [[node, limit]]} cells the paths could not draw at the soft price, "jams": {layer: [[node, tracks]]} still not
-    drawn, "score", "kept"}] (model._solve_bga), "frozen" (issue 299): level 1's signals as laid and frozen ({"balls": {ball:
-    {"site", "layer", "nodes"}}, "units", "lost", "crossings" and "undrawn" (what its paths left wrong: [{"layer", "node",
-    "balls"}], cells of its tracks alone the geometry step cannot draw)}; the check holds the product to it),
+    drawn, "score", "kept"}] (model._solve_bga), "frozen" (issue 299): level 1's pairs and must signals as laid and frozen
+    ({"balls": {ball: {"site", "layer", "nodes"}}, "units"}; the check holds the product to it),
     "totals": {... "via", "via_out", "low", "low_out"}
 
 Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "caps" is the strip capacities):
@@ -83,7 +82,7 @@ Issue 76, only for a BGA with [[bga.<ref>.cap]] entries: "capacitors" (the key "
 "ring" (reaches into the outer [caps] signal_rings rings), "far", "dist" (rail pad to the nearest ball of its rail),
 "stub" (mm), "width", "rail_pad" / "gnd_pad": {"num", "net", "box", "site", "via", "balls" (on that via), "kind" (in /
 touch / stub), "path", "len"}}], "not": [{"ref", "why" (site / via / room / ball / time), "text", "ball", "frozen" and "frozen_by"
-(issue 299: the candidates the frozen signals left out, by what and by ball)}], "rails"
+(issue 299: the candidates the frozen tracks left out, by what and by ball)}], "rails"
 (per rail: wanted, placed, dist_median, dist_max, in, touch, stub, in_rings), "totals", "rounds" (the back-off),
 "baseline" (the count without capacitors), "candidates", "banned", "values" ([caps])}; the product check holds each
 pad joined to its via, no other net's via too near a pad or stub or inside a courtyard, no other net's path on that
@@ -1625,19 +1624,17 @@ def _orders(P, prod):
 
 # ---------------------------------------------------------------------------------------------------- the check
 def verify_frozen(B, D, say):
-    """Issue 299: level 1's signals, laid and frozen ("frozen"), are in the product as level 1 laid them: each one level 1
-    got out keeps its via site, its layer and its track's points, and each pair level 1 laid as a unit is one."""
+    """Issue 299: level 1's pairs and must signals, laid and frozen ("frozen"), are in the product as level 1 laid them:
+    via site, layer and track's points, each pair one unit."""
     F = D.get("frozen")
     if not F:
         return
     unit = {tuple(r["balls"]) for r in D.get("pairs", []) if r.get("unit")}
     for n, r in sorted(F["balls"].items()):
         d = D["balls"].get(n) or {}
-        if not r.get("layer"):
-            continue
         site = (d.get("via") or {}).get("site")
         if d.get("layer") != r["layer"] or (list(site) if site is not None else None) != r.get("site") or \
-                (r.get("nodes") is not None and [list(q) for q in d.get("nodes") or []] != r["nodes"]):
+                [list(q) for q in d.get("nodes") or []] != r["nodes"]:
             say("level 1's ball %s is not where level 1 laid it (frozen: %s %s; now %s %s)" % (n, r["layer"], r.get("site"), d.get("layer"), site))
     for pq in F.get("units", []):
         if tuple(pq) not in unit and tuple(reversed(pq)) not in unit:
@@ -2098,13 +2095,14 @@ def _report_more(w, P, B, D):
             x["solves"], x["at_limit"], x["largest"]["vars"], x["largest"]["cons"])
         w("三级求解（[solve] levels = \"three\"）：")
         if "1" in Lv:
-            w("  第 1 级 高优先级信号（布好后冻结）：%d 球，引出 %d（同解的电源级球 %d，有过孔或引出 %d，不保留）；%.0f s，%s" % (
+            w("  第 1 级 高优先级信号（差分对布好后冻结，其余只定层）：%d 球，引出 %d（同解的电源级球 %d，有过孔或引出 %d，不保留）；%.0f s，%s" % (
                 Lv["1"]["balls"], Lv["1"]["out"], Lv["1"].get("power", 0), Lv["1"].get("power_out", 0),
                 Lv["1"]["seconds"], big(Lv["1"])))
         if "2" in Lv:
             w("  第 2 级 电源（含带器件的球）：%d 球，有过孔或引出 %d；第 1 级的球之后仍引出 %d%s；%.0f s，%s" % (
                 Lv["2"]["balls"], Lv["2"]["out"], Lv["2"]["level1_out"],
-                "（少了 %s）" % " ".join(Lv["2"]["level1_lost"]) if Lv["2"]["level1_lost"] else "",
+                ("（少了 %s）" % " ".join(Lv["2"]["level1_lost"]) if Lv["2"]["level1_lost"] else "") +
+                ("（换了孔位 %s）" % " ".join(Lv["2"]["level1_moved"]) if Lv["2"].get("level1_moved") else ""),
                 Lv["2"]["seconds"], big(Lv["2"])))
         if "3" in Lv:
             w("  第 3 级 低优先级：%d 球，引出 %d；%.0f s，%s" % (Lv["3"]["balls"], Lv["3"]["out"], Lv["3"]["seconds"], big(Lv["3"])))
@@ -2117,9 +2115,7 @@ def _report_more(w, P, B, D):
             for r in D["neck_rounds"]))
     if "frozen" in D:                                        # issue 299
         F = D["frozen"]
-        cells = lambda cs: "；".join("%s %s 处 %s" % (c["layer"], c["node"], " × ".join(c["balls"])) for c in cs) or "无"
-        w("第 1 级（高优先级信号）布好后冻结：%d 球，成对走的 %d 对，路径丢的 %s，布线交叉 %s，只有冻结线而画不开的格 %s；之后的各步不再动它们" % (
-            len(F["balls"]), len(F["units"]), " ".join(F["lost"]) or "无", cells(F["crossings"]), cells(F["undrawn"])))
+        w("第 1 级布好后冻结（不能和别的线换位置的）：%d 球，成对走的 %d 对；之后的各步不再动它们" % (len(F["balls"]), len(F["units"])))
     if "cells" in D:                                         # issue 220 (round 3)
         w("路径一步画不开的格（几何一步判；软价收不回的升成硬价，再交给低优先级球一级当硬约束重解）：%s" % "；".join(
             "第 %d 轮%s：卡住 %s，仍画不开 %s，得分 %s" % (r["round"], "（采用）" if r.get("kept") else "",

@@ -84,7 +84,7 @@ class Guard:
 
     def __init__(self, B, small, placed=None, targets=None, held=(), closed=None, lows=(), cover=None):
         closed = closed or {}
-        FZ = getattr(B, "_frozen", None)                     # issue 299: level 1's signals frozen: their vias and the
+        FZ = getattr(B, "_frozen", None)                     # issue 299: level 1's frozen balls: their vias and the
         fz_shut = (set(FZ["closed"]) | set(FZ["vias"])) if FZ else set()     # sites their tracks need are no one else's
         ok = lambda b, s: (s not in closed or (b.net is not None and b.net in closed[s])) and \
             (s not in fz_shut or (FZ is not None and (FZ["balls"].get(b.name) or {}).get("site") == tuple(s)))
@@ -112,12 +112,13 @@ class Guard:
         need = data.need_vias(B)
         tokens = {net: (targets or {}).get(net, k) for net, (_, k) in need.items()}
         by_net = collections.defaultdict(list)
-        f1 = (FZ or {}).get("balls") or {}                   # issue 243: level 1's balls, decided: no demand,
-        for n in sorted(B.balls, key=_key):                  # its via where it stands (issue 299)
+        fz = (FZ or {}).get("balls") or {}
+        f1 = dict(getattr(B, "_fix1", None) or {}, **fz)     # issue 243: level 1's balls, decided: no demand, round 2
+        for n in sorted(B.balls, key=_key):                  # (B, "site"): a via at any of its sites; frozen: at its own
             b = B.balls[n]
             kind = "low" if n in lows else b.kind
             if n in f1 and (f1[n] or {}).get("site") is not None and b.sites:
-                self.cands["b", n] = tuple(s for s in b.sites if tuple(s) == f1[n]["site"])
+                self.cands["b", n] = tuple(s for s in b.sites if (tuple(s) == fz[n]["site"] if n in fz else ok(b, s)))
                 self.sites_of[n] = (self.cands["b", n], 1.0)
                 for s in self.cands["b", n]:
                     self.want[s] += 1.0
@@ -348,7 +349,7 @@ class Planner:
         for (net_, s_), ts in neck.pinches(B).items():
             for t in ts:
                 self.pinch_t[tuple(t)].add(net_)
-        lows_ = set(lows) | set((FZ or {}).get("balls") or ())     # (issue 243: level 1 decided)
+        lows_ = set(lows) | set((FZ or {}).get("balls") or ()) | set(getattr(B, "_fix1", None) or ())     # (issue 243: level 1 decided)
         self.others = sorted((n for n, b in B.balls.items() if n not in lows_ and not b.small
                               and b.kind in ("track", "via") and getattr(b, "net", None)), key=_key)
 
@@ -434,7 +435,7 @@ class Planner:
         return out
 
     def _frozen_in(self, L, e):
-        """Issue 299: a track of level 1's frozen signals runs in the strip e of layer L."""
+        """Issue 299: a frozen track of level 1 runs in the strip e of layer L."""
         ld = ((getattr(self.B, "_frozen", None) or {}).get("load") or {}).get(L) or {}
         return (min(map(tuple, e)), max(map(tuple, e))) in ld
 

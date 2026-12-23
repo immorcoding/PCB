@@ -273,11 +273,11 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         if r.get("site"):
             at[tuple(r["site"])].append(n)
     in_pair = {n for pq in B.pairs for n in pq}
-    fzb = set((getattr(B, "_frozen", None) or {}).get("balls") or ())     # issue 299: level 1's signals stay as laid
+    fzb = set((getattr(B, "_frozen", None) or {}).get("balls") or ())     # issue 299: level 1's pairs stay as laid
     small_set = list(win["balls"])
     free_low = sorted(n for n, b in B.balls.items() if b.kind == "low" and (raw.get(n) or {}).get("site")
                      and (tuple(raw[n]["site"]) in vsite or _empty_in(B, raw[n]["site"], inbox))
-                     and raw[n].get("layer") not in (None, pad) and n not in in_pair and n not in fzb)
+                     and raw[n].get("layer") not in (None, pad) and n not in in_pair)
     free_pl = []
     # issue 259: the one way left of issue 235 / 258 (the variants "A" / "B", the relay and [solve] small_window_* went):
     full = True                                              # step 7 ("C"): nothing fixed inside the window
@@ -326,7 +326,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
             if tuple(rp["site"]) in vsite and tuple(rq["site"]) in vsite and p_ in paths and q_ in paths:
                 pairs_free.append((p_, q_))
         via_free = sorted(n for n, b in B.balls.items() if b.kind == "via" and (raw.get(n) or {}).get("site")
-                          and tuple(raw[n]["site"]) in vsite and n not in fzb)
+                          and tuple(raw[n]["site"]) in vsite)
         joined_to = {r_.get("join") for r_ in sfix["balls"].values() if r_.get("join")}
         for n, r_ in sorted(sfix["balls"].items()):
             if not r_.get("nodes") or r_.get("join") or r_.get("layer") in (None, pad) or not r_.get("site"):

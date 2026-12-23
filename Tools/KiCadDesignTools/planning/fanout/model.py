@@ -715,7 +715,14 @@ def cost_bound(P, B):
     if sunits:                                               # issue 279: a must signal's unit, its length k times
         total += sum((k - 1) * P.cost["length"] * span for k in sunits)
     total += corridor_bound(P, B, P.cost.get("corridor", 0.0))      # issue 226
+    F1 = getattr(B, "_fix1", None)
+    if F1:                                                   # issue 243 (round 2, B): a level-1 ball on another site
+        total += LEVEL1_MOVE * len(F1)
     return total
+
+
+LEVEL1_MOVE = 100.0   # issue 243 (level 1's balls, round 2 "site"): [cost] units per level-1 ball on another via site in level 2
+                      # (above via, tied, plane_via, share; below split, thin, edge_site and a ball out)
 
 
 def lane_mids(B, fix):
@@ -822,6 +829,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         for n, c in sorted(fz["start"].items()):
             src[FZ_KEY, n].append((M.var(lb=float(c), ub=float(c)), 1.0))
     held = lambda c: M.var(lb=float(c), ub=float(c))
+    free = lambda k: bool(w.get("only")) and k not in weight      # (issue 299, `lock`: the single tracks have no price)
     f, sink = {k: {} for k in classes}, {k: {} for k in classes}
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
@@ -841,10 +849,11 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         for k in classes:
             wt = float(weight.get(k, 1))
             ik = k in integer
+            c_ = 0.0 if free(k) else w["length"] * ln * wt
             if k == FZ_KEY:
                 f1, f2 = held(fz["use"].get((a, b), 0)), held(fz["use"].get((b, a), 0))
             else:
-                f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik)
+                f1, f2 = M.var(ub=cap0, gain=-c_, integer=ik), M.var(ub=cap0, gain=-c_, integer=ik)
             f[k][a, b] = (f1, f2)
             both += [(f1, wt), (f2, wt)]
             bal[k, a] += [(f1, -1.0), (f2, 1.0)]
@@ -866,7 +875,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
                     bal[k, n].append((sink[k][n], -1.0))
             elif sides and any(s in c["sides"] for s in sides) and n not in rims:
                 d = math.hypot(*(p - q for p, q in zip(B.node_xy(layer, n), c["target"]))) if c["target"] else 0.0
-                sink[k][n] = M.var(ub=INF, gain=-w["target"] * d)
+                sink[k][n] = M.var(ub=INF, gain=0.0 if free(k) else -w["target"] * d)
                 bal[k, n].append((sink[k][n], -1.0))
             for v, kk in src.get((k, n), []):
                 bal[k, n].append((v, kk))
@@ -2138,8 +2147,9 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     a, u = {}, {}
     wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
-    f1 = (getattr(B, "_frozen", None) or {}).get("balls") or {}    # issue 243: level 1's balls (issue 299: frozen, each
-    mine_fz = set()                                          # via a constant at its one site, mine_fz)
+    fzb = (getattr(B, "_frozen", None) or {}).get("balls") or {}   # issue 299: level 1's frozen balls, each via a constant
+    f1 = dict(getattr(B, "_fix1", None) or {}, **fzb)        # at its one site (mine_fz); issue 243: with its other balls
+    mine_fz = set()
     lfix = getattr(B, "_small", None)                        # issue 211: the lanes laid before this model (small_first =
     lfix = lfix if lfix and lfix.get("free") is not None else None      # "lanes"): their vias fixed, their free sites closed
     LA = getattr(B, "_lane_alts", None) if caps is not None and (not quick or quick == "refill") and lfix is not None else None    # issue 229
@@ -2219,11 +2229,18 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed or b.name in corner_need else -INF, 1.0)
     for n in sorted(f1, key=lambda n: (len(n), n)):          # issue 243: level 1's vias (in wv: the one-sided channels,
-        s = f1[n]["site"]                                    # the necks and the parts' closed sites see their net);
-        if s is not None and B.balls[n].kind != "track":     # issue 299: a supply track's is its own a below
-            wv[n, s] = M.var(integer=True, lb=1.0)
-            mine_fz.add(wv[n, s])
+        r = f1[n] or {}                                      # the necks and the parts' closed sites see their net):
+        if r.get("site") is None or B.balls[n].kind == "track":      # round 2 (B): a via at one of its sites, any
+            continue                                         # (a supply track's is its own a below)
+        row = []
+        for s in [r["site"]] if n in fzb else B.balls[n].sites:
+            wv[n, s] = M.var(integer=True, lb=1.0 if n in fzb else 0.0)
+            row.append((wv[n, s], 1.0))
             site_terms[s].append((wv[n, s], 1.0))
+        if n in fzb:
+            mine_fz.add(wv[n, s])
+        else:
+            M.con(row, 1.0, 1.0)
     for b in B.balls.values():
         if b.kind == "plane" and b.policy is not None:
             continue
@@ -2240,14 +2257,11 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         elif b.kind == "track":
             if lfix is not None and b.name in lfix["on_lead"] and b.name not in own_j:
                 continue                                     # issue 211: on its lead's via (the lanes' join)
-            if b.name in f1 and f1[b.name]["site"] is None:
+            if b.name in f1 and not (f1[b.name] or {}).get("site"):
                 continue                                     # issue 299: left by level 1, that is final (assign too)
             row = []
-            for s in b.sites if b.name not in f1 else [f1[b.name]["site"]]:
+            for s in b.sites:
                 a[b.name, s] = M.var(integer=True, gain=1.0)
-                if b.name in f1:                             # issue 299: where level 1 laid it
-                    M.lb[a[b.name, s]] = 1.0
-                    mine_fz.add(a[b.name, s])
                 row.append((a[b.name, s], 1.0))
                 site_terms[s].append((a[b.name, s], 1.0))
                 if b.name in alt_of:                         # issue 229: its via where the chosen layout has it
@@ -2299,7 +2313,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     for s, terms in site_terms.items():
         M.group("one via a site, none on a lane's free site", s)
         M.con(terms, -INF, 0.0 if lfix is not None and (s in lfix["free"] or s in lmid) else 1.0)
-    if f1:                                                   # issue 299
+    if fzb:                                                  # issue 299
         _frozen_rows(M, B, site_terms, mine_fz, tx, _bones(B, a, wv, ap, tv))
     M.group("lanes, channels, parts")
     if LA is not None:                                       # issue 229: a layout's free sites only when it is chosen
@@ -3316,8 +3330,18 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     return cv, held
 
 
+LOCK_GAP = 0.5        # issue 299: level 1's second solve stops within this part of [cost] split of its bound
+
+
+def lockable(B, balls):
+    """Issue 299: the balls of `balls` whose tracks cannot trade places with another behind a crossing (product.embed), so
+    that level 1 locks them: both balls of a pair that can leave as a unit, and the must signals (data.sig_unit)."""
+    on = {n for n in balls if B.balls[n].kind in data.MOVERS}
+    return {n for pq in B.pairs if pair_ready(B, *pq) and set(pq) <= on for n in pq} | {n for n in on if data.sig_unit(B.balls[n])}
+
+
 def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=None, narrow=False, small=None, hold=None, floor=None, fmin=None,
-           step=None, presolve=True):
+           step=None, presolve=True, lock=None):
     """The main model. placed: the balls the placing model gave a via (they keep one; the site is free again).
     plan (issue 153): {"cover": the balls of [[bga.<ref>.plane]] nets the placing model reached, which must have a
     dog-bone or a tie within reach here; "target": {net: the vias it must have}}.
@@ -3332,8 +3356,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
     step (issue 245): added to the solve class ("least.square", "low.check"). presolve (issue 299): False for a second
     look at an "infeasible" (_second).
+    lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again, and only what
+    level 1 locks (`lockable`: the pairs, the must signals) is priced: a pair that is no unit, their vias and length.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
-    W, w = weights(P, B, capacity)
+    W, w = weights(P, B, capacity or lock is not None)
+    own = lambda n: True                                     # is ball n priced
+    if lock is not None:
+        W, own = 0.0, lockable(B, B.balls).__contains__
+        w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target")}, only=True)
     # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
     # fixed) also weighs the corridors' room, far below one low-priority ball out. Round 1 had it in every low-priority count:
     # the count stopped at its time limit with 47 of 253 (K283)
@@ -3345,7 +3375,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             W *= 10
     M = Lp(P, "small" if small is not None else ("least.ties" if least.get("fix") is not None else "least") if least is not None
            else "room" if ph_room else "low" if fixed is not None else "guided" if fmin is not None
-           else "count" if capacity else "cost")             # issue 245: the solve classes (data.NODE_RATE)
+           else "count" if capacity else "lock" if lock is not None else "cost")      # issue 245: the solve classes
     smode = "solve" if small is not None else None           # issue 188
     sfix = getattr(B, "_small", None) if smode is None else None
     defer = {n for lead, joiner, _ in B.ball_joins for n in (lead, joiner)} if smode == "solve" else set()
@@ -3401,7 +3431,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for s in b.sites:
                 for L in b.layers:
                     if L != pad:
-                        z[b.name, s, L] = M.var(integer=True, gain=W - w["via"] + (VNEED_GAIN * W if b.name in vneed else 0.0))
+                        z[b.name, s, L] = M.var(integer=True, gain=W - (w["via"] if own(b.name) else 0.0) + (VNEED_GAIN * W if b.name in vneed else 0.0))
                         row.append((z[b.name, s, L], 1.0))
                         site_terms[s].append((z[b.name, s, L], 1.0))
             if row:
@@ -3887,6 +3917,22 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                 M.con(tp + tq, 0.0, 0.0)
     _pair_vias(M, B, z, w, least is not None)                # issue 222: a class pair's two vias on adjacent sites
 
+    F1 = getattr(B, "_fix1", None) or {}
+    if F1:                                                   # issue 243: a level-1 ball leaves as level 1 left it or not
+        site1 = lambda n: tuple(F1[n]["site"]) if F1[n] and F1[n].get("site") is not None else None       # at all (a loss
+        layer1 = lambda n: F1[n].get("layer") if F1[n] else None      # shows in the count; never infeasible), round 2 (B):
+        mv = 0.0 if capacity else LEVEL1_MOVE                # the layer held, another site of its own at LEVEL1_MOVE in
+        for key, var in list(a.items()) + list(ap.items()) + list(y.items()) + list(o.items()) + list(z.items()):    # the
+            n, s = key[:2]                                   # solves with the costs
+            if n not in F1:
+                continue
+            if site1(n) is None or (len(key) > 2 and layer1(n) != key[2]):
+                M.ub[var] = 0.0
+            elif site1(n) != s:
+                M.gain(var, -mv)
+        for n, var in t.items():
+            if n in F1 and layer1(n) != pad:
+                M.ub[var] = 0.0
     M.group("lanes, held counts")
     if fixed is not None:                                    # issue 156: the high-priority balls as the first level left them
         F = fixed["balls"]
@@ -3953,7 +3999,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             if n in hold:
                 r_ = hold[n] or {}
                 M.lb[var] = M.ub[var] = 1.0 if r_.get("layer") == L and tuple(r_.get("site") or ()) == s else 0.0
-    if fixed is not None and fixed.get("need"):              # issue 249 (_still_fits): these balls out, each of them
+    need = lock if lock is not None else (fixed or {}).get("need")
+    if need:                                                 # issue 249 (_still_fits): these balls out, each of them
         ex = collections.defaultdict(list)
         for n, var in t.items():
             ex[n].append(var)
@@ -3961,7 +4008,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             ex[n].append(var)
         for (n, s_), var in o.items():
             ex[n].append(var)
-        for n in sorted(fixed["need"]):
+        for n in sorted(need):
             M.con([(var, 1.0) for var in ex.get(n, [])], 1.0, INF)
     if fixed is not None and fixed.get("low_floor") is not None:      # issue 251 (the lanes' restore pass): at least
         M.con([(var, 1.0) for var in sorted(_low_vars(B, t, z))], float(fixed["low_floor"]), INF)    # this many out
@@ -3986,6 +4033,8 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     gap = 0.5 * W if (capacity or P.solve["prove"] == "count") else 1e-6
     if ph_room:                                              # issue 226: the room itself (whole tracks), the count above it
         gap = 0.5
+    if lock is not None:                                     # issue 299: no pair more could be a unit
+        gap = LOCK_GAP * w["split"]
     if fixed is not None and fixed.get("zero"):              # issue 251: a question of feasibility (no objective)
         M.obj = [0.0] * len(M.obj)
     if fixed is not None and fixed.get("lanes_only") and LI:   # issue 252: level 3's batch 1 with the count's number
@@ -4105,7 +4154,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
                                  if sum(x[var] for U in units.values() for var in U["mm"].get((p, q), {}).values()) > 0.5)
     movers = sum(1 for n, r in raw.items() if r["layer"] or (B.balls[n].kind == "via" and r["site"]))
     info["out"] = movers
-    if "bound" in info:                                      # no solution has more balls out than this
+    if "bound" in info and lock is None:                     # no solution has more balls out than this
         slack = (corridor_bound(P, B, P.cost["corridor"]) if ph_room else 0.0) if capacity else cost_bound(P, B)
         slack -= VNEED_GAIN * W * sum(1 for n in vneed if n in B.balls and B.balls[n].kind in ("signal", "low"))   # issue 228
         info["bound_out"] = movers if info["status"] == 0 else int(math.floor((info["bound"] + slack) / W + 1e-6))
@@ -4201,7 +4250,6 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
     ROUTE_END = now(P) + float(rt) if rt else None          # issue 196 follow-up: the path step's budget
     route.cut = []                                           # ... and what it cut off
     route.stuck, route.jams = {}, {}                         # issue 220 (round 3): {layer: {node: limit / tracks}}
-    route.held = {}                                          # issue 299: {layer judged: {node: balls}} not drawn, frozen tracks alone
     B._nowide = set()                                        # issue 178: wide tracks that crossed another when laid out
     B._wblock = collections.defaultdict(set)                 # ... and the nodes where they crossed
     sfix = getattr(B, "_small", None)                        # issue 188: the small supplies' paths, as fixed
@@ -4298,8 +4346,7 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
             # JAM_ROUNDS such rounds, or when the solve paid the price rather than move, the price is JAM_HARD (above
             # every low-priority ball and kept unit, below a high-priority ball) and the cells are `stuck` (_solve_bga gives them to
             # the low-priority level as hard rows); still jammed after the hard rounds: route.jams
-            held_j = {}                                      # issue 299: the cells of frozen tracks alone, no mover's
-            got_j = cell_jams(P, B, L, raw, *with_fz(fl, sk, st, mine, chosen, un), held=held_j)
+            got_j = cell_jams(P, B, L, raw, *with_fz(fl, sk, st, mine, chosen, un))
             tighter = {n: k for n, k in got_j.items() if k < jam.get(n, INF)}
             if tighter and jam_r < JAM_ROUNDS * (2 if jam_cost == JAM_HARD else 1):
                 jam.update(tighter)
@@ -4345,8 +4392,6 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
             apart += split
         if stuck:                                            # issue 220 (round 3)
             route.stuck[L] = {n: jam[n] for n in sorted(stuck) if n in jam}
-        if ffl:
-            route.held[L] = held_j
         if last_j:
             route.jams[L] = {n: k + 1 for n, k in sorted(last_j.items())}
         flows[L], sinks[L] = dict(fl, **flows.get(L, {})), dict(sk, **sinks.get(L, {}))     # issue 188: and the small paths
@@ -4401,8 +4446,7 @@ def route(P, B, raw, ties=(), coupled=(), light=frozenset(), free=False):
                 route.cut.append({"layer": L, "what": "why_thin", "ball": n})
             else:
                 route.wide[n] = dict(why_thin(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban, n, gone, jam, off, light), wide=False)
-    route.why = dict(FZ["split_why"], **reasons) if FZ else reasons     # issue 299: a frozen pair's as level 1's paths said
-    crossed |= {tuple(pq) for pq in FZ["crossed"]} if FZ else set()
+    route.why = reasons
     ROUTE_END = None
     return flows, sinks, start, sorted(lost), own, side_of, units, sorted(list(pq) for pq in crossed)
 
@@ -4453,10 +4497,10 @@ def why_split(P, B, L, movers, vias, w, apart, blocked, hard, nounit, block, ban
     return res({"why": "layout"})
 
 
-def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un, held=None):
+def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un):
     """Issue 164 (K115): layer L as the solver left it, drawn by the geometry step on its own (this layer's tracks, every
     via): the cells whose bends cannot be drawn. -> {node: the tracks through it less one (units count two)}. Issue 299:
-    a cell only level 1's frozen tracks pass is none of them (no track can be taken out of it): held {node: balls}."""
+    a cell only level 1's frozen tracks pass is none of them (no track can be taken out of it)."""
     from Tools.KiCadDesignTools.planning.fanout import geometry, product
     here = lambda n: raw.get(n, {}).get("layer") == L
     got, need, keep = product.layer_paths(B, L, fl, sk, st, mine, chosen, un, here)
@@ -4504,8 +4548,6 @@ def cell_jams(P, B, L, raw, fl, sk, st, mine, chosen, un, held=None):
         fz_ = {nm for nm in got if str(mine.get(nm, "")).startswith("frozen:")}
         through = [nm for nm, path in got.items() if n in [tuple(q) for q in path]]
         if through and set(through) <= fz_:
-            if held is not None:
-                held[n] = sorted(through)
             continue
         # issue 299: the frozen tracks there count too (as the rows count them, frozen_at), and stay: the limit never
         # below them
@@ -5148,17 +5190,16 @@ def _tally(i0):
             "solve_seconds": round(sum(s["seconds"] for s in S), 1), "largest": {"vars": big["vars"], "cons": big["cons"]}}
 
 
-def _level_one(P, B, share_mode, limit, capacity, cost=True):
-    """Issue 243, level 1 (round 2): the high-priority balls as _high solves them (the count, then the costs), the supply,
-    ground and small-supply balls' vias with them as that model has them (mandatory as there), the low-priority balls
-    pads; no part, no lane, no small level. Of its result only the level-1 balls' (the signals') sites and layers are
-    kept by the caller; its power vias are decided again in level 2. cost False: the count alone (issue 299: no signal,
-    nothing of it is kept). -> (raw, its record); B as before but for what _high resets."""
+def _level_one(P, B, share_mode, limit, capacity):
+    """Issue 243, level 1 (round 2): the high-priority balls as _high solves them (the count, then the solve for what is
+    locked), the supply, ground and small-supply balls' vias with them as that model has them (mandatory as there), the
+    low-priority balls pads; no part, no lane, no small level. Its power vias are decided again in level 2. -> (raw, its
+    record); B as before but for what _high resets."""
     keep = {k: getattr(B, k, None) for k in ("cap_cands", "small_first", "_low_names")}
     B.cap_cands, B.small_first, B._low_names = None, False, []
     data.CLS_PREFIX[0] = "l1."                               # issue 245: level 1's solves are classes of their own
     try:
-        raw, rec, _ = _high(P, B, share_mode, limit, capacity, cost)
+        raw, rec, _ = _high(P, B, share_mode, limit, capacity, level1=True)
     finally:
         data.CLS_PREFIX[0] = ""
         for k, v in keep.items():
@@ -5181,7 +5222,8 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     B._small_window = None                                        # issue 235: set by window.run_all
     B._pre_parts = None                                           # ... and the guard: set by _caps_path
     first = stages.first(B)                                       # issue 310: the first stage solved ("level1": all)
-    B._frozen = None                                              # issue 299: level 1's signals, laid (_freeze)
+    B._frozen = None                                              # issue 299: level 1's pairs and must signals, laid (_freeze)
+    B._fix1 = None                                                # issue 243: its other balls, for level 2
     del CHECKS[:]
     CHECK_MOST[0] = 0.0
     lows = [b for b in B.balls.values() if b.kind == "low"]
@@ -5196,7 +5238,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     if first == "level1":
         raw1, levels = _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out)
         if B.cap_parts:                                      # issue 76: the capacitors' candidates, once per BGA: round
-            _cap_cands(P, B)                                 # level 1's frozen signals (issue 299), and with the low-
+            _cap_cands(P, B)                                 # level 1's frozen tracks (issue 299), and with the low-
                                                              # priority balls low again: their pinned sites count
         stages.save(P, B, "level1", raw1=raw1, levels=levels)
     elif first == "level2":
@@ -5237,16 +5279,16 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
         b.kind = "nc"
     try:
         t1, i1 = time.time(), len(SOLVES)                    # issue 243: level 1, then level 2 with it fixed
-        raw1, rec1 = _level_one(P, B, share_mode, limit, capacity, cost=bool(one))
-        if one:                                              # issue 299: laid and frozen; the parts' candidates are made
-            paths1 = _freeze(P, B, raw1, rec1, one)          # round it (nothing to keep without a signal: the count alone)
-        fz1 = B._frozen["balls"] if one else {}              # ... and as frozen: a ball the paths lost is not out
-        levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(fz1, n)),
+        raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
+        paths1 = _freeze(P, B, raw1, rec1, one)              # issue 299: what cannot trade places, laid and frozen
+        gone, fzb = set((paths1 or {}).get("lost", ())), (B._frozen or {"balls": {}})["balls"]
+        B._fix1 = {n: raw1.get(n) for n in one if n not in fzb and n not in gone}      # the others: layer held, any site; one
+        levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),    # the paths lost: free
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
-                             "kept": rec1.get("kept"), **({"paths": paths1} if one else {}), "seconds": round(time.time() - t1, 1)},
+                             "kept": rec1.get("kept"), **({"paths": paths1} if paths1 else {}), "seconds": round(time.time() - t1, 1)},
                             **_tally(i1))}
         # issue 259: level 1 stopped at its limit with balls of its own left: the run's status says so (product.py)
-        B._level1_limit = (rec1.get("assign") or {}).get("status") == 1 and any(not is_out(raw1, n) for n in one)
+        B._level1_limit = (rec1.get("assign") or {}).get("status") == 1 and levels["1"]["out"] < levels["1"]["balls"]
         _say("level 1: %d / %d out, %.0f s" % (levels["1"]["out"], len(one), levels["1"]["seconds"]))
         return raw1, levels
     finally:
@@ -5255,19 +5297,20 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
 
 
 def _solve_level2(P, B, share_mode, limit, capacity, lows, one, two, is_out, raw1, levels):
-    """_solve_bga's level 2, level 1's balls fixed (B._fix1). -> (raw, its record, kept); levels["2"] added."""
-    fz1 = (B._frozen or {}).get("balls") or {}               # (issue 299: from B, where a state brings them back)
+    """_solve_bga's level 2, level 1's balls held (B._frozen, B._fix1). -> (raw, its record, kept); levels["2"] added."""
     for b in lows:
         b.kind = "nc"
     try:
         t2, i2 = time.time(), len(SOLVES)
         raw, rec, kept = _high(P, B, share_mode, limit, capacity)
-        lost1 = sorted((n for n in one if is_out(fz1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
-        if lost1:                                            # (constants of every model: only no solution loses them)
+        lost1 = sorted((n for n in one if is_out(raw1, n) and not is_out(raw, n)), key=lambda n: (len(n), n))
+        if set(lost1) & set((B._frozen or {"balls": ()})["balls"]):      # (constants of every model: only no solution loses them)
             raise data.FanError("%s: level 2 found no solution in its time (%s), so not even level 1's frozen balls stand; a longer "
                                 "[solve] time" % (B.ref, (rec.get("assign") or {}).get("message") or "no message"))
         levels["2"] = dict({"balls": len(two), "out": sum(1 for n in two if is_out(raw, n)),
                             "level1_out": sum(1 for n in one if is_out(raw, n)), "level1_lost": lost1,
+                            "level1_moved": sorted((n for n in one if is_out(raw, n) and (raw1.get(n) or {}).get("site")
+                                                    != (raw.get(n) or {}).get("site")), key=lambda n: (len(n), n)),
                             "kept": rec.get("kept"), "seconds": round(time.time() - t2, 1)}, **_tally(i2))
         R_ = getattr(B, "_lane_record", None)
         if P.solve.get("lanes") == "choose" and R_ is not None:      # issue 247: the best-effort lanes taken
@@ -5280,6 +5323,7 @@ def _solve_level2(P, B, share_mode, limit, capacity, lows, one, two, is_out, raw
         _say("level 2: %d / %d out, level 1 %d out (%d lost), %.0f s" % (
             levels["2"]["out"], len(two), levels["2"]["level1_out"], len(lost1), levels["2"]["seconds"]))
     finally:
+        B._fix1 = None                                       # (level 3 holds every high-priority ball by `fixed`)
         for b in lows:
             b.kind = "low"
     return raw, rec, kept
@@ -5319,73 +5363,82 @@ FROZEN_SITE = "its via site held or closed by a frozen signal"
 
 
 def _freeze(P, B, raw1, rec1, one):
-    """Issue 299: level 1 complete. The high-priority signals (`one`) as level 1 assigned them (its power vias with them,
-    as level 1 had them) laid by the paths step (route: the laying-out with its crossing test is the judge) and embedded
-    as the product lays them out (product.layer_paths, embed); the result is frozen for everything after it (B._frozen):
-    "balls" {ball: {"site", "layer", "nodes", "k"}} (a ball the paths left: site and layer None; k: the tracks it takes
-    in a strip, a must signal's unit more than one), "flow" {layer: {"use": {(a, b): tracks}, "start" / "end": {node:
-    tracks}}} (_flows' key FZ_KEY), "load" {layer: {strip: tracks}} the same per strip and "who" its balls, "pad_nodes" the pad-layer nodes
-    they pass, "lone" {layer: nodes} the lone ways of the pairs laid as units (_keep_out), "vias" {site: net} their
-    vias; for the placing model, which has no flows, "closed" the sites no other via may take (a frozen pad-layer track's
-    nodes; on the other layers an empty position's or outward via's point a frozen track passes, a line site that closes
-    a frozen strip; and "bend", below, which every model keeps), "units" {layer: {P ball: unit}} the pairs laid as units,
-    "side" {ball: side} the pairs' sides, "lost", "crossings" (laid out, what still crosses), "undrawn" (the cells the
-    geometry step cannot draw, with the frozen balls in them; the three are said at once, _frozen_said), "split_why" and
-    "crossed" (the pairs that are no unit, for the product), "left" {ball: why} the lost must signals'. Level 1's supply
-    tracks are laid with them and dropped before any signal is (route's light): they are decided again.
-    -> the record for levels["1"] ("paths")."""
-    from Tools.KiCadDesignTools.planning.fanout import product
+    """Issue 299: level 1's high-priority signals (`one`) as it assigned them (its power vias with them) laid by the paths
+    step (route) and embedded as the product lays them out; what cannot trade places with another track (`lockable`) is
+    frozen for everything after it: the pairs laid as units and the must signals that got their way. The rest is laid only
+    to be told: the single signals' tracks (and level 1's supply tracks) are laid again in the end, so here they give way
+    before a pair does (route's `light`). B._frozen (None: nothing to freeze):
+    "balls" {ball: {"site", "layer", "nodes", "k"}} (site None: on the pad layer; k: the tracks it takes in a strip, a must
+    signal's unit more than one), "flow" {layer: {"use": {(a, b): tracks}, "start" / "end": {node: tracks}}} (_flows' key
+    FZ_KEY), "load" {layer: {strip: tracks}} the same per strip and "who" its balls, "pad_nodes" the pad-layer nodes they
+    pass, "lone" {layer: nodes} the pairs' lone ways (_keep_out), "vias" {site: net} their vias; for the placing model,
+    which has no flows, "closed" the sites no other via may take (a frozen pad-layer track's nodes; on the other layers an
+    empty position's or outward via's point a frozen track passes, a line site that closes a frozen strip; and "bend",
+    below, which every model keeps), "units" {layer: {P ball: unit}} the pairs, "side" {ball: side} the pairs' sides.
+    -> the record for levels["1"] ("paths"), None without a lockable ball."""
+    can = lockable(B, one)
+    if not can:
+        return None
     raw = {n: dict(r) for n, r in raw1.items()}
-    ties = rec1.get("ties", []) or []
-    coupled = (rec1.get("assign") or {}).get("coupled", []) or []
     t0 = time.time()
-    one_s = set(one)
-    flows, sinks, start, lost, own, side_of, units, crossed = route(P, B, raw, ties, coupled, light=frozenset(set(raw) - one_s))
-    why = dict(getattr(route, "why", {}) or {})
-    left = {n: {k: v for k, v in r.items() if k != "wide"} for n, r in route.wide.items() if n in one_s and n in lost}
-    jams = {L: sorted(c) for L, c in route.jams.items()}
-    fb = {}
-    for n in one:
-        r = raw.get(n) or {}
-        gone = n in lost
-        fb[n] = {"site": None if gone and B.balls[n].kind == "signal" else (tuple(r["site"]) if r.get("site") is not None else None),
-                 "layer": None if gone else r.get("layer"), "nodes": None,
-                 "k": int(B.balls[n].unit) if data.sig_unit(B.balls[n]) else 1}
-    cross_all, through = [], collections.defaultdict(set)
+    flows, sinks, start, lost, own, side_of, units, _ = route(P, B, raw, rec1.get("ties") or [], (rec1.get("assign") or {}).get("coupled") or [],
+                                                              light=frozenset(set(raw) - can))
     vias_all = {tuple(r["site"]) for r in raw.values() if r.get("site")}
+    laid, through, cross_all = {}, collections.defaultdict(set), []
     for L, per_cls in flows.items():
         here = lambda n, L=L: (raw.get(n) or {}).get("layer") == L and n not in lost
         got, need, keep = product.layer_paths(B, L, per_cls, sinks.get(L, {}), start, own, side_of, units.get(L, {}), here)
         wt, room = product.wide_room(B, L, own, got, vias_all, B._jblock.get(L, set()))
-        paths, lanes_, slots, cross = product.embed(B, L, got, {n: tuple(raw[n]["site"]) for n in got if raw[n].get("site")},
-                                                    need=need, keep=keep, weight=wt, room=room)
-        cross_all += cross
+        paths, _, _, cross = product.embed(B, L, got, {n: tuple(raw[n]["site"]) for n in got if raw[n].get("site")},
+                                           need=need, keep=keep, weight=wt, room=room)
+        cross_all += [set(c["balls"]) for c in cross]
         for n, path in paths.items():
-            for q in path:
-                through[L, tuple(q)].add(n)
-            if n in one_s and fb[n]["layer"] == L:
-                fb[n]["nodes"] = [tuple(q) for q in path]
+            laid[n] = [tuple(q) for q in path]
+            for q in laid[n]:
+                through[L, q].add(n)
+    lock = {n for un in units.values() for u_ in un.values() for n in u_["pair"] if n in can} | {n for n in can if n in laid and data.sig_unit(B.balls[n])}
+    lock -= {n for c in cross_all if c <= lock for n in c}   # (two of them cross: the paths' time ran out; they stay free)
+    funits = {L: {p_: dict(u_, flow="frozen:" + p_) for p_, u_ in un.items() if set(u_["pair"]) <= lock} for L, un in units.items()}
+    lock &= {n for un in funits.values() for u_ in un.values() for n in u_["pair"]} | {n for n in lock if data.sig_unit(B.balls[n])}
+    fb = {n: {"site": tuple(raw[n]["site"]) if raw[n].get("site") is not None else None, "layer": raw[n]["layer"], "nodes": laid[n],
+              "k": int(B.balls[n].unit) if data.sig_unit(B.balls[n]) else 1} for n in lock}
+    name = lambda ns: ", ".join("%s (%s)" % (n, B.balls[n].net) for n in sorted(ns, key=lambda n: (len(n), n))) or "none"
+    left = sorted(set(lost) & set(one))
+    rec = {"units": sum(len(un) for un in funits.values()), "must": sum(1 for r in fb.values() if r["k"] > 1), "free": sorted(can - lock),
+           "lost": left}
+    _say("level 1's paths: %d pairs and %d must signals locked; lockable but not locked (split, crossing or without a way): %s; without a way "
+         "beside them, free in level 2: %s" % (rec["units"], rec["must"], name(can - lock), name(left)))
+    if fb:
+        _frozen_of(P, B, fb, funits, side_of, vias_all)
+        bad = ["%s at %s on %s" % (name(through[L, q]), list(q), L) for L, qs in sorted(route.jams.items()) for q in sorted(qs) if through[L, q] <= lock]
+        if bad:                                              # final: nothing after it can mend it
+            _say("level 1's paths: cells of locked tracks alone that cannot be drawn: %s" % "; ".join(bad))
+    return dict(rec, seconds=round(time.time() - t0, 1))
+
+
+def _frozen_of(P, B, fb, funits, side_of, vias_all):
+    """_freeze's record B._frozen of the frozen balls fb ("balls") and pairs funits ("units"), laid round the vias
+    vias_all; each layer's path model is checked with it."""
     key = lambda a, c: (min(a, c), max(a, c))
     load = collections.defaultdict(collections.Counter)
     who = collections.defaultdict(lambda: collections.defaultdict(list))
     flow = collections.defaultdict(lambda: {"use": collections.Counter(), "start": collections.Counter(), "end": collections.Counter()})
     nodes = collections.defaultdict(set)
     for n, r in fb.items():
-        if r["layer"] and r["nodes"]:
-            nodes[r["layer"]] |= set(r["nodes"])
-            for a, c in zip(r["nodes"], r["nodes"][1:]):
-                load[r["layer"]][key(a, c)] += r["k"]
-                who[r["layer"]][key(a, c)].append(n)
-                flow[r["layer"]]["use"][a, c] += r["k"]
-            flow[r["layer"]]["start"][r["nodes"][0]] += r["k"]
-            flow[r["layer"]]["end"][r["nodes"][-1]] += r["k"]
+        nodes[r["layer"]] |= set(r["nodes"])
+        for a, c in zip(r["nodes"], r["nodes"][1:]):
+            load[r["layer"]][key(a, c)] += r["k"]
+            who[r["layer"]][key(a, c)].append(n)
+            flow[r["layer"]]["use"][a, c] += r["k"]
+        flow[r["layer"]]["start"][r["nodes"][0]] += r["k"]
+        flow[r["layer"]]["end"][r["nodes"][-1]] += r["k"]
     # a pair laid as a unit takes its class's k tracks from where its two meet on (data.pair_k: more than two for a wide
     # pair), as the units' flows count it: what is over two runs along its P ball's track, from the meeting point to the rim
-    for L, un in units.items():
+    for L, un in funits.items():
         for p_, u_ in un.items():
             over = int(unit_tracks(B, unit_key(B.balls[p_].cls, p_))) - 2
-            nd = (fb.get(p_) or {}).get("nodes") if set(u_["pair"]) <= one_s else None
-            if over <= 0 or not nd or tuple(u_["meet"]) not in nd:
+            nd = fb[p_]["nodes"]
+            if over <= 0 or tuple(u_["meet"]) not in nd:
                 continue
             nd = nd[nd.index(tuple(u_["meet"])):]
             flow[L]["start"][nd[0]] += over
@@ -5399,9 +5452,8 @@ def _freeze(P, B, raw1, rec1, one):
         if L == B.pad_layer:
             continue
         for q in nodes.get(L, ()):
-            for s_ in ((q[0], q[1], 0),):
-                if s_ in B.empty_sites or s_ in B.out_sites:     # a via there stands on that lattice point
-                    closed.add(s_)
+            if (q[0], q[1], 0) in B.empty_sites or (q[0], q[1], 0) in B.out_sites:     # a via there stands on that lattice point
+                closed.add((q[0], q[1], 0))
     for m, fx in sorted((getattr(B, "line_fx", None) or {}).items()):     # a line site's via closes strips
         if set(map(tuple, fx.get("pad_closed", ()))) & set(load.get(B.pad_layer, {})) or \
                 any(set(map(tuple, fx.get("in_closed", ()))) & set(load.get(L, {})) for L in B.layers if L != B.pad_layer):
@@ -5410,14 +5462,13 @@ def _freeze(P, B, raw1, rec1, one):
     # round the vias at the point's four sites (geometry's cells); a via level 1 did not have there may leave them no
     # room (the RK3568 copy's DRAM B: F2 turning into DQS2's strip at L6 [9, 8], a ground via moved to (9, 8), the
     # geometry step's cell short by 0.034 mm), so those sites take only the vias level 1 laid the tracks with
-    had1 = {tuple(r["site"]) for r in raw.values() if r.get("site")}
     bend = set()
     for L in B.layers:
         if L == B.pad_layer:
             continue
         thru, turn = collections.Counter(), set()
         for n, r in fb.items():
-            if r["layer"] != L or not r["nodes"]:
+            if r["layer"] != L:
                 continue
             nd = r["nodes"]
             for q in set(nd):
@@ -5429,54 +5480,23 @@ def _freeze(P, B, raw1, rec1, one):
             if thru[q] < 2:
                 continue
             for s_ in ((q[0] + dx, q[1] + dy) for dx in (0, 1) for dy in (0, 1)):
-                if s_ not in had1 and s_ not in closed:
+                if s_ not in vias_all and s_ not in closed:
                     bend.add(s_)
     bend -= set(fv)
-    closed = (closed | bend) - set(fv)
-    # (what a supply track has a part in is not final: that track is thrown away)
-    undrawn = [{"layer": L, "node": list(q), "balls": sorted(through[L, q])} for L, qs in sorted(jams.items()) for q in qs
-               if through[L, q] and through[L, q] <= one_s]
-    funits, fside, lone = {}, {}, collections.defaultdict(set)
-    for L, un in units.items():
-        for p_, u_ in un.items():
-            if set(u_["pair"]) <= one_s:
-                funits.setdefault(L, {})[p_] = dict(u_, flow="frozen:" + p_)
-                lone[L] |= {tuple(q) for way in u_["ways"].values() for q in way}
-    for n_, sd in side_of.items():
-        if n_ in one_s:
-            fside[n_] = sd
+    lone = collections.defaultdict(set)
+    for L, un in funits.items():
+        for u_ in un.values():
+            lone[L] |= {tuple(q) for way in u_["ways"].values() for q in way}
     B._frozen = {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
-                 "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()}, "pad_nodes": set(nodes.get(B.pad_layer, ())),
-                 "lone": dict(lone), "vias": fv, "closed": closed, "bend": bend, "units": funits, "side": fside, "lost": sorted(n for n in lost if n in one_s),
-                 "crossings": [c for c in cross_all if set(c["balls"]) <= one_s], "crossed": [pq for pq in crossed if set(pq) <= one_s],
-                 "split_why": {p_: w_ for p_, w_ in why.items() if p_ in one_s}, "left": left,
-                 "undrawn": undrawn}
-    for text in _frozen_said(B):
-        _say(text)
+                 "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()},
+                 "pad_nodes": set(nodes.get(B.pad_layer, ())), "lone": dict(lone), "vias": fv, "closed": (closed | bend) - set(fv),
+                 "bend": bend, "units": funits, "side": {n: sd for n, sd in side_of.items() if n in fb}}
     # the paths step's model of each layer with the frozen tracks alone, round the vias they were laid with: what does not
     # hold here cannot hold after level 3 either, hours later (the RK3568 SoC: found after 214 minutes, there after 38)
     for L in sorted(flow):
         clash = _route_layer(P, B, L, [], vias_all, dict(P.cost), [], check=True)
         if clash:
-            _handed(B, clash, None, "the paths step's model of %s, with level 1's tracks alone," % L)
-    return {"lost": B._frozen["lost"], "units": sum(len(u) for u in funits.values()),
-            "split": sorted(p_ for p_ in B._frozen["split_why"]), "crossings": len(B._frozen["crossings"]),
-            "undrawn": len(B._frozen["undrawn"]),
-            "closed_sites": len(closed), "bend_sites": len(bend), "seconds": round(time.time() - t0, 1)}
-
-
-def _frozen_said(B):
-    """Issue 299: what level 1's paths leave wrong, for the log and the progress file: it is final, nothing after it can
-    mend it (a signal without a way, a crossing, a cell that cannot be drawn). No stop: a board where not every signal
-    gets out still gets its list. -> lines, one when there is nothing."""
-    F = B._frozen
-    name = lambda n: "%s (%s)" % (n, B.balls[n].net)
-    at = lambda c: "%s at %s on %s" % (" / ".join(map(name, c["balls"])), list(c["node"]), c["layer"])
-    out = ["level 1's paths, %s: %s" % (what, t) for what, t in (
-        ("signals without a way (left for good)", ", ".join(map(name, F["lost"]))),
-        ("tracks that cross", "; ".join(map(at, F["crossings"]))),
-        ("cells that cannot be drawn", "; ".join(map(at, F["undrawn"])))) if t]
-    return out or ["level 1's paths: every signal has its way, none crosses, every cell can be drawn"]
+            _handed(B, clash, None, "the paths step's model of %s, with level 1's locked tracks alone," % L)
 
 
 def _bones(B, *owned):
@@ -5694,11 +5714,6 @@ def _after_paths(P, B, limit, raw, ties, coupled, rec, kept, level2, levels, got
         stages.save(P, B, "window", **dict(zip(AFTER_PATHS, (raw, ties, coupled, rec, kept, level2, levels, got, cells, path_rounds, n0, i4))))
     guard = _pair_guard(P, B, raw, got[3])                   # issue 232 (K323): fewer than before the parts: stop
     flows, sinks, start, lost, own, side_of, units, crossed = got
-    FZ_ = getattr(B, "_frozen", None)                        # issue 299: level 1's signals as laid and frozen
-    if FZ_ and FZ_["lost"]:                                  # those its paths left: lost here too, a must signal with why
-        lost = sorted(set(lost) | set(FZ_["lost"]))
-        for n in FZ_["lost"]:
-            raw.setdefault(n, {"site": None, "layer": None}).update({"thin": dict(FZ_["left"][n])} if n in FZ_["left"] else {})
     for n in lost:
         raw[n]["layer"] = None
         if B.balls[n].kind in ("signal", "low"):
@@ -5740,22 +5755,12 @@ def _after_paths(P, B, limit, raw, ties, coupled, rec, kept, level2, levels, got
         out["path_rounds"] = path_rounds
     if guard:
         out["guard"] = guard
+    FZ_ = getattr(B, "_frozen", None)
     if FZ_:                                                  # issue 299: the product's check holds it to this
-        cell = lambda c: {"layer": c["layer"], "node": list(c["node"]), "balls": list(c["balls"])}
-        held = [{"layer": L, "node": q, "balls": n_} for L, c in sorted(route.held.items()) for q, n_ in sorted(c.items())]
-        had = {(c["layer"], tuple(c["node"])) for c in FZ_["undrawn"]}
-        new = [c for c in held if (c["layer"], tuple(c["node"])) not in had]
-        held += [c for c in FZ_["undrawn"] if c["layer"] not in route.held]     # (a layer with no other track: as level 1 left it)
-        if new:
-            _say("the paths: cells of level 1's tracks alone that cannot be drawn with the vias as they stand now: %s" % "; ".join(
-                "%s at %s on %s" % (" / ".join(c["balls"]), list(c["node"]), c["layer"]) for c in new))
         out["frozen"] = {"balls": {n: {"site": list(r_["site"]) if r_["site"] is not None else None, "layer": r_["layer"],
-                                       "nodes": [list(q) for q in r_["nodes"]] if r_["nodes"] else None,
-                                       **({"k": r_["k"]} if r_["k"] > 1 else {})}
+                                       "nodes": [list(q) for q in r_["nodes"]], **({"k": r_["k"]} if r_["k"] > 1 else {})}
                                    for n, r_ in sorted(FZ_["balls"].items())},
-                         "units": sorted(list(u_["pair"]) for us in FZ_["units"].values() for u_ in us.values()),
-                         "lost": list(FZ_["lost"]), "crossings": [cell(c) for c in FZ_["crossings"]],
-                         "undrawn": [cell(c) for c in held]}
+                         "units": sorted(list(u_["pair"]) for us in FZ_["units"].values() for u_ in us.values())}
     if getattr(B, "_small_window", None):                    # issue 235
         out["small_window"] = B._small_window
     if levels is not None:                                   # issue 243: the three levels, then what came after them
@@ -7856,9 +7861,9 @@ def _guided(P, B, share, placed, limit, plan, counted, lows_, out):
     return raw_s, info_s, rec, pin
 
 
-def _high(P, B, share_mode, limit, capacity, cost=True):
-    """The high-priority balls (the solve as it was before issue 156). cost (issue 299): False: the count alone, no solve
-    with the costs. -> raw, the pass used, {"passes", "placed", "plan"}."""
+def _high(P, B, share_mode, limit, capacity, level1=False):
+    """The high-priority balls (the solve as it was before issue 156). level1 (issue 299): no solve with the costs after the
+    count, but one that prices only what level 1 locks (assign's `lock`), and none without such a ball. -> raw, the pass used, {"passes", "placed", "plan"}."""
     passes, extra = [], {}
 
     def one(share):
@@ -7931,21 +7936,24 @@ def _high(P, B, share_mode, limit, capacity, cost=True):
             if after and pin_ is None:                       # no small level: the solve with the costs as before
                 for g in lows_:
                     B.balls[g].kind = "nc"
-            if cost or raw_c is None:
+            if level1 and raw_c is not None:                 # issue 299
+                raw, info = raw_c, counted
+                got_ = {n for n in want if (raw_c.get(n) or {}).get("layer") or ((raw_c.get(n) or {}).get("site") and B.balls[n].kind == "via")}
+                if lockable(B, got_):
+                    raw, info = assign(P, B, share, set(placed), limit, False, plan, lock=got_)
+            else:
                 what = "level %s's solve with the costs" % ("1" if data.CLS_PREFIX[0] else "2")
                 raw, info = _second(assign(P, B, share, set(placed), limit, capacity, plan, hold=pin_), lambda: assign(
                     P, B, share, set(placed), limit, capacity, plan, hold=pin_, presolve=False), what)     # issue 299
                 if raw is None:
                     _handed(B, None, info, what)
-            else:                                            # (issue 299: no signal in level 1: nothing of it is kept)
-                raw, info = raw_c, counted
         finally:
             for g in lows_ if after else ():
                 B.balls[g].kind = "nc"
         if after:                                            # the low-priority balls' own level decides them again
             raw = {n: r for n, r in raw.items() if n not in set(lows_)} if raw is not None else None
             raw_s = {n: r for n, r in raw_s.items() if n not in set(lows_)} if raw_s is not None else None
-        kept = "count" if capacity or not cost else "cost"
+        kept = "count" if capacity or info is counted else "lock" if level1 else "cost"
         if raw_s is not None and counted["out"] > out(raw):
             # issue 188: the solve with the costs stopped short of the count with the small supplies fixed: the small
             # level's own assignment (it has the count)
