@@ -216,9 +216,10 @@ two tracks is not locked. The single signals are laid again by the paths step in
 Until then level 1's tracks of theirs (`B._laid`) serve one thing: the parts' candidates, the lanes and the first placing
 model with the parts take them as obstacles too (`model._round_laid`), for that model has no flows and put its vias into the
 only ways of balls that leave on the pad layer (DRAM A: 3 balls lost, 4 of 9 parts after the back-off; with it 9 of 9 at
-once). For the parts it leaves short, the single signals in the way of their candidates are released, more candidates made
-and the model solved again (`model._released`; kept when more parts stand and the count leaves no ball; the record:
-`rounds[0].place.released`). Every count has only the locked tracks. Each later model with flows (`assign`, the
+once). For the parts it leaves short, single signals in the way of their candidates are released, more candidates made
+and the model solved again (`model._released`): the one signal that alone blocks the most candidates, then all that alone
+block one, then all in the way; kept when more parts stand and the count leaves no ball (the record:
+`rounds[0].place.released`, one entry per try). Every count has only the locked tracks. Each later model with flows (`assign`, the
 paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
 `FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
 track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at
