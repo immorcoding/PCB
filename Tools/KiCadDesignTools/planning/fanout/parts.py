@@ -594,7 +594,7 @@ def _model(C, parts, nudge, opts, vias=None):
                 continue
             s0, rr = _apart_rows(_box_pts(cb, i), [(xy, None)], _dirs(cb, diag=False), MARGIN)
             rows += [(t, lo, "site", (i,)) for t, lo in rr]
-        strips = getattr(C, "frozen_strips", None) or ()     # issue 299: clear of the strips the frozen signals take, as
+        strips = getattr(C, "frozen_strips", None) or ()     # issue 299: clear of the strips the frozen tracks take, as
         track_keep, body_keep = C._edge_ctx[2:] if strips else (0.0, 0.0)      # caps._edges judges them (the grid place is:
         for _e, a, b in strips:
             if cb.seg_dist(a, b) > track_keep + body_keep + 4 * nudge + _plen(p.paths["rail"] or ()) + _plen(p.paths["gnd"] or ()):

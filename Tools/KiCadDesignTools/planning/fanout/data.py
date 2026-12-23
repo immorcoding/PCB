@@ -151,9 +151,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # Always so since issue 259 (the keys of the other ways are refused, data.GONE):
                                      # the three levels (issue 243): 1. the high-priority balls as the high-priority
                                      # level solves them, the supply, ground and small-supply vias with them, no
-                                     # back-side part and no lane; its signal balls are laid and frozen (issue 299);
-                                     # 2. the power level (lanes, the supply and ground vias again, the parts and their
-                                     # back-off) round them;
+                                     # back-side part and no lane; its pairs and must signals are laid and frozen
+                                     # (issue 299), of its other signals the layer is kept; 2. the power level (lanes,
+                                     # the supply and ground vias again, the parts and their back-off) round the frozen
+                                     # ones, each other level-1 ball on any of its own via sites (model.LEVEL1_MOVE per
+                                     # ball on another site in the solves with the costs);
                                      # 3. the low-priority balls. Level 2's balls: data.power_level. (small_first = "must"
                                      # is refused, data.GONE.) The product's `levels`: per level balls, out, seconds, solves.
                                      # The low-priority cost solve (`least`: the count fixed, the fewest low-priority
@@ -982,7 +984,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
 GONE = {
     # [solve] (issue 259 batch 1a)
     ("solve", "levels"): "the three levels are the only way (issue 243)",
-    ("solve", "level1"): "level 1's signals are laid and frozen: site, layer and track (issue 299)",
+    ("solve", "level1"): "level 1's pairs and must signals are laid and frozen (issue 299); level 2 holds the other balls' layer and "
+                         "lets them take any of their sites (\"site\"; issue 243)",
     ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\"; issue 246, K340)",
     ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\"; "
                                  "issue 241)",
@@ -3749,10 +3752,8 @@ def caps_values(P):
 # room 30 in 53 s, N1), else that of the like model (the placing model's steps as parts.lns, the counts and the paths
 # as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
 # others end at node 1). Round 3 (issue 243's three levels): level 1's solves are classes of their own ("l1." and the
-# class, data.CLS_PREFIX); l1.cost is solved since issue 299 (level 1's result is final, its pairs and vias with it): its
-# model (56636 variables) spends about 415 s in the root on the RK3568 copy (first solution at 348 s, first node at
-# about 415 s; 73 nodes 682 s, proven at node 314 in 1592 s) against its 360 s, so what stops it is the proof or the
-# time safety, not its node limit. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
+# class, data.CLS_PREFIX); level 1's solve with the costs (56636 variables, about 415 s in the root on the RK3568 copy) went
+# with issue 299: "lock", what is priced only for what level 1 locks, is proven there in 4 s. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
 # root either, and no other class showed the problem (each class's models are of one size or branch alike)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,

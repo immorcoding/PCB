@@ -225,18 +225,23 @@ from the end of the first placing model; a least solve that ended at its time li
 rounds. PCB_FANOUT_DUMP (a folder; debugging only) pickles the BGA before the first placing model and before the paths.
 Issue 243 (issue 259: the only way; [solve] levels / level1 are refused): the high-priority balls in two levels before
 the low-priority one. Level 1 (`_level_one`): `_high` without parts, lanes or small level (the power vias in it, mandatory
-as there); of it the signal balls (not data.power_level's) are laid and frozen (issue 299, B._frozen). Level 2: `_high`
-as before (lanes, placing model, parts and back-off, counts, costs) round them. Level 3 holds every other high-priority
-ball by `fixed`. The product's `levels` per level: balls, out, seconds, solves (SOLVES), those at their limit, the largest
-model.
-Issue 299, the frozen signals: `_freeze` lays level 1's signals as the product will and keeps their sites, layers and
-points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has their tracks as one more flow key
-per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows holds them by itself; what no
-row holds has one of its own: no other track changes sides of one (`_sides`), none on a frozen pair's lone way
-(`_keep_out`), no via more beside their bends ("bend"). The placing model has no flows and holds them as obstacles (`_frozen_rows`), the parts' candidates are made
-round them (`frozen_hit`), the lanes and the windows leave them alone. `check_held` tests, before each solve, what a model
-takes over from the solves before it against the model's own rows; a finding, or a model without a solution, where a
-result is handed on stops the step (`_handed`).
+as there); of its signal balls (not data.power_level's) the pairs and must signals are laid and frozen (issue 299,
+B._frozen), the others' via sites and layers become B._fix1. Level 2: `_high` as before (lanes, placing model, parts and
+back-off, counts, costs) with both standing: a ball of B._fix1 keeps its layer and takes any of its own sites (round 2's
+"site"; "pin", its site held too, went with issue 259) (`place` and the guard: one site of its own; `assign`: LEVEL1_MOVE
+per ball on another site in the solves with the costs, cost_bound counts it). B._fix1 is cleared before level 3, which
+holds every high-priority ball by `fixed`. The product's `levels` per level: balls, out, seconds, solves (SOLVES), those
+at their limit, the largest model.
+Issue 299, what is frozen after level 1: what cannot trade places with another track (`lockable`). Two single tracks that
+cross in a plan trade tails behind the crossing (product.embed); a pair's two tracks and a must signal's k cannot. Level
+1's second solve (`assign`'s `lock`, after its count) prices only them; `_freeze` lays level 1 as the product will and
+keeps their sites, layers and points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has
+their tracks as one more flow key per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows
+holds them by itself; what no row holds has one of its own: no other track changes sides of one (`_sides`), none on a
+frozen pair's lone way (`_keep_out`), no via more beside their bends ("bend"). The placing model has no flows and holds
+them as obstacles (`_frozen_rows`), the parts' candidates are made round them (`frozen_hit`), the lanes and the windows
+leave them alone. `check_held` tests, before each solve, what a model takes over from the solves before it against the
+model's own rows; a finding, or a model without a solution, where a result is handed on stops the step (`_handed`).
 """
 import copy
 import collections, hashlib, itertools, json, math, os, re, sys, time, types, warnings
@@ -3383,7 +3388,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     M.group("vias, dog-bones, ties, parts")
     sunit = {n for n, b in B.balls.items() if data.sig_unit(b)}     # issue 279: must signals, units of k tracks
     vneed = getattr(B, "_via_need", None) or set()           # issue 228
-    FZ = getattr(B, "_frozen", None)                         # issue 299: level 1's signals, laid and frozen: their
+    FZ = getattr(B, "_frozen", None)                         # issue 299: level 1's locked balls, laid and frozen: their
     fzb = FZ["balls"] if FZ else {}                          # variables constants (below), their tracks the key FZ_KEY
     on_fz = lambda L: bool(FZ and FZ["flow"].get(L))         # of _flows
     v = {}                                                   # site -> "holds a via"
@@ -5357,9 +5362,9 @@ def _from_level3(P, B, limit, lows, raw, rec, kept, levels):
 
 FZ_ROUNDS = 8           # issue 299: route's rounds more for a mover that, laid out, crosses a frozen track
 FZ_SHUT_MAX = 40        # ... and the points closed so at most per layer
-FROZEN_TRACK = "its pads over a frozen signal's track"            # issue 299: why caps.build leaves a candidate out
-FROZEN_VIA = "a pad, stub or courtyard on a frozen signal's via"
-FROZEN_SITE = "its via site held or closed by a frozen signal"
+FROZEN_TRACK = "its pads over a frozen track"                      # issue 299: why caps.build leaves a candidate out
+FROZEN_VIA = "a pad, stub or courtyard on a frozen via"
+FROZEN_SITE = "its via site held or closed by a frozen track"
 
 
 def _freeze(P, B, raw1, rec1, one):
@@ -5511,7 +5516,7 @@ def _bones(B, *owned):
 
 
 def _frozen_rows(M, B, site_terms, mine=frozenset(), ties=None, bones=None):
-    """Issue 299: the frozen signals as obstacles in the placing model (it has via sites and no flows; the main and the
+    """Issue 299: the frozen tracks as obstacles in the placing model (it has via sites and no flows; the main and the
     paths model hold them as pinned flows, _flows): every
     via variable at a closed site (B._frozen "closed") or at a frozen via's site (other than the frozen ball's own,
     `mine`) is off; on each layer but the pad layer, a strip a frozen track takes keeps its room: its two flanks (a side
@@ -5586,8 +5591,8 @@ def _frozen_rows(M, B, site_terms, mine=frozenset(), ties=None, bones=None):
 
 
 def frozen_hit(B, rec, layer):
-    """Issue 299: why a part's candidate cannot stand beside the frozen signals -> (why, the balls in its way), or None: its pads close a strip a frozen
-    track takes on its layer; a frozen via of another net on a site it forbids (pad, stub, courtyard); its supply or
+    """Issue 299: why a part's candidate cannot stand beside the frozen tracks -> (why, the balls in its way), or None: its
+    pads close a strip a frozen track takes on its layer; a frozen via of another net on a site it forbids (pad, stub, courtyard); its supply or
     ground via site holds a frozen via of another net or is closed (caps.build leaves such a candidate out before it
     prunes to cands_max)."""
     F = getattr(B, "_frozen", None)
@@ -6291,7 +6296,7 @@ def cap_result(P, B, C, rec, raw):
                 by = (getattr(C, "frozen_by", None) or {}).get(by_ref.get(d["ref"])) or {}
                 d["frozen"] = n_fz
                 d["frozen_by"] = dict(sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))     # {ball: the positions it closes}
-                d["text"] += " (positions left out for the frozen signals: %s; in the way: %s)" % (
+                d["text"] += " (positions left out for the frozen tracks: %s; in the way: %s)" % (
                     ", ".join("%s %d" % kv for kv in n_fz.items()), ", ".join("%s %d" % kv for kv in list(d["frozen_by"].items())[:6]) or "-")
     out = {"placed": placed, "not": nots, "rounds": rec["rounds"], "baseline": rec["baseline"], "seconds": rec.get("seconds", 0.0),
            "candidates": len(C.cands), "build_seconds": getattr(C, "seconds", 0.0), "banned": rec.get("banned", 0)}
