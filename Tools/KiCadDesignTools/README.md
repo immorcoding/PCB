@@ -208,8 +208,8 @@ Issue 299 (K377): what cannot trade places is locked after level 1, everything e
 across each other trade tails behind the crossing (`product.embed`) and it is gone; the two tracks of a pair have to stay
 side by side and a must signal of k tracks has its own strips, so they cannot (`model.lockable`). After its count level 1
 solves once more (`assign`'s `lock`, class `l1.lock`; no signal ball: the count alone): every ball the count brought out
-stays out, as rows, and only the signals are priced (a pair that is no unit, vias, lengths), no ball and no supply via; on the
-RK3568 SoC 17 s, proven. The
+stays out, as rows; priced are the signals (a pair that is no unit, vias, lengths) and where a via stands (channel, edge row,
+corridor), not the supplies' ties and shares, which level 2 decides again; on the RK3568 SoC 35 s, proven. The
 paths step lays all of level 1, single signals and supply tracks giving way before a pair does; the pairs that are units
 and the must signals with a way are frozen (`model._freeze`, `B._frozen`: via site, layer, track points). A pair left as
 two tracks is not locked. The single signals are laid again by the paths step in the end.

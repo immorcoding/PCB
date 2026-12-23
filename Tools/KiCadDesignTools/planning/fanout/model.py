@@ -234,7 +234,7 @@ holds every high-priority ball by `fixed`. The product's `levels` per level: bal
 at their limit, the largest model.
 Issue 299, what is frozen after level 1: what cannot trade places with another track (`lockable`). Two single tracks that
 cross in a plan trade tails behind the crossing (product.embed); a pair's two tracks and a must signal's k cannot. Level
-1's second solve (`assign`'s `lock`, after its count) prices the signals alone; `_freeze` lays level 1 as the product will and
+1's second solve (`assign`'s `lock`, after its count) leaves out what the supplies' ties and shares cost; `_freeze` lays level 1 as the product will and
 keeps their sites, layers and points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has
 their tracks as one more flow key per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows
 holds them by itself; what no row holds has one of its own: no other track changes sides of one (`_sides`), none on a
@@ -3360,8 +3360,9 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     step (issue 245): added to the solve class ("least.square", "low.check"). presolve (issue 299): False for a second
     look at an "infeasible" (_second).
     lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again, as rows; priced
-    are the signals alone (a pair that is no unit, the vias and lengths), nothing of the supply vias (decided again) and no
-    ball: with those two the solve took 36 min on the RK3568 SoC, not 17 s. The single signals' lengths belong to it: without
+    are the signals (a pair that is no unit, the vias and lengths) and where a via stands (channel, edge row, corridor),
+    not the supplies' ties and shares (decided again) and no ball: with those two the solve took 36 min on the RK3568 SoC,
+    not 35 s. The single signals' lengths belong to it: without
     them a pair took the straight way and left the ball beside it without one (DRAM A).
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity or lock is not None)
