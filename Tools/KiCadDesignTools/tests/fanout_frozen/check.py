@@ -53,7 +53,7 @@ Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
 
 from Tools.KiCadDesignTools.core import heavy, paths
-from Tools.KiCadDesignTools.planning.fanout import assign, data, geometry
+from Tools.KiCadDesignTools.planning.fanout import assign, data
 from Tools.KiCadDesignTools.tests.fanout_frozen.sides import sides
 from Tools.KiCadDesignTools.tests.fanout_caps import syn
 from Tools.KiCadDesignTools.tests.fanout_width import check as width
