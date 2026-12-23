@@ -5287,9 +5287,11 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
         t1, i1 = time.time(), len(SOLVES)                    # issue 243: level 1, then level 2 with it fixed
         raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
         paths1 = _freeze(P, B, raw1, rec1, one)              # issue 299: what cannot trade places, laid and frozen
-        gone, fzb = set((paths1 or {}).get("lost", ())), (B._frozen or {"balls": {}})["balls"]
-        B._fix1 = {n: raw1.get(n) for n in one if n not in fzb and n not in gone}      # the others: layer held, any site; one
-        levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),    # the paths lost: free
+        if B._frozen and paths1["lost"]:                     # the others chosen before the pairs were laid, and one has no way
+            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)      # beside them: chosen again, round them
+        fzb = (B._frozen or {"balls": ()})["balls"]
+        B._fix1 = {n: raw1.get(n) for n in one if n not in fzb}      # the others: the layer held, any of its sites
+        levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
                              "power": len(two), "power_out": sum(1 for n in two if is_out(raw1, n)),
                              "kept": rec1.get("kept"), **({"paths": paths1} if paths1 else {}), "seconds": round(time.time() - t1, 1)},
                             **_tally(i1))}
@@ -5413,7 +5415,7 @@ def _freeze(P, B, raw1, rec1, one):
     rec = {"units": sum(len(un) for un in funits.values()), "must": sum(1 for r in fb.values() if r["k"] > 1), "free": sorted(can - lock),
            "lost": left}
     _say("level 1's paths: %d pairs and %d must signals locked; lockable but not locked (split, crossing or without a way): %s; without a way "
-         "beside them, free in level 2: %s" % (rec["units"], rec["must"], name(can - lock), name(left)))
+         "beside them: %s" % (rec["units"], rec["must"], name(can - lock), name(left)))
     if fb:
         _frozen_of(P, B, fb, funits, side_of, vias_all)
         bad = ["%s at %s on %s" % (name(through[L, q]), list(q), L) for L, qs in sorted(route.jams.items()) for q in sorted(qs) if through[L, q] <= lock]

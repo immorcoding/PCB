@@ -212,8 +212,8 @@ stays out; priced are a pair that is no unit, every signal's via (level 2 holds 
 tracks, not the single ones'; on the RK3568 SoC 10 s, proven. The
 paths step lays all of level 1, single signals and supply tracks giving way before a pair does; the pairs that are units
 and the must signals with a way are frozen (`model._freeze`, `B._frozen`: via site, layer, track points). A pair left as
-two tracks is not locked. The single signals are laid again by the paths step in the end; one level 1's paths left
-without a way beside the pairs is free in level 2 (its layer not held). Each later model with flows (`assign`, the
+two tracks is not locked. The single signals are laid again by the paths step in the end; when level 1's paths leave one
+without a way beside the pairs, level 1 is solved once more with the pairs frozen, for the single signals' layers. Each later model with flows (`assign`, the
 paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
 `FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
 track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at

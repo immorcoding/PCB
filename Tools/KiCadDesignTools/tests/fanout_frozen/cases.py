@@ -188,7 +188,7 @@ def light(root, bad):
         bad.append("one way for the pair or a single signal that is decided again: %s, frozen %s" % (rec, sorted((fz or {"balls": ()})["balls"])))
     if none["lost"] != sorted([s1, p, n]) or B._frozen is not None or not all("%s (%s)" % (at[w], w) in said[-1] for w in ("S1", "D_P", "D_N")):
         bad.append("nothing gets out: %s, frozen %s, said %r" % (none, B._frozen, said[-1:]))
-    return "the pair has the one way, S1 is free in level 2"
+    return "the pair has the one way, not S1"
 
 
 def jam(root, bad):

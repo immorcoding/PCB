@@ -22,8 +22,8 @@ the solves through core.heavy).
          need      model._need_sites on a state its stricter model cannot hold: no answer, no stop
          closed    a part closes a frozen must signal's via site: the count says so in levels 2 and 3, naming ball, part and site
          track     a [[track]] ball level 1 left without a via gets none from the placing model either
-         light     one way out for two tracks, a pair and a single signal nearer to it: the pair has it and is locked, the
-                   signal is free in level 2; what level 1's paths leave without a way is said by name
+         light     one way out for two tracks, a pair and a single signal nearer to it: the pair has it and is
+                   locked; what level 1's paths leave without a way is said by name
          jam       a frozen must signal that starts in a jammed cell counts its two tracks there in the paths step as in the counts
          unit_cell a cell with a pair unit in it that draws at the pair's own width is no jam, though it does not at the wide
                    one; one that draws at neither is, and so is a single track's (the RK3568 SoC's L6 (14, 24))
