@@ -44,7 +44,7 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
    Issue 299 (--only299 runs it alone): dram299/, a DRAM-like BGA with nine back-side parts (issue 294's dram294, whose
-   joint solve split two pairs); with level 1 laid and frozen: every pair a unit, every ball out, nine of nine parts
+   joint solve split two pairs); with level 1's pairs laid and frozen: every pair a unit, every ball out, nine of nine parts
    (dram299's docstring); lowpin / lowpingone, a part beside a low-priority ball with a pinned via site (lowpin's).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
@@ -186,7 +186,7 @@ def synthetic(root, bad):
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], base))
         if want == "placed" and (K["totals"]["placed"] != 1 or len(K["rounds"]) != 1):
             bad.append("%s: placed %d after %d rounds (want 1 in the first round, issue 220)" % (name, K["totals"]["placed"], len(K["rounds"])))
-        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "site" or "C3" not in (K["not"][0].get("frozen_by") or {})
+        if want == "ball" and (K["totals"]["placed"] or not K["not"] or K["not"][0]["why"] != "site" or "C3" not in K["not"][0].get("text", "")
                                or len(K["rounds"]) != 1):
             # (issue 259: under issue 76's one objective and "overlap" back-off the reason was `room` naming SX's via; the
             # "local" back-off keeps the pinned ball's exit from the start (_pinned_exits), so `site` naming C3, as localpingone)
@@ -881,9 +881,7 @@ def synthetic186b(root, bad):
     the row capacitor needs. Issue 220: the placing model keeps SX's site from the start, so no culprit round: the part
     stands west (local1, a ground ball west) or is not placed, `room` naming SX's via (localgone); before issue 220 one
     culprit was banned and every candidate before it gave way. SX pinned to L4, the capacitors' layer:
-    its exit is kept from the start (localpin / localpingone, no round). Issue 299: SX's track and via are frozen before
-    the parts' candidates are made, so in all three the candidates on them are never made: `site`, SX's ball C3 among
-    those in the way ("frozen_by"), and _pinned_exits ("keep_exit") finds none left to take out. (Issue 259: the "path" back-off went, with its
+    its exit is kept from the start (localpin / localpingone, no round). (Issue 259: the "path" back-off went, with its
     cases path1 / pathgone, the same as local1 / localgone; pathpin / pathpingone run on "local" as localpin /
     localpingone.)"""
     got = {}
@@ -905,11 +903,11 @@ def synthetic186b(root, bad):
             bad.append("%s: SX out %s, %d out (without capacitors %d)" % (name, sx_out, D["totals"]["out"], K["baseline"]["out"]))
         if name == "local1" and (K["totals"]["placed"] != 1 or culprits):
             bad.append("%s: placed %d, rounds %s (want placed, no culprit round)" % (name, K["totals"]["placed"], K["rounds"]))
-        if name == "localgone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {}) or culprits):
-            bad.append("%s: %s, rounds %s (want not placed, site, C3 in the way, no culprit round)" % (name, K["not"], K["rounds"]))
-        if name == "localpin" and (K["totals"]["placed"] != 1 or culprits):
-            bad.append("localpin: placed %d, culprit rounds %d (want placed, no round)" % (K["totals"]["placed"], len(culprits)))
-        if name == "localpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in (n.get("frozen_by") or {})):
+        if name == "localgone" and (K["totals"]["placed"] or n.get("why") != "room" or "SX" not in n.get("text", "") or culprits):
+            bad.append("%s: %s, rounds %s (want not placed, room naming SX's via, no culprit round)" % (name, K["not"], K["rounds"]))
+        if name == "localpin" and (K["totals"]["placed"] != 1 or culprits or not K.get("keep_exit")):
+            bad.append("localpin: placed %d, culprit rounds %d, kept off %s (want placed, no round)" % (K["totals"]["placed"], len(culprits), K.get("keep_exit")))
+        if name == "localpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
             bad.append("localpingone: %s (want site naming C3)" % K["not"])
         got[name] = ("culprit %s, %d tests" % (culprits[0]["culprit"], culprits[0]["tests"]) if culprits else "no round") + \
             (", not placed: %s %s" % (n.get("why"), n.get("text")) if n else ", placed")
@@ -1108,11 +1106,11 @@ def lowpin(root, bad):
 
 
 def dram299(root, bad):
-    """Issue 299 (the high-priority signals solved and laid first, frozen; the parts and the supply / ground vias in
+    """Issue 299 (the pairs solved and laid first, frozen; the parts, the supply / ground vias and the single signals in
     what is left) on dram299/ (a DRAM-like BGA: 0.8 mm, 9 x 16 with three empty middle columns, supply and ground
     interleaved, no low-priority balls, no [[plane]] entry, nine back-side parts on L6; board.toml says where it comes
     from; issue 294's dram294, whose joint solve split two of its three pairs): level 1 laid with its three pairs as
-    units and nothing lost (the record's levels.1.paths), every pair a unit in the product, every ball out, all nine
+    units and all of them locked (the record's levels.1.paths), every pair a unit in the product, every ball out, all nine
     parts placed, no cell the paths could not draw, the product check clean, exit 0."""
     d = os.path.join(root, "dram299")
     shutil.copytree(DRAM, d)
@@ -1125,8 +1123,8 @@ def dram299(root, bad):
     split = [r["pair"] for r in D["pairs"] if not r["unit"]]
     if split or D["lost"] or D["totals"]["left"] or D["no_via"] or D.get("cells"):
         bad.append("dram299: pairs split %s, lost %s, left %d, no via %s, cells %s" % (split, D["lost"], D["totals"]["left"], D["no_via"], D.get("cells")))
-    if p1.get("units") != 3 or p1.get("lost") or p1.get("crossings"):
-        bad.append("dram299: level 1's paths %s (want 3 units, nothing lost or crossed)" % p1)
+    if p1.get("units") != 3 or p1.get("free"):
+        bad.append("dram299: level 1's paths %s (want 3 units, none left free)" % p1)
     if len(K["placed"]) != 9:
         bad.append("dram299: %d of 9 parts placed (%s)" % (len(K["placed"]), [(r["ref"], r["why"], r["text"]) for r in K["not"]]))
     return "level 1 %s units, %d / 3 pairs units, %d / 9 parts, vias %d" % (

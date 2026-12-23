@@ -18,7 +18,7 @@ other ball a low-priority signal, [cost] layer = { L4 = 1 }, ring = [10, 10]):
              with a cost solve that found nothing
    data      limit = "minutes", node_rate without limit = "nodes", node_rate of an unknown class, a negative rate:
              refused; data.node_rate: a step takes its class's rate, an unknown class "other"'s, a level-1 class
-             ("l1.") its own (l1.cost 12: solved since issue 299) or its class's
+             ("l1.") its class's
 Prints one line, `OK ...` or `FAIL ...` (details follow a FAIL); exit code 0 = pass."""
 import os, re, shutil, sys, tempfile
 
@@ -107,8 +107,8 @@ def main():
                 refused += 1
         P = data.load(syn.folder(root, "lookup", ROWS, fan('limit = "nodes"\nnode_rate = { parts = 7, other = 3 }\n'), {}))
         look = (data.node_rate(P, "parts.lns"), data.node_rate(P, "parts"), data.node_rate(P, "least.square"),
-                data.node_rate(P, "nothing.such"), data.node_rate(P, "l1.cost"), data.node_rate(P, "l1.count"))
-        want = (data.NODE_RATE["parts.lns"], 7.0, data.NODE_RATE["least.square"], 3.0, 12.0, data.NODE_RATE["count"])
+                data.node_rate(P, "nothing.such"), data.node_rate(P, "l1.lock"), data.node_rate(P, "l1.count"))
+        want = (data.NODE_RATE["parts.lns"], 7.0, data.NODE_RATE["least.square"], 3.0, data.NODE_RATE["lock"], data.NODE_RATE["count"])
         if look != want:
             bad.append("data.node_rate: %s, want %s" % (look, want))
         got["data"] = "%d refused, lookups %s" % (refused, look)
