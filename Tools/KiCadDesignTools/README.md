@@ -270,6 +270,17 @@ out of the parts' back-off budget (`_lane_give_seconds`; they keep `LANE_GIVE_HI
 (full run R2, K343): the give-way and the refill judge low-priority balls by the back-off's low-priority count (the
 balls of the parts' area, node-limited, often unproven); it can miss a lane that the low-priority level's own model then
 finds in the way (R2: one 5.2 mm lane, given up and refilled, held a pair the level could not get out). K343.
+Issue 309 (WIP): (1) a set of parts step 2 refuses becomes a row that names the parts, the neighbours and the vias that
+refuse each other (`parts.blame`), not "never these parts" (judged beside one solution's vias it forbade solutions already
+found); the candidates keep these rows for every later question of the same level 2 (`C._refused`), and every refused set
+of a solution gets one. (2) `Lp._repair`: a refused solution is first repaired round the refused sets (the parts within
+1, 2, 3 mm free, the others held, the vias and lanes free, no part fewer), only then is the whole question solved again.
+(3) step 2 judges a bent stub piece by piece. (4) `[solve] lane_give` = "one_more" / "place" (absent: never): a
+best-effort small supply may give up its lane and its thin way where a part would be missing otherwise; the lanes step
+then makes as few give as possible. Measured on the RK3568 SoC from one saved level 1: first placing with lane_give =
+"place" 64 of 64 parts in 356 s (three supplies gave), without the key 61 in 688 s, 62 after 24 min of the one-more step
+(stopped at 29 min). Not measured: whether every ball still gets out beside the 64 (the counts after the placing), the
+paths, geometry, draw, DRC and check of either; no benchmark of `lane_give` or of the repair of its own yet.
 Issue 251 (stage 3 of issue 242, the same key): the low-priority level makes a best-effort lane give way itself. In
 its counts (`low_batch`) each kept best-effort lane of one ball is a choice (`lane_ind_spec`, `_lane_ind`): full, thin
 (its lattice points kept, the sites it keeps free not) or released (its ball a track like others that must get out; its
