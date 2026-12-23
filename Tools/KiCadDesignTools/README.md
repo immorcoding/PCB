@@ -207,8 +207,9 @@ lost and moved level-1 balls. Benchmark `tests/fanout_levels`.
 Issue 299 (K377): what cannot trade places is locked after level 1, everything else is not. Two single tracks planned
 across each other trade tails behind the crossing (`product.embed`) and it is gone; the two tracks of a pair have to stay
 side by side and a must signal of k tracks has its own strips, so they cannot (`model.lockable`). After its count level 1
-solves once more (`assign`'s `lock`, class `l1.lock`; no lockable ball: the count alone): every ball the count brought out
-stays out, and only the lockable ones are priced (a pair that is no unit, their vias and length); on the RK3568 SoC 4 s. The
+solves once more (`assign`'s `lock`, class `l1.lock`; no signal ball: the count alone): every ball the count brought out
+stays out; priced are a pair that is no unit, every signal's via (level 2 holds the layer) and the length of the lockable
+tracks, not the single ones'; on the RK3568 SoC 10 s, proven. The
 paths step lays all of level 1, single signals and supply tracks giving way before a pair does; the pairs that are units
 and the must signals with a way are frozen (`model._freeze`, `B._frozen`: via site, layer, track points). A pair left as
 two tracks is not locked. The single signals are laid again by the paths step in the end; one level 1's paths left
@@ -414,8 +415,8 @@ for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3'
 the list: there the solve's root never ended within the time safety, 361-376 s each in J8, J10, J12, nothing found); a batch short of the count's number is solved again with every plane via free
 (said in the trace, `B._plane_full`). Issue 263's constraint (a freed plane
 via kept off the sites the high-priority pair units take: `_unit_ban`, and issue 270's exemption from it) went with issue
-299: those pairs are laid and frozen in level 1, every model holds their tracks, strips and bends as constants, and level 2
-has no pair unit left it could protect. `PLANE_NEED_LIST` (model constant, True): without the
+299: those pairs are laid and frozen in level 1, every model holds their tracks, strips and bends as constants (a pair
+level 1 did not lock has no such protection). `PLANE_NEED_LIST` (model constant, True): without the
 back-off's list (no parts, or no all-out count) level 3 and its own strict count move no plane via; False: every plane
 via free there (both measured, issue 263). A pair split for "room", "join" or "far" after level 3 moved plane vias is
 not called impossible in the report: the moved vias nearest it are named (`product.pair_moved`, record `moved` /

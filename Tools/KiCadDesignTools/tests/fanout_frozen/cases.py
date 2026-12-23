@@ -455,7 +455,8 @@ def creep(root, bad):
 
 def nothing(root, bad):
     said = []
-    for name, rows in (("no signal", "A GND GND Q1\nB GND Q2 GND\nC Q3 GND GND\n"), ("single signals", "A GND S1 Q1\nB GND Q2 S2\nC Q3 GND GND\n")):
+    for name, rows, lock, want in (("no signal", "A GND GND Q1\nB GND Q2 GND\nC Q3 GND GND\n", False, 2),
+                                   ("single signals", "A GND S1 Q1\nB GND Q2 S2\nC Q3 GND GND\n", True, 3)):
         P, B, at = load(root, "nothing_" + name[0], rows, HEAD % ("", '["L1", "L4"]') + low("Q1", "Q2", "Q3"))
         seen, keep = [], model.Lp.solve
 
@@ -467,10 +468,10 @@ def nothing(root, bad):
             out = model.solve_bga(P, B, "never", LIMIT, False)
         finally:
             model.Lp.solve = keep
-        if "frozen" in out or "l1.lock" in seen or "l1.cost" in seen or "l1.count" not in seen or B._frozen is not None:
-            bad.append("%s in level 1: frozen %s, solves %s" % (name, "frozen" in out, seen))
+        if "frozen" in out or ("l1.lock" in seen) != lock or "l1.count" not in seen or B._frozen is not None or out["low"]["out"] != want:
+            bad.append("%s in level 1: frozen %s, solves %s, low-priority out %d (want %d)" % (name, "frozen" in out, seen, out["low"]["out"], want))
         said.append("%s: %d of %d low-priority out" % (name, out["low"]["out"], out["low"]["of"]))
-    return "nothing to lock: level 1 the count alone, nothing frozen (%s)" % "; ".join(said)
+    return "nothing to lock, nothing frozen (%s)" % "; ".join(said)
 
 
 def tails(root, bad):

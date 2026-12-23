@@ -39,7 +39,8 @@ the solves through core.heavy).
                    its own tracks start there (it knew only the balls it moves: a whole run of the RK3568 SoC stopped at
                    its end)
          creep     check_held gives up on bounds that creep
-         nothing   no signal, or only single ones, in level 1: its count alone, nothing frozen
+         nothing   no signal in level 1: its count alone, nothing frozen; single signals only: a second solve (a via costs,
+                   level 2 holds the layer), nothing frozen, every low-priority ball out
          tails     two single tracks planned across each other trade tails and come out; two that may not still cross
          moves     a single signal whose via level 1 left on the site a back-side part needs: level 2 moves it to another of
                    its sites and the part stands

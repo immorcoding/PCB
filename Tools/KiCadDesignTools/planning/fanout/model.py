@@ -234,7 +234,7 @@ holds every high-priority ball by `fixed`. The product's `levels` per level: bal
 at their limit, the largest model.
 Issue 299, what is frozen after level 1: what cannot trade places with another track (`lockable`). Two single tracks that
 cross in a plan trade tails behind the crossing (product.embed); a pair's two tracks and a must signal's k cannot. Level
-1's second solve (`assign`'s `lock`, after its count) prices only them; `_freeze` lays level 1 as the product will and
+1's second solve (`assign`'s `lock`, after its count) prices them and every signal's via; `_freeze` lays level 1 as the product will and
 keeps their sites, layers and points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has
 their tracks as one more flow key per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows
 holds them by itself; what no row holds has one of its own: no other track changes sides of one (`_sides`), none on a
@@ -834,7 +834,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         for n, c in sorted(fz["start"].items()):
             src[FZ_KEY, n].append((M.var(lb=float(c), ub=float(c)), 1.0))
     held = lambda c: M.var(lb=float(c), ub=float(c))
-    free = lambda k: bool(w.get("only")) and k not in weight      # (issue 299, `lock`: the single tracks have no price)
+    free = lambda k: bool(w.get("only")) and k not in weight      # (issue 299, `lock`: a single track's length has no price)
     f, sink = {k: {} for k in classes}, {k: {} for k in classes}
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
@@ -3361,13 +3361,14 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
     step (issue 245): added to the solve class ("least.square", "low.check"). presolve (issue 299): False for a second
     look at an "infeasible" (_second).
-    lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again, and only what
-    level 1 locks (`lockable`: the pairs, the must signals) is priced: a pair that is no unit, their vias and length.
+    lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again; priced
+    are a pair that is no unit, every signal's via and the length of what level 1 locks (`lockable`). A single signal's
+    length is not (its track is laid again in the end; with every price the solve took 36 min on the RK3568 SoC, not 10 s),
+    its via is: level 2 holds its layer.
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity or lock is not None)
-    own = lambda n: True                                     # is ball n priced
     if lock is not None:
-        W, own = 0.0, lockable(B, B.balls).__contains__
+        W = 0.0
         w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target")}, only=True)
     # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
     # fixed) also weighs the corridors' room, far below one low-priority ball out. Round 1 had it in every low-priority count:
@@ -3436,7 +3437,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
             for s in b.sites:
                 for L in b.layers:
                     if L != pad:
-                        z[b.name, s, L] = M.var(integer=True, gain=W - (w["via"] if own(b.name) else 0.0) + (VNEED_GAIN * W if b.name in vneed else 0.0))
+                        z[b.name, s, L] = M.var(integer=True, gain=W - w["via"] + (VNEED_GAIN * W if b.name in vneed else 0.0))
                         row.append((z[b.name, s, L], 1.0))
                         site_terms[s].append((z[b.name, s, L], 1.0))
             if row:
@@ -7868,7 +7869,7 @@ def _guided(P, B, share, placed, limit, plan, counted, lows_, out):
 
 def _high(P, B, share_mode, limit, capacity, level1=False):
     """The high-priority balls (the solve as it was before issue 156). level1 (issue 299): no solve with the costs after the
-    count, but one that prices only what level 1 locks (assign's `lock`), and none without such a ball. -> raw, the pass used, {"passes", "placed", "plan"}."""
+    count, but assign's `lock`, and none without a signal ball. -> raw, the pass used, {"passes", "placed", "plan"}."""
     passes, extra = [], {}
 
     def one(share):
@@ -7944,7 +7945,7 @@ def _high(P, B, share_mode, limit, capacity, level1=False):
             if level1 and raw_c is not None:                 # issue 299
                 raw, info = raw_c, counted
                 got_ = {n for n in want if (raw_c.get(n) or {}).get("layer") or ((raw_c.get(n) or {}).get("site") and B.balls[n].kind == "via")}
-                if lockable(B, got_):
+                if any(B.balls[n].kind == "signal" for n in got_):
                     raw, info = assign(P, B, share, set(placed), limit, False, plan, lock=got_)
             else:
                 what = "level %s's solve with the costs" % ("1" if data.CLS_PREFIX[0] else "2")
