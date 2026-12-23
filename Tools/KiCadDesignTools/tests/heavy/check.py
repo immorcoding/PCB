@@ -105,7 +105,7 @@ def trees(tmp, fails):
         return d
 
     def cmd(d, lives, *kids):
-        return [PY, os.path.join(d, "script.py"), d, "a", lives, *kids]
+        return [PY, os.path.join(d, "script.py"), d, "a", str(lives), *kids]
 
     def pids(d, names, wait=15.0):
         """The scripts' pids, waited for: name -> pid."""
