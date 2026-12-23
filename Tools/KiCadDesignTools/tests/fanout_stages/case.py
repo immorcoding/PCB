@@ -5,6 +5,7 @@ to level 1, named by FANOUT_STAGES_CASE (absent: the worker as it is):
     odd    level 1 leaves B._odd, an object that is no plain data: the states are not saved, the solve goes on
     neck   the neck guard finds a pinch at VA's via after the first round, whatever the assignment: a second round
     stop   the paths step stops with an error, as a defect in it would: what was saved before stays
+    crash  level 1 fails with an exception that is no refusal (issue 318)
     start  the start code sets B._start0 (a state saved without it does not know it)
 Run by assign.run in place of the worker:
     python -m Tools.KiCadDesignTools.tests.fanout_stages.case <the worker's arguments>"""
@@ -18,6 +19,8 @@ model.LATE = []
 
 
 def one(P, B, *a):
+    if WHAT == "crash":
+        raise KeyError("a defect (fanout_stages)")
     got = _one(P, B, *a)
     if WHAT == "late":
         n = sorted(B.balls)[0]

@@ -37,7 +37,9 @@ repository root. Reports go to <out>/<step folder>/, <out> = <board dir>/out unl
               of date; a skipped one says "up to date" and why. --only SUB / --from SUB [--upto SUB]: those run
               whether out of date or not; --upto SUB alone ends the range; --force: every one in the range. A sub-step
               exiting with its verdict (assign 1 / 3, geometry 1, plan 1, check 1, drc 1 = a hard DRC type) lets the
-              later ones run; one that does not run through stops those that need its product. Products where they
+              later ones run; one that does not run through stops those that need its product. A crashed assign (exit 4,
+              or no product written whatever it exited with; issue 318): the step says that no product was made, the
+              earlier one and its record stay as they were. Products where they
               are (beside fan.toml); logs, drc.json, fanout_check.txt / .json, summary.json under out/fanout/
               (assign.progress.log: assign's lines while its worker runs, appended, issue 301; watch it). Its
               lines end with one per BGA and one for the DRC and the check; exit 0 only when every sub-step of the
@@ -922,6 +924,7 @@ FANOUT_GEOMETRY = "Tools.KiCadDesignTools.planning.fanout.geometry"
 # its product (FAN_NEEDS) do not run in this pass. drc's 1 is the step's own verdict: a hard DRC type.
 FAN_VERDICT = {"dump": (0,), "plan": (0, 1), "assign": (0, 1, 3), "geometry": (0, 1), "draw": (0,), "drc": (0, 1),
                "check": (0, 1)}
+FAN_CRASH = 4                 # issue 318: assign's exit code for a crash (planning.fanout.assign.CRASH): no product made
 FAN_NEEDS = {"plan": ("dump",), "assign": ("dump", "plan"), "geometry": ("assign",), "draw": ("geometry",),
              "drc": ("draw",), "check": ("draw",)}
 # DRC types that are not hard errors at the fan-out stage (issue 276); unconnected items are listed apart. The length
@@ -1204,7 +1207,7 @@ class FanStage:
         t0 = time.time()
         rec = None
         part = sub == "assign" and (self.only_bga or self.b.resume)     # (issue 310: a refused --from writes nothing either)
-        before = file_sha(self.assign) if part and not self.b.dry and os.path.isfile(self.assign) else None
+        before = file_sha(self.assign) if sub == "assign" and not self.b.dry and os.path.isfile(self.assign) else None
         if not self.b.dry:
             rec = {"at": t0, "inputs": {self.rel(f): file_sha(f) for f in self.inputs[sub] if os.path.isfile(f)}}
             if sub in self.own:
@@ -1217,12 +1220,13 @@ class FanStage:
             code = s.code
         done = code in FAN_VERDICT[sub]
         secs = round(time.time() - t0, 1)
-        if rec is not None and part and not done and before is not None and os.path.isfile(self.assign) \
+        if rec is not None and (part or sub == "assign" and code == FAN_CRASH) and not done and before is not None and os.path.isfile(self.assign) \
                 and file_sha(self.assign) == before and sub in st["subs"]:
             # issue 291: a --bga assign that did not run through wrote nothing: the product and its record stay as they
-            # were (a plain run after it re-solves only when the data changed since that record)
-            print("assign %s did not run through (exit %s): %s and its record as they were" % ("--from" if self.b.resume else "--bga", code, self.rel(self.assign)))
-            return {"ran": True, "exit": code, "done": False, "seconds": secs}
+            # were (a plain run after it re-solves only when the data changed since that record); issue 318: a crash too
+            print("assign%s did not run through (exit %s): %s and its record as they were" % (
+                " --from" if self.b.resume else " --bga" if self.only_bga else "", code, self.rel(self.assign)))
+            return {"ran": True, "exit": code, "done": False, "seconds": secs, "kept": True}
         if rec is not None:
             rec.update(done=done, exit=code, seconds=secs)
             if sub == "assign" and self.b.resume:    # issue 310
@@ -1271,11 +1275,17 @@ class FanStage:
     def sub_assign(self):
         # the assign's own progress log stays beside its product (fan_assign.progress.log); issue 291: --bga passed on;
         # issue 301: the lines written while the worker runs go to out/fanout/assign.progress.log (appended)
+        # issue 318: a verdict comes with a product written now; without one it crashed, whatever it exited with
+        at = lambda: os.stat(self.assign).st_mtime_ns if os.path.isfile(self.assign) else None
+        was = at()
         rc = self._offline(FANOUT_ASSIGN, "assign.log", lambda ls: [l for l in ls if not l.startswith("wrote ")],
                            *(("--bga", ",".join(self.only_bga)) if self.only_bga else ()),
                            *(x for k, v in zip(("--from", "--state", "--accept"), self.b.resume or ()) if v for x in (k, v)),
                            "--stages", fw(self.O + "/" + FAN_STAGES), "--progress", fw(self.O + "/" + FAN_PROGRESS))
-        return self._made(rc, self.assign)
+        if not self.b.dry and rc in FAN_VERDICT["assign"] and at() == was:
+            print("assign exited %s without writing %s" % (rc, self.rel(self.assign)))
+            return FAN_CRASH
+        return rc
 
     def hint(self):
         """Issue 291: when assign runs without --bga, which BGAs' data changed since the existing product (their
@@ -1416,6 +1426,10 @@ class FanStage:
         ok = lambda s: res.get(s, {"done": True}).get("done")
         lines, recs = self.bga_lines() if ok("assign") else (["assign %s: no numbers" % (
             "not run" if res["assign"].get("blocked") else "did not run through")], {})
+        if res.get("assign", {}).get("exit") == FAN_CRASH and not ok("assign"):      # issue 318
+            lines = ["assign crashed (exit %d): no product made, no numbers (%s/assign.log)%s" % (
+                FAN_CRASH, self.rel(self.O), "" if not os.path.isfile(self.assign) else "; %s is %s" % (self.rel(self.assign),
+                "an earlier run's" if res["assign"].get("kept") else "not to be used (written before the crash, or without a record)"))]
         d = self.drc_counts() if ok("drc") else None
         chk, cline = self.check_part() if ok("check") else (None, "fan-out check: not run" if res["check"].get("blocked")
                                                               else "fan-out check: did not run through")
