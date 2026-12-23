@@ -212,7 +212,13 @@ stays out, as rows, and only the signals are priced (a pair that is no unit, via
 RK3568 SoC 17 s, proven. The
 paths step lays all of level 1, single signals and supply tracks giving way before a pair does; the pairs that are units
 and the must signals with a way are frozen (`model._freeze`, `B._frozen`: via site, layer, track points). A pair left as
-two tracks is not locked. The single signals are laid again by the paths step in the end. Each later model with flows (`assign`, the
+two tracks is not locked. The single signals are laid again by the paths step in the end.
+Until then level 1's tracks of theirs (`B._laid`) serve one thing: the parts' candidates, the lanes and the first placing
+model with the parts take them as obstacles too (`model._round_laid`), for that model has no flows and put its vias into the
+only ways of balls that leave on the pad layer (DRAM A: 3 balls lost, 4 of 9 parts after the back-off; with it 9 of 9 at
+once). For the parts it leaves short, the single signals in the way of their candidates are released, more candidates made
+and the model solved again (`model._released`; kept when more parts stand and the count leaves no ball; the record:
+`rounds[0].place.released`). Every count has only the locked tracks. Each later model with flows (`assign`, the
 paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
 `FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
 track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at

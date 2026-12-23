@@ -494,27 +494,35 @@ def tails(root, bad):
 
 def moves(root, bad):
     """The array of tests/fanout_caps localgone (VA C2, SX C3, GND C4 in a row, one 0201 VA - GND over it) with one site
-    more for SX: (2, 2), which the part needs, and (2, 3), kept for SX. Level 1 left SX's via at (2, 2) (by hand)."""
+    more for SX: (2, 2), which the part needs, and (2, 3), kept for SX. Level 1 left SX's via at (2, 2) (by hand). Without a
+    pair, then with the pair D (A1 / A2) locked: there the first placing model has SX as an obstacle, places none, and
+    SX, in the part's way, is released."""
     from Tools.KiCadDesignTools.tests.fanout_caps import check as caps
     res = "".join(caps.reserve(net, caps.site_xy(i, j, 5, 5)) for net, i, j in (("VB", 3, 2), ("SX", 2, 3), ("VB", 3, 3)))
-    d = syn.folder(root, "moves", caps.FIVE % "-", caps.fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n", bga='layers = ["L4"]\n' + res),
-                   {"C1": ("0201", "VA", "GND")})
-    P = data.load(d)
-    B, keep = P.bgas["U1"], model._level_one
+    for pair in (False, True):
+        rows = caps.FIVE % "-"
+        d = syn.folder(root, "moves%d" % pair, rows.replace("A -  -  -", "A D_P D_N -") if pair else rows,
+                       caps.fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n", bga='layers = ["L4"]\n' + res),
+                       {"C1": ("0201", "VA", "GND")}, board=PAIR)
+        P = data.load(d)
+        B, keep = P.bgas["U1"], model._level_one
 
-    def first(*a, **k):
-        raw, rec = keep(*a, **k)
-        raw["C3"] = {"site": [2, 2], "layer": "L4"}
-        return raw, rec
-    model._level_one = first
-    try:
-        out = model.solve_bga(P, B, P.share["mode"], LIMIT, False)
-    finally:
-        model._level_one = keep
-    n, sx = len(out["caps"]["placed"]), out["balls"]["C3"]
-    if n != 1 or sx.get("site") != [2, 3] or sx.get("layer") != "L4" or out["levels"]["2"].get("level1_moved") != ["C3"]:
-        bad.append("a single signal's via on the site a part needs: %d part, SX %s, moved %s" % (n, sx, out["levels"]["2"].get("level1_moved")))
-    return "SX's via from (2, 2) to %s, the part stands" % sx.get("site")
+        def first(*a, **k):
+            raw, rec = keep(*a, **k)
+            raw["C3"] = {"site": [2, 2], "layer": "L4"}
+            return raw, rec
+        model._level_one = first
+        try:
+            out = model.solve_bga(P, B, P.share["mode"], LIMIT, False)
+        finally:
+            model._level_one = keep
+        n, sx, moved = len(out["caps"]["placed"]), out["balls"]["C3"], out["levels"]["2"].get("level1_moved")
+        if n != 1 or sx.get("site") != [2, 3] or sx.get("layer") != "L4" or "C3" not in (moved or ()):
+            bad.append("a single signal's via on the site a part needs%s: %d part, SX %s, moved %s" % (" (a pair locked)" if pair else "", n, sx, moved))
+        rel = (out["caps"]["rounds"][0]["place"] or {}).get("released") or {}
+        if pair and (rel.get("free") != ["C3"] or rel.get("placed") != [0, 1] or not rel.get("kept") or sorted(out["frozen"]["balls"]) != ["A1", "A2"]):
+            bad.append("released %s, frozen %s: want C3 alone, 0 -> 1 part, kept; A1 and A2 frozen" % (rel, sorted(out.get("frozen", {}).get("balls", ()))))
+    return "SX's via from (2, 2) to %s, the part stands; with a pair locked SX alone is released for it" % sx.get("site")
 
 
 CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves)

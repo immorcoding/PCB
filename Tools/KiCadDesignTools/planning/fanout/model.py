@@ -240,7 +240,10 @@ their tracks as one more flow key per layer whose variables are constants (`_flo
 holds them by itself; what no row holds has one of its own: no other track changes sides of one (`_sides`), none on a
 frozen pair's lone way (`_keep_out`), no via more beside their bends ("bend"). The placing model has no flows and holds
 them as obstacles (`_frozen_rows`), the parts' candidates are made round them (`frozen_hit`), the lanes and the windows
-leave them alone. `check_held` tests, before each solve, what a model takes over from the solves before it against the
+leave them alone. The other signals' tracks of level 1 (B._laid) are obstacles too for the lanes and the first placing model
+with the parts (`_round_laid`): it cannot see that a via takes a pad-layer ball's only way. The parts it leaves short get a
+second one with the signals in their candidates' way released (`_released`). No count holds them: they move as soon as
+one needs it. `check_held` tests, before each solve, what a model takes over from the solves before it against the
 model's own rows; a finding, or a model without a solution, where a result is handed on stops the step (`_handed`).
 """
 import copy
@@ -3359,7 +3362,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again, as rows; priced
     are the signals alone (a pair that is no unit, the vias and lengths), nothing of the supply vias (decided again) and no
     ball: with those two the solve took 36 min on the RK3568 SoC, not 17 s. The single signals' lengths belong to it: without
-    them a pair took the straight way and left the ball beside it a detour (DRAM A: two parts fewer).
+    them a pair took the straight way and left the ball beside it without one (DRAM A).
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity or lock is not None)
     if lock is not None:

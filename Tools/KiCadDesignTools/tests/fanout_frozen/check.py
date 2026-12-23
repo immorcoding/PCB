@@ -43,7 +43,8 @@ the solves through core.heavy).
                    (level 2 holds their layers), nothing frozen, every low-priority ball out
          tails     two single tracks planned across each other trade tails and come out; two that may not still cross
          moves     a single signal whose via level 1 left on the site a back-side part needs: level 2 moves it to another of
-                   its sites and the part stands
+                   its sites and the part stands; with a locked pair in the array too, where the first placing model holds
+                   the signal as an obstacle and then releases it for the part
    sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
          arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
          down a via, or, with neither, left in by the count itself; the locked pair a unit in all.
