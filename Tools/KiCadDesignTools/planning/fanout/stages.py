@@ -22,16 +22,22 @@ what has another digest now, with the step's own variables. An attribute added t
 What is read (`enter`): the data are loaded and the start code of the solve has run, then the difference is put on top;
 the candidates are built by the code and the data as they are now, after what does not depend on them. So everything
 after the start is the current code on the current data.
+The records' shape (`lacking`, issue 318): a state written by another version may hold a record (a dict) without a key the
+present code gives it. `shapes` reads from the source of the fan-out's modules which keys that are: of each attribute
+(B._x, a ball's, the candidates') whose every value is a dict written out with its keys, or None, the keys all of them
+have; of the step's variables the ones in MADE. A key the code asks for by ["key"] refuses, before the worker starts; one
+it only asks for with .get is listed. Not compared: records inside records, records built key by key, tuples.
 
 `differences` compares what the state was made from (every key of the problem and of the BGA's data, the run's options, the
-fan-out's source files) with what is there now: HARD keys refuse, the others are listed. `enter` refuses as well: a step's
+fan-out's source files) with what is there now: HARD keys refuse, the others are listed; so does a record without a key
+that is read (above). `enter` refuses as well: a step's
 variable the code asks for and the state lacks; an attribute the start code sets and the state's code did not know
 (--accept NAME takes the start code's value for it: B._x); from level3 on other candidates than the state's.
 
 File: gzip, two lines: the header (JSON: format, ref, stage, saved, commit, code {file: sha}, run, data {key: value or
 #hash}, attrs, cands, chain, body {sha, bytes}) and the body (JSON: Writer.doc). Written beside it and renamed.
 """
-import collections, ctypes, gzip, hashlib, importlib, io, json, math, os, pickle, subprocess, sys, time, types
+import ast, collections, ctypes, gzip, hashlib, importlib, io, json, math, os, pickle, subprocess, sys, time, types
 
 from Tools.KiCadDesignTools.core import paths
 from Tools.KiCadDesignTools.planning.fanout import data, progress
@@ -47,6 +53,7 @@ SKIP = ("stages", "progress")                                # modules without a
 CACHES = ("SAME_SOLVES",)                                    # module data that only save time (issue 311: the answers of solves
                                                              # already made, up to 256 MB): not stored, a run from a state
                                                              # starts with none and gets the same answers
+MADE = {"rec": ("model", "_high")}                          # a step's variable that is a record: the function whose dict it is
 LONG = 120                                                   # characters of a value kept in the header (else its hash)
 
 # the worker's run: dir, from {ref: stage}, state ("" | RESUMED), accept, run options, main (the worker's module), base
@@ -177,6 +184,118 @@ def differences(head, now, shas):
     if files:
         say.append("code (saved by %s): %s" % (head.get("commit") or "no commit", " ".join(files)))
     return no, say
+
+
+# ------------------------------------------------------------------------------------------------ the records' shape
+_shapes = None                                               # (once per process)
+
+
+def _literal(v):
+    """The string keys an expression's value has for certain: a dict display, dict(...) with keywords or of one; {}: None
+    (no record); None: not known. "x if c else y": what both have."""
+    if isinstance(v, ast.Constant) and v.value is None:
+        return {}
+    if isinstance(v, ast.Dict):
+        return {k.value for k in v.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+    if isinstance(v, ast.Call) and isinstance(v.func, ast.Name) and v.func.id == "dict":
+        return {k.arg for k in v.keywords if k.arg} | set((_literal(v.args[0]) if v.args else None) or ())
+    if isinstance(v, ast.IfExp):
+        a, b = _literal(v.body), _literal(v.orelse)
+        return b if a == {} else a if b == {} else None if a is None or b is None else a & b
+    return None
+
+
+def shapes():
+    """-> ({attribute: keys}, {step's variable: keys}, {the keys read by ["key"] anywhere}) of the present code (`lacking`)."""
+    global _shapes
+    if _shapes is not None:
+        return _shapes
+    given, step, read, popped = {}, {}, set(), set()
+
+    def give(d, name, value):
+        got = _literal(value)
+        if type(got) is dict:                                # None: no record to compare then
+            return
+        d[name] = None if got is None or d.get(name, got) is None else d.get(name, got) & got
+
+    def targets(t, value):
+        if isinstance(t, (ast.Tuple, ast.List)):
+            same = isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(t.elts)
+            for i, x in enumerate(t.elts):
+                yield from targets(x, value.elts[i] if same else ast.Name("?"))
+        else:
+            yield t, value
+    here = os.path.dirname(os.path.abspath(__file__))
+    for m in MODULES:
+        with open(os.path.join(here, m + ".py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign):
+                for t, v in (x for t in n.targets for x in targets(t, n.value)):
+                    if isinstance(t, ast.Attribute):
+                        give(given, t.attr, v)
+            elif isinstance(n, (ast.AugAssign, ast.AnnAssign, ast.For)) and isinstance(n.target, ast.Attribute):
+                given[n.target.attr] = None
+            elif isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and isinstance(n.slice.value, str):
+                if isinstance(n.ctx, ast.Load):
+                    read.add(n.slice.value)
+                elif isinstance(n.ctx, ast.Del):
+                    popped.add(n.slice.value)
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "pop" and n.args \
+                    and isinstance(n.args[0], ast.Constant):
+                popped.add(n.args[0].value)                  # (a key taken out again may be missing by right)
+            elif isinstance(n, ast.FunctionDef):
+                for name, at in MADE.items():
+                    if at == (m, n.name):
+                        for x in ast.walk(n):
+                            if isinstance(x, ast.Assign) and _literal(x.value):
+                                for t in x.targets:
+                                    if isinstance(t, ast.Name) and t.id == name:
+                                        give(step, name, x.value)
+    clean = lambda d: {k: v - popped for k, v in d.items() if v and v - popped}
+    _shapes = clean(given), clean(step), read
+    return _shapes
+
+
+def lacking(doc):
+    """The records of a state against the present code -> ([name["key"] missing that the code reads], [... only asks for
+    with .get], {the records compared})."""
+    given, step, read = shapes()
+    nodes, R = doc["nodes"], doc["roots"]
+    no, say, seen = [], [], set()
+
+    def keys(v):
+        if not isinstance(v, list) or len(v) != 1:
+            return None
+        n = nodes[v[0]]
+        if n[0] == "@":
+            return keys(n[2])
+        return {k for k in n[2 if n[0] == "D" else 1::2] if isinstance(k, str)} if n[0] in ("d", "O", "C", "D") else None
+
+    def look(at, name, v, want):
+        got = keys(v) if want else None
+        if got is None:
+            return
+        seen.add(at + name)
+        for k in sorted(want - got):
+            (no if k in read else say).append('%s%s["%s"]' % (at, name, k))
+    for at, d in [("B.", R["B"]), ("P.", R["P"]), ("the candidates' ", (R["C"] or {}).get("attrs", {}))] + [
+            ("B.balls[%s]." % n, d) for n, d in R["balls"].items()]:
+        for k, v in d.items():
+            look(at, k, v, given.get(k))
+    for k, v in R["step"].items():
+        look("", k, v, step.get(k))
+    return no, say, seen
+
+
+def shape(frm, ref, head, doc):
+    """`lacking` for a run of `ref` from stage `frm` -> [what is only said]; StageError when a key that is read is missing."""
+    no, say, _ = lacking(doc)
+    if no:
+        raise StageError("--from %s: the state of %s after %s (saved %s by %s) was written by code whose records lack what the "
+                         "present code reads from them: %s. Solve it from an earlier stage's state or from level 1" % (
+                             frm, ref, head["stage"], head["saved"], head.get("commit") or "no commit", ", ".join(no)))
+    return ["the state's %s: not there, the code asks for it with a default" % x for x in say]
 
 
 # ------------------------------------------------------------------------------------------------ digests
@@ -777,14 +896,14 @@ def check(folder, state, ref, frm, P, B, run, shas=None):
     """The state a run of `ref` from stage `frm` reads, held against the present data -> (header, [differences]);
     StageError when it cannot be used. B as data.load gave it."""
     path = path_of(folder, ref, READS[frm], state)
-    head, _ = load(path, parse=False)
+    head, doc = load(path)
     if head["ref"] != ref or head["stage"] != READS[frm]:
         raise StageError("%s holds %s of %s" % (path, head["stage"], head["ref"]))
     no, say = differences(head, describe(P, B, run), shas or code_shas())
     if no:
         raise StageError("--from %s: the state of %s after %s (saved %s) does not fit the data any more: %s%s. Solve it from "
                          "level 1" % (frm, ref, READS[frm], head["saved"], "; ".join(no[:12]), "; and %d more" % (len(no) - 12) if len(no) > 12 else ""))
-    return head, say
+    return head, say + shape(frm, ref, head, doc)
 
 
 def start(main, folder, frm=None, state="", accept=(), run=None):
@@ -832,6 +951,7 @@ def enter(P, B, build, *names):
     no, say = differences(head, RUN["data"], RUN["code"])
     if no:
         raise StageError("--from %s: %s: %s" % (frm, B.ref, "; ".join(no[:12])))
+    say += shape(frm, B.ref, head, doc)
     mods = _modules()
     state = {"built": False}
 
