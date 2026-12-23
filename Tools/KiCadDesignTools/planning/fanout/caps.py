@@ -766,6 +766,9 @@ def build(P, B):
         x, y = (e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
     C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
+    ld_ = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(B.cap_layer) or {}      # issue 299: the strips the
+    C.frozen_by = collections.defaultdict(collections.Counter)      # ... {part type: {frozen ball: candidates in its way}}
+    C.frozen_strips = [e for e in edges if (min(e[0]), max(e[0])) in ld_]      # frozen signals take there (parts._model)
     fixed = set()
     for f in B.cap_fixed:
         cells = G.poly_cells([tuple(p) for p in f["poly"]])
@@ -1081,6 +1084,11 @@ def build(P, B):
                     continue
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
+                fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen signals, before pruning
+                if fz_:
+                    why[fz_[0]] += 1
+                    C.frozen_by[t_i].update(fz_[1])
+                    continue
                 tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
                 if tch:
                     rec["touch"] = tch
@@ -1323,6 +1331,11 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
                     cells.append(C._vcell.setdefault(key, 10 ** 9 + len(C._vcell)))
         rec["cells"] = cells
         rec["edges"] = _edges(rec, *C._edge_ctx)
+        fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen signals, before cands_max
+        if fz_:
+            why[fz_[0]] += 1
+            C.frozen_by[t_i].update(fz_[1])
+            return False
         tch = _touch(rec, T, site_xy, via_r)
         if tch:
             rec["touch"] = tch
@@ -1367,6 +1380,14 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
+
+
+def _frozen_hit(B, rec, layer):
+    """Issue 299: model.frozen_hit (the frozen high-priority signals), imported late (model imports this module)."""
+    if getattr(B, "_frozen", None) is None:
+        return None
+    from Tools.KiCadDesignTools.planning.fanout import model
+    return model.frozen_hit(B, rec, layer)
 
 
 def near_block(B, boxes, nets, clr, stubs=()):

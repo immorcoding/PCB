@@ -125,7 +125,7 @@ solves run in the system Python (scipy) through core.heavy, one at a time. Nothi
 
 7. Issue 167 (planes.mesh, planes.least): a 4 x 4 GND block (ratio 4, per_via 1, reach 1, mesh) inside a ring of 20
    signals that leave straight from their pads: [cost] plane_via 0 gives every GND ball its own via (16), 30 (above
-   tied 20) the 4 vias ratio asks for, the 12 other balls one tie from a ball with a via (5 of them diagonal, through
+   tied 20) the 4 vias ratio asks for, the 12 other balls one tie from a ball with a via (some of them diagonal, through
    an empty via site, never two in one site), the assignment's pieces 4, one piece of 16 once the geometry step's mesh
    pass has drawn the rest; the low-priority second solve: S1 - S2 / S3 . . (L1 / L4) where the count alone took a via
    to L4 and `layer = {}` takes the pad, and S1 S2 S3 / S4 - S5 (L1 / L4 / L6) where the count alone took L6 and

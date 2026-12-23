@@ -194,17 +194,36 @@ for the other layers was tried first and dropped: it reached the counts and the 
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
 Issue 243 (stage 1 of issue 242; since issue 259 the only way, `[solve] levels` / `level1` refused): each BGA is solved in
 three levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
-small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; only the signal balls'
-via sites and layers are kept (`B._fix1`), the power vias are decided again. Level 2, the power level, the steps as
-before (the lanes, the supply and ground vias, the back-side parts and their back-off) with the signals held: their
-layer on any of their own sites (`LEVEL1_MOVE` per moved ball in the solves with the costs; the placing model and the
-lanes' guard give the ball a site of its own; round 2's "site"; "pin", the site held too, went with issue 259). Level 3, the
+small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; its signals are laid and
+frozen (issue 299, below), the power vias are decided again. Level 2, the power level, the steps as
+before (the lanes, the supply and ground vias, the back-side parts and their back-off) round the signals. Level 3, the
 low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,
 the balls of a `[[track]]` entry with width, the balls an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT,
 DDR_RZQ, HDMI_TX_REXT ...); `small_first = "must"` is refused (issue 259: gone with the two levels). The product's `levels` (and the report's lines): per level
 the balls, those out, the seconds, the solves, those at their time limit, the largest model (`model.SOLVES`), level 2's
-lost and moved level-1 balls. On the RK3568 copy neither mode reaches the two levels' result (K337). Benchmark
-`tests/fanout_levels`.
+lost and moved level-1 balls. Benchmark `tests/fanout_levels`.
+Issue 299 (K377): level 1 is final. With its solve with the costs (`l1.cost`) it is laid by the paths step and frozen
+(`model._freeze`, `B._frozen`: via site, layer, track points, pair units). Each later model with flows (`assign`, the
+paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
+`FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
+track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at
+each of its points the flow on its left balances by itself, with what starts there from that side; a pair unit is on the
+side both its lone ways reach their meeting point from; rows only where a flow can reach both sides), in every model with
+flows alike, so that no count takes a ball out by a strip only to be reached across a frozen track; none on a frozen
+pair's lone way (`_keep_out`), no via more beside a bend with a neighbour (`"bend"`). The paths step still tests its
+layout; a crossing it finds all the same closes that point and is said in the log. The placing model has no flows and holds them as
+obstacles (`_frozen_rows`); `caps.build` leaves out the candidates on them, the parts' settling keeps clear of their
+strips, the lanes (their points, a join's and a tie's strip) and the windows (their strips on every layer, their bends)
+leave them. What level 1's paths leave wrong is final and said at once, by name (`_frozen_said`: signals without a way,
+crossings, cells that cannot be drawn; the product's `frozen` `lost` / `crossings` / `undrawn`), no stop; its supply tracks,
+decided again after it, give way before any signal does. A BGA without a signal of level 1 has its count alone and
+nothing frozen. Before each solve `check_held` tests what the model takes over (frozen
+balls, placed balls, held balls, parts) against its own rows; a finding names the row group, the strip or site, the two
+numbers and the balls. Where a result is handed on, a finding or a model without a solution (asked a second
+time without presolve, `_second`, K285) stops the step (`_handed`), never "unknown"; in a question ("does it fit with
+this lane?") it is the answer no. The product's `frozen` and its check
+(`verify_frozen`) hold the product to level 1. Benchmarks `tests/fanout_frozen`, `tests/fanout_caps` (`dram299`, alone
+`--only299`).
 Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a
 `[[cap]]` part; absent: as before, byte for byte): the best-effort small supplies' lanes are chosen in level 2's placing
 model together with the parts, the supply and ground vias. The required lanes are planned and checked as with `"must"`;
@@ -385,23 +404,10 @@ in level 3): the back-off's count, once proven with every low-priority ball out,
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
 (`B._plane_moved`) beside their own room (issue 275: level 3's own strict count asks no such solve, its own moved vias are
 the list: there the solve's root never ended within the time safety, 361-376 s each in J8, J10, J12, nothing found); a batch short of the count's number is solved again with every plane via free
-(said in the trace, `B._plane_full`). Issue 263, the constraint: a plane via the key frees (not those of the narrow
-room: `_low_room`, `_pair_room`, `_need_room`, `_low_more`) takes no site the high-priority level's pair units keep
-free: `assign` records with the key what each pair it leaves as a unit takes (`_unit_keep`, info `unit_keep`: its
-lone ways' and unit flow's strips and nodes; on an inner layer the strips' flank sites, the midpoints standing in,
-an empty position's site on a node, a line site that closes a strip; on the pad layer the nodes, the stand-ins, and a
-dog-bone to an empty position or midpoint that crosses a kept strip or node), and level 3's batches, its strict count
-and the back-off's counts (with level 1's record, `levels = "three"`) close those sites to such a via (`_unit_ban`,
-fixed `unit_ban`; a site that held a via in the result the moves start from stays open). Why: the level's model counts
-a unit on strips with a hard row, but a way that turns back within a cell or crosses a track is found only by the
-paths afterwards (`product.unit_faults`, `block` / `ban`); a moved via could leave the unit only such a way (fanout_pairs
-`move263`: B4's via onto W's way north, W split for "room"). Issue 270: a plane via that stands on a corner site of a low-priority ball is narrow room
-too (level 3's corner freedom, `_low_more`'s vias) and is exempt from the ban in level 3's strict count, its batches
-and both fall-backs (`_unit_ban` "exempt"; the back-off's counts keep the ban: their high-priority result is not the
-record's); where the ban is lifted the record's coupled units are hard units of that solve (`_unit_hold`,
-`B._unit_coupled`; batch 1 and the fall-backs hold them already). J11: B5's GND via on C5's corner had to move onto
-DDR_CK's kept pad node [4, 1]; with the exemption the strict count proves 251 / 251 and the paths lay DDR_CK as a unit
-(K361). `PLANE_NEED_LIST` (model constant, True): without the
+(said in the trace, `B._plane_full`). Issue 263's constraint (a freed plane
+via kept off the sites the high-priority pair units take: `_unit_ban`, and issue 270's exemption from it) went with issue
+299: those pairs are laid and frozen in level 1, every model holds their tracks, strips and bends as constants, and level 2
+has no pair unit left it could protect. `PLANE_NEED_LIST` (model constant, True): without the
 back-off's list (no parts, or no all-out count) level 3 and its own strict count move no plane via; False: every plane
 via free there (both measured, issue 263). A pair split for "room", "join" or "far" after level 3 moved plane vias is
 not called impossible in the report: the moved vias nearest it are named (`product.pair_moved`, record `moved` /
@@ -462,8 +468,8 @@ solve advances by its nominal seconds (its limit at the node limit, else its cla
 `data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class whose
 root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
 mostly ended at their seconds; least then goes square by square), K339. Issue 243's level 1 solves in
-classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's): `l1.cost` 0
-(its root alone takes about 415 s of its 360; the count stands, as it did with the seconds).
+classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's): `l1.cost`
+is solved since issue 299 (its root alone takes about 415 s of its 360: the proof or the time safety stops it).
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays (`FANOUT_SOLVE_DUMP_CLASS`: and every solve of a class; `same`: the number of the solve whose answer it took, issue 311, else None). Benchmark `tests/fanout_nodes`.
 Issue 246 (since issue 259 always, `[solve] unit_nodes` refused): the levels' models get the paths step's
 rule for a pair unit. A pair track's lone way (from its start node to the node where the unit forms) is crossed by any
