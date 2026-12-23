@@ -38,6 +38,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # issue 251: a low-priority ball only in the low-priority level, whose count
                                      # keeps each best-effort lane full, thin or released, then gives back what it can)
     lane_choices = 12                # (issue 247, with lanes = "choose") the layouts per best-effort group at most
+    lane_give = "one_more"           # (issue 309, with lanes = "choose") a best-effort small supply may give up its lane and
+                                     # its thin way where a part would be missing otherwise: the parts' count first, then
+                                     # as few supplies as possible without a way, then the lanes' length. Its ball is a
+                                     # track like others then, still to be counted out. "one_more": only in [caps]
+                                     # one_more's questions; "place": from the first placing model on. Absent: never
     join_tie = false                 # (issue 252, with small_first = "lanes") two joined balls of a small supply (an
                                      # entry with join, orthogonal neighbours) may each keep a via of their own, tied on
                                      # the pad layer by a short track (the official boards' V17 + V18, U20 + U21), the
@@ -962,6 +967,7 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
          "route_time": None,                                                            # issue 196 follow-up
          "lanes": "must",                                                               # issue 211
          "lane_choices": 12,                                                            # issue 247 (lanes = "choose")
+         "lane_give": None,                                                             # issue 309
          "plan": None,                                                                  # issue 204 part two
          "neck_rounds": 3,                                                              # issue 204 part two (model.NECK_ROUNDS)
          "least_nodes": None, "least_gap": None,                                       # issue 241
@@ -1985,6 +1991,10 @@ def load(board_dir, fan_path=None, geo=None, use_plan=True):
     lc_ = P.solve["lane_choices"]                            # issue 247
     if isinstance(lc_, bool) or not isinstance(lc_, int) or lc_ < 1:
         raise FanError("%s: [solve] lane_choices = %r (a whole number >= 1)" % (fan_path, lc_))
+    if P.solve["lane_give"] not in (None, "one_more", "place"):      # issue 309
+        raise FanError("%s: [solve] lane_give = %r (\"one_more\", \"place\" or absent)" % (fan_path, P.solve["lane_give"]))
+    if P.solve["lane_give"] is not None and P.solve["lanes"] != "choose":
+        raise FanError("%s: [solve] lane_give belongs to lanes = \"choose\"" % fan_path)
     lg_ = P.solve["least_gap"]                               # issue 241
     if lg_ is not None and (isinstance(lg_, bool) or not isinstance(lg_, (int, float)) or not 0 < lg_ < 1):
         raise FanError("%s: [solve] least_gap = %r (a number between 0 and 1)" % (fan_path, lg_))

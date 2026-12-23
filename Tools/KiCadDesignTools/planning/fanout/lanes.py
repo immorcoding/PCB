@@ -1697,6 +1697,8 @@ def apply_choice(B, groups, fix, record, best, pick, info=None):
             continue
         gr = {"balls": g["balls"], "net": B.balls[g["balls"][0]].net, "must": False, "width": g["width"], "lanes": [],
               "choice": i, "candidates": len(best.get(gid) or ())}
+        if i is None and wit_ is None and any(a.get("witness") for a in best.get(gid) or ()):
+            gr["gave"] = True                                # issue 309 ([solve] lane_give): neither lane nor thin way
         if wit_ is not None:
             gr["witness"] = {"layer": wit_["layer"], "sites": sorted(map(list, wit_["sites"].values())), "mm": wit_["mm"]}
         if old is not None:                                  # issue 249 (refill): taken now, the record updated in place
@@ -1749,6 +1751,9 @@ def lines(R):
             st.get("kept", "-"), sum(g["candidates"] for g in bg), ch.get("seconds"), ch.get("model")))
         none = [g for g in bg if g["choice"] is None]
         if none:
+            gave = ["+".join(g["balls"]) for g in none if g.get("gave")]
+            if gave:                                         # issue 309
+                out.append("  给器件让出线带和细线通路（lane_give）：" + "、".join(gave))
             out.append("  不铺（当普通细线）：" + "、".join("%s（候选 %d）" % ("+".join(g["balls"]), g["candidates"]) for g in none))
     for s in R["short"]:
         out.append("  没到档宽：%s%s：%s%s%s" % ("、".join(s["balls"]), "（必保）" if s["must"] else "",
