@@ -3192,10 +3192,12 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     site_net = collections.defaultdict(list)
     for (s, net), var in u.items():
         site_net[s].append((var, net))
-    for (name, s), var in list(a.items()) + list(wv.items()) + list((tv or {}).items()):
-        if B.balls[name].kind in ("track", "via") or (name, s) in wv or (name, s) in (tv or {}):     # (tv: a supply ball's
-            site_net[s].append((var, B.balls[name].net))     # more via is in no u: unseen here, a part closed its site and
-                                                             # another part stood on it, the count then had no solution)
+    for (name, s), var in list(a.items()) + list(wv.items()):
+        if B.balls[name].kind in ("track", "via") or (name, s) in wv:
+            site_net[s].append((var, B.balls[name].net))
+    for (name, s), var in (tv or {}).items():                # (issue 299: a supply ball's more via is in no u: unseen here,
+        site_net[s].append((var, B.balls[name].net))         # one part closed its site and another stood on it, and the
+                                                             # count had no solution)
     ow = ow or {}
     for (s, net), var in sorted(ow.items()):                 # issue 295: a part's own via is a via of its net there
         site_net[s].append((var, net))
