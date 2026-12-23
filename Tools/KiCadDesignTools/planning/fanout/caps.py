@@ -766,9 +766,9 @@ def build(P, B):
         x, y = (e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
     C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
-    ld_ = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(B.cap_layer) or {}      # issue 299: the strips the
-    C.frozen_by = collections.defaultdict(collections.Counter)      # ... {part type: {frozen ball: candidates in its way}}
-    C.frozen_strips = [e for e in edges if (min(e[0]), max(e[0])) in ld_]      # frozen tracks take there (parts._model)
+    C.edges = edges
+    C.frozen_by = collections.defaultdict(collections.Counter)      # issue 299: {part type: {frozen ball: candidates in its way}}
+    C.frozen_strips = frozen_strips(C, B)
     fixed = set()
     for f in B.cap_fixed:
         cells = G.poly_cells([tuple(p) for p in f["poly"]])
@@ -1380,6 +1380,30 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
+
+
+def frozen_strips(C, B):
+    """Issue 299: the strips of the parts' layer level 1's frozen tracks take (parts._model keeps the parts clear of them)."""
+    ld = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(C.layer) or {}
+    return [e for e in C.edges if (min(e[0]), max(e[0])) in ld]
+
+
+def more_of(C, t_i):
+    """Issue 299: type t_i's candidates made once more round the tracks frozen now (B._frozen; fewer than at the build), the
+    new ones appended. -> how many."""
+    T, n0 = C.types[t_i], len(C.cands)
+    key = lambda k: (C.cands[k]["theta"], tuple((C.cands[k].get("_grid") or C.cands[k])["centre"]), C.cands[k]["rail"]["site"],
+                     C.cands[k]["gnd"]["site"])
+    old = list(T["cands"])
+    have = {key(k) for k in old}
+    C.make(t_i, C.members[t_i], T, C.prune)
+    T["cands"] = old + [k for k in T["cands"][len(old):] if key(k) not in have]
+    if len(C.cands) > n0:
+        if getattr(C, "exact", False):
+            reindex(C)
+        if C.yields:
+            _yield_pairs(C, n0, C.keep)
+    return len(T["cands"]) - len(old)
 
 
 def _frozen_hit(B, rec, layer):

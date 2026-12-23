@@ -244,7 +244,7 @@ leave them alone. `check_held` tests, before each solve, what a model takes over
 model's own rows; a finding, or a model without a solution, where a result is handed on stops the step (`_handed`).
 """
 import copy
-import collections, hashlib, itertools, json, math, os, re, sys, time, types, warnings
+import collections, contextlib, hashlib, itertools, json, math, os, re, sys, time, types, warnings
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -5270,7 +5270,8 @@ def _paths_args(limit, lows, step):
 def _cap_cands(P, B):
     """The capacitors' candidates (issue 76), and what they are as built for the saved states (issue 310)."""
     t0 = time.time()
-    B.cap_cands = caps.build(P, B)
+    with _round_laid(B):
+        B.cap_cands = caps.build(P, B)
     B.cap_cands.seconds = round(time.time() - t0, 1)
     stages.built(P, B)
 
@@ -5500,7 +5501,64 @@ def _frozen_of(B, fb, funits, side_of, vias_all):
     return {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
                  "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()},
                  "pad_nodes": set(nodes.get(B.pad_layer, ())), "lone": dict(lone), "vias": fv, "closed": (closed | bend) - set(fv),
-                 "bend": bend, "units": funits, "side": {n: sd for n, sd in side_of.items() if n in fb}}
+                 "bend": bend, "units": funits, "side": {n: sd for n, sd in side_of.items() if n in fb}, "at": vias_all}
+
+
+@contextlib.contextmanager
+def _round_laid(B, C=None):
+    """Issue 299: level 1's single signals as obstacles too, where its paths laid them (B._laid): the parts' candidates, the
+    lanes and the first placing model with the parts, which has no flows and would put its vias into the ways of balls that
+    leave on the pad layer. Every count has only the locked tracks: the single signals still move. C: the candidates."""
+    L = getattr(B, "_laid", None)
+    if not L:
+        yield
+        return
+    keep = B._frozen, B._fix1
+    B._frozen, B._fix1 = L, {n: r for n, r in (B._fix1 or {}).items() if n not in L["balls"]}
+    try:
+        if C is not None:
+            C.frozen_strips = caps.frozen_strips(C, B)
+        yield
+    finally:
+        B._frozen, B._fix1 = keep
+        if C is not None:
+            C.frozen_strips = caps.frozen_strips(C, B)
+
+
+def _released(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, first, is_out, lanes0):
+    """Issue 299: the first placing model again for the parts it left without a place (first: its placed, pinfo), the single
+    signals in the way of their candidates (C.frozen_by) no longer obstacles; the other single signals still are. Kept
+    when it places more parts and the count, with only the locked tracks, leaves no ball. lanes0: the lanes before the first (as choices). -> (placed, pinfo), the
+    record."""
+    chosen = first[1].get("caps", []) if "objective" in first[1] else []
+    n_of = collections.Counter(C.cands[k]["type"] for k in chosen)
+    short = [t for t, T in enumerate(C.types) if n_of[t] < len(T["refs"])]
+    free = {n for t in short for n in C.frozen_by.get(t, ())} - set((B._frozen or {"balls": ()})["balls"])
+    if not short or not free:
+        return first, None
+    L, post = B._laid, _lane_snap(B)
+    objs = {k: getattr(B, k, None) for k in ("_small", "_lane_record")}      # (others hold these two: changed in place)
+    _lane_put(B, lanes0, objs)
+    B._laid = _frozen_of(B, {n: r for n, r in L["balls"].items() if n not in free}, L["units"], L["side"], L["at"])
+    try:
+        with _round_laid(B, C):
+            new = sum(caps.more_of(C, t) for t in short)
+            banned |= set(_pinned_exits(B, C, base_raw))
+            placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in chosen if k not in banned])
+    finally:
+        B._laid = L
+    got = pinfo.get("caps", []) if "objective" in pinfo else []
+    rec = {"short": [C.types[t]["refs"][0] for t in short], "free": sorted(free, key=lambda n: (len(n), n)), "new": new,
+           "placed": [len(chosen), len(got)]}
+    if len(got) > len(chosen):
+        B.cap_fix = cap_fix(C, got)
+        raw, _ = assign(P, B, share, set(placed), limit, True, {"cover": set(pinfo["cover"]), "target": dict(pinfo["vias"])} if "cover" in pinfo else None)
+        B.cap_fix = None
+        rec["lost"] = sorted(n for n in base if not is_out(raw, n))
+        rec["kept"] = raw is not None and not rec["lost"]
+    _lane_put(B, _lane_snap(B) if rec.get("kept") else post, objs)
+    _say("parts short, single signals released: %s" % rec)
+    return ((placed, pinfo) if rec.get("kept") else first), rec
 
 
 def _bones(B, *owned):
@@ -7879,7 +7937,8 @@ def _high(P, B, share_mode, limit, capacity, level1=False):
                             or ((r or {}).get(n, {}).get("site") and B.balls[n].kind == "via"))
         lane_rec = lane_count = None
         if B.small_first and P.solve["small_first"] == "lanes" and not capacity:
-            lane_rec, placed, pinfo, lane_count = _lanes_first(P, B, share, limit, out)      # issue 211
+            with _round_laid(B) if C is not None else contextlib.nullcontext():      # (issue 299: as the parts' first placing)
+                lane_rec, placed, pinfo, lane_count = _lanes_first(P, B, share, limit, out)      # issue 211
         else:
             placed, pinfo = place(P, B, share, min(limit, 60.0))
         plan = None
@@ -8612,7 +8671,12 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
           want=list(want), base_info=base_info, limit=limit, lows=lows, gbase=gbase, gstat0=gstat0,
           via_need=via_need, keep_exit=keep_exit)
     lane_pre = _lane_snap(B) if P.caps.get("one_more") else None     # issue 252: the lanes as choices, for _one_more
-    placed, pinfo = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    lanes0 = _lane_snap(B)
+    with _round_laid(B, C):                                  # issue 299: round level 1's single signals too, then those
+        got_ = place(P, B, share, t_cap, C, banned, keep=(placed0, pinfo0), warm=[k for k in warm if k not in banned])
+    (placed, pinfo), released = _released(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, got_, is_out,
+                                          lanes0) if getattr(B, "_laid", None) else (got_, None)      # in a short part's way released
+    keep_exit = _pinned_exits(B, C, base_raw)
     pre_steps = pinfo.get("caps_steps")                       # issue 228: the first placing model's steps, for the record
     widened = []
     pre = {"count": pinfo.get("caps_bound"), "proven": bool(pinfo.get("caps_proven")), "placed": len(pinfo.get("caps", []))}
@@ -8624,6 +8688,8 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         (placed, pinfo, plan, chosen, held), B._one_more = _one_more(
             P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, (placed, pinfo, plan, chosen, held), lane_pre)
     first = {k: pinfo[k] for k in ("status", "seconds", "vars", "cons", "caps_bound", "caps_proven") if k in pinfo}
+    if released:
+        first["released"] = released
     st = dict(want=list(want), base_raw=base_raw, base_info=base_info, t0=t0, base=base, lows=lows,
               gbase=gbase, gstat0=gstat0, via_need=via_need, keep_exit=keep_exit, placed=placed, pinfo=pinfo, plan=plan,
               chosen=chosen, held=held, first=first, pre=pre, pre_steps=pre_steps, widened=widened)
