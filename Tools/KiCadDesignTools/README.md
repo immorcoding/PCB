@@ -195,8 +195,8 @@ model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`
 Issue 243 (stage 1 of issue 242; since issue 259 the only way, `[solve] levels` / `level1` refused): each BGA is solved in
 three levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
 small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; its pairs and must
-signals are laid and frozen (issue 299, below), of the other signals the layer is kept (`B._fix1`), the power vias are
-decided again. Level 2, the power level, the steps as before (the lanes, the supply and ground vias, the back-side parts
+signals are laid and frozen (issue 299, below), of the other signals that came out the layer is kept (`B._fix1`; the ones left are free again), the
+power vias are decided again. Level 2, the power level, the steps as before (the lanes, the supply and ground vias, the back-side parts
 and their back-off) round the pairs, the other signals held on their layer at any of their own sites (`LEVEL1_MOVE` per
 moved ball in the solves with the costs; the placing model and the lanes' guard give the ball a site of its own; round
 2's "site"; "pin", the site held too, went with issue 259). Level 3, the low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,

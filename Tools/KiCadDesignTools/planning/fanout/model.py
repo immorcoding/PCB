@@ -3367,7 +3367,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     W, w = weights(P, B, capacity or lock is not None)
     if lock is not None:
         W = 0.0
-        w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target")})
+        w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target", "channel", "edge_site", "corridor") if k in P.cost})
     # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
     # fixed) also weighs the corridors' room, far below one low-priority ball out. Round 1 had it in every low-priority count:
     # the count stopped at its time limit with 47 of 253 (K283)
