@@ -338,6 +338,27 @@ def records(root, d, folder, bad):
         code, U = "found by the worker only: " + str(e).strip().splitlines()[-1], None
     if U is not None or 'B._pre_parts["low"]' not in str(code) or 'rec["no_via"]' not in str(code) or os.path.exists(os.path.join(o, assign.LIVE)):
         bad.append("record: %s, the worker started: %s" % (code, os.path.exists(os.path.join(o, assign.LIVE))))
+    # the same key when the code only asks for it with .get: listed, not refused
+    look = stages.shapes()
+    stages._shapes = look[:2] + (look[2] - {"low"},)
+    try:
+        head, say = stages.check(rewrite(folder, "level3", os.path.join(root, "s_get"), drop(gone[0])), "", "U1", "paths",
+                                 *(lambda P: (P, P.bgas["U1"]))(data.load(d)), stages.load(stages.path_of(folder, "U1", "level3"))[0]["run"])
+        if len(say) != 1 or 'B._pre_parts["low"]' not in say[0]:
+            bad.append("record asked for with .get: %s" % say)
+    except data.FanError as e:
+        bad.append("record asked for with .get: refused: %s" % e)
+    finally:
+        stages._shapes = look
+    # not empty: what is compared in the states of a whole run, and nothing missing there
+    seen = {}
+    for st in stages.STAGES:
+        got = stages.lacking(stages.load(stages.path_of(folder, "U1", st))[1])
+        seen[st] = got[2]
+        if got[0] or got[1]:
+            bad.append("records of the state after %s: said to lack %s" % (st, got[:2]))
+    if not all({"B._pre_parts", "rec"} <= set(seen[st]) for st in stages.STAGES[1:]):
+        bad.append("records compared: %s" % seen)
 
 
 def crash(root, d, bad):
