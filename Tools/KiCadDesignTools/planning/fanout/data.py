@@ -3753,7 +3753,7 @@ def caps_values(P):
 # as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
 # others end at node 1). Round 3 (issue 243's three levels): level 1's solves are classes of their own ("l1." and the
 # class, data.CLS_PREFIX); level 1's solve with the costs (56636 variables, about 415 s in the root on the RK3568 copy) went
-# with issue 299: "lock", without the single signals' lengths, is proven there in 10 s. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
+# with issue 299: "lock", the count as rows and only the signals priced, is proven there in 17 s. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
 # root either, and no other class showed the problem (each class's models are of one size or branch alike)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,

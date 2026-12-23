@@ -234,7 +234,7 @@ holds every high-priority ball by `fixed`. The product's `levels` per level: bal
 at their limit, the largest model.
 Issue 299, what is frozen after level 1: what cannot trade places with another track (`lockable`). Two single tracks that
 cross in a plan trade tails behind the crossing (product.embed); a pair's two tracks and a must signal's k cannot. Level
-1's second solve (`assign`'s `lock`, after its count) prices them and every signal's via; `_freeze` lays level 1 as the product will and
+1's second solve (`assign`'s `lock`, after its count) prices the signals alone; `_freeze` lays level 1 as the product will and
 keeps their sites, layers and points. Every later model that has flows (`assign`, the paths step's `_route_layer`) has
 their tracks as one more flow key per layer whose variables are constants (`_flows`, FZ_KEY), so each row built from flows
 holds them by itself; what no row holds has one of its own: no other track changes sides of one (`_sides`), none on a
@@ -834,7 +834,6 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         for n, c in sorted(fz["start"].items()):
             src[FZ_KEY, n].append((M.var(lb=float(c), ub=float(c)), 1.0))
     held = lambda c: M.var(lb=float(c), ub=float(c))
-    free = lambda k: bool(w.get("only")) and k not in weight      # (issue 299, `lock`: a single track's length has no price)
     f, sink = {k: {} for k in classes}, {k: {} for k in classes}
     bal = collections.defaultdict(list)
     arrive = collections.defaultdict(list)
@@ -854,11 +853,10 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
         for k in classes:
             wt = float(weight.get(k, 1))
             ik = k in integer
-            c_ = 0.0 if free(k) else w["length"] * ln * wt
             if k == FZ_KEY:
                 f1, f2 = held(fz["use"].get((a, b), 0)), held(fz["use"].get((b, a), 0))
             else:
-                f1, f2 = M.var(ub=cap0, gain=-c_, integer=ik), M.var(ub=cap0, gain=-c_, integer=ik)
+                f1, f2 = M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik), M.var(ub=cap0, gain=-w["length"] * ln * wt, integer=ik)
             f[k][a, b] = (f1, f2)
             both += [(f1, wt), (f2, wt)]
             bal[k, a] += [(f1, -1.0), (f2, 1.0)]
@@ -880,7 +878,7 @@ def _flows(M, B, layer, classes, src, cap_terms, w, fixed_via=None, specs=None, 
                     bal[k, n].append((sink[k][n], -1.0))
             elif sides and any(s in c["sides"] for s in sides) and n not in rims:
                 d = math.hypot(*(p - q for p, q in zip(B.node_xy(layer, n), c["target"]))) if c["target"] else 0.0
-                sink[k][n] = M.var(ub=INF, gain=0.0 if free(k) else -w["target"] * d)
+                sink[k][n] = M.var(ub=INF, gain=-w["target"] * d)
                 bal[k, n].append((sink[k][n], -1.0))
             for v, kk in src.get((k, n), []):
                 bal[k, n].append((v, kk))
@@ -3335,9 +3333,6 @@ def _place_caps(M, P, B, C, banned, a, u, ap, wv=None, tv=None, ow=None):
     return cv, held
 
 
-LOCK_GAP = 0.5        # issue 299: level 1's second solve stops within this part of [cost] split of its bound
-
-
 def lockable(B, balls):
     """Issue 299: the balls of `balls` whose tracks cannot trade places with another behind a crossing (product.embed), so
     that level 1 locks them: both balls of a pair that can leave as a unit, and the must signals (data.sig_unit)."""
@@ -3361,15 +3356,15 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     supply keeps its via site, layer and path: its nodes and join strips are closed to every other track.
     step (issue 245): added to the solve class ("least.square", "low.check"). presolve (issue 299): False for a second
     look at an "infeasible" (_second).
-    lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again; priced
-    are a pair that is no unit, every signal's via and the length of what level 1 locks (`lockable`). A single signal's
-    length is not (its track is laid again in the end; with every price the solve took 36 min on the RK3568 SoC, not 10 s),
-    its via is: level 2 holds its layer.
+    lock (issue 299, level 1's second solve): the balls its count brought out: each of them out again, as rows; priced
+    are the signals alone (a pair that is no unit, the vias and lengths), nothing of the supply vias (decided again) and no
+    ball: with those two the solve took 36 min on the RK3568 SoC, not 17 s. The single signals' lengths belong to it: without
+    them a pair took the straight way and left the ball beside it a detour (DRAM A: two parts fewer).
     -> raw assignment {ball: {"site": .., "layer": ..}} or None, info (with "ties": [[ball, ball]] chosen)."""
     W, w = weights(P, B, capacity or lock is not None)
     if lock is not None:
         W = 0.0
-        w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target")}, only=True)
+        w.update({k: P.cost[k] for k in ("split", "pair_line", "via", "length", "target")})
     # issue 226: the low-priority room solve (low_batch(): a neighbourhood of the counted low-priority balls, the others
     # fixed) also weighs the corridors' room, far below one low-priority ball out. Round 1 had it in every low-priority count:
     # the count stopped at its time limit with 47 of 253 (K283)
@@ -4040,7 +4035,7 @@ def assign(P, B, share, placed, limit, capacity, plan=None, fixed=None, least=No
     if ph_room:                                              # issue 226: the room itself (whole tracks), the count above it
         gap = 0.5
     if lock is not None:                                     # issue 299: no pair more could be a unit
-        gap = LOCK_GAP * w["split"]
+        gap = 0.5 * w["split"]
     if fixed is not None and fixed.get("zero"):              # issue 251: a question of feasibility (no objective)
         M.obj = [0.0] * len(M.obj)
     if fixed is not None and fixed.get("lanes_only") and LI:   # issue 252: level 3's batch 1 with the count's number
@@ -5287,8 +5282,6 @@ def _solve_level1(P, B, share_mode, limit, capacity, lows, one, two, is_out):
         t1, i1 = time.time(), len(SOLVES)                    # issue 243: level 1, then level 2 with it fixed
         raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)
         paths1 = _freeze(P, B, raw1, rec1, one)              # issue 299: what cannot trade places, laid and frozen
-        if B._frozen and paths1["lost"]:                     # the others chosen before the pairs were laid, and one has no way
-            raw1, rec1 = _level_one(P, B, share_mode, limit, capacity)      # beside them: chosen again, round them
         fzb = (B._frozen or {"balls": ()})["balls"]
         B._fix1 = {n: raw1.get(n) for n in one if n not in fzb}      # the others: the layer held, any of its sites
         levels = {"1": dict({"balls": len(one), "out": sum(1 for n in one if is_out(raw1, n)),
