@@ -5225,6 +5225,7 @@ def _solve_bga(P, B, share_mode, limit, capacity):
     first = stages.first(B)                                       # issue 310: the first stage solved ("level1": all)
     B._frozen = None                                              # issue 299: level 1's pairs and must signals, laid (_freeze)
     B._fix1 = None                                                # issue 243: its other balls, for level 2
+    B._laid = None                                                # issue 299: all of its signals as its paths laid them
     del CHECKS[:]
     CHECK_MOST[0] = 0.0
     lows = [b for b in B.balls.values() if b.kind == "low"]
@@ -5401,8 +5402,9 @@ def _freeze(P, B, raw1, rec1, one):
     lock -= {n for c in cross_all if c <= lock for n in c}   # (two of them cross: the paths' time ran out; they stay free)
     funits = {L: {p_: dict(u_, flow="frozen:" + p_) for p_, u_ in un.items() if set(u_["pair"]) <= lock} for L, un in units.items()}
     lock &= {n for un in funits.values() for u_ in un.values() for n in u_["pair"]} | {n for n in lock if data.sig_unit(B.balls[n])}
-    fb = {n: {"site": tuple(raw[n]["site"]) if raw[n].get("site") is not None else None, "layer": raw[n]["layer"], "nodes": laid[n],
-              "k": int(B.balls[n].unit) if data.sig_unit(B.balls[n]) else 1} for n in lock}
+    balls = lambda ns: {n: {"site": tuple(raw[n]["site"]) if raw[n].get("site") is not None else None, "layer": raw[n]["layer"],
+                            "nodes": laid[n], "k": int(B.balls[n].unit) if data.sig_unit(B.balls[n]) else 1} for n in ns}
+    fb = balls(lock)
     name = lambda ns: ", ".join("%s (%s)" % (n, B.balls[n].net) for n in sorted(ns, key=lambda n: (len(n), n))) or "none"
     left = sorted(set(lost) & set(one))
     rec = {"units": sum(len(un) for un in funits.values()), "must": sum(1 for r in fb.values() if r["k"] > 1), "free": sorted(can - lock),
@@ -5410,16 +5412,23 @@ def _freeze(P, B, raw1, rec1, one):
     _say("level 1's paths: %d pairs and %d must signals locked; lockable but not locked (split, crossing or without a way): %s; without a way "
          "beside them: %s" % (rec["units"], rec["must"], name(can - lock), name(left)))
     if fb:
-        _frozen_of(P, B, fb, funits, side_of, vias_all)
+        B._frozen = _frozen_of(B, fb, funits, side_of, vias_all)
+        # the paths step's model of each layer with the frozen tracks alone, round the vias they were laid with: what does
+        # not hold here cannot hold after level 3 either, hours later (the RK3568 SoC: found after 214 minutes, there after 38)
+        for L in sorted(B._frozen["flow"]):
+            clash = _route_layer(P, B, L, [], vias_all, dict(P.cost), [], check=True)
+            if clash:
+                _handed(B, clash, None, "the paths step's model of %s, with level 1's locked tracks alone," % L)
         bad = ["%s at %s on %s" % (name(through[L, q]), list(q), L) for L, qs in sorted(route.jams.items()) for q in sorted(qs) if through[L, q] <= lock]
         if bad:                                              # final: nothing after it can mend it
             _say("level 1's paths: cells of locked tracks alone that cannot be drawn: %s" % "; ".join(bad))
+    # the single signals' tracks with them, for the first placing model with the parts alone (B._laid)
+    B._laid = _frozen_of(B, balls([n for n in one if n in laid and B.balls[n].kind == "signal"]), funits, side_of, vias_all)
     return dict(rec, seconds=round(time.time() - t0, 1))
 
 
-def _frozen_of(P, B, fb, funits, side_of, vias_all):
-    """_freeze's record B._frozen of the frozen balls fb ("balls") and pairs funits ("units"), laid round the vias
-    vias_all; each layer's path model is checked with it."""
+def _frozen_of(B, fb, funits, side_of, vias_all):
+    """_freeze's record (B._frozen) of the balls fb ("balls") and pairs funits ("units"), laid round the vias vias_all."""
     key = lambda a, c: (min(a, c), max(a, c))
     load = collections.defaultdict(collections.Counter)
     who = collections.defaultdict(lambda: collections.defaultdict(list))
@@ -5488,16 +5497,10 @@ def _frozen_of(P, B, fb, funits, side_of, vias_all):
     for L, un in funits.items():
         for u_ in un.values():
             lone[L] |= {tuple(q) for way in u_["ways"].values() for q in way}
-    B._frozen = {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
+    return {"balls": fb, "flow": {L: {k: dict(c) for k, c in d.items()} for L, d in flow.items()},
                  "load": {L: dict(c) for L, c in load.items()}, "who": {L: dict(c) for L, c in who.items()},
                  "pad_nodes": set(nodes.get(B.pad_layer, ())), "lone": dict(lone), "vias": fv, "closed": (closed | bend) - set(fv),
                  "bend": bend, "units": funits, "side": {n: sd for n, sd in side_of.items() if n in fb}}
-    # the paths step's model of each layer with the frozen tracks alone, round the vias they were laid with: what does not
-    # hold here cannot hold after level 3 either, hours later (the RK3568 SoC: found after 214 minutes, there after 38)
-    for L in sorted(flow):
-        clash = _route_layer(P, B, L, [], vias_all, dict(P.cost), [], check=True)
-        if clash:
-            _handed(B, clash, None, "the paths step's model of %s, with level 1's locked tracks alone," % L)
 
 
 def _bones(B, *owned):
