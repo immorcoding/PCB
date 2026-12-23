@@ -464,9 +464,10 @@ def tails(root, bad):
     from Tools.KiCadDesignTools.planning.fanout import product
     P, B, at = load(root, "tails", "A - - - - -\nB - S1 - S2 -\nC - - - - -\n", HEAD % ("", '["L4"]') + 'sides = ["N"]\n')
     s1, s2, L = at["S1"], at["S2"], "L4"
+    at_ = lambda p: [tuple(q) for q in p]
     paths = {s1: [(1, 1), (2, 1), (2, 0), (3, 0), (3, -1)], s2: [(3, 1), (2, 1), (2, 0), (1, 0), (1, -1)]}
     sites = {s1: (1, 1), s2: (4, 1)}
-    strips = lambda ps: collections.Counter((min(a, b), max(a, b)) for p in ps.values() for a, b in zip(p, p[1:]))
+    strips = lambda ps: collections.Counter((min(a, b), max(a, b)) for p in ps.values() for a, b in zip(at_(p), at_(p)[1:]))
     got, _, _, cross = product.embed(B, L, paths, sites)
     held = product.embed(B, L, paths, sites, keep={s1, s2})[3]
     if cross or strips(got) != strips(paths) or [tuple(got[n][-1]) for n in (s1, s2)] != [(1, -1), (3, -1)]:

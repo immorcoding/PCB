@@ -148,6 +148,9 @@ net = "VX"
 rect = [-3.0, -0.975, 3.0, -0.975]
 [[bga.U1.reserve]]
 net = "VX"
+rect = [-3.0, -0.325, 3.0, -0.325]
+[[bga.U1.reserve]]
+net = "VX"
 rect = [-3.0, 0.975, 3.0, 0.975]
 [[pin]]
 bga = "U1"
