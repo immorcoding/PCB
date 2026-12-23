@@ -519,7 +519,7 @@ def moves(root, bad):
         n, sx, moved = len(out["caps"]["placed"]), out["balls"]["C3"], out["levels"]["2"].get("level1_moved")
         if n != 1 or sx.get("site") != [2, 3] or sx.get("layer") != "L4" or "C3" not in (moved or ()):
             bad.append("a single signal's via on the site a part needs%s: %d part, SX %s, moved %s" % (" (a pair locked)" if pair else "", n, sx, moved))
-        rel = (out["caps"]["rounds"][0]["place"] or {}).get("released") or {}
+        rel = ((out["caps"]["rounds"][0]["place"] or {}).get("released") or [{}])[0]
         if pair and (rel.get("free") != ["C3"] or rel.get("placed") != [0, 1] or not rel.get("kept") or sorted(out["frozen"]["balls"]) != ["A1", "A2"]):
             bad.append("released %s, frozen %s: want C3 alone, 0 -> 1 part, kept; A1 and A2 frozen" % (rel, sorted(out.get("frozen", {}).get("balls", ()))))
     return "SX's via from (2, 2) to %s, the part stands; with a pair locked SX alone is released for it" % sx.get("site")

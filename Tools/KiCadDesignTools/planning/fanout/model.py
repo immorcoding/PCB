@@ -5535,16 +5535,40 @@ def _round_laid(B, C=None):
 
 
 def _released(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, first, is_out, lanes0):
-    """Issue 299: the first placing model again for the parts it left without a place (first: its placed, pinfo), the single
-    signals in the way of their candidates (C.frozen_by) no longer obstacles; the other single signals still are. Kept
-    when it places more parts and the count, with only the locked tracks, leaves no ball. lanes0: the lanes before the first (as choices). -> (placed, pinfo), the
-    record."""
-    chosen = first[1].get("caps", []) if "objective" in first[1] else []
-    n_of = collections.Counter(C.cands[k]["type"] for k in chosen)
-    short = [t for t, T in enumerate(C.types) if n_of[t] < len(T["refs"])]
-    free = {n for t in short for n in C.frozen_by.get(t, ())} - set((B._frozen or {"balls": ()})["balls"])
-    if not short or not free:
-        return first, None
+    """Issue 299: the first placing model again for the parts it left without a place (first: its placed, pinfo), single
+    signals in the way of their candidates (C.frozen_by) no longer obstacles, as few as may do: the one that alone blocks
+    the most of them, then all that alone block one, then all in the way of any (RELEASE_TRIES without a gain); the others
+    still are. Kept when it places more parts and the count, with only the locked tracks, leaves no ball. lanes0: the
+    lanes before the first (as choices). -> (placed, pinfo), [a record per try]."""
+    recs, fzb, had, tries = [], set((B._frozen or {"balls": ()})["balls"]), frozenset(), 0
+    while tries < RELEASE_TRIES:
+        chosen = first[1].get("caps", []) if "objective" in first[1] else []
+        n_of = collections.Counter(C.cands[k]["type"] for k in chosen)
+        short = [t for t, T in enumerate(C.types) if n_of[t] < len(T["refs"])]
+        ways = collections.Counter()                         # the single signals in the way of one candidate -> candidates
+        for t in short:
+            for s, n in C.frozen_by.get(t, {}).items():
+                if not s & fzb and s - had:
+                    ways[s - had] += n
+        if not ways:
+            break
+        few = [s for s in ways if len(s) == min(map(len, ways))]
+        done = {frozenset(r["free"]) for r in recs}
+        free = next((s | had for s in (min(few, key=lambda s: (-ways[s], sorted(s))), frozenset().union(*few), frozenset().union(*ways))
+                     if s | had not in done), None)
+        if free is None:
+            break
+        first, rec = _release(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, first, is_out, lanes0, chosen, short, free)
+        recs.append(rec)
+        had, tries = (free, 0) if rec.get("kept") else (had, tries + 1)
+    return first, recs
+
+
+RELEASE_TRIES = 3
+
+
+def _release(P, B, share, limit, t_cap, C, placed0, pinfo0, base, base_raw, banned, first, is_out, lanes0, chosen, short, free):
+    """One step of _released: the single signals `free` no obstacles for the parts `short`. -> as _released, one record."""
     L, post = B._laid, _lane_snap(B)
     objs = {k: getattr(B, k, None) for k in ("_small", "_lane_record")}      # (others hold these two: changed in place)
     _lane_put(B, lanes0, objs)
@@ -6359,7 +6383,9 @@ def cap_result(P, B, C, rec, raw):
             cw = C.why.get(by_ref.get(d["ref"])) or {}
             n_fz = {k: cw[k] for k in fz_why if cw.get(k)}
             if n_fz:
-                by = (getattr(C, "frozen_by", None) or {}).get(by_ref.get(d["ref"])) or {}
+                by = collections.Counter()
+                for ns_, n_ in ((getattr(C, "frozen_by", None) or {}).get(by_ref.get(d["ref"])) or {}).items():
+                    by.update({x: n_ for x in ns_})
                 d["frozen"] = n_fz
                 d["frozen_by"] = dict(sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))     # {ball: the positions it closes}
                 d["text"] += " (positions left out for the frozen tracks: %s; in the way: %s)" % (

@@ -767,7 +767,7 @@ def build(P, B):
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
     C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
     C.edges = edges
-    C.frozen_by = collections.defaultdict(collections.Counter)      # issue 299: {part type: {frozen ball: candidates in its way}}
+    C.frozen_by = collections.defaultdict(collections.Counter)      # issue 299: {part type: {the frozen balls in a candidate's way: such candidates}}
     C.frozen_strips = frozen_strips(C, B)
     fixed = set()
     for f in B.cap_fixed:
@@ -1087,7 +1087,7 @@ def build(P, B):
                 fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen tracks, before pruning
                 if fz_:
                     why[fz_[0]] += 1
-                    C.frozen_by[t_i].update(fz_[1])
+                    C.frozen_by[t_i][frozenset(fz_[1])] += 1
                     continue
                 tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
                 if tch:
@@ -1334,7 +1334,7 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
         fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen tracks, before cands_max
         if fz_:
             why[fz_[0]] += 1
-            C.frozen_by[t_i].update(fz_[1])
+            C.frozen_by[t_i][frozenset(fz_[1])] += 1
             return False
         tch = _touch(rec, T, site_xy, via_r)
         if tch:
