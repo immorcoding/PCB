@@ -615,7 +615,10 @@ those, the project file, `fan_plan.toml` with `[solve] plan = "file"`, geometry 
 draw and drc, the project file by drc's `make_project`) are recorded for that sub-step and the ones before it, so a
 second run redoes nothing and never the solve; a run broken off while it wrote (`writing` in the record) has that write
 taken as its own. A verdict (plan 1, assign 1 / 3, geometry 1, check 1, drc 1 = a hard DRC type) lets the later
-sub-steps run, saying so; a sub-step that does not run through stops those that need its product. Products where they
+sub-steps run, saying so; a sub-step that does not run through stops those that need its product. A crash of assign has
+its own exit code, 4 (issue 318; before, python's 1, taken for "solved, something is left"): no later sub-step runs, the
+step says `assign crashed (exit 4): no product made, ...` and prints no numbers, the earlier product and its record in
+`state.json` stay as they were; assign exiting 0 / 1 / 3 without having written its product counts as one. Products where they
 were (beside `fan.toml`, `core/` too; the assign's progress log stays there); logs (`dump.log`, `plan.log`,
 `assign.log`, `geometry.log`, `draw.log`; `assign.progress.log` written while assign's worker runs, issue 301), `drc.json`, `fanout_check.txt` / `.json`, `summary.json`, `state.json` under
 `out/fanout/`. The last lines: one per BGA (`U1: balls 20 / 20 out (high 17 / 17, low 3 / 3), pairs 0 / 0, back-side
@@ -662,7 +665,9 @@ found by comparing, not a list: an attribute a step sets on the BGA, a ball, the
 in it by itself; objects of the program are stored by their place in the data, and one that is neither that nor plain data
 is refused by name when saving (the solve goes on; `NOTE ... was not saved` at the end). At the start what changed since
 is listed (every key old -> new, the source files); refused (exit 2) are a missing or damaged file, a changed ball, site,
-layer, pitch, via / hole / clearance / track value or `--capacity`, a step's variable the state lacks, from `level3` on
+layer, pitch, via / hole / clearance / track value or `--capacity`, a step's variable the state lacks, a record of the state
+without a key the present code gives it and reads (issue 318: `B._x["key"]` named, before the worker starts; what is
+compared and what not: `stages.py`), from `level3` on
 other candidates for the parts than the state's (a `[caps]` key that changes them: start at `level2`), and an attribute
 the start code (the top of `model._solve_bga`) sets and the state's code did not know: `--accept B._name` takes its start
 value (new code: give an attribute that only a later stage uses its start value in that stage). A run made so saves its
@@ -710,7 +715,7 @@ No tool keeps a board value of its own (issue 72): a tool that takes only a boar
 | (driver) | `build ... fanout` | `-m ...build <board dir> fanout [--only SUB \| --from SUB] [--upto SUB] [--force] [--bga U2,U3] [--dry-run] [--no-wait]` or `fanout --from STAGE [--state resumed] [--accept NAMES] [--bga U1] [--upto SUB]` (any Python >= 3.11; `--bga`: issue 291; a stage: issue 310) | the BGA fan-out stage on a board without route groups (issue 276, PROC-22): `bga_dump`, `fanout.plan` (with a `[[bga.<ref>.supply]]`), `fanout.assign`, `fanout.geometry`, `fanout.draw --check` (after the fills dropped and the `fanout` copper stripped), refill + save + DRC, `fanout.check`, each only when out of date (inputs newer and changed, `out/fanout/state.json`; "up to date" and why); one line per BGA and a DRC / check line last; exit 0 only when every sub-step holds; queues, no stop on another kicad-cli (text above "Since 2026-12-20"); `--bga` passes on to assign, the partial solve recorded in `state.json` (issue 291) | PROC-22, RTE-13 | `tests/build_fanout`, `tests/fanout_keep` | K362, K366, K370 |
 | core | `paths` | (library) | KiCad, Edge and repository paths (`KICAD_BIN`) | | | |
 | core | `config` | `-m ...core.config <board dir>` | read and check `board.toml` (layer roles -> L1..Ln, KiCad names), the board's data files and modules; the core block (issue 71): `[core] origin` checked (translation only), `cfg.core`, `data_path`, `frame`, `placement`, `rule_area_decls`, `length_groups` | | `tests/core_block` | K27, K79 |
-| core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant; another holder: queue up to `WAIT` s, `PCB_HEAVY_WAIT`, saying who holds it, then exit `BUSY` = 75), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); KiCad lock files | PROC-6, RUL-4 | `tests/heavy`, `tests/lock_wait` | K2, K30, K72 |
+| core | `heavy` | (library) | every kicad-cli / KiCad-python launch: below-normal priority on four cores, one at a time (machine-wide lock, re-entrant; another holder: queue up to `WAIT` s, `PCB_HEAVY_WAIT`, saying who holds it, then exit `BUSY` = 75), a pause between them, exit codes checked (`run`, `kicad_cli`, `kicad_py`); a stop (timeout, exception, interrupt, the caller killed) ends the command's whole process tree before the slot is free, nothing outside it (issue 317); KiCad lock files | PROC-6, RUL-4 | `tests/heavy`, `tests/lock_wait` | K2, K30, K72 |
 | core | `stackup` | (library) | a fab stackup from `data/stackups/<name>.toml` (`[board] stackup`): thickness, via heights, the fab calculator's parameters (`[impedance]`) | | `tests/planning`, `tests/impedance` | K15 |
 | core | `netlength` | (library) | the length convention (spec #64 J): a net's or a path's length as KiCad's DRC measures it (track, via heights by the layers joined, pad-to-die, a bend inside a pad or a track end inside a via folded); one function for `busroute.routes.lengths`, `planning.measure` / `plan`, `rules.len_rules` (`Board.net_length`); arcs about KiCad's own snapped centre when the board origin is given (`kicad_arc_centre`, K65); `layer_distance` for `stackup` and `Board.via_height` | RTE-19, RTE-2 | `tests/len_rules`, `tests/pair_check` | K15, K53, K65 |
 | core | `uuids` | (library) | deterministic uuids (uuid5 of a stable key) for what the board writers add: the same build gives the same board file | PROC-13 | `tests/uuids` | |
@@ -843,7 +848,7 @@ and the peer order record derived again: the kept BGA's text byte-identical, the
 but for the times; five refusals; a product without fingerprints kept with a note; about 1.5 minutes); `fanout_stages`
 (issue 310: an array with lanes, parts, a low-priority ball and windows, and the neck guard's: a whole run, then `--from`
 each stage: the same product; a run stopped in the paths step goes on from level 3's state; an attribute nobody lists carried over, an object that is no plain data refused by name;
-changed keys listed, changed balls, layers and rules refused, seven broken files refused; about 4 minutes); `area_values` (each rule area's own
+changed keys listed, changed balls, layers and rules refused, seven broken files refused, a record without a key refused by name, a crashed worker's exit code; about 4 minutes); `area_values` (each rule area's own
 in-area values, issue 130: fixture `three_areas_6layer/`, three areas in three groups (the template's; track 0.09 to
 0.1016; track 0.1016, via 0.4 / 0.2, clearance 0.127); make_project's groups and the bytes without values, the
 reader's per-area values, a stale rule file, busroute's per-area widths / vias / clearances, the rule fixture with the

@@ -19,6 +19,9 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                               an exit code outside `ok` (ok=None: any code), a timeout, or an expected output file
                               (outputs=[...], removed before the run) missing afterwards. Without check the caller
                               reads returncode (TIMED_OUT = 124 after a timeout) and .missing
+                            - a stop (timeout, exception, interrupt, this process killed) ends the command's whole
+                              process tree, solver workers too, before the slot is given back; the output read so far
+                              is kept (issue 317, class _Tree). A command that ends by itself: nothing is ended
     kicad_cli(*args)        run([KICAD_CLI, *args]) with check=True: kicad-cli exits 0 when it ran, whatever DRC / ERC
                             found (violations give a non-zero code only with --exit-code-violations, then 5 is
                             accepted too)
@@ -42,7 +45,8 @@ the tool was started: by the driver, by regress, by hand, or by another tool.
                             so nothing may write the board or the project file
     running(names)          the processes of those names that are running now (tasklist), e.g. a stray kicad-cli.exe
 
-Windows only for the priority and the affinity (ctypes, kernel32); elsewhere low_priority() only lowers the nice value.
+Windows only for the priority, the affinity and the job object of a command's tree (ctypes, kernel32); elsewhere
+low_priority() only lowers the nice value, and a stop ends the command's process group (not that of a run() inside it).
 """
 import json, os, subprocess, sys, tempfile, threading, time, uuid
 
@@ -65,6 +69,7 @@ WAIT = 3600.0         # seconds HeavyLock and run() wait for another holder of t
 TELL = 60.0           # seconds between the lines that say who holds the lock while waiting
 POLL = 2.0            # seconds between two looks at the lock file
 WATCH = 2.0           # seconds between two looks of a holder at its own lock file (issue 313)
+ENDING = 5.0          # seconds a stopped command's processes get to be gone before the slot is given back (issue 317)
 STALE = 5.0           # seconds: a lock file without a readable holder is stale when it is older (issue 313; a holder
                       # writes its content right after it creates the file)
 BUSY = 75             # exit code: no lock within the wait (EX_TEMPFAIL: nothing ran, try again)
@@ -419,6 +424,112 @@ def _ended(t0):
         pass
 
 
+# ---------------------------------------------------------------------------------------------------- a command's processes
+def _job_api():
+    """kernel32 with the job object calls, ntdll, and the two structures they fill."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Basic(ctypes.Structure):                                 # JOBOBJECT_BASIC_LIMIT_INFORMATION
+        _fields_ = [("PerProcessUserTimeLimit", w.LARGE_INTEGER), ("PerJobUserTimeLimit", w.LARGE_INTEGER),
+                    ("LimitFlags", w.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", w.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", w.DWORD), ("SchedulingClass", w.DWORD)]
+
+    class Limits(ctypes.Structure):                                # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("Basic", Basic), ("IoInfo", ctypes.c_ulonglong * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    class Count(ctypes.Structure):                                 # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [("Times", w.LARGE_INTEGER * 4), ("TotalPageFaultCount", w.DWORD), ("TotalProcesses", w.DWORD),
+                    ("ActiveProcesses", w.DWORD), ("TotalTerminatedProcesses", w.DWORD)]
+    k = _kernel32()
+    k.CreateJobObjectW.restype = w.HANDLE
+    k.CreateJobObjectW.argtypes = [ctypes.c_void_p, w.LPCWSTR]
+    k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+    k.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
+    k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    k.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
+    n = ctypes.WinDLL("ntdll")
+    n.NtResumeProcess.argtypes = [w.HANDLE]
+    n.NtResumeProcess.restype = ctypes.c_long
+    return k, n, Limits, Count
+
+
+class _Tree:
+    """The processes of one command, to be ended together (issue 317): a solver worker that lived on after the timeout
+    computed without a slot and held the output pipe open.
+
+    Windows: a job object of its own, nested in the caller's when there is one (a run() inside a run()), with
+    kill-on-close: this process killed, the last handle closes and the tree goes too. The command is created suspended
+    (`flags`) and starts running only once it is in the job (`take`), so every process it starts is in it as well.
+    Elsewhere: the command's process group."""
+
+    def __init__(self):
+        self.job, self.flags, self.stopped = None, 0, False
+        if os.name != "nt":
+            return
+        self.k, self.n, self.Limits, self.Count = _job_api()
+        self.flags = 0x4                                           # CREATE_SUSPENDED
+        self.job = self.k.CreateJobObjectW(None, None)             # the handle is not inherited
+        if self.job and not self._on_close(0x2000):                # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            self._close()
+
+    def _on_close(self, flag):
+        import ctypes
+        x = self.Limits()
+        x.Basic.LimitFlags = flag
+        return self.k.SetInformationJobObject(self.job, 9, ctypes.byref(x), ctypes.sizeof(x))
+
+    def _close(self):
+        self.k.CloseHandle(self.job)
+        self.job = None
+
+    def take(self, p):
+        """The command just created: into the job, then let run."""
+        if os.name != "nt":
+            return
+        import ctypes
+        h = int(p._handle)
+        if self.job and not self.k.AssignProcessToJobObject(self.job, h):
+            self._close()
+        if not self.job:                                           # it runs all the same, as before issue 317
+            print("no job object for pid %d (error %d): a stop would end this process only, not its children"
+                  % (p.pid, ctypes.get_last_error()), file=sys.stderr, flush=True)
+        if self.n.NtResumeProcess(h) < 0:
+            raise HeavyError("pid %d could not be started (it was created suspended)" % p.pid)
+
+    def end(self, p):
+        """A stop: the whole tree; back when it is gone (ENDING seconds at most)."""
+        self.stopped = True
+        if os.name != "nt":
+            import signal
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            return
+        if not self.job:
+            return p.kill()
+        import ctypes
+        self.k.TerminateJobObject(self.job, 1)
+        c, t = self.Count(), time.time()
+        while self.k.QueryInformationJobObject(self.job, 1, ctypes.byref(c), ctypes.sizeof(c), None) and c.ActiveProcesses:
+            if time.time() - t > ENDING:
+                print("%d processes of the stopped command (pid %d) are still ending" % (c.ActiveProcesses, p.pid),
+                      file=sys.stderr, flush=True)
+                break
+            time.sleep(0.01)
+
+    def let_go(self):
+        """The command is over. It ended by itself: what it left behind lives on; after a stop the close ends any rest."""
+        if self.job:
+            if not self.stopped:
+                self._on_close(0)
+            self._close()
+
+
 # ---------------------------------------------------------------------------------------------------- run
 def decode(data):
     """A child's output bytes as text: UTF-8 (the Tools), else the console code page (kicad-cli's messages)."""
@@ -455,24 +566,30 @@ def run(argv, *, check=False, ok=(0,), outputs=(), env=None, cwd=None, timeout=N
             except Exception:
                 pass
         t0 = time.time()
-        p = subprocess.Popen(argv, stdin=DEVNULL if input is None else PIPE, stdout=stdout, stderr=stderr, cwd=cwd, env=e,
-                             creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0), text=text,
-                             encoding=encoding, errors=errors)
-        timed_out = False
+        tree, p, timed_out = _Tree(), None, False
         try:
+            p = subprocess.Popen(argv, stdin=DEVNULL if input is None else PIPE, stdout=stdout, stderr=stderr, cwd=cwd,
+                                 env=e, creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) | tree.flags,
+                                 text=text, encoding=encoding, errors=errors,
+                                 **({} if os.name == "nt" else {"process_group": 0}))
             _limit_child(p, cores)
+            tree.take(p)
             try:
                 out, err = p.communicate(input, timeout=timeout)
             except subprocess.TimeoutExpired:
-                p.kill()
-                out, err = p.communicate()
+                tree.end(p)
+                out, err = p.communicate()                        # what it had printed until then
                 timed_out = True
         except BaseException:
-            p.kill()
-            p.wait()
+            if p is not None:
+                tree.end(p)
+                p.kill()                                          # (not in the job yet: nothing else started)
+                p.wait()
             raise
         finally:
-            _ended(t0)
+            tree.let_go()
+            if p is not None:
+                _ended(t0)
     r = subprocess.CompletedProcess(argv, TIMED_OUT if timed_out else p.returncode, out, err)
     r.timed_out = timed_out
     r.missing = [f for f in outputs if not os.path.isfile(f)]

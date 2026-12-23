@@ -96,15 +96,17 @@ site, a layer, the pitch or a rule value changed since; every other change is li
 Exit code: 0 every signal ball out and every supply ball with a via (or within reach over ties); 1 something is left
 (a ball, a supply ball without a via, a [[plane]] or [[track]] net with fewer balls with a via of their own than its
 own_via / ratio asks, judged against the full number, issue 267; the product is written); 2 data the tool
-cannot work with; 3 the product failed its own check (a defect of the tool).
+cannot work with; 3 the product failed its own check (a defect of the tool); 4 it crashed, the worker or this process: no
+product made, an existing one is an earlier run's (issue 318; python's own code for that is 1, taken for a result).
 """
-import json, os, shutil, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile, traceback
 import time as _clock                                        # (run() has a parameter `time`)
 
 from Tools.KiCadDesignTools.core import heavy, paths
 from Tools.KiCadDesignTools.planning.fanout import data, fill, neck, product, stages
 from Tools.KiCadDesignTools.planning.fanout import progress as live_log
 
+CRASH = 4                              # issue 318: the exit code of a crash (build.FAN_CRASH the same)
 WORKER = "Tools.KiCadDesignTools.planning.fanout.model"
 
 
@@ -383,6 +385,11 @@ def main(argv):
     except data.FanError as e:
         print("fan.toml: %s" % e)
         return 2
+    except Exception:                                        # issue 318: the worker failed (run's RuntimeError), a defect here
+        traceback.print_exc()
+        sys.stderr.flush()
+        print("assign crashed: no product of this run (exit %d)" % CRASH)
+        return CRASH
     return code
 
 
