@@ -314,6 +314,7 @@ class Lp:
         st["calls"] += 1
         n_ = 0
         t_end = now(self.P) + LAZY_FACTOR * float(limit)    # all the rounds of one solve within this (245: nominal)
+        repair = getattr(self, "lazy_hold", None) is not None and step in REPAIR_STEPS      # issue 309
         while n_ < getattr(self, "lazy_rounds", LAZY_ROUNDS):    # (issue 232: [caps] rounds_max)
             rows = lazy(x)
             if not rows:
@@ -325,6 +326,11 @@ class Lp:
                     self.con(terms, -INF, 1.0)
             st["rows"] += len(rows)
             n_ += 1
+            if repair:
+                got = self._repair(x, info, seed, threads, abs_gap)
+                if got is not None:
+                    x, info = got
+                    break
             left = t_end - now(self.P)
             if getattr(self, "engine", None) is not None:    # issue 252: highspy's rounds start from the last point less
                 from Tools.KiCadDesignTools.planning.fanout import highs    # its clashes, a share of its nodes each
@@ -350,6 +356,47 @@ class Lp:
             if k and "objective" in info:
                 info = dict(info, objective=-float(np.dot(self.obj, x)))
         return x, info
+
+    def _repair(self, x, info, seed, threads, abs_gap):
+        """Issue 309: a solution step 2 refuses (its rows are in the model) repaired round the refused sets before the
+        whole model is solved again: everything as in it but the parts within REPAIR_MM of them, each distance in turn,
+        the vias and lanes free; no worse than it was (one part more asked: that row is the model's), settled again, a
+        set refused anew repaired the same way, at most REPAIR_SOLVES solves. -> (x, info with the whole model's status
+        and bound), or None. self.repairs: tried, ok, solves, seconds."""
+        st = self.__dict__.setdefault("repairs", {"tried": 0, "ok": 0, "solves": 0, "seconds": 0.0})
+        st["tried"] += 1
+        worth = lambda x_: float(np.dot(self.obj, x_))
+        was, cur, i, t0 = worth(x), x, 0, time.time()
+        keep = {k: getattr(self, k, None) for k in ("last_bound", "last_nodes", "engine")}
+        self.engine, out = None, None
+        for _ in range(REPAIR_SOLVES):
+            pins = self.lazy_hold(cur, REPAIR_MM[i])
+            old = {v: (self.lb[v], self.ub[v]) for v in pins}
+            for v, (lb, ub) in pins.items():
+                self.lb[v], self.ub[v] = lb, ub
+            try:
+                x2, _i = self._solve1(REPAIR_TIME, seed, threads, abs_gap, True, True, "repair")
+            finally:
+                for v, (lb, ub) in old.items():
+                    self.lb[v], self.ub[v] = lb, ub
+            st["solves"] += 1
+            if x2 is None or worth(x2) > was + 1e-6:
+                i += 1
+                if i == len(REPAIR_MM):
+                    break
+                continue
+            rows = self.lazy(x2)
+            if not rows:
+                out = x2
+                st["ok"] += 1
+                break
+            for terms, hi in rows:
+                self.con(terms, -INF, hi)
+            cur = x2
+        for k, v in keep.items():
+            setattr(self, k, v)
+        st["seconds"] = round(st["seconds"] + time.time() - t0, 1)
+        return None if out is None else (out, dict(info, objective=-worth(out), seconds=round(info["seconds"] + time.time() - t0, 1)))
 
     def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True, step=None):
         """hard (issue 186): in a child process killed at the limit plus HARD_GRACE: HiGHS does not hold its time
@@ -646,6 +693,10 @@ def _milp_child(args, q):
 
 
 LAZY_ROUNDS = 12        # issue 229: solves again with the clashes found added, at most, per solve
+REPAIR_STEPS = ("one_more", "count", "lns", "warm", "packed", "quick")      # issue 309 (Lp._repair): the solves that ask for parts
+REPAIR_MM = (1.0, 2.0, 3.0)   # ... the parts within so many mm of a refused set are freed, each distance in turn
+REPAIR_SOLVES = 8       # ... solves of one repair at most
+REPAIR_TIME = 20.0      # ... seconds of each
 LAZY_FACTOR = 2.0       # issue 229: ... all of them within this many times the solve's own limit
 VNEED_GAIN = 0.5        # issue 228: a ball that must leave by a via (_pad_crossers) out is worth this part of a ball more:
                         # it wins a tie with another ball for a site, never two balls
@@ -2432,6 +2483,13 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
             acc["max_rounds"] = max(acc["max_rounds"], st["max_rounds"])
             acc["cons_last"] = len(M.lo)
             info["lazy"] = dict(st)
+        rp = getattr(M, "repairs", None)
+        if rp is not None:                                   # issue 309
+            fb = caps.__dict__.get("feedback") or {}
+            _say("refused sets: %d of %d solutions repaired nearby, %d solves, %.0f s; %d rows in all now" % (
+                rp["ok"], rp["tried"], rp["solves"], rp["seconds"], len(getattr(caps, "_refused", ()))))
+            fb["repair tried"] += rp["tried"]
+            fb["repair ok"] += rp["ok"]
     else:
         _handed(B, check_held(M, B, {"via": [a, wv, ap, tv], "net": [u], "tie": [tx]}), None, "the placing model without parts")
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
