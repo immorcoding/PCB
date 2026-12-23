@@ -23,8 +23,9 @@ def main():
         out["level1"] = list(raw1[BALL]["site"])
         # (its midpoints too: a lane's own via on one is closed by the lane itself, model.lane_mids; not this case's question)
         shut = {tuple(s) for s in B_.balls[BALL].sites if len(s) == 2 or s[2]} - {tuple(r_["site"]) for n, r_ in raw1.items() if n != BALL and r_.get("site")}
-        B_._frozen["closed"] |= shut                         # (the placing model and the lanes read "closed", the models
-        B_._frozen["bend"] |= shut                           # with flows "bend")
+        for F in (B_._frozen, B_._laid):                     # (the placing model and the lanes read "closed", the models
+            F["closed"] |= shut                              # with flows "bend")
+            F["bend"] |= shut
         return r
 
     def assign_(P_, B_, share, placed, limit, capacity, plan=None, fixed=None, *a, **k):

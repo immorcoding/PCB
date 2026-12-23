@@ -1392,8 +1392,8 @@ def more_of(C, t_i):
     """Issue 299: type t_i's candidates made once more round the tracks frozen now (B._frozen; fewer than at the build), the
     new ones appended. -> how many."""
     T, n0 = C.types[t_i], len(C.cands)
-    key = lambda k: (C.cands[k]["theta"], tuple((C.cands[k].get("_grid") or C.cands[k])["centre"]), C.cands[k]["rail"]["site"],
-                     C.cands[k]["gnd"]["site"])
+    key = lambda k: (C.cands[k]["theta"], tuple((C.cands[k].get("_grid") or C.cands[k])["centre"]),
+                     tuple(C.cands[k]["rail"]["site"] or ()), tuple(C.cands[k]["gnd"]["site"] or ()))
     old = list(T["cands"])
     have = {key(k) for k in old}
     C.make(t_i, C.members[t_i], T, C.prune)
