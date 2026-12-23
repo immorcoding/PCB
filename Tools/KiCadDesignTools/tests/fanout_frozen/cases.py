@@ -1,5 +1,5 @@
 """The hand-made states of tests/fanout_frozen (issue 299, the review of PR #306): one rule each between level 1's frozen
-signals and a model after it, run in the solver's Python on tiny arrays. argv[1]: an empty folder. Prints one JSON line
+tracks (pairs, must signals) and a model after it, run in the solver's Python on tiny arrays. argv[1]: an empty folder. Prints one JSON line
 {case: {"said": text, "bad": [what is wrong]}}; check.py's docstring says what each case asks."""
 import collections, json, os, sys, types
 
@@ -24,7 +24,7 @@ def load(root, name, rows, text, board=syn.BOARD, wide=False):
     d = width.folder(root, name, rows, text, board=board) if wide else syn.folder(root, name, rows, text, {}, board)
     P = data.load(d)
     B = P.bgas["U1"]
-    B.cap_fix = B.cap_cands = B._small = B._frozen = None
+    B.cap_fix = B.cap_cands = B._small = B._frozen = B._fix1 = None
     B._cell_lim, B._via_need, B._path_ban = {}, set(), []
     B._lows = B._low_names = [b.name for b in B.balls.values() if b.kind == "low"]
     return P, B, {b.net: b.name for b in B.balls.values() if b.net}
@@ -38,7 +38,7 @@ def kinds(B, kind):
 def frozen(B, balls, **kw):
     """A frozen record by hand: balls {ball: (site, layer, nodes)}."""
     F = {"balls": {}, "flow": {}, "load": {}, "who": {}, "pad_nodes": set(), "lone": {}, "vias": {}, "closed": set(), "bend": set(),
-         "units": {}, "side": {}, "lost": [], "crossings": [], "crossed": [], "split_why": {}, "undrawn": [], "left": {}}
+         "units": {}, "side": {}}
     for n, (site, L, nodes) in balls.items():
         F["balls"][n] = {"site": site, "layer": L, "nodes": nodes, "k": 1}
         if site is not None:
@@ -68,11 +68,14 @@ def freeze(P, B, one):
 
 
 # ---------------------------------------------------------------------------------------------------- the cases
+MUST_X = '[[bga.U1.width]]\nnets = ["X"]\nwidth = 0.254\nmust = true\n'
+
+
 def must(root, bad):
     said = []
     for name, rows, want in (("one", "A Q1 Q2\nB X Q3\nC Q4 Q5\n", 4), ("two", "A Q1 Q2\nB X X\nC Q3 Q4\n", 2)):
         nets = [w for w in rows.split() if w.startswith("Q")]
-        P, B, at = load(root, "must_" + name, rows, HEAD % ("", '["L4"]') + '[[bga.U1.width]]\nnets = ["X"]\nwidth = 0.254\nmust = true\n' +
+        P, B, at = load(root, "must_" + name, rows, HEAD % ("", '["L4"]') + MUST_X +
                         group(["X", "Q*"], ["L4"], ["N"]) + low(*nets), wide=True)
         xs = [n for n, b in B.balls.items() if b.net == "X"]
         raw1 = freeze(P, B, xs)
@@ -101,7 +104,7 @@ def crossers(root, bad):
     got = model._pad_crossers(P, B, raw, [])
     if got != [at["Q1"]]:
         bad.append("inside a frozen pair's lone way: %s (want %s)" % (got, [at["Q1"]]))
-    # behind a frozen single track from rim to rim, its own side beyond it: the count before the parts itself has no way
+    # behind a frozen track from rim to rim (by hand), its own side beyond it: the count before the parts itself has no way
     # for it on the pad layer (the side rule; before it the count had one, and only the via need below found the ball)
     P, B, at = load(root, "behind", "A S1 - - - -\nB - - - - -\nC - - Q1 - -\nD - - - - -\n",
                     HEAD % ("", '["L1", "L4"]') + group(["Q1"], ["L1", "L4"], ["N"]) + low("Q1"))
@@ -132,17 +135,17 @@ def need(root, bad):
 
 
 def closed(root, bad):
-    P, B, at = load(root, "closed", "A - - - -\nB - S1 - -\nC - - - -\n", HEAD % ("", '["L4"]'))
-    s1 = at["S1"]
-    raw1 = freeze(P, B, [s1])
-    site = B._frozen["balls"][s1]["site"]
+    P, B, at = load(root, "closed", "A - - - -\nB - X - -\nC - - - -\n", HEAD % ("", '["L4"]') + MUST_X, wide=True)
+    x = at["X"]
+    raw1 = freeze(P, B, [x])
+    site = B._frozen["balls"][x]["site"]
     B.cap_fix = {"must": set(), "closed": {site: frozenset({"GND"})}, "layer": "L6", "blocked": set(), "over": {}, "by": {site: ["C7"]}}
     said = []
-    for name, fixed in (("level 2", None), ("level 3", {"balls": {s1: raw1[s1]}, "ties": [], "coupled": []})):
+    for name, fixed in (("level 2", None), ("level 3", {"balls": {x: raw1[x]}, "ties": [], "coupled": []})):
         r, i = model.assign(P, B, 1, set(), LIMIT, True, None, fixed)
         text = i.get("clash") or ""
-        if r is not None or not all(x in text for x in (s1, "C7", str(list(site)))):
-            bad.append("%s: status %s, clash %r (want none, naming %s, C7 and %s)" % (name, i.get("status"), text, s1, list(site)))
+        if r is not None or not all(w in text for w in (x, "C7", str(list(site)))):
+            bad.append("%s: status %s, clash %r (want none, naming %s, C7 and %s)" % (name, i.get("status"), text, x, list(site)))
         said.append(text)
     return said[0]
 
@@ -150,7 +153,7 @@ def closed(root, bad):
 def track(root, bad):
     P, B, at = load(root, "track", "A - - - -\nB - VT S1 -\nC - - - -\n", HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\n')
     vt = at["VT"]
-    B._frozen = frozen(B, {vt: (None, None, None)})
+    B._fix1 = {vt: {"site": None, "layer": None}}
     placed, _ = model.place(P, B, 1, LIMIT)
     r, i = model.assign(P, B, 1, set(placed), LIMIT, True, None)
     if placed or r is None:
@@ -165,35 +168,34 @@ def only(B, L, edges):
 
 
 def light(root, bad):
-    # S1 and the supply track VT, one way out for one track; VT's way to it is the shorter one
-    P, B, at = load(root, "light", "A - - - - -\nB - VT - S1 -\nC - - - - -\n",
-                    HEAD % ("", '["L4"]') + '[[bga.U1.track]]\nnets = ["VT"]\nlayers = ["L4"]\nwidth = 0.2\n' + group(["S1", "VT"], ["L4"], ["N"]))
-    L, vt, s1 = "L4", at["VT"], at["S1"]
-    raw = {vt: {"site": [2, 1], "layer": L}, s1: {"site": [4, 1], "layer": L}}
-    only(B, L, [((1, 0), (1, -1)), ((1, 0), (2, 0)), ((2, 0), (3, 0))])
-    B.in_caps = {k: [1, 1, 1] for k in B.in_caps}
-    model._freeze(P, B, raw, {}, [s1])
-    if B._frozen["lost"]:
-        bad.append("the signal is lost to a supply track that is thrown away: lost %s" % B._frozen["lost"])
-    # nothing open at all: said, with the ball's name
-    B._frozen = None
-    only(B, L, [])
-    model._freeze(P, B, raw, {}, [s1])
-    text = " ".join(model._frozen_said(B)) if hasattr(model, "_frozen_said") else ""
-    if B._frozen["lost"] != [s1] or "%s (S1)" % s1 not in text:
-        bad.append("a lost signal is not said: %s, %r" % (B._frozen["lost"], text))
-    B._frozen.update(lost=[], crossings=[{"layer": L, "node": [1, 0], "balls": sorted([s1, vt])}], undrawn=[{"layer": L, "node": [2, 0], "balls": [s1]}])
-    more = " ".join(model._frozen_said(B)) if hasattr(model, "_frozen_said") else ""
-    if not all(x in more for x in ("cross", "[1, 0]", "cannot be drawn", "[2, 0]")):
-        bad.append("a crossing and a cell not said: %r" % more)
-    return text
+    # the pair D and the single signal S1, one way out for two tracks; S1's way to it is the shorter one
+    P, B, at = load(root, "light", "A - - - - - -\nB - S1 - D_P D_N -\nC - - - - - -\n", HEAD % ("", '["L4"]') + 'sides = ["N"]\n', board=PAIR)
+    L, s1, p, n = "L4", at["S1"], at["D_P"], at["D_N"]
+    raw = {s1: {"site": [2, 1], "layer": L}, p: {"site": [4, 1], "layer": L}, n: {"site": [5, 1], "layer": L}}
+    only(B, L, [((1, 0), (1, -1)), ((1, 0), (2, 0)), ((2, 0), (3, 0)), ((3, 0), (4, 0))])
+    B.in_caps = {k: [2, 2, 2] for k in B.in_caps}
+    said, say = [], model._say
+    model._say = said.append
+    try:
+        rec = model._freeze(P, B, raw, {"assign": {"coupled": [[p, n]]}}, [s1, p, n])
+        fz = B._frozen
+        B._frozen = None
+        only(B, L, [])                                       # nothing open at all: said, with the balls' names
+        none = model._freeze(P, B, raw, {}, [s1, p, n])
+    finally:
+        model._say = say
+    if rec["units"] != 1 or rec["lost"] != [s1] or sorted(fz["balls"]) != sorted([p, n]):
+        bad.append("one way for the pair or a single signal that is decided again: %s, frozen %s" % (rec, sorted((fz or {"balls": ()})["balls"])))
+    if none["lost"] != sorted([s1, p, n]) or B._frozen is not None or not all("%s (%s)" % (at[w], w) in said[-1] for w in ("S1", "D_P", "D_N")):
+        bad.append("nothing gets out: %s, frozen %s, said %r" % (none, B._frozen, said[-1:]))
+    return "the pair has the one way, S1 is free in level 2"
 
 
 def jam(root, bad):
-    P, B, at = load(root, "jam", "A - - - -\nB - S1 - -\nC - - - -\n", HEAD % ("", '["L4"]'))
-    s1, L = at["S1"], "L4"
-    freeze(P, B, [s1])
-    r_ = B._frozen["balls"][s1]
+    P, B, at = load(root, "jam", "A - - - -\nB - X - -\nC - - - -\n", HEAD % ("", '["L4"]') + MUST_X, wide=True)
+    x, L = at["X"], "L4"
+    freeze(P, B, [x])
+    r_ = B._frozen["balls"][x]
     q = r_["nodes"][0]
     keep, got = model.check_held, {}
 
@@ -216,9 +218,9 @@ def jam(root, bad):
     n0 = len(M2.lo)
     model._cell_rows(M2, B, L, f, src, {}, [])
     count = sum(k * M2.lb[c] for r, c, k in zip(M2.rows, M2.cols, M2.vals) if r == n0)
-    if paths != 1.0 or count != 1.0:
-        bad.append("one frozen track starts in the cell: the paths step counts %s, the count %s" % (paths, count))
-    return "a frozen start counts 1 in both rows"
+    if paths != 2.0 or count != 2.0:
+        bad.append("a frozen must signal of two tracks starts in the cell: the paths step counts %s, the count %s" % (paths, count))
+    return "a frozen start counts its 2 tracks in both rows"
 
 
 def unit_cell(root, bad):
@@ -338,17 +340,6 @@ def second(root, bad):
     return "a wrong \"infeasible\" is asked again without presolve and its solution used"
 
 
-def why(root, bad):
-    P, B, at = load(root, "why", "A - - - - -\nB - D_P D_N - -\nC - - - - -\n", HEAD % ("", '["L4"]'), board=PAIR)
-    p, n = B.pairs[0]
-    B._frozen = frozen(B, {p: ((2, 1), "L4", [(2, 0), (2, -1)]), n: ((3, 1), "L4", [(3, 0), (3, -1)])},
-                       split_why={p: {"why": "ball", "balls": ["Z9"], "delta": None}}, crossed=[[p, n]])
-    got = model.route(P, B, {x: {"site": list(r["site"]), "layer": "L4"} for x, r in B._frozen["balls"].items()})
-    if (model.route.why.get(p) or {}).get("why") != "ball" or [p, n] not in got[7]:
-        bad.append("a frozen pair's reason is lost: %s, crossed %s" % (model.route.why, got[7]))
-    return "a frozen pair's reason stays"
-
-
 def wide_pair(root, bad):
     board = PAIR + '[[pairs.class]]\nname = "w"\nmatch = ["D_*"]\nlayers = ["L4"]\nwidth = 0.15\ngap = 0.15\n'
     P, B, at = load(root, "wide_pair", "A - - - - - -\nB - - - - - -\nC - - D_P D_N - -\nD - - - - - -\n", HEAD % ("", '["L4"]'), board=board)
@@ -386,7 +377,6 @@ def beside(root, bad):
         kinds(B, "nc")
         raw1, rec1 = model._level_one(P, B, "never", LIMIT, False)
         model._freeze(P, B, raw1, rec1, [p, n])
-        B._unit_keep, B._unit_coupled = (rec1.get("assign") or {}).get("unit_keep"), []     # (4e4992b7: the back-off's ban)
         fz = B._frozen
         if fz["balls"][p]["nodes"] != [(5, 2), (5, 1), (5, 0), (5, -1)] or not fz["units"]:
             bad.append("%s: the pair is laid elsewhere (%s), the case asks nothing" % (name, fz["balls"][p]))
@@ -450,24 +440,68 @@ def creep(root, bad):
 
 
 def nothing(root, bad):
-    P, B, at = load(root, "nothing", "A GND GND Q1\nB GND Q2 GND\nC Q3 GND GND\n",
-                    HEAD % ("", '["L1", "L4"]') + low("Q1", "Q2", "Q3"))
-    seen, keep = [], model.Lp.solve
+    said = []
+    for name, rows in (("no signal", "A GND GND Q1\nB GND Q2 GND\nC Q3 GND GND\n"), ("single signals", "A GND S1 Q1\nB GND Q2 S2\nC Q3 GND GND\n")):
+        P, B, at = load(root, "nothing_" + name[0], rows, HEAD % ("", '["L1", "L4"]') + low("Q1", "Q2", "Q3"))
+        seen, keep = [], model.Lp.solve
 
-    def spy(self, *a, **k):
-        seen.append(self.cls)
-        return keep(self, *a, **k)
-    model.Lp.solve = spy
+        def spy(self, *a, **k):
+            seen.append(self.cls)
+            return keep(self, *a, **k)
+        model.Lp.solve = spy
+        try:
+            out = model.solve_bga(P, B, "never", LIMIT, False)
+        finally:
+            model.Lp.solve = keep
+        if "frozen" in out or "l1.lock" in seen or "l1.cost" in seen or "l1.count" not in seen or B._frozen is not None:
+            bad.append("%s in level 1: frozen %s, solves %s" % (name, "frozen" in out, seen))
+        said.append("%s: %d of %d low-priority out" % (name, out["low"]["out"], out["low"]["of"]))
+    return "nothing to lock: level 1 the count alone, nothing frozen (%s)" % "; ".join(said)
+
+
+def tails(root, bad):
+    """Two single tracks planned across each other, S1 (west) to the east exit, S2 (east) to the west one."""
+    from Tools.KiCadDesignTools.planning.fanout import product
+    P, B, at = load(root, "tails", "A - - - - -\nB - S1 - S2 -\nC - - - - -\n", HEAD % ("", '["L4"]') + 'sides = ["N"]\n')
+    s1, s2, L = at["S1"], at["S2"], "L4"
+    paths = {s1: [(1, 1), (2, 1), (2, 0), (3, 0), (3, -1)], s2: [(3, 1), (2, 1), (2, 0), (1, 0), (1, -1)]}
+    sites = {s1: (1, 1), s2: (4, 1)}
+    strips = lambda ps: collections.Counter((min(a, b), max(a, b)) for p in ps.values() for a, b in zip(p, p[1:]))
+    got, _, _, cross = product.embed(B, L, paths, sites)
+    held = product.embed(B, L, paths, sites, keep={s1, s2})[3]
+    if cross or strips(got) != strips(paths) or [tuple(got[n][-1]) for n in (s1, s2)] != [(1, -1), (3, -1)]:
+        bad.append("two single tracks that cross: %s, crossings %s" % (got, cross))
+    if not held:
+        bad.append("the same two, neither free to trade its tail, do not cross: the case asks nothing")
+    return "two singles trade tails, the strips hold as many tracks as before; two that may not still cross"
+
+
+def moves(root, bad):
+    """The array of tests/fanout_caps localgone (VA C2, SX C3, GND C4 in a row, one 0201 VA - GND over it) with one site
+    more for SX: (2, 2), which the part needs, and (2, 3), kept for SX. Level 1 left SX's via at (2, 2) (by hand)."""
+    from Tools.KiCadDesignTools.tests.fanout_caps import check as caps
+    res = "".join(caps.reserve(net, caps.site_xy(i, j, 5, 5)) for net, i, j in (("VB", 3, 2), ("SX", 2, 3), ("VB", 3, 3)))
+    d = syn.folder(root, "moves", caps.FIVE % "-", caps.fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n", bga='layers = ["L4"]\n' + res),
+                   {"C1": ("0201", "VA", "GND")})
+    P = data.load(d)
+    B, keep = P.bgas["U1"], model._level_one
+
+    def first(*a, **k):
+        raw, rec = keep(*a, **k)
+        raw["C3"] = {"site": [2, 2], "layer": "L4"}
+        return raw, rec
+    model._level_one = first
     try:
-        out = model.solve_bga(P, B, "never", LIMIT, False)
+        out = model.solve_bga(P, B, P.share["mode"], LIMIT, False)
     finally:
-        model.Lp.solve = keep
-    if "frozen" in out or "l1.cost" in seen or B._frozen is not None:
-        bad.append("no signal in level 1: frozen %s, solves %s" % ("frozen" in out, seen))
-    return "no signal: level 1 the count alone, nothing frozen, low-priority %d of %d out" % (out["low"]["out"], out["low"]["of"])
+        model._level_one = keep
+    n, sx = len(out["caps"]["placed"]), out["balls"]["C3"]
+    if n != 1 or sx.get("site") != [2, 3] or sx.get("layer") != "L4" or out["levels"]["2"].get("level1_moved") != ["C3"]:
+        bad.append("a single signal's via on the site a part needs: %d part, SX %s, moved %s" % (n, sx, out["levels"]["2"].get("level1_moved")))
+    return "SX's via from (2, 2) to %s, the part stands" % sx.get("site")
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, why, wide_pair, beside, creep, nothing)
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, creep, nothing, tails, moves)
 
 
 def main():

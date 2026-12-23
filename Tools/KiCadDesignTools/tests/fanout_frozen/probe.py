@@ -1,5 +1,5 @@
 """The cases `line` and `clash` of tests/fanout_frozen, run in the solver's Python on the array's folder (argv[1]): the levels
-with the real models, the must supply's four corner sites closed when the signals are frozen. Prints one JSON line."""
+with the real models, the must supply's the must supply's four corner sites closed when the pair is frozen. Prints one JSON line."""
 import json, sys
 
 from Tools.KiCadDesignTools.planning.fanout import data, model
@@ -21,7 +21,7 @@ def main():
     def freeze_(P_, B_, raw1, *a, **k):
         r = freeze(P_, B_, raw1, *a, **k)
         out["level1"] = list(raw1[BALL]["site"])
-        shut = {tuple(s) for s in B_.balls[BALL].sites if len(s) == 2} - set(B_._frozen["vias"])
+        shut = {tuple(s) for s in B_.balls[BALL].sites if len(s) == 2} - {tuple(r_["site"]) for n, r_ in raw1.items() if n != BALL and r_.get("site")}
         B_._frozen["closed"] |= shut                         # (the placing model and the lanes read "closed", the models
         B_._frozen["bend"] |= shut                           # with flows "bend")
         return r
@@ -42,7 +42,7 @@ def main():
         except data.FanError as e:
             out["error"] = str(e)
         out["of"], out["line"] = len(B_._lows), list(out["asks"])
-        # clash: a ground ball's via held on a frozen signal's via site: no solution at any time limit
+        # clash: a ground ball's via held on a frozen via's site: no solution at any time limit
         ball, site = next((n, tuple(s)) for n, b in sorted(B_.balls.items()) if b.kind == "plane" and raw_high.get(n)
                           for s in b.sites if tuple(s) in B_._frozen["vias"])
         del out["asks"][:]

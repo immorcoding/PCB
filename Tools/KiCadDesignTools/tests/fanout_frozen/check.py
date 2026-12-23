@@ -1,20 +1,21 @@
-"""Regression benchmark (issue 299): the models after level 1 hold the frozen signals by the same rows.
+"""Regression benchmark (issue 299): the models after level 1 hold its frozen pairs and must signals by the same rows, and
+the single signals stay free to move.
 
     D:\\KiCad\\bin\\python.exe -m Tools.KiCadDesignTools.tests.fanout_frozen.check
 
 Judged from outside: data files in, fan_assign.json and the exit codes out (the synthetic arrays of tests/fanout_caps/syn.py,
 the solves through core.heavy).
-   line  (probe.py, in the solver's Python) a corridor (row D empty), three signals pinned to three of the four corner sites
-         of the must supply VS (C4), the fourth closed when the signals are frozen: level 2 has only the corridor's line
-         sites for it, and the low-priority count must accept what level 2 chose (with the frozen signals out of the
-         model level 2 had no pad-layer row, the count had: the RK3568 copy's U1, R9 at [8, 15, 0]).
-   clash the same count with a ground ball held on a frozen signal's via site, a real contradiction: the check before the
+   line  (probe.py, in the solver's Python) a corridor (row D empty), the pair D and a signal pinned to three of the four
+         corner sites of the must supply VS (C4), the fourth closed when the pair is frozen: level 2 has only the
+         corridor's line sites for it, and the low-priority count must accept what level 2 chose (with the frozen tracks
+         out of the model level 2 had no pad-layer row, the count had: the RK3568 copy's U1, R9 at [8, 15, 0]).
+   clash the same count with a ground ball held on a frozen via's site, a real contradiction: the check before the
          solve (model.check_held) stops the step, naming the row group, the site, both numbers and the ball.
    wide  a must signal X at its own width (k = 2 narrow tracks, [[bga.U1.width]]) frozen on L4 among low-priority balls that
          leave the same way: X counts as two tracks in every strip it takes (the product check counts them).
-   centre a signal SX (C4, pinned to L6) whose only via sites are on the corridor's line, frozen with its via on the centre of
-         an empty position, low-priority balls that leave on L6 too: the paths step after level 3 must let SX's own track
-         start there (it knew only the balls it moves: the RK3568 SoC's L6, D14, E14, a whole run stopped at its end).
+   centre a pair SX (C4 / C5, pinned to L6) whose only via sites are on the corridor's line, frozen with its vias on the
+         centres of empty positions, low-priority balls that leave on L6 too: the paths step after level 3 must let SX's
+         own tracks start there (it knew only the balls it moves: a whole run of the RK3568 SoC stopped at its end).
    the hand-made states of cases.py (after the review of PR #306), each a rule two models did not hold alike, a question
          that stopped the step, or something left unsaid:
          must      one must signal X (k = 2), then two, frozen in a narrow array: X takes k tracks once in a count (it was
@@ -22,30 +23,31 @@ the solves through core.heavy).
          crossers  model._pad_crossers finds a ball inside a frozen pair's lone way; one behind a frozen track is no longer
                    its business: the count before the parts takes it down a via by itself (the side rule)
          need      model._need_sites on a state its stricter model cannot hold: no answer, no stop
-         closed    a part closes a frozen via's site: the count says so in levels 2 and 3, naming ball, part and site
+         closed    a part closes a frozen must signal's via site: the count says so in levels 2 and 3, naming ball, part and site
          track     a [[track]] ball level 1 left without a via gets none from the placing model either
-         light     one way out for a signal and a supply track that is decided again: the signal has it; a signal lost, a
-                   crossing and a cell that cannot be drawn are said by name after level 1
-         jam       a frozen track that starts in a jammed cell counts there in the paths step as in the counts
+         light     one way out for two tracks, a pair and a single signal nearer to it: the pair has it and is locked, the
+                   signal is free in level 2; what level 1's paths leave without a way is said by name
+         jam       a frozen must signal that starts in a jammed cell counts its two tracks there in the paths step as in the counts
          unit_cell a cell with a pair unit in it that draws at the pair's own width is no jam, though it does not at the wide
                    one; one that draws at neither is, and so is a single track's (the RK3568 SoC's L6 (14, 24))
          strips    no small supply's join ("via", "tie") through a frozen track's strip
          conflict  the back-off's search for the part that makes the count impossible: only on "no solution", in its budget
          second    an "infeasible" of the presolve that is wrong (K285): asked again without presolve, its solution used
-         why       a split frozen pair keeps its reason in the last paths
          wide_pair a pair whose class takes three tracks in a strip takes three when frozen (it was two)
          beside    plane_move = "all", a low-priority ball that comes out only when a ground via moves beside a frozen pair:
                    it does where the pair keeps its room (the pair a unit, the drawing clean; the back-off's count said no,
                    issue 263's ban), it does not where the strip is full; with the frozen tracks taken out of the counts
                    the via takes the pair's room there and the drawing has clearance faults (the control)
          creep     check_held gives up on bounds that creep
-         nothing   no signal in level 1: its count alone, no solve with the costs, nothing frozen
-   sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: four
-         4 x 4 arrays with a free exit that can only be reached across S's track: the count says 1 of 2 where one gets
-         out, both come out where one may take L4, a ball and a strict pair pass round the end of S's track to its right
-         (each was left before the rule, after a round of the paths that could not help).
-   tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, signals of the inner
-         ring that leave on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
+         nothing   no signal, or only single ones, in level 1: its count alone, nothing frozen
+         tails     two single tracks planned across each other trade tails and come out; two that may not still cross
+         moves     a single signal whose via level 1 left on the site a back-side part needs: level 2 moves it to another of
+                   its sites and the part stands
+   sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
+         arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
+         down a via, or, with neither, left in by the count itself; the locked pair a unit in all.
+   tie   a [[plane]] ground whose diagonal neighbours may be tied through the via site between them, a pair of the inner
+         ring that leaves on the pad layer through such sites: no tie across a frozen pad-layer track (no model held it).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
 import json, os, shutil, subprocess, sys, tempfile
@@ -58,7 +60,7 @@ from Tools.KiCadDesignTools.tests.fanout_width import check as width
 
 LINE = """
 A S1 S2 Q1 S3 Q2 S4 S5 S6 S7
-B Q3 S8 GND S30 S9 Q5 GND Q6 S10
+B Q3 S8 GND D_P D_N Q5 GND Q6 S10
 C S11 GND S31 VS S32 GND Q9 Q10 S12
 D S13 . . . . . . . S14
 E S15 Q11 GND Q12 GND Q13 Q14 GND S16
@@ -74,6 +76,7 @@ roles = ["signal", "ground", "power", "signal", "ground", "signal"]
 ground = "GND"
 nets = ["VS"]
 """
+PAIR = '[[pairs.group]]\nname = "d"\nbases = ["D", "SX"]\n'
 LOW = '[bga.U1.low]\nnets = [%s]\n'
 PINS = "".join('[[pin]]\nbga = "U1"\nballs = ["%s"]\nsite = "%s"\nlayer = "L6"\n' % x
                for x in (("B4", "SW"), ("B5", "SW"), ("C3", "SE"))) 
@@ -94,8 +97,8 @@ PARTS = {"C1": ("0201", "VS", "GND")}                        # (a back-side part
 TIE = """
 A Q1 S1 Q2 S2 Q3 S3 Q4
 B S4 GND S5 GND S6 GND S7
-C Q5 S8 GND S9 GND S10 Q6
-D S11 GND S12 GND S13 GND S14
+C Q5 D_P GND S9 GND S10 Q6
+D S11 D_N S12 GND S13 GND S14
 E Q7 S15 GND S16 GND S17 Q8
 F S18 GND S19 GND S20 GND S21
 G Q9 S22 Q10 S23 Q11 S24 Q12
@@ -111,18 +114,24 @@ tie = 0.2
 [[bga.U1.plane]]
 nets = ["GND"]
 reach = 2
-own_via = { GND = 7 }
+own_via = { GND = 6 }
 per_via = 2
 [[bga.U1.reserve]]
 net = "VX"
 rect = [-1.0, -1.0, 1.0, 1.0]
+[[group]]
+name = "d"
+bga = "U1"
+nets = ["D_*"]
+layers = ["L1"]
+sides = ["W"]
 """ + LOW % ", ".join('"Q%d"' % i for i in range(1, 13))
 
 
 CENTRE = """
 A - - - - - - - - -
 B - - - - - - - - -
-C - - - SX - - - - -
+C - - - SX_P SX_N - - - -
 D - . . . . . . . -
 E - - - - - - - - -
 F - - - - - - - - -
@@ -142,7 +151,7 @@ net = "VX"
 rect = [-3.0, 0.975, 3.0, 0.975]
 [[pin]]
 bga = "U1"
-balls = ["C4"]
+balls = ["C4", "C5"]
 layer = "L6"
 """
 WIDE = """
@@ -228,8 +237,8 @@ def main():
     root = tempfile.mkdtemp(prefix="fanfrz_")
     try:
         more, worse = cases(root)
-        said, bad = probe(syn.folder(root, "line", LINE, LINE_FAN, PARTS, board=BOARD))
-        d = syn.folder(root, "tie", TIE, TIE_FAN, {}, board=BOARD)
+        said, bad = probe(syn.folder(root, "line", LINE, LINE_FAN, PARTS, board=BOARD + PAIR))
+        d = syn.folder(root, "tie", TIE, TIE_FAN, {}, board=BOARD + PAIR, pitch=0.8)
         code, prod, problems = assign.run(d, quiet=True)
         U = ((prod or {}).get("bga") or {}).get("U1")
         if not U:
@@ -239,26 +248,26 @@ def main():
             out = sum(1 for n in low if U["balls"][n]["layer"])
             x, ties = across(d, U), len(U.get("ties") or ())
             pad = data.load(d).bgas["U1"].pad_layer
-            inner = sum(1 for n, b in U["balls"].items() if b.get("kind") == "signal" and b["layer"] == pad and len(b.get("nodes") or ()) > 1)
+            inner = sum(1 for n in (U.get("frozen") or {}).get("balls", ()) if U["balls"][n]["layer"] == pad)
             if code != 0 or problems or U["left"]:
                 bad.append("tie: exit %s, left %s, %s" % (code, U["left"], problems[:3]))
             if x:
                 bad.append("tie: ties across a frozen track [ball, ball, the track's ball] %s" % x)
-            if not ties or not inner:
-                bad.append("tie: %d ties, %d signals through the field: the case asks nothing" % (ties, inner))
-            said += "; tie: %d ties, none across the %d signals' tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
-        d = syn.folder(root, "centre", CENTRE, CENTRE_FAN, {}, board=BOARD)
+            if not ties or inner != 2:
+                bad.append("tie: %d ties, %d frozen tracks through the field: the case asks nothing" % (ties, inner))
+            said += "; tie: %d ties, none across the pair's %d tracks through the field, low-priority %d of %d out" % (ties, inner, out, len(low))
+        d = syn.folder(root, "centre", CENTRE, CENTRE_FAN, {}, board=BOARD + PAIR)
         try:
             code, prod, problems = assign.run(d, quiet=True)
             U = prod["bga"]["U1"]
-            sx, on6 = U["balls"]["C4"], sum(1 for n, b in U["balls"].items() if n != "C4" and b.get("layer") == "L6")
+            sx, on6 = U["balls"]["C4"], sum(1 for n, b in U["balls"].items() if n not in ("C4", "C5") and b.get("layer") == "L6")
             site = (sx.get("via") or {}).get("site") or []
             gc, gp, _ = geometry.run(d, quiet=True)
             if problems or U["left"] or sx.get("layer") != "L6" or gc != 0:
                 bad.append("centre: exit %s %s, left %s, SX on %s, geometry %s %s" % (
                     code, problems[:3], U["left"], sx.get("layer"), gc, [p["text"] for p in gp["bga"]["U1"]["problems"]][:3]))
-            if len(site) != 3 or site[2] or not on6:
-                bad.append("centre: SX at %s, %d other balls on L6: the case asks nothing" % (site, on6))
+            if len(site) != 3 or site[2] or not on6 or sorted((U.get("frozen") or {}).get("balls", ())) != ["C4", "C5"]:
+                bad.append("centre: SX at %s, frozen %s, %d other balls on L6: the case asks nothing" % (site, U.get("frozen"), on6))
             said += "; centre: SX from %s on L6 with %d other balls there" % (site, on6)
         except data.FanError as e:
             bad.append("centre: %s" % str(e)[:400])
