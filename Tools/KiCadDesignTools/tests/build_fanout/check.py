@@ -30,6 +30,9 @@ not changed.
      command stood in for): a --bga assign records `bga` (solved, kept, the kept ones whose data it could not check)
      and the next plain run takes assign as up to date, saying so; one that does not run through and wrote nothing
      leaves the product and the record as they were.
+     Issue 318: assign crashed (its own exit code), or exited with a verdict's code without writing its product: no later
+     sub-step runs, the step says that no product was made and prints no numbers, the earlier product and its record
+     stay as they were; a verdict with the product written lets them run as before.
   R  the real pass (KiCad, the solver: about 2-3 minutes; --quick leaves it out): project, sch, pcb-update, placement
      by their tools on the second copy, then `build <copy> fanout` (a child process): every sub-step ran with a
      verdict code, the products and the logs under out/fanout/ written (issue 301: assign.progress.log there, one run
@@ -371,6 +374,42 @@ def partial_record(rel, want):
     shutil.rmtree(fs.O)
 
 
+def crashed(rel, want):
+    """Issue 318: what follows assign's exit codes (every child stood in for: no solver, no KiCad)."""
+    from Tools.KiCadDesignTools.planning.fanout import assign
+    want(getattr(build, "FAN_CRASH", 0) == getattr(assign, "CRASH", 1) and assign.CRASH not in build.FAN_VERDICT["assign"],
+         "O crash: the driver's and assign's exit code for a crash")
+    for name, rc, writes in (("crash", 4, False), ("exit 1, nothing written", 1, False), ("exit 0, nothing written", 0, False),
+                             ("exit 1, written", 1, True)):
+        fs, st = stand_ins(rel, {"assign": 1})
+        open(fs.assign, "w", encoding="utf-8").write('{"bga": {"U1": {"totals": {"out": 7, "left": 0}}}}')
+        prod, before = open(fs.assign, "rb").read(), json.dumps(st["subs"]["assign"], sort_keys=True)
+        cfg, ran = config.load(rel), []
+        f2 = build.FanStage(build.Build(cfg, os.path.join(cfg.dir, "out"), start="assign"))
+
+        def child(argv, **kw):
+            sub = next((s for s in ("assign", "geometry") if "Tools.KiCadDesignTools.planning.fanout." + s in argv), argv[2])
+            ran.append(sub)
+            if sub == "assign" and writes:
+                open(fs.assign, "w", encoding="utf-8").write('{"bga": {}}')
+            return (rc if sub == "assign" else 2), b"what it said"
+        f2.r.run, buf = child, io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = f2.run()
+        out, rec = buf.getvalue(), json.dumps(json.load(open(fs.state_path(), encoding="utf-8"))["subs"]["assign"], sort_keys=True)
+        if writes:
+            want(ran == ["assign", "geometry"] and code == 1 and "no product" not in out and rec != before,
+                 "O %s: ran %s, exit %s\n%s" % (name, ran, code, out[-1200:]))
+        else:
+            want(ran == ["assign"] and code == 4 and says(out) == dict({"assign": "runs"}, **{s: "not run" for s in SUBS[3:]})
+                 and "assign crashed (exit 4): no product made" in out and "balls 7 / 7" not in out
+                 and open(fs.assign, "rb").read() == prod and rec == before,
+                 "O %s: ran %s, exit %s, record kept %s\n%s" % (name, ran, code, rec == before, out[-1200:]))
+        for p in [fs.geo, fs.plan_toml, fs.assign, fs.geom]:
+            os.remove(p)
+        shutil.rmtree(fs.O)
+
+
 # ---------------------------------------------------------------------------------------------------- R
 def tool(*argv):
     r = heavy.kicad_py(*argv, stdout=heavy.PIPE, stderr=heavy.STDOUT)
@@ -471,6 +510,7 @@ def main(argv):
         preflight(rel, d, want)
         outdated(rel, d, want)
         partial_record(rel, want)
+        crashed(rel, want)
         times["dry"] = time.time() - T0
         if not quick:
             real(want, times)

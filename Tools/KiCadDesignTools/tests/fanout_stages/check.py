@@ -29,6 +29,10 @@ resumed one, "resumed". The solves run in the system Python (scipy) through core
   file     no state, a cut one, one with a changed byte, one of another format: refused. A state without a step's variable
            (`kept`): refused, named. An attribute the start code sets and the state does not know: refused by name;
            --accept takes it, listed in the product.
+  record   (issue 318) a state whose record lacks a key the present code gives it and reads (B._pre_parts "low", the step's rec
+           "no_via"), as another version would have written it: refused before the worker starts, each key named. One that
+           is only asked for with .get goes on, listed. What the code says of the records' keys fits the states it writes.
+  crash    (case.py) an exception in the worker: assign's exit code is its own (4), no product, the existing one untouched.
   options  --from with an unknown stage or a BGA not solved, --state / --accept without --from: exit 2 (FanError).
 
 Prints one line, `OK ...` or `FAIL ...`; exit code 0 = pass."""
@@ -309,12 +313,51 @@ def broken(root, d, plain, pf, folder, bad):
     code, U, out = run(d, o, "start", start="window", stages_dir=pf, accept="B._start0")
     if U is None or U["resumed"].get("accepted") != ["B._start0"] or text(o) != plain:
         bad.append("accept: %s %s" % (code, U and U["resumed"]))
+    records(root, d, folder, bad)
     for kw, said in (({"start": "level9"}, "no such stage"), ({"start": "U2:level2"}, "U2 is not solved"), ({"state": "resumed"}, "belong to --from"),
                      ({"accept": "B._x"}, "belong to --from"), ({"start": "level2", "stages_dir": "-"}, "needs the saved states")):
         code, U, out = run(d, os.path.join(root, "o_opt"), **kw)
         if U is not None or said not in str(code):
             bad.append("options %s: %s" % (kw, code))
     return len(cases)
+
+
+def records(root, d, folder, bad):
+    def drop(*what):
+        def change(head, doc):
+            for part, name, key in what:
+                n = doc["nodes"][doc["roots"][part][name][0]]
+                k = n.index(key, 1)
+                del n[k:k + 2]
+        return change
+    gone = (("B", "_pre_parts", "low"), ("step", "rec", "no_via"))
+    o = os.path.join(root, "o_record")
+    try:
+        code, U, out = run(d, o, start="paths", stages_dir=rewrite(folder, "level3", os.path.join(root, "s_record"), drop(*gone)))
+    except RuntimeError as e:
+        code, U = "found by the worker only: " + str(e).strip().splitlines()[-1], None
+    if U is not None or 'B._pre_parts["low"]' not in str(code) or 'rec["no_via"]' not in str(code) or os.path.exists(os.path.join(o, assign.LIVE)):
+        bad.append("record: %s, the worker started: %s" % (code, os.path.exists(os.path.join(o, assign.LIVE))))
+
+
+def crash(root, d, bad):
+    o = os.path.join(root, "crash")
+    os.makedirs(o)
+    p = os.path.join(o, "fan_assign.json")
+    open(p, "w").write("an earlier product")
+    worker, buf = assign.WORKER, io.StringIO()
+    assign.WORKER, os.environ["FANOUT_STAGES_CASE"] = CASE, "crash"
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            code = assign.main([d, "--out", o])
+    except Exception as e:                                   # (python's own exit code for it: 1)
+        code = "1, by %s" % type(e).__name__
+    finally:
+        assign.WORKER = worker
+        os.environ.pop("FANOUT_STAGES_CASE", None)
+    if code != getattr(assign, "CRASH", None) or code in (0, 1, 2, 3) or open(p).read() != "an earlier product" or "a defect (fanout_stages)" not in buf.getvalue() \
+            or "no product" not in buf.getvalue():
+        bad.append("crash: exit %s, %s" % (code, buf.getvalue()[-400:]))
 
 
 def main():
@@ -332,6 +375,7 @@ def main():
             plain, pf = hidden(root, d, want, folder, bad)
             no = changed(root, d, folder, bad)
             files_ = broken(root, d, plain, pf, folder, bad)
+            crash(root, d, bad)
     finally:
         if not bad:
             shutil.rmtree(root, ignore_errors=True)
@@ -340,7 +384,7 @@ def main():
         return 1
     print("OK fanout_stages: --from level2, level3, paths, window, product the whole run's product (lanes, parts, low-priority ball, windows; "
           "the neck guard's round %d); an attribute nobody lists kept, an object refused by name; a run stopped in the paths step went on; %d changed data and %d broken "
-          "files refused; states %s KB" % (rounds, no, files_, " / ".join("%.0f" % (v / 1000) for v in sizes.values())))
+          "files refused, a record without a key refused by name before the solve, a crash exit %d; states %s KB" % (rounds, no, files_, assign.CRASH, " / ".join("%.0f" % (v / 1000) for v in sizes.values())))
     return 0
 
 
