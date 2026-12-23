@@ -1226,7 +1226,7 @@ class FanStage:
             # were (a plain run after it re-solves only when the data changed since that record); issue 318: a crash too
             print("assign%s did not run through (exit %s): %s and its record as they were" % (
                 " --from" if self.b.resume else " --bga" if self.only_bga else "", code, self.rel(self.assign)))
-            return {"ran": True, "exit": code, "done": False, "seconds": secs}
+            return {"ran": True, "exit": code, "done": False, "seconds": secs, "kept": True}
         if rec is not None:
             rec.update(done=done, exit=code, seconds=secs)
             if sub == "assign" and self.b.resume:    # issue 310
@@ -1428,7 +1428,8 @@ class FanStage:
             "not run" if res["assign"].get("blocked") else "did not run through")], {})
         if res.get("assign", {}).get("exit") == FAN_CRASH and not ok("assign"):      # issue 318
             lines = ["assign crashed (exit %d): no product made, no numbers (%s/assign.log)%s" % (
-                FAN_CRASH, self.rel(self.O), "; %s is an earlier run's" % self.rel(self.assign) if os.path.isfile(self.assign) else "")]
+                FAN_CRASH, self.rel(self.O), "" if not os.path.isfile(self.assign) else "; %s is %s" % (self.rel(self.assign),
+                "an earlier run's" if res["assign"].get("kept") else "not to be used (written before the crash, or without a record)"))]
         d = self.drc_counts() if ok("drc") else None
         chk, cline = self.check_part() if ok("check") else (None, "fan-out check: not run" if res["check"].get("blocked")
                                                               else "fan-out check: did not run through")

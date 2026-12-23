@@ -380,7 +380,7 @@ def crashed(rel, want):
     want(getattr(build, "FAN_CRASH", 0) == getattr(assign, "CRASH", 1) and assign.CRASH not in build.FAN_VERDICT["assign"],
          "O crash: the driver's and assign's exit code for a crash")
     for name, rc, writes in (("crash", 4, False), ("exit 1, nothing written", 1, False), ("exit 0, nothing written", 0, False),
-                             ("exit 1, written", 1, True)):
+                             ("exit 1, written", 1, True), ("crash after writing", 4, True)):
         fs, st = stand_ins(rel, {"assign": 1})
         open(fs.assign, "w", encoding="utf-8").write('{"bga": {"U1": {"totals": {"out": 7, "left": 0}}}}')
         prod, before = open(fs.assign, "rb").read(), json.dumps(st["subs"]["assign"], sort_keys=True)
@@ -397,7 +397,10 @@ def crashed(rel, want):
         with contextlib.redirect_stdout(buf):
             code = f2.run()
         out, rec = buf.getvalue(), json.dumps(json.load(open(fs.state_path(), encoding="utf-8"))["subs"]["assign"], sort_keys=True)
-        if writes:
+        if writes and rc == 4:
+            want(ran == ["assign"] and code == 4 and "earlier run's" not in out and "not to be used" in out and '"done": false' in rec,
+                 "O %s: ran %s, exit %s\n%s" % (name, ran, code, out[-1200:]))
+        elif writes:
             want(ran == ["assign", "geometry"] and code == 1 and "no product" not in out and rec != before,
                  "O %s: ran %s, exit %s\n%s" % (name, ran, code, out[-1200:]))
         else:

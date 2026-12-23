@@ -388,7 +388,7 @@ def main(argv):
     except Exception:                                        # issue 318: the worker failed (run's RuntimeError), a defect here
         traceback.print_exc()
         sys.stderr.flush()
-        print("assign crashed: no product made (exit %d)" % CRASH)
+        print("assign crashed: no product of this run (exit %d)" % CRASH)
         return CRASH
     return code
 
