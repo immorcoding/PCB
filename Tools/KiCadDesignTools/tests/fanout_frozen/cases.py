@@ -640,7 +640,93 @@ def bridge(root, bad):
     return "a part whose free move would part its supply's pad block: %s" % dict(seen)
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge)
+def dram_parts():
+    """tests/fanout_caps/dram299 ready for the placing model with its parts -> (P, B, C, the placing without them)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    from Tools.KiCadDesignTools.tests.fanout_caps import check
+    P = data.load(check.DRAM)
+    B = P.bgas["U1"]
+    B.cap_fix = B._small = B._frozen = B._fix1 = B._laid = None
+    B._cell_lim, B._via_need, B._path_ban, B._lows, B._low_names = {}, set(), [], [], []
+    C = B.cap_cands = caps.build(P, B)
+    return P, B, C, model.place(P, B, 1, LIMIT)
+
+
+def refusals(P, B, C, keep, refuse, **kw):
+    """The placing model, step 2 (parts.settle) refusing also what refuse(parts, vias) names -> (the parts placed, the solution's
+    vias, the steps solved)."""
+    from Tools.KiCadDesignTools.planning.fanout import parts
+    real, solve, steps = parts.settle, model.Lp._solve1, []
+
+    def settle(C_, chosen, vias=None):
+        r = real(C_, chosen, vias)
+        bad_ = [] if r["bad"] else refuse(set(chosen), vias or {})
+        return dict(r, bad=bad_, why=["no geometry (test)"], proof=True) if bad_ else r
+
+    def spy(self, limit, seed, threads, gap, hard=None, presolve=True, step=None):
+        steps.append(step)
+        return solve(self, limit, seed, threads, gap, hard, presolve, step)
+    parts.settle, model.Lp._solve1 = settle, spy
+    try:
+        _, info = model.place(P, B, 1, LIMIT, C, set(), keep=keep, quick=True, **kw)
+    finally:
+        parts.settle, model.Lp._solve1 = real, solve
+    return list(info.get("caps") or []), info.get("_held") or set(), steps
+
+
+def nearby(root, bad):
+    """Two parts of the placing model's answer that step 2 refuses together: the answer mended round them, no second solve of the
+    whole model."""
+    P, B, C, keep = dram_parts()
+    first, _, _ = refusals(P, B, C, keep, lambda ks, vs: [])
+    cen = lambda k: C.cands[k]["centre"]
+    a, b = min(((j, k) for j in first for k in first if j < k), key=lambda q: abs(cen(q[0])[0] - cen(q[1])[0]) + abs(cen(q[0])[1] - cen(q[1])[1]))
+    got, _, steps = refusals(P, B, C, keep, lambda ks, vs: [[a, b]] if {a, b} <= ks else [])
+    if len(got) != len(first) or {a, b} <= set(got) or steps.count("quick") != 1 or "repair" not in steps:
+        bad.append("two parts refused: %d parts of %d, both still there %s, solves %s (want one of the whole model)" % (
+            len(got), len(first), {a, b} <= set(got), steps))
+    return "%d of %d parts after a refusal, solves %s" % (len(got), len(first), "+".join(map(str, steps)))
+
+
+def by_via(root, bad):
+    """A part step 2 refuses only while a certain via stands: the row names the via, the part stands once the via is elsewhere. And
+    a row kept for later questions that needs a single signal's strip goes when that strip is free."""
+    from Tools.KiCadDesignTools.planning.fanout import parts
+    P, B, C, keep = dram_parts()
+    first, held, _ = refusals(P, B, C, keep, lambda ks, vs: [])
+    said = 0
+    for k in first[:4]:
+        r = C.cands[k]
+        near = sorted((max(abs(C.site_xy[s][0] - r["centre"][0]), abs(C.site_xy[s][1] - r["centre"][1])), s, n) for s, n in held
+                      if s in C.site_xy and tuple(s) not in (tuple(r["rail"]["site"] or ()), tuple(r["gnd"]["site"])))
+        for _, s, n in near[:3]:
+            C.__dict__.pop("_refused", None)
+            got, at, _ = refusals(P, B, C, keep, lambda ks, vs: [[k]] if k in ks and vs.get(s) == n else [], fix=[k])
+            if k in got and (s, n) not in at and len(got) == len(first):
+                said += 1
+    if not said:
+        bad.append("a part refused for a via beside it: never placed again, wherever that via goes")
+    # the kept row
+    C.__dict__.pop("_refused", None)
+    k = first[0]
+    pad = C.cands[k]["boxes"]["gnd"]
+    C.frozen_strips, C.locked_strips = [(((0, 0), (0, 1)), (pad.c[0], pad.c[1] - 1.0), (pad.c[0], pad.c[1] + 1.0))], []
+    con = []
+    M = lambda: types.SimpleNamespace(con=lambda terms, lo, hi: con.append(terms), lb=[0.0], ub=[1.0], via_at={})
+    m = M()
+    parts.hooks(m, C, {k: 0}, (), {})
+    rows, count = m.lazy([1.0]), []
+    for strips in (C.frozen_strips, []):
+        C.frozen_strips = strips
+        del con[:]
+        parts.hooks(M(), C, {k: 0}, (), {})
+        count.append(len(con))
+    if len(rows) != 1 or count != [1, 0]:
+        bad.append("a refusal for a single signal's strip: %d rows, then with the strip and without it %s kept rows (want 1, then 1 and 0)" % (len(rows), count))
+    return "a part refused beside a via stands in %d of 12 trials once the via is elsewhere; a kept row that needs a released strip goes" % said
+
+
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge, nearby, by_via)
 
 
 def main():

@@ -376,8 +376,9 @@ class Lp:
         worth = lambda x_: float(np.dot(self.obj, x_))
         was, cur, i, t0 = worth(x), x, 0, time.time()
         keep = {k: getattr(self, k, None) for k in ("last_bound", "last_nodes", "engine")}
-        self.engine, out = None, None
+        self.engine, out, n_ = None, None, 0
         for _ in range(REPAIR_SOLVES):
+            n_ += 1
             pins = self.lazy_hold(cur, REPAIR_MM[i])
             old = {v: (self.lb[v], self.ub[v]) for v in pins}
             for v, (lb, ub) in pins.items():
@@ -404,6 +405,8 @@ class Lp:
         for k, v in keep.items():
             setattr(self, k, v)
         st["seconds"] = round(st["seconds"] + time.time() - t0, 1)
+        _say("the refused solution %s (%d solves, %.0f s)" % ("repaired nearby" if out is not None else
+                                                               "not repaired nearby: the whole question again", n_, time.time() - t0))
         return None if out is None else (out, dict(info, objective=-worth(out), seconds=round(info["seconds"] + time.time() - t0, 1)))
 
     def _solve1(self, limit, seed, threads, abs_gap, hard=None, presolve=True, step=None):
@@ -5346,6 +5349,7 @@ def _cap_cands(P, B):
     t0 = time.time()
     with _round_laid(B):
         B.cap_cands = caps.build(P, B)
+    B.cap_cands.locked_strips = caps.frozen_strips(B.cap_cands, B)      # (parts.hooks: the ones no release takes away)
     B.cap_cands.seconds = round(time.time() - t0, 1)
     stages.built(P, B)
 
@@ -8840,14 +8844,14 @@ def one_more_record(rows):
     """Issue 259: _one_more's rows (B._one_more) for the product's capacitors.one_more: {"radii": the radii asked (ball
     pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
     questions gained (added less removed), "added": the refs they added, "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
-    kept, why ("kept", "no solution", "not proven", "left": balls it lost), added, removed, high_left, low_left,
+    kept, why ("kept", "no solution", "refused by step 2", "not proven", "left": balls it lost), added, removed, high_left, low_left,
     corner_gave (issue 299: the low-priority balls it held no corner for), seconds}]}."""
     asked, radii, gained, added = [], [], 0, []
     for r in rows or ():
         if r["R"] not in radii:
             radii.append(r["R"])
         if r.get("parts") is None or "proven" not in r:
-            why = "no solution"
+            why = "no solution" if "refused" not in r else "refused by step 2"
         elif not r["proven"]:
             why = "not proven"
         elif r.get("high_left") or r.get("low_left"):
@@ -8956,7 +8960,11 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
                 row = {"R": R, "round": rnd, "free": len(near), "parts": None if r_ is None else len(r_[3]),
                        "status": pi.get("status"), "seconds": round(now(P) - t_, 1)}
                 if r_ is None or len(r_[3]) <= len(chosen):
-                    _say("one more: R %g round %d: no solution (%s, %.0f s)" % (R, rnd, pi.get("status"), now(P) - t_))
+                    cut = (pi.get("lazy") or {}).get("fixed", 0)
+                    if r_ is not None and cut:               # (found, but step 2 refused it to the end)
+                        row["refused"] = len(r_[3]) + cut
+                    _say("one more: R %g round %d: %s (%s, %.0f s)" % (R, rnd, "no solution" if "refused" not in row else
+                         "found %d parts, step 2 refused them to the last round and %d taken out" % (row["refused"], cut), pi.get("status"), now(P) - t_))
                     rec.append(row)
                     if post is not None:
                         _lane_put(B, post, keep_objs)

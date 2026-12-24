@@ -28,7 +28,7 @@ itself, then cut down while it still has none) and becomes one row "not all of t
 for its two parts (or for one part alone). At most [caps] rounds_max rounds per solve; what is left is taken out (the
 lightest first). `realise` applies a settled geometry to the records the main model and the product read.
 """
-import collections, math
+import collections, math, re
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
@@ -894,23 +894,35 @@ def _parting(C, ks, parts, moves, near):
     return [], False
 
 
+def _read(C, ks, vias):
+    """The vias of `vias` ({site: net}) step 2 looks at for the parts ks: those within reach of one of them, and those at a
+    yielding pad block (issue 299)."""
+    near = {}
+    for k in ks:
+        r = C.cands[k].get("_grid") or C.cands[k]
+        for q in _site_near(C, tuple(r["centre"]), 2.5):
+            if q in vias:
+                near[q] = vias[q]
+    near.update({q: n for q, n in vias.items() for net, yb in C.yields.items() if q in C._ysite[net] or
+                 (n == net and q in C.site_xy and yb.piece(C.site_xy[q]))})
+    return near
+
+
+def _strips(C):
+    """The frozen tracks' strips step 2 keeps the parts clear of now (issue 299: more of them in the first placing)."""
+    return frozenset(e[0] for e in getattr(C, "frozen_strips", None) or ())
+
+
 def settle(C, chosen, vias=None):
     """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
     cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
-    at all), "status", "clusters", "lp", "why": [text]}. A clean result is also kept by the set alone (C._clean): a
+    at all), "status", "clusters", "lp", "why": [text], "proof": every set of `bad` is one the LP has no geometry for (no part
+    held for a pad block, no finding of the exact check on the one geometry it chose): then no more parts or vias mend
+    it, for they only add rows}. A clean result is also kept by the set alone (C._clean): a
     subset of a clean set takes its positions (realise; the back-off's give-way)."""
     ks = sorted(chosen)
-    near = None
-    if vias is not None:                                     # the vias that matter: within reach of a chosen part
-        near = {}
-        for k in ks:
-            r = C.cands[k].get("_grid") or C.cands[k]
-            for q in _site_near(C, tuple(r["centre"]), 2.5):
-                if q in vias:
-                    near[q] = vias[q]
-        near.update({q: n for q, n in vias.items() for net, yb in C.yields.items() if q in C._ysite[net] or
-                     (n == net and q in C.site_xy and yb.piece(C.site_xy[q]))})      # (issue 299: and those at a pad block)
-    key = (frozenset(ks), frozenset(near.items()) if near is not None else None)
+    near = _read(C, ks, vias) if vias is not None else None
+    key = (frozenset(ks), frozenset(near.items()) if near is not None else None, _strips(C))
     cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
     if key in cache:
         cache.move_to_end(key)
@@ -940,6 +952,7 @@ def settle(C, chosen, vias=None):
         for i in held:
             parts[i].stay = True
         C.__dict__.setdefault("settle_kinds", collections.Counter())["held for a pad block"] += len(held)
+    proof = bool(bad) and not any(p.stay for p in parts)
     if not bad:
         for b_ in exact(C, {k: moves[k] for k in ks}, near):
             bad.append(b_[0])
@@ -947,7 +960,7 @@ def settle(C, chosen, vias=None):
             cat = next((w for w in EXACT_KINDS if w in b_[1]), "other")
             C.__dict__.setdefault("settle_kinds", collections.Counter())["exact " + cat] += 1
     out = {"moves": moves, "bad": bad, "status": "clean" if not bad else "bad", "clusters": len(_clusters(len(parts), nb)), "lp": nlp,
-           "why": why, "vias": near}
+           "why": why, "vias": near, "proof": bool(bad) and proof}
     cache[key] = out
     while len(cache) > 400:
         cache.popitem(last=False)
@@ -1203,9 +1216,7 @@ def blame(C, grp, vias, chosen=()):
     own = [cen(k) for k in grp]
     far = lambda p: min(math.hypot(p[0] - c[0], p[1] - c[1]) for c in own)
     bad = lambda ks, vs: bool(settle(C, ks, vs)["bad"])
-    here = [cen(k) for k in set(grp) | set(chosen)]
-    vs = {q: n for q, n in vias.items() if q in C.site_xy and any(math.hypot(C.site_xy[q][0] - c[0], C.site_xy[q][1] - c[1]) <= 2.5 for c in here)}
-    ks = list(grp)
+    ks, vs = list(grp), _read(C, set(grp) | set(chosen), vias)      # (all the step looked at: the whole set is refused with it)
     if not bad(ks, vs):
         more = sorted((k for k in chosen if k not in grp), key=lambda k: (far(cen(k)), k))
         n = 1
@@ -1233,21 +1244,33 @@ def blame(C, grp, vias, chosen=()):
     add = sorted((k for k in ks if k not in grp), key=lambda k: (-far(cen(k)), k))
     add = least(add, lambda q: bad(sorted(set(grp) | set(q)), vs))
     ks = sorted(set(grp) | set(add))
-    vs = {q: n for q, n in vs.items() if any(math.hypot(C.site_xy[q][0] - c[0], C.site_xy[q][1] - c[1]) <= 2.5 for c in map(cen, ks))}
+    vs = _read(C, ks, vs)
     at = least(sorted(vs, key=lambda q: (-far(C.site_xy[q]), str(q))), lambda q: bad(ks, {x: vs[x] for x in q}))
     return ks, {q: vs[q] for q in at}
+
+
+def _texts(C, why):
+    """settle's reasons with the parts' names for the candidates' numbers."""
+    def ref(m):
+        k = int(m.group(0))
+        return C.types[C.cands[k]["type"]]["refs"][0] if k < len(C.cands) else m.group(0)
+    return "; ".join(re.sub(r"(?<![\d.\[(,-])\b\d+\b(?=( / \d|\+|:|'s| together))|(?<= / )\d+(?=:)|(?<=\+)\d+\b", ref, t) for t in why[:2])
 
 
 def hooks(M, C, cv, forced=(), held=None):
     """M.lazy / M.lazy_fix for the placing model (model.Lp.solve): the chosen parts settled (step 2); each set that may
     not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out.
-    Issue 309: a row names the parts and the vias that refuse each other (blame), so it holds for every solution: the
-    candidates keep them (C._refused) and every later model of the same candidates starts with them. M.lazy_hold: the
+    Issue 309: a row names the parts and the vias that refuse each other (blame). The candidates keep a row (C._refused) for
+    every later model of them only when it holds whatever else changes (issue 299): the LP has no geometry for just these
+    parts and vias (settle's "proof"; more parts and vias only add rows to it), and it names the frozen tracks' strips it
+    needs where the locked pairs' alone (C.locked_strips) do not do: such a row is left out once one of them is released.
+    Step 2 reads nothing else of a question, no lane, corner or radius. A set refused by the exact check or for a pad
+    block hangs on the one geometry the LP chose: a row of this question alone. M.lazy_hold: the
     bounds that keep a refused solution but round the sets refused last (Lp._repair)."""
     from Tools.KiCadDesignTools.planning.fanout import model
     by_k = dict(cv)
     log = C.__dict__.setdefault("feedback", collections.Counter())
-    kept = C.__dict__.setdefault("_refused", [])             # [[parts], {site: net}]
+    kept = C.__dict__.setdefault("_refused", [])             # [[parts], {site: net}, the strips]
     one = getattr(M, "via_at", None) or {}                   # (site, net) -> a plane net's own variable "a via here"
     last = []                                                # the sets the last call of rows() refused
 
@@ -1270,11 +1293,26 @@ def hooks(M, C, cv, forced=(), held=None):
     def row(grp, by, x=None):
         at = at_vias(by, x)
         return None if at is None else ([(by_k[k], 1.0) for k in grp] + at, float(len(grp) + len(by) - 1))
-    for grp, by in kept:                                     # what earlier models of these candidates found
-        r_ = row(grp, by) if all(k in by_k for k in grp) and (held is not None or not by) else None
+    now_ = _strips(C)
+    for grp, by, on in kept:                                 # what earlier models of these candidates found
+        r_ = row(grp, by) if all(k in by_k for k in grp) and (held is not None or not by) and on <= now_ else None
         if r_ is not None:
             M.con(r_[0], -model.INF, r_[1])
             log["kept"] += 1
+
+    name = lambda k: "%s at (%.2f, %.2f)" % ((C.types[C.cands[k]["type"]]["refs"][0],) + tuple(C.cands[k]["centre"]))
+
+    def needs(grp, by):
+        """the frozen strips a proven refusal needs: none beyond the locked pairs', or all there are now"""
+        all_, locked = C.__dict__.get("frozen_strips"), C.__dict__.get("locked_strips")
+        if locked is None or len(locked) == len(all_ or ()):
+            return frozenset()
+        C.frozen_strips = locked
+        try:
+            r_ = settle(C, grp, by)
+        finally:
+            C.frozen_strips = all_
+        return frozenset() if r_["proof"] else _strips(C)
 
     def vias_of(x):
         """the solution's vias {site: net} (held: {(site, net): [vars]}, model._place_caps)"""
@@ -1305,8 +1343,13 @@ def hooks(M, C, cv, forced=(), held=None):
                 seen.add(key)
                 out.append(r_)
                 last.append(set(grp))
-                if [list(grp), by] not in kept:
-                    kept.append([list(grp), by])
+                res1 = settle(C, grp, by if vias is not None else None)
+                on = needs(grp, by) if res1["proof"] and vias is not None else None      # (no vias: stricter than any solution)
+                if on is not None and [list(grp), by, on] not in kept:
+                    kept.append([list(grp), by, on])
+                model._say("step 2 refuses %s%s: %s (%s)" % (
+                    " + ".join(name(k) for k in grp), " with the vias %s" % ", ".join("%s at %s" % (n, list(q)) for q, n in sorted(by.items(), key=str))
+                    if by else "", _texts(C, (res1 if res1["bad"] else res)["why"]), "kept" if on is not None else "this question only"))
                 if by:
                     log["with vias"] += 1
                 log["rows"] += 1

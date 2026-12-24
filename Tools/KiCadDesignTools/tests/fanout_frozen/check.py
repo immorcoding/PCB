@@ -53,6 +53,9 @@ the solves through core.heavy).
          bridge    a part that step 2 would move so that its supply's yielding pad block has a bridge under 0.35: it stays on
                    its grid place and the other part gives way, or step 2 says the two do not fit (the RK3568 SoC's C52,
                    0.329)
+         nearby    two parts of the placing model's answer refused by step 2: mended round them, the whole model solved once
+         by_via    a part refused only while a certain via stands: it stands once that via is elsewhere (the row forbade the
+                   part for good); a refusal kept for later questions that needs a single signal's strip goes with the strip
    sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
          arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
          down a via, or, with neither, left in by the count itself; the locked pair a unit in all.
