@@ -245,6 +245,16 @@ for 0.35. After its LPs it judges each block by the geometry step's own measure 
 whose move parts one is held on its grid place and the LPs run again; no solution then is step 2's "no", as for its other
 rules, unless only other nets' vias of that solution part the block. A block that is apart with every part on its grid place
 is not step 2's to mend; the report still names it.
+What step 2 refuses (issue 309's repairs, taken in with issue 299): a refused set is a row "not these parts while these vias
+stand", cut down to the parts and vias without any one of which it would stand (`parts.blame`); every refused set of a
+solution gets one. Before the whole question is solved again the solution is mended round the refused sets, the parts within
+1, 2, 3 mm of them free, all others as they stand (`Lp._repair`, `REPAIR_*`; the parts' own steps only). A row stays for later
+questions of the same candidates (`C._refused`) only when it holds whatever else changes: the LP has no geometry for just
+those parts and vias (more of either only adds rows), and the single signals' strips it needs, if any, are named with it, so
+it goes when one of them is released; step 2 reads no lane, corner or radius. A refusal by the exact check, or for a pad block,
+hangs on the one geometry the LP chose: a row of that question alone. The log names each refusal (parts, vias, reason, kept or
+not) and whether it was mended nearby; a question whose answers step 2 refused to the end says so, not "no solution".
+A bent stub is judged piece by piece, with the direction of the nearest points.
 Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a
 `[[cap]]` part; absent: as before, byte for byte): the best-effort small supplies' lanes are chosen in level 2's placing
 model together with the parts, the supply and ground vias. The required lanes are planned and checked as with `"must"`;

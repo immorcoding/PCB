@@ -880,8 +880,8 @@ def _parting(C, ks, parts, moves, near):
     vias too), ([], False) when no move parts one. near None (no solution's vias): judged on the block's own sites."""
     from Tools.KiCadDesignTools.planning.fanout import caps
     at = lambda i, d: dict(parts[i].rec, **geometry(C, ks[i], d))
-    now = {i: at(i, moves[ks[i]]) for i in range(len(ks))} if C.yields else {}
-    for net, yb in sorted(C.yields.items()):
+    now = {i: at(i, moves[ks[i]]) for i in range(len(ks))} if getattr(C, "yields", None) else {}
+    for net, yb in sorted((getattr(C, "yields", None) or {}).items()):
         vias = [(C.site_xy[q], n) for q, n in near.items() if q in C.site_xy] if near is not None else [(p, net) for p in yb.need]
         cuts = [i for i in now if caps._shapes(now[i], net) and yb.gone(caps._shapes(now[i], net)) is not None]
         moved = [i for i in cuts if math.hypot(*moves[ks[i]]) > EPS]
@@ -903,7 +903,7 @@ def _read(C, ks, vias):
         for q in _site_near(C, tuple(r["centre"]), 2.5):
             if q in vias:
                 near[q] = vias[q]
-    near.update({q: n for q, n in vias.items() for net, yb in C.yields.items() if q in C._ysite[net] or
+    near.update({q: n for q, n in vias.items() for net, yb in (getattr(C, "yields", None) or {}).items() if q in C._ysite[net] or
                  (n == net and q in C.site_xy and yb.piece(C.site_xy[q]))})
     return near
 
