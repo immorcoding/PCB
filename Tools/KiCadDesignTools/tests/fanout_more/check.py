@@ -210,18 +210,6 @@ def main():
                 or (mv.get("floor") or {}).get("out") != ["C3"] or ((mv.get("floor") or {}).get("floor") or {}).get("out") != 1
                 or (mv.get("stuck") or {}).get("out") != ["C3"] or (mv.get("stuck") or {}).get("taken") != "count"):
             bad.append("plane_move: %s" % (mv if mv else txt[-800:]))
-        # issue 263, the constraint: the sites the free moves took, marked as a pair unit's way: no via moves onto one
-        fr, bn = mv.get("free") or {}, mv.get("ban") or {}
-        if fr.get("out") != ["C3"] or not fr.get("banned") or len(bn.get("ban") or []) != len(fr["banned"]) or \
-                {tuple(x) for x in bn.get("banned") or []} & {tuple(x) for x in fr["banned"]} or \
-                {tuple(x) for x in bn.get("to", {}).values()} & {tuple(x) for x in fr["banned"]}:
-            bad.append("plane_move constraint: free %s, ban %s" % (fr, bn))
-        # issue 270, the exemption: a via on a low-priority ball's corner, exempt in level 3 (its units held), not in the back-off
-        ex = mv.get("exempt") or {}
-        if ex.get("level 3") != {"exempt": ["B3"], "banned": ["B2"]} or ex.get("back-off") != {"exempt": [], "banned": ["B2", "B3"]} \
-                or ex.get("level 3 count") != {"exempt": ["B3"], "B3 banned": False, "coupled": [["X1", "X2"]], "B3 free": True} \
-                or ex.get("back-off count") != {"exempt": [], "B3 banned": True, "coupled": [], "B3 free": True}:
-            bad.append("plane_move exemption: %s" % ex)
         # issue 275: the fewest-moved solve in the back-off's all-out count only, none in level 3's own strict count
         mm = mv.get("min_move") or {}
         l3_, bo_ = mm.get("level 3") or {}, mm.get("back-off") or {}
@@ -236,13 +224,6 @@ def main():
             "; batch 1 with the count's number held %s (%s); stopped with nothing: %s (taken: %s)" % (
                 (mv.get("floor") or {}).get("out"), (mv.get("floor") or {}).get("floor"), (mv.get("stuck") or {}).get("out"),
                 (mv.get("stuck") or {}).get("taken"))) + (
-            "; every plane via free (no list): out %s, moved %s; those sites a pair unit's: out %s, moved %s" % (
-                (mv.get("free") or {}).get("out"), (mv.get("free") or {}).get("to"), (mv.get("ban") or {}).get("out"),
-                (mv.get("ban") or {}).get("to"))) + (
-            "; a via on LX's corner: exempt in level 3's count %s (units held %s), banned in the back-off's %s" % (
-                ((mv.get("exempt") or {}).get("level 3 count") or {}).get("exempt"),
-                ((mv.get("exempt") or {}).get("level 3 count") or {}).get("coupled"),
-                ((mv.get("exempt") or {}).get("back-off count") or {}).get("B3 banned"))) + (
             "; the fewest-moved solve: back-off %s, level 3 %s" % (
                 ((mv.get("min_move") or {}).get("back-off") or {}).get("asked"),
                 ((mv.get("min_move") or {}).get("level 3") or {}).get("asked")))

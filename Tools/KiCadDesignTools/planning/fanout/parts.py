@@ -28,7 +28,7 @@ itself, then cut down while it still has none) and becomes one row "not all of t
 for its two parts (or for one part alone). At most [caps] rounds_max rounds per solve; what is left is taken out (the
 lightest first). `realise` applies a settled geometry to the records the main model and the product read.
 """
-import collections, math
+import collections, math, re
 
 from Tools.KiCadDesignTools.planning.fanout import data
 
@@ -43,7 +43,7 @@ WEIGHTS = {"supply": 2.0, "ground": 1.0, "diag": 1.5, "diag_off": 6.0}   # [caps
                                                         # units) and, diag, [cost] units per part at 45 degrees
 MOVE_W, STUB_W, ALIGN_W = 1.0, 1e-3, 1e-5               # step 2's objective: move, then stub length, then alignment
 SIZE_STUB = {"0201": 1.0, "0402": 2.0, "0603": 4.0}    # round 3, [caps] order = "size": the supply reach's weight per package
-EXACT_KINDS = ("courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
+EXACT_KINDS = ("over a frozen track", "courtyards", "pads", "stub through", "stubs of two nets", "stubs into one via", "site-to-site", "nearer site",
                "nearer its other pad", "beyond its reach", "shorter")     # the exact check's findings, for the counts
 CRT_MARGIN = 5e-4       # mm, two courtyards at least CRT_MIN and this apart in step 2 (the board check reads them after
                         # rounding to 0.1 um and KiCad's nm: 0.0010 found where step 2 had 0.0011, issue 232 r1)
@@ -429,14 +429,14 @@ def cells_of(G, crt_box, paths, nudge, cut, half=0.002, extra=()):
 # ---------------------------------------------------------------------------------------------------- step 2
 class Part:
     """One chosen candidate in step 2: its grid geometry and what moves with it."""
-    __slots__ = ("k", "rec", "boxes", "crt", "env", "vias", "nets", "paths", "width")
+    __slots__ = ("k", "rec", "boxes", "crt", "env", "vias", "nets", "paths", "width", "stay")
 
 
 def _part(C, k):
     from Tools.KiCadDesignTools.planning.fanout import caps
     r = C.cands[k].get("_grid") or C.cands[k]
     p = Part()
-    p.k, p.rec = k, r
+    p.k, p.rec, p.stay = k, r, False
     p.boxes = r["boxes"]
     p.crt = r["crt_box"]
     p.env = r.get("court_box") or caps._envelope(r["boxes"]["rail"], r["boxes"]["gnd"])
@@ -489,6 +489,44 @@ def _apart_rows(A, B_, dirs, need):
             terms = {m: tuple(v) for m, v in terms.items() if abs(v[0]) > 1e-12 or abs(v[1]) > 1e-12}
             rows.append((terms, need - gap))
     return s0, rows
+
+
+def _near_dir(A, B_):
+    """The direction from the convex set A to B_ (point, segment or box corners in ring order) along their nearest points: [n]
+    ([] when they meet)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    best = None
+    for X, Y, s in ((A, B_, 1.0), (B_, A, -1.0)):
+        es = list(zip(Y, Y[1:] + Y[:1])) if len(Y) > 2 else [(Y[0], Y[-1])]
+        for p in X:
+            for a, b in es:
+                L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+                t = 0.0 if L2 < EPS else max(0.0, min(1.0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L2))
+                d = (s * (a[0] + t * (b[0] - a[0]) - p[0]), s * (a[1] + t * (b[1] - a[1]) - p[1]))
+                h = math.hypot(*d)
+                if best is None or h < best[0]:
+                    best = (h, d)
+    return [(best[1][0] / best[0], best[1][1] / best[0])] if best[0] > 1e-6 else []
+
+
+def _piece_rows(A, B_, dirs, need):
+    """_apart_rows piece by piece: A and B_ stubs (points along the path) or single points; a bent stub's pieces each have
+    their own direction (one line cannot separate the inside of a bend)."""
+    cut = lambda Q: [Q[i:i + 2] for i in range(len(Q) - 1)] if len(Q) > 1 else [Q]
+    rows = []
+    for a in cut(A):
+        for b in cut(B_):
+            rows += _apart_rows(a, b, dirs + _near_dir([q for q, _ in a], [q for q, _ in b]), need)[1]
+    return 0.0, rows
+
+
+def _piece_box(A, box, dirs, need):
+    """A stub's pieces against a box (its corner points)."""
+    rows = []
+    for i in range(len(A) - 1):
+        a = A[i:i + 2]
+        rows += _apart_rows(a, box, dirs + _near_dir([q for q, _ in a], [q for q, _ in box]), need)[1]
+    return 0.0, rows
 
 
 def _box_pts(b, m):
@@ -568,7 +606,7 @@ def _model(C, parts, nudge, opts, vias=None):
                 xy = C.site_xy[q]
                 if box.dist(xy) > keep + 2 * nudge + 0.05:
                     continue
-                s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box), keep + MARGIN)
+                s0, rr = _apart_rows(_box_pts(box, i), [(xy, None)], _dirs(box) + _near_dir(box.corners(), [xy]), keep + MARGIN)
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
         for role in ("rail", "gnd"):                         # a stub the keep and its half width from another net's
             pth = p.paths[role]                              # via of the solution (vias given; else realise closes them)
@@ -583,7 +621,7 @@ def _model(C, parts, nudge, opts, vias=None):
                 xy = C.site_xy[q]
                 if min(_seg_pt(xy, pth[u], pth[u + 1]) for u in range(len(pth) - 1)) > keep + p.width / 2 + 2 * nudge + 0.05:
                     continue
-                s0, rr = _apart_rows(mv, [(xy, None)], _seg_normals(pth) + _dirs(p.boxes[role]), keep + p.width / 2 + MARGIN)
+                s0, rr = _piece_rows(mv, [(xy, None)], _seg_normals(pth) + _dirs(p.boxes[role]), keep + p.width / 2 + MARGIN)
                 rows += [(t, lo, "site", (i,)) for t, lo in rr]
         cb = p.env                                           # the body (caps: court, the pads' envelope) round no site
         for q in _site_near(C, cb.c, max(cb.hu, cb.hv) * 1.5 + 2 * nudge):     # a via of a third net may stand on
@@ -594,6 +632,22 @@ def _model(C, parts, nudge, opts, vias=None):
                 continue
             s0, rr = _apart_rows(_box_pts(cb, i), [(xy, None)], _dirs(cb, diag=False), MARGIN)
             rows += [(t, lo, "site", (i,)) for t, lo in rr]
+        strips = getattr(C, "frozen_strips", None) or ()     # issue 299: clear of the strips the frozen tracks take, as
+        track_keep, body_keep = C._edge_ctx[2:] if strips else (0.0, 0.0)      # caps._edges judges them (the grid place is:
+        for _e, a, b in strips:
+            if cb.seg_dist(a, b) > track_keep + body_keep + 4 * nudge + _plen(p.paths["rail"] or ()) + _plen(p.paths["gnd"] or ()):
+                continue                                     # frozen_hit)
+            line, side = [(a, None), (b, None)], _seg_normals([a, b])
+            for pts, box, need in [(_box_pts(p.boxes[r_], i), p.boxes[r_], track_keep) for r_ in ("rail", "gnd")] + \
+                    [(_box_pts(cb, i), cb, body_keep)]:
+                if box.seg_dist(a, b) <= need + 2 * nudge + 0.05:
+                    rows += [(t, lo, "frozen", (i,)) for t, lo in _apart_rows(pts, line, _dirs(box) + side + _near_dir([q for q, _ in pts], [a, b]), need + MARGIN)[1]]
+            for r_ in ("rail", "gnd"):
+                pth = p.paths[r_]
+                if pth and min(_seg_seg(u, w, a, b) for u, w in zip(pth, pth[1:])) <= track_keep + p.width / 2 + 2 * nudge + 0.05:
+                    mv = [(q, None if k == len(pth) - 1 else i) for k, q in enumerate(pth)]
+                    rows += [(t, lo, "frozen", (i,)) for t, lo in
+                             _piece_rows(mv, line, _seg_normals(pth) + side, track_keep + p.width / 2 + MARGIN)[1]]
     reach_pp = 2 * nudge + max(g, CRT_MIN()) + 0.5
     for i, a in enumerate(parts):
         for j in range(i + 1, len(parts)):
@@ -622,7 +676,7 @@ def _model(C, parts, nudge, opts, vias=None):
                     pa, pb = a.boxes[ra], b.boxes[rb]
                     if pa.dist(pb.c) > g + 2 * nudge + max(pb.hu, pb.hv) * 1.5 + 0.1:
                         continue
-                    s0, rr = _apart_rows(_box_pts(pa, i), _box_pts(pb, j), _dirs(pa, pb), g + MARGIN)
+                    s0, rr = _apart_rows(_box_pts(pa, i), _box_pts(pb, j), _dirs(pa, pb) + _near_dir(pa.corners(), pb.corners()), g + MARGIN)
                     rows += [(t, lo, "pad", (i, j)) for t, lo in rr]
             for (x, xi), (y, yi) in (((a, i), (b, j)), ((b, j), (a, i))):     # a stub outside the other's courtyard
                 for role in ("rail", "gnd"):
@@ -638,7 +692,7 @@ def _model(C, parts, nudge, opts, vias=None):
                         continue
                     # the via end (or the cut point near it) stays; the rest moves with its part
                     mv = [(q, None if k == len(pts) - 1 else xi) for k, q in enumerate(pts)]
-                    s0, rr = _apart_rows(mv, _box_pts(y.crt, yi), _dirs(y.crt) + _seg_normals(pts), x.width / 2 + MARGIN)
+                    s0, rr = _piece_box(mv, _box_pts(y.crt, yi), _dirs(y.crt) + _seg_normals(pts), x.width / 2 + MARGIN)
                     rows += [(t, lo, "stub", (xi, yi)) for t, lo in rr]
             for ra in ("rail", "gnd"):                       # stubs of two nets: the clearance plus the widths
                 for rb in ("rail", "gnd"):
@@ -650,7 +704,7 @@ def _model(C, parts, nudge, opts, vias=None):
                         continue
                     mv1 = [(q, None if k == len(p1) - 1 else i) for k, q in enumerate(p1)]
                     mv2 = [(q, None if k == len(p2) - 1 else j) for k, q in enumerate(p2)]
-                    s0, rr = _apart_rows(mv1, mv2, _seg_normals(p1) + _seg_normals(p2) + _dirs(a.crt),
+                    s0, rr = _piece_rows(mv1, mv2, _seg_normals(p1) + _seg_normals(p2) + _dirs(a.crt),
                                          clr + (a.width + b.width) / 2 + MARGIN)
                     rows += [(t, lo, "stubs", (i, j)) for t, lo in rr]
     return rows, nb
@@ -749,7 +803,8 @@ def _solve(parts, rows, members, nudge, elastic=False, align=()):
     bounds = []
     for n in range(len(mem)):
         fixed = parts[mem[n]].vias["rail"] is None and parts[mem[n]].rec["rail"]["site"] is None     # on its pad block:
-        lim = 0.0 if fixed else nudge                        # stays (its pad's place in the block was judged at the grid)
+        lim = 0.0 if fixed or parts[mem[n]].stay else nudge  # stays (its pad's place in the block was judged at the grid;
+                                                             # issue 299, stay: moved, it parted a block)
         bounds += [(-lim, lim), (-lim, lim), (0, None), (0, None)]
     bounds += [(0, None)] * ns + [(0, None)] * na
     res = linprog(c, A_ub=A, b_ub=np.array(ub) if m else None, bounds=bounds, method="highs")
@@ -794,36 +849,8 @@ def _infeasible_set(parts, rows, comp, named, nb, nudge):
     return sorted(S)
 
 
-def settle(C, chosen, vias=None):
-    """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
-    cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
-    at all), "status", "clusters", "lp", "why": [text]}. A clean result is also kept by the set alone (C._clean): a
-    subset of a clean set takes its positions (realise; the back-off's give-way)."""
-    ks = sorted(chosen)
-    near = None
-    if vias is not None:                                     # the vias that matter: within reach of a chosen part
-        near = {}
-        for k in ks:
-            r = C.cands[k].get("_grid") or C.cands[k]
-            for q in _site_near(C, tuple(r["centre"]), 2.5):
-                if q in vias:
-                    near[q] = vias[q]
-    key = (frozenset(ks), frozenset(near.items()) if near is not None else None)
-    cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
-    if key in cache:
-        cache.move_to_end(key)
-        return cache[key]
-    opts = C.two_step
-    nudge = C.nudge
-    parts = [_part(C, k) for k in ks]
-    rows, nb = _model(C, parts, nudge, opts, near)
-    align = []
-    for i, a in enumerate(parts):
-        for j in sorted(nb.get(i, ())):
-            if j > i and a.rec["theta"] % 180 == parts[j].rec["theta"] % 180:
-                for k_ in (0, 1):
-                    if abs(a.crt.c[k_] - parts[j].crt.c[k_]) < 1e-6:
-                        align.append((i, j, k_))
+def _lay(C, ks, parts, rows, nb, nudge, align):
+    """The LPs of step 2, one per cluster. -> ({candidate: its move}, the sets with no solution, why, the LPs solved)."""
     moves, bad, why, nlp = {}, [], [], 0
     for comp in _clusters(len(parts), nb):
         st, d, _ = _solve(parts, rows, comp, nudge, align=align)
@@ -843,6 +870,89 @@ def settle(C, chosen, vias=None):
         C.__dict__.setdefault("settle_kinds", collections.Counter()).update({"lp " + k: 1 for k in kinds})
         for i in comp:                                       # the rest of the cluster as it stood (for the exact check)
             moves[ks[i]] = (0.0, 0.0)
+    return moves, bad, why, nlp
+
+
+def _parting(C, ks, parts, moves, near):
+    """Issue 299: a yielding pad block that is one piece with every part on its grid place (as the placing model judged them)
+    and no longer with the moves (caps.block_judge, the geometry step's measure): -> (the parts to hold on their grid
+    place: the one that alone mends it, else all that cut it and moved; whether the block parts without the other nets'
+    vias too), ([], False) when no move parts one. near None (no solution's vias): judged on the block's own sites."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    at = lambda i, d: dict(parts[i].rec, **geometry(C, ks[i], d))
+    now = {i: at(i, moves[ks[i]]) for i in range(len(ks))} if getattr(C, "yields", None) else {}
+    for net, yb in sorted((getattr(C, "yields", None) or {}).items()):
+        vias = [(C.site_xy[q], n) for q, n in near.items() if q in C.site_xy] if near is not None else [(p, net) for p in yb.need]
+        cuts = [i for i in now if caps._shapes(now[i], net) and yb.gone(caps._shapes(now[i], net)) is not None]
+        moved = [i for i in cuts if math.hypot(*moves[ks[i]]) > EPS]
+        whole = lambda back, vs=vias: caps.block_judge(C, net, [at(i, (0.0, 0.0)) if i in back else r for i, r in now.items()], vs, C.keep)[0]
+        if not moved or whole(()) or not whole(moved):
+            continue
+        hard = not whole((), [v for v in vias if v[1] == net])
+        one = next((i for i in moved if whole((i,))), None)
+        return ([one] if one is not None else moved), hard
+    return [], False
+
+
+def _read(C, ks, vias):
+    """The vias of `vias` ({site: net}) step 2 looks at for the parts ks: those within reach of one of them, and those at a
+    yielding pad block (issue 299)."""
+    near = {}
+    for k in ks:
+        r = C.cands[k].get("_grid") or C.cands[k]
+        for q in _site_near(C, tuple(r["centre"]), 2.5):
+            if q in vias:
+                near[q] = vias[q]
+    near.update({q: n for q, n in vias.items() for net, yb in (getattr(C, "yields", None) or {}).items() if q in C._ysite[net] or
+                 (n == net and q in C.site_xy and yb.piece(C.site_xy[q]))})
+    return near
+
+
+def _strips(C):
+    """The frozen tracks' strips step 2 keeps the parts clear of now (issue 299: more of them in the first placing)."""
+    return frozenset(e[0] for e in getattr(C, "frozen_strips", None) or ())
+
+
+def settle(C, chosen, vias=None):
+    """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
+    cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
+    at all), "status", "clusters", "lp", "why": [text], "proof": every set of `bad` is one the LP has no geometry for (no part
+    held for a pad block, no finding of the exact check on the one geometry it chose): then no more parts or vias mend
+    it, for they only add rows}. A clean result is also kept by the set alone (C._clean): a
+    subset of a clean set takes its positions (realise; the back-off's give-way)."""
+    ks = sorted(chosen)
+    near = _read(C, ks, vias) if vias is not None else None
+    key = (frozenset(ks), frozenset(near.items()) if near is not None else None, _strips(C))
+    cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    opts = C.two_step
+    nudge = C.nudge
+    parts = [_part(C, k) for k in ks]
+    rows, nb = _model(C, parts, nudge, opts, near)
+    align = []
+    for i, a in enumerate(parts):
+        for j in sorted(nb.get(i, ())):
+            if j > i and a.rec["theta"] % 180 == parts[j].rec["theta"] % 180:
+                for k_ in (0, 1):
+                    if abs(a.crt.c[k_] - parts[j].crt.c[k_]) < 1e-6:
+                        align.append((i, j, k_))
+    free, hard, nlp = None, False, 0
+    while True:                                              # issue 299: again with the parts held that parted a block
+        moves, bad, why, n_ = _lay(C, ks, parts, rows, nb, nudge, align)
+        nlp += n_
+        if bad and free is not None and not hard:            # held, they do not fit, and it is other nets' vias of this
+            moves, bad, why = free, [], []                   # solution that part it, not the parts: as they lay
+            break
+        held, hard = ([], False) if bad else _parting(C, ks, parts, moves, near)
+        if not held:
+            break
+        free = moves
+        for i in held:
+            parts[i].stay = True
+        C.__dict__.setdefault("settle_kinds", collections.Counter())["held for a pad block"] += len(held)
+    proof = bool(bad) and not any(p.stay for p in parts)
     if not bad:
         for b_ in exact(C, {k: moves[k] for k in ks}, near):
             bad.append(b_[0])
@@ -850,7 +960,7 @@ def settle(C, chosen, vias=None):
             cat = next((w for w in EXACT_KINDS if w in b_[1]), "other")
             C.__dict__.setdefault("settle_kinds", collections.Counter())["exact " + cat] += 1
     out = {"moves": moves, "bad": bad, "status": "clean" if not bad else "bad", "clusters": len(_clusters(len(parts), nb)), "lp": nlp,
-           "why": why, "vias": near}
+           "why": why, "vias": near, "proof": bool(bad) and proof}
     cache[key] = out
     while len(cache) > 400:
         cache.popitem(last=False)
@@ -922,9 +1032,14 @@ def exact(C, moves, vias=None):
     cut = via_r + clr
     site = lambda k, role: (tuple(C.cands[k][role]["site"]) if C.cands[k][role]["site"] is not None else None)
     net = lambda k, role: C.cands[k][role]["net"]
+    strips = {e[0] for e in getattr(C, "frozen_strips", None) or ()}
     for k in ks:
         g = G[k]
         r = C.cands[k].get("_grid") or C.cands[k]
+        if strips:                                           # issue 299
+            over = strips & set(caps._edges(dict(r, **g), *C._edge_ctx))
+            if over:
+                out.append(([k], "%d: over a frozen track in the strips %s" % (k, sorted(over))))
         for role in ("rail", "gnd"):
             pth = g[role]["path"]
             other = "gnd" if role == "rail" else "rail"
@@ -1088,12 +1203,116 @@ def final_forbid(C, rec, grid):
     return out
 
 
+SETS_MAX = 8            # issue 309: looks for further refused sets in one solution
+
+
+def blame(C, grp, vias, chosen=()):
+    """Issue 309: what a refused set of one solution (its parts `chosen`, its vias {site: net}) is refused for: -> (parts, vias)
+    that do not stand together, and would without any one of them. A set judged clean by itself was refused for its
+    neighbours' moves: they are added, the nearest first, until it is refused again (all of the solution, when never). Then
+    the vias near the parts and the added parts are left out where the rest is refused without them (halves, quarters, one
+    by one, the farthest first)."""
+    cen = lambda k: tuple((C.cands[k].get("_grid") or C.cands[k])["centre"])
+    own = [cen(k) for k in grp]
+    far = lambda p: min(math.hypot(p[0] - c[0], p[1] - c[1]) for c in own)
+    bad = lambda ks, vs: bool(settle(C, ks, vs)["bad"])
+    ks, vs = list(grp), _read(C, set(grp) | set(chosen), vias)      # (all the step looked at: the whole set is refused with it)
+    if not bad(ks, vs):
+        more = sorted((k for k in chosen if k not in grp), key=lambda k: (far(cen(k)), k))
+        n = 1
+        while n <= len(more) and not bad(list(grp) + more[:n], vs):
+            n = len(more) if n < len(more) < 2 * n else 2 * n
+        ks = list(grp) + more[:n]
+        if not bad(ks, vs):
+            return sorted(ks), vs
+
+    def least(items, test):
+        """the items without which test(rest) is no longer refused"""
+        keep, n = list(items), max(1, len(items) // 2)
+        while keep:
+            i = 0
+            while i < len(keep):
+                less = keep[:i] + keep[i + n:]
+                if test(less):
+                    keep = less
+                else:
+                    i += n
+            if n == 1:
+                break
+            n = max(1, n // 2)
+        return keep
+    add = sorted((k for k in ks if k not in grp), key=lambda k: (-far(cen(k)), k))
+    add = least(add, lambda q: bad(sorted(set(grp) | set(q)), vs))
+    ks = sorted(set(grp) | set(add))
+    vs = _read(C, ks, vs)
+    at = least(sorted(vs, key=lambda q: (-far(C.site_xy[q]), str(q))), lambda q: bad(ks, {x: vs[x] for x in q}))
+    return ks, {q: vs[q] for q in at}
+
+
+def _texts(C, why):
+    """settle's reasons with the parts' names for the candidates' numbers."""
+    def ref(m):
+        k = int(m.group(0))
+        return C.types[C.cands[k]["type"]]["refs"][0] if k < len(C.cands) else m.group(0)
+    return "; ".join(re.sub(r"(?<![\d.\[(,-])\b\d+\b(?=( / \d|\+|:|'s| together))|(?<= / )\d+(?=:)|(?<=\+)\d+\b", ref, t) for t in why[:2])
+
+
 def hooks(M, C, cv, forced=(), held=None):
     """M.lazy / M.lazy_fix for the placing model (model.Lp.solve): the chosen parts settled (step 2); each set that may
-    not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out."""
+    not stand together a row; still bad after the rounds, the lightest of a bad set (not a forced one) taken out.
+    Issue 309: a row names the parts and the vias that refuse each other (blame). The candidates keep a row (C._refused) for
+    every later model of them only when it holds whatever else changes (issue 299): the LP has no geometry for just these
+    parts and vias (settle's "proof"; more parts and vias only add rows to it), and it names the frozen tracks' strips it
+    needs where the locked pairs' alone (C.locked_strips) do not do: such a row is left out once one of them is released.
+    Step 2 reads nothing else of a question, no lane, corner or radius. A set refused by the exact check or for a pad
+    block hangs on the one geometry the LP chose: a row of this question alone. M.lazy_hold: the
+    bounds that keep a refused solution but round the sets refused last (Lp._repair)."""
     from Tools.KiCadDesignTools.planning.fanout import model
     by_k = dict(cv)
     log = C.__dict__.setdefault("feedback", collections.Counter())
+    kept = C.__dict__.setdefault("_refused", [])             # [[parts], {site: net}, the strips]
+    one = getattr(M, "via_at", None) or {}                   # (site, net) -> a plane net's own variable "a via here"
+    last = []                                                # the sets the last call of rows() refused
+
+    def at_vias(by, x=None):
+        """the terms "this via stands there" of each via of `by`, never above one a via: the plane net's variable (several
+        balls hang on one via), else the balls' own (one via a site); with a solution x a variable that is on in it.
+        None: no variable for one of them (that via cannot stand)"""
+        out = []
+        for q, n in sorted(by.items(), key=str):
+            u, vs = one.get((q, n)), (held or {}).get((q, n), ())
+            if x is not None and u is not None and x[u] < 0.5:
+                vs = [v for v in vs if x[v] > 0.5][:1]
+            elif u is not None:
+                vs = [u]
+            if not vs:
+                return None
+            out += [(v, 1.0) for v in vs]
+        return out
+
+    def row(grp, by, x=None):
+        at = at_vias(by, x)
+        return None if at is None else ([(by_k[k], 1.0) for k in grp] + at, float(len(grp) + len(by) - 1))
+    now_ = _strips(C)
+    for grp, by, on in kept:                                 # what earlier models of these candidates found
+        r_ = row(grp, by) if all(k in by_k for k in grp) and (held is not None or not by) and on <= now_ else None
+        if r_ is not None:
+            M.con(r_[0], -model.INF, r_[1])
+            log["kept"] += 1
+
+    name = lambda k: "%s at (%.2f, %.2f)" % ((C.types[C.cands[k]["type"]]["refs"][0],) + tuple(C.cands[k]["centre"]))
+
+    def needs(grp, by):
+        """the frozen strips a proven refusal needs: none beyond the locked pairs', or all there are now"""
+        all_, locked = C.__dict__.get("frozen_strips"), C.__dict__.get("locked_strips")
+        if locked is None or len(locked) == len(all_ or ()):
+            return frozenset()
+        C.frozen_strips = locked
+        try:
+            r_ = settle(C, grp, by)
+        finally:
+            C.frozen_strips = all_
+        return frozenset() if r_["proof"] else _strips(C)
 
     def vias_of(x):
         """the solution's vias {site: net} (held: {(site, net): [vars]}, model._place_caps)"""
@@ -1102,15 +1321,59 @@ def hooks(M, C, cv, forced=(), held=None):
         return {s: net for (s, net), vs in held.items() if net is not None and any(x[v] > 0.5 for v in vs)}
 
     def rows(x):
-        """the bad sets of the solution, each a row "not all of these together" ([(var, 1)], len - 1)"""
+        """the bad sets of the solution, each a row "not all of these together" ([(var, 1)], len - 1): all of them, the
+        lightest of each set found left out for the next look (at most SETS_MAX looks)"""
         ch = [k for k, v in cv.items() if x[v] > 0.5]
-        res = settle(C, ch, vias_of(x))
-        out = []
-        for grp in res["bad"]:
-            if all(k in by_k for k in grp):
-                out.append(([(by_k[k], 1.0) for k in grp], float(len(grp) - 1)))
+        vias = vias_of(x)
+        out, seen, todo = [], set(), ch
+        for _ in range(SETS_MAX):
+            res = settle(C, todo, vias)
+            if not out:
+                del last[:]
+            cut = set()
+            for grp0 in res["bad"]:
+                if not all(k in by_k for k in grp0):
+                    continue
+                grp, by = blame(C, grp0, vias, todo) if vias is not None else (sorted(grp0), {})
+                cut.add(min(grp0, key=lambda k: (model.cap_weight(C, k), -C.cands[k]["cost"], k)))
+                key = (tuple(grp), tuple(sorted(by.items(), key=str)))
+                r_ = row(grp, by, x) if key not in seen and all(k in by_k for k in grp) else None
+                if r_ is None:
+                    continue
+                seen.add(key)
+                out.append(r_)
+                last.append(set(grp))
+                res1 = settle(C, grp, by if vias is not None else None)
+                on = needs(grp, by) if res1["proof"] and vias is not None else None      # (no vias: stricter than any solution)
+                if on is not None and [list(grp), by, on] not in kept:
+                    kept.append([list(grp), by, on])
+                model._say("step 2 refuses %s%s: %s (%s)" % (
+                    " + ".join(name(k) for k in grp), " with the vias %s" % ", ".join("%s at %s" % (n, list(q)) for q, n in sorted(by.items(), key=str))
+                    if by else "", _texts(C, (res1 if res1["bad"] else res)["why"]), "kept" if on is not None else "this question only"))
+                if by:
+                    log["with vias"] += 1
                 log["rows"] += 1
                 log["size %d" % min(len(grp), 4)] += 1
+            if not cut:
+                break
+            todo = [k for k in todo if k not in cut]
+        return out
+
+    def hold(x, near):
+        """{var: (lb, ub)}: the parts of the solution as they stand but those of the sets refused last and those within
+        `near` mm of one of them; the types of these free, no other type's candidates."""
+        ch = [k for k, v in cv.items() if x[v] > 0.5]
+        cen = lambda k: C.cands[k]["centre"]
+        core = [cen(k) for s_ in last for k in s_]
+        free = {k for k in ch if any(k in s_ for s_ in last) or any(math.hypot(cen(k)[0] - c[0], cen(k)[1] - c[1]) <= near for c in core)}
+        ts = {C.cands[k]["type"] for k in free}
+        out = {}
+        for k, v in cv.items():
+            if x[v] > 0.5:
+                if k not in free:
+                    out[v] = (1.0, M.ub[v])
+            elif C.cands[k]["type"] not in ts and M.lb[v] < 0.5:
+                out[v] = (M.lb[v], 0.0)
         return out
 
     def fix(x):
@@ -1128,5 +1391,5 @@ def hooks(M, C, cv, forced=(), held=None):
             x[cv[drop]] = 0.0
             n_ += 1
             log["dropped"] += 1
-    M.lazy, M.lazy_fix = rows, fix
+    M.lazy, M.lazy_fix, M.lazy_hold = rows, fix, hold
     M.lazy_rounds = C.two_step["rounds_max"]

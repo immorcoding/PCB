@@ -194,17 +194,67 @@ for the other layers was tried first and dropped: it reached the counts and the 
 model, which then landed elsewhere (K331, K332). Benchmark `tests/fanout_prefer`.
 Issue 243 (stage 1 of issue 242; since issue 259 the only way, `[solve] levels` / `level1` refused): each BGA is solved in
 three levels. Level 1 (`model._level_one`): the high-priority balls as `_high` solves them today, the supply, ground and
-small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; only the signal balls'
-via sites and layers are kept (`B._fix1`), the power vias are decided again. Level 2, the power level, the steps as
-before (the lanes, the supply and ground vias, the back-side parts and their back-off) with the signals held: their
-layer on any of their own sites (`LEVEL1_MOVE` per moved ball in the solves with the costs; the placing model and the
-lanes' guard give the ball a site of its own; round 2's "site"; "pin", the site held too, went with issue 259). Level 3, the
-low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,
+small-supply vias with them (mandatory as there), the low-priority balls pads, no part, no lane; its pairs and must
+signals are laid and frozen (issue 299, below), of the other signals that came out the layer is kept (`B._fix1`; the ones left are free again), the
+power vias are decided again. Level 2, the power level, the steps as before (the lanes, the supply and ground vias, the back-side parts
+and their back-off) round the pairs, the other signals held on their layer at any of their own sites (`LEVEL1_MOVE` per
+moved ball in the solves with the costs; the placing model and the lanes' guard give the ball a site of its own; round
+2's "site"; "pin", the site held too, went with issue 259). Level 3, the low-priority balls, as before. Level 2's balls come from the data (`data.power_level`): ground and `[[plane]]` balls,
 the balls of a `[[track]]` entry with width, the balls an in-field part's rail pad is on (`[[cap]]`; DDR_VREFOUT,
 DDR_RZQ, HDMI_TX_REXT ...); `small_first = "must"` is refused (issue 259: gone with the two levels). The product's `levels` (and the report's lines): per level
 the balls, those out, the seconds, the solves, those at their time limit, the largest model (`model.SOLVES`), level 2's
-lost and moved level-1 balls. On the RK3568 copy neither mode reaches the two levels' result (K337). Benchmark
-`tests/fanout_levels`.
+lost and moved level-1 balls. Benchmark `tests/fanout_levels`.
+Issue 299 (K377): what cannot trade places is locked after level 1, everything else is not. Two single tracks planned
+across each other trade tails behind the crossing (`product.embed`) and it is gone; the two tracks of a pair have to stay
+side by side and a must signal of k tracks has its own strips, so they cannot (`model.lockable`). After its count level 1
+solves once more (`assign`'s `lock`, class `l1.lock`; no signal ball: the count alone): every ball the count brought out
+stays out, as rows; priced are the signals (a pair that is no unit, vias, lengths) and where a via stands (channel, edge row,
+corridor), not the supplies' ties and shares, which level 2 decides again; on the RK3568 SoC 35 s, proven. The
+paths step lays all of level 1, single signals and supply tracks giving way before a pair does; the pairs that are units
+and the must signals with a way are frozen (`model._freeze`, `B._frozen`: via site, layer, track points). A pair left as
+two tracks is not locked. The single signals are laid again by the paths step in the end.
+Until then level 1's tracks of theirs (`B._laid`) serve one thing: the parts' candidates, the lanes and the first placing
+model with the parts take them as obstacles too (`model._round_laid`), for that model has no flows and put its vias into the
+only ways of balls that leave on the pad layer (DRAM A: 3 balls lost, 4 of 9 parts after the back-off; with it 9 of 9 at
+once). For the parts it leaves short, single signals in the way of their candidates are released, more candidates made
+and the model solved again (`model._released`): the one signal that alone blocks the most candidates, then all that alone
+block one, then all in the way; kept when more parts stand and the count leaves no ball (the record:
+`rounds[0].place.released`, one entry per try). Every count has only the locked tracks. Each later model with flows (`assign`, the
+paths step's layers) has the frozen tracks as one more flow key per layer, all its variables constants (`_flows`,
+`FZ_KEY`; a must signal of its own width counts its k tracks): they share the strips by the same rows as every other
+track, and no track can trade places with them. Rows of their own: no other track changes sides of a frozen one (`_sides`: at
+each of its points the flow on its left balances by itself, with what starts there from that side; a pair unit is on the
+side both its lone ways reach their meeting point from; rows only where a flow can reach both sides), in every model with
+flows alike, so that no count takes a ball out by a strip only to be reached across a frozen track; none on a frozen
+pair's lone way (`_keep_out`), no via more beside a bend with a neighbour (`"bend"`). So a locked pair, with the link
+between its two starts and the rim, is a closed figure no other track enters or crosses. The paths step still tests its
+layout; a crossing it finds all the same closes that point and is said in the log. The placing model has no flows and holds the
+frozen tracks as obstacles (`_frozen_rows`); `caps.build` leaves out the candidates on them, the parts' settling keeps clear
+of their strips, the lanes (their points, a join's and a tie's strip) and the windows (their strips on every layer, their
+bends) leave them. Which pairs are locked, which are not, and the balls without a way are said by name after level 1 (the
+levels' record: `paths` `units` / `must` / `free` / `lost`). Before each solve `check_held` tests what the model takes over
+(frozen balls, placed balls, held balls, parts) against its own rows; a finding names the row group, the strip or site, the two
+numbers and the balls. Where a result is handed on, a finding or a model without a solution (asked a second
+time without presolve, `_second`, K285) stops the step (`_handed`), never "unknown"; in a question ("does it fit with
+this lane?") it is the answer no. The product's `frozen` and its check
+(`verify_frozen`) hold the product to level 1. Benchmarks `tests/fanout_frozen`, `tests/fanout_caps` (`dram299`, alone
+`--only299`).
+Step 2 of the parts (`parts.settle`) keeps a yielding pad block one piece (issue 299): the placing model judges each part and
+pair on the grid places, step 2 then moved the RK3568 SoC's C52 by 0.081 mm and left VCC_DDR's block a bridge of 0.329
+for 0.35. After its LPs it judges each block by the geometry step's own measure (`caps.block_judge`, `yield_report`); a part
+whose move parts one is held on its grid place and the LPs run again; no solution then is step 2's "no", as for its other
+rules, unless only other nets' vias of that solution part the block. A block that is apart with every part on its grid place
+is not step 2's to mend; the report still names it.
+What step 2 refuses (issue 309's repairs, taken in with issue 299): a refused set is a row "not these parts while these vias
+stand", cut down to the parts and vias without any one of which it would stand (`parts.blame`); every refused set of a
+solution gets one. Before the whole question is solved again the solution is mended round the refused sets, the parts within
+1, 2, 3 mm of them free, all others as they stand (`Lp._repair`, `REPAIR_*`; the parts' own steps only). A row stays for later
+questions of the same candidates (`C._refused`) only when it holds whatever else changes: the LP has no geometry for just
+those parts and vias (more of either only adds rows), and the single signals' strips it needs, if any, are named with it, so
+it goes when one of them is released; step 2 reads no lane, corner or radius. A refusal by the exact check, or for a pad block,
+hangs on the one geometry the LP chose: a row of that question alone. The log names each refusal (parts, vias, reason, kept or
+not) and whether it was mended nearby; a question whose answers step 2 refused to the end says so, not "no solution".
+A bent stub is judged piece by piece, with the direction of the nearest points.
 Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a
 `[[cap]]` part; absent: as before, byte for byte): the best-effort small supplies' lanes are chosen in level 2's placing
 model together with the parts, the supply and ground vias. The required lanes are planned and checked as with `"must"`;
@@ -385,23 +435,10 @@ in level 3): the back-off's count, once proven with every low-priority ball out,
 for the fewest plane vias moved (`fixed["min_move"]`, `MOVE_TIME`), and level 3's batches start with those
 (`B._plane_moved`) beside their own room (issue 275: level 3's own strict count asks no such solve, its own moved vias are
 the list: there the solve's root never ended within the time safety, 361-376 s each in J8, J10, J12, nothing found); a batch short of the count's number is solved again with every plane via free
-(said in the trace, `B._plane_full`). Issue 263, the constraint: a plane via the key frees (not those of the narrow
-room: `_low_room`, `_pair_room`, `_need_room`, `_low_more`) takes no site the high-priority level's pair units keep
-free: `assign` records with the key what each pair it leaves as a unit takes (`_unit_keep`, info `unit_keep`: its
-lone ways' and unit flow's strips and nodes; on an inner layer the strips' flank sites, the midpoints standing in,
-an empty position's site on a node, a line site that closes a strip; on the pad layer the nodes, the stand-ins, and a
-dog-bone to an empty position or midpoint that crosses a kept strip or node), and level 3's batches, its strict count
-and the back-off's counts (with level 1's record, `levels = "three"`) close those sites to such a via (`_unit_ban`,
-fixed `unit_ban`; a site that held a via in the result the moves start from stays open). Why: the level's model counts
-a unit on strips with a hard row, but a way that turns back within a cell or crosses a track is found only by the
-paths afterwards (`product.unit_faults`, `block` / `ban`); a moved via could leave the unit only such a way (fanout_pairs
-`move263`: B4's via onto W's way north, W split for "room"). Issue 270: a plane via that stands on a corner site of a low-priority ball is narrow room
-too (level 3's corner freedom, `_low_more`'s vias) and is exempt from the ban in level 3's strict count, its batches
-and both fall-backs (`_unit_ban` "exempt"; the back-off's counts keep the ban: their high-priority result is not the
-record's); where the ban is lifted the record's coupled units are hard units of that solve (`_unit_hold`,
-`B._unit_coupled`; batch 1 and the fall-backs hold them already). J11: B5's GND via on C5's corner had to move onto
-DDR_CK's kept pad node [4, 1]; with the exemption the strict count proves 251 / 251 and the paths lay DDR_CK as a unit
-(K361). `PLANE_NEED_LIST` (model constant, True): without the
+(said in the trace, `B._plane_full`). Issue 263's constraint (a freed plane
+via kept off the sites the high-priority pair units take: `_unit_ban`, and issue 270's exemption from it) went with issue
+299: those pairs are laid and frozen in level 1, every model holds their tracks, strips and bends as constants (a pair
+level 1 did not lock has no such protection). `PLANE_NEED_LIST` (model constant, True): without the
 back-off's list (no parts, or no all-out count) level 3 and its own strict count move no plane via; False: every plane
 via free there (both measured, issue 263). A pair split for "room", "join" or "far" after level 3 moved plane vias is
 not called impossible in the report: the moved vias nearest it are named (`product.pair_moved`, record `moved` /
@@ -421,7 +458,15 @@ gave a via keeps one of its corner sites in the placing model, a row per ball (b
 a ball in the outermost ring that may leave on the pad layer, or with a tie, is exempt. `[caps] one_more`: after the
 placing model, before the back-off, while a type is short, the placing model again with every part as placed pinned
 but those near the short types' candidates (4, 7, 10 pitches), one part more, corner rows on, then the lanes step and
-the strict count; kept only when no ball is lost (`_one_more`). J3: 63 -> 64 with no ball lost (without the corner
+the strict count; kept only when no ball is lost (`_one_more`). Issue 299: one corner row per question may give
+(`CORNER_GIVE`; log and record, `corner_gave`, name the ball): it asks more than the ball needs, which may leave on the pad
+layer or by a site another ball gives up; when the count leaves that ball its row is hard until a state is kept. The row "a small
+supply takes a lane or its thin way" stays hard. The count of a one-more answer is asked near the change first
+(`_near_count`): against the last state counted with every ball out (the one the step starts from is counted for that,
+which is the back-off's round 0 made early), every ball farther than 3, 5, 8 pitches (`NEAR_R`) from the parts put, taken or moved, their vias
+and the lanes laid elsewhere keeps its via site and layer; same model, same rows, so "every ball out" is proven, while finding nothing says nothing
+and the full count decides. The back-off takes a kept state's count over (`_counted_same`). After a kept
+state the corner rows are the via sites of its own count, and the rows a refused answer left (its balls' ways, blocks, lanes) are gone. J3: 63 -> 64 with no ball lost (without the corner
 rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 268 (two defects of run J9; K360). More vias: one rule, `data.Ball.may_more(site)` (a drawn ball with a net,
@@ -462,8 +507,8 @@ solve advances by its nominal seconds (its limit at the node limit, else its cla
 `data.NODE_SECS`). The worker runs with `PYTHONHASHSEED` 0. HiGHS's root does not stop at a node limit: a class whose
 root can outlast any safety there has rate 0 (`parts.count`, `parts.cost`, the whole `least` solve: no solution, as they
 mostly ended at their seconds; least then goes square by square), K339. Issue 243's level 1 solves in
-classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's): `l1.cost` 0
-(its root alone takes about 415 s of its 360; the count stands, as it did with the seconds).
+classes of their own (`l1.` and the class, its own rate where `data.NODE_RATE` lists one, else its class's); level 1 has no
+solve with the costs since issue 299, but `l1.lock` (its solve with the costs took 36 min on the RK3568 SoC, never proven).
 `FANOUT_SOLVE_DUMP` (a folder) pickles every solve that stopped at a limit for replays (`FANOUT_SOLVE_DUMP_CLASS`: and every solve of a class; `same`: the number of the solve whose answer it took, issue 311, else None). Benchmark `tests/fanout_nodes`.
 Issue 246 (since issue 259 always, `[solve] unit_nodes` refused): the levels' models get the paths step's
 rule for a pair unit. A pair track's lone way (from its start node to the node where the unit forms) is crossed by any
@@ -560,7 +605,7 @@ best_effort = "cost"`; it never moved a part, K321 / K322: issue 259 took it out
 unproven (`_low_count`, `_count_proven`, K318); after a ban a back-off round places the parts again with those near the lost
 ball and its culprit free to move (`backoff_radius`; the held solve kept when better; each round's `near` and `moved`;
 K326; issue 259: `[caps] backoff_free = "none"`, every other part held, went). Issue 259 also gives the product
-`capacitors.one_more` (`[caps] one_more`'s questions: the radii asked, each question kept or why not, the parts gained;
+`capacitors.one_more` (`[caps] one_more`'s questions: the radii asked, each question kept or why not, its count nearby or full, the parts gained;
 the report's lines) and splits `capacitors.totals.pad_gap_min` (the pad pairs `part_gap` applies to) from
 `shared_pad_gap_min` (two pads of one net on one via site; J8: 0.300 / 0.175).
 Issue 259 (the clean-up of the fan-out's keys): a key or value of a way that lost against the present one in the same

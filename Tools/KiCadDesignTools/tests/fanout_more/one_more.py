@@ -2,9 +2,9 @@
 the plane case's folder with one_more = true, the model's functions patched from here (no switch in the model):
   drop  the placing's result one part short (one placed part taken out before _one_more): the local question places
         it again
-  lose  as drop, and every count after the extra part (its assign) leaves a high-priority ball out: the state before
+  lose  as drop, and every count after a question (its assign) leaves a high-priority ball out: the state before
         stays
-  lose_once  only the first count leaves it out: the rows for that ball (its way, the parts that touch it) and the
+  lose_once  only the first question's counts leave it out: the rows for that ball (its way, the parts that touch it) and the
         question again, the second answer kept
 Prints one JSON line: {mode: the parts _caps_loop starts from, ...}.
     python -m Tools.KiCadDesignTools.tests.fanout_more.one_more <board dir>"""
@@ -16,9 +16,9 @@ from Tools.KiCadDesignTools.planning.fanout import data, model
 def main():
     d = sys.argv[1]
     out = {}
-    o_om, o_loop, o_assign = model._one_more, model._caps_loop, model.assign
+    o_om, o_loop, o_assign, o_place = model._one_more, model._caps_loop, model.assign, model.place
     for mode in ("drop", "lose", "lose_once"):
-        box = {"inside": False, "calls": 0}
+        box = {"inside": False, "asked": 0}
 
         def om(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
             placed, pinfo, plan, chosen, held = state
@@ -31,14 +31,15 @@ def main():
             finally:
                 box["inside"] = False
 
+        def place(*a, **k):
+            box["asked"] += bool(k.get("one_more"))
+            return o_place(*a, **k)
+
         def assign(*a, **k):
             r, i = o_assign(*a, **k)
-            if box["inside"] and mode in ("lose", "lose_once") and r is not None:
-                box["calls"] += 1
-                if box["calls"] == 1 or (mode == "lose" and box["calls"] > 1):     # (the count after the extra part:
-                                                                                   # one ball less; lose_once: the first time)
-                    n = sorted(x for x, v in r.items() if v and v.get("layer"))[0]
-                    r = dict(r, **{n: {"site": None, "layer": None}})
+            if box["inside"] and r is not None and (mode == "lose" and box["asked"] or mode == "lose_once" and box["asked"] == 1):
+                n = sorted(x for x, v in r.items() if v and v.get("layer"))[0]     # (the counts after the extra part: one
+                r = dict(r, **{n: {"site": None, "layer": None}})                  # ball less, nearby and full)
             return r, i
 
         def loop(P, B, share, limit, C, placed0, pinfo0, **st):
@@ -46,14 +47,14 @@ def main():
             box["rec"] = [{k: r.get(k) for k in ("R", "round", "parts", "high_left", "rows")} for r in (getattr(B, "_one_more", None) or [])]
             box["record"] = model.one_more_record(getattr(B, "_one_more", None))     # issue 259: the product's form
             return o_loop(P, B, share, limit, C, placed0, pinfo0, **st)
-        model._one_more, model._caps_loop, model.assign = om, loop, assign
+        model._one_more, model._caps_loop, model.assign, model.place = om, loop, assign, place
         try:
             P = data.load(d)
             P.caps["one_more"] = True
             for ref, B in P.bgas.items():
                 model.solve_bga(P, B, P.share["mode"], float(P.solve["time"]), False)
         finally:
-            model._one_more, model._caps_loop, model.assign = o_om, o_loop, o_assign
+            model._one_more, model._caps_loop, model.assign, model.place = o_om, o_loop, o_assign, o_place
         rc = box.get("record") or {}
         out[mode] = {"before": box.get("before"), "after": box.get("after"), "tries": len(box.get("rec") or []),
                      "record": {"rounds": rc.get("rounds"), "kept": rc.get("kept"), "gained": rc.get("gained"),

@@ -766,6 +766,9 @@ def build(P, B):
         x, y = (e[1][0] + e[2][0]) / 2, (e[1][1] + e[2][1]) / 2
         edge_at[int(math.floor(x / pitch)), int(math.floor(y / pitch))].append(e)
     C._edge_ctx = (edge_at, pitch, track_keep, B.track / 2 + lane)     # issue 232: the edges again at the final places
+    C.edges = edges
+    C.frozen_by = collections.defaultdict(collections.Counter)      # issue 299: {part type: {the frozen balls in a candidate's way: such candidates}}
+    C.frozen_strips = frozen_strips(C, B)
     fixed = set()
     for f in B.cap_fixed:
         cells = G.poly_cells([tuple(p) for p in f["poly"]])
@@ -1081,6 +1084,11 @@ def build(P, B):
                     continue
                 rec["cells"] = sorted(cells)
                 rec["edges"] = _edges(rec, edge_at, pitch, track_keep, B.track / 2 + lane)
+                fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen tracks, before pruning
+                if fz_:
+                    why[fz_[0]] += 1
+                    C.frozen_by[t_i][frozenset(fz_[1])] += 1
+                    continue
                 tch = _touch(rec, T, site_xy, via_r)                 # issue 220 round 3: per_via counts these too
                 if tch:
                     rec["touch"] = tch
@@ -1323,6 +1331,11 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
                     cells.append(C._vcell.setdefault(key, 10 ** 9 + len(C._vcell)))
         rec["cells"] = cells
         rec["edges"] = _edges(rec, *C._edge_ctx)
+        fz_ = _frozen_hit(B, rec, C.layer)                  # issue 299: the frozen tracks, before cands_max
+        if fz_:
+            why[fz_[0]] += 1
+            C.frozen_by[t_i][frozenset(fz_[1])] += 1
+            return False
         tch = _touch(rec, T, site_xy, via_r)
         if tch:
             rec["touch"] = tch
@@ -1367,6 +1380,38 @@ def _make_two(C, P, B, t_i, c0, T, wt, far_k, rail_sites, gsites, rail_xy, depth
 
 
 NEAR_BLOCK = "a pad nearer than the clearance to another net's pad block"
+
+
+def frozen_strips(C, B):
+    """Issue 299: the strips of the parts' layer level 1's frozen tracks take (parts._model keeps the parts clear of them)."""
+    ld = ((getattr(B, "_frozen", None) or {}).get("load") or {}).get(C.layer) or {}
+    return [e for e in C.edges if (min(e[0]), max(e[0])) in ld]
+
+
+def more_of(C, t_i):
+    """Issue 299: type t_i's candidates made once more round the tracks frozen now (B._frozen; fewer than at the build), the
+    new ones appended. -> how many."""
+    T, n0 = C.types[t_i], len(C.cands)
+    key = lambda k: (C.cands[k]["theta"], tuple((C.cands[k].get("_grid") or C.cands[k])["centre"]),
+                     tuple(C.cands[k]["rail"]["site"] or ()), tuple(C.cands[k]["gnd"]["site"] or ()))
+    old = list(T["cands"])
+    have = {key(k) for k in old}
+    C.make(t_i, C.members[t_i], T, C.prune)
+    T["cands"] = old + [k for k in T["cands"][len(old):] if key(k) not in have]
+    if len(C.cands) > n0:
+        if getattr(C, "exact", False) and not C.two_step:    # (two_step: step 2 judges the parts apart, no rows beforehand)
+            reindex(C)
+        if C.yields:
+            _yield_pairs(C, n0, C.keep)
+    return len(T["cands"]) - len(old)
+
+
+def _frozen_hit(B, rec, layer):
+    """Issue 299: model.frozen_hit (what level 1 froze), imported late (model imports this module)."""
+    if getattr(B, "_frozen", None) is None:
+        return None
+    from Tools.KiCadDesignTools.planning.fanout import model
+    return model.frozen_hit(B, rec, layer)
 
 
 def near_block(B, boxes, nets, clr, stubs=()):
@@ -1734,6 +1779,20 @@ def _yield_pairs(C, n0, keep):
     C.yield_pairs["seconds"] = round(C.yield_pairs["seconds"] + time.time() - t0, 1)
 
 
+def block_judge(C, net, recs, vias, keep):
+    """The yielding block of `net` cut back round the parts `recs` (candidate records, as placed) and the vias [(pos, net)]:
+    -> (its own vias inside it and its own parts' pads on it one piece at YIELD_WIDTH, the cut cells, the shapes that cut
+    it, its own vias, those pads). The one measure of the geometry step (yield_report) and, issue 299, of step 2
+    (parts.settle), which may not move a part so that the block comes apart."""
+    yb = C.yields[net]
+    shapes = [s for r in recs for s in _shapes(r, net)] + [("disc", tuple(pos), keep - yb.clr) for pos, n in vias if n != net]
+    live = [s for s in shapes if yb.near([s], yb.clr).any()]
+    own_v = [tuple(pos) for pos, n in vias if n == net and yb._at(pos) is not None and yb.mask[yb._at(pos)]]
+    own_p = [r["boxes"]["rail"] for r in recs if r["rail"]["net"] == net and r.get("block")]     # the parts that stand
+    ok, cut = yb.judge(live, own_p, own_v)                                                       # on it (no via of their own)
+    return ok, cut, live, own_v, own_p
+
+
 def yield_report(C, chosen, vias, keep):
     """Issue 216: each yielding block after the solve, cut back round the placed parts' pads and stubs of other nets and
     the other nets' vias (`vias` [(pos, net)], `keep` from the via centre): {net: {"area", "after" (mm2), "joined" (its
@@ -1743,19 +1802,8 @@ def yield_report(C, chosen, vias, keep):
     from scipy import ndimage
     out = {}
     for net, yb in sorted(C.yields.items()):
-        shapes, polys = [], []
-        for k in chosen:
-            r = C.cands[k]
-            for s in _shapes(r, net):
-                shapes.append(s)
-        for pos, n in vias:
-            if n != net:
-                shapes.append(("disc", tuple(pos), keep - yb.clr))
-        live = [s for s in shapes if yb.near([s], yb.clr).any()]
-        own_v = [tuple(pos) for pos, n in vias if n == net and yb._at(pos) is not None and yb.mask[yb._at(pos)]]
-        own_p = [C.cands[k]["boxes"]["rail"] for k in chosen if C.types[C.cands[k]["type"]]["rail"] == net and
-                 C.cands[k].get("block")]                    # the parts that stand on it (no via of their own)
-        ok, cut = yb.judge(live, own_p, own_v)
+        polys = []
+        ok, cut, live, own_v, own_p = block_judge(C, net, [C.cands[k] for k in chosen], vias, keep)
         left = yb.mask & ~cut
         dist = ndimage.distance_transform_edt(left) * YIELD_GRID
         width = 0.0 if (own_v or own_p) else None              # None: nothing of its own on it to join

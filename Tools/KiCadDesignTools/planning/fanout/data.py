@@ -57,9 +57,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # starts with the plane vias that count moved (the fewest, a second solve with
                                      # the count held; issue 275: not in level 3's own strict count, whose list is
                                      # the vias it moved) and takes every plane via free only when it falls short of the
-                                     # count's number (said in the trace). Issue 263: a via the key frees takes no
-                                     # site the high-priority level's pair units keep free (model._unit_ban); without
-                                     # the back-off's list level 3 moves none (model.PLANE_NEED_LIST). Absent: as before
+                                     # count's number (said in the trace). Without the back-off's list level 3 moves
+                                     # none (issue 263, model.PLANE_NEED_LIST). Absent: as before
     lanes_back = "count"             # (issue 252, lanes = "choose") level 3 starts from the low-priority count's own
                                      # assignment (every ball it gets out, every best-effort lane released; the
                                      # back-off's strict count when the high-priority result and parts are the same,
@@ -152,10 +151,11 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # Always so since issue 259 (the keys of the other ways are refused, data.GONE):
                                      # the three levels (issue 243): 1. the high-priority balls as the high-priority
                                      # level solves them, the supply, ground and small-supply vias with them, no
-                                     # back-side part and no lane; of it only the signal balls' via sites and layers
-                                     # are kept; 2. the power level (lanes, the supply and ground vias again, the parts
-                                     # and their back-off) with each level-1 ball's layer held and any of its own via
-                                     # sites (model.LEVEL1_MOVE per ball on another site in the solves with the costs);
+                                     # back-side part and no lane; its pairs and must signals are laid and frozen
+                                     # (issue 299), of its other signals the layer is kept; 2. the power level (lanes,
+                                     # the supply and ground vias again, the parts and their back-off) round the frozen
+                                     # ones, each other level-1 ball on any of its own via sites (model.LEVEL1_MOVE per
+                                     # ball on another site in the solves with the costs);
                                      # 3. the low-priority balls. Level 2's balls: data.power_level. (small_first = "must"
                                      # is refused, data.GONE.) The product's `levels`: per level balls, out, seconds, solves.
                                      # The low-priority cost solve (`least`: the count fixed, the fewest low-priority
@@ -413,8 +413,10 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # sites only as gains, the holds, a total)
     one_more = true                  # (issue 252) after the placing model, before the back-off: while a type is short,
                                      # the placing model again with the parts as placed pinned but those within 4, 7, 10
-                                     # pitches of the short types' candidates, one part more in all, the corner rows on,
-                                     # the step-2 rows lazily, then the lanes step and the strict low-priority count;
+                                     # pitches of the short types' candidates, one part more in all, the corner rows on
+                                     # (one of them may give, the count decides: issue 299, model.CORNER_GIVE),
+                                     # the step-2 rows lazily, then the lanes step and the strict low-priority count
+                                     # (issue 299: near the change first, model.NEAR_R, everywhere when that finds none);
                                      # kept only when no ball is lost, else the state before stays. Absent / false: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
     spacing = "body"                 # (issue 232 round 3, the user 2026-12-11) two parts apart by their bodies: each keeps
@@ -984,7 +986,8 @@ SOLVE = {"seed": 1, "threads": 4, "time": 300.0, "prove": "count", "cap_time": N
 GONE = {
     # [solve] (issue 259 batch 1a)
     ("solve", "levels"): "the three levels are the only way (issue 243)",
-    ("solve", "level1"): "level 2 holds a level-1 ball's layer and lets it take any of its sites (\"site\"; issue 243)",
+    ("solve", "level1"): "level 1's pairs and must signals are laid and frozen (issue 299); level 2 holds the other balls' layer and "
+                         "lets them take any of their sites (\"site\"; issue 243)",
     ("solve", "unit_nodes"): "the levels' models always know a pair unit's lone way (\"hard\"; issue 246, K340)",
     ("solve", "least_at_limit"): "the low-priority cost solve's solution at its limit is used once checked (\"use\"; "
                                  "issue 241)",
@@ -3751,10 +3754,8 @@ def caps_values(P):
 # room 30 in 53 s, N1), else that of the like model (the placing model's steps as parts.lns, the counts and the paths
 # as cost, the low-priority models as least.square); low 0.5 (its 60 s solves stopped in the root with a solution, the
 # others end at node 1). Round 3 (issue 243's three levels): level 1's solves are classes of their own ("l1." and the
-# class, data.CLS_PREFIX); l1.cost 0: its model (56636 variables) spends about 415 s in the root on the RK3568 copy
-# (first solution at 348 s, first node at about 415 s; 73 nodes 682 s, proven at node 314 in 1592 s) against its 360 s,
-# so no node limit stops it near its seconds; with the seconds its solution at the limit was not kept (the count
-# stood, TB2), as now. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
+# class, data.CLS_PREFIX); level 1's solve with the costs (56636 variables, about 415 s in the root on the RK3568 copy) went
+# with issue 299: "lock", the count as rows and the supplies' ties and shares not priced, is proven there in 35 s. A rate scaled by the model's size was tried (round 3, run N7) and dropped: it did not stop the
 # root either, and no other class showed the problem (each class's models are of one size or branch alike)
 NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed": 37.0, "parts.count": 0.0,
              "parts.warm": 37.0, "parts.lns": 37.0, "parts.cost": 0.0, "parts.window": 37.0, "parts.quick": 37.0,
@@ -3762,7 +3763,7 @@ NODE_RATE = {"place": 37.0, "parts": 37.0, "parts.supply": 37.0, "parts.packed":
              "least.square": 1.0, "least.ties": 1.0, "small": 12.0, "guided": 12.0, "route": 12.0,
              "route.why": 12.0, "window": 4.4, "window.diagnose": 4.4, "other": 12.0,
              "parts.lanes": 37.0, "parts.lanes.whole": 0.0, "parts.lanes.refill": 37.0,     # issue 249 (lanes = "choose")
-             "l1.cost": 0.0}
+             "lock": 12.0}
 VCLOCK = [0.0]        # issue 245 (model._VT): the virtual clock, one per worker process
 SAFETY_HITS = []      # ... the solves the time safety stopped (model.main lists them per BGA)
 SOLVE_DUMPS = [0]     # ... FANOUT_SOLVE_DUMP's counter
@@ -3776,7 +3777,7 @@ NODE_SAFETY_MIN = 300.0   # ... and at least this many seconds (HiGHS's root doe
 # calibration run S0): what such a solve costs on the virtual clock (model.Lp._charge); not data (only the budgets read
 # it). least: none ended early there
 NODE_SECS = {"place": 0.6, "parts": 1.7, "parts.supply": 0.6, "parts.packed": 0.6, "parts.lns": 1.7, "parts.quick": 0.8,
-             "parts.window": 6.6, "count": 2.9, "cost": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
+             "parts.window": 6.6, "count": 2.9, "cost": 24.3, "lock": 24.3, "low": 66.3, "low.check": 28.6, "room": 38.8, "least": 360.0,
              "least.square": 20.0, "least.ties": 11.9, "small": 2.9, "guided": 2.9, "route": 1.1, "route.why": 0.6,
              "window": 19.9, "other": 1.0, "parts.lanes": 16.9, "parts.lanes.refill": 1.7}     # parts.lanes: G3, issue 249 (60 solves, 1014 s)
 

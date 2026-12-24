@@ -43,6 +43,9 @@ system Python (scipy) through core.heavy, one at a time; nothing is written into
    [caps] diagonal (wayout45) no fewer parts.
    yield220.py (B): a yielding strip bitten from north and south at one x: each bite alone leaves its vias joined, the
    two together cut it (a no-good pair); two bites that do not meet are not judged together.
+   Issue 299 (--only299 runs it alone): dram299/, a DRAM-like BGA with nine back-side parts (issue 294's dram294, whose
+   joint solve split two pairs); with level 1's pairs laid and frozen: every pair a unit, every ball out, nine of nine parts
+   (dram299's docstring); lowpin / lowpingone, a part beside a low-priority ball with a pinned via site (lowpin's).
 2. The RK3568 SoC with the 57 back-side capacitors of the core board (rk3568/: the board copy's geometry cut to U1 and
    the capacitors, its board.toml and the core's fan.toml (U1 only) with one [[bga.U1.cap]] entry): the stored product
    expect.json passes the product check against the problem and holds the numbers stored beside it (numbers.json:
@@ -723,7 +726,8 @@ def synthetic295(root, bad):
     and H9, the pair DQ (D1 / D2) pinned to L4, the parts' layer; the blocks' inner corner sites (columns 3 and 6 of the
     lattice) reserved for VB, so a VA via stands on its ball's outer corners; six 0402 VA - GND, part_gap 0.28, reach
     0.3 / 0.3, per_via ground 2.
-    own0      without the key: 2 of 6 placed (the two that reach A1 / H9), 4 not (`site`), 40 / 40 out, DQ a unit.
+    own0      without the key: 2 of 6 placed (the two that reach A1 / H9), 4 not (the pair's ball D2 in the way: issue
+              299), 40 / 40 out, DQ a unit.
     own295    ground = "own": 6 of 6 placed, at least one ground pad on a via of its own in the empty columns (lattice
               columns 4, 5), each own via under a part and no ball's, 40 / 40 out, DQ a unit; product check and geometry
               clean, the geometry drawing every own via (role "part").
@@ -744,7 +748,7 @@ def synthetic295(root, bad):
         if problems:
             bad.append("%s: product check %s" % (name, problems[:3]))
         if K["totals"]["placed"] != want or D["totals"]["left"] or unit != [True] or (key and not mid) or (not key and ov) \
-                or (not key and sorted(r["why"] for r in K["not"]) != ["site"] * 4):
+                or (not key and any("D2" not in (r.get("frozen_by") or {}) for r in K["not"])):
             bad.append("%s: placed %d (want %d), not %s, left %d, pair unit %s, own vias %s (in the empty columns %s)" % (
                 name, K["totals"]["placed"], want, [(r["ref"], r["why"]) for r in K["not"]], D["totals"]["left"], unit,
                 [v["site"] for v in ov], mid))
@@ -1071,6 +1075,62 @@ def yield220(bad):
     return "north + south bites: each alone joined, together cut (%s); apart: not offered, joined" % ("a pair" if not y["together_ns"] else "?")
 
 
+DRAM = os.path.join(HERE, "dram299")
+
+
+def lowpin(root, bad):
+    """Issues 299 / 310: the `ball` array with SX (C3) a low-priority ball pinned to via site (2, 2) (its NW corner), one
+    0201 between VA and GND, 18 candidates of which 6 take or close that site.
+      lowpin      a second ground ball at B1: the part stands west of VA, SX out by (2, 2), one round. The candidates
+                  have to be made with the low-priority balls low: made while they are pads for level 1, the pinned site
+                  counted for nothing, all 18 were there, the same two vias were taken by a pose that closes (2, 2), and
+                  SX was left (exit 1).
+      lowpingone  without it: not placed, `site`, naming C3; SX out."""
+    res = "".join(reserve("VB", site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
+    pin = '\n[bga.U1.low]\nnets = ["SX"]\n[[pin]]\nbga = "U1"\nballs = ["C3"]\nsite = "NW"\nlayer = "L4"\n'
+    out = []
+    for name, g2 in (("lowpin", "GND"), ("lowpingone", "-")):
+        d, code, prod, _ = run(root, name, FIVE % g2, fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n", bga=res) + pin,
+                               {"C1": ("0201", "VA", "GND")}, bad)
+        D = prod["bga"]["U1"]
+        K, sx = D["capacitors"], D["balls"]["C3"]
+        n = K["not"][0] if K["not"] else {}
+        if not sx["layer"] or list((sx["via"] or {}).get("site") or ()) != [2, 2]:
+            bad.append("%s: SX %s by %s (want out by its pinned site (2, 2))" % (name, sx["layer"], sx["via"]))
+        if name == "lowpin" and (K["totals"]["placed"] != 1 or len(K["rounds"]) != 1):
+            bad.append("lowpin: %d placed after %d rounds (want 1 in the first)" % (K["totals"]["placed"], len(K["rounds"])))
+        if name == "lowpingone" and (K["totals"]["placed"] or n.get("why") != "site" or "C3" not in n.get("text", "")):
+            bad.append("lowpingone: %s (want not placed, site, naming C3)" % K["not"])
+        out.append("%s %s, SX %s" % (name, n.get("why") or "placed", sx["layer"]))
+    return "; ".join(out)
+
+
+def dram299(root, bad):
+    """Issue 299 (the pairs solved and laid first, frozen; the parts, the supply / ground vias and the single signals in
+    what is left) on dram299/ (a DRAM-like BGA: 0.8 mm, 9 x 16 with three empty middle columns, supply and ground
+    interleaved, no low-priority balls, no [[plane]] entry, nine back-side parts on L6; board.toml says where it comes
+    from; issue 294's dram294, whose joint solve split two of its three pairs): level 1 laid with its three pairs as
+    units and all of them locked (the record's levels.1.paths), every pair a unit in the product, every ball out, all nine
+    parts placed, no cell the paths could not draw, the product check clean, exit 0."""
+    d = os.path.join(root, "dram299")
+    shutil.copytree(DRAM, d)
+    code, prod, problems = assign.run(d, quiet=True)
+    D = prod["bga"]["U1"]
+    K = D["capacitors"]
+    p1 = ((D.get("levels") or {}).get("1") or {}).get("paths") or {}
+    if code != 0 or problems:
+        bad.append("dram299: assign exit %d, product check %s" % (code, problems[:5]))
+    split = [r["pair"] for r in D["pairs"] if not r["unit"]]
+    if split or D["lost"] or D["totals"]["left"] or D["no_via"] or D.get("cells"):
+        bad.append("dram299: pairs split %s, lost %s, left %d, no via %s, cells %s" % (split, D["lost"], D["totals"]["left"], D["no_via"], D.get("cells")))
+    if p1.get("units") != 3 or p1.get("free"):
+        bad.append("dram299: level 1's paths %s (want 3 units, none left free)" % p1)
+    if len(K["placed"]) != 9:
+        bad.append("dram299: %d of 9 parts placed (%s)" % (len(K["placed"]), [(r["ref"], r["why"], r["text"]) for r in K["not"]]))
+    return "level 1 %s units, %d / 3 pairs units, %d / 9 parts, vias %d" % (
+        p1.get("units"), sum(1 for r in D["pairs"] if r["unit"]), len(K["placed"]), D["totals"]["vias"])
+
+
 def rk3568(bad, full, store):
     """The stored product against the problem; --full: solved again."""
     P = data.load(RK)
@@ -1113,6 +1173,15 @@ def main(argv):
     store = "--store" in argv
     bad = []
     root = tempfile.mkdtemp(prefix="fanout_caps_")
+    if "--only299" in argv:                                  # issue 299's case alone
+        try:
+            got = "%s; %s" % (dram299(root, bad), lowpin(root, bad))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+        print("%s fanout_caps (issue 299 alone): %s" % ("FAIL" if bad else "OK", got))
+        for b in bad:
+            print("  " + b)
+        return 1 if bad else 0
     if "--only232" in argv:                                  # issue 232's cases alone
         try:
             got = synthetic232(root, bad)
@@ -1176,6 +1245,7 @@ def main(argv):
             got.update(synthetic186c(root, bad))
             got.update(synthetic216(root, bad))
             got.update(synthetic216b(root, bad))
+            got["dram299"] = "%s; %s" % (dram299(root, bad), lowpin(root, bad))      # issue 299
     finally:
         shutil.rmtree(root, ignore_errors=True)
     rk = rk3568(bad, full, store) if os.path.isdir(RK) else None
@@ -1188,7 +1258,8 @@ def main(argv):
           "cap_diag %s / %s, signal %s / %s, bound %s, limit %s; back-off: pinned (%s), "
           "pinned gone (%s), one culprit (%s), all banned (%s); cap_share %s / %s; gap (%s), clear (%s), "
           "clear with a pin (%s); pad block (%s), near another net's block (%s); issue 216: pair %s, without pair %s, with an 0603 %s "
-          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; issue 295: %s; rk3568 %s" % (
+          "(pads %s apart), 45 degrees %s, weight %s (without %s), yield %s; issue 220: %s, joint yield check %s; issues 229 / 232: %s; issue 295: %s; "
+          "issue 299: %s; rk3568 %s" % (
         got.get("base"), got.get("pinned"), got.get("tight"), got.get("diag"), got.get("ballok"), got.get("ballgone"), got.get("gone"),
         got.get("pkg"), got.get("diag0"), got.get("diag1"), got.get("sig"), got.get("nosig"), got.get("bound"), got.get("limit"),
         got.get("localpin"), got.get("localpingone"), got.get("local1"), got.get("localgone"), "-", got.get("noshare"), got.get("gap"), got.get("clear"), got.get("clearpin"), got.get("padblock"), got.get("padnear"),
@@ -1197,7 +1268,7 @@ def main(argv):
         "; ".join("%s placing %d -> %d after the back-off, %d / %d out%s" % (k, v["placed"], v["after"], v["out"], v["of"],
                   ", diagonal kept %s (%s)" % (v["diag"]["kept"], " ".join(v["diag"]["refs"]) or "none") if v.get("diag") else "")
                   for k, v in sorted(got220.items())), y220, "; ".join("%s %s" % kv for kv in sorted(got229.items())),
-        "; ".join("%s %s" % kv for kv in sorted(got295.items())),
+        "; ".join("%s %s" % kv for kv in sorted(got295.items())), got.get("dram299"),
         "%d / %d placed (in %d, touch %d, stub %d), %d in the outer rings, %d / %d balls out" % (
             rk["placed"], rk["wanted"], rk["in"], rk["touch"], rk["stub"], rk["in_rings"], rk["out"], rk["baseline"]) if rk else "-"))
     return 0

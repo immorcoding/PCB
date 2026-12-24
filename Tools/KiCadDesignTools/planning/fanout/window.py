@@ -273,6 +273,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         if r.get("site"):
             at[tuple(r["site"])].append(n)
     in_pair = {n for pq in B.pairs for n in pq}
+    fzb = set((getattr(B, "_frozen", None) or {}).get("balls") or ())     # issue 299: level 1's pairs stay as laid
     small_set = list(win["balls"])
     free_low = sorted(n for n, b in B.balls.items() if b.kind == "low" and (raw.get(n) or {}).get("site")
                      and (tuple(raw[n]["site"]) in vsite or _empty_in(B, raw[n]["site"], inbox))
@@ -314,11 +315,13 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         free_pl = sorted(n for n, b in B.balls.items() if b.kind == "plane" and (raw.get(n) or {}).get("site")
                          and tuple(raw[n]["site"]) in vsite and len(at[tuple(raw[n]["site"])]) == 1)
         hi_free = sorted(n for n, b in B.balls.items() if b.kind == "signal" and (raw.get(n) or {}).get("site")
-                         and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair)
+                         and tuple(raw[n]["site"]) in vsite and raw[n].get("layer") not in (None, pad) and n not in in_pair
+                         and n not in fzb)
         free_low = sorted(set(free_low) | set(hi_free))
         for p_, q_ in B.pairs:
             rp, rq = raw.get(p_) or {}, raw.get(q_) or {}
-            if not (rp.get("site") and rq.get("site")) or rp.get("layer") in (None, pad) or rp.get("layer") != rq.get("layer"):
+            if not (rp.get("site") and rq.get("site")) or rp.get("layer") in (None, pad) or rp.get("layer") != rq.get("layer") \
+                    or {p_, q_} & fzb:
                 continue
             if tuple(rp["site"]) in vsite and tuple(rq["site"]) in vsite and p_ in paths and q_ in paths:
                 pairs_free.append((p_, q_))
@@ -340,7 +343,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
     # the other balls whose track starts in the window (via site fixed, not a pair, not a must lane): their paths are
     # free there (a class flow, as the low-priority balls'); a fixed path would hold its lattice points against the lanes
     start_in = lambda n: n in paths and paths[n][0] != pad and inbox(paths[n][1][0])
-    path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and start_in(n)
+    path_free = sorted(n for n, b in B.balls.items() if n not in free and n not in in_pair and n not in fzb and start_in(n)
                        and (raw.get(n) or {}).get("site") and not (sfix["balls"].get(n) or {}).get("nodes")
                        and b.kind in ("signal", "low", "track", "via"))
     rel_only = set()
@@ -353,7 +356,7 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         lay_of = lambda n: [paths[n][0]] if n in rel_only else lay0(n)
     pass_set = []                                          # step 7: tracks from outside: their part inside laid again,
     for n, (L, nd) in sorted(paths.items()) if full else ():  # their entry kept
-        if L == pad or n in free or n in path_free or n in in_pair or (sfix["balls"].get(n) or {}).get("nodes"):
+        if L == pad or n in free or n in path_free or n in in_pair or n in fzb or (sfix["balls"].get(n) or {}).get("nodes"):
             continue
         idx = [i for i, q in enumerate(nd) if inbox(q)]
         if idx and idx[0] > 0 and (lines_on or idx == list(range(idx[0], idx[-1] + 1))):
@@ -379,7 +382,8 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         elif B.tie_keep:
             for s in k:
                 tie_off[tuple(s)].add(B.balls[p].net)
-    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix))
+    FZ = getattr(B, "_frozen", None) or {"bend": (), "lone": {}}     # issue 299: no via more beside a bend of level 1's
+    banned = set(tuple(s) for s in (sfix.get("free") or ())) | set(model.lane_mids(B, sfix)) | set(FZ["bend"])     # tracks
     pblocks = sorted((getattr(B, "pad_blocks", None) or {}).items())
     must_v = {(tuple(k[0]), k[1]) for k in cfx["must"]}
 
@@ -632,11 +636,13 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
     # ---- the flows of the window's layers
     lays = sorted({L for n in small_set + free_low for L in lay_of(n) if L != pad} | {paths[n][0] for n in path_free}
                   | {L for n in pair_of for L in B.balls[n].layers if L != pad} | {sfix["balls"][n]["layer"] for n in must_free}
-                  | {L for _, L, _, _ in pass_set})
+                  | {L for _, L, _, _ in pass_set}           # issue 299: a layer with frozen tracks alone in the box: its
+                  | {L for n, (L, nd) in paths.items() if n in fzb and L != pad and any(inbox(q) for q in nd)})     # strips
     freed_nodes = collections.defaultdict(set)
     for n in must_free:
         freed_nodes[sfix["balls"][n]["layer"]] |= {tuple(q) for q in sfix["balls"][n]["nodes"]}
     pf_set = set(path_free)
+    lays_fz = {L for n, (L, _) in paths.items() if n in fzb}
     fuse, fnodes = collections.defaultdict(collections.Counter), collections.defaultdict(set)
     fthrough = collections.defaultdict(collections.Counter)
     for n, (L, nd) in paths.items():
@@ -645,10 +651,16 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         for q in nd:
             if inbox(q):
                 fnodes[L].add(q)
-                fthrough[L][q] += 1
+                fthrough[L][q] += n not in fzb
         for p_, q_ in zip(nd, nd[1:]):
             if inbox(p_) and inbox(q_):
-                fuse[L][_edge(p_, q_)] += 1
+                fuse[L][_edge(p_, q_)] += n not in fzb
+    for L, ld in (FZ.get("load") or {}).items():             # issue 299: the frozen tracks as every model counts them (a
+        for (p_, q_), k_ in ld.items() if L != pad else ():  # must signal its k, a wide pair its class's)
+            if inbox(p_) and inbox(q_):
+                fuse[L][_edge(p_, q_)] += k_
+        for q in list(fnodes[L]):
+            fthrough[L][q] += model.frozen_at(B, L, q)
     vias_all = set(at)
     lcl_in = set()
     for m_ in sorted(s_ for s_ in vias_all if s_ in (getattr(B, "line_fx", None) or {})):
@@ -825,8 +837,8 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
         extra = []
         for e in edges:
             terms = rows_of.get((L, e), [])
-            if not terms:
-                continue
+            if not terms and not (e in fuse[L] and L in lays_fz):     # (issue 299: a strip of frozen tracks alone counts too:
+                continue                                     # the vias beside it move)
             fl, width = B.flank(L, *e)
             caps = B.caps(L, width)
             vq = model.flank_vias(B, L, e, v)
@@ -1123,6 +1135,13 @@ def solve(P, B, raw, ties, balls, win, limit=300.0, diag=True, elastic=False, cu
             others = [(c, k) for c, k in arrive_o.get((L, q), []) + arrive_s.get((L, q), []) if c != kpair[pq]]
             if others:
                 M.con(others + [(kpair[pq], BIG)], -INF, BIG)
+    tag[0] = 'frozen_lone'                                   # issue 299: no track that moves arrives on a frozen pair's
+    for L in lays:                                           # lone way (model._keep_out, as every other model has it)
+        for q in sorted(map(tuple, FZ["lone"].get(L, ()))):
+            terms = arrive_o.get((L, q), []) + arrive_s.get((L, q), [])
+            if inbox(q) and terms:
+                M.con(terms, -INF, 0.0)
+    tag[0] = 'pairblock'
     for (pq, a1, a2, f, L), var in uv.items():               # a pair laid again: its starting point is its own
         others = [(c, k) for c, k in arrive_o.get((L, f), []) + arrive_s.get((L, f), []) if c != var]
         if others:

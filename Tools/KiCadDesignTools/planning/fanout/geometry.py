@@ -2155,7 +2155,7 @@ def _draw_bga(P, B, D, pick=False):
 
     def narrow_rest():
         """The pieces still too short after the repair: the widest width they are long enough for (the last resort)."""
-        gone = set()
+        gone, again = set(), False
         for x in segs:
             ln = math.hypot(x.b[0] - x.a[0], x.b[1] - x.a[1])
             if ln >= shortest(x) - 0.5 or id(x) in gone:
@@ -2184,9 +2184,11 @@ def _draw_bga(P, B, D, pick=False):
                     cands.append(y.w)
             if cands:
                 fit_short[x.ball] = fit_short.get(x.ball, 0) + 1
-                x.w = max(cands)
+                x.w, again = max(cands), True
         if gone:
             segs[:] = [x for x in segs if id(x) not in gone]
+        if again:                                            # issue 299: one narrowed to its neighbour's width is one
+            narrow_rest()                                    # piece with it now (each pass narrows: it ends)
     # ---- issue 228 round 4: the local repair (planning.fanout.repair) where the copper as drawn breaks a rule: the
     # tracks round it keep their topology and directions, their lines move by the least total (an LP); a cell whose
     # bends did not fit is no finding when the copper drawn there breaks no rule. Nothing runs where nothing is found
