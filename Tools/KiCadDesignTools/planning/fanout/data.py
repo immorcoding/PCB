@@ -413,7 +413,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # sites only as gains, the holds, a total)
     one_more = true                  # (issue 252) after the placing model, before the back-off: while a type is short,
                                      # the placing model again with the parts as placed pinned but those within 4, 7, 10
-                                     # pitches of the short types' candidates, one part more in all, the corner rows on,
+                                     # pitches of the short types' candidates, one part more in all, the corner rows on
+                                     # (one of them may give, the count decides: issue 299, model.CORNER_GIVE),
                                      # the step-2 rows lazily, then the lanes step and the strict low-priority count;
                                      # kept only when no ball is lost, else the state before stays. Absent / false: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
