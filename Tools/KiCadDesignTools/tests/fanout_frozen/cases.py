@@ -694,18 +694,19 @@ def by_via(root, bad):
     from Tools.KiCadDesignTools.planning.fanout import parts
     P, B, C, keep = dram_parts()
     first, held, _ = refusals(P, B, C, keep, lambda ks, vs: [])
-    said = 0
+    said = tried = 0
     for k in first[:4]:
         r = C.cands[k]
         near = sorted((max(abs(C.site_xy[s][0] - r["centre"][0]), abs(C.site_xy[s][1] - r["centre"][1])), s, n) for s, n in held
                       if s in C.site_xy and tuple(s) not in (tuple(r["rail"]["site"] or ()), tuple(r["gnd"]["site"])))
         for _, s, n in near[:3]:
+            tried += 1
             C.__dict__.pop("_refused", None)
             got, at, _ = refusals(P, B, C, keep, lambda ks, vs: [[k]] if k in ks and vs.get(s) == n else [], fix=[k])
             if k in got and (s, n) not in at and len(got) == len(first):
                 said += 1
-    if not said:
-        bad.append("a part refused for a via beside it: never placed again, wherever that via goes")
+    if said < tried or not tried:
+        bad.append("a part refused for a via beside it: with every part placed and the via elsewhere in %d of %d trials" % (said, tried))
     # the kept row
     C.__dict__.pop("_refused", None)
     k = first[0]
@@ -723,7 +724,7 @@ def by_via(root, bad):
         count.append(len(con))
     if len(rows) != 1 or count != [1, 0]:
         bad.append("a refusal for a single signal's strip: %d rows, then with the strip and without it %s kept rows (want 1, then 1 and 0)" % (len(rows), count))
-    return "a part refused beside a via stands in %d of 12 trials once the via is elsewhere; a kept row that needs a released strip goes" % said
+    return "a part refused beside a via stands in %d of %d trials once the via is elsewhere; a kept row that needs a released strip goes" % (said, tried)
 
 
 CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge, nearby, by_via)
