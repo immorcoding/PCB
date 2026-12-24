@@ -7637,7 +7637,7 @@ def _lanes_yield(P, B, lost, test, why, budget, key):
     return back
 
 
-def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None, retry=True):
+def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None, retry=True, near=None):
     """Issue 249: _low_count for the lanes' own tests (giving way, the refill): an unproven or empty count is an answer
     here (what it found), never a stop, and leaves no "unknown" mark on the product. Issue 299: so is a proven "no
     solution": these ask with other lanes than those the held balls were decided with."""
@@ -7645,7 +7645,7 @@ def _low_soft(P, B, share, limit, placed, plan, raw_high, ties, raws=None, retry
     keep_at = list(getattr(B, "_low_unknown_at", None) or [])
     P.solve["unknown"] = "go"
     try:
-        return _low_count(P, B, share, limit, placed, plan, raw_high, ties, raws=raws, retry=retry, soft=True)
+        return _low_count(P, B, share, limit, placed, plan, raw_high, ties, raws=raws, retry=retry, soft=True, near=near)
     finally:
         P.solve["unknown"] = keep_u
         B._low_unknown = keep_f
@@ -8263,7 +8263,7 @@ def _high_key(B, raw):
     return {n: (tuple((raw.get(n) or {}).get("site") or ()), (raw.get(n) or {}).get("layer")) for n in B.balls if n not in lows}
 
 
-def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True, soft=False):
+def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True, soft=False, near=None):
     """_low_count1; issue 251 (lanes = "choose"): with every best-effort lane the low-priority level may release
     released (lane_ind_spec's base): level 2 counts a low-priority ball lost only when no lane holds it, so a part moves
     only for a ball that stays in without the lanes. stage: where it runs, for the record of an unproven count ("before":
@@ -8275,21 +8275,23 @@ def _low_count(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raw
             B._small = base_
             n_st = len(getattr(B, "_low_stats", None) or [])
             try:
-                return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry, soft)
+                return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry, soft, near)
             finally:
                 B._small = fix_
                 st_ = getattr(B, "_low_stats", None) or []
                 if len(st_) > n_st:                          # issue 252: the count asks with every best-effort lane
                     st_[-1]["lanes_released"] = len(spec_)   # released (balls before lanes): said, level 3 holds the rest
-    return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry, soft)
+    return _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites, raws, stage, retry, soft, near)
 
 
-def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True, soft=False):
+def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, raws=None, stage="back-off", retry=True, soft=False, near=None):
     """Issue 186: the low-priority level (issue 156) on a counting solve's high-priority balls: every high-priority ball held as raw_high
     has it, the low-priority balls counted (B._lows, kind "nc" while the high-priority balls are solved). -> the low-priority balls out,
     None when the solve found nothing in its time (unknown, not all lost). Issue 299: no solution at all, proven, is not
     that: the assign step stops (_handed), but for `soft` (_low_soft). Issue 220: `sites` (a dict) gets each
-    low-priority ball out by a via: its site."""
+    low-priority ball out by a via: its site. near (issue 299, _near_count): {ball: what it keeps}, the question is every
+    low-priority ball out with the low-priority ones of those held, not how many. The plane vias stay as free as in the full count:
+    with the far ones held too the RK3568 SoC's 63rd part had no answer in 363 s, with all of them free one in 214 s."""
     lows = list(getattr(B, "_lows", []))
     if not lows:
         return set()
@@ -8328,6 +8330,9 @@ def _low_count1(P, B, share, limit, placed, plan, raw_high, ties, sites=None, ra
                         mv.setdefault(at_[tuple(s_)], list(raw_high[at_[tuple(s_)]]["site"]))
         if mv:
             fixed["move"] = set(mv)
+        if near is not None:
+            fixed["balls"].update({n: near[n] for n in lows if n in near})
+            fixed.update(need=sorted(lows), zero=True)
         raw2, i2 = assign(P, B, share, set(placed), limit, True, plan, fixed)
         if raw2 is None and raw_high and (i2 or {}).get("status") == 2:
             if soft:
@@ -8845,7 +8850,8 @@ def one_more_record(rows):
     pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
     questions gained (added less removed), "added": the refs they added, "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
     kept, why ("kept", "no solution", "refused by step 2", "not proven", "left": balls it lost), added, removed, high_left, low_left,
-    corner_gave (issue 299: the low-priority balls it held no corner for), seconds}]}."""
+    corner_gave (issue 299: the low-priority balls it held no corner for), count (issue 299: {how: "nearby" with R, the ball
+    pitches, and free, the balls that could move, or "full"; r / nearby: the radii asked, seconds}), seconds}]}."""
     asked, radii, gained, added = [], [], 0, []
     for r in rows or ():
         if r["R"] not in radii:
@@ -8863,11 +8869,89 @@ def one_more_record(rows):
         for k in ("added", "removed", "high_left", "low_left", "corner_gave"):
             if k in r:
                 a[k] = list(r[k])
+        if "count" in r:
+            a["count"] = r["count"]
         if why == "kept":
             gained += len(r.get("added") or ()) - len(r.get("removed") or ())
             added += list(r.get("added") or ())
         asked.append(a)
     return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "added": added, "asked": asked}
+
+
+NEAR_R = (3.0, 5.0, 8.0)   # issue 299: the nearby count's radii (ball pitches) round what a one-more answer changed
+NEAR_TIME = 60.0        # ... each of its solves (nominal s)
+
+
+def _lane_sig(small):
+    """Issue 299: what the lanes' plan lays, per ball: (via site, layer, its lattice points)."""
+    return {n: (tuple(r.get("site") or ()), r.get("layer"), tuple(map(tuple, r.get("nodes") or ()))) for n, r in ((small or {}).get("balls") or {}).items()}
+
+
+def _counted(B, chosen, placed, high, info, whole):
+    """Issue 299: a count of the parts `chosen` that leaves no ball: what the nearby count holds on to (`raw`, every ball),
+    and what the back-off would count again (_counted_same), with what level 3 reads of the count."""
+    return {"chosen": set(chosen), "placed": placed, "lanes": _lane_sig(getattr(B, "_small", None)), "high": high, "info": info, "raw": whole,
+            "level3": {k: copy.deepcopy(getattr(B, k, None)) for k in ("_count_ref", "_plane_moved", "_plane_count_out")}}
+
+
+def _counted_same(B, chosen, placed):
+    """Issue 299: B._counted when it is the count of these parts, vias and lanes (level 3's part of it put back), or None."""
+    c = getattr(B, "_counted", None)
+    if c is None or c["chosen"] != set(chosen) or c["placed"] != placed or c["lanes"] != _lane_sig(getattr(B, "_small", None)):
+        return None
+    for k, v in c["level3"].items():
+        setattr(B, k, copy.deepcopy(v))
+    return c
+
+
+def _near_count(P, B, share, C, placed, plan, chosen, ref, want, lows):
+    """Issue 299: does every ball get out with the parts `chosen`, when only those near what changed since ref (_counted) may
+    move? Changed: the parts put, taken or moved with their vias, the lanes laid elsewhere. Every ball farther from all
+    of it than r pitches (NEAR_R in turn) keeps ref's via site and layer. The same models and rows as the full count
+    (the high-priority balls, then the low-priority balls, there with every plane via free: _low_count1), so an answer is proven; none says nothing: the full count asks.
+    -> ({"raw", "info", "all", "r", "free"} or None, {"r": [asked], "seconds"})."""
+    t0, pts, lanes = now(P), [], _lane_sig(getattr(B, "_small", None))
+    for k in set(chosen) ^ ref["chosen"]:
+        c = C.cands[k]
+        pts.append(tuple(c["centre"]))
+        pts += [tuple(C.site_xy[tuple(c[p]["site"])]) for p in ("rail", "gnd") if c[p]["site"] is not None and tuple(c[p]["site"]) in C.site_xy]
+    for n in set(lanes) | set(ref["lanes"]):
+        if lanes.get(n) != ref["lanes"].get(n):
+            for s, L, nodes in filter(None, (lanes.get(n), ref["lanes"].get(n))):
+                pts += [B.node_xy(L, q) for q in nodes] + ([B.via_xy(s)] if s else [])
+    fix, small = B.cap_fix, getattr(B, "_small", None) or {}
+    must, shut = dict(fix["must"]), {tuple(s) for s in small.get("free") or ()}
+    far, low = {}, set(lows)                                 # ball -> its distance from the nearest change
+    for n, x in ref["raw"].items():
+        b = B.balls.get(n)
+        if b is None or not x or n in lanes or n in small.get("on_lead", ()):
+            continue                                         # (a lane's ball is the lanes' plan's)
+        at = [B.xy(b.c, b.r)]
+        if x.get("site"):
+            s = tuple(x["site"])
+            at.append(B.via_xy(s))
+            if (s in fix["closed"] and b.net not in fix["closed"][s]) or must.get(s, b.net) != b.net or s in shut:
+                continue
+        far[n] = min((math.dist(p, q) for p in at for q in pts), default=INF)
+    need = sorted(set(want) - set(small.get("on_lead", ())))
+    out, rec = None, {"r": [], "seconds": 0.0}
+    for r in NEAR_R:
+        held = {n: ref["raw"][n] for n, d in far.items() if d > r * min(B.px, B.py)}
+        free = len(ref["raw"]) - len(held)
+        rec["r"].append(r)
+        raw, info = assign(P, B, share, set(placed), NEAR_TIME, True, plan, {
+            "balls": {n: x for n, x in held.items() if n not in low}, "ties": ref["info"].get("ties") or [], "coupled": [], "need": need, "zero": True})
+        raws, what = {}, "a high-priority ball stays in"
+        if raw is not None and all((raw.get(n) or {}).get("layer") or (raw.get(n) or {}).get("site") and B.balls[n].kind == "via" for n in need):
+            got = _low_soft(P, B, share, NEAR_TIME, placed, plan, raw, info.get("ties", []), raws=raws, retry=False, near=held) if lows else low
+            if got is not None and low <= got:
+                out = {"raw": raw, "info": info, "all": dict(raw, **(raws.get("raw") or {})), "r": r, "free": free}
+            what = "every ball out" if out else "a low-priority ball stays in"
+        _say("one more: nearby count, R %g, %d of %d balls free: %s (%.0f s)" % (r, free, len(ref["raw"]), what, now(P) - t0))
+        if out:
+            break
+    rec["seconds"] = round(now(P) - t0, 1)
+    return out, rec
 
 
 CORNER_GIVE = 1         # issue 299: a one-more question may leave this many low-priority balls without a held corner site
@@ -8878,11 +8962,15 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
     pinned but those within ONE_MORE_R pitches of the short types' candidates (each radius in turn), one part more in
     all, no holds but the corner rows (place(one_more=); issue 299: CORNER_GIVE of them may give, the count says whether
     that ball gets out all the same; one it leaves holds its corner from then on), the step-2 rows lazily, then the lanes step; kept only when its
-    count (assign, then one strict low-priority count at the back-off's limit, no retry) is proven and leaves no ball,
+    count (issue 299: _near_count against the last state counted with every ball out, first the one given; where that
+    finds nothing assign, then one strict low-priority count at the back-off's limit, no retry) is proven and leaves no ball,
     high- or low-priority, out; else that state stays (no count of the state before: a ball it leaves is the
     back-off's).
     The question has the lanes as choices again (lane_pre, the lanes before the first placing model: J5 had them
     fixed as that model laid them, and C92 had no room at any radius); a state not kept puts the lanes back as they were.
+    Issue 299: the rows a refused answer leaves (ways, blocks, lanes) are guesses about that answer: they end with the state
+    they were asked from; the corner rows after a kept state are the via sites of its own count. The last state's count
+    stays on B._counted for the back-off.
     -> (state, record)."""
     placed, pinfo, plan, chosen, held = state
     keep_objs = {"_small": getattr(B, "_small", None), "_lane_record": getattr(B, "_lane_record", None)}
@@ -8891,19 +8979,39 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
     pitch = min(B.px, B.py)
     rec = []
 
-    def judge(placed_, plan_, chosen_):
-        """the count of a new state: (high-priority balls left, low-priority balls left, proven, its raw)"""
+    def judge(placed_, plan_, chosen_, row):
+        """the count of a state: (high-priority balls left, low-priority balls left, proven, its raw), row["count"] how; one
+        that leaves no ball is `new` (_counted)"""
+        t_c, new[0] = now(P), None
         B.cap_fix = cap_fix(C, chosen_)
+        if B._counted is not None:
+            near_, asked = _near_count(P, B, share, C, placed_, plan_, chosen_, B._counted, want, lows)
+            row["count"] = dict(asked, how="nearby", R=near_["r"], free=near_["free"]) if near_ else {"how": "full", "nearby": asked}
+            if near_:
+                new[0] = _counted(B, chosen_, placed_, near_["raw"], near_["info"], near_["all"])
+                return [], [], True, near_["all"]
+        else:
+            row["count"] = {"how": "full"}
+        try:
+            got_ = full(placed_, plan_)
+        finally:
+            row["count"]["seconds"] = round(now(P) - t_c, 1)
+        hl_, ll_, proven_, raw_c, cnt, whole = got_
+        if proven_ and not hl_ and not ll_:
+            new[0] = _counted(B, chosen_, placed_, raw_c, cnt, whole)
+        return hl_, ll_, proven_, whole
+
+    def full(placed_, plan_):
         raw_c, cnt = assign(P, B, share, set(placed_), limit, True, plan_)
         high_left = sorted(n for n in want if not is_out(raw_c, n))
         if not lows:
-            return high_left, [], True, raw_c
+            return high_left, [], True, raw_c, cnt, raw_c
         n0 = len(getattr(B, "_low_stats", None) or [])
         raws_ = {}
         g = _low_soft(P, B, share, glim, placed_, plan_, raw_c, cnt.get("ties", []), raws=raws_, retry=False)
         st_ = (getattr(B, "_low_stats", None) or [])[n0:]
         proven = g is not None and bool(st_) and bool(st_[-1].get("proven"))
-        return high_left, sorted(set(lows) - (g or set())), proven, dict(raw_c or {}, **(raws_.get("raw") or {}))
+        return high_left, sorted(set(lows) - (g or set())), proven, raw_c, cnt, dict(raw_c or {}, **(raws_.get("raw") or {}))
     ref = lambda k: C.types[C.cands[k]["type"]]["refs"][0]
 
     def rows_for(X, chosen0, chosen1, raw_, lane_of):
@@ -8934,14 +9042,21 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
         lane = bool(bx.small) and not lr.get("nodes")             # its lane not laid in that answer
         out.update(way=way, lane=lane, block=[ref(k) for k in touch])
         return way, touch, lane, out
-    ways, blocks, lanes_ = [], [], []
+    new, B._counted = [None], None
     while True:
+        ways, blocks, lanes_ = [], [], []
         n_t = collections.Counter(C.cands[k]["type"] for k in chosen)
         short = [t for t, T in enumerate(C.types) if n_t[t] < len(T["refs"]) and any(k not in banned for k in T["cands"])]
         if not short:
             break
         _say("one more: %d parts, short %s" % (len(chosen), ", ".join(C.types[t]["refs"][0] for t in short)))
         cen = [C.cands[k]["centre"] for t in short for k in C.types[t]["cands"] if k not in banned]
+        if not rec:                                          # the state given: the back-off's first count, made here
+            t_, row = now(P), {}
+            hl, ll, proven, _ = judge(placed, plan, chosen, row)
+            B._counted = new[0]
+            _say("one more: the %d parts' own count: %s (%.0f s)" % (len(chosen), "every ball out" if B._counted else
+                 "%s left%s: no nearby count" % (", ".join(hl + ll) or "none", "" if proven else ", not proven"), now(P) - t_))
         got = None
         for R in ONE_MORE_R:
             reach = R * pitch + 1e-9
@@ -8972,7 +9087,7 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
                 gave = pi.get("corner_gave") or []
                 _say("one more: R %g round %d: %d parts in %.0f s%s; the count" % (R, rnd, len(r_[3]), now(P) - t_, ", no corner held for %s" % ", ".join(
                     "%s (%s)" % (n, B.balls[n].net) for n in gave) if gave else ""))
-                hl, ll, proven, raw_ = judge(r_[0], r_[2], r_[3])
+                hl, ll, proven, raw_ = judge(r_[0], r_[2], r_[3], row)
                 lane_now = copy.deepcopy(getattr(B, "_small", None))     # (the answer's lanes, for the rows)
                 row.update(high_left=hl, low_left=ll, proven=proven, corner_gave=gave, seconds=round(now(P) - t_, 1),
                            added=[ref(k) for k in sorted(set(r_[3]) - set(chosen))],
@@ -8981,7 +9096,9 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
                 if ok:
                     rec.append(row)
                     _say("one more: R %g round %d: kept, %d parts" % (R, rnd, len(r_[3])))
-                    got = r_
+                    got, B._counted = r_, new[0]
+                    if lows and getattr(B, "_wayout", None):
+                        B._wayout = dict(B._wayout, low=sorted(n for n in lows if (B._counted["raw"].get(n) or {}).get("layer") and B._counted["raw"][n].get("site")))
                     if post is not None:                     # (the lanes as this question laid them, kept)
                         post = _lane_snap(B)
                         _lane_put(B, post, keep_objs)
@@ -9074,7 +9191,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     l_b = _lane_give_seconds(P, B)                           # issue 249 (fix 1)
     for rnd in range(P.caps["rounds"] + 1):
         B.cap_fix = cap_fix(C, chosen)
-        raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+        same = _counted_same(B, chosen, placed)              # issue 299: the count _one_more made of just this
+        raw_c, counted = (same["high"], dict(same["info"])) if same else assign(P, B, share, set(placed), limit, True, plan)
         raw_c, counted = _second((raw_c, counted), lambda: assign(P, B, share, set(placed), limit, True, plan, presolve=False),
                                  "the count with the parts")
         if raw_c is None and P.solve.get("lanes") == "choose":
@@ -9112,7 +9230,7 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                "place": first if rnd == 0 else {}, "count": {k: counted[k] for k in ("status", "seconds")}}
         glost = []
         if not lost and lows:
-            gout = _low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
+            gout = set(lows) if same else _low_count(P, B, share, glim, placed, plan, raw_c, counted.get("ties", []))
             if gout is None:
                 row["low"] = {"unknown": True}
             else:
@@ -9178,6 +9296,8 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
         row["seconds"] = round(time.time() - t_r, 1)
     for which in ("high", "low"):                    # still short after the rounds: give way, nearest first
         while chosen:
+            if _counted_same(B, chosen, placed):
+                break
             B.cap_fix = cap_fix(C, chosen)
             raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
             lost = sorted(base - {n for n in want if is_out(raw_c, n)})
@@ -9202,7 +9322,9 @@ def _caps_loop(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
     if P.solve.get("lanes") == "choose" and getattr(B, "_lane_layouts", None):    # issue 251: the refill after level 3
         B._refill_ctx = {"limit": limit, "t_cap": t_cap, "chosen": list(chosen), "placed0": placed0, "pinfo0": pinfo0}
     B.cap_fix = cap_fix(C, chosen)
-    raw_c, counted = assign(P, B, share, set(placed), limit, True, plan)
+    same = _counted_same(B, chosen, placed)
+    raw_c, counted = (same["high"], dict(same["info"])) if same else assign(P, B, share, set(placed), limit, True, plan)
+    B._counted = None
     got = {n for n in want if is_out(raw_c, n)}
     for r_ in rounds:
         if r_["round"] == "give" or "conflict" in r_:        # (issue 299: a part's conflict round too)

@@ -56,6 +56,10 @@ the solves through core.heavy).
          nearby    two parts of the placing model's answer refused by step 2: mended round them, the whole model solved once
          by_via    a part refused only while a certain via stands: it stands once that via is elsewhere (the row forbade the
                    part for good); a refusal kept for later questions that needs a single signal's strip goes with the strip
+         near_count, near_nothing, gives_again, rows_end    one more part, twice, in two arrays 6 rows apart, each part over the
+                   one via site of a low-priority ball that may leave on the pad layer too: the full counts cut off, the nearby count
+                   keeps both, the far ball held; the nearby count finds nothing, the full count keeps both; each part's
+                   question has a corner to give; the rows a refused answer left are gone once another one is kept
    sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
          arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
          down a via, or, with neither, left in by the count itself; the locked pair a unit in all.

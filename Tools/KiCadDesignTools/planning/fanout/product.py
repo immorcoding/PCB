@@ -2185,11 +2185,12 @@ def _report_caps(w, P, B, D):
         w("  再摆一颗（[caps] one_more）：问了 %d 次（半径 %s 球距），保留 %d 次%s" % (
             Q["rounds"], " / ".join("%g" % r for r in Q["radii"]), Q["kept"],
             "，多摆 %d 颗（加 %s）" % (Q["gained"], " ".join(Q["added"])) if Q["kept"] else ""))
-        why_ = {"kept": "保留", "no solution": "无解", "not proven": "计数未证明", "left": "丢球"}
+        why_ = {"kept": "保留", "no solution": "无解", "not proven": "计数未证明", "left": "丢球", "refused by step 2": "微调拒掉"}
+        how_ = lambda c: "" if not c else "，近处计数 R %g（%d 颗球可动）" % (c["R"], c["free"]) if c["how"] == "nearby" else "，整体计数"
         for a in Q["asked"]:
-            w("    R %g 第 %d 轮：%s%s%s" % (a["R"], a["round"], why_.get(a["why"], a["why"]),
+            w("    R %g 第 %d 轮：%s%s%s%s" % (a["R"], a["round"], why_.get(a["why"], a["why"]),
                                       "（%s）" % " ".join((a.get("high_left") or []) + (a.get("low_left") or [])) if a["why"] == "left" else "",
-                                      "，加 %s" % " ".join(a["added"]) if a.get("added") else ""))
+                                      "，加 %s" % " ".join(a["added"]) if a.get("added") else "", how_(a.get("count"))))
     if "near_block" in K:                                    # issue 196 follow-up
         w("  焊盘离别的网络的垫块不到间距、不要的位置 %d 个" % K["near_block"])
     if K.get("baseline"):

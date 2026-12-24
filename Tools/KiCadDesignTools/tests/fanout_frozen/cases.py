@@ -727,7 +727,90 @@ def by_via(root, bad):
     return "a part refused beside a via stands in %d of %d trials once the via is elsewhere; a kept row that needs a released strip goes" % (said, tried)
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge, nearby, by_via)
+def two_corners(root, name, lose=None):
+    """The array of `corner` twice, 6 rows apart (VA, SX, GND and VC, SY, GND in a row, one 0201 each), both parts still to
+    place: _one_more from the state without a part. Each part needs the one via site of the low-priority ball under it, which may leave on
+    the pad layer too. lose(questions asked, fixed) -> what the count gives instead of its answer: "cut" (stopped at its limit) or
+    "low" (SX and SY left), or None. -> (the parts it ends with, its record, the questions' rows, the balls the counts held)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    from Tools.KiCadDesignTools.tests.fanout_caps import check
+    rows = "\n" + "".join("%s %s\n" % (r, {"C": "-  VA SX  GND -", "J": "-  VC SY  GND -"}.get(r, "-  -  -  -  -")) for r in "ABCDEFGHJKL")
+    res = "".join(check.reserve("VB", check.site_xy(i, j + d, 5, 11)) for i, j in ((3, 2), (2, 3), (3, 3)) for d in (0, 6))
+    d = syn.folder(root, name, rows, check.fan('refs = ["C1"]\n[[bga.U1.cap]]\nrefs = ["C2"]', caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n",
+                   bga='layers = ["L1", "L4"]\n' + res) + low("SX", "SY"), {"C1": ("0201", "VA", "GND"), "C2": ("0201", "VC", "GND")})
+    P = data.load(d)
+    B, asked, held, lows = P.bgas["U1"], [], [], ["C3", "J3"]
+    B.cap_fix = B._small = B._frozen = B._fix1 = B._laid = B._lane_record = None
+    B._cell_lim, B._via_need, B._path_ban, B._low_stats, B._lows, B._low_names = {}, set(), [], [], lows, lows
+    C = B.cap_cands = caps.build(P, B)
+    for n in lows:
+        B.balls[n].kind = "nc"
+    placed0, pinfo0 = model.place(P, B, 1, LIMIT)
+    B._wayout = {"high": [], "low": lows}
+    place, assign = model.place, model.assign
+
+    def place_(*a, **k):
+        if k.get("one_more"):
+            asked.append({q: list(k["one_more"].get(q) or ()) for q in ("ways", "blocks", "lanes")})
+        return place(*a, **k)
+
+    def assign_(P_, B_, share, placed, limit, capacity, plan=None, fixed=None, *a, **k):
+        how = lose and asked and lose(len(asked), fixed or {})
+        if how == "cut":
+            return None, {"status": 1}
+        r, i = assign(P_, B_, share, placed, limit, capacity, plan, fixed, *a, **k)
+        if asked and (fixed or {}).get("need"):
+            held.append(sum(1 for n in fixed["balls"] if n in lows))
+        return (dict(r, **{n: {"site": None, "layer": None} for n in lows}) if how == "low" and r else r), i
+    model.place, model.assign = place_, assign_
+    try:
+        state, rec = model._one_more(P, B, 1, LIMIT, LIMIT, C, placed0, pinfo0, set(), [], lows, LIMIT, (placed0, pinfo0, None, [], set()))
+    finally:
+        model.place, model.assign = place, assign
+    return len(state[3]), rec, asked, held
+
+
+def near_count(root, bad):
+    """The full count of every one-more answer is cut off at its limit: the nearby count keeps both parts, the other
+    array's low-priority ball held while the second one is asked."""
+    n, rec, _, held = two_corners(root, "near_count", lambda q, fixed: None if fixed.get("need") else "cut")
+    how = [(r.get("count") or {}).get("how") for r in rec if r.get("proven")]
+    if n != 2 or how != ["nearby"] * 2 or 1 not in held:
+        bad.append("%d parts, counts %s, low-priority balls held %s (want 2, nearby twice, one held)" % (n, how, held))
+    return "every full count cut off: %d parts by %s" % (n, how)
+
+
+def near_nothing(root, bad):
+    """The nearby count finds nothing at any radius: the full count decides, and keeps both parts."""
+    n, rec, _, _ = two_corners(root, "near_nothing", lambda q, fixed: "cut" if fixed.get("need") else None)
+    how = [((r.get("count") or {}).get("how"), ((r.get("count") or {}).get("nearby") or {}).get("r")) for r in rec if r.get("proven")]
+    if n != 2 or how != [("full", list(model.NEAR_R))] * 2:
+        bad.append("%d parts, counts %s (want 2, both by the full count after every radius)" % (n, how))
+    return "no nearby count finds anything: %d parts by the full count" % n
+
+
+def gives_again(root, bad):
+    """One corner may give per question: the first part takes one ball's, which leaves without a via in the count that keeps it;
+    the second part takes the other ball's."""
+    n, rec, _, _ = two_corners(root, "gives_again")
+    gave = [r.get("corner_gave") for r in rec]
+    if n != 2 or sorted(sum((g or [] for g in gave), [])) != ["C3", "J3"]:
+        bad.append("%d parts, corners given %s (want 2, C3's and J3's, one each)" % (n, gave))
+    return "%d parts, corners given %s" % (n, gave)
+
+
+def rows_end(root, bad):
+    """The first answer's count leaves both low-priority balls (by hand): rows for them. The second answer is kept: the question
+    after it has none of those rows, and the first part's place is free again."""
+    n, rec, asked, _ = two_corners(root, "rows_end", lambda q, fixed: "low" if q == 1 else None)
+    size = [sum(map(len, a.values())) for a in asked]
+    k = next((i for i, r in enumerate(rec) if r.get("proven") and not r.get("low_left")), None)
+    if n != 2 or k != 1 or not size[1] or size[2:3] != [0]:
+        bad.append("%d parts, kept first at question %s, rows per question %s (want 2, the second, rows in the second only)" % (n, k, size))
+    return "rows per question %s, %d parts" % (size, n)
+
+
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge, nearby, by_via, near_count, near_nothing, gives_again, rows_end)
 
 
 def main():

@@ -415,7 +415,8 @@ fan.toml (every key; a `[bga.<ref>]` table per BGA to fan out, everything else o
                                      # the placing model again with the parts as placed pinned but those within 4, 7, 10
                                      # pitches of the short types' candidates, one part more in all, the corner rows on
                                      # (one of them may give, the count decides: issue 299, model.CORNER_GIVE),
-                                     # the step-2 rows lazily, then the lanes step and the strict low-priority count;
+                                     # the step-2 rows lazily, then the lanes step and the strict low-priority count
+                                     # (issue 299: near the change first, model.NEAR_R, everywhere when that finds none);
                                      # kept only when no ball is lost, else the state before stays. Absent / false: none
     crt_margin = 0.0005              # (issue 232) mm, step 2 keeps two courtyards CRT_MIN and this apart
     spacing = "body"                 # (issue 232 round 3, the user 2026-12-11) two parts apart by their bodies: each keeps

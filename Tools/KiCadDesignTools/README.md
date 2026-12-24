@@ -460,8 +460,13 @@ placing model, before the back-off, while a type is short, the placing model aga
 but those near the short types' candidates (4, 7, 10 pitches), one part more, corner rows on, then the lanes step and
 the strict count; kept only when no ball is lost (`_one_more`). Issue 299: one corner row per question may give
 (`CORNER_GIVE`; log and record, `corner_gave`, name the ball): it asks more than the ball needs, which may leave on the pad
-layer or by a site another ball gives up; when the count leaves that ball its row is hard from then on. The row "a small
-supply takes a lane or its thin way" stays hard. J3: 63 -> 64 with no ball lost (without the corner
+layer or by a site another ball gives up; when the count leaves that ball its row is hard until a state is kept. The row "a small
+supply takes a lane or its thin way" stays hard. The count of a one-more answer is asked near the change first
+(`_near_count`): against the last state counted with every ball out (the one the step starts from is counted for that,
+which is the back-off's round 0 made early), every ball farther than 3, 5, 8 pitches (`NEAR_R`) from the parts put, taken or moved, their vias
+and the lanes laid elsewhere keeps its via site and layer; same model, same rows, so "every ball out" is proven, while finding nothing says nothing
+and the full count decides. The back-off takes a kept state's count over (`_counted_same`). After a kept
+state the corner rows are the via sites of its own count, and the rows a refused answer left (its balls' ways, blocks, lanes) are gone. J3: 63 -> 64 with no ball lost (without the corner
 rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 268 (two defects of run J9; K360). More vias: one rule, `data.Ball.may_more(site)` (a drawn ball with a net,
@@ -600,7 +605,7 @@ best_effort = "cost"`; it never moved a part, K321 / K322: issue 259 took it out
 unproven (`_low_count`, `_count_proven`, K318); after a ban a back-off round places the parts again with those near the lost
 ball and its culprit free to move (`backoff_radius`; the held solve kept when better; each round's `near` and `moved`;
 K326; issue 259: `[caps] backoff_free = "none"`, every other part held, went). Issue 259 also gives the product
-`capacitors.one_more` (`[caps] one_more`'s questions: the radii asked, each question kept or why not, the parts gained;
+`capacitors.one_more` (`[caps] one_more`'s questions: the radii asked, each question kept or why not, its count nearby or full, the parts gained;
 the report's lines) and splits `capacitors.totals.pad_gap_min` (the pad pairs `part_gap` applies to) from
 `shared_pad_gap_min` (two pads of one net on one via site; J8: 0.300 / 0.175).
 Issue 259 (the clean-up of the fan-out's keys): a key or value of a way that lost against the present one in the same
