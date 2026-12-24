@@ -712,6 +712,11 @@ def _neck_pairs(M, B, site_terms, u, *owned, parts=None, soft=None):
 
 
 # ---------------------------------------------------------------------------------------------------- capacitors (issue 76)
+def cap_weight(C, k):
+    """Issue 216: candidate k's weight in the count ([caps] weight; 1 without it)."""
+    return C.types[C.cands[k]["type"]].get("weight", 1.0)
+
+
 def cap_fix(C, chosen):
     """The chosen candidates as the main model and the paths take them: {"must": {(site, net)} vias that must be there,
     "closed": {site: frozenset(nets it may hold)}, "layer": the capacitors' copper layer, "blocked": {edge} of that
@@ -1324,10 +1329,11 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     seed, threads = P.solve["seed"], P.solve["threads"]
     cost_obj = list(M.obj)
     keys = sorted(cv)
-    count = [(cv[k], 1.0) for k in keys]
+    wk = {k: (C.types[C.cands[k]["type"]].get("weight", 1.0) if C is not None else 1.0) for k in keys}   # issue 216
+    count = [(cv[k], wk[k]) for k in keys]
     M.obj = [0.0] * len(M.obj)
     for k in keys:
-        M.obj[cv[k]] = -1.0
+        M.obj[cv[k]] = -wk[k]
     saved = {}
     for k in fix:
         if k in cv:
@@ -1335,6 +1341,8 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             M.lb[cv[k]] = 1.0
     steps, best = [], None
     n_of = lambda x: sum(1 for k in keys if x[cv[k]] > 0.5)
+    v_of = lambda x: sum(wk[k] for k in keys if x[cv[k]] > 0.5)      # issue 216: the weighted count (n_of without weights)
+    weighted = any(w != 1.0 for w in wk.values())
 
     def fixed_solve(ks, secs, step):
         """The count with the candidates ks fixed (placed), the others free."""
@@ -1382,10 +1390,10 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
     xa, ia = M.solve(limit, seed, threads, 0.5, hard=True)              # (A)
     a_bound = M.last_bound
     steps.append(dict(ia, step="count"))
-    if xa is not None and (best is None or n_of(xa) > n_of(best[0])):
+    if xa is not None and (best is None or v_of(xa) > v_of(best[0])):
         best = (xa, ia)
     if best is not None and C is not None:                   # (L) the types left short, their neighbourhood freed
-        best = _neighbourhood(M, C, cv, keys, best, n_of, fixed_solve, limit, fix)
+        best = _neighbourhood(M, C, cv, keys, best, v_of, fixed_solve, limit, fix)
     top = len(keys) if C is None else min(len(keys), sum(len(T["refs"]) for T in C.types if any(k in cv for k in T["cands"])))
     if best is None:                                         # nothing in time: the bound all the same
         M.obj = cost_obj
@@ -1394,15 +1402,16 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
         info = dict(ia, caps_steps=steps, caps_count=0, caps_proven=False,
                     caps_bound=top if a_bound is None else max(0, min(top, int(math.floor(a_bound + 1e-6)))))
         return None, info
-    n = n_of(best[0])
+    n, v = n_of(best[0]), v_of(best[0])
     bound = top if a_bound is None else int(math.floor(a_bound + 1e-6))     # none from A: the parts that have candidates
-    bound = max(n, min(bound, top))
-    proven = ia["status"] == 0 and xa is not None and bound == n
+    bound = max(n, min(bound, top))                          # (weighted: the weighted bound, no fewer than the plain count)
+    proven = ia["status"] == 0 and xa is not None and (bound == n if not weighted else
+                                                       a_bound is not None and math.floor(a_bound + 1e-6) <= v + 1e-6)
     M.obj = cost_obj                                         # (B)
-    M.con(count, float(n), INF)
+    M.con(count, float(v), INF)
     xb, ib = M.solve(limit, seed, threads, CAP_GAP, hard=True)
     steps.append(dict(ib, step="cost"))
-    if xb is not None and n_of(xb) >= n:
+    if xb is not None and v_of(xb) >= v - 1e-6:
         best = (xb, ib)
     elif C is not None:                                      # (P) B found nothing: the cost window by window
         value = lambda x_: -float(np.dot(M.obj, x_))
@@ -1418,7 +1427,7 @@ def _place_count(M, P, cv, limit, warm=(), fix=(), C=None, quick=False):
             ch = [k for k in keys if best[0][cv[k]] > 0.5]
             inside = set(wins[w_])
             x_, i_ = fixed_solve([k for k in ch if k not in inside], min(limit, LNS_TIME), "cost window %s" % (w_,))
-            if x_ is not None and n_of(x_) >= n and value(x_) > cur + 1e-6:
+            if x_ is not None and v_of(x_) >= v - 1e-6 and value(x_) > cur + 1e-6:
                 best, cur = (x_, i_), value(x_)
     for v, lb in saved.items():
         M.lb[v] = lb
@@ -1490,9 +1499,23 @@ def _place_caps(M, P, B, C, banned, a, u, ap):
         if P.cost["cap_share"] and len(terms) > free:
             e = M.var(ub=float(len(terms) - free), integer=True, gain=-P.cost["cap_share"])
             M.con(terms + [(e, -1.0)], -INF, float(free))
+    shared, on_site, of = collections.defaultdict(list), collections.defaultdict(list), collections.defaultdict(list)
+    for j, k in sorted(caps.pairs(C, P)):                    # issue 216: two parts on one ground via (caps.pairs)
+        if j in cv and k in cv:
+            z = M.var()                                      # both placed: z = 1 frees the squares they share
+            of[j].append((z, 1.0))
+            of[k].append((z, 1.0))
+            for c in sorted(set(C.cands[j]["cells"]) & set(C.cands[k]["cells"])):
+                shared[c].append((z, -1.0))
+            on_site[tuple(C.cands[j]["gnd"]["site"])].append((z, 1.0))
+    for j, zs in sorted(of.items()):                         # its pairs share its one ground via: at most one, and only
+        M.con(zs + [(cv[j], -1.0)], -INF, 0.0)               # with it placed
+    for s, zs in sorted(on_site.items()):                    # one such pair per via (more parts there: apart)
+        if len(zs) > 1:
+            M.con(zs, -INF, 1.0)
     for c, terms in sorted(by_cell.items()):
         if len(terms) > 1:
-            M.con(terms, -INF, 1.0)
+            M.con(terms + shared.get(c, []), -INF, 1.0)
     return cv, held
 
 
@@ -2727,6 +2750,7 @@ def cap_result(P, B, C, rec, raw):
         used[tuple(r["gnd"]["site"]), "ground"] += 1
         cells |= set(r["cells"])
     placed, nots = [], []
+    prs = caps.pairs(C, P)                                   # issue 216
     cand_ref, type_of = {}, {}                               # issue 186: chosen candidate -> ref; not placed ref -> type
     for t_i, T in enumerate(C.types):
         mine = sorted((k for k in chosen if C.cands[k]["type"] == t_i), key=lambda k: (C.cands[k]["cost"], k))
@@ -2767,7 +2791,8 @@ def cap_result(P, B, C, rec, raw):
                 why["site"] = "no via of %s at %s" % (T["rail"] if r_off else T["gnd"], list(rs if r_off else gs))
             if used[rs, "rail"] >= P.caps["per_via"]["rail"] or used[gs, "ground"] >= P.caps["per_via"]["ground"]:
                 why["via"] = "the via at %s has [caps] per_via pads" % list(rs if used[rs, "rail"] >= P.caps["per_via"]["rail"] else gs)
-            if set(r["cells"]) & cells:
+            if set(r["cells"]) & cells and (not prs or any(set(r["cells"]) & set(C.cands[j]["cells"]) and (min(j, k), max(j, k))
+                                                           not in prs for j in chosen)):   # issue 216: a pair's partner
                 why["room"] = "another capacitor"
             else:
                 held = [q for q, allowed in r["forbid"].items() if q in vias and vias[q] not in allowed]
@@ -2792,6 +2817,8 @@ def cap_result(P, B, C, rec, raw):
     if getattr(B, "pad_blocks", None):                       # issue 196 follow-up: positions left out for a pad block
         from Tools.KiCadDesignTools.planning.fanout import caps as caps_
         out["near_block"] = sum(c[caps_.NEAR_BLOCK] for c in C.why.values())
+    if getattr(C, "yields", None):                           # issue 216: the yielding pad blocks cut back
+        out["yield"] = caps.yield_report(C, chosen, [(B.via_xy(s), n) for s, n in sorted(vias.items())], C.keep)
     if "bound" in rec:                                       # issue 186, [caps] solve = "count"
         out["bound"] = rec["bound"]
         _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, rec.get("alone", {}))
@@ -2830,6 +2857,7 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
     for j in chosen:
         for c in C.cands[j]["cells"]:
             by_cell[c].append(j)
+    prs = caps.pairs(C, P)                                   # issue 216
     for d in nots:
         t_i = type_of.get(d["ref"])
         if t_i is None or not C.types[t_i]["cands"]:
@@ -2846,6 +2874,8 @@ def _blockers(P, B, C, nots, type_of, chosen, cand_ref, ban_for, raw, alone):
             hit = set()
             box = r.get("court_box")
             for j in {j for c in r["cells"] for j in by_cell.get(c, ())}:
+                if (min(j, k), max(j, k)) in prs:          # issue 216: may stand with it on one ground via
+                    continue
                 if box is None or C.cands[j].get("court_box") is None or box.meets(C.cands[j]["court_box"]) or set(r["cells"]) & set(C.cands[j]["cells"]):
                     hit.add(cand_ref.get(j, "?"))
             for (s, role), lim in (((rs, "rail"), P.caps["per_via"]["rail"]), ((gs, "ground"), P.caps["per_via"]["ground"])):
@@ -3272,7 +3302,7 @@ def _caps(P, B, share, limit, C, placed0, pinfo0, plan0, want):
             for n in lost:
                 bx, by = B.xy(B.balls[n].c, B.balls[n].r)
                 d = math.hypot(cx - bx, cy - by)
-                if best is None or (d, k) < best[:2]:
+                if best is None or (cap_weight(C, k), d, k) < (cap_weight(C, best[1]),) + best[:2]:   # issue 216: lightest first
                     best = (d, k, n)
         if count_mode:                                       # issue 186: first another position of that part
             mv = _move_cap(P, B, share, limit, t_cap, C, best[1], best[2], chosen, banned, placed0, pinfo0, want, base, lost, is_out)
@@ -3392,7 +3422,7 @@ def _culprit(P, B, share, limit, C, chosen, placed, plan, X, base_raw, ghost, ti
             near.append((1, d, k))
         elif d <= 2 * pitch + 1e-9:
             near.append((2, d, k))
-    cand = [k for _, _, k in sorted(near)][:CULPRIT_LIST]
+    cand = [k for _, _, k in sorted(near, key=lambda t: (cap_weight(C, t[2]), t))][:CULPRIT_LIST]   # issue 216: lightest first
     tests = 0
     t0 = time.time()
     lim = min(limit, CULPRIT_LIMIT)
@@ -3534,7 +3564,7 @@ def _caps_path(P, B, share, limit, C, placed0, pinfo0, want, base_raw, base_info
                 break
             bx, by = B.xy(B.balls[lost[0]].c, B.balls[lost[0]].r)
             pool = [j for j in chosen if C.cands[j]["type"] == blame.get(lost[0])] or chosen     # its culprit's type first
-            k = min(pool, key=lambda k: (math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
+            k = min(pool, key=lambda k: (cap_weight(C, k), math.hypot(C.cands[k]["centre"][0] - bx, C.cands[k]["centre"][1] - by), k))
             chosen = [j for j in chosen if j != k]
             given[k] = lost[0]
             rounds.append({"round": "give", "placed": len(chosen), "out": None, "of": len(base), "gave": lost[0]})
