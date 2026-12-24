@@ -1779,6 +1779,20 @@ def _yield_pairs(C, n0, keep):
     C.yield_pairs["seconds"] = round(C.yield_pairs["seconds"] + time.time() - t0, 1)
 
 
+def block_judge(C, net, recs, vias, keep):
+    """The yielding block of `net` cut back round the parts `recs` (candidate records, as placed) and the vias [(pos, net)]:
+    -> (its own vias inside it and its own parts' pads on it one piece at YIELD_WIDTH, the cut cells, the shapes that cut
+    it, its own vias, those pads). The one measure of the geometry step (yield_report) and, issue 299, of step 2
+    (parts.settle), which may not move a part so that the block comes apart."""
+    yb = C.yields[net]
+    shapes = [s for r in recs for s in _shapes(r, net)] + [("disc", tuple(pos), keep - yb.clr) for pos, n in vias if n != net]
+    live = [s for s in shapes if yb.near([s], yb.clr).any()]
+    own_v = [tuple(pos) for pos, n in vias if n == net and yb._at(pos) is not None and yb.mask[yb._at(pos)]]
+    own_p = [r["boxes"]["rail"] for r in recs if r["rail"]["net"] == net and r.get("block")]     # the parts that stand
+    ok, cut = yb.judge(live, own_p, own_v)                                                       # on it (no via of their own)
+    return ok, cut, live, own_v, own_p
+
+
 def yield_report(C, chosen, vias, keep):
     """Issue 216: each yielding block after the solve, cut back round the placed parts' pads and stubs of other nets and
     the other nets' vias (`vias` [(pos, net)], `keep` from the via centre): {net: {"area", "after" (mm2), "joined" (its
@@ -1788,19 +1802,8 @@ def yield_report(C, chosen, vias, keep):
     from scipy import ndimage
     out = {}
     for net, yb in sorted(C.yields.items()):
-        shapes, polys = [], []
-        for k in chosen:
-            r = C.cands[k]
-            for s in _shapes(r, net):
-                shapes.append(s)
-        for pos, n in vias:
-            if n != net:
-                shapes.append(("disc", tuple(pos), keep - yb.clr))
-        live = [s for s in shapes if yb.near([s], yb.clr).any()]
-        own_v = [tuple(pos) for pos, n in vias if n == net and yb._at(pos) is not None and yb.mask[yb._at(pos)]]
-        own_p = [C.cands[k]["boxes"]["rail"] for k in chosen if C.types[C.cands[k]["type"]]["rail"] == net and
-                 C.cands[k].get("block")]                    # the parts that stand on it (no via of their own)
-        ok, cut = yb.judge(live, own_p, own_v)
+        polys = []
+        ok, cut, live, own_v, own_p = block_judge(C, net, [C.cands[k] for k in chosen], vias, keep)
         left = yb.mask & ~cut
         dist = ndimage.distance_transform_edt(left) * YIELD_GRID
         width = 0.0 if (own_v or own_p) else None              # None: nothing of its own on it to join

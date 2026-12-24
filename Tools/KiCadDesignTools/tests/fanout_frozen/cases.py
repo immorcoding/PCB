@@ -584,7 +584,63 @@ def corner(root, bad):
     return "SX without a held corner: " + "; ".join(said)
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner)
+def bridge(root, bad):
+    """Pairs of parts of tests/fanout_caps/dram299 that step 2 moves apart; beside the ground pad of the one that moves a
+    strip of a yielding pad block of its own supply, by hand: 0.35 and half the move wide with the part on its grid place, half
+    the move too narrow with the free move, a via of the net at either end."""
+    from Tools.KiCadDesignTools.planning.fanout import caps, parts
+    from Tools.KiCadDesignTools.tests.fanout_caps import check
+    P = data.load(check.DRAM)
+    B = P.bgas["U1"]
+    B._frozen = B._fix1 = B._laid = None
+    C = caps.build(P, B)
+    ends = {(90, 90): None, (91, 91): None}
+    seen = collections.Counter()
+    near = lambda j, k: max(abs(a - b) for a, b in zip(C.cands[j]["centre"], C.cands[k]["centre"])) < 1.5
+
+    def settle(ks, vias):
+        for x in ("_settled", "_clean"):
+            C.__dict__.pop(x, None)
+        return parts.settle(C, ks, vias)
+    cells = [set(r["cells"]) for r in C.cands]
+    for j in range(len(C.cands)):
+        for k in range(len(C.cands)):
+            if j == k or not near(j, k) or cells[j] & cells[k] or seen["held"] >= 3 and seen["refused"] >= 3 or sum(seen.values()) >= 40:
+                continue
+            C.yields, C._ysite = {}, {}
+            free = settle([j, k], {})
+            d = free["moves"].get(j, (0.0, 0.0))
+            n = max(map(abs, d))
+            if free["bad"] or n < 0.06 or min(map(abs, d)) > 1e-3:
+                continue
+            r, net = C.cands[j], C.cands[j]["rail"]["net"]
+            pad, ax = r["boxes"]["gnd"], 0 if abs(d[0]) > abs(d[1]) else 1
+            s = 1.0 if d[ax] > 0 else -1.0
+            half = max(abs(q[ax] - pad.c[ax]) for q in pad.corners())
+            put = lambda a, b: (a, b) if ax == 0 else (b, a)     # (along the move, across it)
+            c0, c1 = pad.c[ax], pad.c[1 - ax]
+            edge = c0 + s * (half + C.clr + caps.YIELD_WIDTH + n / 2)
+            poly = [put(c0 - s * 0.1, c1 - 1.5), put(edge, c1 - 1.5), put(edge, c1 + 1.5), put(c0 - s * 0.1, c1 + 1.5)]
+            for q, e in zip(ends, (-1.3, 1.3)):
+                C.site_xy[q] = put(edge - s * 0.25, c1 + e)
+            yb = caps.YieldBlock(net, {"polys": [poly]}, [C.site_xy[q] for q in ends], C.via_r, C.clr)
+            C.yields, C._ysite = {net: yb}, {net: {}}
+            whole = lambda mv: yb.judge([x for i in (j, k) for x in caps._shapes(dict(C.cands[i], **parts.geometry(C, i, mv.get(i, (0.0, 0.0)))), net)],
+                                        (), [C.site_xy[q] for q in ends])[0]
+            if not whole({}) or whole(free["moves"]):        # (the other part cuts it too, or the raster does not show it)
+                continue
+            got = settle([j, k], {q: net for q in ends})
+            what = "refused" if got["bad"] else "held" if whole(got["moves"]) else "parted"
+            seen[what] += 1
+            if what == "parted" and seen[what] == 1:
+                bad.append("parts %d, %d: moved by %s, the block of %s no longer one piece at %.2f, and step 2 says clean" % (
+                    j, k, [round(x, 3) for x in got["moves"][j]], net, caps.YIELD_WIDTH))
+    if not seen["held"] or not seen["refused"]:
+        bad.append("want a pair that fits with the part held and one that does not: %s" % dict(seen))
+    return "a part whose free move would part its supply's pad block: %s" % dict(seen)
+
+
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner, bridge)
 
 
 def main():

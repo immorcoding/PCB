@@ -436,7 +436,7 @@ def _part(C, k):
     from Tools.KiCadDesignTools.planning.fanout import caps
     r = C.cands[k].get("_grid") or C.cands[k]
     p = Part()
-    p.k, p.rec = k, r
+    p.k, p.rec, p.stay = k, r, False
     p.boxes = r["boxes"]
     p.crt = r["crt_box"]
     p.env = r.get("court_box") or caps._envelope(r["boxes"]["rail"], r["boxes"]["gnd"])
@@ -765,7 +765,8 @@ def _solve(parts, rows, members, nudge, elastic=False, align=()):
     bounds = []
     for n in range(len(mem)):
         fixed = parts[mem[n]].vias["rail"] is None and parts[mem[n]].rec["rail"]["site"] is None     # on its pad block:
-        lim = 0.0 if fixed else nudge                        # stays (its pad's place in the block was judged at the grid)
+        lim = 0.0 if fixed or parts[mem[n]].stay else nudge  # stays (its pad's place in the block was judged at the grid;
+                                                             # issue 299, stay: moved, it parted a block)
         bounds += [(-lim, lim), (-lim, lim), (0, None), (0, None)]
     bounds += [(0, None)] * ns + [(0, None)] * na
     res = linprog(c, A_ub=A, b_ub=np.array(ub) if m else None, bounds=bounds, method="highs")
@@ -810,36 +811,8 @@ def _infeasible_set(parts, rows, comp, named, nb, nudge):
     return sorted(S)
 
 
-def settle(C, chosen, vias=None):
-    """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
-    cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
-    at all), "status", "clusters", "lp", "why": [text]}. A clean result is also kept by the set alone (C._clean): a
-    subset of a clean set takes its positions (realise; the back-off's give-way)."""
-    ks = sorted(chosen)
-    near = None
-    if vias is not None:                                     # the vias that matter: within reach of a chosen part
-        near = {}
-        for k in ks:
-            r = C.cands[k].get("_grid") or C.cands[k]
-            for q in _site_near(C, tuple(r["centre"]), 2.5):
-                if q in vias:
-                    near[q] = vias[q]
-    key = (frozenset(ks), frozenset(near.items()) if near is not None else None)
-    cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
-    if key in cache:
-        cache.move_to_end(key)
-        return cache[key]
-    opts = C.two_step
-    nudge = C.nudge
-    parts = [_part(C, k) for k in ks]
-    rows, nb = _model(C, parts, nudge, opts, near)
-    align = []
-    for i, a in enumerate(parts):
-        for j in sorted(nb.get(i, ())):
-            if j > i and a.rec["theta"] % 180 == parts[j].rec["theta"] % 180:
-                for k_ in (0, 1):
-                    if abs(a.crt.c[k_] - parts[j].crt.c[k_]) < 1e-6:
-                        align.append((i, j, k_))
+def _lay(C, ks, parts, rows, nb, nudge, align):
+    """The LPs of step 2, one per cluster. -> ({candidate: its move}, the sets with no solution, why, the LPs solved)."""
     moves, bad, why, nlp = {}, [], [], 0
     for comp in _clusters(len(parts), nb):
         st, d, _ = _solve(parts, rows, comp, nudge, align=align)
@@ -859,6 +832,76 @@ def settle(C, chosen, vias=None):
         C.__dict__.setdefault("settle_kinds", collections.Counter()).update({"lp " + k: 1 for k in kinds})
         for i in comp:                                       # the rest of the cluster as it stood (for the exact check)
             moves[ks[i]] = (0.0, 0.0)
+    return moves, bad, why, nlp
+
+
+def _parting(C, ks, parts, moves, near):
+    """Issue 299: a yielding pad block that is one piece with every part on its grid place (as the placing model judged them)
+    and no longer with the moves (caps.block_judge, the geometry step's measure): -> (the parts to hold on their grid
+    place: the one that alone mends it, else all that cut it and moved; whether the block parts without the other nets'
+    vias too), ([], False) when no move parts one. near None (no solution's vias): judged on the block's own sites."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    at = lambda i, d: dict(parts[i].rec, **geometry(C, ks[i], d))
+    now = {i: at(i, moves[ks[i]]) for i in range(len(ks))} if C.yields else {}
+    for net, yb in sorted(C.yields.items()):
+        vias = [(C.site_xy[q], n) for q, n in near.items() if q in C.site_xy] if near is not None else [(p, net) for p in yb.need]
+        cuts = [i for i in now if caps._shapes(now[i], net) and yb.gone(caps._shapes(now[i], net)) is not None]
+        moved = [i for i in cuts if math.hypot(*moves[ks[i]]) > EPS]
+        whole = lambda back, vs=vias: caps.block_judge(C, net, [at(i, (0.0, 0.0)) if i in back else r for i, r in now.items()], vs, C.keep)[0]
+        if not moved or whole(()) or not whole(moved):
+            continue
+        hard = not whole((), [v for v in vias if v[1] == net])
+        one = next((i for i in moved if whole((i,))), None)
+        return ([one] if one is not None else moved), hard
+    return [], False
+
+
+def settle(C, chosen, vias=None):
+    """Step 2 for the chosen candidates with the solution's vias {site: net} (None: every site open to another net;
+    cached by both). -> {"moves": {k: (dx, dy)}, "bad": [[k, ...]] (sets that may not stand together; one member: not
+    at all), "status", "clusters", "lp", "why": [text]}. A clean result is also kept by the set alone (C._clean): a
+    subset of a clean set takes its positions (realise; the back-off's give-way)."""
+    ks = sorted(chosen)
+    near = None
+    if vias is not None:                                     # the vias that matter: within reach of a chosen part
+        near = {}
+        for k in ks:
+            r = C.cands[k].get("_grid") or C.cands[k]
+            for q in _site_near(C, tuple(r["centre"]), 2.5):
+                if q in vias:
+                    near[q] = vias[q]
+        near.update({q: n for q, n in vias.items() for net, yb in C.yields.items() if q in C._ysite[net] or
+                     (n == net and q in C.site_xy and yb.piece(C.site_xy[q]))})      # (issue 299: and those at a pad block)
+    key = (frozenset(ks), frozenset(near.items()) if near is not None else None)
+    cache = C.__dict__.setdefault("_settled", collections.OrderedDict())
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    opts = C.two_step
+    nudge = C.nudge
+    parts = [_part(C, k) for k in ks]
+    rows, nb = _model(C, parts, nudge, opts, near)
+    align = []
+    for i, a in enumerate(parts):
+        for j in sorted(nb.get(i, ())):
+            if j > i and a.rec["theta"] % 180 == parts[j].rec["theta"] % 180:
+                for k_ in (0, 1):
+                    if abs(a.crt.c[k_] - parts[j].crt.c[k_]) < 1e-6:
+                        align.append((i, j, k_))
+    free, hard, nlp = None, False, 0
+    while True:                                              # issue 299: again with the parts held that parted a block
+        moves, bad, why, n_ = _lay(C, ks, parts, rows, nb, nudge, align)
+        nlp += n_
+        if bad and free is not None and not hard:            # held, they do not fit, and it is other nets' vias of this
+            moves, bad, why = free, [], []                   # solution that part it, not the parts: as they lay
+            break
+        held, hard = ([], False) if bad else _parting(C, ks, parts, moves, near)
+        if not held:
+            break
+        free = moves
+        for i in held:
+            parts[i].stay = True
+        C.__dict__.setdefault("settle_kinds", collections.Counter())["held for a pad block"] += len(held)
     if not bad:
         for b_ in exact(C, {k: moves[k] for k in ks}, near):
             bad.append(b_[0])

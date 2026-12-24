@@ -50,6 +50,9 @@ the solves through core.heavy).
          corner    a part whose one place takes the held corner site of a low-priority ball: the one-more question lets it go,
                    the ball leaves on the pad layer, the part stays; where the ball has no other way the count leaves it,
                    its corner is hard from the next question on and the parts are as before
+         bridge    a part that step 2 would move so that its supply's yielding pad block has a bridge under 0.35: it stays on
+                   its grid place and the other part gives way, or step 2 says the two do not fit (the RK3568 SoC's C52,
+                   0.329)
    sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
          arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
          down a via, or, with neither, left in by the count itself; the locked pair a unit in all.
