@@ -239,6 +239,12 @@ time without presolve, `_second`, K285) stops the step (`_handed`), never "unkno
 this lane?") it is the answer no. The product's `frozen` and its check
 (`verify_frozen`) hold the product to level 1. Benchmarks `tests/fanout_frozen`, `tests/fanout_caps` (`dram299`, alone
 `--only299`).
+Step 2 of the parts (`parts.settle`) keeps a yielding pad block one piece (issue 299): the placing model judges each part and
+pair on the grid places, step 2 then moved the RK3568 SoC's C52 by 0.081 mm and left VCC_DDR's block a bridge of 0.329
+for 0.35. After its LPs it judges each block by the geometry step's own measure (`caps.block_judge`, `yield_report`); a part
+whose move parts one is held on its grid place and the LPs run again; no solution then is step 2's "no", as for its other
+rules, unless only other nets' vias of that solution part the block. A block that is apart with every part on its grid place
+is not step 2's to mend; the report still names it.
 Issue 247 (stage 2 of issue 242, `[solve] lanes = "choose"` with `small_first = "lanes"` and a
 `[[cap]]` part; absent: as before, byte for byte): the best-effort small supplies' lanes are chosen in level 2's placing
 model together with the parts, the supply and ground vias. The required lanes are planned and checked as with `"must"`;
@@ -442,7 +448,10 @@ gave a via keeps one of its corner sites in the placing model, a row per ball (b
 a ball in the outermost ring that may leave on the pad layer, or with a tie, is exempt. `[caps] one_more`: after the
 placing model, before the back-off, while a type is short, the placing model again with every part as placed pinned
 but those near the short types' candidates (4, 7, 10 pitches), one part more, corner rows on, then the lanes step and
-the strict count; kept only when no ball is lost (`_one_more`). J3: 63 -> 64 with no ball lost (without the corner
+the strict count; kept only when no ball is lost (`_one_more`). Issue 299: one corner row per question may give
+(`CORNER_GIVE`; log and record, `corner_gave`, name the ball): it asks more than the ball needs, which may leave on the pad
+layer or by a site another ball gives up; when the count leaves that ball its row is hard from then on. The row "a small
+supply takes a lane or its thin way" stays hard. J3: 63 -> 64 with no ball lost (without the corner
 rows the 64th cost L23, whose four corners all held part vias). Benchmarks fanout_more (`plane_move`), fanout_window (`rim`,
 `jog back`), fanout_fill (`last`, the check's `plan` note).
 Issue 268 (two defects of run J9; K360). More vias: one rule, `data.Ball.may_more(site)` (a drawn ball with a net,
