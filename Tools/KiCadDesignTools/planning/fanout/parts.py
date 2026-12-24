@@ -429,7 +429,7 @@ def cells_of(G, crt_box, paths, nudge, cut, half=0.002, extra=()):
 # ---------------------------------------------------------------------------------------------------- step 2
 class Part:
     """One chosen candidate in step 2: its grid geometry and what moves with it."""
-    __slots__ = ("k", "rec", "boxes", "crt", "env", "vias", "nets", "paths", "width")
+    __slots__ = ("k", "rec", "boxes", "crt", "env", "vias", "nets", "paths", "width", "stay")
 
 
 def _part(C, k):
