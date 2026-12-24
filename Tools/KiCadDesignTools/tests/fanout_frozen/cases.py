@@ -525,7 +525,34 @@ def moves(root, bad):
     return "SX's via from (2, 2) to %s, the part stands; with a pair locked SX alone is released for it" % sx.get("site")
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves)
+def stay(root, bad):
+    """Two parts of tests/fanout_caps/dram299 that stand together only once step 2 has moved them apart (their places on
+    the grid are nearer than part_gap): placed together, then a type's candidates made once more (a release)."""
+    from Tools.KiCadDesignTools.planning.fanout import caps, parts
+    from Tools.KiCadDesignTools.tests.fanout_caps import check
+    P = data.load(check.DRAM)
+    B = P.bgas["U1"]
+    B.cap_fix = B._small = B._frozen = B._fix1 = B._laid = None
+    B._cell_lim, B._via_need, B._path_ban, B._lows, B._low_names = {}, set(), [], [], []
+    C = B.cap_cands = caps.build(P, B)
+    keep = model.place(P, B, 1, LIMIT)
+    ask = lambda ks: len(model.place(P, B, 1, LIMIT, C, set(), keep=keep, fix=ks, quick=True)[1].get("caps", ()))
+    cells = [set(r["cells"]) for r in C.cands]
+    near = lambda j, k: max(abs(a - b) for a, b in zip(C.cands[j]["centre"], C.cands[k]["centre"])) < 1.5
+    pair = next(([j, k] for j in range(len(C.cands)) for k in range(j + 1, len(C.cands)) if near(j, k) and not cells[j] & cells[k]
+                 and parts.exact(C, {j: (0.0, 0.0), k: (0.0, 0.0)}, {}) and not parts.settle(C, [j, k], {})["bad"] and ask([j, k])), None)
+    if pair is None:
+        bad.append("no two parts that only step 2 moves apart: the case asks nothing")
+        return ""
+    n0 = ask(pair)
+    caps.more_of(C, C.cands[pair[0]]["type"])
+    n1 = ask(pair)
+    if n1 < n0:
+        bad.append("two parts that stood no longer may once more candidates are there: %d parts beside them before, %d after" % (n0, n1))
+    return "two parts that stand after step 2 stay so with more candidates (%d parts, %d)" % (n0, n1)
+
+
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay)
 
 
 def main():

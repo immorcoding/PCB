@@ -1399,7 +1399,7 @@ def more_of(C, t_i):
     C.make(t_i, C.members[t_i], T, C.prune)
     T["cands"] = old + [k for k in T["cands"][len(old):] if key(k) not in have]
     if len(C.cands) > n0:
-        if getattr(C, "exact", False):
+        if getattr(C, "exact", False) and not C.two_step:    # (two_step: step 2 judges the parts apart, no rows beforehand)
             reindex(C)
         if C.yields:
             _yield_pairs(C, n0, C.keep)

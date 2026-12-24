@@ -45,6 +45,8 @@ the solves through core.heavy).
          moves     a single signal whose via level 1 left on the site a back-side part needs: level 2 moves it to another of
                    its sites and the part stands; with a locked pair in the array too, where the first placing model holds
                    the signal as an obstacle and then releases it for the part
+         stay      two parts that only step 2 moves apart, then more candidates for a type (a release): they may still stand
+                   (the rows of the exact model were written then, and the RK3568 SoC's 62 placed parts had no solution)
    sides (sides.py) no track that moves changes sides of a frozen one, in the counts, the levels and the paths alike: five
          arrays with a single signal or a pair west of a locked pair and its way out east of it: round the pair's start,
          down a via, or, with neither, left in by the count itself; the locked pair a unit in all.
