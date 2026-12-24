@@ -578,7 +578,7 @@ def corner(root, bad):
         gave, ways = [r.get("corner_gave") for r in rec], [r for r in log if "1 way rows" in r]
         if len(state[3]) != want or gave[:1] != [["C3"]] or not any("no corner held for C3 (SX)" in t for t in log):
             bad.append("%s: %d parts (want %d), gave %s, record %s" % (name, len(state[3]), want, gave, rec))
-        if not want and (rec[0]["low_left"] != ["C3"] or not ways or rec[1].get("parts") is not None):
+        if not want and (rec[0].get("low_left") != ["C3"] or not ways or len(rec) < 2 or rec[1].get("parts") is not None):
             bad.append("%s: left %s, then %s: want SX left, then its corner hard and no solution" % (name, rec[0].get("low_left"), rec[1:2]))
         said.append("%s: %d part%s" % (name, len(state[3]), "" if want else ", SX's corner hard from the second question on"))
     return "SX without a held corner: " + "; ".join(said)
