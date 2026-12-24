@@ -552,7 +552,39 @@ def stay(root, bad):
     return "two parts that stand after step 2 stay so with more candidates (%d parts, %d)" % (n0, n1)
 
 
-CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay)
+def corner(root, bad):
+    """The array of `moves` with SX a low-priority ball and (2, 2), the site the part needs, its one via site; the count
+    before the parts had SX's via there, so the one-more question holds it. SX on L1 or L4, then on L4 only."""
+    from Tools.KiCadDesignTools.planning.fanout import caps
+    from Tools.KiCadDesignTools.tests.fanout_caps import check
+    said, keep = [], model._say
+    res = "".join(check.reserve("VB", check.site_xy(i, j, 5, 5)) for i, j in ((3, 2), (2, 3), (3, 3)))
+    for name, layers, want in (("L1 too", '["L1", "L4"]', 1), ("L4 only", '["L4"]', 0)):
+        d = syn.folder(root, "corner%d" % want, check.FIVE % "-", check.fan(caps_="[caps]\nstub_max = 0.3\nsignal_rings = 1\n",
+                       bga="layers = %s\n" % layers + res) + low("SX"), {"C1": ("0201", "VA", "GND")})
+        P = data.load(d)
+        B, log = P.bgas["U1"], []
+        B.cap_fix = B._small = B._frozen = B._fix1 = B._laid = B._lane_record = None
+        B._cell_lim, B._via_need, B._path_ban, B._low_stats, B._lows, B._low_names = {}, set(), [], [], ["C3"], ["C3"]
+        C = B.cap_cands = caps.build(P, B)
+        B.balls["C3"].kind = "nc"
+        placed0, pinfo0 = model.place(P, B, 1, LIMIT)
+        B._wayout = {"high": [], "low": ["C3"]}
+        model._say = log.append
+        try:
+            state, rec = model._one_more(P, B, 1, LIMIT, LIMIT, C, placed0, pinfo0, set(), [], ["C3"], LIMIT, (placed0, pinfo0, None, [], set()))
+        finally:
+            model._say = keep
+        gave, ways = [r.get("corner_gave") for r in rec], [r for r in log if "1 way rows" in r]
+        if len(state[3]) != want or gave[:1] != [["C3"]] or not any("no corner held for C3 (SX)" in t for t in log):
+            bad.append("%s: %d parts (want %d), gave %s, record %s" % (name, len(state[3]), want, gave, rec))
+        if not want and (rec[0]["low_left"] != ["C3"] or not ways or rec[1].get("parts") is not None):
+            bad.append("%s: left %s, then %s: want SX left, then its corner hard and no solution" % (name, rec[0].get("low_left"), rec[1:2]))
+        said.append("%s: %d part%s" % (name, len(state[3]), "" if want else ", SX's corner hard from the second question on"))
+    return "SX without a held corner: " + "; ".join(said)
+
+
+CASES = (must, crossers, need, closed, track, light, jam, unit_cell, strips, conflict, second, wide_pair, beside, centre, creep, nothing, tails, moves, stay, corner)
 
 
 def main():

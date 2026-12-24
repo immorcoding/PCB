@@ -2151,6 +2151,7 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
     M.group("vias, dog-bones, ties")
     site_terms = collections.defaultdict(list)
     a, u = {}, {}
+    gives = {}                                               # issue 299: low-priority ball -> 1: it holds no corner here
     wv = {}                                                  # issue 220: (ball, site) -> var of a signal ball / low-priority ball
     hold = []                                                # issue 220: (var, gain) the count keeps (_place_count)
     fzb = (getattr(B, "_frozen", None) or {}).get("balls") or {}   # issue 299: level 1's frozen balls, each via a constant
@@ -2232,8 +2233,13 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
                     site_terms[s].append((wv[b.name, s], 1.0))
                     if b.name in wlow:
                         hold.append((wv[b.name, s], WAYOUT_GAIN))
+                if row and one_more is not None and b.name in corner_need - wneed - vneed - set(one_more.get("ways", ())):
+                    gives[b.name] = M.var(integer=True)      # issue 299: the count says whether it gets out all the same
+                    row.append((gives[b.name], 1.0))
                 if row:
                     M.con(row, 1.0 if b.name in wneed or b.name in vneed or b.name in corner_need else -INF, 1.0)
+        if gives:
+            M.con([(v_, 1.0) for v_ in gives.values()], -INF, float(CORNER_GIVE))
     for n in sorted(f1, key=lambda n: (len(n), n)):          # issue 243: level 1's vias (in wv: the one-sided channels,
         r = f1[n] or {}                                      # the necks and the parts' closed sites see their net):
         if r.get("site") is None or B.balls[n].kind == "track":      # round 2 (B): a via at one of its sites, any
@@ -2447,6 +2453,8 @@ def place(P, B, share, limit, caps=None, banned=frozenset(), keep=None, warm=(),
         _handed(B, check_held(M, B, {"via": [a, wv, ap, tv], "net": [u], "tie": [tx]}), None, "the placing model without parts")
         x, info = M.solve(limit, P.solve["seed"], P.solve["threads"], gap)
     got = {name: s for (name, s), v in a.items() if x is not None and x[v] > 0.5}
+    if gives:
+        info["corner_gave"] = sorted(n for n, v in gives.items() if x is not None and x[v] > 0.5)
     pick = {}
     if LA is not None and x is not None:                     # issue 229: the layouts chosen; the plan follows them
         pick = {gid: next(i for i in range(len(alts)) if x[ysel[gid, i]] > 0.5) for gid, alts in LA["alts"].items()}
@@ -8774,7 +8782,7 @@ def one_more_record(rows):
     pitches, in order, each once), "rounds": the questions asked, "kept": how many were kept, "gained": the parts the kept
     questions gained (added less removed), "added": the refs they added, "asked": [{R, round, free (candidates free), parts (the answer's, None: no solution), status,
     kept, why ("kept", "no solution", "not proven", "left": balls it lost), added, removed, high_left, low_left,
-    seconds}]}."""
+    corner_gave (issue 299: the low-priority balls it held no corner for), seconds}]}."""
     asked, radii, gained, added = [], [], 0, []
     for r in rows or ():
         if r["R"] not in radii:
@@ -8789,7 +8797,7 @@ def one_more_record(rows):
             why = "kept"
         a = {"R": r["R"], "round": r["round"], "free": r["free"], "parts": r.get("parts"), "status": r.get("status"),
              "kept": why == "kept", "why": why, "seconds": r.get("seconds")}
-        for k in ("added", "removed", "high_left", "low_left"):
+        for k in ("added", "removed", "high_left", "low_left", "corner_gave"):
             if k in r:
                 a[k] = list(r[k])
         if why == "kept":
@@ -8799,10 +8807,14 @@ def one_more_record(rows):
     return {"radii": radii, "rounds": len(asked), "kept": sum(1 for a in asked if a["kept"]), "gained": gained, "added": added, "asked": asked}
 
 
+CORNER_GIVE = 1         # issue 299: a one-more question may leave this many low-priority balls without a held corner site
+
+
 def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows, glim, state, lane_pre=None):
     """Issue 252, [caps] one_more: while a part type is short, the placing model once more with every part as placed
     pinned but those within ONE_MORE_R pitches of the short types' candidates (each radius in turn), one part more in
-    all, no holds but the corner rows (place(one_more=)), the step-2 rows lazily, then the lanes step; kept only when its
+    all, no holds but the corner rows (place(one_more=); issue 299: CORNER_GIVE of them may give, the count says whether
+    that ball gets out all the same; one it leaves holds its corner from then on), the step-2 rows lazily, then the lanes step; kept only when its
     count (assign, then one strict low-priority count at the back-off's limit, no retry) is proven and leaves no ball,
     high- or low-priority, out; else that state stays (no count of the state before: a ball it leaves is the
     back-off's).
@@ -8890,10 +8902,12 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
                     if post is not None:
                         _lane_put(B, post, keep_objs)
                     break                                    # (the next radius)
-                _say("one more: R %g round %d: %d parts in %.0f s; the count" % (R, rnd, len(r_[3]), now(P) - t_))
+                gave = pi.get("corner_gave") or []
+                _say("one more: R %g round %d: %d parts in %.0f s%s; the count" % (R, rnd, len(r_[3]), now(P) - t_, ", no corner held for %s" % ", ".join(
+                    "%s (%s)" % (n, B.balls[n].net) for n in gave) if gave else ""))
                 hl, ll, proven, raw_ = judge(r_[0], r_[2], r_[3])
                 lane_now = copy.deepcopy(getattr(B, "_small", None))     # (the answer's lanes, for the rows)
-                row.update(high_left=hl, low_left=ll, proven=proven, seconds=round(now(P) - t_, 1),
+                row.update(high_left=hl, low_left=ll, proven=proven, corner_gave=gave, seconds=round(now(P) - t_, 1),
                            added=[ref(k) for k in sorted(set(r_[3]) - set(chosen))],
                            removed=[ref(k) for k in sorted(set(chosen) - set(r_[3]))])
                 ok = proven and not hl and not ll
@@ -8915,7 +8929,7 @@ def _one_more(P, B, share, limit, t_cap, C, placed0, pinfo0, banned, want, lows,
                 n_rows = (len(ways), len(blocks), len(lanes_))
                 for X in hl + ll:
                     way, touch, lane, why = rows_for(X, chosen, r_[3], raw_, lane_now)
-                    if way and X not in ways:
+                    if (way or X in gave) and X not in ways:
                         ways.append(X)
                     if lane and X not in lanes_:
                         lanes_.append(X)
